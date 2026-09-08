@@ -26,6 +26,7 @@ export default defineConfig({
   test: {
     projects: [
       'packages/core', // excludes the PGLite suites — see packages/core/vitest.config.ts
+      'packages/exchange',
       'packages/mcp',
       'packages/cli',
       'packages/claw',
