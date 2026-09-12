@@ -339,7 +339,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       if (result.directives) parts.push(result.directives)
       if (result.constraints) parts.push(result.constraints)
       if (result.consider) parts.push(result.consider)
-      const output = { additionalContext: `${label} ${result.count} engrams\n\n${parts.join('\n')}` }
+      const hookEventName = String(input.hook_event_name ?? 'PreToolUse')
+      const output = { hookSpecificOutput: { hookEventName, additionalContext: `${label} ${result.count} engrams\n\n${parts.join('\n')}` } }
       process.stdout.write(JSON.stringify(output))
     }
     return
@@ -352,7 +353,10 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       const projectConfig = readProjectConfig()
       const scopeHint = projectConfig.scope ? ` Use scope "${projectConfig.scope}" for plur_learn calls in this project.` : ''
       const output = {
-        additionalContext: `[PLUR Memory Reminder] If the user corrected you, stated a preference, or you discovered a pattern — call plur_learn now.${scopeHint} Call plur_session_end with engram_suggestions before the conversation ends.`,
+        hookSpecificOutput: {
+          hookEventName: 'UserPromptSubmit',
+          additionalContext: `[PLUR Memory Reminder] If the user corrected you, stated a preference, or you discovered a pattern — call plur_learn now.${scopeHint} Call plur_session_end with engram_suggestions before the conversation ends.`,
+        },
       }
       process.stdout.write(JSON.stringify(output))
     }
@@ -494,6 +498,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   if (injectLockAcquired) try { unlinkSync(injectLock) } catch {}
   if (parts.length === 0) return
 
-  const output = { additionalContext: parts.join('\n') }
+  // #1189: Claude Code only reads additionalContext from inside hookSpecificOutput.
+  // A top-level additionalContext key is silently ignored. Use hook_event_name from
+  // the hook input; fall back to UserPromptSubmit for the standard inject path.
+  // Note: --rehydrate runs on PostCompact, which has no additionalContext in the
+  // Claude Code docs — the wrapper is correct form even if PostCompact ignores it.
+  const hookEventName = String(input.hook_event_name ?? 'UserPromptSubmit')
+  const output = { hookSpecificOutput: { hookEventName, additionalContext: parts.join('\n') } }
   process.stdout.write(JSON.stringify(output))
 }
