@@ -289,7 +289,7 @@ startup when explicitly selected.
   spawns. Older Hermes versions that lack `register_memory_provider()` are unaffected; the
   standalone `hermes_agent.plugins` entry point is retained alongside the new one.
 
-## 0.18.0
+## 0.18.0 (2026-08-18)
 Your agents' memory, on a dashboard.
 
 - Open it: `plur dashboard`
