@@ -33,7 +33,7 @@ Internal: one cross-encoder module builds both rerankers; the rerankers import
 cycle is gone; `mcp`, `cli` and `claw` each show their version from one constant
 (`release.sh` bumps 15 places, not 17; claw bumps one source file, not two).
 
-## 0.19.4
+## 0.19.4 (2026-08-31)
 
 Patch release: makes the Hermes memory provider actually load. 0.19.3 shipped the entry
 point and still discovered nothing.
@@ -63,7 +63,7 @@ old value.
 `plur_hermes.register()` returns early and registers nothing — pip install alone is not enough.
 
 
-## 0.19.3
+## 0.19.3 (2026-08-31)
 
 Patch release: ships the Hermes memory-provider entry point that 0.19.0-0.19.2
 were missing, and carries engram provenance through team pushes.
@@ -85,7 +85,7 @@ adds the provider suite (204 tests). Requires hermes-agent Herald (0.20.x) for t
 store lost the record of where they came from. They are now carried through.
 
 
-## 0.19.1
+## 0.19.1 (2026-08-29)
 
 Patch release (#1072): every finding from the independent 0.19.0 audit (#1058),
 the two same-day production crash bugs, and every finding from this patch's own
@@ -199,7 +199,7 @@ Also: the dev scratch script `packages/core/mig-seed.mjs` is gone from the repo
 (#1065), and the release script now refuses to ship a version whose changelog
 section still carries an `(unreleased)` marker.
 
-## 0.19.0
+## 0.19.0 (2026-08-28)
 
 The memory layer forgot Codex. Awkward. Fixed — agy too.
 
