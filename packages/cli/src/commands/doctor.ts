@@ -34,7 +34,7 @@ import { opencodeConfigDir, opencodeConfigPath, readOpencodeConfig, PLUR_OPENCOD
 import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
 import yaml from 'js-yaml'
-import { computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, classifyStoreDuplicates, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
+import { computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, classifyStoreDuplicates, legacyScopeEntries, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
 import { readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
 import type { ServerStoreCheck } from '@plur-ai/core'
@@ -225,6 +225,13 @@ interface DoctorReport {
    * the overall check.
    */
   ignoredDuplicateStores: Array<{ path: string; scope: string; duplicateOf: string; primary: boolean }>
+  /**
+   * Per server: the scopes that a legacy per-scope entry (an earlier client's,
+   * with its own session token) still serves beside the server entry, so each
+   * is asked twice and one of the two fails once the token expires (#1954).
+   * The server is named by origin only. Advisory: does not fail the check.
+   */
+  legacyScopeEntries: Array<{ server: string; scopes: string[] }>
   /**
    * Overhaul config keys (injection.mode, pinning.agents, consolidate.*, …)
    * whose value in config.yaml is invalid and therefore ignored (H4): the
@@ -614,6 +621,41 @@ function findIgnoredDuplicateStores(flags: GlobalFlags): DoctorReport['ignoredDu
   } catch {
     return []
   }
+}
+
+/**
+ * The legacy per-scope entries beside a server entry (#1954). Reads the raw
+ * YAML only. An unreadable or unparseable file has none here; doctor says
+ * that it could not check config.yaml through `readInvalidConfigKeys`.
+ */
+function findLegacyScopeEntries(flags: GlobalFlags): DoctorReport['legacyScopeEntries'] {
+  const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+  const path = join(root, 'config.yaml')
+  try {
+    if (!existsSync(path)) return []
+    const stores = (yaml.load(readFileSync(path, 'utf8')) as { stores?: unknown } | null)?.stores
+    return Array.isArray(stores) ? legacyScopeEntries(stores) : []
+  } catch {
+    return []
+  }
+}
+
+/** The doctor text for `findLegacyScopeEntries`; empty when there is nothing to say. */
+export function legacyScopeEntryLines(found: DoctorReport['legacyScopeEntries']): string[] {
+  const lines: string[] = []
+  for (const { server, scopes } of found) {
+    const n = scopes.length
+    lines.push(
+      '',
+      `⚠  config.yaml still holds ${n} entr${n === 1 ? 'y' : 'ies'} from an earlier setup for ${server}, beside its server entry:`,
+      ...scopes.map(scope => `   - "${scope}"`),
+      n === 1
+        ? '   That scope is asked twice on every recall and save, once with an old sign-in token that fails when it expires.'
+        : '   Each of these scopes is asked twice on every recall and save, once with an old sign-in token that fails when it expires.',
+      `   Fix: run \`${ENTERPRISE_SETUP_COMMAND}\` again for that server. It moves their settings into the server entry and removes them, after a backup of config.yaml.`,
+    )
+  }
+  return lines
 }
 
 /**
@@ -1686,11 +1728,13 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       : null
 
     const ignoredDuplicateStores = findIgnoredDuplicateStores(flags)
+    const legacyScopeEntries = findLegacyScopeEntries(flags)
     const { keys: invalidConfigKeys, error: invalidConfigKeysError } = readInvalidConfigKeys(flags)
     const skippedProjectStores = findSkippedProjectStores(flags)
 
     return {
       configs, hooksInstalled, mcpRegistered, claudeCodeMcp, datacoreCollision, staleNpxHooks, ...(staleEventTimeouts.length ? { staleEventTimeouts } : {}), staleNpxMcp, brokenNodeMcp,
+      legacyScopeEntries,
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
@@ -2077,6 +2121,8 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
       outputText('   Remove an entry that repeats another store\'s file and scope from config.yaml by hand.')
     }
   }
+
+  for (const line of legacyScopeEntryLines(report.legacyScopeEntries ?? [])) outputText(line)
 
   const invalidLines = invalidConfigKeyLines(report.invalidConfigKeys ?? [], report.invalidConfigKeysError)
   if (invalidLines.length > 0) {

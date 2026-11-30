@@ -139,6 +139,7 @@ describe('printText names the Visual C++ runtime (#1824)', () => {
       hooksInstalled: true,
       mcpRegistered: true,
       claudeCodeMcp: { registered: true, scope: 'user', path: '/tmp/.claude.json', legacySettingsEntry: false },
+      legacyScopeEntries: [],
       datacoreCollision: false,
       staleNpxHooks: false,
       staleNpxMcp: false,

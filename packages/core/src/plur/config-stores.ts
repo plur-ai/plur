@@ -126,6 +126,9 @@ export interface ConfigStoresMethods {
   registerEnterpriseServer(url: string, opts: {
     token?: string; tokenEnv?: string; personalScope: string; enterprise?: Record<string, string>; removeStale?: boolean
     migrateLegacyPersonal?: boolean
+    /** Installer-only: the shared scopes the new key was granted (a fresh /me answer). The server's legacy
+     *  per-scope entries for them are replaced by the server entry, their settings kept (#1954). */
+    migrateLegacyScopes?: readonly string[]
     /** Required for a legacy conversion; verifies its backup under this lock. */
     beforeLegacyMigration?: (configPath: string) => void
     /** Installer rollback evidence, delivered under the write lock. Contains secrets; never log. */
@@ -141,7 +144,7 @@ export interface ConfigStoresMethods {
      *  scope on one) follows addStore's store-registration policy; a new key
      *  for the same scopes does not. */
     actor?: PinActor
-  }): Promise<{ status: 'added' | 'updated' | 'unchanged'; fold: FoldReport; removed: ScopeHolder[]; migratedLegacy?: boolean }>
+  }): Promise<{ status: 'added' | 'updated' | 'unchanged'; fold: FoldReport; removed: ScopeHolder[]; migratedLegacy?: boolean; migratedLegacyScopes?: string[] }>
 
   /**
    * Register a remote store only after the server vouches for it: validate the
@@ -619,6 +622,9 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
   async registerEnterpriseServer(url: string, opts: {
     token?: string; tokenEnv?: string; personalScope: string; enterprise?: Record<string, string>; removeStale?: boolean
     migrateLegacyPersonal?: boolean
+    /** Installer-only: the shared scopes the new key was granted (a fresh /me answer). The server's legacy
+     *  per-scope entries for them are replaced by the server entry, their settings kept (#1954). */
+    migrateLegacyScopes?: readonly string[]
     /** Required for a legacy conversion; verifies its backup under this lock. */
     beforeLegacyMigration?: (configPath: string) => void
     /** Installer rollback evidence, delivered under the write lock. Contains secrets; never log. */
@@ -634,7 +640,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
      *  scope on one) follows addStore's store-registration policy; a new key
      *  for the same scopes does not. */
     actor?: PinActor
-  }): Promise<{ status: 'added' | 'updated' | 'unchanged'; fold: FoldReport; removed: ScopeHolder[]; migratedLegacy?: boolean }> {
+  }): Promise<{ status: 'added' | 'updated' | 'unchanged'; fold: FoldReport; removed: ScopeHolder[]; migratedLegacy?: boolean; migratedLegacyScopes?: string[] }> {
     let parsed: URL
     try { parsed = new URL(url) } catch {
       throw new Error('registerEnterpriseServer: the server address is not a valid http(s) URL')
@@ -664,8 +670,8 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     try {
       this._updateRawStores(rawStores => {
         try {
-          result = registerServerEntry(rawStores, { url, token: tokenEnv ? undefined : opts.token, tokenEnv, personalScope: personal, enterprise: opts.enterprise, removeStale: opts.removeStale === true, keepSignIn: opts.keepSignIn === true, migrateLegacyPersonal: opts.migrateLegacyPersonal === true })
-          if (result.migratedLegacy) {
+          result = registerServerEntry(rawStores, { url, token: tokenEnv ? undefined : opts.token, tokenEnv, personalScope: personal, enterprise: opts.enterprise, removeStale: opts.removeStale === true, keepSignIn: opts.keepSignIn === true, migrateLegacyPersonal: opts.migrateLegacyPersonal === true, migrateLegacyScopes: Array.isArray(opts.migrateLegacyScopes) ? opts.migrateLegacyScopes.filter(s => typeof s === 'string') : undefined })
+          if (result.migratedLegacy || result.migratedLegacyScopes.length) {
             if (!opts.beforeLegacyMigration) throw new Error('legacy migration requires a verified configuration backup')
             opts.beforeLegacyMigration(this.paths.config)
           }
@@ -726,7 +732,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     }
     const queued_by_scope: Record<string, number> = Object.fromEntries(counts)
     logger.info(`[plur:register] ${r.status} the server entry for ${safeOrigin(url)}: ${r.report.folded.length} folded, ${r.report.kept_separate.length} kept separate${r.removed.length ? `, ${r.removed.length} stale removed` : ''}`)
-    return { status: r.status, fold: { ...r.report, queued_by_scope }, removed: r.removed, ...(r.migratedLegacy ? { migratedLegacy: true } : {}) }
+    return { status: r.status, fold: { ...r.report, queued_by_scope }, removed: r.removed, ...(r.migratedLegacy ? { migratedLegacy: true } : {}), ...(r.migratedLegacyScopes.length ? { migratedLegacyScopes: r.migratedLegacyScopes } : {}) }
   },
 
   async addRemoteStore(opts: {
