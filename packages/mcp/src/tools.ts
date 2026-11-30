@@ -126,11 +126,8 @@ function attachRemoteStoreDegradation(response: Record<string, unknown>, plur: P
 /**
  * The canonical `plur_recall` handler.
  *
- * Hoisted out of the tool literal so the deprecated `plur_recall_hybrid`
- * alias can forward to it rather than re-implementing the hybrid branch.
- * Budget capping, episode expansion, the hybrid-degraded warning and the
- * reranker surfacing all live here once — the alias adds only its
- * deprecation notice, so the two cannot drift.
+ * Hoisted out of the tool literal: budget capping, episode expansion, the
+ * hybrid-degraded warning and the reranker surfacing all live here once.
  */
 /** The session-end upload outlived its 20 s budget; the upload itself is not cancelled. */
 class AnchorTimeout extends Error {
@@ -343,9 +340,6 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
   attachRecallReport(response, meta)
   return response
 }
-
-const RECALL_HYBRID_DEPRECATION =
-  'plur_recall_hybrid is deprecated since 0.16 — use plur_recall (mode defaults to hybrid). This alias will be removed in 0.18.'
 
 // Recursive JSON-Schema → Zod converter for tool input validation. Shared by
 // the server's CallToolRequestSchema handler and plur_admin's dispatch handler,
@@ -1257,10 +1251,10 @@ function describeActionInventory(actions: string[]): string {
 function buildAdminDispatchTool(all: ToolDefinition[]): ToolDefinition {
   const byName = new Map(all.map(t => [t.name, t] as const))
   const adminActions = all.map(t => t.name).filter(n => !CURSOR_CORE_TOOL_NAMES.has(n)).sort()
-  // The example an agent copies must be a real, currently-dispatchable action —
-  // prefer plur_recall_hybrid, fall back to whatever exists.
-  const exampleAction = adminActions.includes('plur_recall_hybrid') ? 'plur_recall_hybrid' : adminActions[0]
-  const exampleArgs = exampleAction === 'plur_recall_hybrid' ? '{ query: "deploy checklist" }' : '{}'
+  // The example an agent copies must be a real, currently-dispatchable, current
+  // (not deprecated) action — prefer plur_packs_list, fall back to whatever exists.
+  const exampleAction = adminActions.includes('plur_packs_list') ? 'plur_packs_list' : adminActions[0]
+  const exampleArgs = '{}'
 
   return {
     name: 'plur_admin',
@@ -2192,33 +2186,6 @@ function getAllToolDefinitions(): ToolDefinition[] {
         required: ['query'],
       },
       handler: recallHandler,
-    },
-
-    {
-      name: 'plur_recall_hybrid',
-      description: '[Deprecated since 0.16 — use plur_recall (mode defaults to hybrid). Alias kept for backwards compatibility; removal earliest 0.18.] Hybrid search — BM25 + local embeddings merged via Reciprocal Rank Fusion, plus the live enterprise-store recall leg when one is configured and project-relevant, or when the scope is a personal user: scope matching the own scope of a configured remote store (exact, case-insensitive; adds only that store, while dial: always and a trusted project remote still apply).',
-      annotations: { title: 'Recall (hybrid) [deprecated alias]', readOnlyHint: true, idempotentHint: true },
-      inputSchema: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: 'Search query to find relevant engrams' },
-          scope: { type: 'string', description: 'Filter by scope (also includes global)' },
-          domain: { type: 'string', description: 'Filter by domain prefix' },
-          limit: { type: 'number', description: 'Max results to return (default 20)' },
-          budget: { type: 'object', description: 'Budget constraints for sub-agents', properties: { max_tokens: { type: 'number' }, max_results: { type: 'number' } } },
-          caller_session_id: { type: 'string', description: 'Session ID of calling agent for budget enforcement' },
-          include_episodes: { type: 'boolean', description: 'If true, include linked episode summaries for each engram (SP2 episodic anchoring)' },
-          session_id: { type: 'string', description: 'Session this recall belongs to (from plur_session_start). Its default scope sets the remote dialing context when no explicit scope filter is passed. Optional when one session is open; with none or several open and no session_id, no session default applies.' },
-        },
-        required: ['query'],
-      },
-      // True forwarder — delegates to the canonical plur_recall handler and
-      // prepends the deprecation notice. No duplicated budget/episode/
-      // reranker logic, so a fix to plur_recall reaches this alias too.
-      handler: async (args, plur) => {
-        const result = await recallHandler({ ...args, mode: 'hybrid' }, plur)
-        return { deprecated: RECALL_HYBRID_DEPRECATION, ...(result as Record<string, unknown>) }
-      },
     },
 
     {
@@ -3655,7 +3622,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           }
         } catch { /* best-effort — never let recall status break doctor */ }
         // Report the SURFACE alongside the health. An agent that cannot
-        // find `plur_recall_hybrid` by name needs to learn it moved under
+        // find `plur_stores_list` by name needs to learn it moved under
         // plur_admin — and doctor is the one door that is name-stable across
         // profiles, so it is where that answer belongs. Without this, doctor
         // can report green while the caller concludes the MCP is gone.
