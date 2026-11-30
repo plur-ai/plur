@@ -31,7 +31,7 @@ const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const REPO = join(PKG_ROOT, '..', '..')
 const EXT = join(REPO, 'extensions', 'claude-desktop')
 const MANIFEST_PATH = join(EXT, 'manifest.json')
-const MCPB_CLI = join(REPO, 'node_modules', '@anthropic-ai', 'mcpb', 'dist', 'cli', 'cli.js')
+const MCPB_CLI = join(REPO, 'packages', 'mcp', 'node_modules', '@anthropic-ai', 'mcpb', 'dist', 'cli', 'cli.js')
 const MCP_VERSION: string = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8')).version
 const manifest = () => JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'))
 

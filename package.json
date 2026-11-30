@@ -15,7 +15,6 @@
     "evals:bite": "python3 .evals/bite.py --config evals/evals.yaml"
   },
   "devDependencies": {
-    "@anthropic-ai/mcpb": "2.1.2",
     "@types/node": "25.5.0",
     "semver": "7.7.4",
     "tsup": "^8.5.1",

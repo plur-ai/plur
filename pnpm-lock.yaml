@@ -34,9 +34,6 @@ importers:
 
   .:
     devDependencies:
-      '@anthropic-ai/mcpb':
-        specifier: 2.1.2
-        version: 2.1.2
       '@types/node':
         specifier: 25.5.0
         version: 25.5.0
@@ -243,6 +240,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@anthropic-ai/mcpb':
+        specifier: 2.1.2
+        version: 2.1.2
       '@plur-ai/gateway':
         specifier: workspace:*
         version: link:../gateway

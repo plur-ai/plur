@@ -112,7 +112,7 @@ console.log(`bundle: ${bundle} (${copied} packages)`)
 if (pack) {
   const file = join(out, `plur-${manifest.version}.mcpb`)
   rmSync(file, { force: true })
-  const cli = join(REPO, 'node_modules', '@anthropic-ai', 'mcpb', 'dist', 'cli', 'cli.js')
+  const cli = join(REPO, 'packages', 'mcp', 'node_modules', '@anthropic-ai', 'mcpb', 'dist', 'cli', 'cli.js')
   if (!existsSync(cli)) fail('@anthropic-ai/mcpb is not installed; run `pnpm install`.')
   execFileSync(process.execPath, [cli, 'pack', bundle, file], { stdio: 'inherit' })
   if (!existsSync(file)) fail(`mcpb pack wrote no ${file}`)
