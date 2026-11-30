@@ -64,7 +64,7 @@ pnpm --filter @plur-ai/core build
 
 ## Version bumps
 
-`scripts/release.sh` is the authoritative source. Two independent version tracks:
+`scripts/release.sh` is the authoritative source. Every package ships at the release version (owner decision, 0.24.0); `scripts/test/adapter-version-parity.test.ts` guards the adapters.
 
 **Standard release** (core / mcp / cli / hermes / python — always bumped together):
 
@@ -85,30 +85,26 @@ pnpm --filter @plur-ai/core build
 15. `server.json` — both top-level `version` and `packages[0].version` (MCP Registry / ClawHub listing)
 16. `plugins/plur/.claude-plugin/plugin.json` and `plugins/plur/.mcp.json` — plugin version and exact `npx` pin (Claude directory listing; `directory-plugin.test.ts` guards them)
 
-**Claw track** (independent — only bumped when `--claw <ver>` is passed to release.sh):
+**Claw** (at the release version; `--claw <ver>` overrides):
 
 - `packages/claw/package.json`
 - `packages/claw/src/version.ts` — `CLAW_VERSION` (index.ts and context-engine.ts import it; version-parity.test.ts guards it)
 - `packages/claw/openclaw.plugin.json` — `version` field
 - `packages/claw/test/hello.test.ts` — version assertion
 
-**dsh track** (independent — only bumped when `--dsh <ver>` is passed to release.sh):
+**dsh** (at the release version; `--dsh <ver>` overrides):
 
 - `packages/dsh/package.json`
 - `packages/dsh/src/index.ts` — `export const VERSION`
 
 `packages/dsh/test/manifest.test.ts` asserts these two agree, so a half-done bump
-fails the suite rather than shipping. dsh is pinned to a pre-1.0 DeepSeek Harness
-dependency line (`0.1.0-rc.6`) and moves on that ecosystem's cadence, not core's.
+fails the suite rather than shipping. dsh depends on a pre-1.0 DeepSeek Harness
+line (`0.1.0-rc.6`); that dependency moves on its own, dsh's version does not.
 
-**opencode track** (independent — only bumped when `--opencode <ver>` is passed to release.sh):
+**opencode** (at the release version; `--opencode <ver>` overrides):
 
 - `packages/opencode/package.json`
 - `packages/opencode/src/version.ts` — `OPENCODE_PLUGIN_VERSION` (index.ts imports it; version-parity.test.ts guards the pair)
-
-Currently `0.1.0`, independent of core/mcp/cli's `0.19.4` — the same reasoning
-as claw and dsh: lockstep bumps would churn its npm version for releases that
-don't touch it.
 
 **ui — no track, not published.** `packages/ui` is `private: true`. The memory
 viewer is the pages behind `plur ui` and `/plur-memory`, not a library anyone

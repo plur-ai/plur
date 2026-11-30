@@ -112,6 +112,11 @@ questions on two test sets (0.23: 1 and 15). Full notes:
   both use colour sparingly: green check marks, red crosses, yellow warnings
   (`NO_COLOR` turns it off; piped and `--json` output is unchanged). The MCP
   server gives clients `PLUR` as its display title.
+- **One version for every package.** The adapters `@plur-ai/claw`,
+  `@plur-ai/dsh` and `@plur-ai/opencode` now ship at core's version (0.24.0)
+  with every release. They require `@plur-ai/core` 0.24.0 or later. opencode
+  includes the 0.24 rule that a repository's `.plur.yaml` server is used only
+  after you add it.
 
 ### Fixes
 

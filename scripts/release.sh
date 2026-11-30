@@ -7,23 +7,13 @@
 #   default          Full release (bump, build, test, commit, tag, push,
 #                    canary npm staging + owner passkey approval + smoke
 #                    test + promote, PyPI publish,
-#                    GH release, website deploy, tweet) for core/mcp/cli.
-#                    Claw is NOT touched unless --claw is provided.
-#   --claw <ver>     Also bump and publish @plur-ai/claw at <ver>. Claw has
-#                    its own version track (independent of core/mcp/cli)
-#                    because of ClawHub publish + plugin lifecycle. Bumping
-#                    claw in lockstep with core would regress its npm version
-#                    and fail publish. Specify explicitly when claw should
-#                    ride along with this release.
-#   --dsh <ver>      Also bump @plur-ai/dsh at <ver>. Like claw, dsh has its own
-#                    version track: it is pinned to a pre-1.0 DeepSeek Harness
-#                    dependency line and moves on that ecosystem's cadence, not
-#                    core's. Specify explicitly when dsh should ride along.
-#   --opencode <ver> Also bump @plur-ai/opencode at <ver>. Like claw and dsh, it
-#                    has its own version track (currently 0.1.0, independent of
-#                    core/mcp/cli's 0.19.4) — bumping it in lockstep would churn
-#                    its npm version for releases that do not touch it. Specify
-#                    explicitly when opencode should ride along.
+#                    GH release, website deploy, tweet) for core/mcp/cli and
+#                    the adapters (claw, dsh, opencode), all at <version>.
+#   --claw <ver>     Publish @plur-ai/claw at <ver> instead of <version>.
+#   --dsh <ver>      Publish @plur-ai/dsh at <ver> instead of <version>.
+#   --opencode <ver> Publish @plur-ai/opencode at <ver> instead of <version>.
+#                    Every package keeps one version (owner decision, 0.24.0);
+#                    these overrides are for an exceptional release only.
 #   --dry-run        Bump + build + test + tweet preview, print the
 #                    `npm stage publish` command for every package (stages
 #                    nothing), then stop before commit.
@@ -69,7 +59,7 @@
 # Step order:
 #   0.5 Plugin core-range check: every plugin's @plur-ai/core requirement must
 #       include <version> (#1831; scripts/check-plugin-core-range.mjs)
-#   1.  Version bumps (10 places, claw separate if --claw)
+#   1.  Version bumps (core packages, then claw, dsh, opencode)
 #   2.  Build all packages
 #   3.  Run tests
 #   3.4 Validate X credentials (read-only probe; abort if dead)
@@ -222,7 +212,7 @@ fi
 # config command. The parity tests check equality, not shape — a malformed
 # value would pass them and land verbatim in user configs.
 #
-# Applied to VERSION and to every independent track version (--claw, --dsh,
+# Applied to VERSION and to every adapter version override (--claw, --dsh,
 # --opencode) that was actually provided: the 0.20.0 audit (B1) found the
 # parse loop for those three flags would swallow a following flag (e.g.
 # `--opencode --dry-run`) as the version string. The parse-time guard above
@@ -239,6 +229,15 @@ validate_version_shape() {
   fi
 }
 validate_version_shape "VERSION" "$VERSION"
+
+# Version parity (owner decision, 0.24.0): every PLUR package ships at the
+# release version, so the adapters ride along with every release. A flag still
+# overrides one adapter's version. Set here, after the --tweet-only conflict
+# check above, which must see only the flags that were actually passed.
+CLAW_VERSION="${CLAW_VERSION:-$VERSION}"
+DSH_VERSION="${DSH_VERSION:-$VERSION}"
+OPENCODE_VERSION="${OPENCODE_VERSION:-$VERSION}"
+
 [ -n "$CLAW_VERSION" ] && validate_version_shape "--claw" "$CLAW_VERSION"
 [ -n "$DSH_VERSION" ] && validate_version_shape "--dsh" "$DSH_VERSION"
 [ -n "$OPENCODE_VERSION" ] && validate_version_shape "--opencode" "$OPENCODE_VERSION"
@@ -665,9 +664,9 @@ set_plugin_core_floor() {
   echo "  ✓ packages/$plugin @plur-ai/core floor → >=$VERSION <1 (package.json + pnpm-lock.yaml)"
 }
 
-# Claw is on an independent version track — only bump if --claw was provided
+# Claw: at the release version unless --claw overrides it (always set above)
 if [ -n "$CLAW_VERSION" ]; then
-  echo "  --- claw bumps (independent track: $CLAW_VERSION) ---"
+  echo "  --- claw bumps ($CLAW_VERSION) ---"
   node -e "
     const fs = require('fs');
     const path = './packages/claw/package.json';
@@ -699,12 +698,9 @@ else
   echo "  (claw stays at $CURRENT_CLAW — pass --claw <version> to bump and publish)"
 fi
 
-# dsh is on an independent version track — only bump if --dsh was provided.
-# It is pinned to a pre-1.0 DeepSeek Harness dependency line and moves on that
-# ecosystem's cadence; bumping it in lockstep with core would churn its npm
-# version for releases that do not touch it.
+# dsh: at the release version unless --dsh overrides it (always set above).
 if [ -n "$DSH_VERSION" ]; then
-  echo "  --- dsh bumps (independent track: $DSH_VERSION) ---"
+  echo "  --- dsh bumps ($DSH_VERSION) ---"
   node -e "
     const fs = require('fs');
     const path = './packages/dsh/package.json';
@@ -722,11 +718,9 @@ else
   echo "  (dsh stays at $CURRENT_DSH — pass --dsh <version> to bump and publish)"
 fi
 
-# opencode is on an independent version track — only bump if --opencode was
-# provided. Like dsh, bumping it in lockstep with core would churn its npm
-# version for releases that do not touch it.
+# opencode: at the release version unless --opencode overrides it (always set above).
 if [ -n "$OPENCODE_VERSION" ]; then
-  echo "  --- opencode bumps (independent track: $OPENCODE_VERSION) ---"
+  echo "  --- opencode bumps ($OPENCODE_VERSION) ---"
   node -e "
     const fs = require('fs');
     const path = './packages/opencode/package.json';
