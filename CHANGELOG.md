@@ -170,11 +170,14 @@ seen failing first:
   `plur stores add`). Likewise the server a repository's `.plur.yaml` names
   is used only after the owner adds it at a terminal (`plur trust <folder>`
   or `plur folders set <folder> --trusted` asks to connect it); trust given through the folder question's code does
-  not make hooks dial it (#1947). Replacing a key, removing an entry or
-  saving one again is not checked. A
+  not make hooks dial it (#1947). Replacing a store's key is the owner's
+  too; removing an entry or saving one again with the same key is not
+  checked. A
   server's own scope refresh on an entry already in the list (after
   `plur login`, background discovery) still adds the scopes it grants
-  without asking (#1940). Run as the owner, the
+  without asking (#1940), unless the key now answers as another account
+  than the one signed in, when it changes nothing until the owner signs in
+  again. Run as the owner, the
   CLI asks the confirmation on every `plur stores add`, `plur login <url>`,
   `plur remote` and `plur scopes register`, even when nothing new is added,
   so a non-interactive token-rotation script needs a terminal; core refuses

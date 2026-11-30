@@ -68,9 +68,11 @@ describe('round 7: converting a per-scope entry into a server entry is an additi
     expect(cfg(dir)).toContain(SECRET)
   })
 
-  it('deny: an agent may sign in again to an existing server entry for the same scopes', async () => {
+  it('deny: an agent may sign in again with the same key, but a new key is the owner\'s (owner review 2026-11-30)', async () => {
     const dir = setup('deny')
     await as(dir, 'owner').registerEnterpriseServer(url, { token: TOKEN, personalScope: ME })
-    expect((await as(dir, 'agent').registerEnterpriseServer(url, { token: 'r7-new-key', personalScope: ME })).status).toBe('updated')
+    expect((await as(dir, 'agent').registerEnterpriseServer(url, { token: TOKEN, personalScope: ME })).status).toBe('unchanged')
+    await expect(as(dir, 'agent').registerEnterpriseServer(url, { token: 'r7-new-key', personalScope: ME }))
+      .rejects.toMatchObject({ code: 'pin_denied' })
   })
 })

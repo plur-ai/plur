@@ -91,8 +91,9 @@ anchors:
     rule: >-
       Registering a company server refuses to replace a sign-in config.yaml already holds when asked to keep it, and a
       credential write that cannot be made owner-only is refused without the key appearing in the error. Under
-      pinning.agents request or deny, a write that adds a server address or a new scope on one is refused for a caller
-      the pin policy restricts, with nothing written; a new key for the same server and scopes is not (#1946).
+      pinning.agents request or deny, a write that adds a server address or a new scope on one, or changes a
+      registered server's key, is refused for a caller the pin policy restricts, with nothing written (#1946, owner
+      review 2026-11-30).
     lean:
       - PlurSpec/Persistence.lean:every_config_writer_protected
     tests:
@@ -103,8 +104,11 @@ anchors:
         packages/core/test/audit-024-r4-register-server-pins.test.ts::an agent cannot add a new server entry, and
         config.yaml is untouched
       - >-
-        packages/core/test/audit-024-r4-register-server-pins.test.ts::the owner adds it; an agent may refresh its key
-        but not add a scope to it
+        packages/core/test/audit-024-r8-key-swap.test.ts::an agent cannot replace a server entry's key (sign-in or
+        stores add), and config.yaml is untouched
+      - >-
+        packages/core/test/audit-024-r4-register-server-pins.test.ts::the owner adds it; an agent may neither change
+        its key (owner review 2026-11-30) nor add a scope to it
       - >-
         packages/core/test/register-enterprise-server-stale.test.ts::keepSignIn: a sign-in config.yaml holds for the
         server is never replaced; nothing is written
@@ -202,11 +206,14 @@ anchors:
     none: no test crashes a dismissed-scopes write mid-way
   packages/core/src/plur/discovery.ts#discoveryMethods.refreshServerScopes:
     kind: guarantee
-    rule: When two server entries share a url, a server answer is written to neither of them.
+    rule: >-
+      When two server entries share a url, a server answer is written to neither of them. Under pinning.agents request
+      or deny, an answer from another account than the one the entry was discovered with changes nothing.
     lean:
       - PlurSpec/RoutingDiscovery.lean:answer_lands_on_its_entry
     tests:
       - packages/core/test/formal-routing-discovery.test.ts::neither entry is written and both outcomes are failed
+      - packages/core/test/audit-024-r8-key-swap.test.ts::a refresh that sees another account changes nothing
   packages/core/src/plur/discovery.ts#dismissed:
     kind: guarantee
     rule: Batch registration of discovered scopes never registers a scope the user dismissed.

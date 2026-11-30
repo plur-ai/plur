@@ -127,10 +127,12 @@ describe('round 7: folder-map auto-discovery follows the same rule', () => {
 })
 
 describe('round 6: not additions, and the refresh exception', () => {
-  it('deny: an agent may rotate the key of a registered server', async () => {
+  it('deny: only the owner may change the key of a registered server (owner review 2026-11-30)', async () => {
     const dir = setup('deny')
     await as(dir, 'owner').registerEnterpriseServer('https://a.example.test', { token: 'a', personalScope: ME })
-    expect((await as(dir, 'agent').registerEnterpriseServer('https://a.example.test', { token: 'b', personalScope: ME })).status).toBe('updated')
+    await expect(as(dir, 'agent').registerEnterpriseServer('https://a.example.test', { token: 'b', personalScope: ME }))
+      .rejects.toMatchObject({ code: 'pin_denied' })
+    expect((await as(dir, 'owner').registerEnterpriseServer('https://a.example.test', { token: 'b', personalScope: ME })).status).toBe('updated')
     expect(cfg(dir)).toContain('token: b')
   })
 

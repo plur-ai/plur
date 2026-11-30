@@ -555,6 +555,18 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         const cached = stringList(entry.scopes)
         const oldDiscovery = isPlainObject(entry.discovery) ? entry.discovery : {}
         const cachedOrgId = typeof oldDiscovery.org_id === 'string' && oldDiscovery.org_id ? oldDiscovery.org_id : undefined
+        // The key now answers as another account than the one discovered
+        // before (a key swapped in, or a token_env that resolves to another
+        // key). Under pinning.agents request/deny that account's scopes and
+        // personal scope are not taken: an owner key change clears the
+        // remembered account (owner review 2026-11-30).
+        const cachedUsername = typeof oldDiscovery.username === 'string' && oldDiscovery.username ? oldDiscovery.username : undefined
+        if (me && cachedUsername && me.username.toLowerCase() !== cachedUsername.toLowerCase() && this._pinDecisionFor('agent') !== 'allow') {
+          logger.warning(`[plur:discovery] the key for ${safeOrigin(url)} now answers as another account than the one it was signed in with; its scopes were not changed. If that is intended, the owner signs in again with \`plur login\`.`)
+          outcomes.push({ url, status: 'failed', applied: false, scopes: cached, rejected: [], pinned_unlisted: [],
+            error: `the key for ${safeOrigin(url)} now answers as another account; nothing was changed. The owner signs in again with \`plur login\` to accept it.` })
+          continue
+        }
         const decision = acceptDiscoveredScopes({ me, error, cached, otherServersScopes: scopesServedElsewhere(rawStores, key), cachedOrgId })
         if (decision.orgChanged) {
           logger.warning(`[plur:discovery] ${safeOrigin(url)} now reports org "${me?.org_id}" but was discovered as org "${cachedOrgId}"; its scopes were not changed. If the org really changed, remove the server entry and sign in again.`)

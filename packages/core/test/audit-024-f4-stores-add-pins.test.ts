@@ -89,7 +89,7 @@ describe('finding 4: registering a store is reserved for the owner under request
       expect(readFileSync(join(dir, 'config.yaml'), 'utf8')).toBe(before)
     })
 
-    it(`${agents}: the owner still registers stores; an agent may re-add or rotate an existing one`, async () => {
+    it(`${agents}: the owner still registers stores; an agent may re-add an existing one but not change its key (owner review 2026-11-30)`, async () => {
       server.reset()
       server.setMe({ username: 'owner-user', org_id: 'example', role: 'developer', scopes: [TEAM] })
       const { dir, other } = setup(agents)
@@ -100,7 +100,8 @@ describe('finding 4: registering a store is reserved for the owner under request
       const agent = new Plur({ path: dir, autoDiscover: false, actor: 'agent' })
       expect(agent.addStore(file, 'global').status).toBe('already_registered')
       expect(agent.addStore('', TEAM, { url: baseUrl, token: TOKEN }).status).toBe('already_registered')
-      expect(agent.addStore('', TEAM, { url: baseUrl, token: 'rotated-token' }).status).toBe('token_rotated')
+      expect(() => agent.addStore('', TEAM, { url: baseUrl, token: 'rotated-token' })).toThrow(/reserved for the owner/)
+      expect(owner.addStore('', TEAM, { url: baseUrl, token: 'rotated-token' }).status).toBe('token_rotated')
       expect(storesIn(dir)).toHaveLength(2)
     })
   }

@@ -40,13 +40,13 @@ describe('round 4: registerEnterpriseServer follows the store-registration pin p
       expect(config(dir)).toBe(before)
     })
 
-    it(`${agents}: the owner adds it; an agent may refresh its key but not add a scope to it`, async () => {
+    it(`${agents}: the owner adds it; an agent may neither change its key (owner review 2026-11-30) nor add a scope to it`, async () => {
       const dir = setup(agents)
       expect((await open(dir, 'owner').registerEnterpriseServer(URL_, { token: 'k1', personalScope: ALICE })).status).toBe('added')
-      const refreshed = await open(dir, 'agent').registerEnterpriseServer(URL_, { token: 'k2', personalScope: ALICE })
-      expect(refreshed.status).toBe('updated')
-      expect(config(dir)).toContain('k2')
       const before = config(dir)
+      await expect(open(dir, 'agent').registerEnterpriseServer(URL_, { token: 'k2', personalScope: ALICE }))
+        .rejects.toMatchObject({ code: 'pin_denied' })
+      expect(config(dir)).toBe(before)
       await expect(open(dir, 'agent').registerEnterpriseServer(URL_, { token: 'k3', personalScope: BOB }))
         .rejects.toMatchObject({ code: 'pin_denied' })
       expect(config(dir)).toBe(before)

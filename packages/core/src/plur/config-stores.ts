@@ -10,7 +10,7 @@ import { canonicalize } from '../project-config.js'
 import { containsToken, redactToken } from '../redact-token.js'
 import type { PlurConfig, StoreEntry } from '../schemas/config.js'
 import { mergeSensitivityForWriteback } from '../sensitivity-writeback.js'
-import { PersonalScopeTakenError, registerServerEntry, SignInHeldError, type FoldReport, type ScopeHolder } from '../server-discovery.js'
+import { PersonalScopeTakenError, registerServerEntry, SignInHeldError, withoutRememberedAccount, type FoldReport, type ScopeHolder } from '../server-discovery.js'
 import { IndexedStorage } from '../storage-indexed.js'
 import { classifyStoreDuplicates, removePrimaryStoreEntries } from '../store-duplicates.js'
 import { collapseExpandedStores, identityBaseOf, isSafeScopeName, isServerStoreEntry, safeOrigin, serverEntryIdentities } from '../store-expand.js'
@@ -331,7 +331,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
         const i = matches[0]
         // Spread keeps every key where it was; storeEntryForDisk drops an
         // undefined token_env and a token that only repeats its variable.
-        collapsedRaw[i] = { ...(collapsedRaw[i] as Record<string, unknown>), token: rekey.token, token_env: rekey.tokenEnv }
+        collapsedRaw[i] = withoutRememberedAccount({ ...(collapsedRaw[i] as Record<string, unknown>), token: rekey.token, token_env: rekey.tokenEnv })
       }
       // Per-scope entries merge onto per-scope raw entries only: a server entry
       // shares url+scope with its compat `scope`, so letting it be a merge target

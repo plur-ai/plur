@@ -20,8 +20,9 @@
  *   own scope refresh (#1940), so turning a url's per-scope entries into a
  *   server entry is an addition even when the scopes are the same (round 7).
  *
+ *
  * Not an addition: removing an entry, reordering, a new token or token_env
- * on an existing source, re-saving an entry, folding per-scope entries of a
+ * on an existing source (see {@link storeKeyChanges}), re-saving an entry, folding per-scope entries of a
  * url into the server entry that url already has, and metadata (covers,
  * description, sensitivity, discovery, readonly, shared).
  */
@@ -35,6 +36,28 @@ export interface StoreAdditions {
   newSources: string[]
   newScopes: string[]
   newServerEntries: string[]
+}
+
+/** The key an entry carries: its token_env name, else its token, else null. */
+function keyOf(entry: unknown): string | null {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
+  const e = entry as { token?: unknown; token_env?: unknown }
+  if (typeof e.token_env === 'string' && e.token_env !== '') return `env:${e.token_env}`
+  if (typeof e.token === 'string' && e.token !== '') return `token:${e.token}`
+  return null
+}
+
+function keysBySource(list: readonly unknown[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  for (const entry of list) {
+    const source = storeSourceOf(entry)
+    const key = keyOf(entry)
+    if (source === null || key === null) continue
+    let keys = out.get(source)
+    if (!keys) { keys = new Set(); out.set(source, keys) }
+    keys.add(key)
+  }
+  return out
 }
 
 /** The source of one raw entry, or null for an entry that names none. */
@@ -89,6 +112,26 @@ export function storeAdditions(beforeRaw: readonly unknown[], afterRaw: readonly
   return { newSources, newScopes, newServerEntries }
 }
 
+/**
+ * Sources already in `beforeRaw` whose entries in `afterRaw` carry a key
+ * (token or token_env) none of them carried before. Not an addition, but a
+ * new key can belong to another account, whose scopes the next refresh
+ * would take, so a caller the pin policy restricts may not write one either
+ * (owner review 2026-11-30). A new source's key is part of adding it and is
+ * not listed here.
+ */
+export function storeKeyChanges(beforeRaw: readonly unknown[], afterRaw: readonly unknown[]): string[] {
+  const keysBefore = keysBySource(beforeRaw)
+  const known = new Set(beforeRaw.map(storeSourceOf).filter((x): x is string => x !== null))
+  const out: string[] = []
+  for (const [source, keys] of keysBySource(afterRaw)) {
+    if (!known.has(source)) continue
+    const had = keysBefore.get(source) ?? new Set<string>()
+    if ([...keys].some(k => !had.has(k))) out.push(source)
+  }
+  return out
+}
+
 export function hasStoreAdditions(a: StoreAdditions): boolean {
   return a.newSources.length > 0 || a.newScopes.length > 0 || a.newServerEntries.length > 0
 }
@@ -141,10 +184,12 @@ export function checkStoreWrite(
   decide: (actor: PinActor | undefined) => string,
 ): void {
   const additions = storeAdditions(beforeRaw, afterRaw)
-  if (!hasStoreAdditions(additions)) return
   // A writer reached without an authority (an older internal call) is held
   // to the caller rule for the instance's default actor.
   const a: StoreWriteAuthority = authority ?? { kind: 'caller' }
+  // A caller's new key on a known store is held to the same rule as an
+  // addition; a refresh or metadata write carries the keys it read.
+  if (!hasStoreAdditions(additions) && !(a.kind === 'caller' && storeKeyChanges(beforeRaw, afterRaw).length > 0)) return
   if (a.kind === 'server-refresh') {
     if (additions.newSources.length === 0 && additions.newServerEntries.length === 0) return
     throw new StoreWriteConflictError(`internal: a server scope refresh would add a new store (${additions.newSources.length + additions.newServerEntries.length} source); nothing was written`)
