@@ -168,6 +168,7 @@ describe('doctor --quiet (#730)', () => {
       hooksInstalled: false,
       mcpRegistered: true,
       claudeCodeMcp: { registered: true, scope: 'user', path: '/tmp/.claude.json', legacySettingsEntry: false },
+      legacyScopeEntries: [],
       datacoreCollision: false,
       staleNpxHooks: false,
       staleNpxMcp: false,

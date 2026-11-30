@@ -301,9 +301,12 @@ function keptReason(r: Record<string, unknown>, scope: string, token: string | u
  * is valid): its scope joins `pinned_scopes` and its other metadata goes to `scope_settings[scope]`.
  * Routes never change: the server entry keeps its position, and an entry is not folded when an entry that stays
  * serves its scope (`scope-served-elsewhere`).
+ * `adoptSettings` (the installer's legacy upgrade, #1954): for these scopes a server entry that serves the scope
+ * with no settings of its own takes the folded entries' settings, where otherwise that is `metadata-differs`.
  */
 export function foldStoresIntoServerEntry(
   rawStores: unknown[], serverUrl: string, token: string | undefined, tokenEnv: string | undefined,
+  adoptSettings?: ReadonlySet<string>,
 ): { stores: unknown[]; report: Omit<FoldReport, 'queued_by_scope'> } {
   const key = normalizeEndpointUrl(serverUrl)
   const at = serverEntriesAt(rawStores, key)
@@ -359,7 +362,8 @@ export function foldStoresIntoServerEntry(
     // serves the scope.
     const mds = idx.map(i => entryMetadata(rawStores[i] as Record<string, unknown>))
     const after = Object.assign({}, own, ...mds) as Record<string, unknown>
-    const sources = [...(servedScopes(server).includes(scope) ? [own] : []), ...mds]
+    const adopted = adoptSettings?.has(scope) === true && Object.keys(own).length === 0
+    const sources = [...(servedScopes(server).includes(scope) && !adopted ? [own] : []), ...mds]
     if (sources.some(m => !isDeepStrictEqual(m, after))) {
       for (const i of idx) why.set(i, 'metadata-differs')
     }
@@ -410,6 +414,10 @@ export interface ServerRegistration {
   /** Installer-only upgrade of one exact personal legacy JWT route. The caller
    * has verified the new key and personal scope through a fresh /me response. */
   migrateLegacyPersonal?: boolean
+  /** Installer-only upgrade of the server's other legacy JWT entries (#1954):
+   * the shared scopes the new key was granted, from the same fresh /me
+   * response. An entry for a scope not listed here stays as it is. */
+  migrateLegacyScopes?: readonly string[]
 }
 
 // Format recognition only, never authentication or identity evidence. Identity
@@ -420,6 +428,33 @@ function legacyJwt(value: unknown): boolean {
     const [header, payload] = value.split('.').slice(0, 2).map(part => JSON.parse(Buffer.from(part, 'base64url').toString('utf8')))
     return isPlainObj(header) && typeof header.alg === 'string' && header.alg.toLowerCase() !== 'none' && isPlainObj(payload)
   } catch { return false }
+}
+
+/** A per-scope entry an earlier client wrote for the server `key`: an inline
+ *  legacy token, writable, and nothing else but its scope and metadata. */
+function isLegacyScopeEntry(r: unknown, key: string): r is Record<string, unknown> & { scope: string; url: string } {
+  return isPlainObj(r) && typeof r.scope === 'string' && r.scope !== '' &&
+    typeof r.url === 'string' && normalizeEndpointUrl(r.url) === key && !hasUserinfo(r.url) &&
+    !('path' in r) && !('token_env' in r) && !('scopes' in r) && !('enterprise' in r) &&
+    (r.readonly === undefined || r.readonly === false) && legacyJwt(r.token)
+}
+
+/**
+ * The legacy per-scope entries that sit beside a server entry which serves
+ * the same scope, per server (pure; `plur doctor` warns about them, #1954).
+ * Each such scope is served twice, once with a token that has expired or
+ * will. Names the server by origin only.
+ */
+export function legacyScopeEntries(rawStores: unknown[]): Array<{ server: string; scopes: string[] }> {
+  const out: Array<{ server: string; scopes: string[] }> = []
+  for (const s of rawStores) {
+    if (!isPlainObj(s) || !isServerStoreEntry(s) || typeof s.url !== 'string') continue
+    const key = normalizeEndpointUrl(s.url)
+    const served = servedScopes(s)
+    const scopes = rawStores.flatMap(r => (isLegacyScopeEntry(r, key) && served.includes(r.scope) ? [r.scope] : []))
+    if (scopes.length) out.push({ server: safeOrigin(s.url), scopes })
+  }
+  return out
 }
 
 /**
@@ -433,6 +468,8 @@ function legacyJwt(value: unknown): boolean {
 export function registerServerEntry(rawStores: unknown[], reg: ServerRegistration): {
   stores: unknown[]; status: 'added' | 'updated' | 'unchanged'; report: Omit<FoldReport, 'queued_by_scope'>; entry: Record<string, unknown>
   removed: ScopeHolder[]; migratedLegacy: boolean
+  /** One scope per legacy entry `migrateLegacyScopes` replaced, in config order. */
+  migratedLegacyScopes: string[]
 } {
   // One object per position: YAML aliases load as the same object at several
   // positions, and the holders are mapped back to their positions by identity.
@@ -455,10 +492,7 @@ export function registerServerEntry(rawStores: unknown[], reg: ServerRegistratio
   let migratedLegacy = false
   let legacyMetadata: Record<string, unknown> = {}
   if (reg.migrateLegacyPersonal && token && !tokenEnv) {
-    const candidates = rawStores.filter(r => isPlainObj(r) && r.scope === reg.personalScope &&
-      typeof r.url === 'string' && normalizeEndpointUrl(r.url) === key && !hasUserinfo(r.url) &&
-      !('path' in r) && !('token_env' in r) && !('scopes' in r) && !('enterprise' in r) &&
-      (r.readonly === undefined || r.readonly === false) && legacyJwt(r.token) &&
+    const candidates = rawStores.filter(r => isLegacyScopeEntry(r, key) && r.scope === reg.personalScope &&
       keptReason({ ...r, token }, reg.personalScope, token, undefined, false) === null)
     if (candidates.length) {
       const routes = rawStores.filter(r => servedScopes(r).some(scope => scope.toLowerCase() === reg.personalScope.toLowerCase()))
@@ -472,6 +506,21 @@ export function registerServerEntry(rawStores: unknown[], reg: ServerRegistratio
       rawStores = rawStores.map(r => r === candidates[0] ? { ...r as Record<string, unknown>, token } : r)
       migratedLegacy = true
     }
+  }
+  // The same upgrade for the server's other legacy entries (#1954), for the
+  // shared scopes the caller says the new key was granted. Each is given the
+  // new key so that the fold below takes it; one the fold leaves is put back
+  // as it was, so an entry that stays never holds the new key.
+  const input = rawStores
+  const givenKey = new Map<unknown, Record<string, unknown> & { scope: string }>()
+  if (reg.migrateLegacyScopes?.length && token && !tokenEnv) {
+    const granted = new Set(reg.migrateLegacyScopes)
+    rawStores = rawStores.map(r => {
+      if (!isLegacyScopeEntry(r, key) || r.scope.toLowerCase().startsWith('user:') || !granted.has(r.scope)) return r
+      const withKey = { ...r, token }
+      givenKey.set(withKey, r)
+      return withKey
+    })
   }
   let stores: unknown[]
   if (at.length === 0) {
@@ -502,7 +551,13 @@ export function registerServerEntry(rawStores: unknown[], reg: ServerRegistratio
     if (!block || !isDeepStrictEqual(block, merged)) e = { ...e, enterprise: merged }
     stores = rawStores.map((r, j) => (j === i ? e : r))
   }
-  const { stores: folded, report } = foldStoresIntoServerEntry(stores, reg.url, token, tokenEnv)
+  const fold = foldStoresIntoServerEntry(stores, reg.url, token, tokenEnv, new Set([...givenKey.values()].map(r => r.scope)))
+  const report = fold.report
+  const migratedLegacyScopes = [...givenKey].flatMap(([withKey, r]) => (fold.stores.includes(withKey) ? [] : [r.scope]))
+  const folded = fold.stores.map(r => givenKey.get(r) ?? r)
+  // From here the input is the entries as they were, so that an entry which
+  // stays is the same object on both sides (holders, `unchanged`, a re-run).
+  rawStores = input
   const entry = folded[serverEntriesAt(folded, key)[0]] as Record<string, unknown>
   // The compat scope is the one claim registration adds. When another entry
   // already takes the personal scope's writes, this entry must not take them
@@ -578,7 +633,7 @@ export function registerServerEntry(rawStores: unknown[], reg: ServerRegistratio
     }
   }
   const status = at.length === 0 ? 'added' : isDeepStrictEqual(folded, rawStores) ? 'unchanged' : 'updated'
-  return { stores: folded, status, report, entry, removed: [], migratedLegacy }
+  return { stores: folded, status, report, entry, removed: [], migratedLegacy, migratedLegacyScopes }
 }
 
 /**

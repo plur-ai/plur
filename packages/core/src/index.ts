@@ -356,7 +356,7 @@ export { normalizeEndpointUrl } from './store/remote-store.js'
 
 export * from './types.js'
 
-export { acceptDiscoveredScopes, foldStoresIntoServerEntry, PersonalScopeTakenError, SignInHeldError } from './server-discovery.js'
+export { acceptDiscoveredScopes, foldStoresIntoServerEntry, legacyScopeEntries, PersonalScopeTakenError, SignInHeldError } from './server-discovery.js'
 export type { AcceptedDiscovery, DiscoveryStatus, FoldKeptReason, FoldReport, ScopeHolder, ScopeRejection } from './server-discovery.js'
 export type { WriteCheckResult } from './store/remote-store.js'
 

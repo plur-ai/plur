@@ -359,6 +359,16 @@ anchors:
       - >-
         packages/core/test/register-enterprise-server.test.ts::keeps an entry with a different token separate and says
         why
+  packages/core/src/server-discovery.ts#input:
+    kind: guarantee
+    rule: a legacy per-scope entry that stays after a sign-in is put back exactly as it was and never holds the new key
+    tests:
+      - >-
+        packages/core/test/legacy-scope-migration.test.ts::keeps a legacy entry whose settings conflict with the server
+        entry's own settings for the scope
+      - >-
+        packages/core/test/legacy-scope-migration.test.ts::keeps an entry for a scope the new key was not granted,
+        unchanged
   packages/core/src/server-discovery.ts#legacyJwt:
     kind: note
     why: >-
