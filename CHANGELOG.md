@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.1
+
+### Changes
+
+- **`plur doctor` checks the stores themselves, not only the wiring (#1968).** Text and `--json` (`storeProblems`, `versionSplit`, `remoteStores`) now warn, each with the command or edit that fixes it, about: two entries for one server (same address with or without `/sse`) serving the same scope; a key that has expired or expires within 7 days; a path store whose file does not exist; a path store whose memories carry a scope its own scope does not admit, so recall skips them; and an editor's memory server on another version than the CLI. A per-scope remote store now counts as OK only after an authenticated read of the server: when it cannot be reached the overall result is `unverified`, when its key is refused it is `fail`, and under `--no-handshake` it is not checked. Servers are named by origin only; no key, user name or password appears in the output.
+
 ## 0.24.0
 
 Agents get the memories recall finds.
