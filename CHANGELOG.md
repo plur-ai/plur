@@ -120,6 +120,14 @@ questions on two test sets (0.23: 1 and 15). Full notes:
   hooks step is skipped, the file is named and left as it was. (#1897)
 - The MCP server skips the hooks step instead of crashing on a malformed or
   null hooks section. (#1352)
+- A sign-in through an organisation's installer replaces the per-scope
+  entries an earlier setup left for the same server (one per team or project,
+  each with its own sign-in token), for the scopes the new key was granted.
+  Their `covers`, `description` and `sensitivity` move into the server entry,
+  after the installer's backup of `config.yaml`. Until now only the personal
+  entry was replaced, so each team scope was asked twice and one request
+  failed once the old token expired. `plur doctor` names such entries and the
+  fix. `plur login` leaves them as before. (#1954)
 - Releases stage npm packages for passkey approval instead of publishing
   directly. (#1904)
 - Test isolation and cleanup fixes for Codex and doctor tests, and planted-bug
