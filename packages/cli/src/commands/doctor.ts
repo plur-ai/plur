@@ -625,7 +625,7 @@ function findIgnoredDuplicateStores(flags: GlobalFlags): DoctorReport['ignoredDu
 
 /**
  * The legacy per-scope entries beside a server entry (#1954). Reads the raw
- * YAML only. A file that cannot be read or parsed has none here; doctor says
+ * YAML only. An unreadable or unparseable file has none here; doctor says
  * that it could not check config.yaml through `readInvalidConfigKeys`.
  */
 function findLegacyScopeEntries(flags: GlobalFlags): DoctorReport['legacyScopeEntries'] {
