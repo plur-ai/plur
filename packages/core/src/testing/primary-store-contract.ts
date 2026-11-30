@@ -307,7 +307,7 @@ const RULES: Rule[] = [
   },
 ]
 
-/** Run every rule against fresh subjects from `make` and report. Never throws for a broken rule. */
+/** Run every rule against fresh subjects from `make` and report; a broken rule is reported, not thrown. */
 export async function checkPrimaryStoreContract(make: () => Promise<ContractSubject>): Promise<ContractReport> {
   const results: RuleResult[] = []
   for (const rule of RULES) {
