@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.24.1
+
+### Changes
+
+- `plur_session_start` holds its response under 20,000 characters, well under the size at which Claude Code moves a tool result to a file the agent does not read. A new `memory` field says `loaded` (every selected engram is in the response) or `paged`; engrams that do not fit come back, in rank order, from `plur_session_start { task, session_id, page: 2 }`, and long lists (remote scopes, flush warnings, discovery rows) are shortened with their totals. (#1045)
+- Session start (`plur_session_start` and the Claude Code, Cursor and Codex session-start hooks) says once per reason that queued writes will not deliver, with the step `plur doctor` gives (register a writable store, or move the writes to another scope), instead of "retried on the next session start". Writes waiting on an unreachable server keep the retry wording, and flush warnings are one line per reason, not one per write. `plur_session_end` says the same. (#1969)
+
 ## 0.24.0
 
 Agents get the memories recall finds.

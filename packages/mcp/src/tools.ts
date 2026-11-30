@@ -1,8 +1,9 @@
 import { existsSync, unlinkSync } from 'fs'
 import { join, dirname, resolve } from 'path'
 import { homedir } from 'os'
-import { Plur, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeNeedsAction, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig } from '@plur-ai/core'
+import { Plur, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig } from '@plur-ai/core'
 import { folderMapAdvice } from './folder-map-advice.js'
+import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from './session-start-budget.js'
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
 import { RemoteOnlyWriteError, remoteOnlySessionLine, remoteOnlyUnservedNotice, WARM_REMOTE_RECALL_TIMEOUT_MS } from '@plur-ai/core'
 import { PinDeniedError, pinRequestOf } from '@plur-ai/core'
@@ -3709,10 +3710,15 @@ function getAllToolDefinitions(): ToolDefinition[] {
           task: { type: 'string', description: 'What you are working on (triggers engram injection)' },
           tags: { type: 'array', items: { type: 'string' }, description: 'Tags to filter injected engrams' },
           default_scope: { type: 'string', description: 'Default scope for plur_learn calls this session when no explicit scope is provided. Only set this if you want ALL engrams to route to a specific store. Usually, leave unset and pass scope per-engram based on relevance.' },
+          session_id: { type: 'string', description: 'With page: the session whose further memory pages to return (from the first plur_session_start response).' },
+          page: { type: 'number', description: 'A later page (2, 3, …) of a session start whose memory did not fit one response (memory.status "paged"); pass it with session_id. Starts no new session.' },
         },
         required: ['task'],
       },
       handler: async (args, plur) => {
+        // A later page of an earlier start's memory (#1045): no new session,
+        // no flush, no injection.
+        if (args.page !== undefined) return sessionStartPage(String(args.session_id ?? ''), Number(args.page))
         // The injection's deadline counts from when the request arrived, not
         // from after the warm-up below.
         const deadline_at = Date.now() + resolveRecallDeadlineMs()
@@ -3760,9 +3766,10 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // write refusal, no writable store). Read AFTER the flush, so it
         // reports what is still stuck. Best-effort: never fails session start.
         let outbox_needs: OutboxSummary | undefined
+        let outbox_summary: OutboxSummary | undefined
         try {
-          const summary = await plur.outboxSummary()
-          if (summary.needs_action > 0) outbox_needs = summary
+          outbox_summary = await plur.outboxSummary()
+          if (outbox_summary.needs_action > 0) outbox_needs = outbox_summary
         } catch { /* reported via outbox_error when the store itself is the problem */ }
 
         // Surface writable remote scopes so the AI caller knows what's available.
@@ -4150,10 +4157,12 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // is the first tool an agent calls — one line here tells it the
         // gateway exists BEFORE it ever misses a name and concludes the MCP
         // is down. Silent under 'full', where nothing is hidden.
-        if (outbox_needs) {
-          guide += `\n\n⚠️ OUTBOX: ${outbox_needs.needs_action} queued team write(s) cannot be delivered by retrying. `
-            + describeNeedsAction(outbox_needs).join(' ')
-            + ' Tell the user; nothing is dropped automatically. `plur outbox` lists them.'
+        // The queue, short (#1969): writes that will not deliver, one line per
+        // reason with the step `plur doctor` gives; writes only waiting for
+        // the server keep the retry wording.
+        if (outbox_summary) {
+          const lines = describeOutboxForSession(outbox_summary, { retryHint: 'the next session start or plur_sync' })
+          if (lines.length) guide += `\n\n${lines.join('\n')}`
         }
 
         const session_tool_profile = activeToolProfile()
@@ -4196,7 +4205,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             outbox: {
               flushed: outbox_result.flushed,
               pending: outbox_result.failed,
-              warnings: outbox_result.expired_warnings,
+              // One line per reason, not one per write (#1969).
+              warnings: collapseFlushWarnings(outbox_result.expired_warnings),
             },
           } : {}),
           ...(outbox_error ? {
@@ -4225,7 +4235,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // Per-host remote recall degradation from the injection
         // above — attached only when a host is non-ok or scope-narrowed.
         attachRemoteStoreDegradation(sessionResponse, plur)
-        return sessionResponse
+        // Held under the size budget; `memory` says loaded or paged (#1045).
+        return fitSessionStartResponse(sessionResponse)
       },
     },
 
@@ -4576,8 +4587,12 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         // reported as such rather than passed off as empty.
         let unsent = 0
         let outbox_error: string | undefined
+        // Which of them will not deliver until someone acts (#1969): for those
+        // the reply names the step instead of a retry.
+        let unsent_summary: OutboxSummary | undefined
         try {
           unsent = await plur.outboxCount()
+          if (unsent > 0) unsent_summary = await plur.outboxSummary().catch(() => undefined)
         } catch (err) {
           outbox_error = (err as Error).message
         }
@@ -4673,9 +4688,11 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           ...(unsent > 0 ? {
             outbox: {
               pending: unsent,
-              warning:
-                `${unsent} item(s) for a team store have not been sent and stay queued locally. ` +
-                'They are retried on the next session start or plur_sync; plur_outbox lists them.',
+              warning: unsent_summary && unsent_summary.needs_action > 0
+                ? `${unsent} item(s) for a team store have not been sent and stay queued locally. `
+                  + describeOutboxForSession(unsent_summary, { retryHint: 'the next session start or plur_sync' }).join(' ')
+                : `${unsent} item(s) for a team store have not been sent and stay queued locally. ` +
+                  'They are retried on the next session start or plur_sync; plur_outbox lists them.',
             },
           } : {}),
           ...(outbox_error ? {
