@@ -104,6 +104,12 @@ questions on two test sets (0.23: 1 and 15). Full notes:
 - A binary sidecar for the embedding cache, and keyword search tokenises each
   memory once per process. Hooks hand core their deadline and keep a late
   hybrid result instead of injecting nothing.
+- `plur --help` groups the commands by topic (memory, pins, stores, folders,
+  setup, provenance) and lists the internal hook handlers only with
+  `plur --help --all`. In a terminal, `plur --help` and `plur doctor` are in
+  colour: green check marks, red crosses, yellow warnings (`NO_COLOR` turns
+  it off; piped and `--json` output is unchanged). The MCP server gives
+  clients `PLUR` as its display title.
 
 ### Fixes
 

@@ -60,6 +60,10 @@ describe('MCP server (wire protocol)', () => {
     expect(info?.version).toBe('0.23.1')
   })
 
+  it('gives clients PLUR, in capitals, as its display title (0.24 owner request)', () => {
+    expect(client.getServerVersion()?.title).toBe('PLUR')
+  })
+
   // --- Tools ---
 
   it('lists all tools with annotations', async () => {

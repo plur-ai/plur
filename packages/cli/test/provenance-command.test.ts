@@ -8,6 +8,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { helpText } from '../src/help.js'
 
 const SRC = join(__dirname, '../src')
 
@@ -19,7 +20,8 @@ describe('plur provenance is wired up (#980)', () => {
   })
 
   it('appears in the help text, with a line saying what it is for', () => {
-    expect(index).toMatch(/provenance <id\|search>\s+Where a memory came from/)
+    // The help text lives in help.ts since 0.24 (grouped help); read it rendered.
+    expect(helpText('0.0.0', { color: false })).toMatch(/provenance <id\|search>\s+Where a memory came from/)
   })
 
   it('exports the run function the dispatcher calls', () => {
