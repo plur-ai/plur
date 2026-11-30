@@ -1,6 +1,6 @@
 /**
  * `plur --help`: commands grouped by what they are for. In a terminal the
- * headings and command names are coloured; piped, the text is plain. The
+ * headings are bold and command names cyan; piped, the text is plain. The
  * internal hook handlers are listed only with `plur --help --all`.
  */
 import { colorEnabled, paint } from './lib/style.js'
@@ -123,7 +123,7 @@ const GLOBAL_FLAGS: readonly Entry[] = [
 const COLUMN = 28
 
 function renderEntry([cmd, desc, ...more]: Entry, on: boolean, internal: boolean): string[] {
-  const name = internal ? paint('dim', cmd, on) : paint(['bold', 'green'], cmd, on)
+  const name = internal ? paint('dim', cmd, on) : paint('cyan', cmd, on)
   const pad = ' '.repeat(Math.max(1, COLUMN - cmd.length))
   const out = cmd.length > COLUMN - 2
     ? [`  ${name}`, `  ${' '.repeat(COLUMN)}${internal ? paint('dim', desc, on) : desc}`]
@@ -135,18 +135,18 @@ function renderEntry([cmd, desc, ...more]: Entry, on: boolean, internal: boolean
 export function helpText(version: string, opts: { all?: boolean; color?: boolean } = {}): string {
   const on = opts.color ?? colorEnabled()
   const lines: string[] = []
-  lines.push(`${paint('bold', `PLUR v${version}`, on)} ${paint('dim', '— persistent memory for AI agents', on)}`)
+  lines.push(`${paint('bold', `PLUR v${version}`, on)} — persistent memory for AI agents`)
   lines.push('')
-  lines.push(`${paint('bold', 'Usage:', on)} plur ${paint('green', '<command>', on)} ${paint('dim', '[options]', on)}`)
+  lines.push('Usage: plur <command> [options]')
   for (const [title, entries] of SECTIONS) {
     const internal = title.startsWith('Internal')
     if (internal && !opts.all) continue
     lines.push('')
-    lines.push(paint(['bold', 'cyan'], `${title}:`, on))
+    lines.push(paint('bold', `${title}:`, on))
     for (const e of entries) lines.push(...renderEntry(e, on, internal))
   }
   lines.push('')
-  lines.push(paint(['bold', 'cyan'], 'Global flags:', on))
+  lines.push(paint('bold', 'Global flags:', on))
   for (const e of GLOBAL_FLAGS) lines.push(...renderEntry(e, on, false))
   if (!opts.all) {
     lines.push('')
