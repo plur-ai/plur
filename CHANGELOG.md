@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.24.1
+
+### Changes
+
+- **Injection on a primary query store takes its candidates from the store's own searches** (#1913). On a store
+  that searches by keyword and by meaning itself (such as the Postgres store), `inject` and `injectHybrid` ask
+  those searches for a pool sized from the token budget, add the pinned memories and the memories that replace a
+  found one, and select from that pool as before. They no longer read every row on each injection. New optional
+  store methods: `loadPinned(filter)` on the query adapter (implemented by the Postgres store; the read-only guard
+  forwards it). A store without `loadPinned` or `loadByIds`, the file store, PGlite and remote-only folders keep
+  the previous path.
+- **`plur_inject` takes a `mode` argument** (`keyword`, the default, or `hybrid`) (#1894). `plur_inject_hybrid`
+  is a deprecated alias for `plur_inject` with `mode: "hybrid"`: same reply, plus a deprecation line in the log.
+  It is kept for one release.
+
 ## 0.24.0
 
 Agents get the memories recall finds.

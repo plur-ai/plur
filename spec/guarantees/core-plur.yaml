@@ -718,6 +718,24 @@ anchors:
       - packages/core/test/injection-dedup.test.ts::four concurrent processes write ONE event, not four
     promises:
       - PROOF-2
+  packages/core/src/plur/injection.ts#injectionMethods._storeInjectionPool:
+    kind: guarantee
+    rule: >-
+      On a primary store that searches by keyword and by meaning itself and offers the pinned-engram read and the read
+      by id, injection takes its candidates from the store's searches, the pinned rows and the rows that replace a found
+      row; it reads no store row in full (load, loadCached, loadFiltered), and the permitted-scope list still excludes
+      every row outside it.
+    tests:
+      - >-
+        packages/core/test/inject-store-candidates-1913.test.ts::injectHybrid reads no memory in full and asks the
+        store's searches
+      - packages/core/test/inject-store-candidates-1913.test.ts::inject reads no memory in full and asks the store's searches
+      - >-
+        packages/core/test/inject-store-candidates-1913.test.ts::a row outside the allow-list is not injected even when
+        the store returns it
+      - >-
+        packages/core/test/inject-store-candidates-1913.test.ts::a pack memory reaches the injection though the store's
+        searches never return it
   packages/core/src/plur/injection.ts#modelMissing:
     kind: guarantee
     rule: When the embedding model is not on disk, injection runs keyword-only and never starts a download.
