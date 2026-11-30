@@ -1724,6 +1724,62 @@ export function opencodeResolvableLines(oc: Pick<OpencodeReport, 'pluginResolvab
 }
 
 /**
+ * A next step as prose, its commands left to the lines below it: an aside
+ * that only names a command is dropped, and the outbox's own commands are
+ * said in words. Any other command keeps its text, without backticks.
+ */
+export function nextStepProse(next: string): string {
+  return next
+    .replace(/\s*\([^()]*`[^`]+`[^()]*\)/g, '')
+    .replace(/`plur outbox --flush`/g, 'flush the outbox')
+    .replace(/move it with `plur rescope[^`]*`/g, 'move the writes to another scope')
+    .replace(/`/g, '')
+    .replace(/[.\s]+$/, '')
+}
+
+/**
+ * Queued team writes that retrying will not deliver, grouped by why: each
+ * scope once with its count, the next step once per reason, and every
+ * command on its own line so it can be copied.
+ */
+function printOutboxAttention(
+  o: NonNullable<DoctorReport['outbox']>,
+  out: (t: string) => void,
+  command: (c: string) => void,
+): void {
+  const scopes = (o.scopes ?? []) as Array<{ scope: string; count: number; reason?: string; next_step?: string }>
+  if (scopes.length === 0) {
+    for (const line of describeNeedsAction({ ...o })) out(`  ${line}`)
+  } else {
+    const general = (text: string | undefined, scope: string) =>
+      (text ?? '').split(scope).join('<scope>').replace(/ for <scope>/g, '').trim()
+    const groups = new Map<string, { reason: string; next: string; rows: typeof scopes }>()
+    for (const r of scopes) {
+      const reason = general(r.reason, r.scope)
+      const next = general(r.next_step, r.scope)
+      const key = `${reason}\u0000${next}`
+      const g = groups.get(key) ?? { reason, next, rows: [] }
+      g.rows.push(r)
+      groups.set(key, g)
+    }
+    for (const g of groups.values()) {
+      out(`  Will not deliver${g.reason ? ` (${g.reason})` : ''}:`)
+      const width = Math.max(...g.rows.map(r => String(r.count).length))
+      for (const r of [...g.rows].sort((a, b) => b.count - a.count)) {
+        out(`    ${String(r.count).padStart(width)}  ${r.scope}`)
+      }
+      if (g.next) {
+        const commands = [...g.next.matchAll(/`([^`]+)`/g)].map(m => m[1])
+        out(`  Next: ${nextStepProse(g.next)}${commands.length ? ':' : ''}`)
+        for (const c of commands) command(c)
+      }
+    }
+  }
+  out('  Nothing is dropped automatically. To list them:')
+  command('plur outbox')
+}
+
+/**
  * Render the report. Exported for tests: text mode cannot be exercised
  * through a spawned CLI (piped stdout auto-selects JSON), and calling run()
  * in-process would spawn the embedder probe against the test runner's argv.
@@ -1737,7 +1793,20 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   // In a terminal each line is coloured by its mark (✓ green, ✗ red, ⚠
   // yellow); piped or with NO_COLOR the text is exactly as before.
   const color = colorEnabled()
-  const outputText = (t: string) => writeText(paintStatusLine(t, color))
+  // Every `plur …`/`npx …` command a line names is collected for the
+  // copyable "Commands to run" block at the end; a ✗ or ⚠ line turns it on.
+  const fixCommands: string[] = []
+  let problems = false
+  const outputText = (t: string) => {
+    if (/^\s*(✗|⚠)/u.test(t)) problems = true
+    for (const m of t.matchAll(/`((?:plur|npx) [^`]+)`/g)) if (!fixCommands.includes(m[1])) fixCommands.push(m[1])
+    writeText(paintStatusLine(t, color))
+  }
+  // A command on its own line, indented, no backticks: copies cleanly.
+  const command = (c: string) => {
+    if (!fixCommands.includes(c)) fixCommands.push(c)
+    writeText(`      ${paint('cyan', c, color)}`)
+  }
   const outputInfo = (t: string, f?: GlobalFlags) => writeInfo(t, f)
 
   outputInfo(`${paint('bold', 'plur doctor', color)} ${paint('dim', '— Claude Code / Claude Desktop / Cursor / Codex / Antigravity / opencode diagnostic', color)}`, flags)
@@ -1785,10 +1854,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     outputText(`${tick(o.ok)} Outbox: ${o.pending} queued write(s)` + (o.needs_action > 0 ? `, ${o.needs_action} will not deliver by retrying` : heldLines.length > 0 ? ', held on this machine' : ', retrying'))
     if (o.claims_problem) outputText(`  The push-claims folder cannot be written (${o.claims_problem}), so queued writes cannot be sent from here. Check disk space and permissions of the PLUR store's cache folder.`)
     for (const line of heldLines) outputText(`  ${line}`)
-    if (!o.ok) {
-      for (const line of describeNeedsAction({ ...o })) outputText(`  ${line}`)
-      outputText('  Nothing is dropped automatically. `plur outbox` lists them.')
-    }
+    if (!o.ok) printOutboxAttention(o, outputText, command)
   }
   outputText(`${tick(report.mcpRegistered)} plur MCP server registered`)
   const cc = report.claudeCodeMcp
@@ -1909,9 +1975,10 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
 
   if (report.staleEventTimeouts?.length) {
     outputText('')
-    const list = report.staleEventTimeouts.map(s => `${s.event} (${s.timeout}s)`).join(', ')
+    const list = [...new Set(report.staleEventTimeouts.map(s => `${s.event} (${s.timeout}s)`))].join(', ')
     outputText(`⚠  Event hooks have a timeout below ${CLAUDE_INJECT_TIMEOUT_S}s: ${list}.`)
-    outputText('   They still inject (keyword fallback inside the old timeout); run `plur init` to give the meaning-model search its full time.')
+    outputText('   They still inject (keyword fallback inside the old timeout). To give the meaning-model search its full time, run:')
+    command('plur init')
   }
 
   if (report.staleNpxHooks) {
@@ -1972,10 +2039,14 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
 
   if (report.pinOverflow && report.pinOverflow.overflow_count > 0) {
     outputText('')
-    outputText(`⚠  ${formatPinOverflowLine(report.pinOverflow)}`)
-    outputText('   Pins over the share are skipped at injection. Fix: `plur pin` shows each pin\'s cost and')
-    outputText('   priority; raise the priority of the ones that matter, unpin situational ones (`plur pin audit`')
-    outputText('   proposes which), or raise injection_budget / injection.pinned_ratio.')
+    // The command has its own line below, so the sentence does not repeat it.
+    outputText(`⚠  ${formatPinOverflowLine(report.pinOverflow).replace(/\s*—\s*see `plur pin`\.?$/, '.')}`)
+    outputText('   Pins over the share are skipped at injection. Raise the priority of the ones that matter,')
+    outputText('   unpin situational ones, or raise injection_budget / injection.pinned_ratio.')
+    outputText('   See each pin\'s cost and priority:')
+    command('plur pin')
+    outputText('   Ask which pins apply to every task (a proposal; changes nothing):')
+    command('plur pin audit')
   }
 
   if (report.staleContentHashes > 0) {
@@ -2141,6 +2212,13 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
       outputText('       @huggingface/transformers and calls pipeline() once to trigger the')
       outputText('       BGE-small-en-v1.5 download (~130MB).')
     }
+  }
+
+  // Every command the checks above name, in one place, one per line.
+  if (problems && fixCommands.length > 0) {
+    writeText('')
+    writeText(paint('bold', 'Commands to run:', color))
+    for (const c of fixCommands) writeText(`    ${paint('cyan', c, color)}`)
   }
 }
 

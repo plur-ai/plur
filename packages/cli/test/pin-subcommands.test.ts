@@ -85,9 +85,12 @@ describe('plur pin carries the pins subcommands', () => {
   }, 60_000)
 
   it('the help lists the subcommands under pin, not a separate pins command', async () => {
-    const r = await cli(['--help'])
+    // Since 0.24 the overview has one line per command; `plur pin --help`
+    // lists the subcommands (owner review of the help, 2026-11-30).
+    const r = await cli(['pin', '--help'])
     const help = r.stdout + r.stderr
     expect(help).toMatch(/pin review/)
-    expect(help).not.toMatch(/^\s+pins\s/m)
+    const top = await cli(['--help'])
+    expect(top.stdout + top.stderr).not.toMatch(/^\s+pins\s/m)
   }, 60_000)
 })

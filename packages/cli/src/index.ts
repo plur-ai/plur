@@ -1,5 +1,5 @@
 import { shouldOutputJson, outputJson, setQuiet, exit } from './output.js'
-import { helpText } from './help.js'
+import { helpText, commandHelpText } from './help.js'
 import { parseGlobalFlags, createPlur, setCliActor } from './plur.js'
 import { unknownFlagMessage } from './known-flags.js'
 import { exitWhenStoreIdle } from './lib/store-lock-exit.js'
@@ -33,7 +33,9 @@ if (options.includes('--version') || options.includes('-v')) {
 }
 
 if (options.includes('--help') || options.includes('-h') || argv.length === 0) {
-  console.log(helpText(VERSION, { all: options.includes('--all') }))
+  // `plur <command> --help`: that command's forms; otherwise the overview.
+  const named = argv[0] && !argv[0].startsWith('-') ? commandHelpText(VERSION, argv[0]) : null
+  console.log(named ?? helpText(VERSION, { all: options.includes('--all') }))
   process.exit(0)
 }
 
