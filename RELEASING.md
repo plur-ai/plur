@@ -236,6 +236,24 @@ prints the recovery path: check the project history (usually just lag), re-run `
 if the filename is already registered from a partial upload — bump to the next patch, because the
 version is burned and cannot be reused.
 
+## Claude Desktop extension (issue #1970)
+
+The GitHub release carries one asset, `plur-<version>.mcpb`: the Claude
+Desktop extension in `extensions/claude-desktop/`. `release.sh` bumps its
+`manifest.json` with the other version files (step 1), builds and packs it
+before anything is published (step 3.95: `node extensions/claude-desktop/build.mjs`,
+which needs `pnpm build` and the pinned `@anthropic-ai/mcpb` devDependency),
+and attaches it at step 7. A bundle that does not build stops the release with
+nothing published. To attach it by hand to a release that lacks it:
+
+```sh
+node extensions/claude-desktop/build.mjs
+gh release upload v<version> extensions/claude-desktop/dist/plur-<version>.mcpb
+```
+
+Installing it in Claude Desktop on macOS and Windows is a manual check; see
+`extensions/claude-desktop/README.md`.
+
 ## One version for every package
 
 Every PLUR package ships at the release version (owner decision, 0.24.0):

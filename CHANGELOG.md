@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.24.1
+
+### Changes
+
+- **Claude Desktop extension.** Each GitHub release now carries
+  `plur-<version>.mcpb`, a Claude Desktop extension (MCP Bundle) that runs the
+  release's own `@plur-ai/mcp`. It installs in one step, with no
+  `claude_desktop_config.json` editing and no Node.js to install. Its settings
+  connect it to an organisation's PLUR server: a server address and a key (or a
+  key file) give the same server entry `plur login` writes. Remote-only memory
+  keeps Claude Desktop's notes on the team server only. With no settings it
+  keeps memory on this computer. How to install it and hand it out in an
+  organisation: `extensions/claude-desktop/README.md` (#1970).
+
 ## 0.24.0
 
 Agents get the memories recall finds.

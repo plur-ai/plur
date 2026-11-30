@@ -777,6 +777,17 @@ node -e "
 sed -i '' "s#@plur-ai/cli@[^ ]*#@plur-ai/cli@$VERSION#" plugins/plur/scripts/run-hook.sh
 echo "  ✓ plugins/plur (Claude directory plugin version and npx pins)"
 
+# Claude Desktop extension: the bundle runs the server of this release, so its
+# manifest carries the same version (desktop-extension.test.ts guards it).
+node -e "
+  const fs = require('fs');
+  const path = './extensions/claude-desktop/manifest.json';
+  const m = JSON.parse(fs.readFileSync(path, 'utf8'));
+  m.version = '$VERSION';
+  fs.writeFileSync(path, JSON.stringify(m, null, 2) + '\n');
+"
+echo "  ✓ extensions/claude-desktop/manifest.json (Claude Desktop extension version)"
+
 # Hermes pyproject.toml
 sed -i '' "s/^version = \".*\"/version = \"$VERSION\"/" packages/hermes/pyproject.toml
 echo "  ✓ packages/hermes/pyproject.toml"
@@ -1228,6 +1239,20 @@ if ! bash "$REPO_ROOT/scripts/smoke-release.sh"; then
 fi
 echo ""
 
+# --- Step 3.95: Claude Desktop extension ---
+# Built here, before anything irreversible, so a bundle that does not pack
+# stops the release; attached to the GitHub release at Step 7. The output
+# (extensions/claude-desktop/dist/) is gitignored, so Step 4 does not commit it.
+echo "--- Step 3.95: Claude Desktop extension ---"
+MCPB_FILE="$REPO_ROOT/extensions/claude-desktop/dist/plur-$VERSION.mcpb"
+if ! node "$REPO_ROOT/extensions/claude-desktop/build.mjs" > /dev/null || [ ! -f "$MCPB_FILE" ]; then
+  echo "FAIL: the Claude Desktop extension did not build. Nothing has been published."
+  echo "  Reproduce with: node extensions/claude-desktop/build.mjs"
+  exit 1
+fi
+echo "  ✓ $(basename "$MCPB_FILE") ($(du -h "$MCPB_FILE" | cut -f1))"
+echo ""
+
 # --- 4. Commit + tag + push ---
 echo "--- Step 4: Git ---"
 # The tree was verified clean at Step 0, but build + tests + smoke ran for
@@ -1529,7 +1554,8 @@ RELEASE_NOTES=$(awk -v v="$VERSION" '$0 ~ "^## "v{p=1; next} /^## [0-9]/{if(p)ex
 if [ -z "$RELEASE_NOTES" ]; then
   RELEASE_NOTES="Release v$VERSION — see CHANGELOG.md for details."
 fi
-gh release create "v$VERSION" --title "v$VERSION" --notes "$RELEASE_NOTES" 2>&1 | tail -1
+# The Claude Desktop extension built at Step 3.95 is the release's one asset.
+gh release create "v$VERSION" --title "v$VERSION" --notes "$RELEASE_NOTES" "$MCPB_FILE" 2>&1 | tail -1
 echo ""
 
 # --- 7b. Publish to the official MCP Registry ---
