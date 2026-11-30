@@ -3,7 +3,7 @@
  *
  * A host may cap one tool result. Claude Code moves a result over its cap
  * (25,000 tokens by default for MCP tools) to a file and gives the model a
- * short note instead, so the injected memory is retrieved but never read, and
+ * short note instead, so the injected memory is retrieved but not read, and
  * the call still looks like a normal start. One reported response was 102,441
  * characters; another was about 80,000.
  *
