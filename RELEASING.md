@@ -236,21 +236,19 @@ prints the recovery path: check the project history (usually just lag), re-run `
 if the filename is already registered from a partial upload — bump to the next patch, because the
 version is burned and cannot be reused.
 
-## Independent version tracks
+## One version for every package
 
-`core` / `mcp` / `cli` / `migrate` / `hermes` / `python` bump together on the
-release version. Three packages do not, and are only touched when their flag is
-passed:
+Every PLUR package ships at the release version (owner decision, 0.24.0):
+`core` / `mcp` / `cli` / `migrate` / `hermes` / `python` and the adapters
+`@plur-ai/claw`, `@plur-ai/dsh` and `@plur-ai/opencode`. `release.sh` bumps,
+stages and promotes the adapters with every release. `--claw`, `--dsh` and
+`--opencode` still override one adapter's version, for an exceptional release
+only. `plur-langchain` ships on its own schedule (manual).
 
-| Track | Flag | Why it is independent |
-|---|---|---|
-| `@plur-ai/claw` | `--claw <ver>` | ClawHub publish + plugin lifecycle; lockstep bumps would regress its npm version |
-| `@plur-ai/dsh` | `--dsh <ver>` | Pinned to a pre-1.0 DeepSeek Harness line; moves on that ecosystem's cadence |
-| `@plur-ai/opencode` | `--opencode <ver>` | opencode plugin lifecycle, currently 0.1.0; lockstep bumps would churn its npm version for releases that don't touch it |
-| `plur-langchain` | (manual) | Ships on its own schedule |
-
-Each track's files are listed in `CLAUDE.md` under "Version bumps". A partial bump
-is caught by that package's own manifest test, not at publish time.
+Each adapter's version files are listed in `CLAUDE.md` under "Version bumps". A
+partial bump is caught by that package's own manifest test, and
+`scripts/test/adapter-version-parity.test.ts` fails when an adapter is not at
+core's version.
 
 ### Plugins depend on core by range (#1831)
 

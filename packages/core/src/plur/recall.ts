@@ -1,4 +1,5 @@
 import { agenticSearch } from '../agentic-search.js'
+import { applyFeedbackOrder } from '../feedback-order.js'
 import { reactivate } from '../decay.js'
 import { embedderStatus, embeddingSearch, embeddingSearchWithScores, resetEmbedder, semanticModelState, type EmbedderStatus, type SimilarityResult } from '../embeddings.js'
 import { legacyStorePrefix, matchLegacyPackId, packEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
@@ -330,13 +331,29 @@ export interface RecallMethods {
    * deadline it waits for the lock as every writer does.
    */
   /** @internal */
-  _bookkeepingWithinDeadline(deadlineAt: number | undefined, body: (tooLate: () => boolean) => Promise<void>): Promise<void>
+  _bookkeepingWithinDeadline(deadlineAt: number | undefined, body: (tooLate: () => boolean) => Promise<void>, minRemainingMs?: number): Promise<void>
 
   /** Reactivate accessed engrams and update co-access associations.
    *  `lockWaitMs`: give up — skip the refresh — when the store lock is
    *  not taken within that time. Unset: wait as every writer does. */
   /** @internal */
   _reactivateResults(results: Engram[], opts?: { lockWaitMs?: number; deadlineAt?: number; cancel?: { abandoned: boolean } }): Promise<void>
+
+  /**
+   * Recall's local ranking (the search `recall` runs, and the one unified
+   * injection runs, overhaul W1): BM25 over the rewritten query and the
+   * meaning leg fused by RRF (PGLite's vector leg when that index is active),
+   * intent routing, then the reranker when one is given. Writes nothing to
+   * the store. Returns the top `limit`; `searchOpts.onRanking` sees the whole
+   * fused list (YAML path; the PGLite path returns the top `limit` only).
+   */
+  /** @internal */
+  _localHybridRanking(query: string, filtered: Engram[], limit: number, opts: {
+      rerank?: RerankOptions
+      intent?: { intent: QueryIntent; profile: IntentRoutingProfile }
+      searchOpts?: Parameters<typeof hybridSearchWithMeta>[5]
+      restrict?: Pick<RecallOptions, 'scope' | 'scopes'>
+    }): Promise<HybridSearchResult>
 }
 
 export const recallMethods: RecallMethods & ThisType<Plur> = {
@@ -614,7 +631,11 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
         const reason: DegradedReason = storeFallback
         result = { ...result, degraded_reason: result.degraded_reason ?? reason, embedderError: result.embedderError ?? Plur.DEGRADED_MESSAGES[reason] }
       }
-      return result
+      // Feedback is part of hybrid recall's ranking, the store's own searches
+      // included (owner decision 2026-11-22); injection applies it too.
+      // Keyword-only and semantic-only recall do not apply it yet.
+      const reordered = applyFeedbackOrder(result.engrams, e => e)
+      return reordered === result.engrams ? result : { ...result, engrams: reordered }
     }
     // The local pipeline (store load, embedder, reranker) is bounded by
     // the same deadline. Past it the reply carries the remote rows and says
@@ -1330,13 +1351,13 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     if (!waited.done) cancel.abandoned = true
   },
 
-  async _bookkeepingWithinDeadline(deadlineAt: number | undefined, body: (tooLate: () => boolean) => Promise<void>): Promise<void> {
+  async _bookkeepingWithinDeadline(deadlineAt: number | undefined, body: (tooLate: () => boolean) => Promise<void>, minRemainingMs = 0): Promise<void> {
     if (deadlineAt === undefined || !Number.isFinite(deadlineAt)) {
       await this._withStoreLock(this.paths.engrams, () => body(() => false))
       return
     }
     const remaining = deadlineAt - Date.now()
-    if (!(remaining > 0)) return
+    if (!(remaining > 0) || remaining < minRemainingMs) return
     let abandoned = false
     const tooLate = (): boolean => abandoned || Date.now() >= deadlineAt
     const locked = this._withStoreLock(this.paths.engrams, async () => {
@@ -1502,5 +1523,50 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     // Taken (or settled): the refresh runs to its end — the caller decides
     // how long the reply waits for it.
     await locked
+  },
+
+  async _localHybridRanking(
+    query: string,
+    filtered: Engram[],
+    limit: number,
+    opts: {
+      rerank?: RerankOptions
+      intent?: { intent: QueryIntent; profile: IntentRoutingProfile }
+      searchOpts?: Parameters<typeof hybridSearchWithMeta>[5]
+      restrict?: Pick<RecallOptions, 'scope' | 'scopes'>
+    },
+  ): Promise<HybridSearchResult> {
+    const { rerank, intent, searchOpts } = opts
+    // When intent routing is on we over-fetch from the hybrid call WITHOUT the
+    // reranker, apply intent routing, then run the reranker on the routed set.
+    // When intent is off the hybrid call handles reranking inline so the
+    // PGLite and JSON paths stay symmetric.
+    const intentLimit = intent ? Math.max(limit * 2, limit + 10) : limit
+    // remote-only: the PGLite index mirrors the personal store; rank in memory.
+    // A keyword-only ranking (semantic: false) never needs the vector index.
+    const pglite = this._remoteOnly || searchOpts?.semantic === false ? null : this.pgliteAdapter
+    let result: HybridSearchResult
+    if (intent) {
+      result = pglite
+        ? await this._pgliteHybridRecall(query, intentLimit, filtered, undefined, opts.restrict)
+        : await hybridSearchWithMeta(filtered, query, intentLimit, this.paths.root, undefined, searchOpts)
+      let routed = applyIntentRouting(result.engrams, intent.profile)
+      let rerankedCount = result.reranked
+      if (rerank) {
+        const reranked = await applyReranker(routed, query, rerank)
+        routed = reranked.engrams
+        rerankedCount = reranked.count
+      }
+      result = { ...result, engrams: routed.slice(0, limit), reranked: rerankedCount }
+    } else if (pglite) {
+      result = await this._pgliteHybridRecall(query, limit, filtered, rerank, opts.restrict)
+    } else {
+      result = await hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, searchOpts)
+    }
+    // Feedback is part of recall's ranking (owner decision 2026-11-22): it
+    // nudges the finished order, so recall and unified injection — which
+    // takes this order — rank the same way.
+    const reordered = applyFeedbackOrder(result.engrams, e => e)
+    return reordered === result.engrams ? result : { ...result, engrams: reordered }
   },
 }
