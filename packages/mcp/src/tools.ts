@@ -1191,6 +1191,85 @@ function _recordInjectionTelemetry(session_id: string | undefined, injected_pack
   }
 }
 
+const INJECT_HYBRID_DEPRECATION =
+  'plur_inject_hybrid is deprecated since 0.24.1 — use plur_inject with mode: "hybrid". This alias will be removed in 0.25.'
+
+/**
+ * The canonical `plur_inject` handler (#1894). Hoisted so the deprecated
+ * `plur_inject_hybrid` alias forwards to it with `mode: 'hybrid'` instead of
+ * keeping a second copy of the hybrid branch.
+ */
+const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
+  if (args.mode === 'hybrid') {
+    // One deadline from handler entry, as plur_recall.
+    const deadline_at = Date.now() + resolveRecallDeadlineMs()
+    // An ambiguous/absent session passes NO_SESSION (no session default).
+    const session_id = _resolveWriteSession(args, plur)
+    const result = await plur.injectHybrid(args.task as string, {
+      budget: args.budget as number | undefined,
+      scope: args.scope as string | undefined,
+      source: 'inject',
+      session_id,
+      deadline_at,
+      // The dialing context follows the same rule as writes — the
+      // workspace's scope when the session has no default of its own.
+      // session_id above stays the caller's for attribution.
+      dial_session: await _readSession(args, plur),
+    })
+    _recordInjectionTelemetry(session_id, result.injected_packs)
+    const response: Record<string, unknown> = {
+      // See plur_inject — every section injected_ids covers is in the reply.
+      constraints: result.constraints,
+      directives: result.directives,
+      consider: result.consider,
+      count: result.count,
+      tokens_used: result.tokens_used,
+      injected_ids: result.injected_ids,
+      // A degraded injection says so; otherwise the mode is 'hybrid'.
+      mode: result.mode === 'hybrid-degraded' ? 'hybrid-degraded' : 'hybrid',
+      ...(result.degraded_reason ? { degraded_reason: result.degraded_reason } : {}),
+      ...((result.mode === 'hybrid-degraded' || result.degraded_reason) && result.embedder_error ? { embedder_error: result.embedder_error } : {}),
+      // Unresolved-tension warnings — flag contradicted context
+      ...(result.warnings ? { warnings: result.warnings } : {}),
+      // Pinned engrams that did not fit. `pinned: true` reads as a
+      // promise; it is priority-subject-to-capacity, and a caller must be
+      // able to see what it did not get.
+      ...(result.omitted_pinned?.length ? { omitted_pinned: result.omitted_pinned } : {}),
+    }
+    // Per-host remote degradation — only when non-ok.
+    attachRemoteStoreDegradation(response, plur)
+    // What the server leg did on THIS call.
+    attachRecallReport(response, result)
+    return response
+  }
+  // An ambiguous/absent session passes NO_SESSION (no session default).
+  const session_id = _resolveWriteSession(args, plur)
+  const result = await plur.inject(args.task as string, {
+    budget: args.budget as number | undefined,
+    scope: args.scope as string | undefined,
+    source: 'inject',
+    session_id,
+  })
+  _recordInjectionTelemetry(session_id, result.injected_packs)
+  return {
+    // The constraints section is part of what injected_ids lists (and
+    // what the store records as injected), so it must be in the reply.
+    // First, as in plur_session_start: prohibitions are read first.
+    constraints: result.constraints,
+    directives: result.directives,
+    consider: result.consider,
+    count: result.count,
+    tokens_used: result.tokens_used,
+    injected_ids: result.injected_ids,
+    // Unresolved-tension warnings — flag contradicted context
+    ...(result.warnings ? { warnings: result.warnings } : {}),
+    // Pinned engrams that did not fit. `pinned: true` reads as a
+    // promise; it is priority-subject-to-capacity, and a caller must be
+    // able to see what it did not get.
+    ...(result.omitted_pinned?.length ? { omitted_pinned: result.omitted_pinned } : {}),
+  }
+}
+
 export type ToolProfile = 'full' | 'lean' | 'cursor'
 
 // Cursor caps a workspace at ~40 MCP tools, so its profile exposes the day-to-day tools plus every
@@ -2223,52 +2302,26 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
     {
       name: 'plur_inject',
-      description: 'Get a scored context injection for a task — returns directives and considerations within token budget',
-      annotations: { title: 'Inject (BM25)', readOnlyHint: true, idempotentHint: true },
+      description: 'Get a scored context injection for a task — returns directives and considerations within token budget. mode "keyword" (default): BM25 only, local store only; mode "hybrid": BM25 + embeddings, plus the live team-store leg when one is configured (falls back to BM25 if embeddings are unavailable).',
+      annotations: { title: 'Inject', readOnlyHint: true, idempotentHint: true },
       inputSchema: {
         type: 'object',
         properties: {
           task: { type: 'string', description: 'The task description to inject context for' },
+          mode: { type: 'string', enum: ['keyword', 'hybrid'], description: 'Selection mode — keyword (default): BM25 only, local store only; hybrid: BM25 + embeddings and the team-store leg, with mode/degraded_reason/remote fields in the reply.' },
           budget: { type: 'number', description: 'Token budget for injection (default 2000)' },
           scope: { type: 'string', description: 'Scope filter for engram selection' },
           session_id: { type: 'string', description: 'Session this injection belongs to (from plur_session_start). Optional when one session is open. With none or several open and no session_id, no session default applies and the injection is not attributed to any session.' },
         },
         required: ['task'],
       },
-      handler: async (args, plur) => {
-        // An ambiguous/absent session passes NO_SESSION (no session default).
-        const session_id = _resolveWriteSession(args, plur)
-        const result = await plur.inject(args.task as string, {
-          budget: args.budget as number | undefined,
-          scope: args.scope as string | undefined,
-          source: 'inject',
-          session_id,
-        })
-        _recordInjectionTelemetry(session_id, result.injected_packs)
-        return {
-          // The constraints section is part of what injected_ids lists (and
-          // what the store records as injected), so it must be in the reply.
-          // First, as in plur_session_start: prohibitions are read first.
-          constraints: result.constraints,
-          directives: result.directives,
-          consider: result.consider,
-          count: result.count,
-          tokens_used: result.tokens_used,
-          injected_ids: result.injected_ids,
-          // Unresolved-tension warnings — flag contradicted context
-          ...(result.warnings ? { warnings: result.warnings } : {}),
-          // Pinned engrams that did not fit. `pinned: true` reads as a
-          // promise; it is priority-subject-to-capacity, and a caller must be
-          // able to see what it did not get.
-          ...(result.omitted_pinned?.length ? { omitted_pinned: result.omitted_pinned } : {}),
-        }
-      },
+      handler: injectHandler,
     },
 
     {
       name: 'plur_inject_hybrid',
-      description: 'Hybrid injection — BM25 + embeddings for better context selection. Falls back to BM25 if embeddings unavailable. Best default for injection.',
-      annotations: { title: 'Inject (hybrid)', readOnlyHint: true, idempotentHint: true },
+      description: '[Deprecated since 0.24.1 — use plur_inject with mode: "hybrid". Alias kept for one release.] Hybrid injection — BM25 + embeddings for better context selection. Falls back to BM25 if embeddings unavailable.',
+      annotations: { title: 'Inject (hybrid) [deprecated alias]', readOnlyHint: true, idempotentHint: true },
       inputSchema: {
         type: 'object',
         properties: {
@@ -2279,47 +2332,11 @@ function getAllToolDefinitions(): ToolDefinition[] {
         },
         required: ['task'],
       },
+      // True forwarder: the reply is exactly plur_inject's with mode "hybrid";
+      // the deprecation goes to the log, not into the reply.
       handler: async (args, plur) => {
-        // One deadline from handler entry, as plur_recall.
-        const deadline_at = Date.now() + resolveRecallDeadlineMs()
-        // An ambiguous/absent session passes NO_SESSION (no session default).
-        const session_id = _resolveWriteSession(args, plur)
-        const result = await plur.injectHybrid(args.task as string, {
-          budget: args.budget as number | undefined,
-          scope: args.scope as string | undefined,
-          source: 'inject',
-          session_id,
-          deadline_at,
-          // The dialing context follows the same rule as writes — the
-          // workspace's scope when the session has no default of its own.
-          // session_id above stays the caller's for attribution.
-          dial_session: await _readSession(args, plur),
-        })
-        _recordInjectionTelemetry(session_id, result.injected_packs)
-        const response: Record<string, unknown> = {
-          // See plur_inject — every section injected_ids covers is in the reply.
-          constraints: result.constraints,
-          directives: result.directives,
-          consider: result.consider,
-          count: result.count,
-          tokens_used: result.tokens_used,
-          injected_ids: result.injected_ids,
-          // A degraded injection says so; otherwise the mode is 'hybrid'.
-          mode: result.mode === 'hybrid-degraded' ? 'hybrid-degraded' : 'hybrid',
-          ...(result.degraded_reason ? { degraded_reason: result.degraded_reason } : {}),
-          ...((result.mode === 'hybrid-degraded' || result.degraded_reason) && result.embedder_error ? { embedder_error: result.embedder_error } : {}),
-          // Unresolved-tension warnings — flag contradicted context
-          ...(result.warnings ? { warnings: result.warnings } : {}),
-          // Pinned engrams that did not fit. `pinned: true` reads as a
-          // promise; it is priority-subject-to-capacity, and a caller must be
-          // able to see what it did not get.
-          ...(result.omitted_pinned?.length ? { omitted_pinned: result.omitted_pinned } : {}),
-        }
-        // Per-host remote degradation — only when non-ok.
-        attachRemoteStoreDegradation(response, plur)
-        // What the server leg did on THIS call.
-        attachRecallReport(response, result)
-        return response
+        console.error('[plur:warning]', INJECT_HYBRID_DEPRECATION)
+        return await injectHandler({ ...args, mode: 'hybrid' }, plur)
       },
     },
 
