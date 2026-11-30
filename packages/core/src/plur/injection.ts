@@ -876,7 +876,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     if (semantic) {
       let early: Engram[] | undefined
       // Set once the deadline has passed: the abandoned search may still
-      // finish in the background and must not change this injection's rows.
+      // finish in the background; its late rows are ignored for this injection.
       let abandoned = false
       const call = this._primaryHybridRecall(store, query, size, undefined, restrict, undefined, kw => { if (!abandoned) early = kw }, {
         lexicalQuery: lexical,
