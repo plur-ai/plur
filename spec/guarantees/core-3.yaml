@@ -371,6 +371,15 @@ anchors:
       - >-
         packages/core/test/register-enterprise-server.test.ts::refuses to claim a personal scope another entry already
         serves (another server), writing nothing
+  packages/core/src/server-discovery.ts#input:
+    kind: guarantee
+    rule: >-
+      the installer's legacy upgrade (#1954) never leaves the new key on an entry that stays; a legacy entry the fold
+      keeps is written back exactly as it was, old token included
+    tests:
+      - >-
+        packages/core/test/legacy-scope-migration.test.ts::keeps a legacy entry whose settings conflict with the server
+        entry's own settings for the scope
   packages/core/src/server-discovery.ts#ScopeHolder:
     kind: guarantee
     rule: an entry named as holding the personal scope shows only the url origin, never a user name, password or key
