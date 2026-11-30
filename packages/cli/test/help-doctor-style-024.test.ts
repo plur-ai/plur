@@ -12,7 +12,7 @@ import { builtCliPath } from './helpers/built-cli.js'
 import { isolatedHomeEnv } from './helpers/isolated-env.js'
 import { ptyAvailable, runInPty } from './helpers/pty.js'
 import { paintStatusLine, paint, tildify, colorEnabled } from '../src/lib/style.js'
-import { helpText } from '../src/help.js'
+import { helpText, commandHelpText } from '../src/help.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 const ESC = '\u001b['
@@ -30,10 +30,25 @@ describe('plur --help', () => {
   it('groups commands under headings and names PLUR', () => {
     const out = help(['--help'])
     expect(out).toMatch(/^PLUR v\d+\.\d+\.\d+ — persistent memory for AI agents/)
-    for (const h of ['Memory:', 'Pins:', 'Stores, teams and packs:', 'Folders:', 'Setup and health:', 'Provenance and integrity:', 'Global flags:']) {
+    for (const h of ['Memory:', 'Stores, teams and folders:', 'Setup and health:', 'Provenance and integrity:', 'Global flags:']) {
       expect(out).toContain(h)
     }
     expect(out).toMatch(/^ {2}recall <query> +Search engrams$/m)
+  })
+
+  it('shows one line per command; `plur <command> --help` shows its forms', () => {
+    const top = help(['--help'])
+    expect(top).toMatch(/^ {2}pin +Pin an engram, or manage the pinned set/m)
+    expect(top).not.toMatch(/^ {2}pin review/m)
+    expect(top).toContain('plur <command> --help')
+    const pin = help(['pin', '--help'])
+    expect(pin).toMatch(/^plur pin — /)
+    expect(pin).toMatch(/^ {2}pin review +Pending pin requests/m)
+    expect(pin).toMatch(/^ {2}pin undo <change-id>/m)
+    expect(help(['unpin', '--help'])).toMatch(/^plur pin — /)
+    expect(help(['stores', '--help'])).toMatch(/^ {2}stores add --url <u>/m)
+    // An unknown name falls back to the overview.
+    expect(help(['no-such-command', '--help'])).toMatch(/^PLUR v/)
   })
 
   it('lists the internal hook handlers only with --all', () => {
@@ -61,7 +76,7 @@ describe('plur --help', () => {
       const hasDesc = / {2,}\S/.test(line.slice(2)) || /^ {30}\S/.test(lines[i + 1] ?? '')
       expect(hasDesc, line).toBe(true)
     })
-    expect(text).toContain('pin review')
+    expect(commandHelpText('9.9.9', 'pin', { color: false })).toContain('pin review')
   })
 })
 

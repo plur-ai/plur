@@ -24,8 +24,6 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
     ["promote <id>", "Promote an engram to active"],
     ["tensions [--scan]", "List or scan for engram contradictions"],
     ["audit [--source X]", "Audit working memory (claude-code|claw|hermes) for conflicts vs engrams"],
-  ]],
-  ["Pins", [
     ["pin <id> / unpin <id>", "Pin or unpin an engram (the owner's pin; [--scope <s>])"],
     ["pin", "Pinned set: priority, cost, the pinned share, what does not fit,", "and pending pin requests [--budget N]"],
     ["pin priority <id> <n>", "Set a pin's priority (1-100, higher loads first)"],
@@ -34,7 +32,7 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
     ["pin apply <file>", "Apply a reviewed proposal, journalled [--limit N] --yes"],
     ["pin undo <change-id>", "Undo a pin apply"],
   ]],
-  ["Stores, teams and packs", [
+  ["Stores, teams and folders", [
     ["sync", "Cross-device sync"],
     ["packs list", "List installed packs"],
     ["packs install <source>", "Install engram pack (--force: accept an integrity mismatch)"],
@@ -54,8 +52,6 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
     ["outbox", "Show team-scoped writes queued for an unreachable store", "[--flush] to retry them now"],
     ["login <host>", "Sign this device in to a PLUR server and save it (device flow)"],
     ["login --status", "Enterprise token validity per host (probe + expiry)"],
-  ]],
-  ["Folders", [
     ["folders list", "Your per-folder decisions (~/.plur/folders.yaml)"],
     ["folders repair [--yes]", "Fix a broken folders.yaml: shows the change, asks, keeps a backup"],
     ["folders set <folder>", "--scope <s> | --on | --off | --ask  [--trusted|--no-trusted] [--nonce <n>]"],
@@ -122,6 +118,58 @@ const GLOBAL_FLAGS: readonly Entry[] = [
 
 const COLUMN = 28
 
+/**
+ * One line per command at the top level. A command with several forms
+ * (subcommands, alternative flags) gets a summary that names them; its full
+ * forms are in `plur <command> --help`. `unpin` is shown under `pin`.
+ */
+const SUMMARY: Record<string, string> = {
+  pin: 'Pin an engram, or manage the pinned set (priority, review, audit, apply, undo)',
+  packs: 'Engram packs (list, install, export, migrate-integrity)',
+  rescope: 'Move engrams to another scope, or plan scopes for global ones (--plan, --apply, --undo)',
+  stores: 'Configured stores (list, add, add --url, prune)',
+  remote: "This folder's team-store connection (show it, or connect with --url)",
+  scopes: 'Shared scopes you may register (register, dismiss, --reoffer)',
+  folders: 'Per-folder memory decisions (list, set, rm, repair)',
+  login: 'Sign this device in to a PLUR server (--status: token validity per host)',
+  init: 'Wire PLUR into detected harnesses (Claude Code, Cursor, Codex, Antigravity)',
+  doctor: 'Diagnose the PLUR setup in every detected harness (--codex: Codex only)',
+  verify: 'Verify the history chain, or a session manifest (--manifest)',
+  keys: 'Signing keys (init, list)',
+}
+
+const head = (e: Entry): string => e[0].split(' ')[0]
+
+/** The top-level rows: one per command, in the section's order. */
+function topLevel(entries: readonly Entry[]): Entry[] {
+  const out: Entry[] = []
+  const seen = new Set<string>()
+  for (const e of entries) {
+    const name = head(e)
+    if (seen.has(name)) continue
+    seen.add(name)
+    const forms = entries.filter(x => head(x) === name)
+    if (forms.length === 1 && !SUMMARY[name]) out.push([e[0], e[1]])
+    else out.push([name, SUMMARY[name] ?? e[1]])
+  }
+  return out
+}
+
+/** Every form of one command, with its options, or null for an unknown name. */
+export function commandHelpText(version: string, name: string, opts: { color?: boolean } = {}): string | null {
+  const on = opts.color ?? colorEnabled()
+  const key = name === 'unpin' ? 'pin' : name
+  for (const [title, entries] of SECTIONS) {
+    const forms = entries.filter(e => head(e) === key)
+    if (forms.length === 0) continue
+    const lines = [`${paint('bold', `plur ${key}`, on)} — ${SUMMARY[key] ?? forms[0][1]}`, '', paint('bold', 'Usage:', on)]
+    for (const e of forms) lines.push(...renderEntry(e, on, title.startsWith('Internal')))
+    lines.push('', 'Global flags (`plur --help`) work with every command.')
+    return lines.join('\n')
+  }
+  return null
+}
+
 function renderEntry([cmd, desc, ...more]: Entry, on: boolean, internal: boolean): string[] {
   const name = internal ? paint('dim', cmd, on) : paint('cyan', cmd, on)
   const pad = ' '.repeat(Math.max(1, COLUMN - cmd.length))
@@ -143,14 +191,13 @@ export function helpText(version: string, opts: { all?: boolean; color?: boolean
     if (internal && !opts.all) continue
     lines.push('')
     lines.push(paint('bold', `${title}:`, on))
-    for (const e of entries) lines.push(...renderEntry(e, on, internal))
+    for (const e of internal ? entries : topLevel(entries)) lines.push(...renderEntry(e, on, internal))
   }
   lines.push('')
   lines.push(paint('bold', 'Global flags:', on))
   for (const e of GLOBAL_FLAGS) lines.push(...renderEntry(e, on, false))
-  if (!opts.all) {
-    lines.push('')
-    lines.push(paint('dim', 'Internal hook handlers are listed with `plur --help --all`.', on))
-  }
+  lines.push('')
+  lines.push(`Run ${paint('cyan', 'plur <command> --help', on)} for a command's subcommands and options.`)
+  if (!opts.all) lines.push(paint('dim', 'Internal hook handlers are listed with `plur --help --all`.', on))
   return lines.join('\n')
 }
