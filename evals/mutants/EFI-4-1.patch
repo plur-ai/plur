@@ -1,8 +1,10 @@
+diff --git a/packages/cli/src/commands/hook-codex-session-start.ts b/packages/cli/src/commands/hook-codex-session-start.ts
+index b161517b..e666ddf2 100644
 --- a/packages/cli/src/commands/hook-codex-session-start.ts
 +++ b/packages/cli/src/commands/hook-codex-session-start.ts
-@@ -82,7 +82,7 @@
+@@ -72,7 +72,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
          ? `${projectRemoteRefusalNotice(projectRemote.refusedFrom, plur.storageRoot)}\n\n`
-         : ''
+         : projectRemote.withheldUrl ? `${projectRemoteWithheldNotice(projectRemote.withheldUrl)}\n\n` : ''
        // remote-only: where memory goes, and that the team server did not answer.
 -      const serverLines = input.source === 'compact' ? [] : await cachedServerLines(plur, dir, policy)
 +      const serverLines = input.source !== 'compact' ? [] : await cachedServerLines(plur, dir, policy)
