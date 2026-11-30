@@ -79,6 +79,7 @@ describe('plur doctor: commands to run are easy to copy', () => {
     expect(text).toMatch(/^ {4} 1 {2}group:a\/one$/m)
     expect(text.match(/Next: /g)).toHaveLength(1)
     expect(text).not.toMatch(/Next: .*`/)
+    expect(text).toContain('  Next: register a writable store in config.yaml, then flush the outbox; or move the writes to another scope:')
     for (const c of ['plur stores list', 'plur outbox --flush', 'plur rescope <id> --to <other scope>', 'plur outbox']) {
       expect(text).toMatch(new RegExp(`^ {6}${c.replace(/[<>]/g, m => m)}$`, 'm'))
     }
@@ -105,6 +106,8 @@ describe('plur doctor: commands to run are easy to copy', () => {
     expect(block).toMatch(/^ {4}plur init$/m)
     expect(block).toMatch(/^ {4}plur pin$/m)
     expect(block).toMatch(/^ {4}plur pin audit$/m)
+    // The warning sentence does not repeat the command that has its own line.
+    expect(text).toMatch(/^⚠ {2}2 of 3 pinned engrams .*are not loaded\.$/m)
   })
 
   it('prints no command block when every check passes', async () => {

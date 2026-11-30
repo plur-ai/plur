@@ -30,15 +30,6 @@ anchors:
   packages/cli/src/commands/doctor.ts#checkEmbedder.env:
     kind: note
     why: Explains why the probe child gets a marker variable; the refusal itself lives in the probe command.
-  packages/cli/src/commands/doctor.ts#printOutboxAttention:
-    kind: guarantee
-    rule: >-
-      Queued team writes that retrying will not deliver are grouped by reason, each scope listed once with its count,
-      and every command to run is printed on its own indented line without backticks.
-    tests:
-      - >-
-        packages/cli/test/doctor-fix-commands-024.test.ts::groups queued writes by reason, each scope once, commands on
-        their own lines
   packages/cli/src/commands/doctor.ts#checkOpencodePluginPublished:
     kind: guarantee
     rule: The npm registry lookup is bounded so doctor never hangs, and offline or failed lookups answer unknown.

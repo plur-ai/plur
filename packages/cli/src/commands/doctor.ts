@@ -1724,14 +1724,19 @@ export function opencodeResolvableLines(oc: Pick<OpencodeReport, 'pluginResolvab
 }
 
 /**
- * Render the report. Exported for tests: text mode cannot be exercised
- * through a spawned CLI (piped stdout auto-selects JSON), and calling run()
- * in-process would spawn the embedder probe against the test runner's argv.
- *
- * --quiet: only the title banner is suppressed — everything else in
- * this report IS the diagnosis the user asked for, including the ✓ lines
- * (absence of a ✓ would read as "not checked", not "healthy").
+ * A next step as prose, its commands left to the lines below it: an aside
+ * that only names a command is dropped, and the outbox's own commands are
+ * said in words. Any other command keeps its text, without backticks.
  */
+export function nextStepProse(next: string): string {
+  return next
+    .replace(/\s*\([^()]*`[^`]+`[^()]*\)/g, '')
+    .replace(/`plur outbox --flush`/g, 'flush the outbox')
+    .replace(/move it with `plur rescope[^`]*`/g, 'move the writes to another scope')
+    .replace(/`/g, '')
+    .replace(/[.\s]+$/, '')
+}
+
 /**
  * Queued team writes that retrying will not deliver, grouped by why: each
  * scope once with its count, the next step once per reason, and every
@@ -1765,7 +1770,7 @@ function printOutboxAttention(
       }
       if (g.next) {
         const commands = [...g.next.matchAll(/`([^`]+)`/g)].map(m => m[1])
-        out(`  Next: ${g.next.replace(/`/g, '')}`)
+        out(`  Next: ${nextStepProse(g.next)}${commands.length ? ':' : ''}`)
         for (const c of commands) command(c)
       }
     }
@@ -1774,6 +1779,15 @@ function printOutboxAttention(
   command('plur outbox')
 }
 
+/**
+ * Render the report. Exported for tests: text mode cannot be exercised
+ * through a spawned CLI (piped stdout auto-selects JSON), and calling run()
+ * in-process would spawn the embedder probe against the test runner's argv.
+ *
+ * --quiet: only the title banner is suppressed — everything else in
+ * this report IS the diagnosis the user asked for, including the ✓ lines
+ * (absence of a ✓ would read as "not checked", not "healthy").
+ */
 export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   const tick = (b: boolean) => (b ? '✓' : '✗')
   // In a terminal each line is coloured by its mark (✓ green, ✗ red, ⚠
@@ -2025,7 +2039,8 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
 
   if (report.pinOverflow && report.pinOverflow.overflow_count > 0) {
     outputText('')
-    outputText(`⚠  ${formatPinOverflowLine(report.pinOverflow)}`)
+    // The command has its own line below, so the sentence does not repeat it.
+    outputText(`⚠  ${formatPinOverflowLine(report.pinOverflow).replace(/\s*—\s*see `plur pin`\.?$/, '.')}`)
     outputText('   Pins over the share are skipped at injection. Raise the priority of the ones that matter,')
     outputText('   unpin situational ones, or raise injection_budget / injection.pinned_ratio.')
     outputText('   See each pin\'s cost and priority:')
