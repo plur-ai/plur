@@ -276,7 +276,7 @@ export async function createServer(plur?: Plur, options?: { profile?: ToolProfil
   }
 
   const server = new Server(
-    { name: 'plur-mcp', version: VERSION },
+    { name: 'plur-mcp', title: 'PLUR', version: VERSION },
     {
       capabilities: {
         tools: {},

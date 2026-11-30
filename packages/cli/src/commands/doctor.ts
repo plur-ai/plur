@@ -9,7 +9,8 @@ import { homedir, platform } from 'os'
 import { createRequire } from 'module'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { skippedStoreLines } from './stores.js'
-import { outputText, outputInfo, outputJson, shouldOutputJson } from '../output.js'
+import { outputText as writeText, outputInfo as writeInfo, outputJson, shouldOutputJson } from '../output.js'
+import { colorEnabled, paint, paintStatusLine, tildify } from '../lib/style.js'
 import {
   type ConfigFile,
   buildMcpServerEntry,
@@ -1733,13 +1734,20 @@ export function opencodeResolvableLines(oc: Pick<OpencodeReport, 'pluginResolvab
  */
 export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   const tick = (b: boolean) => (b ? '✓' : '✗')
+  // In a terminal each line is coloured by its mark (✓ green, ✗ red, ⚠
+  // yellow); piped or with NO_COLOR the text is exactly as before.
+  const color = colorEnabled()
+  const outputText = (t: string) => writeText(paintStatusLine(t, color))
+  const outputInfo = (t: string, f?: GlobalFlags) => writeInfo(t, f)
 
-  outputInfo('plur doctor — Claude Code / Claude Desktop / Cursor / Codex / Antigravity / opencode diagnostic', flags)
+  outputInfo(`${paint('bold', 'plur doctor', color)} ${paint('dim', '— Claude Code / Claude Desktop / Cursor / Codex / Antigravity / opencode diagnostic', color)}`, flags)
   outputInfo('', flags)
   outputText('Config files:')
   for (const c of report.configs) {
     if (!c.exists) {
-      outputText(`  - ${c.label}: not present (${c.path})`)
+      outputText(color
+        ? paint('dim', `  · ${c.label}: not present (${tildify(c.path)})`, color)
+        : `  - ${c.label}: not present (${c.path})`)
       continue
     }
     const flags: string[] = []
@@ -1747,7 +1755,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     if (c.hasPlurHooks) flags.push('plur hooks')
     if (c.hasDatacoreMcp) flags.push('datacore MCP')
     outputText(`  ${tick(c.hasPlurMcp || c.hasPlurHooks)} ${c.label}: ${flags.length ? flags.join(', ') : '(empty)'}`)
-    outputText(`     ${c.path}`)
+    outputText(`     ${color ? paint('dim', tildify(c.path), color) : c.path}`)
     if (c.hooksProblem) {
       outputText(`     ✗ hooks cannot be read: ${c.hooksProblem}. Fix it by hand; \`plur init\` leaves this file alone until then`)
     }
@@ -2193,11 +2201,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const report = await codexReport(skipHandshake)
     if (shouldOutputJson(flags)) outputJson(report)
     else {
-      outputText(`Codex MCP: ${report.overall} (${report.configPath})`)
-      outputText(`CLI ${report.cliVersion}; MCP ${report.handshake.serverVersion ?? 'not verified'}`)
-      for (const problem of report.problems) outputText(problem)
-      for (const variable of report.tokenVariables) if (variable.fix) outputText(variable.fix)
-      outputText(report.verificationScope)
+      writeText(`Codex MCP: ${report.overall} (${report.configPath})`)
+      writeText(`CLI ${report.cliVersion}; MCP ${report.handshake.serverVersion ?? 'not verified'}`)
+      for (const problem of report.problems) writeText(problem)
+      for (const variable of report.tokenVariables) if (variable.fix) writeText(variable.fix)
+      writeText(report.verificationScope)
     }
     process.exit(report.overall === 'ok' ? 0 : 1)
   }
