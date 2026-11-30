@@ -505,3 +505,11 @@ export function isUnder(child: string, parent: string): boolean {
   if (child === parent) return false
   return child.startsWith(parent.endsWith(sep) ? parent : parent + sep)
 }
+
+/**
+ * The injection counter (best-effort) is skipped when a caller deadline leaves
+ * less than this. On a YAML store the counter is a corpus reload plus a
+ * whole-file rewrite — ~1.8 s at 14k engrams — that cannot be interrupted, so
+ * starting it near the deadline loses the finished ranking to the race.
+ */
+export const BOOKKEEPING_RESERVE_MS = 2000

@@ -2,13 +2,15 @@ import { readCodexEntry, configuredTokenVariables, codexMcpEnvironment, codexSto
 import { CLI_VERSION } from '../version.js'
 import { codexConfigTomlPath } from '../mcp-config.js'
 import { spawn, type ChildProcess } from 'child_process'
+import { stopProcessTree, stopTreeOnSignal } from '../lib/process-tree.js'
 import { existsSync, readFileSync, realpathSync, statSync, accessSync, constants } from 'fs'
 import { join, extname, dirname, resolve, win32 } from 'path'
 import { homedir, platform } from 'os'
 import { createRequire } from 'module'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { skippedStoreLines } from './stores.js'
-import { outputText, outputInfo, outputJson, shouldOutputJson } from '../output.js'
+import { outputText as writeText, outputInfo as writeInfo, outputJson, shouldOutputJson } from '../output.js'
+import { colorEnabled, paint, paintStatusLine, tildify } from '../lib/style.js'
 import {
   type ConfigFile,
   buildMcpServerEntry,
@@ -29,7 +31,10 @@ import { hasPlurAgyHooks, readAgyHooksConfig } from '../antigravity-hooks.js'
 import { flatHooksShapeProblem, hooksShapeProblem } from '@plur-ai/gateway/harness'
 import { codexHome, missingNodeEntryPaths, readCodexPlurMcpCommand, isOwnWin32CmdShimCommand } from '../mcp-config.js'
 import { opencodeConfigDir, opencodeConfigPath, readOpencodeConfig, PLUR_OPENCODE_PLUGIN } from '../opencode-config.js'
-import { computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, classifyStoreDuplicates, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
+import { formatPinOverflowLine } from '@plur-ai/core'
+import { invalidOverhaulConfigKeys } from '@plur-ai/core'
+import yaml from 'js-yaml'
+import { computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, classifyStoreDuplicates, legacyScopeEntries, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
 import { readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
 import type { ServerStoreCheck } from '@plur-ai/core'
@@ -37,6 +42,7 @@ import { repairAdvice, repairCommandFor } from './folders.js'
 import { repoFileIsTracked } from './init.js'
 import { codexInstalled } from '../lib/codex-binary.js'
 import { commandSpawn } from '../lib/command-spawn.js'
+import { CLAUDE_INJECT_TIMEOUT_S } from '../lib/claude-inject-budget.js'
 
 /**
  * plur doctor — diagnose a Claude Code / Claude Desktop / Cursor installation.
@@ -96,6 +102,12 @@ interface DoctorReport {
   claudeCodeMcp: ClaudeCodeMcpReport
   datacoreCollision: boolean
   staleNpxHooks: boolean
+  /**
+   * Claude Code event hooks (`hook-inject --event`) installed with a timeout
+   * below what `plur init` writes now (overhaul W2+4), with the settings file
+   * each is in. Absent when none.
+   */
+  staleEventTimeouts?: Array<{ path: string; event: string; timeout?: number }>
   staleNpxMcp: boolean
   /**
    * Config files whose `plur` entry is PLUR's own Windows node form
@@ -186,6 +198,15 @@ interface DoctorReport {
    */
   staleContentHashes: number
   /**
+   * Pins against the pinned share of the injection budget (overhaul D3).
+   * Pins that do not fit are not loaded at injection; a pin is never dropped
+   * invisibly, so doctor names the overflow. `null` when it cannot be read.
+   * Advisory only: does not fail the overall check.
+   */
+  pinOverflow?: { count: number; overflow_count: number; total_cost: number; share: number; budget: number; overflow_ids: string[] } | null
+  /** H15: why `pinOverflow` is null — the pin report could not be read. */
+  pinOverflowError?: string
+  /**
    * A `store.pglite` directory the resolved backend tier no longer uses —
    * orphaned disk the user may delete, ideally after `plur migrate` ports its
    * vectors. `null` when there is no such directory or when PGLite IS the
@@ -204,6 +225,21 @@ interface DoctorReport {
    * the overall check.
    */
   ignoredDuplicateStores: Array<{ path: string; scope: string; duplicateOf: string; primary: boolean }>
+  /**
+   * Per server: the scopes that a legacy per-scope entry (an earlier client's,
+   * with its own session token) still serves beside the server entry, so each
+   * is asked twice and one of the two fails once the token expires (#1954).
+   * The server is named by origin only. Advisory: does not fail the check.
+   */
+  legacyScopeEntries: Array<{ server: string; scopes: string[] }>
+  /**
+   * Overhaul config keys (injection.mode, pinning.agents, consolidate.*, …)
+   * whose value in config.yaml is invalid and therefore ignored (H4): the
+   * rest of the config loads and the key's default applies. Advisory only.
+   */
+  invalidConfigKeys?: string[]
+  /** H15: config.yaml could not be read or parsed, so its values were not checked. */
+  invalidConfigKeysError?: string
   /**
    * Project stores (`.plur/engrams.yaml`) found from this folder but not
    * added, because their folder has no decision of its own. Advisory only:
@@ -388,6 +424,33 @@ function windowsHookFallbackEditors(configs: ConfigFileReport[]): string[] {
   return out
 }
 
+/**
+ * Claude Code event hooks (`plur hook-inject --event <type>`) installed with a
+ * timeout below what `plur init` writes now (overhaul W2+4: 20 s, the main
+ * hook's). The hook works within the old 10 s — a shorter soft deadline and a
+ * keyword fallback — but a stale entry gives the hybrid leg less room. An
+ * entry with no timeout gets Claude Code's default and is not stale.
+ */
+export function staleEventHookTimeouts(config: Record<string, unknown>): Array<{ event: string; hookEvent: string; matcher?: string; timeout?: number }> {
+  const out: Array<{ event: string; hookEvent: string; matcher?: string; timeout?: number }> = []
+  // A section that breaks the shape is reported by inspectConfigs.
+  if (hooksShapeProblem(config.hooks)) return out
+  const hooks = (config.hooks ?? {}) as Record<string, Array<{ matcher?: string; hooks?: Array<{ command?: string; timeout?: number }> }>>
+  for (const [hookEvent, entries] of Object.entries(hooks)) {
+    if (!Array.isArray(entries)) continue
+    for (const entry of entries) {
+      for (const h of entry?.hooks ?? []) {
+        const m = typeof h?.command === 'string' ? h.command.match(/\bhook-inject\s+--event\s+([a-z_]+)/) : null
+        if (!m) continue
+        if (typeof h.timeout === 'number' && h.timeout < CLAUDE_INJECT_TIMEOUT_S) {
+          out.push({ event: m[1], hookEvent, ...(entry.matcher ? { matcher: entry.matcher } : {}), timeout: h.timeout })
+        }
+      }
+    }
+  }
+  return out
+}
+
 function hasStaleNpxHooks(config: Record<string, unknown>): boolean {
   // A section that breaks the shape is reported by inspectConfigs (#1897).
   if (hooksShapeProblem(config.hooks)) return false
@@ -499,6 +562,25 @@ function countStaleContentHashes(flags: GlobalFlags): number {
   }
 }
 
+/**
+ * Overhaul D3: pins that do not fit the pinned share. Local read only;
+ * never throws — an unreadable report comes back as `error` (H15).
+ */
+export async function readPinOverflow(flags: GlobalFlags): Promise<{ pinOverflow: DoctorReport['pinOverflow']; error?: string }> {
+  try {
+    const plur = createPlur(flags, { readonly: true, autoDiscover: false })
+    const r = await plur.pinFitReport()
+    return {
+      pinOverflow: {
+        count: r.count, overflow_count: r.overflow_count, total_cost: r.total_cost, share: r.share, budget: r.budget,
+        overflow_ids: r.entries.filter(e => !e.fits).map(e => e.id),
+      },
+    }
+  } catch (err: unknown) {
+    return { pinOverflow: null, error: (err as Error)?.message ?? String(err) }
+  }
+}
+
 /** Classify the outbox. Local read only; never throws. */
 async function checkOutbox(flags: GlobalFlags): Promise<DoctorReport['outbox']> {
   try {
@@ -539,6 +621,84 @@ function findIgnoredDuplicateStores(flags: GlobalFlags): DoctorReport['ignoredDu
   } catch {
     return []
   }
+}
+
+/**
+ * The legacy per-scope entries beside a server entry (#1954). Reads the raw
+ * YAML only. An unreadable or unparseable file has none here; doctor says
+ * that it could not check config.yaml through `readInvalidConfigKeys`.
+ */
+function findLegacyScopeEntries(flags: GlobalFlags): DoctorReport['legacyScopeEntries'] {
+  const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+  const path = join(root, 'config.yaml')
+  try {
+    if (!existsSync(path)) return []
+    const stores = (yaml.load(readFileSync(path, 'utf8')) as { stores?: unknown } | null)?.stores
+    return Array.isArray(stores) ? legacyScopeEntries(stores) : []
+  } catch {
+    return []
+  }
+}
+
+/** The doctor text for `findLegacyScopeEntries`; empty when there is nothing to say. */
+export function legacyScopeEntryLines(found: DoctorReport['legacyScopeEntries']): string[] {
+  const lines: string[] = []
+  for (const { server, scopes } of found) {
+    const n = scopes.length
+    lines.push(
+      '',
+      `⚠  config.yaml still holds ${n} entr${n === 1 ? 'y' : 'ies'} from an earlier setup for ${server}, beside its server entry:`,
+      ...scopes.map(scope => `   - "${scope}"`),
+      n === 1
+        ? '   That scope is asked twice on every recall and save, once with an old sign-in token that fails when it expires.'
+        : '   Each of these scopes is asked twice on every recall and save, once with an old sign-in token that fails when it expires.',
+      `   Fix: run \`${ENTERPRISE_SETUP_COMMAND}\` again for that server. It moves their settings into the server entry and removes them, after a backup of config.yaml.`,
+    )
+  }
+  return lines
+}
+
+/**
+ * H4: the overhaul keys in config.yaml whose value is invalid and so ignored.
+ * Reads the raw YAML only. An unreadable or unparseable file has no keys
+ * here and its `error` instead (H15), so doctor says it could not check.
+ */
+export function readInvalidConfigKeys(flags: GlobalFlags): { keys: string[]; error?: string } {
+  const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+  const path = join(root, 'config.yaml')
+  try {
+    if (!existsSync(path)) return { keys: [] }
+    return { keys: invalidOverhaulConfigKeys(yaml.load(readFileSync(path, 'utf8'))) }
+  } catch (err: unknown) {
+    return { keys: [], error: `${path}: ${((err as Error)?.message ?? String(err)).split('\n')[0]}` }
+  }
+}
+
+/** The invalid keys alone (H4); an unreadable file has none. */
+export function findInvalidConfigKeys(flags: GlobalFlags): string[] {
+  return readInvalidConfigKeys(flags).keys
+}
+
+/**
+ * What applies in place of an invalid value. Most keys fall back to their
+ * default; `pinning.agents` falls back to "request" (schemas/config.ts), so a
+ * typo restricts agent pinning rather than allowing it.
+ */
+const INVALID_KEY_EFFECT: Record<string, string> = {
+  'pinning.agents': '"request" applies, the safe fallback for an invalid value',
+}
+
+/** The doctor text for `readInvalidConfigKeys`; empty when there is nothing to say. */
+export function invalidConfigKeyLines(keys: string[], error?: string): string[] {
+  const lines: string[] = []
+  if (error) lines.push(`⚠  could not read config.yaml to check its values: ${error}`)
+  if (keys.length === 0) return lines
+  const named = keys.map(k => `${k} (${INVALID_KEY_EFFECT[k] ?? 'the default applies'})`)
+  lines.push(
+    `⚠  config.yaml has ${keys.length} invalid value${keys.length === 1 ? '' : 's'}, ignored: ${named.join(', ')}`,
+    '   Fix the value or remove the key; the rest of config.yaml is in effect.',
+  )
+  return lines
 }
 
 /**
@@ -733,57 +893,6 @@ function resolveProbeTarget(): { entry: McpServerEntry; source: string } {
     if (declared) return { entry: declared, source: isClaudeSettingsFile(cf.path) ? `${cf.label} — not read by Claude Code` : cf.label }
   }
   return { entry: buildMcpServerEntry(), source: 'recommended default (no config declares a plur server)' }
-}
-
-/**
- * Stop a process doctor started AND everything it started (#1911). A
- * configured launcher — `npx -y @plur-ai/mcp@latest`, `/bin/sh -lc 'exec npx
- * …'` — is not the server; the server is its child, and a kill aimed at the
- * launcher alone leaves the server running, writing into ~/.plur after doctor
- * has reported. On POSIX the child is spawned `detached`, so it leads its own
- * process group and the whole tree is signalled at once: SIGTERM, then SIGKILL
- * after a short grace if anything in the group is still there. The grace
- * timer is unref'd, so it never holds doctor open. Windows has no process
- * groups; there only the spawned process is stopped (known gap, see #1911).
- */
-function stopProcessTree(proc: ChildProcess, graceMs = 1000): void {
-  try { proc.stdin?.end() } catch { /* ignore */ }
-  const pid = proc.pid
-  if (process.platform === 'win32' || !pid) {
-    try { proc.kill() } catch { /* ignore */ }
-    return
-  }
-  try {
-    process.kill(-pid, 'SIGTERM')
-  } catch {
-    // No such group (already gone, or not a group leader) — fall back.
-    try { proc.kill() } catch { /* ignore */ }
-    return
-  }
-  setTimeout(() => {
-    try { process.kill(-pid, 0) } catch { return } // group is gone
-    try { process.kill(-pid, 'SIGKILL') } catch { /* ignore */ }
-  }, graceMs).unref()
-}
-
-/**
- * While a detached server tree is running, a signal that stops doctor (Ctrl-C
- * included — the terminal sends it to doctor's process group, which the
- * detached tree has left) must stop the tree too. Returns the function that
- * removes the handlers; each handler stops the tree, removes them, and
- * re-raises the signal so doctor ends as it would have without them.
- */
-function stopTreeOnSignal(proc: ChildProcess): () => void {
-  if (process.platform === 'win32') return () => {}
-  const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP']
-  const handler = (sig: NodeJS.Signals) => {
-    remove()
-    stopProcessTree(proc)
-    process.kill(process.pid, sig)
-  }
-  const remove = () => { for (const s of signals) process.removeListener(s, handler) }
-  for (const s of signals) process.on(s, handler)
-  return remove
 }
 
 /**
@@ -1320,9 +1429,11 @@ function localScopePlur(config: Record<string, unknown>, cwd: string): Record<st
  * projects[<dir>]: `plur` in enabledMcpjsonServers, or
  * enableAllProjectMcpServers: true (also honoured in the user's own
  * ~/.claude/settings.json, and in the project's .claude/settings.local.json
- * while git does not track it; a tracked file, like .claude/settings.json, is
- * repository content and never approves). `plur` in disabledMcpjsonServers
- * wins. Anything else is unapproved.
+ * only when git positively reports it untracked in a real work tree; a tracked
+ * file, like .claude/settings.json, is repository content and never approves,
+ * and so is the file of a folder where git cannot tell: not a checkout (an
+ * archive, a copied tree), no git, or git refusing it). `plur` in
+ * disabledMcpjsonServers wins. Anything else is unapproved.
  */
 function projectMcpServerApproved(mcpJsonPath: string): boolean {
   type Approval = { enabledMcpjsonServers?: unknown; disabledMcpjsonServers?: unknown; enableAllProjectMcpServers?: unknown }
@@ -1331,7 +1442,7 @@ function projectMcpServerApproved(mcpJsonPath: string): boolean {
   const p = (projects && typeof projects === 'object' ? (projects as Record<string, unknown>)[dir] : undefined) as Approval | undefined
   const userSettings = readConfig(claudeCodeGlobalSettingsPath()) as Approval
   const localPath = join('.claude', 'settings.local.json')
-  const local = (existsSync(join(dir, localPath)) && !repoFileIsTracked(dir, localPath) ? readConfig(join(dir, localPath)) : {}) as Approval
+  const local = (existsSync(join(dir, localPath)) && repoFileIsTracked(dir, localPath) === false ? readConfig(join(dir, localPath)) : {}) as Approval
   const sources = [p, userSettings, local]
   const lists = (key: 'enabledMcpjsonServers' | 'disabledMcpjsonServers') =>
     sources.some(src => Array.isArray(src?.[key]) && (src![key] as unknown[]).includes('plur'))
@@ -1403,6 +1514,13 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     const config = readConfig(c.path)
     return hasStaleNpxHooks(config)
   })
+
+  // Event hooks installed with the old 10s timeout (overhaul W2+4).
+  const staleEventTimeouts: NonNullable<DoctorReport['staleEventTimeouts']> = []
+  for (const c of configs) {
+    if (!c.exists) continue
+    for (const s of staleEventHookTimeouts(readConfig(c.path))) staleEventTimeouts.push({ path: c.path, event: s.event, timeout: s.timeout })
+  }
 
   // Check for stale npx-based MCP server registration
   const staleNpxMcp = configs.some((c) => {
@@ -1591,6 +1709,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // under the current normalizer; such engrams are dedup attractors.
     // Advisory: does not fail overall.
     const staleContentHashes = countStaleContentHashes(flags)
+    const { pinOverflow, error: pinOverflowError } = await readPinOverflow(flags)
 
     // Orphaned-PGLite advisory — computed HERE, not in the text renderer, so
     // `--json` consumers see it too. "Selected" goes through the real
@@ -1609,14 +1728,17 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       : null
 
     const ignoredDuplicateStores = findIgnoredDuplicateStores(flags)
+    const legacyScopeEntries = findLegacyScopeEntries(flags)
+    const { keys: invalidConfigKeys, error: invalidConfigKeysError } = readInvalidConfigKeys(flags)
     const skippedProjectStores = findSkippedProjectStores(flags)
 
     return {
-      configs, hooksInstalled, mcpRegistered, claudeCodeMcp, datacoreCollision, staleNpxHooks, staleNpxMcp, brokenNodeMcp,
+      configs, hooksInstalled, mcpRegistered, claudeCodeMcp, datacoreCollision, staleNpxHooks, ...(staleEventTimeouts.length ? { staleEventTimeouts } : {}), staleNpxMcp, brokenNodeMcp,
+      legacyScopeEntries,
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
-      pgliteGemmaReembedNeeded, staleContentHashes, pgliteOrphan, ignoredDuplicateStores, skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, folderMap, overall, serverStores, hookTrust,
+      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, folderMap, overall, serverStores, hookTrust,
     }
   })
 }
@@ -1646,6 +1768,62 @@ export function opencodeResolvableLines(oc: Pick<OpencodeReport, 'pluginResolvab
 }
 
 /**
+ * A next step as prose, its commands left to the lines below it: an aside
+ * that only names a command is dropped, and the outbox's own commands are
+ * said in words. Any other command keeps its text, without backticks.
+ */
+export function nextStepProse(next: string): string {
+  return next
+    .replace(/\s*\([^()]*`[^`]+`[^()]*\)/g, '')
+    .replace(/`plur outbox --flush`/g, 'flush the outbox')
+    .replace(/move it with `plur rescope[^`]*`/g, 'move the writes to another scope')
+    .replace(/`/g, '')
+    .replace(/[.\s]+$/, '')
+}
+
+/**
+ * Queued team writes that retrying will not deliver, grouped by why: each
+ * scope once with its count, the next step once per reason, and every
+ * command on its own line so it can be copied.
+ */
+function printOutboxAttention(
+  o: NonNullable<DoctorReport['outbox']>,
+  out: (t: string) => void,
+  command: (c: string) => void,
+): void {
+  const scopes = (o.scopes ?? []) as Array<{ scope: string; count: number; reason?: string; next_step?: string }>
+  if (scopes.length === 0) {
+    for (const line of describeNeedsAction({ ...o })) out(`  ${line}`)
+  } else {
+    const general = (text: string | undefined, scope: string) =>
+      (text ?? '').split(scope).join('<scope>').replace(/ for <scope>/g, '').trim()
+    const groups = new Map<string, { reason: string; next: string; rows: typeof scopes }>()
+    for (const r of scopes) {
+      const reason = general(r.reason, r.scope)
+      const next = general(r.next_step, r.scope)
+      const key = `${reason}\u0000${next}`
+      const g = groups.get(key) ?? { reason, next, rows: [] }
+      g.rows.push(r)
+      groups.set(key, g)
+    }
+    for (const g of groups.values()) {
+      out(`  Will not deliver${g.reason ? ` (${g.reason})` : ''}:`)
+      const width = Math.max(...g.rows.map(r => String(r.count).length))
+      for (const r of [...g.rows].sort((a, b) => b.count - a.count)) {
+        out(`    ${String(r.count).padStart(width)}  ${r.scope}`)
+      }
+      if (g.next) {
+        const commands = [...g.next.matchAll(/`([^`]+)`/g)].map(m => m[1])
+        out(`  Next: ${nextStepProse(g.next)}${commands.length ? ':' : ''}`)
+        for (const c of commands) command(c)
+      }
+    }
+  }
+  out('  Nothing is dropped automatically. To list them:')
+  command('plur outbox')
+}
+
+/**
  * Render the report. Exported for tests: text mode cannot be exercised
  * through a spawned CLI (piped stdout auto-selects JSON), and calling run()
  * in-process would spawn the embedder probe against the test runner's argv.
@@ -1656,13 +1834,33 @@ export function opencodeResolvableLines(oc: Pick<OpencodeReport, 'pluginResolvab
  */
 export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   const tick = (b: boolean) => (b ? '✓' : '✗')
+  // In a terminal each line is coloured by its mark (✓ green, ✗ red, ⚠
+  // yellow); piped or with NO_COLOR the text is exactly as before.
+  const color = colorEnabled()
+  // Every `plur …`/`npx …` command a line names is collected for the
+  // copyable "Commands to run" block at the end; a ✗ or ⚠ line turns it on.
+  const fixCommands: string[] = []
+  let problems = false
+  const outputText = (t: string) => {
+    if (/^\s*(✗|⚠)/u.test(t)) problems = true
+    for (const m of t.matchAll(/`((?:plur|npx) [^`]+)`/g)) if (!fixCommands.includes(m[1])) fixCommands.push(m[1])
+    writeText(paintStatusLine(t, color))
+  }
+  // A command on its own line, indented, no backticks: copies cleanly.
+  const command = (c: string) => {
+    if (!fixCommands.includes(c)) fixCommands.push(c)
+    writeText(`      ${paint('cyan', c, color)}`)
+  }
+  const outputInfo = (t: string, f?: GlobalFlags) => writeInfo(t, f)
 
-  outputInfo('plur doctor — Claude Code / Claude Desktop / Cursor / Codex / Antigravity / opencode diagnostic', flags)
+  outputInfo(`${paint('bold', 'plur doctor', color)} ${paint('dim', '— Claude Code / Claude Desktop / Cursor / Codex / Antigravity / opencode diagnostic', color)}`, flags)
   outputInfo('', flags)
   outputText('Config files:')
   for (const c of report.configs) {
     if (!c.exists) {
-      outputText(`  - ${c.label}: not present (${c.path})`)
+      outputText(color
+        ? paint('dim', `  · ${c.label}: not present (${tildify(c.path)})`, color)
+        : `  - ${c.label}: not present (${c.path})`)
       continue
     }
     const flags: string[] = []
@@ -1670,7 +1868,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     if (c.hasPlurHooks) flags.push('plur hooks')
     if (c.hasDatacoreMcp) flags.push('datacore MCP')
     outputText(`  ${tick(c.hasPlurMcp || c.hasPlurHooks)} ${c.label}: ${flags.length ? flags.join(', ') : '(empty)'}`)
-    outputText(`     ${c.path}`)
+    outputText(`     ${color ? paint('dim', tildify(c.path), color) : c.path}`)
     if (c.hooksProblem) {
       outputText(`     ✗ hooks cannot be read: ${c.hooksProblem}. Fix it by hand; \`plur init\` leaves this file alone until then`)
     }
@@ -1700,10 +1898,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     outputText(`${tick(o.ok)} Outbox: ${o.pending} queued write(s)` + (o.needs_action > 0 ? `, ${o.needs_action} will not deliver by retrying` : heldLines.length > 0 ? ', held on this machine' : ', retrying'))
     if (o.claims_problem) outputText(`  The push-claims folder cannot be written (${o.claims_problem}), so queued writes cannot be sent from here. Check disk space and permissions of the PLUR store's cache folder.`)
     for (const line of heldLines) outputText(`  ${line}`)
-    if (!o.ok) {
-      for (const line of describeNeedsAction({ ...o })) outputText(`  ${line}`)
-      outputText('  Nothing is dropped automatically. `plur outbox` lists them.')
-    }
+    if (!o.ok) printOutboxAttention(o, outputText, command)
   }
   outputText(`${tick(report.mcpRegistered)} plur MCP server registered`)
   const cc = report.claudeCodeMcp
@@ -1822,6 +2017,14 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     outputText(`✗ Hook shim: ${report.hookShim.error}`)
   }
 
+  if (report.staleEventTimeouts?.length) {
+    outputText('')
+    const list = [...new Set(report.staleEventTimeouts.map(s => `${s.event} (${s.timeout}s)`))].join(', ')
+    outputText(`⚠  Event hooks have a timeout below ${CLAUDE_INJECT_TIMEOUT_S}s: ${list}.`)
+    outputText('   They still inject (keyword fallback inside the old timeout). To give the meaning-model search its full time, run:')
+    command('plur init')
+  }
+
   if (report.staleNpxHooks) {
     outputText('')
     outputText('⚠  Hooks still use npx — slow (200-2000ms per hook) and vulnerable to cache corruption.')
@@ -1873,6 +2076,23 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     outputText('   Fix: run `plur sync --reembed --full` once to rebuild the vectors.')
   }
 
+  if (report.pinOverflowError) {
+    outputText('')
+    outputText(`⚠  could not read the pin report: ${report.pinOverflowError}`)
+  }
+
+  if (report.pinOverflow && report.pinOverflow.overflow_count > 0) {
+    outputText('')
+    // The command has its own line below, so the sentence does not repeat it.
+    outputText(`⚠  ${formatPinOverflowLine(report.pinOverflow).replace(/\s*—\s*see `plur pin`\.?$/, '.')}`)
+    outputText('   Pins over the share are skipped at injection. Raise the priority of the ones that matter,')
+    outputText('   unpin situational ones, or raise injection_budget / injection.pinned_ratio.')
+    outputText('   See each pin\'s cost and priority:')
+    command('plur pin')
+    outputText('   Ask which pins apply to every task (a proposal; changes nothing):')
+    command('plur pin audit')
+  }
+
   if (report.staleContentHashes > 0) {
     outputText('')
     outputText(`⚠  ${report.staleContentHashes} engram${report.staleContentHashes === 1 ? '' : 's'} have a stale content_hash.`)
@@ -1900,6 +2120,14 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     if (report.ignoredDuplicateStores.some(d => !d.primary)) {
       outputText('   Remove an entry that repeats another store\'s file and scope from config.yaml by hand.')
     }
+  }
+
+  for (const line of legacyScopeEntryLines(report.legacyScopeEntries ?? [])) outputText(line)
+
+  const invalidLines = invalidConfigKeyLines(report.invalidConfigKeys ?? [], report.invalidConfigKeysError)
+  if (invalidLines.length > 0) {
+    outputText('')
+    for (const line of invalidLines) outputText(line)
   }
 
   for (const line of skippedStoreLines(report.skippedProjectStores, plurRoot(flags))) outputText(line.startsWith('Found') ? `⚠  ${line}` : line)
@@ -2031,6 +2259,13 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
       outputText('       BGE-small-en-v1.5 download (~130MB).')
     }
   }
+
+  // Every command the checks above name, in one place, one per line.
+  if (problems && fixCommands.length > 0) {
+    writeText('')
+    writeText(paint('bold', 'Commands to run:', color))
+    for (const c of fixCommands) writeText(`    ${paint('cyan', c, color)}`)
+  }
 }
 
 /** Explicit Codex check: never substitute another editor or a recommended entry. */
@@ -2090,11 +2325,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const report = await codexReport(skipHandshake)
     if (shouldOutputJson(flags)) outputJson(report)
     else {
-      outputText(`Codex MCP: ${report.overall} (${report.configPath})`)
-      outputText(`CLI ${report.cliVersion}; MCP ${report.handshake.serverVersion ?? 'not verified'}`)
-      for (const problem of report.problems) outputText(problem)
-      for (const variable of report.tokenVariables) if (variable.fix) outputText(variable.fix)
-      outputText(report.verificationScope)
+      writeText(`Codex MCP: ${report.overall} (${report.configPath})`)
+      writeText(`CLI ${report.cliVersion}; MCP ${report.handshake.serverVersion ?? 'not verified'}`)
+      for (const problem of report.problems) writeText(problem)
+      for (const variable of report.tokenVariables) if (variable.fix) writeText(variable.fix)
+      writeText(report.verificationScope)
     }
     process.exit(report.overall === 'ok' ? 0 : 1)
   }
