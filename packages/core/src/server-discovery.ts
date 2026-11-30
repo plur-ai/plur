@@ -177,7 +177,7 @@ function serverEntriesAt(rawStores: unknown[], key: string): number[] {
 
 /** The scopes a raw entry serves: its `scope`, and a server entry's `scopes`
  *  and `pinned_scopes`. */
-function servedScopes(r: unknown): string[] {
+export function servedScopes(r: unknown): string[] {
   if (!isPlainObj(r)) return []
   const out = typeof r.scope === 'string' ? [r.scope] : []
   for (const k of ['scopes', 'pinned_scopes'] as const) {
@@ -495,6 +495,7 @@ export function registerServerEntry(rawStores: unknown[], reg: ServerRegistratio
     if (str(e.token_env) !== tokenEnv || str(e.token) !== token || ('token' in e && token === undefined) || ('token_env' in e && tokenEnv === undefined)) {
       e = { ...e }
       if (tokenEnv) { delete e.token; e.token_env = tokenEnv } else { delete e.token_env; e.token = token }
+      e = withoutRememberedAccount(e)
     }
     const block = isPlainObj(e.enterprise) ? e.enterprise : undefined
     const merged = { ...(block ?? {}), ...(reg.enterprise ?? {}) }
@@ -578,4 +579,17 @@ export function registerServerEntry(rawStores: unknown[], reg: ServerRegistratio
   }
   const status = at.length === 0 ? 'added' : isDeepStrictEqual(folded, rawStores) ? 'unchanged' : 'updated'
   return { stores: folded, status, report, entry, removed: [], migratedLegacy }
+}
+
+/**
+ * A server entry with a new key forgets the account its old key answered
+ * as, so the next scope refresh takes the new key's account instead of
+ * refusing it as a swap (owner review 2026-11-30). Unchanged when there is
+ * nothing to forget.
+ */
+export function withoutRememberedAccount<T extends Record<string, unknown>>(entry: T): T {
+  const d = entry.discovery
+  if (!d || typeof d !== 'object' || Array.isArray(d) || !('username' in d)) return entry
+  const { username: _forgotten, ...rest } = d as Record<string, unknown>
+  return { ...entry, discovery: rest }
 }
