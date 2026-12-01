@@ -124,6 +124,9 @@ function attachRemoteStoreDegradation(response: Record<string, unknown>, plur: P
     : line
 }
 
+/** Most ids plur_get takes in one call. */
+const GET_MAX_IDS = 50
+
 /**
  * The canonical `plur_recall` handler.
  *
@@ -2175,7 +2178,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
     {
       name: 'plur_recall',
-      description: 'Search engrams by topic. Default mode is hybrid (BM25 + local embeddings via RRF) — set mode:"keyword" for BM25-only. Local search plus, when a configured enterprise store is part of the current project/work — or when the scope (or the default scope this session registered itself) is a personal user: scope and a remote store is configured with that same scope (exact match, case-insensitive; that rule adds only the matching store, though a store set to dial: always or a trusted project remote can still add others) — one live timeout-bounded recall per remote host merged in (a `remote_stores` block + warning appears when a host is degraded; no host configured or implicated = fully local). Note: a project-scope filter also returns personal-family engrams (local, global, user:*, agent:*); an explicit scope=global recall returns ALL personal-family engrams — wider than scope=global INJECT, which is targeted to the global namespace only.',
+      description: 'Use this to find memories relevant to a topic or question — not plur_similarity_search, which returns raw cosine scores for duplicate checks, and not plur_get, which fetches engrams by a known id. Search engrams by topic. Default mode is hybrid (BM25 + local embeddings via RRF) — set mode:"keyword" for BM25-only. Local search plus, when a configured enterprise store is part of the current project/work — or when the scope (or the default scope this session registered itself) is a personal user: scope and a remote store is configured with that same scope (exact match, case-insensitive; that rule adds only the matching store, though a store set to dial: always or a trusted project remote can still add others) — one live timeout-bounded recall per remote host merged in (a `remote_stores` block + warning appears when a host is degraded; no host configured or implicated = fully local). Note: a project-scope filter also returns personal-family engrams (local, global, user:*, agent:*); an explicit scope=global recall returns ALL personal-family engrams — wider than scope=global INJECT, which is targeted to the global namespace only.',
       annotations: { title: 'Recall', readOnlyHint: true, idempotentHint: true },
       inputSchema: {
         type: 'object',
@@ -2484,7 +2487,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
     {
       name: 'plur_forget',
-      description: 'Retire an engram by ID or search term — marks it as no longer active without deleting history',
+      description: 'Use this to retire one engram you name by id or search term — not plur_tensions, which retires the losing side of a recorded contradiction, and not plur_tensions_purge, which only clears conflict markers. The engram is marked no longer active; its history is kept.',
       annotations: { title: 'Forget', destructiveHint: true, idempotentHint: true },
       inputSchema: {
         type: 'object',
@@ -3098,7 +3101,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
     {
       name: 'plur_status',
-      description: 'Return system health — running version, engram count, episode count, pack count, storage root. Optionally filter engram counts by domain prefix and/or creation date.',
+      description: 'Use this for a quick snapshot of the store as it is now (version, engram, episode and pack counts, storage root) — not plur_doctor, which diagnoses why something is broken, and not plur_receipt, which counts what memory retrieved for you over time. Returns system health — running version, engram count, episode count, pack count, storage root. Optionally filter engram counts by domain prefix and/or creation date.',
       annotations: { title: 'Status', readOnlyHint: true, idempotentHint: true },
       inputSchema: {
         type: 'object',
@@ -3177,6 +3180,65 @@ function getAllToolDefinitions(): ToolDefinition[] {
           // where an agent looks, so it names the line, the problem in plain
           // words, and the repair (run only after the user agrees).
           ...folderMapStatus(plur.storageRoot),
+        }
+      },
+    },
+
+    {
+      name: 'plur_get',
+      description:
+        'Fetch engrams by id. Use this when you already hold an id (from a receipt, a tension, a feedback prompt, a log or an earlier reply) and want the whole engram; use plur_recall when you have a topic and no id. ' +
+        'Read-only. Returns every field: statement, scope, status (retired and dormant engrams are returned too), provenance, relations and activation. ' +
+        'An id that matches nothing comes back in `not_found`; that is a normal answer, not an error. ' +
+        `Up to ${GET_MAX_IDS} ids per call. ` +
+        "Team (remote) store ids: found when that store's rows are in this machine's cached copy of the store (the same rows plur_recall searches locally); no live per-id request is sent to the team server, so an id the cache does not hold is reported in `not_found`.",
+      annotations: { title: 'Get engrams by id', readOnlyHint: true, idempotentHint: true },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          ids: {
+            type: 'array',
+            items: { type: 'string' },
+            minItems: 1,
+            maxItems: GET_MAX_IDS,
+            description: 'Engram ids exactly as PLUR returned them, e.g. ["ENG-2026-08-21-086"]. A team row keeps its store prefix.',
+          },
+        },
+        required: ['ids'],
+      },
+      handler: async (args, plur) => {
+        const asked = ((args.ids as unknown[] | undefined) ?? [])
+          .filter((x): x is string => typeof x === 'string')
+          .map(x => x.trim())
+          .filter(x => x.length > 0)
+        const ids = [...new Set(asked)]
+        if (ids.length === 0) {
+          return { error: 'plur_get: pass at least one engram id in `ids`.', success: false, _isError: true }
+        }
+        if (ids.length > GET_MAX_IDS) {
+          return { error: `plur_get: at most ${GET_MAX_IDS} ids per call (got ${ids.length}).`, success: false, _isError: true }
+        }
+        const rows = await plur.getByIds(ids)
+        const byId = new Map(rows.map(e => [e.id, e] as const))
+        const engrams: Record<string, unknown>[] = []
+        const not_found: string[] = []
+        for (const id of ids) {
+          const e = byId.get(id)
+          if (!e) { not_found.push(id); continue }
+          const raw = e as unknown as Record<string, unknown>
+          // Loader markers (`_pack`, `_storeScope`, …) are internal; say where the row came from in plain fields instead.
+          const out: Record<string, unknown> = Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_')))
+          if (typeof raw._pack === 'string') out.from_pack = raw._pack
+          if (raw._fromRemoteStore === true) out.from_remote_store = true
+          engrams.push(out)
+        }
+        return {
+          engrams,
+          count: engrams.length,
+          not_found,
+          ...(not_found.length > 0
+            ? { message: `${not_found.length} of ${ids.length} id(s) not found: ${not_found.join(', ')}.` }
+            : {}),
         }
       },
     },
@@ -3309,7 +3371,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
     {
       name: 'plur_receipt',
       description:
-        'Counted report of what your memory retrieved for you: engrams stored, how many were retrieved and how often, which are most relied on, and how much of the store is dormant. Local and read-only; every figure is directly counted, never estimated. IMPORTANT when relaying to the user: `activation_rate` is COVERAGE over the logging window (≈ how much of the store was surfaced), NOT a quality or effectiveness score — it is naturally low and FALLS as more engrams are added, so never present it as "memory is N% effective". A `summary` line is included; prefer relaying that. NOT plur_provenance: this counts usage across the whole store; plur_provenance says where a single memory came from.',
+        'Use this to show the user what their memory retrieved for them over time — not plur_status (the store as it is now) or plur_doctor (diagnosing faults). Counted report of what your memory retrieved for you: engrams stored, how many were retrieved and how often, which are most relied on, and how much of the store is dormant. Local and read-only; every figure is directly counted, never estimated. IMPORTANT when relaying to the user: `activation_rate` is COVERAGE over the logging window (≈ how much of the store was surfaced), NOT a quality or effectiveness score — it is naturally low and FALLS as more engrams are added, so never present it as "memory is N% effective". A `summary` line is included; prefer relaying that. NOT plur_provenance: this counts usage across the whole store; plur_provenance says where a single memory came from.',
       annotations: { title: 'Memory receipt', readOnlyHint: true, idempotentHint: true },
       inputSchema: {
         type: 'object',
@@ -3328,7 +3390,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
     {
       name: 'plur_doctor',
-      description: 'Diagnose the PLUR ENGINE (embedder, hybrid search, remote-store auth) — not hook/MCP wiring. Reports whether the embedding model loaded, whether hybrid search is fully operational, and — for any configured enterprise/remote store — whether its auth is valid (probes /api/v1/me and decodes token expiry), so a dead or soon-to-expire token surfaces instead of hiding behind a "healthy" report. Run this first when recall feels off or team engrams stop syncing. Does NOT check .cursor/mcp.json, .cursor/hooks.json, or the live MCP tool count — for that, run the `plur doctor` CLI command in a terminal (a different, more thorough check with the same name).',
+      description: 'Use this when something seems wrong (recall feels off, team engrams stop syncing, a token may have expired) — it diagnoses the engine, unlike plur_status, which only reports counts, and plur_receipt, which reports usage. Diagnose the PLUR ENGINE (embedder, hybrid search, remote-store auth) — not hook/MCP wiring. Reports whether the embedding model loaded, whether hybrid search is fully operational, and — for any configured enterprise/remote store — whether its auth is valid (probes /api/v1/me and decodes token expiry), so a dead or soon-to-expire token surfaces instead of hiding behind a "healthy" report. Run this first when recall feels off or team engrams stop syncing. Does NOT check .cursor/mcp.json, .cursor/hooks.json, or the live MCP tool count — for that, run the `plur doctor` CLI command in a terminal (a different, more thorough check with the same name).',
       annotations: { title: 'Doctor', readOnlyHint: false, idempotentHint: false },
       inputSchema: {
         type: 'object',
@@ -5003,7 +5065,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
     {
       name: 'plur_tensions',
-      description: 'Tension lifecycle. Default: list persisted tension records (unresolved first). scan:true runs an LLM contradiction scan, persists NEW detections as records, and skips already-recorded pairs. Lifecycle actions: action:"confirm" (real conflict), action:"dismiss" (false positive — pair suppressed from future scans), action:"resolve" + winner:<engram_id> (loser engram retired). Scan requires OPENAI_API_KEY or OPENROUTER_API_KEY env var, or explicit llm_base_url + llm_api_key args.',
+      description: 'Use this to find and settle contradictions between pairs of engrams (list, scan, confirm, dismiss, or resolve by retiring the losing engram) — not plur_forget, which retires one engram you name, and not plur_tensions_purge, which bulk-clears legacy conflict markers and retires nothing. Tension lifecycle. Default: list persisted tension records (unresolved first). scan:true runs an LLM contradiction scan, persists NEW detections as records, and skips already-recorded pairs. Lifecycle actions: action:"confirm" (real conflict), action:"dismiss" (false positive — pair suppressed from future scans), action:"resolve" + winner:<engram_id> (loser engram retired). Scan requires OPENAI_API_KEY or OPENROUTER_API_KEY env var, or explicit llm_base_url + llm_api_key args.',
       // Not idempotent: scan persists each NEW detection, and an LLM judge
       // can find new pairs on a repeat call.
       // Destructive: action "resolve" retires the losing engram with no copy
@@ -5161,7 +5223,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
     {
       name: 'plur_tensions_purge',
-      description: 'Purge all conflict relations from local engrams — removes accumulated false positives from the legacy tension-detection system',
+      description: 'Use this only to bulk-clear the conflict markers left by the legacy tension detector: it strips every conflict relation from local engrams and retires no engram — not plur_tensions, which works on individual contradiction records, and not plur_forget, which retires an engram. Removes accumulated false positives from the legacy tension-detection system.',
       annotations: { title: 'Purge Tensions', destructiveHint: true, idempotentHint: true },
       inputSchema: { type: 'object', properties: {} },
       handler: async (_args, plur) => {
@@ -5406,7 +5468,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
     {
       name: 'plur_similarity_search',
-      description: 'Search engrams by cosine similarity, returning scores. Used for dedup classification — scores > 0.9 indicate duplicates, 0.7-0.9 related, < 0.7 new.',
+      description: 'Use this to check whether a statement duplicates or overlaps what is already stored: embedding-only, local, with a raw cosine score per hit — not plur_recall, which is the search to use when you want relevant memories on a topic. Search engrams by cosine similarity, returning scores. Used for dedup classification — scores > 0.9 indicate duplicates, 0.7-0.9 related, < 0.7 new.',
       annotations: { title: 'Similarity search', readOnlyHint: true, idempotentHint: true },
       inputSchema: {
         type: 'object',

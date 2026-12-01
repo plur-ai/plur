@@ -107,6 +107,10 @@ advertised.` and runs normally. The answer is kept in
 `~/.plur/cache/update-check.json` (6 hours, or 30 minutes after a failure).
 `PLUR_NO_UPDATE_CHECK=1` or `NO_UPDATE_NOTIFIER=1` turns the check off.
 
+### Claude Desktop
+
+Download `plur-<version>.mcpb` from the [latest release](https://github.com/plur-ai/plur/releases/latest) and open it: Claude Desktop installs it as an extension. Its settings can connect it to your organisation's PLUR server, with remote-only memory if you want it. With no settings, memory stays on this computer. [Extension details](extensions/claude-desktop/README.md).
+
 ### Cursor
 
 From your project root:
@@ -170,6 +174,7 @@ model choosing to call the tools, which degrades badly under context pressure.
 | OpenClaw | ✅ | ✅ ContextEngine plugin |
 | Hermes | ✅ | ✅ plugin |
 | Antigravity CLI (`agy`) | ✅ | ✅ hooks + `AGENTS.md` |
+| Claude Desktop (extension) | ✅ | ❌ tools only |
 | Windsurf, Gemini CLI, other MCP clients | ✅ | ❌ tools only |
 
 If your harness is in the last row, paste the PLUR section from `CLAUDE.md` into
@@ -373,6 +378,7 @@ await plur.sync('git@github.com:you/plur-memory.git')
 | `plur_learn` | Store a correction, preference, or convention |
 | `plur_learn_batch` | Store many engrams in one call (batch dedup + per-item failure isolation) |
 | `plur_recall` | Retrieve relevant memories — hybrid (BM25 + embeddings) by default; `mode:"keyword"` for BM25-only |
+| `plur_get` | Fetch engrams by id (read-only); unknown ids come back in `not_found`. Reached via `plur_admin` in the default profile |
 | `plur_inject_hybrid` | Select engrams for current task within token budget |
 | `plur_feedback` | Rate relevance (trains quality over time) |
 | `plur_forget` | Retire a memory (activation decays, eventually pruned) |

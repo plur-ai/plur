@@ -18,6 +18,7 @@
  * | Method | Path | Behavior |
  * |--------|------|----------|
  * | GET | /api/v1/me | Resolved identity + authorized scopes (override via setMe) |
+ * | POST | /api/v1/write-check | Per-scope write permission: writable when /me grants the scope |
  * | GET | /api/v1/engrams?scope=...&limit=...&offset=... | List engrams by scope, paginated |
  * | GET | /api/v1/engrams/:id | Get single engram or 404 |
  * | POST | /api/v1/engrams | Create engram, assigns server ID |
@@ -332,6 +333,19 @@ export class StubServer {
         return
       }
       this.json(res, 200, this.me)
+      return
+    }
+
+    // POST /api/v1/write-check — the doctor's write-path probe. Mirrors the
+    // enterprise contract: one result per requested scope, in order; a scope
+    // is writable when the key's identity grants it. No review hold here.
+    if (method === 'POST' && path === '/api/v1/write-check') {
+      this.readBody(req, (body) => {
+        const scopes = Array.isArray(body.scopes) ? body.scopes.filter((s): s is string => typeof s === 'string') : []
+        this.json(res, 200, { results: scopes.map(scope => this.me.scopes.includes(scope)
+          ? { scope, writable: true, review_held: false }
+          : { scope, writable: false, review_held: false, reason: 'scope not granted to this key' }) })
+      })
       return
     }
 
