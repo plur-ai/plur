@@ -116,7 +116,7 @@ function serverOrigin(server: string): string {
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new DesktopSetupError('the server address must start with https://.')
   if (u.username || u.password) throw new DesktopSetupError('the server address carries a user name or password; put the key in the key setting.')
   // The rule `plur login` applies: plain http only to this machine, so a key
-  // is never sent unencrypted over a network.
+  // goes over a network only encrypted.
   try { normaliseHost(u.origin) } catch { throw new DesktopSetupError('the server address must start with https:// (http:// only for localhost).') }
   return u.origin
 }
