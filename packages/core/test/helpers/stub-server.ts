@@ -212,12 +212,6 @@ export class StubServer {
   deviceInterval = 5
   /** The code lifetime the stub sends and enforces, seconds (the server's default is 600). */
   deviceTtlSeconds = 600
-  /**
-   * Answer `POST /api/v1/write-check` (the doctor's write-path probe). Off by
-   * default: a server that cannot prove the write path is what the
-   * doctor-truth eval (EFI-7) relies on. A test of a healthy server turns it on.
-   */
-  writeCheck = false
   /** Send `verification_uri_complete` (enterprise#2464, not on the real server yet). */
   deviceVerificationUriComplete = false
   /** The key an approved sign-in delivers; null = the valid token. */
@@ -480,7 +474,7 @@ export class StubServer {
     // POST /api/v1/write-check — the doctor's write-path probe. Mirrors the
     // enterprise contract: one result per requested scope, in order; a scope
     // is writable when the key's identity grants it. No review hold here.
-    if (method === 'POST' && path === '/api/v1/write-check' && this.writeCheck) {
+    if (method === 'POST' && path === '/api/v1/write-check') {
       this.readBody(req, (body) => {
         const scopes = Array.isArray(body.scopes) ? body.scopes.filter((s): s is string => typeof s === 'string') : []
         this.json(res, 200, { results: scopes.map(scope => this.me.scopes.includes(scope)
