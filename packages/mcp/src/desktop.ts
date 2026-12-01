@@ -275,7 +275,10 @@ export class DesktopSignIn {
       if (this.state.kind !== 'waiting' || this.state.start !== start) return
       const why = (err as Error)?.message ?? String(err)
       this.log(`sign-in to ${this.origin} ended: ${why}`)
-      this.state = { kind: 'failed', retry: true, line: `Connect PLUR: ${why}` }
+      // A denial in the browser is the user's answer: no new code until they restart.
+      this.state = (err as { code?: string })?.code === 'access_denied'
+        ? { kind: 'failed', retry: false, line: 'PLUR is not connected: the sign-in was denied in the browser. To try again, restart Claude Desktop (or turn the PLUR extension off and on).' }
+        : { kind: 'failed', retry: true, line: `Connect PLUR: ${why}` }
       return
     }
     const done = (async () => {

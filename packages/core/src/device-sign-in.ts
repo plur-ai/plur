@@ -249,7 +249,7 @@ export async function pollForToken(
     const err = (data as TokenErrorResponse | undefined)?.error
     if (err === 'authorization_pending') continue
     if (err === 'slow_down') { intervalMs += SLOW_DOWN_MS; continue }
-    if (err === 'access_denied') throw new Error('Sign-in was cancelled in the browser. Nothing was changed.')
+    if (err === 'access_denied') throw Object.assign(new Error('Sign-in was cancelled in the browser. Nothing was changed.'), { code: 'access_denied' as const })
     if (err === 'expired_token') throw new Error(`The code expired before it was entered. ${rerun}`)
     if (err === 'invalid_grant') throw new Error(`The server no longer knows this sign-in request (already used or unknown). ${rerun}`)
     // Only a code this client knows is named; any other text is the server's

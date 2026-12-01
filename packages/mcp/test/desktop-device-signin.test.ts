@@ -249,4 +249,23 @@ describe.skipIf(!distReady)('plur-mcp desktop with only a server address', () =>
     expect(next![2]).not.toBe(first![2])
     await waitFor(() => opened(openedFile).length === 2, 10_000, 'the browser to be opened for the new code')
   }, 60_000)
+
+  it('a sign-in denied in the browser is final: the next tool call says so, asks for no new code and opens no browser', async () => {
+    const home = tmp('plur-desktop-device-home-')
+    const openedFile = join(tmp('plur-desktop-device-open-'), 'opened.txt')
+    const c = await start({ PLUR_DESKTOP_SERVER: baseUrl }, home, openedFile)
+    const first = text(await c.callTool({ name: 'plur_status', arguments: {} }, { timeout: 30_000 })).match(APPROVE_LINE)
+    expect(first).not.toBeNull()
+    expect(stub.denyDevice(first![2])).toBe(true)
+    // The extension's next poll receives access_denied.
+    await waitFor(() => stub.deviceRequests[0].outcome === 'access_denied', 15_000, 'the denial to reach the extension')
+    for (let i = 0; i < 2; i++) {
+      const reply = text(await c.callTool({ name: 'plur_status', arguments: {} }, { timeout: 30_000 }))
+      expect(reply).toMatch(/denied in the browser/i)
+      expect(reply).toMatch(/restart/i)
+      expect(reply).not.toMatch(APPROVE_LINE)
+    }
+    expect(stub.deviceRequests).toHaveLength(1)
+    expect(opened(openedFile)).toHaveLength(1)
+  }, 60_000)
 })
