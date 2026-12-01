@@ -270,6 +270,54 @@ describe('injection takes its candidates from the primary store\'s searches (#19
     await new Promise(res => setTimeout(res, 3000))
   }, 15_000)
 
+  // Review of #1967: when the store cannot answer by meaning (a row still
+  // without a vector, or its meaning search fails), the injection falls back to
+  // the whole corpus. That fallback must keep the meaning signal, as before.
+  describe('the whole-corpus fallback keeps the meaning signal', () => {
+    // The meaning-only memory shares no word with the task; this embedder
+    // places it next to the task, as a real model would.
+    const near = (t: string): boolean => /credentials for the pre-production|rotate the staging database password$/i.test(t.trim())
+    const close = bagOfWords('credential rotation secret')
+    beforeEach(() => {
+      emb._setCachedEmbedder({
+        name: 'near-test', dim: 64, modelId: 'test/near',
+        embed: async (t: string) => near(t) ? close : bagOfWords(t),
+        embedBatch: async (ts: string[]) => ts.map(t => near(t) ? close : bagOfWords(t)),
+      })
+    })
+
+    class IncompleteStore extends SearchingStore {
+      override async listEngramsMissingEmbeddings(): Promise<Engram[]> { return (await this.all()).slice(0, 1) }
+    }
+    class FailingVectorStore extends SearchingStore {
+      override async searchVector(): Promise<Array<{ engram: Engram; score: number }>> { throw new Error('vector index offline') }
+    }
+
+    for (const [label, make] of [
+      ['a row without a vector', () => new IncompleteStore()],
+      ['a failing meaning search', () => new FailingVectorStore()],
+    ] as const) {
+      for (const mode of ['unified', 'legacy'] as const) {
+        it(`${label}, ${mode} selection: the meaning-only match is still injected`, async () => {
+          const { plur, store, ids } = await open(make())
+          // The meaning-only memory is learned last, after more unrelated
+          // ones: without a meaning signal it loses every tie to them.
+          for (const f of ['Parcels are collected at noon', 'The lift is serviced on Fridays', 'Visitors sign in at reception']) await plur.learn(f, { scope: 'global' })
+          await plur.forget(ids[MEANING])
+          ids[MEANING] = (await plur.learn(MEANING + ' again', { scope: 'global' })).id
+          store.meaningAnswer = [ids[MEANING]]
+          store.reset()
+          const r = await plur.injectHybrid(TASK, { budget: 120, mode })
+          expect(r.injected_ids).toContain(ids[KEYWORD])
+          // Room for three: the pinned memory, the keyword match and one more.
+          expect(r.injected_ids).toContain(ids[MEANING])
+          if (mode === 'unified') expect(r.relevance?.top_cosine).toBeGreaterThan(0)
+          expect(r.mode).toBe('hybrid')
+        })
+      }
+    }
+  })
+
   it('a store without the pinned-memory read keeps the previous path', async () => {
     const { plur, store, ids } = await open(new NoPinnedReadStore())
     const r = await plur.injectHybrid(TASK, { budget: 2000 })

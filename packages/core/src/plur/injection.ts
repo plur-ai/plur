@@ -114,6 +114,9 @@ export interface InjectionMethods {
   injectHybrid(task: string, options?: InjectOptions): Promise<InjectionResult>
 
   /** @internal */
+  _corpusMeaningBoosts(query: string, options: InjectOptions | undefined, unifiedSelection: boolean, signal: AbortSignal | undefined, deadlineAt: number | undefined): Promise<Map<string, number> | undefined>
+
+  /** @internal */
   _formatInjection(task: string, options?: InjectOptions, embeddingBoosts?: Map<string, number>, remote?: { engrams: Engram[]; boosts: Map<string, number> }, deadlineAt?: number, intentTask?: string): Promise<InjectionResult>
 
   /** The selection mode for an injection: the per-call override, else `injection.mode` (default unified). */
@@ -271,96 +274,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // An empty map says the meaning leg may run; the store fills it.
     if (storePath) { embeddingBoosts = new Map(); return }
     try {
-      // remote-only: the read corpus (team store rows + packs), and no PGLite
-      // index, which mirrors the personal store.
-      const engrams = (await this._readCorpus()).filter(e => e.status === 'active')
-      // Route through PGLite/pgvector when active, intersecting hits
-      // with the YAML-rooted `engrams` set; else the JSON cache path.
-      let results: SimilarityResult[] = []
-      if (this.pgliteAdapter && !this._remoteOnly) {
-        const { embed } = await import('../embeddings.js')
-        const queryVec = await embed(query, 'query')
-        if (queryVec) {
-          try {
-            // Scope-restricted in-query, same reason as the recall legs. Less
-            // acute here because `limit` is `engrams.length` rather than a
-            // small k, so there is no cut for permitted rows to fall below;
-            // passing it keeps every vector path consistent and safe if that
-            // limit changes.
-            const hits = await this.pgliteAdapter!.searchVector(queryVec, engrams.length, { scopes: options?.scopes })
-            if (hits.length > 0) {
-              const allowed = new Map<string, Engram>(engrams.map(e => [e.id, e]))
-              for (const hit of hits) {
-                const e = allowed.get(hit.engram.id)
-                if (e) results.push({ engram: e, score: Math.max(0, Math.min(1, hit.score)) })
-              }
-            }
-          } catch (err) {
-            logger.warning(`[plur] PGLite searchVector failed in injectHybrid: ${(err as Error).message}.`)
-          }
-        }
-      }
-      if (results.length === 0) {
-        results = await embeddingSearchWithScores(engrams, query, engrams.length, this.paths.root, { signal: semanticAbort.signal, deadlineAt })
-      }
-      // Cross-encoder rerank stage: replace the cosine boosts for the
-      // top-K with the reranker's relevance, min-max normalized into [0,1] so
-      // the selectAndSpread 0.5 threshold stays meaningful. Off by default.
-      const rerank = unifiedSelection ? undefined : await this._resolveRerankOptions(options?.rerank)
-      if (rerank && results.length > 0) {
-        const topK = Math.max(1, Math.min(results.length, rerank.topK ?? 50))
-        const head = results.slice(0, topK)
-        try {
-          const scores = await rerank.reranker!.scoreBatch(query, head.map(r => r.engram.statement))
-          if (scores.length === head.length) {
-            const min = Math.min(...scores)
-            const max = Math.max(...scores)
-            const span = max - min
-            for (let i = 0; i < head.length; i++) {
-              const normalized = span > 0 ? (scores[i] - min) / span : 0.5
-              head[i] = { engram: head[i].engram, score: normalized }
-            }
-            head.sort((a, b) => b.score - a.score)
-            results = [...head, ...results.slice(topK)]
-          }
-        } catch (err) {
-          logger.warning(`[plur] injectHybrid reranker "${rerank.reranker!.name}" failed: ${(err as Error).message}. Falling back to cosine boosts.`)
-        }
-      }
-      if (results.length > 0) {
-        embeddingBoosts = new Map()
-        for (const r of results) {
-          embeddingBoosts.set(r.engram.id, r.score)
-        }
-      }
-      // Intent-aware boost: modest (<=1.5x) upweight for engrams matching
-      // the query intent. Boost cap stays 1.0 so the 0.5 threshold keeps meaning.
-      const intent = unifiedSelection ? undefined : this._resolveIntentProfile(query, options?.intentOverride)
-      if (intent && embeddingBoosts) {
-        for (const e of results.map(r => r.engram)) {
-          let mult = 1.0
-          if (intent.profile.entityBoost !== 1.0 && isEntityDomain(e.domain)) {
-            mult *= intent.profile.entityBoost
-          }
-          if (intent.profile.episodeBoost !== 1.0 && Array.isArray(e.episode_ids) && e.episode_ids.length > 0) {
-            mult *= intent.profile.episodeBoost
-          }
-          if (intent.profile.recencyBoost !== 1.0) {
-            const ts = e.activation?.last_accessed ?? e.temporal?.learned_at
-            if (ts) {
-              const days = (Date.now() - Date.parse(ts)) / (1000 * 60 * 60 * 24)
-              if (Number.isFinite(days) && days >= 0) {
-                const r = Math.exp(-days / 30) // half-life ~30 days
-                mult *= 1.0 + r * (intent.profile.recencyBoost - 1.0)
-              }
-            }
-          }
-          if (mult !== 1.0) {
-            const cur = embeddingBoosts.get(e.id) ?? 0
-            embeddingBoosts.set(e.id, Math.min(1.0, cur * mult))
-          }
-        }
-      }
+      embeddingBoosts = await this._corpusMeaningBoosts(query, options, unifiedSelection, semanticAbort.signal, deadlineAt)
     } catch (err) {
       // Continue without boosts — but say so.
       embedFailure = (err as Error)?.message ?? String(err)
@@ -431,6 +345,104 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     return result
   },
 
+  // The meaning leg over the whole read corpus: PGLite's vector search when
+  // active, else the embeddings cache; then, for the legacy selection, the
+  // cosine-stage reranker and the intent boosts. Throws when the embedder fails.
+  async _corpusMeaningBoosts(query: string, options: InjectOptions | undefined, unifiedSelection: boolean, signal: AbortSignal | undefined, deadlineAt: number | undefined): Promise<Map<string, number> | undefined> {
+    // remote-only: the read corpus (team store rows + packs), and no PGLite
+    // index, which mirrors the personal store.
+    const engrams = (await this._readCorpus()).filter(e => e.status === 'active')
+    // Route through PGLite/pgvector when active, intersecting hits
+    // with the YAML-rooted `engrams` set; else the JSON cache path.
+    let results: SimilarityResult[] = []
+    if (this.pgliteAdapter && !this._remoteOnly) {
+      const { embed } = await import('../embeddings.js')
+      const queryVec = await embed(query, 'query')
+      if (queryVec) {
+        try {
+          // Scope-restricted in-query, same reason as the recall legs. Less
+          // acute here because `limit` is `engrams.length` rather than a
+          // small k, so there is no cut for permitted rows to fall below;
+          // passing it keeps every vector path consistent and safe if that
+          // limit changes.
+          const hits = await this.pgliteAdapter!.searchVector(queryVec, engrams.length, { scopes: options?.scopes })
+          if (hits.length > 0) {
+            const allowed = new Map<string, Engram>(engrams.map(e => [e.id, e]))
+            for (const hit of hits) {
+              const e = allowed.get(hit.engram.id)
+              if (e) results.push({ engram: e, score: Math.max(0, Math.min(1, hit.score)) })
+            }
+          }
+        } catch (err) {
+          logger.warning(`[plur] PGLite searchVector failed in injectHybrid: ${(err as Error).message}.`)
+        }
+      }
+    }
+    if (results.length === 0) {
+      results = await embeddingSearchWithScores(engrams, query, engrams.length, this.paths.root, { signal: signal, deadlineAt })
+    }
+    // Cross-encoder rerank stage: replace the cosine boosts for the
+    // top-K with the reranker's relevance, min-max normalized into [0,1] so
+    // the selectAndSpread 0.5 threshold stays meaningful. Off by default.
+    const rerank = unifiedSelection ? undefined : await this._resolveRerankOptions(options?.rerank)
+    if (rerank && results.length > 0) {
+      const topK = Math.max(1, Math.min(results.length, rerank.topK ?? 50))
+      const head = results.slice(0, topK)
+      try {
+        const scores = await rerank.reranker!.scoreBatch(query, head.map(r => r.engram.statement))
+        if (scores.length === head.length) {
+          const min = Math.min(...scores)
+          const max = Math.max(...scores)
+          const span = max - min
+          for (let i = 0; i < head.length; i++) {
+            const normalized = span > 0 ? (scores[i] - min) / span : 0.5
+            head[i] = { engram: head[i].engram, score: normalized }
+          }
+          head.sort((a, b) => b.score - a.score)
+          results = [...head, ...results.slice(topK)]
+        }
+      } catch (err) {
+        logger.warning(`[plur] injectHybrid reranker "${rerank.reranker!.name}" failed: ${(err as Error).message}. Falling back to cosine boosts.`)
+      }
+    }
+    let embeddingBoosts: Map<string, number> | undefined
+    if (results.length > 0) {
+      embeddingBoosts = new Map()
+      for (const r of results) {
+        embeddingBoosts.set(r.engram.id, r.score)
+      }
+    }
+    // Intent-aware boost: modest (<=1.5x) upweight for engrams matching
+    // the query intent. Boost cap stays 1.0 so the 0.5 threshold keeps meaning.
+    const intent = unifiedSelection ? undefined : this._resolveIntentProfile(query, options?.intentOverride)
+    if (intent && embeddingBoosts) {
+      for (const e of results.map(r => r.engram)) {
+        let mult = 1.0
+        if (intent.profile.entityBoost !== 1.0 && isEntityDomain(e.domain)) {
+          mult *= intent.profile.entityBoost
+        }
+        if (intent.profile.episodeBoost !== 1.0 && Array.isArray(e.episode_ids) && e.episode_ids.length > 0) {
+          mult *= intent.profile.episodeBoost
+        }
+        if (intent.profile.recencyBoost !== 1.0) {
+          const ts = e.activation?.last_accessed ?? e.temporal?.learned_at
+          if (ts) {
+            const days = (Date.now() - Date.parse(ts)) / (1000 * 60 * 60 * 24)
+            if (Number.isFinite(days) && days >= 0) {
+              const r = Math.exp(-days / 30) // half-life ~30 days
+              mult *= 1.0 + r * (intent.profile.recencyBoost - 1.0)
+            }
+          }
+        }
+        if (mult !== 1.0) {
+          const cur = embeddingBoosts.get(e.id) ?? 0
+          embeddingBoosts.set(e.id, Math.min(1.0, cur * mult))
+        }
+      }
+    }
+    return embeddingBoosts
+  },
+
   async _formatInjection(task: string, options?: InjectOptions, embeddingBoosts?: Map<string, number>, remote?: { engrams: Engram[]; boosts: Map<string, number> }, deadlineAt?: number, intentTask?: string): Promise<InjectionResult> {
     const budget = options?.budget ?? this.config.injection_budget ?? 2000
     // A primary query store: candidates from its own searches (#1913).
@@ -441,6 +453,24 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       : null
     // remote-only: team store rows + packs, never the personal store.
     let allEngrams = storePool ? storePool.engrams : await this._readCorpus()
+    // The store could not answer by meaning (#1967 review): its promise to fill
+    // the meaning channel falls to the whole-corpus meaning leg, as before #1913.
+    let fallbackDegraded: StoreRanking['degraded']
+    if (injectionStore && !storePool && embeddingBoosts !== undefined && embeddingBoosts.size === 0 && !embedderStatus().disabled) {
+      const leg = this._corpusMeaningBoosts(task, options, this._injectionMode(options) === 'unified', undefined, deadlineAt)
+      const settled: { done: boolean; value?: Map<string, number>; error?: unknown } = deadlineAt === undefined
+        ? await leg.then(value => ({ done: true as const, value }), (error: unknown) => ({ done: true as const, error }))
+        : await settleBy(leg, deadlineAt)
+      if (!settled.done) {
+        embeddingBoosts = undefined
+        fallbackDegraded = { embedder_error: Plur.DEGRADED_MESSAGES.semantic_deadline, degraded_reason: 'semantic_deadline' }
+      } else if (settled.error !== undefined) {
+        embeddingBoosts = undefined
+        fallbackDegraded = { embedder_error: (settled.error as Error)?.message ?? String(settled.error) }
+      } else {
+        embeddingBoosts = settled.value ?? new Map()
+      }
+    }
     const allPacks = this._remoteOnly?.blocked ? [] : this._loadInstalledPacks()
     if (storePool?.meaning) {
       // The store's cosines feed the same channel the in-memory meaning leg fills.
@@ -722,7 +752,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // adjudicate.
     const warnings = this._tensionWarningsFor(injected_ids)
     // The legacy selection on the store path reports a degraded meaning leg too.
-    const rankingDegraded = unifiedResult?.ranking_degraded ?? storePool?.degraded
+    const rankingDegraded = unifiedResult?.ranking_degraded ?? storePool?.degraded ?? fallbackDegraded
 
     return {
       directives: directivesStr,
