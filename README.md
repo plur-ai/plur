@@ -107,6 +107,10 @@ advertised.` and runs normally. The answer is kept in
 `~/.plur/cache/update-check.json` (6 hours, or 30 minutes after a failure).
 `PLUR_NO_UPDATE_CHECK=1` or `NO_UPDATE_NOTIFIER=1` turns the check off.
 
+### Claude Desktop
+
+Download `plur-<version>.mcpb` from the [latest release](https://github.com/plur-ai/plur/releases/latest) and open it: Claude Desktop installs it as an extension. Its settings can connect it to your organisation's PLUR server, with remote-only memory if you want it. With no settings, memory stays on this computer. [Extension details](extensions/claude-desktop/README.md).
+
 ### Cursor
 
 From your project root:
@@ -170,6 +174,7 @@ model choosing to call the tools, which degrades badly under context pressure.
 | OpenClaw | ✅ | ✅ ContextEngine plugin |
 | Hermes | ✅ | ✅ plugin |
 | Antigravity CLI (`agy`) | ✅ | ✅ hooks + `AGENTS.md` |
+| Claude Desktop (extension) | ✅ | ❌ tools only |
 | Windsurf, Gemini CLI, other MCP clients | ✅ | ❌ tools only |
 
 If your harness is in the last row, paste the PLUR section from `CLAUDE.md` into
