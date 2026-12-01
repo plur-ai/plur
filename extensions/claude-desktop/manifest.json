@@ -85,7 +85,7 @@
     "remote_only": {
       "type": "boolean",
       "title": "Remote-only memory",
-      "description": "Keep Claude Desktop's memory only on the organisation server, in the team scope. Nothing from Claude Desktop is kept in the store on this computer.",
+      "description": "Keep Claude Desktop's memory on the organisation server, in the team scope. A save that cannot reach the server waits in a local queue (a file only you can read) and is sent at the next session start. To clear it, fix the key in these settings and restart Claude Desktop.",
       "default": false,
       "required": false
     },

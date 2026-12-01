@@ -27,7 +27,7 @@ store PLUR uses in your other tools, such as Claude Code and Cursor.
 | **Organisation server** | Your organisation's PLUR server address, e.g. `https://plur.example.com`. Leave it empty for local-only memory. |
 | **Server key** | Your key for that server. Claude Desktop keeps it in the system keychain. |
 | **Server key file** | Use this instead of the key: a file that holds the key. |
-| **Remote-only memory** | Claude Desktop's memory is kept only on the organisation server, in the team scope. Nothing from Claude Desktop goes into the store on this computer. |
+| **Remote-only memory** | Claude Desktop's memory is kept on the organisation server, in the team scope. A save that cannot reach the server waits in a local queue until it is sent (see below). |
 | **Team scope** | The team scope remote-only memory goes to, e.g. `group:example/eng`. You can leave it empty when your key grants exactly one team scope. |
 | **PLUR folder** | Where PLUR keeps its files. Leave it empty for `~/.plur`. |
 
@@ -59,9 +59,19 @@ that names the folder. A search reads the team scope and installed packs,
 never the local store. This works the same way as `plur folders set <folder>
 --remote-only --scope <s>` in a terminal.
 
+What remote-only keeps on this computer: a save that cannot reach the server
+(the server is down, or it no longer accepts the key) waits in a local queue,
+the `engrams.yaml` file in the PLUR folder. On macOS and Linux that file is
+made readable only by you (mode 0600). The queued save stays there until it
+is delivered, and it is sent at the next session start. To clear the queue,
+fix the cause: if the key was the problem, put a working key in the
+extension's settings, then restart Claude Desktop. The next session start
+sends the queued save to the server and removes it from this computer.
+
 `plur doctor` (or the `plur_doctor` tool) checks the server entry like any
 other: whether the server answers, whether the key is accepted, the key
-file's permissions, and whether the scopes are current.
+file's permissions, whether the scopes are current, whether the server
+accepts writes, and whether a save is waiting in the queue.
 
 ## Handing it out in an organisation
 
@@ -77,7 +87,8 @@ their own Claude Desktop.
    file under **Server key file** instead of pasting a key.
 3. If the organisation's memory must not stay on laptops, tell people to turn
    on **Remote-only memory**. Name the team scope when your keys grant more
-   than one.
+   than one. A save that cannot reach the server still waits on the laptop
+   until it is delivered (see the remote-only queue above).
 4. If you manage Claude Desktop centrally, check Anthropic's Claude Desktop
    documentation for your plan's admin settings for desktop extensions (for
    example, an allowlist).
