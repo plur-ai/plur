@@ -91,7 +91,9 @@ never the local store. This works the same way as `plur folders set <folder>
 What remote-only keeps on this computer: a save that cannot reach the server
 (the server is down, or it no longer accepts the key) waits in a local queue,
 the `engrams.yaml` file in the PLUR folder. On macOS and Linux that file is
-made readable only by you (mode 0600). The queued save stays there until it
+made readable only by you (mode 0600). On Windows PLUR does not change the
+file's access list: it has the access of the PLUR folder it is in. The queued
+save stays there until it
 is delivered, and it is sent at the next session start. To clear the queue,
 fix the cause: if the key was the problem, put a working key in the
 extension's settings, then restart Claude Desktop. The next session start

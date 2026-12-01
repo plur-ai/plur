@@ -125,6 +125,15 @@ describe('the extension manifest', () => {
     expect(readme).toMatch(/restart Claude Desktop/i)
   })
 
+  it('promises an owner-only queue file only where it is made one: macOS and Linux, not Windows (0.24.1 audit)', () => {
+    const desc: string = manifest().user_config.remote_only.description
+    const readme = readFileSync(join(EXT, 'README.md'), 'utf8')
+    for (const [where, text] of [['manifest remote_only', desc], ['README', readme]] as const) {
+      if (/only you can read|readable only by you/i.test(text)) expect(text, where).toMatch(/macOS and Linux/)
+      expect(text, where).toMatch(/Windows/)
+    }
+  })
+
   it('has an icon file and names no platform it does not run on', () => {
     expect(existsSync(join(EXT, manifest().icon))).toBe(true)
     expect(manifest().compatibility.platforms).toEqual(expect.arrayContaining(['darwin', 'win32']))
