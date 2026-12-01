@@ -320,7 +320,9 @@ export async function startDeviceSignIn(opts: {
     if (typeof v !== 'string') return undefined
     let u: URL
     try { u = new URL(v) } catch { return undefined }
-    return u.origin === origin && !u.username && !u.password ? u : undefined
+    // The device code is what the client polls with: a link that carries it
+    // (logged, opened in a browser, put in tool replies) would hand it out.
+    return u.origin === origin && !u.username && !u.password && !v.includes(dev.device_code) ? u : undefined
   }
   let page: URL
   try { page = new URL(dev.verification_uri) } catch { throw new Error(UNEXPECTED) }
