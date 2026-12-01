@@ -653,8 +653,15 @@ export class Plur {
      * policy (`pinning.agents`) applies to every pin, as for an agent.
      */
     actor?: PinActor
+    /**
+     * Where the user acts on this instance's next steps (queued writes,
+     * needs-action): `terminal` (default) or `claude-desktop`, which the
+     * Claude Desktop extension's server passes (#1977).
+     */
+    remedyHost?: RemedyHost
   }) {
     this.paths = detectPlurStorage(options?.path)
+    if (options?.remedyHost) this._remedyHost = options.remedyHost
     this._readonly = options?.readonly === true
     if (options?.actor !== undefined) this.setDefaultActor(options.actor)
     const baseStore = options?.store ?? new YamlPrimaryStore(this.paths.engrams)
@@ -875,8 +882,6 @@ export class Plur {
 
   /** Where the user acts on this instance's next steps: a terminal (default) or the Claude Desktop extension. */
   get remedyHost(): RemedyHost { return this._remedyHost }
-  /** Word next steps (queued writes, needs-action) for `host`. The Claude Desktop extension sets `claude-desktop`. */
-  setRemedyHost(host: RemedyHost): void { this._remedyHost = host }
 
   /**
    * The in-place half of a local rescope: rewrite `scope` and stamp
