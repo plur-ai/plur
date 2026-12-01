@@ -178,7 +178,7 @@ export { autoSummary, generateSummary, needsSummary } from './summary.js'
 // importing it from here would form index → inject → index. They are imported
 // above for internal use and re-exported here so the public `@plur-ai/core` API
 // (`isSharedScope`, `isPersonalScope`, `SHARED_SCOPE_PREFIXES`) is unchanged.
-export { isPersonalScope, isSharedScope, makeVisibilityPredicate, scopeAllowFilter, SHARED_SCOPE_PREFIXES } from './scope-util.js'
+export { isPersonalScope, isScopeWithin, isSharedScope, makeVisibilityPredicate, scopeAllowFilter, SHARED_SCOPE_PREFIXES } from './scope-util.js'
 export { detectPlurStorage, type PlurPaths } from './storage.js'
 export { pruneBackups, registerClaudeUserMcp, type RegisterClaudeUserMcpOptions, type RegisterClaudeUserMcpResult } from './claude-user-config.js'
 export { loadConfig, storeEntryForDisk, tokenFromEnv } from './config.js'
@@ -356,7 +356,7 @@ export { normalizeEndpointUrl } from './store/remote-store.js'
 
 export * from './types.js'
 
-export { acceptDiscoveredScopes, foldStoresIntoServerEntry, legacyScopeEntries, PersonalScopeTakenError, SignInHeldError } from './server-discovery.js'
+export { acceptDiscoveredScopes, foldStoresIntoServerEntry, legacyScopeEntries, servedScopes, PersonalScopeTakenError, SignInHeldError } from './server-discovery.js'
 export type { AcceptedDiscovery, DiscoveryStatus, FoldKeptReason, FoldReport, ScopeHolder, ScopeRejection } from './server-discovery.js'
 export type { WriteCheckResult } from './store/remote-store.js'
 
