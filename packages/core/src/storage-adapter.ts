@@ -202,6 +202,19 @@ export interface StorageAdapter {
   readonly vectorIndex: VectorIndexStrategy
   /** Load all engrams from the backend, applying a filter. */
   loadFiltered(filter: StorageFilter): Promise<Engram[]>
+  /**
+   * The PINNED engrams (`pinned: true`) that match `filter`, as one query.
+   * Optional and additive; injection on a primary query store uses it to add
+   * the pinned engrams to the candidates its searches found, without reading
+   * every row (#1913). When undefined, injection keeps the whole-store read.
+   *
+   * Every field of `filter` applies exactly as in {@link loadFiltered}
+   * (`status`, `scopes`, `scope`, `visibilityGrants`, `domain`); the only
+   * extra condition is `pinned = true`. Separate method, not a `pinned` field
+   * on {@link StorageFilter}: an older adapter would ignore an unknown filter
+   * field and return every row.
+   */
+  loadPinned?(filter: StorageFilter): Promise<Engram[]>
   /** Count engrams with optional status filter. */
   count(filter?: { status?: string }): Promise<number>
   /**

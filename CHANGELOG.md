@@ -4,6 +4,16 @@
 
 ### Changes
 
+- **Injection on a primary query store takes its candidates from the store's own searches** (#1913). On a store
+  that searches by keyword and by meaning itself (such as the Postgres store), `inject` and `injectHybrid` ask
+  those searches for a pool sized from the token budget, add the pinned memories and the memories that replace a
+  found one, and select from that pool as before. They no longer read every row on each injection. New optional
+  store methods: `loadPinned(filter)` on the query adapter (implemented by the Postgres store; the read-only guard
+  forwards it). A store without `loadPinned` or `loadByIds`, the file store, PGlite and remote-only folders keep
+  the previous path.
+- **`plur_inject` takes a `mode` argument** (`keyword`, the default, or `hybrid`) (#1894). `plur_inject_hybrid`
+  is a deprecated alias for `plur_inject` with `mode: "hybrid"`: same reply, plus a deprecation line in the log.
+  It is kept for one release.
 - **`plur doctor` checks the stores themselves, not only the wiring (#1968).** Text and `--json` (`storeProblems`, `versionSplit`, `remoteStores`) now warn, each with the command or edit that fixes it, about: two entries for one server (same address with or without `/sse`) serving the same scope; a key that has expired or expires within 7 days; a path store whose file does not exist; a path store whose memories carry a scope its own scope does not admit, so recall skips them; and an editor's memory server on another version than the CLI. A per-scope remote store now counts as OK only after an authenticated read of the server: when it cannot be reached the overall result is `unverified`, when its key is refused it is `fail`, and under `--no-handshake` it is not checked. Servers are named by origin only; no key, user name or password appears in the output.
 - `plur_session_start` holds its response under 20,000 characters, well under the size at which Claude Code moves a tool result to a file the agent does not read. A new `memory` field says `loaded` (every selected engram is in the response) or `paged`; engrams that do not fit come back, in rank order, from `plur_session_start { task, session_id, page: 2 }`, and long lists (remote scopes, flush warnings, discovery rows) are shortened with their totals. (#1045)
 - Session start (`plur_session_start` and the Claude Code, Cursor and Codex session-start hooks) says once per reason that queued writes will not deliver, with the step `plur doctor` gives (register a writable store, or move the writes to another scope), instead of "retried on the next session start". Writes waiting on an unreachable server keep the retry wording, and flush warnings are one line per reason, not one per write. `plur_session_end` says the same. (#1969)
