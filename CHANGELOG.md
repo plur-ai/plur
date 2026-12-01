@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.24.1
+
+### Changes
+
+- **New `plur_get` tool: fetch engrams by id (#1892).** Pass one or more ids
+  (`ids`, up to 50) and get the whole engram back: statement, scope, status,
+  provenance, relations, activation. Retired and dormant engrams are returned
+  too. An id that matches nothing is listed in `not_found`; that is a normal
+  answer, not an error. Read-only, folder-gated like the other tools that
+  return engram text, and reached through `plur_admin` in the default (lean)
+  profile, so the default tool count stays at 15. Team-store ids are found
+  when the store's rows are in this machine's cached copy of it; no live
+  per-id request goes to the team server.
+- **Overlapping tools now say which one to use (#1894).** The first sentence
+  of `plur_status`, `plur_doctor`, `plur_receipt`, `plur_tensions`,
+  `plur_tensions_purge`, `plur_forget`, `plur_recall` and
+  `plur_similarity_search` says what the tool is for and names the
+  neighbouring tools it is not. `plur_similarity_search` stays a separate
+  action: it answers a different question (is this a duplicate? raw cosine
+  scores, embedding-only) from `plur_recall` (what is relevant to this topic?).
+
 ## 0.24.0
 
 Agents get the memories recall finds.
