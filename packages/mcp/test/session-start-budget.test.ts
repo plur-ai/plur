@@ -14,7 +14,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { Plur } from '@plur-ai/core'
 import { getToolDefinitions } from '../src/tools.js'
-import { SESSION_START_MAX_CHARS, fitSessionStartResponse, collapseFlushWarnings, responseChars } from '../src/session-start-budget.js'
+import { SESSION_START_MAX_CHARS, fitSessionStartResponse, sessionStartPage, collapseFlushWarnings, responseChars } from '../src/session-start-budget.js'
 
 /** What the server sends: server.ts serializes results this way. */
 const wire = (x: unknown) => JSON.stringify(x, null, 2).length
@@ -132,6 +132,46 @@ describe('fitSessionStartResponse (#1045)', () => {
     expect(out).toMatchObject(response)
     expect(out.memory).toMatchObject({ status: 'loaded', engrams_shown: 1, engrams_selected: 1 })
     expect((out.memory as any).trimmed).toBeUndefined()
+  })
+})
+
+describe('session-start paging edge cases (0.24.1 audit)', () => {
+  /** Every page of a paged response, page 1 first. */
+  const allPages = (sid: string, first: Record<string, any>, now?: number): Array<Record<string, any>> => {
+    const out = [first]
+    for (let p = 2; p <= first.memory.pages; p++) out.push(sessionStartPage(sid, p, now === undefined ? {} : { now }) as Record<string, any>)
+    return out
+  }
+
+  it('one engram larger than the budget is split across pages, not left in place or cut', () => {
+    const body = 'x'.repeat(30_000)
+    const out = fitSessionStartResponse({ session_id: 'big-1', engrams: { text: `## CONSTRAINTS\n[ENG-1] ${body}`, count: 1, injected_ids: ['ENG-1'] }, guide: 'g' }) as Record<string, any>
+    expect(out.memory.status).toBe('paged')
+    const pages = allPages('big-1', out)
+    for (const p of pages) expect(wire(p)).toBeLessThanOrEqual(SESSION_START_MAX_CHARS)
+    // Every character of the engram comes back across the pages.
+    expect(pages.map(p => (p.engrams.text.match(/x/g) ?? []).length).reduce((a, b) => a + b, 0)).toBe(30_000)
+    expect(pages[pages.length - 1].memory.status).toBe('loaded')
+  })
+
+  it('later pages stay under the budget when the text is mostly characters JSON escapes', () => {
+    const blocks = ['[ENG-A] ' + 'a'.repeat(19_000)]
+    for (let i = 0; i < 3; i++) blocks.push(`[ENG-Q${i}] ` + '"'.repeat(5_000))
+    const ids = ['ENG-A', 'ENG-Q0', 'ENG-Q1', 'ENG-Q2']
+    const out = fitSessionStartResponse({ session_id: 'quotes-1', engrams: { text: blocks.join('\n'), count: 4, injected_ids: ids }, guide: 'g' }) as Record<string, any>
+    const pages = allPages('quotes-1', out)
+    for (const p of pages) expect(wire(p)).toBeLessThanOrEqual(SESSION_START_MAX_CHARS)
+    // Quotes in the engram text only: page 1 also says how to get page 2, with the session id in quotes.
+    const memoryText = (p: Record<string, any>) => String(p.engrams.text).split('\n\n## MORE ON THE NEXT PAGE')[0]
+    expect(pages.map(p => (memoryText(p).match(/"/g) ?? []).length).reduce((a, b) => a + b, 0)).toBe(15_000)
+  })
+
+  it('a page asked for after the session lifetime is an error', () => {
+    const t0 = 1_000_000_000_000
+    const blocks = Array.from({ length: 6 }, (_, i) => `[ENG-${i}] ` + 'w'.repeat(6_000))
+    fitSessionStartResponse({ session_id: 'ttl-1', engrams: { text: blocks.join('\n'), count: 6, injected_ids: blocks.map((_, i) => `ENG-${i}`) }, guide: 'g' }, { now: t0 })
+    expect(sessionStartPage('ttl-1', 2, { now: t0 + 60_000 }).error).toBeUndefined()
+    expect(sessionStartPage('ttl-1', 2, { now: t0 + 9 * 60 * 60 * 1000 }).error).toMatch(/expired/)
   })
 })
 
