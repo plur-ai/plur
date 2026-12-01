@@ -352,6 +352,14 @@ export { AUTO_FEEDBACK_MIN_CONFIDENCE, detectInjectionSignal, rateInjectedEngram
 // so CLI surfaces (login --status) compare hosts the same way the core does.
 export { decodeJwtExpiry, decodeJwtPayload, type JwtExpiry } from './jwt.js'
 export { containsToken, redactToken, redactTokenDeep, tokenForms } from './redact-token.js'
+// Device sign-in (RFC 8628), shared by `plur login` and `plur-mcp desktop` (#1979).
+export {
+  normaliseHost, readJson, requestDeviceCode, pollForToken, startDeviceSignIn, finishDeviceSignIn, deviceSignIn, openUrl,
+  DEVICE_CLIENT_ID, DEVICE_KEY_RE,
+  type FetchFn, type SleepFn, type DeviceCodeResponse, type TokenResponse, type DeviceSignInOptions, type DeviceSignInResult, type DeviceSignInStart,
+} from './device-sign-in.js'
+export { urlOpener } from './open-url.js'
+export { deviceName, isWslRelease, DEVICE_NAME_MAX } from './device-name.js'
 export { normalizeEndpointUrl } from './store/remote-store.js'
 
 export * from './types.js'

@@ -218,7 +218,11 @@ export async function closeWhenIdle(server: Server, timeoutMs?: number): Promise
 // (tests create one per case — stacking an interval per server would leak).
 let versionRecheckTimer: ReturnType<typeof setInterval> | undefined
 
-export async function createServer(plur?: Plur, options?: { profile?: ToolProfile; folder?: string; discovery?: boolean }): Promise<Server> {
+export async function createServer(plur?: Plur, options?: {
+  profile?: ToolProfile; folder?: string; discovery?: boolean
+  /** Asked before every tool call: a line to answer the call with instead (the Claude Desktop sign-in that is not complete yet), or null to run it. */
+  toolGate?: () => Promise<string | null>
+}): Promise<Server> {
   const instance = plur ?? new Plur()
   // Overhaul D2: every write through the MCP server is an agent's, so the
   // pinning policy (`pinning.agents`) applies to it. An embedder that set an
@@ -431,6 +435,12 @@ export async function createServer(plur?: Plur, options?: { profile?: ToolProfil
         content: [{ type: 'text', text: JSON.stringify({ error: `Unknown tool: ${request.params.name}`, success: false }) }],
         isError: true,
       }
+    }
+    // A sign-in that is not complete (plur-mcp desktop, #1979): the call
+    // touches nothing and answers the gate's one line (the approve link).
+    if (options?.toolGate) {
+      const line = await options.toolGate()
+      if (line !== null) return { content: [{ type: 'text', text: line }], isError: true }
     }
     // The folder map (folder-gate.ts): a memory tool, called directly or
     // through plur_admin, touches no store in an `off` folder and says so, and
@@ -729,7 +739,7 @@ Please:
   return server
 }
 
-export async function runStdio(): Promise<void> {
+export async function runStdio(options?: { toolGate?: () => Promise<string | null> }): Promise<void> {
   // A long-lived memory server must not die from a background fault (Claude Code never
   // restarts a dead MCP server, so the session would silently run memoryless).
   //   - unhandledRejection: survive and log (rate-limited; stderr goes to disk).
@@ -785,7 +795,7 @@ export async function runStdio(): Promise<void> {
   // is resolved from the same rule the server exposes tools with — two copies
   // of this ternary is how doctor comes to describe a profile nobody is running.
   const profile: ToolProfile = resolveToolProfile()
-  const server = await createServer(undefined, { profile })
+  const server = await createServer(undefined, { profile, toolGate: options?.toolGate })
   // A long-lived process: when a recall finds the embedding model missing, it
   // may load (and download) it in the background, once.
   // Short-lived CLI and hook processes never do.
