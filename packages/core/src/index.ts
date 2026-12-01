@@ -157,7 +157,7 @@ export { scanForInversions, type InversionSuspect } from './inversion-scan.js'
 export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, setSchemaVersion, type Migration, type MigrationResult } from './migrations/index.js'
 export { resolveOperationTier, selectModel, selectModelForOperation, type LlmTierConfig, type ModelTier } from './model-routing.js'
 export {
-    classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict
+    classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict
 } from './outbox-health.js'
 export { orderBySupersedes } from './outbox-order.js'
 export { generateProfile, getProfileForInjection, loadProfileCache, markProfileDirty, profileNeedsRegeneration, saveProfileCache, type ProfileCache } from './profile.js'

@@ -23,6 +23,11 @@ export interface SaveOptions {
    * unexpectedly short corpus is refused rather than persisted.
    */
   allowShrink?: boolean
+  /**
+   * A file-backed store writes owner-only (0600 on macOS and Linux). The
+   * remote-only guard sets it: the file then holds queued team saves (#1977).
+   */
+  ownerOnly?: boolean
 }
 
 /**

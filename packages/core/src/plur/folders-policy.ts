@@ -323,7 +323,7 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
         keyExpiresAt: cache.key_expires_at === null || typeof cache.key_expires_at === 'string' ? cache.key_expires_at : undefined,
         ...(waiting.length ? { queued: {
           count: waiting.length, since: dates[0]?.slice(0, 10) ?? 'an unknown date', needsAction: !!action,
-          ...(action && action.last_status !== 401 && action.last_status !== 403 ? { reason: 'the queued save needs attention' } : {}),
+          ...(action && action.last_status !== 401 && action.last_status !== 403 ? { reason: 'they will not deliver until someone acts; the OUTBOX lines say what to do' } : {}),
         } } : {}),
       })
     })

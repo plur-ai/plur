@@ -200,3 +200,92 @@ export function describeNeedsAction(summary: OutboxSummary): string[] {
   return summary.scopes.map(s =>
     `${s.count} queued write(s) for ${s.scope} will not deliver: ${s.reason}. Next: ${s.next_step}.`)
 }
+
+/**
+ * A next step as prose, its commands left to the lines below it: an aside
+ * that only names a command is dropped, and the outbox's own commands are
+ * said in words. Any other command keeps its text, without backticks.
+ * Shared by `plur doctor` and the session-start outbox lines.
+ */
+export function nextStepProse(next: string): string {
+  return next
+    .replace(/\s*\([^()]*`[^`]+`[^()]*\)/g, '')
+    .replace(/`plur outbox --flush`/g, 'flush the outbox')
+    .replace(/move it with `plur rescope[^`]*`/g, 'move the writes to another scope')
+    .replace(/`/g, '')
+    .replace(/[.\s]+$/, '')
+}
+
+/** The commands a next step names, in order (the text between backticks). */
+export function nextStepCommands(next: string): string[] {
+  return [...next.matchAll(/`([^`]+)`/g)].map(m => m[1])
+}
+
+export interface NeedsActionGroup {
+  /** The reason with the scope taken out, so it reads for every scope in the group. */
+  reason: string
+  /** The next step with the scope taken out. */
+  next: string
+  rows: Array<{ scope: string; count: number }>
+  count: number
+}
+
+/**
+ * Undeliverable writes grouped by why, across scopes: each reason once, with
+ * the scopes it holds and the step that resolves it. `plur doctor` and
+ * session start both read this, so they say the same thing.
+ */
+export function groupNeedsActionByReason(
+  scopes: ReadonlyArray<{ scope: string; count: number; reason?: string; next_step?: string }>,
+): NeedsActionGroup[] {
+  const general = (text: string | undefined, scope: string) =>
+    (text ?? '').split(scope).join('<scope>').replace(/ for <scope>/g, '').trim()
+  const groups = new Map<string, NeedsActionGroup>()
+  for (const r of scopes) {
+    const reason = general(r.reason, r.scope)
+    const next = general(r.next_step, r.scope)
+    const key = `${reason}\u0000${next}`
+    const g = groups.get(key) ?? { reason, next, rows: [], count: 0 }
+    g.rows.push({ scope: r.scope, count: r.count })
+    g.count += r.count
+    groups.set(key, g)
+  }
+  for (const g of groups.values()) g.rows.sort((a, b) => b.count - a.count)
+  return [...groups.values()]
+}
+
+/** Scopes named per reason line before the rest are counted. */
+const SESSION_SCOPES_PER_REASON = 3
+
+/**
+ * The outbox at session start, short: a header and one line per reason for
+ * writes that will not deliver until someone acts (the same reason and step
+ * `plur doctor` prints), and one line for writes that are only waiting to be
+ * retried. No write is named; `plur outbox` lists them.
+ *
+ * @param retryHint - when the retryable writes are tried again, as the caller
+ *   can do it (e.g. "the next session start or plur_sync").
+ */
+export function describeOutboxForSession(summary: OutboxSummary, opts: { retryHint: string }): string[] {
+  const lines: string[] = []
+  if (summary.needs_action > 0) {
+    lines.push(
+      `⚠️ OUTBOX: ${summary.needs_action} queued team write(s) will not deliver until someone acts; retrying does not help. `
+      + 'Tell the user. Nothing is dropped automatically; `plur outbox` lists them.',
+    )
+    for (const g of groupNeedsActionByReason(summary.scopes)) {
+      const shown = g.rows.slice(0, SESSION_SCOPES_PER_REASON).map(r => `${r.scope} (${r.count})`)
+      const rest = g.rows.length - shown.length
+      const where = shown.join(', ') + (rest > 0 ? `, +${rest} more scope(s)` : '')
+      const commands = nextStepCommands(g.next)
+      const next = g.next ? ` Next: ${nextStepProse(g.next)}${commands.length ? ` (${commands.map(c => `\`${c}\``).join(', ')})` : ''}.` : ''
+      lines.push(`- Will not deliver${g.reason ? ` (${g.reason})` : ''}: ${g.count} write(s) for ${where}.${next}`)
+    }
+  }
+  const retrying = summary.retrying - (summary.held ?? []).reduce((n, h) => n + h.count, 0)
+  if (retrying > 0) {
+    lines.push(`${retrying} queued team write(s) could not be sent yet; they are retried on ${opts.retryHint}.`)
+  }
+  lines.push(...describeHeld(summary))
+  return lines
+}

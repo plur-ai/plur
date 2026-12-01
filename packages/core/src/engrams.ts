@@ -4,7 +4,7 @@ import * as yaml from 'js-yaml'
 import { EngramSchemaPassthrough, type Engram } from './schemas/engram.js'
 import { PackManifestSchema, type PackManifest } from './schemas/pack.js'
 import { logger } from './logger.js'
-import { atomicWrite, fsyncDir } from './atomic-write.js'
+import { atomicWrite, fsyncDir, _atomicWriteAcl } from './atomic-write.js'
 import { recordLastWritten } from './backup.js'
 import { normalizeEngramInput } from './normalize-engram.js'
 import { createHash } from 'crypto'
@@ -699,6 +699,9 @@ export class EngramStoreShrinkError extends Error {
 }
 
 /** Options for {@link saveEngrams}. */
+/** Owner-only file mode for a store file that holds queued remote-only saves. */
+const OWNER_ONLY_MODE = 0o600
+
 export interface SaveEngramsOptions {
   /**
    * This write is expected to remove engrams — skip the shrink guard.
@@ -708,6 +711,12 @@ export interface SaveEngramsOptions {
    * the error go away" defeats the guard.
    */
   allowShrink?: boolean
+  /**
+   * Write the file owner-only (0600) on macOS and Linux: an existing file is
+   * tightened before the write, a new one is created 0600. Set while bound to
+   * a remote-only folder, where the file holds queued team saves (#1977).
+   */
+  ownerOnly?: boolean
 }
 
 /**
@@ -782,7 +791,12 @@ export function saveEngrams(filePath: string, engrams: Engram[], opts: SaveEngra
   const run: ShrinkRun = opts.allowShrink
     ? { base: outgoing.length, last: outgoing.length }
     : judgeShrink(filePath, outgoing.length)
-  atomicWrite(filePath, content)
+  const ownerOnly = opts.ownerOnly === true && _atomicWriteAcl.platform !== 'win32'
+  if (ownerOnly && fs.existsSync(filePath)) {
+    // atomicWrite keeps an existing file's mode, so tighten it first.
+    try { fs.chmodSync(filePath, OWNER_ONLY_MODE) } catch { /* the write still lands; the mode stays as it was */ }
+  }
+  atomicWrite(filePath, content, ownerOnly ? { mode: OWNER_ONLY_MODE } : {})
   // Only after the write landed: a refused or failed write leaves the run as it was.
   shrinkRuns.set(resolveKey(filePath), run)
   setExactDuplicates(filePath, 0)
