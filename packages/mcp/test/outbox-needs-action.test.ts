@@ -85,6 +85,64 @@ describe('outbox needs_action reaches the MCP caller (#1299)', () => {
     expect(String(res.guide)).not.toMatch(/will not deliver/)
   })
 
+  // #1969: writes for a scope with no writable store were reported at every
+  // session start as "retried on the next session start". They never deliver
+  // until the user acts.
+  it('writes queued for a scope with no writable store: will not deliver, the resolving step once, no retry claim', async () => {
+    for (let i = 0; i < 4; i++) await queue(503, 'down for the test', `orphaned team fact ${i}`)
+    // The store for that scope is removed from config after queueing.
+    writeFileSync(join(dir, 'config.yaml'), JSON.stringify({ index: false, embeddings: { enabled: false } }))
+    plur = new Plur({ path: dir })
+    const res = await call('plur_session_start', { task: 'anything' })
+    const guide = String(res.guide)
+    expect(guide).toMatch(/will not deliver/)
+    expect(guide).toContain('no writable store is registered')
+    // The resolving step, named once for the reason, not once per write.
+    expect(guide.match(/register a writable store/g)).toHaveLength(1)
+    expect(guide.match(/move the writes to another scope/g)).toHaveLength(1)
+    expect(guide).not.toMatch(/retried on the next session start/)
+    // One line per reason, and no write is named in the guide.
+    const outboxLines = guide.split('\n').filter(l => /OUTBOX|Will not deliver|queued team write/.test(l))
+    expect(outboxLines).toHaveLength(2)
+    expect(guide).not.toMatch(/ENG-/)
+    // The flush warnings do not repeat a line per write either.
+    const warnings: string[] = res.outbox?.warnings ?? []
+    expect(warnings.filter(w => /no matching remote store/.test(w))).toHaveLength(1)
+    expect(warnings.join('\n')).toContain('(4 writes)')
+    expect(res.outbox_needs_action).toMatchObject({ count: 4 })
+    expect(await plur.outboxCount()).toBe(4)
+  })
+
+  it('writes queued only because the server was unreachable keep the retry wording', async () => {
+    await queue(503, 'down for the test', 'transient team fact')
+    server.appendErrorResponse = { status: 503, body: 'still down' }
+    const res = await call('plur_session_start', { task: 'anything' })
+    const guide = String(res.guide)
+    expect(guide).toMatch(/1 queued team write\(s\) could not be sent yet; they are retried on the next session start or plur_sync/)
+    expect(guide).not.toMatch(/will not deliver/)
+  })
+
+  it('session end does not promise a retry for writes that will not deliver', async () => {
+    for (let i = 0; i < 2; i++) await queue(503, 'down for the test', `orphaned end fact ${i}`)
+    writeFileSync(join(dir, 'config.yaml'), JSON.stringify({ index: false, embeddings: { enabled: false } }))
+    plur = new Plur({ path: dir })
+    const start = await call('plur_session_start', { task: 'anything' })
+    const end = await call('plur_session_end', { summary: 'done', engram_suggestions: [], session_id: start.session_id })
+    expect(end.outbox).toMatchObject({ pending: 2 })
+    expect(end.outbox.warning).not.toMatch(/retried/)
+    expect(end.outbox.warning).toMatch(/will not deliver/)
+    expect(end.outbox.warning.match(/register a writable store/g)).toHaveLength(1)
+  })
+
+  it('session end keeps the retry wording for writes waiting on an unreachable server', async () => {
+    await queue(503, 'down for the test', 'transient end fact')
+    const start = await call('plur_session_start', { task: 'anything' })
+    const end = await call('plur_session_end', { summary: 'done', engram_suggestions: [], session_id: start.session_id })
+    expect(end.outbox).toMatchObject({ pending: 1 })
+    expect(end.outbox.warning).toMatch(/retried on the next session start or plur_sync/)
+    expect(end.outbox.warning).not.toMatch(/will not deliver/)
+  })
+
   it('plur_status and plur_outbox carry the classification', async () => {
     await queue(403, `Cannot write to scope ${SCOPE}`, 'refused team fact')
     const status = await call('plur_status')

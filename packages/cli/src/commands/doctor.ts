@@ -34,7 +34,7 @@ import { opencodeConfigDir, opencodeConfigPath, readOpencodeConfig, PLUR_OPENCOD
 import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
 import yaml from 'js-yaml'
-import { computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, classifyStoreDuplicates, legacyScopeEntries, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
+import { computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
 import { readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
 import type { ServerStoreCheck } from '@plur-ai/core'
@@ -1767,19 +1767,8 @@ export function opencodeResolvableLines(oc: Pick<OpencodeReport, 'pluginResolvab
   ]
 }
 
-/**
- * A next step as prose, its commands left to the lines below it: an aside
- * that only names a command is dropped, and the outbox's own commands are
- * said in words. Any other command keeps its text, without backticks.
- */
-export function nextStepProse(next: string): string {
-  return next
-    .replace(/\s*\([^()]*`[^`]+`[^()]*\)/g, '')
-    .replace(/`plur outbox --flush`/g, 'flush the outbox')
-    .replace(/move it with `plur rescope[^`]*`/g, 'move the writes to another scope')
-    .replace(/`/g, '')
-    .replace(/[.\s]+$/, '')
-}
+// Moved to core (shared with the session-start outbox lines); re-exported for callers of this module.
+export { nextStepProse }
 
 /**
  * Queued team writes that retrying will not deliver, grouped by why: each
@@ -1795,25 +1784,14 @@ function printOutboxAttention(
   if (scopes.length === 0) {
     for (const line of describeNeedsAction({ ...o })) out(`  ${line}`)
   } else {
-    const general = (text: string | undefined, scope: string) =>
-      (text ?? '').split(scope).join('<scope>').replace(/ for <scope>/g, '').trim()
-    const groups = new Map<string, { reason: string; next: string; rows: typeof scopes }>()
-    for (const r of scopes) {
-      const reason = general(r.reason, r.scope)
-      const next = general(r.next_step, r.scope)
-      const key = `${reason}\u0000${next}`
-      const g = groups.get(key) ?? { reason, next, rows: [] }
-      g.rows.push(r)
-      groups.set(key, g)
-    }
-    for (const g of groups.values()) {
+    for (const g of groupNeedsActionByReason(scopes)) {
       out(`  Will not deliver${g.reason ? ` (${g.reason})` : ''}:`)
       const width = Math.max(...g.rows.map(r => String(r.count).length))
-      for (const r of [...g.rows].sort((a, b) => b.count - a.count)) {
+      for (const r of g.rows) {
         out(`    ${String(r.count).padStart(width)}  ${r.scope}`)
       }
       if (g.next) {
-        const commands = [...g.next.matchAll(/`([^`]+)`/g)].map(m => m[1])
+        const commands = nextStepCommands(g.next)
         out(`  Next: ${nextStepProse(g.next)}${commands.length ? ':' : ''}`)
         for (const c of commands) command(c)
       }
