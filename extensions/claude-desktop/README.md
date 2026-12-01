@@ -20,12 +20,31 @@ extension is keyword search (BM25), and memory is kept in plain YAML.
 With no settings, memory stays on this computer in `~/.plur`. That is the same
 store PLUR uses in your other tools, such as Claude Code and Cursor.
 
+## Connecting to your organisation's PLUR server
+
+There are two ways. Both end with the same server entry `plur login` writes.
+
+- **Approve in the browser** (the way the **Add to Claude Desktop** button on
+  your organisation's PLUR page is meant to work). Fill in only
+  **Organisation server** and leave the key empty. When the extension starts,
+  it opens the server's approve page in your browser. Sign in there if you
+  are not signed in already, and click **Approve**. Until you approve, PLUR's
+  tools in Claude Desktop answer with one line: approve at `<link>`, code
+  `<code>`. If the browser did not open, open that link yourself; if the page
+  asks for a code, enter the one shown. A code is valid for a limited time,
+  which the server sets. When it has expired, the next tool call asks the
+  server for a new one and opens the browser again. Each approval gives this
+  computer its own key, which you can see and revoke on the server.
+- **Paste a key.** Make a key on the server (or get one from your
+  administrator), and put it in **Server key**, or point **Server key file**
+  at a file that holds it.
+
 ## Settings
 
 | Setting | What it does |
 |---|---|
 | **Organisation server** | Your organisation's PLUR server address, e.g. `https://plur.example.com`. Leave it empty for local-only memory. |
-| **Server key** | Your key for that server. Claude Desktop keeps it in the system keychain. |
+| **Server key** | Your key for that server. Claude Desktop keeps it in the system keychain. Leave it empty to approve the sign-in in the browser instead (see above). |
 | **Server key file** | Use this instead of the key: a file that holds the key. |
 | **Remote-only memory** | Claude Desktop's memory is kept on the organisation server, in the team scope. A save that cannot reach the server waits in a local queue until it is sent (see below). |
 | **Team scope** | The team scope remote-only memory goes to, e.g. `group:example/eng`. You can leave it empty when your key grants exactly one team scope. |
@@ -41,6 +60,13 @@ settings before the server starts:
   `config.yaml`. This is the entry `plur login` writes: the key is stored in a
   file only you can read. It then fetches your team scopes. If the entry is
   already there with the same key, nothing is sent and nothing is written.
+- **Server and no key.** If `config.yaml` already has an entry for that
+  server (from an earlier approval, or from `plur login`), it is used as it
+  is. Otherwise the server starts at once, so Claude Desktop does not wait,
+  and the device sign-in (`POST /api/v1/auth/device`, the one `plur login`
+  uses) runs in the background, as described above. When you approve, the key
+  the server sends is applied exactly like a pasted key, and the memory
+  decision below is made then.
 - **Memory decision.** Claude Desktop has no project folders, so the server
   runs in a folder of its own, `<PLUR folder>/claude-desktop`. The folder map
   (`folders.yaml`) records the decision for that folder. **Remote-only memory**
@@ -49,7 +75,10 @@ settings before the server starts:
   memory off for that folder (`plur folders set <folder> --off`), it stays off.
 - **When the setup cannot finish,** the server does not start. Examples: the
   server refuses the key, the server cannot be reached for the first sign-in,
-  or remote-only memory has no team scope. Claude Desktop then shows the
+  or remote-only memory has no team scope. (With the sign-in in the browser,
+  the server is already running when the approval arrives. If the setup then
+  cannot finish, PLUR's tools answer with the reason instead, and you change
+  the settings and restart Claude Desktop.) Claude Desktop then shows the
   extension as failed, and its log names the reason. The extension never falls
   back to local memory when you asked for remote-only.
 

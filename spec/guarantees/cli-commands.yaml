@@ -926,17 +926,6 @@ anchors:
       - >-
         packages/cli/test/readonly-commands.test.ts::list and status leave engrams.yaml byte-identical and drop no .lock
         files
-  packages/cli/src/commands/login.ts#deviceSignIn:
-    kind: guarantee
-    rule: >-
-      A sign-in page off the server's own origin, or a code outside the allowed alphabet, is refused before anything is
-      printed; a key that fails the checks is refused; sign-in itself writes nothing.
-    lean:
-      - PlurSpec/Login.lean:refusing_no_key
-    tests:
-      - packages/cli/test/enterprise-device-login.test.ts::a verification_uri that is not on the server
-      - packages/cli/test/enterprise-device-login.test.ts::a user_code outside the C3 alphabet is refused
-      - packages/cli/test/enterprise-device-login.test.ts::a token_type other than Bearer is refused
   packages/cli/src/commands/login.ts#elsewhere:
     kind: guarantee
     rule: When another entry keeps serving the personal scope after sign-in, the command says so and exits 1.
@@ -956,24 +945,6 @@ anchors:
         packages/cli/test/login.test.ts::VALID: reachable host + accepted opaque token → exit 0, full JSON row, no token
         leaked
       - packages/cli/test/login.test.ts::marks a locally-expired token EXPIRED with probe skipped, and fails the report
-  packages/cli/src/commands/login.ts#pollForToken:
-    kind: guarantee
-    rule: >-
-      Polling ends only with a checked key, a refusal or the timeout; waiting answers alone never yield a key, and a
-      fourth transient error in a row refuses.
-    lean:
-      - PlurSpec/Login.lean:waiting_no_key
-      - PlurSpec/Login.lean:transient_bounded
-    tests:
-      - packages/cli/test/login.test.ts::throws when timeout is reached before approval
-      - "packages/cli/test/enterprise-device-login.test.ts::slow_down twice: each adds 5 s and the added time is kept"
-  packages/cli/src/commands/login.ts#ra:
-    kind: guarantee
-    rule: A Retry-After shorter than the poll interval never makes the poll faster than the interval.
-    tests:
-      - >-
-        packages/cli/test/enterprise-device-login.test.ts::/auth/token 429 with a Retry-After shorter than the interval
-        still waits the interval (no tight loop)
   packages/cli/src/commands/login.ts#remediationFor:
     kind: guarantee
     rule: Remediation for an expired or invalid enterprise token never suggests running plur login.
@@ -981,13 +952,6 @@ anchors:
       - >-
         packages/cli/test/login.test.ts::EXPIRED/INVALID remediation gives the sign-in-URL + plur_stores_add flow and
         never suggests running plur login
-  packages/cli/src/commands/login.ts#requestDeviceCode:
-    kind: guarantee
-    rule: A 429 on the device-code request is retried once, after Retry-After; a second one is refused with a plain message.
-    tests:
-      - >-
-        packages/cli/test/enterprise-device-login.test.ts::/auth/device 429: one retry after Retry-After, then a plain
-        message
   packages/cli/src/commands/login.ts#runSignIn:
     kind: guarantee
     rule: A config backup that cannot be made owner-only refuses the whole write and leaves no copy of the key.

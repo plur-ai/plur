@@ -72,7 +72,7 @@
     "server_key": {
       "type": "string",
       "title": "Server key",
-      "description": "Your key for the organisation server. Saved to your PLUR config the same way `plur login` saves it.",
+      "description": "Your key for the organisation server. Saved to your PLUR config the same way `plur login` saves it. Leave empty to approve the sign-in in your browser instead.",
       "sensitive": true,
       "required": false
     },

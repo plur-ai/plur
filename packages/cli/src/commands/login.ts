@@ -3,18 +3,17 @@ import { join, dirname } from 'path'
 import { homedir, hostname, release } from 'os'
 import {
   doctorRemoteRemediation, normalizeEndpointUrl, redactToken, detectPlurStorage, PersonalScopeTakenError,
-  resolveScopeTarget, loadConfig,
-  type RemoteHealth,
+  resolveScopeTarget, loadConfig, deviceSignIn, openUrl,
+  type RemoteHealth, type DeviceSignInResult,
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { outputText, outputInfo, outputError, outputJson, shouldOutputJson } from '../output.js'
-import { urlOpener } from '../lib/open-url.js'
 import { deviceName, isHeadless, isWslRelease } from '../enterprise/device-name.js'
 import { migrateLegacyLogin } from '../enterprise/legacy-login.js'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
 import {
-  normaliseHost, readJson, fetchMe, personalScopeOf, holderLine, takeoverMessage, backupSecretFile, redactConsoleWith,
-  type FetchFn, type MeAnswer,
+  normaliseHost, fetchMe, personalScopeOf, holderLine, takeoverMessage, backupSecretFile, redactConsoleWith,
+  type MeAnswer,
 } from '../enterprise/sign-in-shared.js'
 
 // Shared with enterprise/legacy-login.ts through sign-in-shared.ts (no import
@@ -68,28 +67,6 @@ WHAT --status DOES
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-export interface DeviceCodeResponse {
-  device_code: string
-  user_code: string
-  verification_uri: string
-  expires_in: number
-  interval: number
-}
-
-/** The `200` answer of `/api/v1/auth/token`, delivered once. */
-export interface TokenResponse {
-  access_token: string
-  token_type: string
-  username: string
-  key_id: string
-  key_name: string
-}
-
-interface TokenErrorResponse {
-  error: string
-  error_description?: string
-}
-
 interface PlurConfig {
   enterprise?: {
     url: string
@@ -142,276 +119,12 @@ export function signalReload(baseDir?: string): string {
 }
 
 // ── OAuth device flow (RFC 8628) ─────────────────────────────────────────────
-
-/** The client id the server knows this CLI by. */
-export const DEVICE_CLIENT_ID = 'plur-cli'
-const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code'
-/** User codes: two groups of four consonants (no vowels, no digits). */
-const USER_CODE_RE = /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/
-/** A PLUR device key: `plur_sk_` and at least 16 base64url characters. */
-export const DEVICE_KEY_RE = /^plur_sk_[A-Za-z0-9_-]{16,}$/
-const KEY_RE = DEVICE_KEY_RE
-const UNEXPECTED = 'unexpected answer from the server'
-/** RFC 8628 §3.5: each slow_down (and a 429 without Retry-After) adds 5 s. */
-const SLOW_DOWN_MS = 5_000
-/** Longest Retry-After honoured; a longer one is capped so a run cannot hang. */
-const RETRY_AFTER_MAX_S = 120
-/** Network errors and 5xx answers in a row before the poll gives up. */
-const TRANSIENT_MAX = 3
-const REQUEST_TIMEOUT_MS = 10_000
-const DEFAULT_RERUN_HINT = 'Run `plur login` again.'
-
-type SleepFn = (ms: number) => Promise<void>
-
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms))
-}
-
-function lcFirst(s: string): string {
-  return s ? s[0].toLowerCase() + s.slice(1) : s
-}
-
-/** Retry-After in whole seconds (the form the server sends), capped; else undefined. */
-function retryAfterSeconds(r: Response): number | undefined {
-  const v = r.headers.get('retry-after')
-  if (!v || !/^\d{1,6}$/.test(v.trim())) return undefined
-  return Math.min(Number(v.trim()), RETRY_AFTER_MAX_S)
-}
-
-/**
- * POST a JSON body and read the JSON answer, both under one timeout: the
- * abort stays armed until the body is read, so a server that sends headers
- * and then trickles the body cannot hold the run (a body cut off by the
- * timeout reads as no JSON).
- */
-async function postJson(f: FetchFn, url: string, body: unknown, timeoutMs: number = REQUEST_TIMEOUT_MS): Promise<{ r: Response; data: Record<string, unknown> | undefined }> {
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
-  try {
-    const r = await f(url, {
-      method: 'POST',
-      signal: ctrl.signal,
-      headers: { 'content-type': 'application/json', 'accept': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    return { r, data: await readJson(r) }
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-/**
- * POST /api/v1/auth/device — request device & user codes. A `429` is
- * retried once, after Retry-After (else 5 s); a second one is refused with a
- * plain message.
- */
-export async function requestDeviceCode(
-  origin: string,
-  opts: { deviceName?: string; fetch?: FetchFn; sleep?: SleepFn; rerunHint?: string; requestTimeoutMs?: number } = {},
-): Promise<DeviceCodeResponse> {
-  const f = opts.fetch ?? fetch
-  const pause = opts.sleep ?? sleep
-  const url = `${origin}/api/v1/auth/device`
-  const body = { client_id: DEVICE_CLIENT_ID, ...(opts.deviceName ? { device_name: opts.deviceName } : {}) }
-  for (let attempt = 0; ; attempt++) {
-    let r: Response
-    let data: Record<string, unknown> | undefined
-    try {
-      ({ r, data } = await postJson(f, url, body, opts.requestTimeoutMs))
-    } catch (err) {
-      throw new Error(`Could not reach ${origin} (${(err as Error)?.name === 'AbortError' ? 'timed out' : 'network error'}).`)
-    }
-    if (r.status === 429) {
-      if (attempt === 0) {
-        await pause((retryAfterSeconds(r) ?? 5) * 1000)
-        continue
-      }
-      throw new Error(`The PLUR server is busy with sign-ins from your network. Wait a minute, then ${lcFirst(opts.rerunHint ?? DEFAULT_RERUN_HINT)}`)
-    }
-    if (!r.ok) {
-      throw new Error(`Device code request failed (HTTP ${r.status}).`)
-    }
-    if (!data || typeof data.device_code !== 'string' || !data.device_code ||
-      typeof data.user_code !== 'string' || typeof data.verification_uri !== 'string') {
-      throw new Error('Unexpected response from the device code endpoint.')
-    }
-    return data as unknown as DeviceCodeResponse
-  }
-}
-
-/**
- * Poll /api/v1/auth/token until the key arrives, the server refuses, or
- * `timeoutSecs` pass (callers pass the code's `expires_in`). Waits `interval`
- * before each poll; `slow_down` adds 5 s for the rest of the run, a `429`
- * waits its Retry-After once (else counts as slow_down), and up to three
- * network errors or 5xx answers in a row are waited out. Returns the `200`
- * answer as sent; {@link deviceSignIn} checks it. No error message carries
- * the key or a server-supplied text.
- */
-export async function pollForToken(
-  origin: string,
-  deviceCode: string,
-  intervalSecs: number,
-  timeoutSecs: number,
-  onPoll?: () => void,
-  opts: { fetch?: FetchFn; sleep?: SleepFn; rerunHint?: string } = {},
-): Promise<TokenResponse> {
-  const f = opts.fetch ?? fetch
-  const pause = opts.sleep ?? sleep
-  const rerun = opts.rerunHint ?? DEFAULT_RERUN_HINT
-  const url = `${origin}/api/v1/auth/token`
-  const limitMs = Math.max(0, timeoutSecs) * 1000
-  const started = Date.now()
-  let waited = 0
-  let intervalMs = (Number.isFinite(intervalSecs) && intervalSecs >= 1 ? intervalSecs : 1) * 1000
-  let nextWaitMs: number | undefined
-  let transient = 0
-
-  const expired = (): Error => new Error(`Sign-in timed out: the code expired before it was entered. ${rerun}`)
-  // Time used: the waits (as asked of `sleep`), or the wall clock if that is
-  // more. One deadline: no wait and no request runs past it (a request's
-  // timeout is the time left), and no answer that arrives after it counts.
-  const remaining = (): number => limitMs - Math.max(Date.now() - started, waited)
-  const late = (sent: number): boolean => remaining() <= 0 || waited + (Date.now() - sent) >= limitMs
-  for (;;) {
-    if (remaining() <= 0) throw expired()
-    const ms = Math.min(nextWaitMs ?? intervalMs, remaining())
-    nextWaitMs = undefined
-    await pause(ms)
-    waited += ms
-    if (remaining() <= 0) throw expired()
-    onPoll?.()
-
-    let r: Response
-    let data: Record<string, unknown> | undefined
-    const sent = Date.now()
-    try {
-      ({ r, data } = await postJson(f, url, { grant_type: DEVICE_GRANT, device_code: deviceCode, client_id: DEVICE_CLIENT_ID },
-        Math.max(1, Math.min(REQUEST_TIMEOUT_MS, remaining()))))
-    } catch {
-      if (late(sent)) throw expired()
-      if (++transient > TRANSIENT_MAX) throw new Error(`Could not reach ${origin} while waiting for the sign-in. ${rerun}`)
-      continue
-    }
-    if (late(sent)) throw expired()
-    if (r.status === 429) {
-      // Never sooner than the interval: a Retry-After of 0 must not turn the
-      // poll into a tight loop against the server.
-      const ra = retryAfterSeconds(r)
-      if (ra !== undefined) nextWaitMs = Math.max(ra * 1000, intervalMs)
-      else intervalMs += SLOW_DOWN_MS
-      continue
-    }
-    if (r.status >= 500) {
-      if (++transient > TRANSIENT_MAX) throw new Error(`The server could not complete the sign-in (HTTP ${r.status}). ${rerun}`)
-      continue
-    }
-    transient = 0
-    if (r.ok && data && typeof data.access_token === 'string' && data.access_token) {
-      return data as unknown as TokenResponse
-    }
-    const err = (data as TokenErrorResponse | undefined)?.error
-    if (err === 'authorization_pending') continue
-    if (err === 'slow_down') { intervalMs += SLOW_DOWN_MS; continue }
-    if (err === 'access_denied') throw new Error('Sign-in was cancelled in the browser. Nothing was changed.')
-    if (err === 'expired_token') throw new Error(`The code expired before it was entered. ${rerun}`)
-    if (err === 'invalid_grant') throw new Error(`The server no longer knows this sign-in request (already used or unknown). ${rerun}`)
-    // Only a code this client knows is named; any other text is the server's
-    // and could carry anything, a key included.
-    const known = ['invalid_request', 'invalid_client', 'unsupported_grant_type', 'unauthorized_client', 'server_error']
-    const named = typeof err === 'string' && known.includes(err) ? `: ${err}` : ''
-    throw new Error(`Sign-in failed, ${UNEXPECTED}${named} (HTTP ${r.status}). ${rerun}`)
-  }
-}
-
-export interface DeviceSignInOptions {
-  /** The server's origin (see {@link normaliseHost}). */
-  server: string
-  deviceName: string
-  fetch: FetchFn
-  sleep: SleepFn
-  print: (line: string) => void
-  openBrowser: (url: string) => Promise<boolean>
-  headless: boolean
-  rerunHint: string
-  /** Stop waiting after this many seconds, if sooner than the code's expiry. */
-  timeoutSecs?: number
-}
-
-export interface DeviceSignInResult {
-  key: string
-  keyId: string
-  keyName: string
-  username: string
-}
-
-/**
- * The device sign-in, shared by `plur login <host>` and `plur-enterprise
- * init`: request a code, print the page and code (a page off the server's own
- * origin, or a code outside the user-code alphabet, is refused before anything is
- * printed), open the page unless headless, poll for the key, and check the
- * `200` answer (token_type Bearer, a PLUR device key, the required fields). Writes
- * nothing; the key is returned, never printed.
- */
-export async function deviceSignIn(opts: DeviceSignInOptions): Promise<DeviceSignInResult> {
-  const origin = normaliseHost(opts.server)
-  const dev = await requestDeviceCode(origin, { deviceName: opts.deviceName, fetch: opts.fetch, sleep: opts.sleep, rerunHint: opts.rerunHint })
-  // The code's lifetime runs from here, the browser wait included (whole
-  // seconds: the lifetime is given in seconds).
-  const issued = Date.now()
-
-  if (!USER_CODE_RE.test(dev.user_code)) throw new Error(UNEXPECTED)
-  let page: URL
-  try { page = new URL(dev.verification_uri) } catch { throw new Error(UNEXPECTED) }
-  if (page.origin !== origin || page.username || page.password) {
-    throw new Error(`${UNEXPECTED}: the sign-in page is not on ${origin}`)
-  }
-  const expiresIn = Number.isFinite(dev.expires_in) && dev.expires_in > 0 ? dev.expires_in : 600
-  const interval = Number.isFinite(dev.interval) && dev.interval > 0 ? dev.interval : 5
-  const timeout = opts.timeoutSecs !== undefined ? Math.min(opts.timeoutSecs, expiresIn) : expiresIn
-
-  opts.print(`Go to  ${page.href}  and enter the code  ${dev.user_code}`)
-  if (!opts.headless) {
-    const opened = await opts.openBrowser(page.href).catch(() => false)
-    if (opened) opts.print('A browser window was opened. If it did not open, use the page above.')
-  }
-  opts.print('Waiting for you to approve the sign-in…')
-
-  const tok = await pollForToken(origin, dev.device_code, interval, timeout - Math.floor((Date.now() - issued) / 1000), undefined,
-    { fetch: opts.fetch, sleep: opts.sleep, rerunHint: opts.rerunHint })
-
-  // These are printed (the user name and key name): no control characters,
-  // so a server answer cannot drive the terminal.
-  const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 256 && !/\p{Cc}/u.test(v)
-  if (typeof tok.token_type !== 'string' || tok.token_type.toLowerCase() !== 'bearer' ||
-    !KEY_RE.test(tok.access_token) || !str(tok.username) || !str(tok.key_id) || !str(tok.key_name)) {
-    throw new Error(UNEXPECTED)
-  }
-  return { key: tok.access_token, keyId: tok.key_id, keyName: tok.key_name, username: tok.username }
-}
-
-/**
- * Open a URL in the system default browser, best-effort.
- * Returns true if the open command was dispatched, false if unsupported.
- * Uses spawn with an argument array (no shell) to prevent command injection
- * via a server-controlled verification_uri.
- */
-async function openBrowser(url: string): Promise<boolean> {
-  // Validate scheme — only open http(s) URLs.
-  let scheme: string
-  try { scheme = new URL(url).protocol } catch { return false }
-  if (scheme !== 'http:' && scheme !== 'https:') return false
-
-  const { spawn } = await import('child_process')
-  // spawn with an arg array: no shell interpolation, no injection vector.
-  const [cmd, cmdArgs] = urlOpener(url)
-  return new Promise(resolve => {
-    const child = spawn(cmd, cmdArgs, { detached: true, stdio: 'ignore' })
-    child.unref()
-    child.on('error', () => resolve(false))
-    child.on('spawn', () => resolve(true))
-  })
-}
+// The client lives in core, shared with the Claude Desktop extension's
+// `plur-mcp desktop` (#1979); re-exported here for callers and tests.
+export {
+  requestDeviceCode, pollForToken, deviceSignIn, DEVICE_CLIENT_ID, DEVICE_KEY_RE,
+  type DeviceCodeResponse, type TokenResponse, type DeviceSignInOptions, type DeviceSignInResult,
+} from '@plur-ai/core'
 
 // ── Token status ──────────────────────────────────────────────────────────────
 
@@ -686,7 +399,7 @@ async function runSignIn(origin: string, parsed: ParsedArgs, flags: GlobalFlags)
       fetch,
       sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
       print: outputText,
-      openBrowser,
+      openBrowser: openUrl,
       headless: parsed.noOpen === true || isHeadless(process.env, process.platform),
       rerunHint,
       timeoutSecs: parsed.timeoutSecs,

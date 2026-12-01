@@ -26,6 +26,15 @@
   keeps Claude Desktop's notes on the team server only. With no settings it
   keeps memory on this computer. How to install it and hand it out in an
   organisation: `extensions/claude-desktop/README.md` (#1970).
+- **Claude Desktop extension: sign in with only the server address (#1979).**
+  With the server address set and no key, the extension starts at once and
+  signs in in the background with the device sign-in `plur login` uses: it
+  opens the server's approve page in the browser, and until you approve,
+  PLUR's tools answer with one line: approve at <link>, code <code>. The key
+  the server sends is then saved as `plur login` saves it (in a file only you
+  can read), and remote-only memory is bound as with a pasted key. A code that
+  expires is replaced on the next tool call. The device sign-in client moved
+  from the CLI to `@plur-ai/core`, so `plur login` and the extension share it.
 - **New `plur_get` tool: fetch engrams by id (#1892).** Pass one or more ids
   (`ids`, up to 50) and get the whole engram back: statement, scope, status,
   provenance, relations, activation. Retired and dormant engrams are returned
