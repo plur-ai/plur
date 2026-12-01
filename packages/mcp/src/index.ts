@@ -17,6 +17,7 @@ Usage:
   plur-mcp packs install <path>      Install a knowledge pack from a local directory
   plur-mcp packs list                List installed knowledge packs
   plur-mcp packs uninstall <name>    Uninstall a knowledge pack by name
+  plur-mcp desktop                   Start as the Claude Desktop extension (applies its settings first)
   plur-mcp --help                    Show this help message
   plur-mcp --version                 Show version
 
@@ -645,7 +646,13 @@ if (arg === 'packs') {
   process.exit(0)
 }
 
-if (arg === 'serve' || arg === undefined) {
+if (arg === 'desktop') {
+  const { runDesktop } = await import('./desktop.js')
+  runDesktop().catch(err => {
+    console.error('Failed to start PLUR MCP server:', err)
+    process.exit(1)
+  })
+} else if (arg === 'serve' || arg === undefined) {
   const { runStdio } = await import('./server.js')
   runStdio().catch(err => {
     console.error('Failed to start PLUR MCP server:', err)

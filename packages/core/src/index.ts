@@ -157,7 +157,7 @@ export { scanForInversions, type InversionSuspect } from './inversion-scan.js'
 export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, setSchemaVersion, type Migration, type MigrationResult } from './migrations/index.js'
 export { resolveOperationTier, selectModel, selectModelForOperation, type LlmTierConfig, type ModelTier } from './model-routing.js'
 export {
-    classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict
+    classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict
 } from './outbox-health.js'
 export { orderBySupersedes } from './outbox-order.js'
 export { generateProfile, getProfileForInjection, loadProfileCache, markProfileDirty, profileNeedsRegeneration, saveProfileCache, type ProfileCache } from './profile.js'
@@ -178,7 +178,7 @@ export { autoSummary, generateSummary, needsSummary } from './summary.js'
 // importing it from here would form index → inject → index. They are imported
 // above for internal use and re-exported here so the public `@plur-ai/core` API
 // (`isSharedScope`, `isPersonalScope`, `SHARED_SCOPE_PREFIXES`) is unchanged.
-export { isPersonalScope, isSharedScope, makeVisibilityPredicate, scopeAllowFilter, SHARED_SCOPE_PREFIXES } from './scope-util.js'
+export { isPersonalScope, isScopeWithin, isSharedScope, makeVisibilityPredicate, scopeAllowFilter, SHARED_SCOPE_PREFIXES } from './scope-util.js'
 export { detectPlurStorage, type PlurPaths } from './storage.js'
 export { pruneBackups, registerClaudeUserMcp, type RegisterClaudeUserMcpOptions, type RegisterClaudeUserMcpResult } from './claude-user-config.js'
 export { loadConfig, storeEntryForDisk, tokenFromEnv } from './config.js'
@@ -356,7 +356,7 @@ export { normalizeEndpointUrl } from './store/remote-store.js'
 
 export * from './types.js'
 
-export { acceptDiscoveredScopes, foldStoresIntoServerEntry, legacyScopeEntries, PersonalScopeTakenError, SignInHeldError } from './server-discovery.js'
+export { acceptDiscoveredScopes, foldStoresIntoServerEntry, legacyScopeEntries, servedScopes, PersonalScopeTakenError, SignInHeldError } from './server-discovery.js'
 export type { AcceptedDiscovery, DiscoveryStatus, FoldKeptReason, FoldReport, ScopeHolder, ScopeRejection } from './server-discovery.js'
 export type { WriteCheckResult } from './store/remote-store.js'
 

@@ -138,6 +138,20 @@ it('does not declare the whole queue empty through a remote-only folder view', a
   expect(result.ok).toBe(false)
   expect(row(result, 'queue').result).toBe('could-not-check')
 })
+it('reports a healthy server as ok in a remote-only folder with nothing queued (#1976)', async () => {
+  plur.bindFolderPolicy(root, { mode: 'remote-only', scope, remoteAllowed: true, source: 'map' })
+  const result = await check()
+  expect(row(result, 'queue')).toMatchObject({ result: 'ok', detail: 'no queued saves' })
+  expect(result.ok).toBe(true)
+})
+it('fails the queue check in a remote-only folder when one of its own saves is waiting (#1976)', async () => {
+  plur.bindFolderPolicy(root, { mode: 'remote-only', scope, remoteAllowed: true, source: 'map' })
+  await plur.learnRouted('Backups need regular restore checks', { scope, type: 'behavioral' })
+  expect(await plur.listOutbox()).toHaveLength(1)
+  const result = await check()
+  expect(row(result, 'queue').result).toBe('fail'); expect(row(result, 'queue').detail).toMatch(/1 queued.*\d{4}-\d{2}-\d{2}/)
+  expect(result.ok).toBe(false)
+})
 it.each(['malformed', 'unreadable'])('reports %s configuration as missing evidence without leaking its contents', async mode => {
   if (mode === 'malformed') writeFileSync(join(root, 'config.yaml'), `stores: [${token}`)
   else { renameSync(join(root, 'config.yaml'), join(root, 'saved-config.yaml')); mkdirSync(join(root, 'config.yaml')) }

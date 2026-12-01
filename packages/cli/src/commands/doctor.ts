@@ -34,7 +34,7 @@ import { opencodeConfigDir, opencodeConfigPath, readOpencodeConfig, PLUR_OPENCOD
 import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
 import yaml from 'js-yaml'
-import { computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, classifyStoreDuplicates, legacyScopeEntries, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
+import { computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
 import { readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
 import type { ServerStoreCheck } from '@plur-ai/core'
@@ -232,6 +232,31 @@ interface DoctorReport {
    * The server is named by origin only. Advisory: does not fail the check.
    */
   legacyScopeEntries: Array<{ server: string; scopes: string[] }>
+  /**
+   * Store entries in config.yaml that look configured but do not work as
+   * written (#1968): two entries for one server serving the same scope, a key
+   * that has expired or expires within 7 days, a path store whose file is
+   * missing, a path store whose memories carry scopes its own scope does not
+   * admit. Servers are named by origin only; no key is ever included.
+   * Advisory: does not fail the check (a failing key fails it through
+   * `remoteStores` or `serverStores`).
+   */
+  storeProblems?: StoreProblem[]
+  /**
+   * The memory server the handshake reached reports another version than this
+   * CLI (#1968). `null` when they match, or when the handshake did not run or
+   * reported no version. Advisory.
+   */
+  versionSplit?: { cli: string; mcp: string } | null
+  /**
+   * Per-scope remote stores (url entries that are not enterprise server
+   * entries; those are in `serverStores`), one row per server and key, after
+   * an authenticated read (`/api/v1/me`). `ok` only after that round trip;
+   * `fail` when the key was refused or has expired (fails `overall`);
+   * `could-not-check` when the server did not answer, and `not-checked`
+   * under `--no-handshake`: either makes `overall` at best `unverified`.
+   */
+  remoteStores?: Array<{ server: string; scopes: string[]; result: 'ok' | 'fail' | 'could-not-check' | 'not-checked'; detail: string }>
   /**
    * Overhaul config keys (injection.mode, pinning.agents, consolidate.*, …)
    * whose value in config.yaml is invalid and therefore ignored (H4): the
@@ -629,12 +654,8 @@ function findIgnoredDuplicateStores(flags: GlobalFlags): DoctorReport['ignoredDu
  * that it could not check config.yaml through `readInvalidConfigKeys`.
  */
 function findLegacyScopeEntries(flags: GlobalFlags): DoctorReport['legacyScopeEntries'] {
-  const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
-  const path = join(root, 'config.yaml')
   try {
-    if (!existsSync(path)) return []
-    const stores = (yaml.load(readFileSync(path, 'utf8')) as { stores?: unknown } | null)?.stores
-    return Array.isArray(stores) ? legacyScopeEntries(stores) : []
+    return legacyScopeEntries(readRawStores(flags))
   } catch {
     return []
   }
@@ -656,6 +677,223 @@ export function legacyScopeEntryLines(found: DoctorReport['legacyScopeEntries'])
     )
   }
   return lines
+}
+
+/** One store-entry finding of {@link findStoreProblems} (#1968). */
+export interface StoreProblem {
+  kind: 'duplicate-server' | 'key-expired' | 'key-expiring' | 'path-missing' | 'scope-mismatch'
+  /** What is wrong, in plain words. Names a server by origin only. */
+  detail: string
+  /** What to do about it. */
+  fix: string
+  /** The one command that fixes it, when there is one. */
+  command?: string
+  /** duplicate-server, key-*: the server's origin and the scopes involved. */
+  server?: string
+  scopes?: string[]
+  /** duplicate-server: how many entries serve those scopes. */
+  entries?: number
+  /** key-*: when the key expires (from its JWT `exp`). */
+  expiresAt?: string
+  /** path-missing, scope-mismatch: the entry's scope and file. */
+  scope?: string
+  path?: string
+  /** scope-mismatch: the scopes on the memories the store's scope does not admit, and how many there are. */
+  memoryScopes?: string[]
+  skipped?: number
+}
+
+const EXPIRY_WARN_MS = 7 * 86_400_000
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** A url's origin: no user name, password, path or query. */
+function originOf(url: string): string {
+  try { return new URL(url).origin } catch { return '<invalid url>' }
+}
+
+/** An enterprise server entry (url, own `scopes`, `enterprise` block); doctor's server check covers these. */
+function isEnterpriseEntry(r: Record<string, unknown>): boolean {
+  return typeof r.url === 'string' && Array.isArray(r.scopes) && isObj(r.enterprise)
+}
+
+function quoted(scopes: string[]): string {
+  return scopes.map(s => `"${s}"`).join(', ')
+}
+
+/** The `stores` list of config.yaml as written, or `[]` when it is absent or unreadable. */
+function readRawStores(flags: GlobalFlags): unknown[] {
+  try {
+    const path = join(plurRootOf(flags), 'config.yaml')
+    if (!existsSync(path)) return []
+    const stores = (yaml.load(readFileSync(path, 'utf8')) as { stores?: unknown } | null)?.stores
+    return Array.isArray(stores) ? stores : []
+  } catch {
+    return []
+  }
+}
+
+function plurRootOf(flags: GlobalFlags): string {
+  return flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+}
+
+/**
+ * Store entries that look configured but do not work as written (#1968).
+ * Pure apart from reading the files path stores name. Scopes that
+ * `legacyScopeEntries` already reports for a server are not reported again
+ * as duplicates. A key is read for its `exp` claim only and is not part of the findings.
+ */
+export function findStoreProblems(rawStores: unknown[], opts: {
+  legacy?: Array<{ server: string; scopes: string[] }>
+  now?: number
+  env?: NodeJS.ProcessEnv
+  /** The primary engrams file: an entry naming it is ignored at load, so its scopes are not checked. */
+  primaryPath?: string
+} = {}): StoreProblem[] {
+  const now = opts.now ?? Date.now()
+  const env = opts.env ?? process.env
+  const entries = rawStores.filter(isObj)
+  const out: StoreProblem[] = []
+
+  // 1. Entries for one server (same endpoint, with or without /sse) that serve the same scope.
+  const byEndpoint = new Map<string, Array<Record<string, unknown> & { url: string }>>()
+  for (const e of entries) {
+    if (typeof e.url !== 'string') continue
+    const key = normalizeEndpointUrl(e.url)
+    byEndpoint.set(key, [...(byEndpoint.get(key) ?? []), e as Record<string, unknown> & { url: string }])
+  }
+  const enterpriseAt = (key: string) => (byEndpoint.get(key) ?? []).some(isEnterpriseEntry)
+  for (const [key, group] of byEndpoint) {
+    if (group.length < 2) continue
+    const server = originOf(group[0].url)
+    const reported = new Set((opts.legacy ?? []).filter(l => l.server === server).flatMap(l => l.scopes))
+    const count = new Map<string, number>()
+    for (const e of group) for (const s of new Set(servedScopes(e))) count.set(s, (count.get(s) ?? 0) + 1)
+    const scopes = [...count].filter(([s, n]) => n > 1 && !reported.has(s)).map(([s]) => s)
+    if (!scopes.length) continue
+    const n = group.filter(e => servedScopes(e).some(s => scopes.includes(s))).length
+    const enterprise = enterpriseAt(key)
+    out.push({
+      kind: 'duplicate-server', server, scopes, entries: n,
+      detail: `config.yaml has ${n} entries for ${server} that serve the same scope${scopes.length === 1 ? '' : 's'}: ${quoted(scopes)}. ` +
+        'Each such scope is asked once per entry on every recall and save, and every request through an entry whose key stops working fails.',
+      fix: enterprise
+        ? 'Run the enterprise setup again for that server; it keeps one entry and moves the others\' settings into it, after a backup of config.yaml. Or keep one entry per scope by hand.'
+        : 'Keep one entry per scope for this server in config.yaml (the one whose key works) and remove the others by hand, after a backup of config.yaml.',
+      ...(enterprise ? { command: ENTERPRISE_SETUP_COMMAND } : {}),
+    })
+  }
+
+  // 2. Keys that have expired or expire within 7 days, once per server and key.
+  const keys = new Map<string, { server: string; key: string; scopes: string[]; token: string }>()
+  for (const e of entries) {
+    if (typeof e.url !== 'string') continue
+    const token = typeof e.token === 'string' && e.token ? e.token
+      : typeof e.token_env === 'string' ? tokenFromEnv(e.token_env, env) : undefined
+    if (!token) continue
+    const key = normalizeEndpointUrl(e.url)
+    const id = `${key}\0${token}`
+    const row = keys.get(id) ?? { server: originOf(e.url), key, scopes: [], token }
+    for (const s of servedScopes(e)) if (!row.scopes.includes(s)) row.scopes.push(s)
+    keys.set(id, row)
+  }
+  for (const { server, key, scopes, token } of keys.values()) {
+    const exp = decodeJwtExpiry(token, now)
+    if (!exp.expiresAt) continue
+    const left = exp.expiresAt.getTime() - now
+    if (!exp.expired && left > EXPIRY_WARN_MS) continue
+    const on = exp.expiresAt.toISOString().slice(0, 10)
+    const days = Math.max(0, Math.ceil(left / 86_400_000))
+    const which = scopes.length ? ` (${quoted(scopes)})` : ''
+    const enterprise = enterpriseAt(key)
+    out.push({
+      kind: exp.expired ? 'key-expired' : 'key-expiring', server, scopes, expiresAt: exp.expiresAt.toISOString(),
+      detail: exp.expired
+        ? `The key for ${server}${which} expired on ${on}. The server refuses every request made with it.`
+        : `The key for ${server}${which} expires in ${days} day${days === 1 ? '' : 's'}, on ${on}. After that the server refuses every request made with it.`,
+      fix: enterprise ? 'Sign in to that server again with the enterprise setup:' : 'Sign in to that server again:',
+      command: enterprise ? ENTERPRISE_SETUP_COMMAND : `plur login ${server}`,
+    })
+  }
+
+  // 3 and 4. Path stores: a missing file, or memories whose scope the store's scope does not admit.
+  for (const e of entries) {
+    if (typeof e.path !== 'string' || typeof e.url === 'string' || typeof e.scope !== 'string') continue
+    const { path, scope } = e as { path: string; scope: string }
+    if (!existsSync(path)) {
+      out.push({
+        kind: 'path-missing', scope, path,
+        detail: `Store "${scope}" names a file that does not exist: ${path}. Nothing is recalled from it.`,
+        fix: 'Correct the path in config.yaml, or remove the entry if the store is gone.',
+      })
+      continue
+    }
+    if (opts.primaryPath && resolve(path) === resolve(opts.primaryPath)) continue
+    let rows: unknown[] = []
+    try {
+      const doc = yaml.load(readFileSync(path, 'utf8')) as { engrams?: unknown } | null
+      rows = Array.isArray(doc?.engrams) ? doc.engrams : []
+    } catch { continue }
+    // The load filter (`_loadSecondaryAndPacks`): a row loads when it is
+    // `global` or within the store's scope; any other row is skipped.
+    const skipped = rows.filter(isObj).map(r => (typeof r.scope === 'string' ? r.scope : 'global'))
+      .filter(s => s !== 'global' && !isScopeWithin(s, scope))
+    if (!skipped.length) continue
+    const memoryScopes = [...new Set(skipped)]
+    const n = skipped.length
+    out.push({
+      kind: 'scope-mismatch', scope, path, memoryScopes, skipped: n,
+      detail: `Store "${scope}" (${path}) holds ${n} memor${n === 1 ? 'y' : 'ies'} scoped ${quoted(memoryScopes.slice(0, 5))}${memoryScopes.length > 5 ? ', …' : ''}. ` +
+        `From this file recall loads only memories within "${scope}" (and "global"), so ${n === 1 ? 'it is' : 'they are'} never recalled.`,
+      fix: `If the file belongs to "${memoryScopes[0]}", set this entry's scope to "${memoryScopes[0]}" in config.yaml; otherwise rescope those memories to "${scope}".`,
+    })
+  }
+  return out
+}
+
+/**
+ * Per-scope remote stores, after an authenticated read (#1968). Enterprise
+ * server entries are left to `checkServers`. Under `--no-handshake` nothing
+ * is sent and every row is `not-checked`.
+ */
+async function checkScopeStores(flags: GlobalFlags, rawStores: unknown[], skip: boolean): Promise<NonNullable<DoctorReport['remoteStores']>> {
+  const perScope = rawStores.filter(isObj).filter(e => typeof e.url === 'string' && !isEnterpriseEntry(e)) as Array<Record<string, unknown> & { url: string }>
+  if (!perScope.length) return []
+  const endpoints = new Map<string, { server: string; scopes: string[] }>()
+  for (const e of perScope) {
+    const key = normalizeEndpointUrl(e.url)
+    const row = endpoints.get(key) ?? { server: originOf(e.url), scopes: [] }
+    for (const s of servedScopes(e)) if (!row.scopes.includes(s)) row.scopes.push(s)
+    endpoints.set(key, row)
+  }
+  const unchecked = (detail: string, result: 'not-checked' | 'could-not-check') =>
+    [...endpoints.values()].map(r => ({ ...r, result, detail }))
+  if (skip) return unchecked('not checked (--no-handshake)', 'not-checked')
+  let plur: ReturnType<typeof createPlur> | undefined
+  try {
+    plur = createPlur(flags, { readonly: true, autoDiscover: false })
+    const health = await plur.checkRemoteHealth({ timeoutMs: 5000 })
+    const rows: NonNullable<DoctorReport['remoteStores']> = []
+    const seen = new Set<string>()
+    for (const h of health) {
+      const key = normalizeEndpointUrl(h.url)
+      if (!endpoints.has(key)) continue
+      seen.add(key)
+      // Plain words of our own; the probe's error text is not passed on.
+      const row = { server: originOf(h.url), scopes: h.scopes }
+      if (h.status === 'ok') rows.push({ ...row, result: 'ok', detail: 'key accepted' })
+      else if (h.status === 'auth_expired') rows.push({ ...row, result: 'fail', detail: h.tokenEnvUnset
+        ? `its key variable ${h.tokenEnvUnset} is unset`
+        : typeof h.tokenExpiresInDays === 'number' && h.tokenExpiresInDays < 0 ? 'the key has expired' : 'the server refused the key' })
+      else rows.push({ ...row, result: 'could-not-check', detail: 'the server could not be reached or did not answer in time' })
+    }
+    for (const [key, r] of endpoints) {
+      if (!seen.has(key)) rows.push({ ...r, result: 'could-not-check', detail: 'the entry was not loaded, so it could not be checked' })
+    }
+    return rows
+  } catch {
+    return unchecked('the check could not be completed', 'could-not-check')
+  } finally { plur?.close() }
 }
 
 /**
@@ -1497,6 +1735,22 @@ export function inspectClaudeCodeMcp(cwd: string = process.cwd()): ClaudeCodeMcp
   }
 }
 
+/**
+ * The overall result. `ok` only when every check passed, the memory
+ * connection answered, and every per-scope remote store answered an
+ * authenticated read; a connection or store that was not checked, or did not
+ * answer, makes it `unverified`; a failed check makes it `fail`.
+ */
+export function overallResult(r: {
+  staticChecksPass: boolean; skipHandshake: boolean; handshakeOk: boolean
+  remoteStores: NonNullable<DoctorReport['remoteStores']>
+}): DoctorReport['overall'] {
+  if (!r.staticChecksPass || r.remoteStores.some(s => s.result === 'fail')) return 'fail'
+  if (r.skipHandshake) return 'unverified'
+  if (!r.handshakeOk) return 'fail'
+  return r.remoteStores.every(s => s.result === 'ok') ? 'ok' : 'unverified'
+}
+
 function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<DoctorReport> {
   const configs = inspectConfigs()
   const hooksInstalled = configs.some((c) => c.hasPlurHooks)
@@ -1642,7 +1896,8 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // the overall doctor check (BM25 still works); it just signals semantic
     // recall is disabled until the model loads.
     const outbox = await checkOutbox(flags)
-    const serverStores = await checkServers(flags)
+    const rawStores = readRawStores(flags)
+    const [serverStores, remoteStores] = await Promise.all([checkServers(flags), checkScopeStores(flags, rawStores, skipHandshake)])
     const installs = readHookInstalls(plurRoot(flags)), runs = readHookRuns(plurRoot(flags))
     const hookTrust: NonNullable<DoctorReport['hookTrust']> = []
     for (const [tool, label, wired] of [
@@ -1687,9 +1942,13 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       // A queued write no retry will deliver is a real failure.
       (outbox?.ok ?? true) &&
       // A team store with no token cannot work; MCP plur_doctor says not ok too.
-      tokenEnvUnset.length === 0
-    const overall: DoctorReport['overall'] =
-      !staticChecksPass ? 'fail' : skipHandshake ? 'unverified' : handshake.ok ? 'ok' : 'fail'
+      tokenEnvUnset.length === 0 &&
+      // A per-scope remote store whose key was refused or has expired.
+      remoteStores.every(r => r.result !== 'fail')
+    // A per-scope remote store counts only after a verified round trip (#1968).
+    const overall = overallResult({ staticChecksPass, skipHandshake, handshakeOk: handshake.ok, remoteStores })
+    const versionSplit = handshake.ok && 'serverVersion' in handshake && handshake.serverVersion && handshake.serverVersion !== CLI_VERSION
+      ? { cli: CLI_VERSION, mcp: handshake.serverVersion } : null
     // codexWired is NOT in `overall`, unlike cursorWired: `.cursor/` is in this
     // project, while `~/.codex/` is machine-level and would turn doctor red for
     // users who merely installed Codex once. It gets its own line.
@@ -1729,12 +1988,13 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
 
     const ignoredDuplicateStores = findIgnoredDuplicateStores(flags)
     const legacyScopeEntries = findLegacyScopeEntries(flags)
+    const storeProblems = findStoreProblems(rawStores, { legacy: legacyScopeEntries, primaryPath: join(plurRootOf(flags), 'engrams.yaml') })
     const { keys: invalidConfigKeys, error: invalidConfigKeysError } = readInvalidConfigKeys(flags)
     const skippedProjectStores = findSkippedProjectStores(flags)
 
     return {
       configs, hooksInstalled, mcpRegistered, claudeCodeMcp, datacoreCollision, staleNpxHooks, ...(staleEventTimeouts.length ? { staleEventTimeouts } : {}), staleNpxMcp, brokenNodeMcp,
-      legacyScopeEntries,
+      legacyScopeEntries, storeProblems, versionSplit, remoteStores,
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
@@ -1767,19 +2027,8 @@ export function opencodeResolvableLines(oc: Pick<OpencodeReport, 'pluginResolvab
   ]
 }
 
-/**
- * A next step as prose, its commands left to the lines below it: an aside
- * that only names a command is dropped, and the outbox's own commands are
- * said in words. Any other command keeps its text, without backticks.
- */
-export function nextStepProse(next: string): string {
-  return next
-    .replace(/\s*\([^()]*`[^`]+`[^()]*\)/g, '')
-    .replace(/`plur outbox --flush`/g, 'flush the outbox')
-    .replace(/move it with `plur rescope[^`]*`/g, 'move the writes to another scope')
-    .replace(/`/g, '')
-    .replace(/[.\s]+$/, '')
-}
+// Moved to core (shared with the session-start outbox lines); re-exported for callers of this module.
+export { nextStepProse }
 
 /**
  * Queued team writes that retrying will not deliver, grouped by why: each
@@ -1795,25 +2044,14 @@ function printOutboxAttention(
   if (scopes.length === 0) {
     for (const line of describeNeedsAction({ ...o })) out(`  ${line}`)
   } else {
-    const general = (text: string | undefined, scope: string) =>
-      (text ?? '').split(scope).join('<scope>').replace(/ for <scope>/g, '').trim()
-    const groups = new Map<string, { reason: string; next: string; rows: typeof scopes }>()
-    for (const r of scopes) {
-      const reason = general(r.reason, r.scope)
-      const next = general(r.next_step, r.scope)
-      const key = `${reason}\u0000${next}`
-      const g = groups.get(key) ?? { reason, next, rows: [] }
-      g.rows.push(r)
-      groups.set(key, g)
-    }
-    for (const g of groups.values()) {
+    for (const g of groupNeedsActionByReason(scopes)) {
       out(`  Will not deliver${g.reason ? ` (${g.reason})` : ''}:`)
       const width = Math.max(...g.rows.map(r => String(r.count).length))
-      for (const r of [...g.rows].sort((a, b) => b.count - a.count)) {
+      for (const r of g.rows) {
         out(`    ${String(r.count).padStart(width)}  ${r.scope}`)
       }
       if (g.next) {
-        const commands = [...g.next.matchAll(/`([^`]+)`/g)].map(m => m[1])
+        const commands = nextStepCommands(g.next)
         out(`  Next: ${nextStepProse(g.next)}${commands.length ? ':' : ''}`)
         for (const c of commands) command(c)
       }
@@ -2124,6 +2362,14 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
 
   for (const line of legacyScopeEntryLines(report.legacyScopeEntries ?? [])) outputText(line)
 
+  // #1968: entries that look configured but do not work as written.
+  for (const p of report.storeProblems ?? []) {
+    outputText('')
+    outputText(`⚠  ${p.detail}`)
+    outputText(`   Fix: ${p.fix}`)
+    if (p.command) command(p.command)
+  }
+
   const invalidLines = invalidConfigKeyLines(report.invalidConfigKeys ?? [], report.invalidConfigKeysError)
   if (invalidLines.length > 0) {
     outputText('')
@@ -2149,9 +2395,32 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     }
   }
 
+  // #1968: per-scope remote stores, after an authenticated read.
+  const remotes = report.remoteStores ?? []
+  if (remotes.length > 0) {
+    outputText('')
+    for (const r of remotes) {
+      const where = `${r.server}${r.scopes.length ? ` (${quoted(r.scopes)})` : ''}`
+      if (r.result === 'ok') outputText(`✓ remote store ${where}: ${r.detail}`)
+      else if (r.result === 'fail') {
+        outputText(`✗ remote store ${where}: ${r.detail}`)
+        // An unset key variable has its own fix above.
+        if (!r.detail.startsWith('its key variable')) {
+          outputText('   Fix: sign in to that server again:')
+          command(`plur login ${r.server}`)
+        }
+      } else outputText(`? remote store ${where}: could not be checked — ${r.detail}`)
+    }
+  }
+
   outputText('')
   if (report.handshake.ok) {
     outputText(`✓ MCP handshake: ${report.handshake.serverName} v${report.handshake.serverVersion}`)
+    if (report.versionSplit) {
+      outputText(`⚠  Version split: the memory server is ${report.versionSplit.mcp}, this CLI is ${report.versionSplit.cli}. Your editor runs a different PLUR version than this command line.`)
+      outputText('   Fix: point the editor at this version, then restart the editor:')
+      command('plur init')
+    }
   } else if (report.handshake.skipped) {
     outputText('? MCP handshake: not run (--no-handshake) — the memory connection is unverified.')
     outputText('  Run `plur doctor` without --no-handshake to check it.')
@@ -2221,7 +2490,11 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   }
 
   outputText('')
-  if (report.overall === 'unverified') {
+  if (report.overall === 'unverified' && !report.handshake.skipped) {
+    const n = remotes.filter(r => r.result !== 'ok').length
+    outputText(`? Unverified: the other checks passed, but ${n} remote store${n === 1 ? '' : 's'} could not be checked (see above).`)
+    outputText(`  Run \`plur doctor\` again once ${n === 1 ? 'it answers' : 'they answer'}.`)
+  } else if (report.overall === 'unverified') {
     outputText('? Unverified: the other checks passed, but the memory connection was not checked (--no-handshake).')
     outputText('  Run `plur doctor` without --no-handshake to verify it.')
   } else if (report.overall === 'ok') {
