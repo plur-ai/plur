@@ -348,5 +348,5 @@ export async function runDesktop(): Promise<void> {
     toolGate = () => signIn.gate()
   }
   const { runStdio } = await import('./server.js')
-  await runStdio({ toolGate })
+  await runStdio({ toolGate, host: 'claude-desktop' })
 }

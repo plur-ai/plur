@@ -4240,7 +4240,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // reason with the step `plur doctor` gives; writes only waiting for
         // the server keep the retry wording.
         if (outbox_summary) {
-          const lines = describeOutboxForSession(outbox_summary, { retryHint: 'the next session start or plur_sync' })
+          const lines = describeOutboxForSession(outbox_summary, { retryHint: 'the next session start or plur_sync', host: plur.remedyHost })
           if (lines.length) guide += `\n\n${lines.join('\n')}`
         }
 
@@ -4769,7 +4769,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
               pending: unsent,
               warning: unsent_summary && unsent_summary.needs_action > 0
                 ? `${unsent} item(s) for a team store have not been sent and stay queued locally. `
-                  + describeOutboxForSession(unsent_summary, { retryHint: 'the next session start or plur_sync' }).join(' ')
+                  + describeOutboxForSession(unsent_summary, { retryHint: 'the next session start or plur_sync', host: plur.remedyHost }).join(' ')
                 : `${unsent} item(s) for a team store have not been sent and stay queued locally. ` +
                   'They are retried on the next session start or plur_sync; plur_outbox lists them.',
             },

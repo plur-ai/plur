@@ -157,8 +157,9 @@ export { scanForInversions, type InversionSuspect } from './inversion-scan.js'
 export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, setSchemaVersion, type Migration, type MigrationResult } from './migrations/index.js'
 export { resolveOperationTier, selectModel, selectModelForOperation, type LlmTierConfig, type ModelTier } from './model-routing.js'
 export {
-    classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict
+    classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict, type RemedyHost
 } from './outbox-health.js'
+import type { RemedyHost } from './outbox-health.js'
 export { orderBySupersedes } from './outbox-order.js'
 export { generateProfile, getProfileForInjection, loadProfileCache, markProfileDirty, profileNeedsRegeneration, saveProfileCache, type ProfileCache } from './profile.js'
 export { computeReceipt } from './receipt.js'
@@ -605,6 +606,8 @@ export class Plur {
   /** @internal */ readonly _readonly: boolean = false
   /** Who this instance writes for when a call names no actor. */
   /** @internal */ _defaultActor: PinActor | undefined
+  /** Where the user acts on what this instance reports: next steps are worded for it (#1977). */
+  /** @internal */ _remedyHost: RemedyHost = 'terminal'
   /** Unsubscribes this instance from its store's id-rename reports; see `close()`. */
   /** @internal */ _unsubscribeRenames: (() => void) | null = null
 
@@ -869,6 +872,11 @@ export class Plur {
 
   /** Who this instance writes for when a call names no actor. */
   get defaultActor(): PinActor | undefined { return this._defaultActor }
+
+  /** Where the user acts on this instance's next steps: a terminal (default) or the Claude Desktop extension. */
+  get remedyHost(): RemedyHost { return this._remedyHost }
+  /** Word next steps (queued writes, needs-action) for `host`. The Claude Desktop extension sets `claude-desktop`. */
+  setRemedyHost(host: RemedyHost): void { this._remedyHost = host }
 
   /**
    * The in-place half of a local rescope: rewrite `scope` and stamp

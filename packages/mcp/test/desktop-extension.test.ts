@@ -356,6 +356,30 @@ describe.skipIf(!bundleReady)('the built bundle', () => {
     expect(existsSync(local) ? readFileSync(local, 'utf8') : '').not.toContain('PERSONALOTTER')
   }, 60_000)
 
+  it('enterprise, remote-only: a save the server refuses names the Desktop remedy, not terminal commands (#1977)', async () => {
+    const home = tmp('plur-mcpb-home-')
+    const c = await start({ server_url: baseUrl, server_key: KEY, remote_only: 'true' }, home)
+    const cli = /plur outbox --flush|`plur outbox`|plur login|plur-enterprise init|config\.yaml|plur rescope/
+    stub.appendErrorResponse = { status: 401, body: '{"error":"invalid token"}' }
+    try {
+      const raw = await c.callTool({ name: 'plur_learn', arguments: { statement: 'bundle refused codeword REFUSEDOTTER' } }, { timeout: 30_000 })
+      const text = (raw.content as any)[0].text as string
+      const res = JSON.parse(text)
+      expect(res.delivery_reason, text).toMatch(/extension's settings/i)
+      expect(res.delivery_reason).toMatch(/restart Claude Desktop/i)
+      expect(text).not.toMatch(cli)
+      const ss = await c.callTool({ name: 'plur_session_start', arguments: { task: 'check the queued saves' } }, { timeout: 30_000 })
+      const guide = String(JSON.parse((ss.content as any)[0].text).guide)
+      const outbox = guide.slice(guide.indexOf('⚠️ OUTBOX')).split('\n\n')[0]
+      expect(outbox, guide).toMatch(/^⚠️ OUTBOX/)
+      expect(outbox).toMatch(/extension's settings/i)
+      expect(outbox).toMatch(/restart Claude Desktop/i)
+      expect(outbox).not.toMatch(cli)
+    } finally {
+      stub.appendErrorResponse = null
+    }
+  }, 90_000)
+
   it('enterprise: plur_doctor passes every server check the stub can answer', async () => {
     const home = tmp('plur-mcpb-home-')
     const c = await start({ server_url: baseUrl, server_key: KEY, remote_only: 'true' }, home)
