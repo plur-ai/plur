@@ -195,6 +195,26 @@ describe('prepareDesktop', () => {
     expect(entries[0].scopes).toEqual(expect.arrayContaining([TEAM]))
   })
 
+  it('refuses a plain http:// server that is not this machine, before the key is sent', async () => {
+    const calls: string[] = []
+    const fake = (async (url: string) => { calls.push(String(url)); return new Response('{}', { status: 200 }) }) as unknown as typeof fetch
+    for (const server of ['http://plur.example.com', 'http://10.0.0.5:8080']) {
+      await expect(prepareDesktop({ PLUR_PATH: root, PLUR_DESKTOP_SERVER: server, PLUR_DESKTOP_KEY: KEY }, { fetch: fake }))
+        .rejects.toThrow(/https:\/\//)
+      await expect(prepareDesktop({ PLUR_PATH: root, PLUR_DESKTOP_SERVER: server }, { fetch: fake }))
+        .rejects.toThrow(/https:\/\//)
+    }
+    expect(calls).toEqual([])
+    expect(existsSync(join(root, 'config.yaml')) ? (config().stores ?? []).filter(s => s.url) : []).toEqual([])
+  })
+
+  it('a server that echoes the key back in /me does not get it into the setup notes', async () => {
+    const fake = (async () => new Response(JSON.stringify({ username: `alice-${KEY}`, org_id: KEY, scopes: [] }), { status: 200 })) as unknown as typeof fetch
+    const r = await prepareDesktop({ PLUR_PATH: root, PLUR_DESKTOP_SERVER: baseUrl, PLUR_DESKTOP_KEY: KEY }, { fetch: fake })
+    expect(r.notes.length).toBeGreaterThan(0)
+    for (const n of r.notes) expect(n).not.toContain(KEY)
+  })
+
   it('a second start with the same settings changes nothing', async () => {
     const envv = { PLUR_PATH: root, PLUR_DESKTOP_SERVER: baseUrl, PLUR_DESKTOP_KEY: KEY, PLUR_DESKTOP_REMOTE_ONLY: 'true' }
     await prepareDesktop(envv)
