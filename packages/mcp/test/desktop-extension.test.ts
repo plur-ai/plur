@@ -114,6 +114,17 @@ describe('the extension manifest', () => {
     expect(u.remote_only).toMatchObject({ type: 'boolean', default: false })
   })
 
+  it('says what remote-only keeps on this computer: a queued save until the next session start, and how to clear it (#1977)', () => {
+    const readme = readFileSync(join(EXT, 'README.md'), 'utf8')
+    for (const [where, text] of [['manifest remote_only', manifest().user_config.remote_only.description], ['README', readme]] as const) {
+      expect(text, where).not.toMatch(/nothing from claude desktop (goes into|is kept in) the store on this computer/i)
+      expect(text, where).toMatch(/queue/i)
+      expect(text, where).toMatch(/next session start/i)
+    }
+    expect(readme).toMatch(/only you can read/i)
+    expect(readme).toMatch(/restart Claude Desktop/i)
+  })
+
   it('has an icon file and names no platform it does not run on', () => {
     expect(existsSync(join(EXT, manifest().icon))).toBe(true)
     expect(manifest().compatibility.platforms).toEqual(expect.arrayContaining(['darwin', 'win32']))
@@ -328,6 +339,18 @@ describe.skipIf(!bundleReady)('the built bundle', () => {
     // The stub has no /write-check route, and a remote-only folder does not
     // read the local queue: neither is reported as a failure.
     for (const name of [': write-path', ': queue']) expect(byName(name)?.result, name).not.toBe('fail')
+  }, 60_000)
+
+  it('enterprise, remote-only: plur_doctor is ok overall against a healthy server (#1976)', async () => {
+    const home = tmp('plur-mcpb-home-')
+    const c = await start({ server_url: baseUrl, server_key: KEY, remote_only: 'true' }, home)
+    const raw = await c.callTool({ name: 'plur_doctor', arguments: {} }, { timeout: 60_000 })
+    const report = JSON.parse((raw.content as any)[0].text) as { ok: boolean; checks: Array<{ check: string; ok: boolean; result?: string; detail?: string }> }
+    const byName = (suffix: string) => report.checks.find(ch => ch.check.endsWith(suffix))
+    expect(byName(': write-path')?.result).toBe('ok')
+    expect(byName(': queue')).toMatchObject({ result: 'ok', detail: 'no queued saves' })
+    expect(report.checks.filter(ch => !ch.ok)).toEqual([])
+    expect(report.ok).toBe(true)
   }, 60_000)
 
   it('a setup that cannot complete stops the server with the reason, instead of running with local memory', () => {
