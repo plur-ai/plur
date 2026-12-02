@@ -52,6 +52,27 @@
   action: it answers a different question (is this a duplicate? raw cosine
   scores, embedding-only) from `plur_recall` (what is relevant to this topic?).
 
+### Fixes
+
+- **Claude Desktop: queued saves name what to do in Claude Desktop** (#1977). When the server refuses a save, the
+  `plur_learn` reply and the session-start outbox lines now say to put a working key (or server address) in the PLUR
+  extension's settings and restart Claude Desktop, or name a PLUR tool. They no longer point a Desktop user at
+  `plur login`, `config.yaml` or `plur outbox --flush`. Terminal wording is unchanged.
+- **Session start paging** (#1045 follow-up). One memory longer than the 20,000-character budget is split across
+  pages instead of being left whole (over the budget and reported as loaded); later pages are measured as JSON, so
+  text with many quotes or line breaks stays under the budget; a page asked for after the 8-hour session lifetime is
+  refused when read.
+
+### Security
+
+- **Claude Desktop extension: a key is sent only over https** (or plain http to this machine), the rule `plur login`
+  already applies. Before, a plain `http://` server address on another host made the extension send the pasted key
+  unencrypted. Setup log lines that carry the server's own words are redacted like the errors.
+- **Device sign-in: the link given out never carries the device code.** A pre-filled link from the server that
+  contains it falls back to the plain approve page; a sign-in page that contains it is refused.
+- **Claude Desktop extension wording**: the queued-save file is owner-only on macOS and Linux; the manifest no longer
+  promises that on Windows, where PLUR does not change the file's access list.
+
 ## 0.24.0
 
 Agents get the memories recall finds.

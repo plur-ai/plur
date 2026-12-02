@@ -525,6 +525,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       const target_scope = ob.target_scope ?? '(unknown)'
       const last_status = typeof ob.last_status === 'number' ? ob.last_status : undefined
       const verdict = classifyOutboxFailure({
+        host: this._remedyHost,
         last_status,
         last_error: ob.last_error,
         has_store: this._hasWritableStoreFor(target_scope),

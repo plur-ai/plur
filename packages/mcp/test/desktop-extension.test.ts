@@ -125,6 +125,15 @@ describe('the extension manifest', () => {
     expect(readme).toMatch(/restart Claude Desktop/i)
   })
 
+  it('promises an owner-only queue file only where it is made one: macOS and Linux, not Windows (0.24.1 audit)', () => {
+    const desc: string = manifest().user_config.remote_only.description
+    const readme = readFileSync(join(EXT, 'README.md'), 'utf8')
+    for (const [where, text] of [['manifest remote_only', desc], ['README', readme]] as const) {
+      if (/only you can read|readable only by you/i.test(text)) expect(text, where).toMatch(/macOS and Linux/)
+      expect(text, where).toMatch(/Windows/)
+    }
+  })
+
   it('has an icon file and names no platform it does not run on', () => {
     expect(existsSync(join(EXT, manifest().icon))).toBe(true)
     expect(manifest().compatibility.platforms).toEqual(expect.arrayContaining(['darwin', 'win32']))
@@ -193,6 +202,26 @@ describe('prepareDesktop', () => {
     expect(entries).toHaveLength(1)
     expect(entries[0]).toMatchObject({ url: baseUrl, token: KEY, scope: PERSONAL })
     expect(entries[0].scopes).toEqual(expect.arrayContaining([TEAM]))
+  })
+
+  it('refuses a plain http:// server that is not this machine, before the key is sent', async () => {
+    const calls: string[] = []
+    const fake = (async (url: string) => { calls.push(String(url)); return new Response('{}', { status: 200 }) }) as unknown as typeof fetch
+    for (const server of ['http://plur.example.com', 'http://10.0.0.5:8080']) {
+      await expect(prepareDesktop({ PLUR_PATH: root, PLUR_DESKTOP_SERVER: server, PLUR_DESKTOP_KEY: KEY }, { fetch: fake }))
+        .rejects.toThrow(/https:\/\//)
+      await expect(prepareDesktop({ PLUR_PATH: root, PLUR_DESKTOP_SERVER: server }, { fetch: fake }))
+        .rejects.toThrow(/https:\/\//)
+    }
+    expect(calls).toEqual([])
+    expect(existsSync(join(root, 'config.yaml')) ? (config().stores ?? []).filter(s => s.url) : []).toEqual([])
+  })
+
+  it('a server that echoes the key back in /me does not get it into the setup notes', async () => {
+    const fake = (async () => new Response(JSON.stringify({ username: `alice-${KEY}`, org_id: KEY, scopes: [] }), { status: 200 })) as unknown as typeof fetch
+    const r = await prepareDesktop({ PLUR_PATH: root, PLUR_DESKTOP_SERVER: baseUrl, PLUR_DESKTOP_KEY: KEY }, { fetch: fake })
+    expect(r.notes.length).toBeGreaterThan(0)
+    for (const n of r.notes) expect(n).not.toContain(KEY)
   })
 
   it('a second start with the same settings changes nothing', async () => {
@@ -326,6 +355,30 @@ describe.skipIf(!bundleReady)('the built bundle', () => {
     expect(personal.isError).toBe(true)
     expect(existsSync(local) ? readFileSync(local, 'utf8') : '').not.toContain('PERSONALOTTER')
   }, 60_000)
+
+  it('enterprise, remote-only: a save the server refuses names the Desktop remedy, not terminal commands (#1977)', async () => {
+    const home = tmp('plur-mcpb-home-')
+    const c = await start({ server_url: baseUrl, server_key: KEY, remote_only: 'true' }, home)
+    const cli = /plur outbox --flush|`plur outbox`|plur login|plur-enterprise init|config\.yaml|plur rescope/
+    stub.appendErrorResponse = { status: 401, body: '{"error":"invalid token"}' }
+    try {
+      const raw = await c.callTool({ name: 'plur_learn', arguments: { statement: 'bundle refused codeword REFUSEDOTTER' } }, { timeout: 30_000 })
+      const text = (raw.content as any)[0].text as string
+      const res = JSON.parse(text)
+      expect(res.delivery_reason, text).toMatch(/extension's settings/i)
+      expect(res.delivery_reason).toMatch(/restart Claude Desktop/i)
+      expect(text).not.toMatch(cli)
+      const ss = await c.callTool({ name: 'plur_session_start', arguments: { task: 'check the queued saves' } }, { timeout: 30_000 })
+      const guide = String(JSON.parse((ss.content as any)[0].text).guide)
+      const outbox = guide.slice(guide.indexOf('⚠️ OUTBOX')).split('\n\n')[0]
+      expect(outbox, guide).toMatch(/^⚠️ OUTBOX/)
+      expect(outbox).toMatch(/extension's settings/i)
+      expect(outbox).toMatch(/restart Claude Desktop/i)
+      expect(outbox).not.toMatch(cli)
+    } finally {
+      stub.appendErrorResponse = null
+    }
+  }, 90_000)
 
   it('enterprise: plur_doctor passes every server check the stub can answer', async () => {
     const home = tmp('plur-mcpb-home-')
