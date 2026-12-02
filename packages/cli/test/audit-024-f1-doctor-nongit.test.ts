@@ -130,6 +130,8 @@ describe('doctor: a non-git folder cannot approve its own .mcp.json server', () 
   it('control: in a real git work tree an untracked settings.local.json still approves', () => {
     const { dir } = folderWithApproval('gituntracked', { enableAllProjectMcpServers: true })
     execFileSync('git', ['init', '-q'], { cwd: dir })
+    // The folder's own file counts only once its workspace trust is accepted (audit run 3).
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [dir]: { hasTrustDialogAccepted: true } } }))
     expect(doctorJsonIn(dir).handshake.command ?? '').toContain('gituntracked-server.sh')
   }, 60_000)
 

@@ -110,6 +110,9 @@ anchors:
     tests:
       - packages/cli/test/doctor.test.ts::never runs an unapproved project .mcp.json command (security audit 2026-11-06)
       - >-
+        packages/cli/test/audit-0241-doctor-workspace-trust.test.ts::enableAllProjectMcpServers in
+        ~/.claude/settings.json does not approve an untrusted folder
+      - >-
         packages/cli/test/doctor.test.ts::runs a project .mcp.json approved with enableAllProjectMcpServers, but not one
         disabled by name
       - >-

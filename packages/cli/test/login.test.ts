@@ -402,7 +402,8 @@ describe('formatStatusLines (#587)', () => {
     const { buildStatusReport, formatStatusLines } = await import('../src/commands/login.js')
     const text = formatStatusLines(buildStatusReport([])).join('\n')
     expect(text).toContain('No enterprise tokens configured')
-    expect(text).toContain('plur_stores_add')
+    // A new server is the owner's to register (security audit 2026-12, run 3).
+    expect(text).toContain('plur stores add --url')
     expect(text).not.toMatch(/run\s+`?plur login/i)
   })
 

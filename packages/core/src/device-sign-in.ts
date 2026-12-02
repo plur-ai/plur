@@ -13,7 +13,7 @@ import { urlOpener } from './open-url.js'
 export type FetchFn = typeof fetch
 
 /** True for a loopback host, the only place http:// is allowed. */
-function isLoopback(hostname: string): boolean {
+export function isLoopback(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
 }
 

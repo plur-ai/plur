@@ -902,7 +902,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       delivery,
       warning: `Scope "${scope}" is shared, but ${why}. No one else will see it. ` +
         `To share this scope, register a writable store for "${scope}" ` +
-        `(plur_stores_add with url, token and scope "${scope}", or a url store in ~/.plur/config.yaml). ` +
+        `(\`plur stores add --url <server> --scope ${scope}\` in a terminal, or plur_stores_add when that server is already configured). ` +
         `Engrams already saved here are not moved automatically.`,
     }
   },

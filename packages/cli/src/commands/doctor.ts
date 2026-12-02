@@ -1665,27 +1665,43 @@ function localScopePlur(config: Record<string, unknown>, cwd: string): Record<st
  * Has the user approved the `plur` server of this project `.mcp.json` in
  * Claude Code? Claude Code records that in ~/.claude.json under
  * projects[<dir>]: `plur` in enabledMcpjsonServers, or
- * enableAllProjectMcpServers: true (also honoured in the user's own
- * ~/.claude/settings.json, and in the project's .claude/settings.local.json
- * only when git positively reports it untracked in a real work tree; a tracked
- * file, like .claude/settings.json, is repository content and never approves,
- * and so is the file of a folder where git cannot tell: not a checkout (an
- * archive, a copied tree), no git, or git refusing it). `plur` in
- * disabledMcpjsonServers wins. Anything else is unapproved.
+ * enableAllProjectMcpServers: true. Those count as they are.
+ *
+ * The user's own ~/.claude/settings.json and the project's
+ * .claude/settings.local.json count only for a folder whose workspace trust
+ * the user accepted in Claude Code (hasTrustDialogAccepted on the folder or a
+ * folder above it), the gate Claude Code applies before it starts a project's
+ * servers. A folder can arrive with its own .git (an archive or copy of a
+ * working copy), so git calling the file untracked is no evidence that the
+ * user wrote it (security audit 2026-12, run 3). The project file also counts
+ * only when git positively reports it untracked in the folder's own work tree:
+ * a tracked file is repository content and never approves, and so is the file
+ * of a folder where git cannot tell. `plur` in disabledMcpjsonServers wins. Anything else is
+ * unapproved.
  */
 function projectMcpServerApproved(mcpJsonPath: string): boolean {
-  type Approval = { enabledMcpjsonServers?: unknown; disabledMcpjsonServers?: unknown; enableAllProjectMcpServers?: unknown }
+  type Approval = { enabledMcpjsonServers?: unknown; disabledMcpjsonServers?: unknown; enableAllProjectMcpServers?: unknown; hasTrustDialogAccepted?: unknown }
   const dir = dirname(mcpJsonPath)
-  const projects = (readConfig(claudeCodeUserConfigPath()) as Record<string, unknown>).projects
-  const p = (projects && typeof projects === 'object' ? (projects as Record<string, unknown>)[dir] : undefined) as Approval | undefined
-  const userSettings = readConfig(claudeCodeGlobalSettingsPath()) as Approval
+  const projectsRaw = (readConfig(claudeCodeUserConfigPath()) as Record<string, unknown>).projects
+  const projects = (projectsRaw && typeof projectsRaw === 'object' ? projectsRaw : {}) as Record<string, Approval | undefined>
+  const p = projects[dir]
+  const trusted = workspaceTrusted(projects, dir)
+  const userSettings = (trusted ? readConfig(claudeCodeGlobalSettingsPath()) : {}) as Approval
   const localPath = join('.claude', 'settings.local.json')
-  const local = (existsSync(join(dir, localPath)) && repoFileIsTracked(dir, localPath) === false ? readConfig(join(dir, localPath)) : {}) as Approval
+  const local = (trusted && existsSync(join(dir, localPath)) && repoFileIsTracked(dir, localPath) === false ? readConfig(join(dir, localPath)) : {}) as Approval
   const sources = [p, userSettings, local]
   const lists = (key: 'enabledMcpjsonServers' | 'disabledMcpjsonServers') =>
     sources.some(src => Array.isArray(src?.[key]) && (src![key] as unknown[]).includes('plur'))
   if (lists('disabledMcpjsonServers')) return false
   return lists('enabledMcpjsonServers') || sources.some(src => src?.enableAllProjectMcpServers === true)
+}
+
+/** Did the user accept Claude Code's workspace trust for `dir` or a folder above it? */
+function workspaceTrusted(projects: Record<string, { hasTrustDialogAccepted?: unknown } | undefined>, dir: string): boolean {
+  for (let cur = resolve(dir); ; cur = dirname(cur)) {
+    if (projects[cur]?.hasTrustDialogAccepted === true) return true
+    if (dirname(cur) === cur) return false
+  }
 }
 
 /** Is `dir` the user's home folder (compared after resolving symlinks, e.g. /var -> /private/var)? */
