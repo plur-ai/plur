@@ -22,8 +22,10 @@
     `injection_budget` on every turn (was 3000 on the first, 2000 after).
   - **OpenCode** (v1 and v2): pins with every block, because the system block is rebuilt for every request. The
     budget is now passed explicitly from `injection_budget`.
-  - **OpenClaw**: `assemble()` offers the pins with every block, because it rebuilds the block for every prompt
-    build. `assemble()` and `before_prompt_build` use `injection_budget` (was 2000). An explicit engine
+  - **OpenClaw**: `assemble()` and the `before_prompt_build` hook offer the pins with every block. Both blocks
+    are rebuilt for every prompt build, and OpenClaw applies `prependContext` to the current turn only, without
+    writing it to the transcript. `before_prompt_build` now renders every section, constraints first. Before, it
+    dropped the constraints section, where pinned rules land. `assemble()` and `before_prompt_build` use `injection_budget` (was 2000). An explicit engine
     `injection_budget` option still wins. `plur-claw setup` no longer writes `injection_budget: 2000` into the
     OpenClaw plugin config, and the plugin never read that value.
   - **Hermes**: pins once per context. Hermes adds the memory block to the turn's user message and replays it in

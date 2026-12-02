@@ -1,7 +1,7 @@
 import { PlurContextEngine, type PlurContextEngineOptions } from './context-engine.js'
 import { ensureSystemPrompt, PLUR_SYSTEM_SECTION } from './system-prompt.js'
 import { join } from 'path'
-import { checkForUpdate, formatUpdateCheckFailure, CapabilityCanary, recordEvent, flushIfNeeded, registerFlushOnExit, shortPackIntegrity } from '@plur-ai/core'
+import { checkForUpdate, formatUpdateCheckFailure, CapabilityCanary, recordEvent, flushIfNeeded, registerFlushOnExit, shortPackIntegrity, renderMemoryBlock } from '@plur-ai/core'
 import { CLAW_VERSION } from './version.js'
 
 // Telemetry is core's module, not a copy, so the heartbeat endpoint cannot
@@ -102,16 +102,23 @@ const plugin = {
       const e = getEngine(path)
       const task = typeof event?.prompt === 'string' ? event.prompt : ''
       if (!task) return
-      const injection = await e.plur.inject(task, { budget: e.plur.injectionBudget() })
+      // #2001: pins with EVERY block. OpenClaw does not keep what this hook
+      // returns: prependContext is applied by a temporary model-prompt
+      // transform on the active turn, the transcript keeps the user's own
+      // text, and the hidden runtime-context message is removed after the
+      // prompt (openclaw: installModelPromptTransform /
+      // installRuntimeContextMessageForPrompt). The previous turn's pins are
+      // gone, so each block carries them. Budget: config.yaml injection_budget.
+      const injection = await e.plur.inject(task, { budget: e.plur.injectionBudget(), include_pinned: true })
       maybeFlushAfter(recordEvent('recall'))
       const lines: string[] = []
       const warnings = await canary.warnings()
       if (warnings) lines.push(warnings)
       if (injection.count > 0) {
-        lines.push('<plur-memory>')
-        if (injection.directives) lines.push(injection.directives)
-        if (injection.consider) lines.push(injection.consider)
-        lines.push('</plur-memory>')
+        // Every section, constraints first, as assemble() renders them; the
+        // constraints section (where locked and pinned rules land) was dropped.
+        const block = renderMemoryBlock({ injection })
+        if (block) lines.push('<plur-memory>', block, '</plur-memory>')
       }
       if (lines.length === 0) return
       return { prependContext: lines.join('\n') }
