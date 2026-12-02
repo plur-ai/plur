@@ -37,7 +37,7 @@ import { appendFileSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { hostname, release } from 'os'
 import {
-  Plur, normalizeEndpointUrl, redactToken, startDeviceSignIn, finishDeviceSignIn, openUrl, deviceName, isWslRelease,
+  Plur, normalizeEndpointUrl, normaliseHost, redactToken, startDeviceSignIn, finishDeviceSignIn, openUrl, deviceName, isWslRelease,
   type FolderPolicy, type DeviceSignInStart,
 } from '@plur-ai/core'
 
@@ -115,6 +115,9 @@ function serverOrigin(server: string): string {
   try { u = new URL(server) } catch { throw new DesktopSetupError(`the server address ${JSON.stringify(server)} is not a URL.`) }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new DesktopSetupError('the server address must start with https://.')
   if (u.username || u.password) throw new DesktopSetupError('the server address carries a user name or password; put the key in the key setting.')
+  // The rule `plur login` applies: plain http only to this machine, so a key
+  // goes over a network only encrypted.
+  try { normaliseHost(u.origin) } catch { throw new DesktopSetupError('the server address must start with https:// (http:// only for localhost).') }
   return u.origin
 }
 
@@ -192,7 +195,10 @@ export async function prepareDesktop(env: NodeJS.ProcessEnv, opts: { fetch?: typ
       plur.setFolder(folder, { mode: 'on' })
       notes.push('memory is on in Claude Desktop.')
     }
-    return { folder, notes }
+    // Notes carry the server's own words (user name, scopes) and go to the
+    // log: redacted, as the errors are, in case a server echoes the key.
+    const key = s.key
+    return { folder, notes: key ? notes.map(n => redactToken(n, key)) : notes }
   } finally {
     plur.close()
   }
@@ -284,7 +290,7 @@ export class DesktopSignIn {
     const done = (async () => {
       try {
         const r = await prepareDesktop({ ...this.env, PLUR_DESKTOP_KEY: key }, { fetch: this.deps.fetch })
-        this.log(`approved in the browser by ${username}.`)
+        this.log(redactToken(`approved in the browser by ${username}.`, key))
         for (const n of r.notes) this.log(n)
         this.state = { kind: 'done' }
       } catch (err) {
@@ -342,5 +348,5 @@ export async function runDesktop(): Promise<void> {
     toolGate = () => signIn.gate()
   }
   const { runStdio } = await import('./server.js')
-  await runStdio({ toolGate })
+  await runStdio({ toolGate, host: 'claude-desktop' })
 }

@@ -44,7 +44,16 @@ export function statusFromErrorText(text: string | undefined): number | undefine
   return n >= 100 && n <= 599 ? n : undefined
 }
 
+/**
+ * Where the user acts on a queued write: a terminal (the default), or the
+ * Claude Desktop extension, whose user has its settings and a restart, not
+ * terminal commands (#1977).
+ */
+export type RemedyHost = 'terminal' | 'claude-desktop'
+
 export interface OutboxFailureInput {
+  /** Where the next step is carried out; words it for that place. Default `terminal`. */
+  host?: RemedyHost
   /** HTTP status of the last failed push, when one was recorded. */
   last_status?: number
   /** Message of the last failed push. */
@@ -72,6 +81,31 @@ export interface OutboxVerdict {
 export const OUTBOX_CLAIM_ERROR_PREFIX = 'push claim could not be recorded: '
 
 export function classifyOutboxFailure(input: OutboxFailureInput): OutboxVerdict {
+  const v = classifyForTerminal(input)
+  return input.host === 'claude-desktop' ? forClaudeDesktop(input, v) : v
+}
+
+/**
+ * The same verdict with the next step a Claude Desktop user can take: the
+ * extension's settings and a restart (a restart is a session start, which
+ * sends the queue), or a PLUR tool. No terminal command.
+ */
+function forClaudeDesktop(input: OutboxFailureInput, v: OutboxVerdict): OutboxVerdict {
+  if (v.state !== 'needs_action') return v
+  const scope = input.scope ?? '<scope>'
+  const status = typeof input.last_status === 'number' ? input.last_status : statusFromErrorText(input.last_error)
+  const settings = "the PLUR extension's settings in Claude Desktop"
+  const sends = 'then restart Claude Desktop; the next session start sends it'
+  let next: string | undefined
+  if (input.has_store === false || status === 404) next = `check the server address in ${settings}, ${sends}`
+  else if (status === 401) next = `put a working key in ${settings}, ${sends}`
+  else if (status === 403 || (status === undefined && REFUSAL_TEXT.test(input.last_error ?? ''))) next = `ask the server's admin for write access to ${scope}, ${sends}`
+  else if (status === 422) next = 'read the error with the plur_outbox tool, and retire the write with plur_forget'
+  else next = v.next_step?.replace(/,? then `plur outbox --flush`/g, `, ${sends}`)
+  return { ...v, ...(next ? { next_step: next } : {}) }
+}
+
+function classifyForTerminal(input: OutboxFailureInput): OutboxVerdict {
   const scope = input.scope ?? '<scope>'
   // The id is not embedded: the same line is shown once per scope and reason, over
   // several entries, next to the listing that names them.
@@ -266,12 +300,12 @@ const SESSION_SCOPES_PER_REASON = 3
  * @param retryHint - when the retryable writes are tried again, as the caller
  *   can do it (e.g. "the next session start or plur_sync").
  */
-export function describeOutboxForSession(summary: OutboxSummary, opts: { retryHint: string }): string[] {
+export function describeOutboxForSession(summary: OutboxSummary, opts: { retryHint: string; host?: RemedyHost }): string[] {
   const lines: string[] = []
   if (summary.needs_action > 0) {
     lines.push(
       `⚠️ OUTBOX: ${summary.needs_action} queued team write(s) will not deliver until someone acts; retrying does not help. `
-      + 'Tell the user. Nothing is dropped automatically; `plur outbox` lists them.',
+      + `Tell the user. Nothing is dropped automatically; ${opts.host === 'claude-desktop' ? 'the plur_outbox tool lists them' : '`plur outbox` lists them'}.`,
     )
     for (const g of groupNeedsActionByReason(summary.scopes)) {
       const shown = g.rows.slice(0, SESSION_SCOPES_PER_REASON).map(r => `${r.scope} (${r.count})`)

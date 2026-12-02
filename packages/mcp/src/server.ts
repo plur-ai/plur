@@ -3,7 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
-import { Plur, checkForUpdate, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, sanitizeClientRuntime, type FolderPolicy } from '@plur-ai/core'
+import { Plur, checkForUpdate, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
 import { FOLDER_SCOPE, type FolderScopeContext, getToolDefinitions, mcpCanary, validateToolArgs, CURSOR_CORE_TOOL_NAMES, type ToolProfile, resolveToolProfile, setActiveToolProfile } from './tools.js'
 import { payloadDropLogPath, recordPayloadDrop } from './drop-log.js'
 import { FOLDER_GATED_TOOLS, createFolderGate, createWorkspaceDirs, folderOffAnswer, workspaceUnknownAnswer, workspaceWriteScope, workspaceKey } from './folder-gate.js'
@@ -222,8 +222,10 @@ export async function createServer(plur?: Plur, options?: {
   profile?: ToolProfile; folder?: string; discovery?: boolean
   /** Asked before every tool call: a line to answer the call with instead (the Claude Desktop sign-in that is not complete yet), or null to run it. */
   toolGate?: () => Promise<string | null>
+  /** Where the user acts on next steps (`claude-desktop` from `plur-mcp desktop`); worded for it (#1977). */
+  host?: RemedyHost
 }): Promise<Server> {
-  const instance = plur ?? new Plur()
+  const instance = plur ?? new Plur(options?.host ? { remedyHost: options.host } : undefined)
   // Overhaul D2: every write through the MCP server is an agent's, so the
   // pinning policy (`pinning.agents`) applies to it. An embedder that set an
   // actor on the instance it passes keeps its choice.
@@ -739,7 +741,7 @@ Please:
   return server
 }
 
-export async function runStdio(options?: { toolGate?: () => Promise<string | null> }): Promise<void> {
+export async function runStdio(options?: { toolGate?: () => Promise<string | null>; host?: RemedyHost }): Promise<void> {
   // A long-lived memory server must not die from a background fault (Claude Code never
   // restarts a dead MCP server, so the session would silently run memoryless).
   //   - unhandledRejection: survive and log (rate-limited; stderr goes to disk).
@@ -795,7 +797,7 @@ export async function runStdio(options?: { toolGate?: () => Promise<string | nul
   // is resolved from the same rule the server exposes tools with — two copies
   // of this ternary is how doctor comes to describe a profile nobody is running.
   const profile: ToolProfile = resolveToolProfile()
-  const server = await createServer(undefined, { profile, toolGate: options?.toolGate })
+  const server = await createServer(undefined, { profile, toolGate: options?.toolGate, host: options?.host })
   // A long-lived process: when a recall finds the embedding model missing, it
   // may load (and download) it in the background, once.
   // Short-lived CLI and hook processes never do.

@@ -92,27 +92,51 @@ export function joinBlocks(blocks: Block[]): string {
   return out.join('\n')
 }
 
-/** Cut one block to `max` characters, saying so. */
-function cutBlock(b: Block, max: number): Block {
-  if (b.text.length <= max) return b
-  const marker = ' … [cut to fit the session-start budget]'
-  return { ...b, text: b.text.slice(0, Math.max(0, max - marker.length)) + marker }
+/** A text's length as sent: JSON escapes quotes, backslashes, newlines and control characters. */
+const sent = (text: string): number => JSON.stringify(text).length
+
+const uniqueIds = (blocks: Block[]): string[] => [...new Set(blocks.filter(b => b.id).map(b => b.id!))]
+
+/**
+ * Split a block longer than `max` (as sent) into pieces that each fit, in
+ * order, so a long engram is spread over pages rather than cut: every
+ * character still comes back. Later pieces repeat the id and say they continue it.
+ */
+function splitBlock(b: Block, max: number): Block[] {
+  if (sent(b.text) <= max) return [b]
+  const more = ' … [continues on the following page]'
+  const cont = b.id ? `[${b.id}] (continued) ` : '(continued) '
+  const pieces: Block[] = []
+  let rest = b.text
+  for (let first = true; rest.length > 0; first = false) {
+    const prefix = first ? '' : cont
+    if (sent(prefix + rest) <= max) { pieces.push({ ...b, text: prefix + rest }); break }
+    let n = Math.min(rest.length, max)
+    for (let len = sent(prefix + rest.slice(0, n) + more); n > 1 && len > max; len = sent(prefix + rest.slice(0, n) + more)) {
+      n = Math.max(1, Math.min(n - 1, Math.floor(n * max / len)))
+    }
+    // Split after a whole character, not inside a surrogate pair.
+    const c = rest.charCodeAt(n - 1)
+    if (n > 1 && c >= 0xd800 && c <= 0xdbff) n--
+    pieces.push({ ...b, text: prefix + rest.slice(0, n) + more })
+    rest = rest.slice(n)
+  }
+  return pieces
 }
 
-/** Pack blocks into pages of at most `cap` characters each, in order. */
+/** Pack blocks (each already no longer than `cap` as sent) into pages of at most `cap` characters as sent, in order. */
 function paginate(blocks: Block[], cap: number): Block[][] {
   const pages: Block[][] = []
   let cur: Block[] = []
-  for (const raw of blocks) {
-    const b = cutBlock(raw, cap - 200)
-    if (cur.length && joinBlocks([...cur, b]).length > cap) { pages.push(cur); cur = [] }
+  for (const b of blocks) {
+    if (cur.length && sent(joinBlocks([...cur, b])) > cap) { pages.push(cur); cur = [] }
     cur.push(b)
   }
   if (cur.length) pages.push(cur)
   return pages
 }
 
-const _pages = new Map<string, { at: number; pages: string[]; ids: string[][] }>()
+const _pages = new Map<string, { at: number; pages: string[]; ids: string[][]; selected: number }>()
 
 function evictPages(now: number): void {
   for (const [k, v] of _pages) if (now - v.at > PAGES_TTL_MS) _pages.delete(k)
@@ -193,11 +217,14 @@ export function fitSessionStartResponse(
   // 2. The engrams: the head stays, in rank order (constraints first), and the
   // rest becomes further pages of this session.
   if (over() && engrams?.text) {
-    const blocks = splitInjection(engrams.text)
+    const raw = splitInjection(engrams.text)
     const withoutText = responseChars({ ...assemble(), engrams: { ...engrams, text: '' } })
     // Room for the notice, the omitted ids and the guide line added below.
-    const reserve = 600 + blocks.filter(b => b.id).reduce((n, b) => n + b.id!.length + 4, 0)
+    const reserve = 600 + raw.filter(b => b.id).reduce((n, b) => n + b.id!.length + 4, 0)
     const room = Math.max(0, budget - withoutText - reserve)
+    // Pieces that fit a later page, and page 1's room when that is smaller.
+    const pageCap = budget - PAGE_ENVELOPE
+    const blocks = raw.flatMap(b => splitBlock(b, Math.min(pageCap, Math.max(500, room))))
     const head: Block[] = []
     let i = 0
     for (; i < blocks.length; i++) {
@@ -205,16 +232,16 @@ export function fitSessionStartResponse(
       if (JSON.stringify(joinBlocks([...head, blocks[i]])).length > room) break
       head.push(blocks[i])
     }
-    if (head.length === 0 && blocks.length > 0) { head.push(cutBlock(blocks[0], Math.max(200, room - 100))); i = 1 }
     const rest = blocks.slice(i)
     if (rest.length > 0) {
-      const later = paginate(rest, budget - PAGE_ENVELOPE)
-      const omitted = rest.filter(b => b.id).map(b => b.id!)
+      const later = paginate(rest, pageCap)
+      const omitted = uniqueIds(rest)
+      const shown = uniqueIds(head)
       const pages = later.map(p => joinBlocks(p))
-      _pages.set(sessionId, { at: now, pages, ids: later.map(p => p.filter(b => b.id).map(b => b.id!)) })
+      _pages.set(sessionId, { at: now, pages, ids: later.map(uniqueIds), selected })
       memory.status = 'paged'
       memory.pages = 1 + pages.length
-      memory.engrams_shown = head.filter(b => b.id).length
+      memory.engrams_shown = shown.length
       memory.omitted_ids = omitted
       memory.next_page = nextPageCall(sessionId, 2)
       engrams.text = joinBlocks(head)
@@ -247,9 +274,11 @@ export function fitSessionStartResponse(
  * A later page of a session's injection, or an error when the session has no
  * such page (unknown, expired, or not paged).
  */
-export function sessionStartPage(sessionId: string, page: number, opts: { maxChars?: number } = {}): Record<string, unknown> {
+export function sessionStartPage(sessionId: string, page: number, opts: { maxChars?: number; now?: number } = {}): Record<string, unknown> {
   const budget = opts.maxChars ?? SESSION_START_MAX_CHARS
-  const stored = _pages.get(sessionId)
+  const now = opts.now ?? Date.now()
+  let stored = _pages.get(sessionId)
+  if (stored && now - stored.at > PAGES_TTL_MS) { _pages.delete(sessionId); stored = undefined }
   if (!stored) {
     return { error: `No further pages for session ${sessionId}: it was not paged, it expired, or the id is wrong. Call plur_session_start without page to start a session.` }
   }
@@ -259,10 +288,10 @@ export function sessionStartPage(sessionId: string, page: number, opts: { maxCha
   }
   const text = stored.pages[page - 2]
   const ids = stored.ids[page - 2]
-  const later = stored.ids.slice(page - 1).flat()
+  const later = [...new Set(stored.ids.slice(page - 1).flat())]
   const memory: SessionMemoryStatus = {
     status: page < total ? 'paged' : 'loaded',
-    engrams_selected: stored.ids.flat().length,
+    engrams_selected: stored.selected,
     engrams_shown: ids.length,
     page, pages: total,
     ...(later.length ? { omitted_ids: later, next_page: nextPageCall(sessionId, page + 1) } : {}),
