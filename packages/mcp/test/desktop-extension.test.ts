@@ -397,7 +397,9 @@ describe.skipIf(!bundleReady)('the built bundle', () => {
   it('enterprise, remote-only: plur_doctor is ok overall against a healthy server (#1976)', async () => {
     const home = tmp('plur-mcpb-home-')
     const c = await start({ server_url: baseUrl, server_key: KEY, remote_only: 'true' }, home)
-    const raw = await c.callTool({ name: 'plur_doctor', arguments: {} }, { timeout: 60_000 })
+    // A healthy server proves the write path (the stub answers write-check only when asked).
+    stub.writeCheck = true
+    const raw = await c.callTool({ name: 'plur_doctor', arguments: {} }, { timeout: 60_000 }).finally(() => { stub.writeCheck = false })
     const report = JSON.parse((raw.content as any)[0].text) as { ok: boolean; checks: Array<{ check: string; ok: boolean; result?: string; detail?: string }> }
     const byName = (suffix: string) => report.checks.find(ch => ch.check.endsWith(suffix))
     expect(byName(': write-path')?.result).toBe('ok')
