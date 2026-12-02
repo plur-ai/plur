@@ -44,6 +44,7 @@ function makePrimaryQueryStore() {
         return { rows: [] as Engram[], exhausted: true }
       },
       searchVector: async () => { calls.push('vector'); return [] },
+      loadPinned: async () => { calls.push('pinned'); return [] as Engram[] },
     },
   }
 }
@@ -101,7 +102,7 @@ describe('ReadonlyStoreGuard forwards the query-adapter surface (#830)', () => {
     // instead means the NEXT member fails here on the day it lands.
     const { store } = makePrimaryQueryStore()
     const guard = new ReadonlyStoreGuard(store as never) as unknown as Record<string, unknown>
-    const READS = ['searchBM25', 'searchBM25Exhaustive', 'searchVector'] as const
+    const READS = ['searchBM25', 'searchBM25Exhaustive', 'searchVector', 'loadPinned'] as const
     for (const name of READS) {
       expect(typeof guard[name], `${name} was not forwarded — pushdown degrades silently`)
         .toBe('function')
@@ -118,6 +119,17 @@ describe('ReadonlyStoreGuard forwards the query-adapter surface (#830)', () => {
     const res = await guard.searchBM25Exhaustive('docker', { limit: 10 })
     expect(calls).toContain('exhaustive:docker')
     expect(res.exhausted).toBe(true)
+  })
+
+  // #1913: injection reads the pinned engrams with it; without it a guarded
+  // store falls back to reading every row on each injection.
+  it('the forwarded pinned-engram read reaches the inner store', async () => {
+    const { store, calls } = makePrimaryQueryStore()
+    const guard = new ReadonlyStoreGuard(store as never) as unknown as {
+      loadPinned: (f: Record<string, unknown>) => Promise<Engram[]>
+    }
+    await guard.loadPinned({ status: 'active' })
+    expect(calls).toContain('pinned')
   })
 
   it('does not invent a query surface for a store that has none', () => {

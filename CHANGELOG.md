@@ -1,5 +1,93 @@
 # Changelog
 
+## 0.24.1
+
+### Changes
+
+- **Injection on a primary query store takes its candidates from the store's own searches** (#1913). On a store
+  that searches by keyword and by meaning itself (such as the Postgres store), `inject` and `injectHybrid` ask
+  those searches for a pool sized from the token budget, add the pinned memories and the memories that replace a
+  found one, and select from that pool as before. They no longer read every row on each injection. New optional
+  store methods: `loadPinned(filter)` on the query adapter (implemented by the Postgres store; the read-only guard
+  forwards it). A store without `loadPinned` or `loadByIds`, the file store, PGlite and remote-only folders keep
+  the previous path.
+- **`plur_inject` takes a `mode` argument** (`keyword`, the default, or `hybrid`) (#1894). `plur_inject_hybrid`
+  is a deprecated alias for `plur_inject` with `mode: "hybrid"`: same reply, plus a deprecation line in the log.
+  It is kept for one release.
+- **`plur doctor` checks the stores themselves, not only the wiring (#1968).** Text and `--json` (`storeProblems`, `versionSplit`, `remoteStores`) now warn, each with the command or edit that fixes it, about: two entries for one server (same address with or without `/sse`) serving the same scope; a key that has expired or expires within 7 days; a path store whose file does not exist; a path store whose memories carry a scope its own scope does not admit, so recall skips them; and an editor's memory server on another version than the CLI. A per-scope remote store now counts as OK only after an authenticated read of the server: when it cannot be reached the overall result is `unverified`, when its key is refused it is `fail`, and under `--no-handshake` it is not checked. Servers are named by origin only; no key, user name or password appears in the output.
+- `plur_session_start` holds its response under 20,000 characters, well under the size at which Claude Code moves a tool result to a file the agent does not read. A new `memory` field says `loaded` (every selected engram is in the response) or `paged`; engrams that do not fit come back, in rank order, from `plur_session_start { task, session_id, page: 2 }`, and long lists (remote scopes, flush warnings, discovery rows) are shortened with their totals. (#1045)
+- Session start (`plur_session_start` and the Claude Code, Cursor and Codex session-start hooks) says once per reason that queued writes will not deliver, with the step `plur doctor` gives (register a writable store, or move the writes to another scope), instead of "retried on the next session start". Writes waiting on an unreachable server keep the retry wording, and flush warnings are one line per reason, not one per write. `plur_session_end` says the same. (#1969)
+- **Claude Desktop extension.** Each GitHub release now carries
+  `plur-<version>.mcpb`, a Claude Desktop extension (MCP Bundle) that runs the
+  release's own `@plur-ai/mcp`. It installs in one step, with no
+  `claude_desktop_config.json` editing and no Node.js to install. Its settings
+  connect it to an organisation's PLUR server: a server address and a key (or a
+  key file) give the same server entry `plur login` writes. Remote-only memory
+  keeps Claude Desktop's notes on the team server only. With no settings it
+  keeps memory on this computer. How to install it and hand it out in an
+  organisation: `extensions/claude-desktop/README.md` (#1970).
+- **Claude Desktop extension: sign in with only the server address (#1979).**
+  With the server address set and no key, the extension starts at once and
+  signs in in the background with the device sign-in `plur login` uses: it
+  opens the server's approve page in the browser, and until you approve,
+  PLUR's tools answer with one line: approve at <link>, code <code>. The key
+  the server sends is then saved as `plur login` saves it (in a file only you
+  can read), and remote-only memory is bound as with a pasted key. A code that
+  expires is replaced on the next tool call. The device sign-in client moved
+  from the CLI to `@plur-ai/core`, so `plur login` and the extension share it.
+- **New `plur_get` tool: fetch engrams by id (#1892).** Pass one or more ids
+  (`ids`, up to 50) and get the whole engram back: statement, scope, status,
+  provenance, relations, activation. Retired and dormant engrams are returned
+  too. An id that matches nothing is listed in `not_found`; that is a normal
+  answer, not an error. Read-only, folder-gated like the other tools that
+  return engram text, and reached through `plur_admin` in the default (lean)
+  profile, so the default tool count stays at 15. Team-store ids are found
+  when the store's rows are in this machine's cached copy of it; no live
+  per-id request goes to the team server.
+- **Overlapping tools now say which one to use (#1894).** The first sentence
+  of `plur_status`, `plur_doctor`, `plur_receipt`, `plur_tensions`,
+  `plur_tensions_purge`, `plur_forget`, `plur_recall` and
+  `plur_similarity_search` says what the tool is for and names the
+  neighbouring tools it is not. `plur_similarity_search` stays a separate
+  action: it answers a different question (is this a duplicate? raw cosine
+  scores, embedding-only) from `plur_recall` (what is relevant to this topic?).
+
+### Fixes
+
+- **Claude Desktop: queued saves name what to do in Claude Desktop** (#1977). When the server refuses a save, the
+  `plur_learn` reply and the session-start outbox lines now say to put a working key (or server address) in the PLUR
+  extension's settings and restart Claude Desktop, or name a PLUR tool. They no longer point a Desktop user at
+  `plur login`, `config.yaml` or `plur outbox --flush`. Terminal wording is unchanged.
+- **Session start paging** (#1045 follow-up). One memory longer than the 20,000-character budget is split across
+  pages instead of being left whole (over the budget and reported as loaded); later pages are measured as JSON, so
+  text with many quotes or line breaks stays under the budget; a page asked for after the 8-hour session lifetime is
+  refused when read.
+
+### Security
+
+- **Claude Desktop extension: a key is sent only over https** (or plain http to this machine), the rule `plur login`
+  already applies. Before, a plain `http://` server address on another host made the extension send the pasted key
+  unencrypted. Setup log lines that carry the server's own words are redacted like the errors.
+- **Device sign-in: the link given out never carries the device code.** A pre-filled link from the server that
+  contains it falls back to the plain approve page; a sign-in page that contains it is refused.
+- **Claude Desktop extension wording**: the queued-save file is owner-only on macOS and Linux; the manifest no longer
+  promises that on Windows, where PLUR does not change the file's access list.
+- **An agent can no longer register a new server.** `plur_stores_add` (directly or through `plur_admin`) adds a scope
+  to, or rotates the key of, a server already configured; a server that is not configured yet is refused with
+  `owner_required` before it is contacted, and the owner adds it with `plur stores add --url` in a terminal. Before, the
+  server being registered vouched for itself through `/me`, so content that steered an agent could bind a project's
+  default scope to a server someone else runs and send that project's later unscoped memories there. A plain `http://`
+  server on another machine is now refused for everyone.
+- **`plur doctor` runs a project's own MCP server only for a folder you trust.** A folder's
+  `.claude/settings.local.json`, and the enable flags in `~/.claude/settings.json`, count as approval only once you
+  accepted Claude Code's workspace trust for the folder or a folder above it, as Claude Code itself requires. A folder
+  that arrived with its own `.git` (an archive or copy of a working copy) could otherwise approve its own server.
+
+### Deprecated
+
+- **OpenCode V1 (the `opencode-ai` 1.x line).** `@plur-ai/opencode` still loads there, but PLUR no longer tests it
+  and fixes go to OpenCode V2 (`@opencode/cli`), which is tested on macOS, Linux and Windows.
+
 ## 0.24.0
 
 Agents get the memories recall finds.

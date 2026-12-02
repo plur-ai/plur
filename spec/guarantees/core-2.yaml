@@ -1486,3 +1486,70 @@ anchors:
       - "packages/core/test/recall-common-words-and-strength.test.ts::a memory unused for 14 days ranks between fresh ones at 0.55 and 0.45"
       - "packages/core/test/recall-common-words-and-strength.test.ts::a locked memory does not fade; its unlocked twin does"
       - "packages/core/test/recall-common-words-and-strength.test.ts::strength does not lift a weaker match past a clearly better one"
+  packages/core/src/device-sign-in.ts#deviceSignIn:
+    kind: guarantee
+    rule: >-
+      A sign-in page off the server's own origin, or a code outside the allowed alphabet, is refused before anything is
+      printed; a key that fails the checks is refused; sign-in itself writes nothing.
+    lean:
+      - PlurSpec/Login.lean:refusing_no_key
+    tests:
+      - packages/cli/test/enterprise-device-login.test.ts::a verification_uri that is not on the server
+      - packages/cli/test/enterprise-device-login.test.ts::a user_code outside the C3 alphabet is refused
+      - packages/cli/test/enterprise-device-login.test.ts::a token_type other than Bearer is refused
+  packages/core/src/device-sign-in.ts#pollForToken:
+    kind: guarantee
+    rule: >-
+      Polling ends only with a checked key, a refusal or the timeout; waiting answers alone never yield a key, and a
+      fourth transient error in a row refuses.
+    lean:
+      - PlurSpec/Login.lean:waiting_no_key
+      - PlurSpec/Login.lean:transient_bounded
+    tests:
+      - packages/cli/test/login.test.ts::throws when timeout is reached before approval
+      - "packages/cli/test/enterprise-device-login.test.ts::slow_down twice: each adds 5 s and the added time is kept"
+  packages/core/src/device-sign-in.ts#ra:
+    kind: guarantee
+    rule: A Retry-After shorter than the poll interval never makes the poll faster than the interval.
+    tests:
+      - >-
+        packages/cli/test/enterprise-device-login.test.ts::/auth/token 429 with a Retry-After shorter than the interval
+        still waits the interval (no tight loop)
+  packages/core/src/device-sign-in.ts#requestDeviceCode:
+    kind: guarantee
+    rule: A 429 on the device-code request is retried once, after Retry-After; a second one is refused with a plain message.
+    tests:
+      - >-
+        packages/cli/test/enterprise-device-login.test.ts::/auth/device 429: one retry after Retry-After, then a plain
+        message
+  packages/core/src/device-name.ts#deviceName:
+    kind: guarantee
+    rule: "The device name is at most 80 UTF-16 units, is never cut inside a surrogate pair, and carries no character the server refuses."
+    tests: ["packages/cli/test/enterprise-device-login.test.ts::names the device after the host and platform, at most 80 characters", "packages/cli/test/enterprise-device-login.test.ts::no half of a surrogate pair"]
+  packages/core/src/device-name.ts#SERVER_REFUSED:
+    kind: note
+    why: "Mirrors the server's own device-name rule; a fact about the server."
+  packages/core/src/device-sign-in.ts#normaliseHost:
+    kind: guarantee
+    rule: "An enterprise host over plain http is refused unless it is a loopback address."
+    none: "no test passes a non-loopback http:// host"
+  packages/core/src/device-sign-in.ts#readJson:
+    kind: guarantee
+    rule: "Reading a response body as JSON never throws; anything that is not an object gives undefined."
+    none: "no test covers a malformed response body here"
+  packages/core/src/open-url.ts#urlOpener:
+    kind: guarantee
+    rule: On Windows a URL is opened with rundll32, never cmd /c start, so it is not split at &.
+    tests:
+      - packages/cli/test/windows-codex-1604-audit.test.ts::uses rundll32 url.dll,FileProtocolHandler on Windows
+  packages/core/src/device-sign-in.ts#startDeviceSignIn:
+    kind: guarantee
+    rule: >-
+      A sign-in page off the server's own origin, or a code outside the user-code alphabet, is refused; a
+      verification_uri_complete off the server's origin is not used (the link falls back to the page).
+    tests:
+      - packages/cli/test/enterprise-device-login.test.ts::a verification_uri that is not on the server
+      - packages/cli/test/enterprise-device-login.test.ts::a user_code outside the C3 alphabet is refused
+      - >-
+        packages/mcp/test/desktop-device-signin.test.ts::ignores a verification_uri_complete off the server's origin,
+        and falls back to the page

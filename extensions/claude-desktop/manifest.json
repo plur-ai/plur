@@ -1,0 +1,105 @@
+{
+  "$schema": "https://raw.githubusercontent.com/anthropics/mcpb/main/dist/mcpb-manifest-v0.3.schema.json",
+  "manifest_version": "0.3",
+  "name": "plur",
+  "display_name": "PLUR Memory",
+  "version": "0.24.0",
+  "description": "Memory you own for Claude. Corrections, preferences and conventions carry over between conversations, on your computer or on your organisation's PLUR server.",
+  "long_description": "PLUR keeps memory notes (engrams) and finds them again when they are relevant. With no settings, notes are plain YAML files in ~/.plur on this computer. With your organisation's PLUR server address and key, Claude Desktop signs in to it the way `plur login` does and can share notes with your team; with remote-only memory switched on, notes from Claude Desktop are kept only on the team server.",
+  "author": {
+    "name": "PLUR",
+    "email": "info@plur.ai",
+    "url": "https://plur.ai"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plur-ai/plur"
+  },
+  "homepage": "https://plur.ai",
+  "documentation": "https://github.com/plur-ai/plur/blob/main/extensions/claude-desktop/README.md",
+  "support": "https://github.com/plur-ai/plur/issues",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/index.js",
+        "desktop"
+      ],
+      "env": {
+        "PLUR_INSTRUCTIONS": "neutral",
+        "PLUR_DISABLE_EMBEDDINGS": "1",
+        "PLUR_PATH": "${user_config.plur_path}",
+        "PLUR_DESKTOP_SERVER": "${user_config.server_url}",
+        "PLUR_DESKTOP_KEY": "${user_config.server_key}",
+        "PLUR_DESKTOP_KEY_FILE": "${user_config.server_key_file}",
+        "PLUR_DESKTOP_REMOTE_ONLY": "${user_config.remote_only}",
+        "PLUR_DESKTOP_SCOPE": "${user_config.team_scope}"
+      }
+    }
+  },
+  "tools_generated": true,
+  "keywords": [
+    "memory",
+    "local-first",
+    "yaml",
+    "knowledge",
+    "team"
+  ],
+  "license": "Apache-2.0",
+  "privacy_policies": [
+    "https://plur.ai/privacy"
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=22.0.0"
+    }
+  },
+  "user_config": {
+    "server_url": {
+      "type": "string",
+      "title": "Organisation server",
+      "description": "Your organisation's PLUR server address, e.g. https://plur.example.com. Leave empty to keep memory on this computer only.",
+      "required": false
+    },
+    "server_key": {
+      "type": "string",
+      "title": "Server key",
+      "description": "Your key for the organisation server. Saved to your PLUR config the same way `plur login` saves it. Leave empty to approve the sign-in in your browser instead.",
+      "sensitive": true,
+      "required": false
+    },
+    "server_key_file": {
+      "type": "file",
+      "title": "Server key file",
+      "description": "Instead of the key: a file that holds it (for keys handed out by your organisation).",
+      "required": false
+    },
+    "remote_only": {
+      "type": "boolean",
+      "title": "Remote-only memory",
+      "description": "Keep Claude Desktop's memory on the organisation server, in the team scope. A save that cannot reach the server waits in a local queue (on macOS and Linux a file only you can read; on Windows it keeps the access of your PLUR folder) and is sent at the next session start. To clear it, fix the key in these settings and restart Claude Desktop.",
+      "default": false,
+      "required": false
+    },
+    "team_scope": {
+      "type": "string",
+      "title": "Team scope",
+      "description": "The team scope remote-only memory goes to, e.g. group:example/eng. Can stay empty when your key grants exactly one team scope.",
+      "required": false
+    },
+    "plur_path": {
+      "type": "directory",
+      "title": "PLUR folder",
+      "description": "Where PLUR keeps its files. Leave empty for ~/.plur, shared with PLUR in your other tools.",
+      "required": false
+    }
+  }
+}

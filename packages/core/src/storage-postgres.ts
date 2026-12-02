@@ -961,6 +961,16 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     return res.rows.map((r: any) => parseRow(r))
   }
 
+  /** `loadFiltered` plus `pinned = true`. See `StorageAdapter.loadPinned`. */
+  async loadPinned(filter: StorageFilter): Promise<Engram[]> {
+    const pool = await this.getPool()
+    const { where, params } = buildFilterClause(filter)
+    const pinned = `(data->>'pinned') = 'true'`
+    const clause = where ? `${where} AND ${pinned}` : `WHERE ${pinned}`
+    const res = await pool.query(`SELECT data FROM "${this.schema}".engrams ${clause} ORDER BY id`, params)
+    return res.rows.map((r: any) => parseRow(r))
+  }
+
   async count(filter?: { status?: string }): Promise<number> {
     const pool = await this.getPool()
     if (filter?.status) {

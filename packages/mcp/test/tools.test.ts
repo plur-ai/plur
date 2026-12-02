@@ -844,7 +844,7 @@ describe('MCP tools', () => {
     // answer /me in-process so the token is accepted for both scopes.
     beforeEach(() => {
       vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => String(input).endsWith('/api/v1/me')
-        ? new Response(JSON.stringify({ username: 'tester', org_id: 'plur', scopes: ['group:plur/plur-ai/engineering', 'group:plur/plur-ai/comms'] }), { status: 200, headers: { 'content-type': 'application/json' } })
+        ? new Response(JSON.stringify({ username: 'tester', org_id: 'plur', scopes: ['group:plur/plur-ai/engineering', 'group:plur/plur-ai/comms', 'group:plur/plur-ai/research'] }), { status: 200, headers: { 'content-type': 'application/json' } })
         : new Response('{}', { status: 404 })))
     })
     afterEach(() => { vi.unstubAllGlobals() })
@@ -862,6 +862,8 @@ describe('MCP tools', () => {
     })
 
     it('reports status:added for a second scope on the same remote URL', async () => {
+      // A new server is the owner's to register (security audit 2026-12, run 3); the tool then adds its scopes.
+      await new Plur({ path: dir, actor: 'owner' }).addRemoteStore({ url, token: 'tok', scope: 'group:plur/plur-ai/research' })
       const first = await callTool('plur_stores_add', { url, token: 'tok', scope: 'group:plur/plur-ai/engineering' }) as any
       expect(first).toMatchObject({ success: true, status: 'added', kind: 'remote' })
 
@@ -878,6 +880,7 @@ describe('MCP tools', () => {
     })
 
     it('reports status:already_registered on an exact url+scope repeat', async () => {
+      await new Plur({ path: dir, actor: 'owner' }).addRemoteStore({ url, token: 'tok', scope: 'group:plur/plur-ai/research' })
       await callTool('plur_stores_add', { url, token: 'tok', scope: 'group:plur/plur-ai/engineering' })
       const repeat = await callTool('plur_stores_add', { url, token: 'tok', scope: 'group:plur/plur-ai/engineering' }) as any
       expect(repeat).toMatchObject({ success: true, status: 'already_registered' })

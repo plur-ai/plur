@@ -521,8 +521,10 @@ describe('plur doctor', () => {
     execSync('git init -q', { cwd: repo, env: isolatedHomeEnv(home) })
     writeFileSync(join(repo, '.mcp.json'), JSON.stringify({ mcpServers: { plur: { command: repoServer, args: [] } } }))
     const local = join(repo, '.claude', 'settings.local.json')
+    // The folder's own file counts only once its workspace trust is accepted (audit run 3).
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [realpathSync(repo)]: { hasTrustDialogAccepted: true } } }))
 
-    // (a) untracked approval, nothing in ~/.claude.json → the project entry is probed
+    // (a) untracked approval, trusted folder, no approval in ~/.claude.json → the project entry is probed
     writeFileSync(local, JSON.stringify({ enabledMcpjsonServers: ['plur'] }))
     expect(doctorJsonIn(repo).handshake.command).toContain(repoServer)
 

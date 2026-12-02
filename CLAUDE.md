@@ -84,6 +84,7 @@ pnpm --filter @plur-ai/core build
 14. `skills/plur-memory/SKILL.md` — frontmatter `version:` (standalone skills.sh copy)
 15. `server.json` — both top-level `version` and `packages[0].version` (MCP Registry / ClawHub listing)
 16. `plugins/plur/.claude-plugin/plugin.json` and `plugins/plur/.mcp.json` — plugin version and exact `npx` pin (Claude directory listing; `directory-plugin.test.ts` guards them)
+17. `extensions/claude-desktop/manifest.json` — `version` of the Claude Desktop extension (`.mcpb`, built at step 3.95 and attached to the GitHub release; `desktop-extension.test.ts` guards it)
 
 **Claw** (at the release version; `--claw <ver>` overrides):
 

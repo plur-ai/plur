@@ -436,11 +436,6 @@ anchors:
       - >-
         packages/cli/test/init-cursor-symlink-write.test.ts::does not merge into a JSON file a .cursor/mcp.json symlink
         points at
-  packages/cli/src/lib/open-url.ts#urlOpener:
-    kind: guarantee
-    rule: On Windows a URL is opened with rundll32, never cmd /c start, so it is not split at &.
-    tests:
-      - packages/cli/test/windows-codex-1604-audit.test.ts::uses rundll32 url.dll,FileProtocolHandler on Windows
   packages/cli/src/lib/plur-configured.ts#isPlurConfigured:
     kind: guarantee
     rule: Project detection never counts a plur entry in the global settings as configuring a project.

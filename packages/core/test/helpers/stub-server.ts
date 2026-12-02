@@ -18,15 +18,20 @@
  * | Method | Path | Behavior |
  * |--------|------|----------|
  * | GET | /api/v1/me | Resolved identity + authorized scopes (override via setMe) |
+ * | POST | /api/v1/write-check | Per-scope write permission: writable when /me grants the scope |
  * | GET | /api/v1/engrams?scope=...&limit=...&offset=... | List engrams by scope, paginated |
  * | GET | /api/v1/engrams/:id | Get single engram or 404 |
  * | POST | /api/v1/engrams | Create engram, assigns server ID |
  * | DELETE | /api/v1/engrams/:id | Soft-retire (set status=retired) or 404 |
+ * | POST | /api/v1/auth/device | Device sign-in (RFC 8628): a device code and user code (unauthenticated) |
+ * | POST | /api/v1/auth/token | Device sign-in poll: pending, slow_down, the key once, or an RFC error (unauthenticated) |
  *
  * ## Auth
  *
  * Checks `Authorization: Bearer <token>`. Returns 401 on mismatch.
- * Pass any string as the valid token at construction time.
+ * Pass any string as the valid token at construction time. The two device
+ * sign-in routes take no token, as on the real server; an approved sign-in
+ * delivers the valid token (or `deviceKey`) as the device key.
  *
  * ## Usage
  *
@@ -48,6 +53,26 @@
  */
 
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'http'
+
+/** The device-code grant (RFC 8628 §3.4). */
+const DEVICE_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code'
+/** User codes: 8 of 20 consonants, shown XXXX-XXXX (enterprise src/device/codes.ts). */
+const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'
+
+/** One device sign-in request, as the enterprise store keeps it (src/device/store.ts). */
+export interface StubDeviceRequest {
+  deviceCode: string
+  userCode: string
+  clientId: string
+  deviceName: string
+  state: 'pending' | 'approved' | 'denied' | 'consumed'
+  expiresAt: number
+  lastPolledAt: number | null
+  /** Who approved it (approved and consumed-ok requests). */
+  username?: string
+  /** The terminal answer a consumed request gave. */
+  outcome?: 'ok' | 'access_denied' | 'expired_token'
+}
 
 interface StoredEngram {
   id: string
@@ -178,7 +203,52 @@ export class StubServer {
   /** Last POST /api/v1/recall request body (assert scopes/query/timeout_ms). */
   lastRecallBody: Record<string, unknown> | null = null
 
+  // --- POST /api/v1/auth/device + /api/v1/auth/token (device sign-in, RFC 8628) ---
+  // Mirrors enterprise src/device/api-router.ts and store.ts: unauthenticated,
+  // `Cache-Control: no-store`; a pending code polled again sooner than
+  // `interval` answers slow_down (and does not move the poll time); expiry,
+  // denial and delivery each answer once, then the code is invalid_grant.
+  /** The C3 `interval` the stub sends and enforces, seconds (the server's is 5). */
+  deviceInterval = 5
+  /** The code lifetime the stub sends and enforces, seconds (the server's default is 600). */
+  deviceTtlSeconds = 600
+  /**
+   * Answer `POST /api/v1/write-check` (the doctor's write-path probe). Off by
+   * default: a server that cannot prove the write path is what the
+   * doctor-truth eval (EFI-7) relies on. A test of a healthy server turns it on.
+   */
+  writeCheck = false
+  /** Send `verification_uri_complete` (enterprise#2464, not on the real server yet). */
+  deviceVerificationUriComplete = false
+  /** The key an approved sign-in delivers; null = the valid token. */
+  deviceKey: string | null = null
+  /** Every device sign-in request, in order. */
+  deviceRequests: StubDeviceRequest[] = []
+  /** The `/token` answer of every poll, in order (`ok` or the RFC error). */
+  deviceTokenAnswers: string[] = []
+
   constructor(private readonly validToken: string) {}
+
+  /** Approve a pending sign-in as `username` (by user code, else the latest pending one). False when none is pending. */
+  approveDevice(userCode?: string, username: string = this.me.username): boolean {
+    const r = this.findPendingDevice(userCode)
+    if (!r) return false
+    r.state = 'approved'
+    r.username = username
+    return true
+  }
+
+  /** Deny a pending sign-in (by user code, else the latest pending one). False when none is pending. */
+  denyDevice(userCode?: string): boolean {
+    const r = this.findPendingDevice(userCode)
+    if (!r) return false
+    r.state = 'denied'
+    return true
+  }
+
+  private findPendingDevice(userCode?: string): StubDeviceRequest | undefined {
+    return [...this.deviceRequests].reverse().find(r => r.state === 'pending' && (userCode === undefined || r.userCode === userCode))
+  }
 
   /** Override the GET /api/v1/me response (authorized scope set, identity).
    *  #345 D2: pass `scope_metadata` to simulate a server that serves
@@ -303,9 +373,81 @@ export class StubServer {
     this.meStatus = null
     this.meBody = null
     this.me = { ...StubServer.DEFAULT_ME }
+    this.deviceInterval = 5
+    this.deviceTtlSeconds = 600
+    this.deviceVerificationUriComplete = false
+    this.deviceKey = null
+    this.deviceRequests = []
+    this.deviceTokenAnswers = []
+  }
+
+  /** POST /api/v1/auth/device and /api/v1/auth/token. True when the request was one of them. */
+  private handleDeviceRoute(req: IncomingMessage, res: ServerResponse, path: string): boolean {
+    if (req.method !== 'POST' || (path !== '/api/v1/auth/device' && path !== '/api/v1/auth/token')) return false
+    const answer = (status: number, body: unknown): void => {
+      res.setHeader('Cache-Control', 'no-store')
+      res.setHeader('Pragma', 'no-cache')
+      this.json(res, status, body)
+    }
+    this.readBody(req, (body) => {
+      if (path === '/api/v1/auth/device') {
+        const clientId = body.client_id
+        const name = body.device_name
+        const deviceName = name === undefined || name === '' ? 'unnamed device'
+          : typeof name === 'string' && name.length <= 80 && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(name) ? name : null
+        if (typeof clientId !== 'string' || !/^[\x20-\x7E]{1,64}$/.test(clientId) || deviceName === null) {
+          answer(400, { error: 'invalid_request' })
+          return
+        }
+        let code = ''
+        for (let i = 0; i < 8; i++) code += USER_CODE_ALPHABET[Math.floor(Math.random() * USER_CODE_ALPHABET.length)]
+        const userCode = `${code.slice(0, 4)}-${code.slice(4)}`
+        const deviceCode = `stub-device-${this.deviceRequests.length + 1}-${Math.random().toString(36).slice(2)}`
+        this.deviceRequests.push({
+          deviceCode, userCode, clientId, deviceName, state: 'pending',
+          expiresAt: Date.now() + this.deviceTtlSeconds * 1000, lastPolledAt: null,
+        })
+        const verificationUri = `http://127.0.0.1:${this.port}/me/device`
+        answer(200, {
+          device_code: deviceCode,
+          user_code: userCode,
+          verification_uri: verificationUri,
+          ...(this.deviceVerificationUriComplete ? { verification_uri_complete: `${verificationUri}?code=${userCode}` } : {}),
+          interval: this.deviceInterval,
+          expires_in: this.deviceTtlSeconds,
+        })
+        return
+      }
+      const reply = (status: number, out: Record<string, unknown>): void => {
+        this.deviceTokenAnswers.push(status === 200 ? 'ok' : String(out.error))
+        answer(status, out)
+      }
+      if (body.grant_type !== DEVICE_CODE_GRANT) { reply(400, { error: 'unsupported_grant_type' }); return }
+      const r = typeof body.device_code === 'string' ? this.deviceRequests.find(d => d.deviceCode === body.device_code) : undefined
+      if (!r || r.clientId !== body.client_id || r.state === 'consumed') { reply(400, { error: 'invalid_grant' }); return }
+      const now = Date.now()
+      if (r.expiresAt <= now) { r.state = 'consumed'; r.outcome = 'expired_token'; reply(400, { error: 'expired_token' }); return }
+      if (r.state === 'denied') { r.state = 'consumed'; r.outcome = 'access_denied'; reply(400, { error: 'access_denied' }); return }
+      if (r.state === 'pending') {
+        if (r.lastPolledAt !== null && now - r.lastPolledAt < this.deviceInterval * 1000) { reply(400, { error: 'slow_down' }); return }
+        r.lastPolledAt = now
+        reply(400, { error: 'authorization_pending' })
+        return
+      }
+      r.state = 'consumed'
+      r.outcome = 'ok'
+      reply(200, {
+        access_token: this.deviceKey ?? this.validToken, token_type: 'Bearer',
+        username: r.username, key_id: String(this.deviceRequests.indexOf(r) + 1), key_name: `${r.username} — ${r.deviceName}`,
+      })
+    })
+    return true
   }
 
   private handleRequest(req: IncomingMessage, res: ServerResponse): void {
+    // Device sign-in takes no token (it is how a device gets one).
+    if (this.handleDeviceRoute(req, res, new URL(req.url ?? '/', 'http://127.0.0.1').pathname)) return
+
     // Auth check
     const authHeader = req.headers.authorization
     if (authHeader !== `Bearer ${this.validToken}`) {
@@ -332,6 +474,19 @@ export class StubServer {
         return
       }
       this.json(res, 200, this.me)
+      return
+    }
+
+    // POST /api/v1/write-check — the doctor's write-path probe. Mirrors the
+    // enterprise contract: one result per requested scope, in order; a scope
+    // is writable when the key's identity grants it. No review hold here.
+    if (method === 'POST' && path === '/api/v1/write-check' && this.writeCheck) {
+      this.readBody(req, (body) => {
+        const scopes = Array.isArray(body.scopes) ? body.scopes.filter((s): s is string => typeof s === 'string') : []
+        this.json(res, 200, { results: scopes.map(scope => this.me.scopes.includes(scope)
+          ? { scope, writable: true, review_held: false }
+          : { scope, writable: false, review_held: false, reason: 'scope not granted to this key' }) })
+      })
       return
     }
 

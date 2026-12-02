@@ -395,6 +395,7 @@ export class RemoteOnlyStoreGuard implements PrimaryStore {
       if (next) { merged.push(next); incoming.delete(e.id) }
     }
     for (const e of incoming.values()) merged.push(e)
-    await this._inner.save(merged, { ...(opts ?? {}), allowShrink: true } as SaveOptions)
+    // The file now holds queued team saves: owner-only (#1977).
+    await this._inner.save(merged, { ...(opts ?? {}), allowShrink: true, ownerOnly: true } as SaveOptions)
   }
 }

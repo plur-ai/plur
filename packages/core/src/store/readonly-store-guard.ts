@@ -72,6 +72,9 @@ export class ReadonlyStoreGuard implements PrimaryStore {
     opts: { limit: number } & Record<string, unknown>,
   ) => Promise<{ rows: Engram[]; exhausted: boolean }>
   readonly searchVector?: (...args: unknown[]) => Promise<unknown>
+  /** A read: injection's pinned-engram query (#1913). Not forwarding it puts
+   *  every injection on a guarded store back on the whole-store read. */
+  readonly loadPinned?: (filter: Record<string, unknown>) => Promise<Engram[]>
   readonly vectorIndex?: unknown
 
   constructor(private readonly _inner: PrimaryStore) {
@@ -97,6 +100,7 @@ export class ReadonlyStoreGuard implements PrimaryStore {
         o: { limit: number } & Record<string, unknown>,
       ) => Promise<{ rows: Engram[]; exhausted: boolean }>
       searchVector?: (...a: unknown[]) => Promise<unknown>
+      loadPinned?: (f: Record<string, unknown>) => Promise<Engram[]>
       vectorIndex?: unknown
     }
     if (inner.role !== undefined) this.role = inner.role
@@ -106,6 +110,7 @@ export class ReadonlyStoreGuard implements PrimaryStore {
       this.searchBM25Exhaustive = (q, o) => inner.searchBM25Exhaustive!(q, o)
     }
     if (inner.searchVector) this.searchVector = (...a: unknown[]) => inner.searchVector!(...a)
+    if (inner.loadPinned) this.loadPinned = (f) => inner.loadPinned!(f)
     if (inner.vectorIndex !== undefined) this.vectorIndex = inner.vectorIndex
   }
 
