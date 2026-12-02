@@ -601,9 +601,15 @@ function verdictOf(stdout) {
 function storeState() {
   const out = {}
   const walk = (dir, prefix) => {
-    if (!existsSync(dir)) return
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name), key = `${prefix}/${name}`, s = lstatSync(path)
+    let names
+    try { names = readdirSync(dir) } catch { return }
+    for (const name of names) {
+      const path = join(dir, name), key = `${prefix}/${name}`
+      // A file can vanish between the listing and the stat (Node's compile
+      // cache renames its temporary files). Gone is not a change to record here:
+      // the next snapshot reports it as missing.
+      let s
+      try { s = lstatSync(path) } catch { continue }
       out[key] = s.isDirectory() ? 'directory' : `${s.size}:${s.mtimeMs}`
       if (s.isDirectory()) walk(path, key)
     }
@@ -611,6 +617,26 @@ function storeState() {
   walk(env.PLUR_PATH, 'store')
   walk(env.TMPDIR, 'sessions')
   return out
+}
+/**
+ * PLUR MCP servers and their update checks that earlier steps started and left
+ * running: an editor's `mcp list` that timed out (Windows kills the shell, not
+ * its children), or one that exits without stopping the server it launched.
+ * Their writes (server.pid, the npm view cache, Node's compile cache) would land
+ * while an off hook runs and read as that hook's. They are named, then stopped,
+ * so the off check judges only the hook.
+ */
+function stopStrayServers() {
+  const pattern = '@plur-ai[\\\\/]mcp[\\\\/]dist[\\\\/]index\\.js|plur-mcp|npm-cli\\.js.* view @plur-ai'
+  if (!WIN) {
+    spawnSync('pkill', ['-f', pattern.replace(/\\\\/g, '\\')], { encoding: 'utf8' })
+    return
+  }
+  const ps = `$p = Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match '${pattern}' }; ` +
+    `$p | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }; $p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`
+  const r = spawnSync('pwsh', ['-NoProfile', '-Command', ps], { encoding: 'utf8', timeout: 60000 })
+  const found = (r.stdout ?? '').trim()
+  if (found) console.log(`note: stopped PLUR processes left running by earlier steps before the off checks:\n${found}`)
 }
 const diffState = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k])
 
@@ -632,7 +658,15 @@ function runHook(editor, h, payload, replaceSub = null) {
   // so does this probe for Antigravity. Every hook string through bash, pwsh
   // AND cmd is the windows-init-hooks job (scripts/windows-hook-probe.mjs).
   else if (editor === 'claude') r = spawnSync(gitBash, ['-c', command], opts)
-  else r = spawnSync('pwsh', ['-NoProfile', '-Command', command], opts)
+  else {
+    r = spawnSync('pwsh', ['-NoProfile', '-Command', command], opts)
+    // 0xE0434352 is PowerShell's own crash (an unhandled .NET exception) with
+    // nothing on stderr: the hook never ran. Retried once, and said so.
+    if (r.status === 0xE0434352 && !(r.stderr ?? '').trim()) {
+      console.log(`note: PowerShell crashed (0xE0434352) before running ${command}; retrying once`)
+      r = spawnSync('pwsh', ['-NoProfile', '-Command', command], opts)
+    }
+  }
   return { status: r.status, stdout: (r.stdout ?? '').trim(), stderr: r.stderr ?? '', error: r.error?.message }
 }
 
@@ -670,6 +704,7 @@ for (const key of ['claude', 'codex', 'cursor', 'agy']) {
       const stale = readFileSync(join(folders.decided, '.cursor', 'rules', 'plur-context.mdc'), 'utf8')
       for (const name of ['plur-context.mdc', 'plur-reminder.mdc']) writeFileSync(join(rules, name), stale)
     }
+    if (state === 'off') stopStrayServers()
     const storeBefore = state === 'off' ? storeState() : null
     let guardCalls = 0
     for (const [k, payload] of payloads) {

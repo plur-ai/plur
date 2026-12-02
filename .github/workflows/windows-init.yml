@@ -44,7 +44,9 @@ concurrency:
 
 jobs:
   windows-init-hooks:
-    runs-on: windows-latest
+    # Pinned: windows-latest moved to a Visual Studio 2026 image that node-gyp
+    # cannot find, so a missed better-sqlite3 prebuild failed the install.
+    runs-on: windows-2025
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
