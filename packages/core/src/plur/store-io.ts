@@ -24,6 +24,7 @@ import { RemoteHttpError } from '../store/remote-store.js'
 import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import { REMOTE_GUARD_BUDGET_MS, REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 import { type CollisionProbe } from './types.js'
+import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 
 export interface StoreIoMethods {
   /**
@@ -288,7 +289,7 @@ export interface StoreIoMethods {
   /** @internal */
   _idsInUse(): Promise<string[]>
 
-  /** config.yaml `injection_budget` (default 2,000). */
+  /** config.yaml `injection_budget` (default DEFAULT_INJECTION_BUDGET, 4,000). */
   injectionBudget(): number
 }
 
@@ -791,6 +792,6 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
   },
 
   injectionBudget(): number {
-    return this.config.injection_budget ?? 2000
+    return this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET
   },
 }

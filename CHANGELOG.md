@@ -4,6 +4,38 @@
 
 ### Changes
 
+- **Same pins and injection budget in every harness** (#2001). The default `injection_budget` is now 4000 tokens
+  (it was 2000), defined once in core (`DEFAULT_INJECTION_BUDGET`). Every harness injects with the configured
+  `injection_budget`; the hard-coded 2000 and 3000 budgets are gone. Pinned memories are in the model's context
+  exactly once:
+  - **Claude Code**: pins once per context, again after compaction, clear or resume (unchanged). Skill, agent and
+    plan-mode events now use `injection_budget` too; their 3000-token floor is gone.
+  - **Codex**: pins once per context (was: every prompt). The first prompt of a context carries them; every
+    SessionStart (startup, compact, clear, resume) starts a new context, so the next prompt carries them again.
+    The session-start batch no longer repeats them. Uses Claude Code's pin marker, keyed apart (`codex#<id>`).
+    Budget: `injection_budget` (was 2000 per prompt, 3000 at session start).
+  - **Cursor**: pins at session start only, with `injection_budget` (was 3000). They are **not** sent again after
+    a compaction: Cursor's only compaction hook, `preCompact`, is observational, and its output reaches the user,
+    never the model. The pins stay in the generated `alwaysApply` rule file and the conversation's initial system
+    context. Whether Cursor's summary keeps those is up to Cursor.
+  - **Antigravity**: pins with every block, because Antigravity keeps only the last ephemeral message.
+    `injection_budget` on every turn (was 3000 on the first, 2000 after).
+  - **OpenCode** (v1 and v2): pins with every block, because the system block is rebuilt for every request. The
+    budget is now passed explicitly from `injection_budget`.
+  - **OpenClaw**: `assemble()` and the `before_prompt_build` hook offer the pins with every block. Both blocks
+    are rebuilt for every prompt build, and OpenClaw applies `prependContext` to the current turn only, without
+    writing it to the transcript. `before_prompt_build` now renders every section, constraints first. Before, it
+    dropped the constraints section, where pinned rules land. `assemble()` and `before_prompt_build` use `injection_budget` (was 2000). An explicit engine
+    `injection_budget` option still wins. `plur-claw setup` no longer writes `injection_budget: 2000` into the
+    OpenClaw plugin config, and the plugin never read that value.
+  - **Hermes**: pins once per context. Hermes adds the memory block to the turn's user message and replays it in
+    later turns. After `post_compaction`, `on_session_reset`, provider `on_pre_compress` or `on_session_switch`,
+    the next block carries the pins again. The bridge no longer sends `--budget 2000`, and `plur_inject` passes a
+    budget only when the model gives one.
+  - **MCP** `plur_inject` and `plur_session_start`, **LangChain** (was 1500) and the **Python client** use
+    `injection_budget` unless a caller passes a budget. The dsh plugin's block ceiling defaults to 4000 (was 2000).
+  - `plur inject` gains `--no-pins`, and its JSON reports `pins_delivered`.
+
 - **Injection on a primary query store takes its candidates from the store's own searches** (#1913). On a store
   that searches by keyword and by meaning itself (such as the Postgres store), `inject` and `injectHybrid` ask
   those searches for a pool sized from the token budget, add the pinned memories and the memories that replace a

@@ -155,7 +155,7 @@ export const DEFAULT_PINNED_HARD_RATIO = 0.5
  *
  * ONE formula for both ends: the write path passes `injection_budget` (the
  * same base `pinnedQuota()` uses), the injection path passes the injection
- * budget. With default config both give floor(floor(2000 × 0.5) × 0.5) = 500.
+ * budget. With default config both give floor(floor(4000 × 0.5) × 0.5) = 1000.
  */
 export function pinnedHardCap(
   pinnedBudgetBase: number,

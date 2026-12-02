@@ -46,7 +46,9 @@ export const Config: z<Config> = z.object({
   scope: z.string(),
   includeGlobal: z.boolean().default(true),
   injectionMode: z.union(['content', 'off']).default('content'),
-  injectionBudget: z.natural().min(1).default(2000),
+  // The same default as core's `injection_budget` (DEFAULT_INJECTION_BUDGET, #2001);
+  // a literal, so this file does not load core.
+  injectionBudget: z.natural().min(1).default(4000),
   refreshIntervalMs: z.natural().default(0),
   autoLearn: z.boolean().default(true),
   autoCapture: z.boolean().default(true),

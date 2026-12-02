@@ -25,8 +25,7 @@
       },
       "injection_budget": {
         "type": "number",
-        "default": 2000,
-        "description": "Token budget for memory injection"
+        "description": "Not read since 0.24.1: the plugin uses injection_budget from PLUR's config.yaml (default 4000), the same budget as every harness"
       }
     }
   },
@@ -47,7 +46,7 @@
     "injection_budget": {
       "label": "Injection Budget",
       "advanced": true,
-      "help": "Max tokens for memory context injection"
+      "help": "Not read since 0.24.1; set injection_budget in PLUR config.yaml"
     }
   }
 }

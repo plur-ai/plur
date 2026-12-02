@@ -50,7 +50,7 @@ describe('unified injection on a large store (W1)', () => {
     const r = await plur.inject(LARGE_QUERY, { mode: 'unified' })
     expect(r.selection).toBe('unified')
     expect(r.injected_ids).toContain(TARGET_ID)
-    expect(r.tokens_used).toBeLessThanOrEqual(2000)
+    expect(r.tokens_used).toBeLessThanOrEqual(4000) // #2001: the default budget
     const pinIds = new Set(fixture.pins.map(p => p.id))
     expect(r.injected_ids.some(i => pinIds.has(i)), 'the always-on slot still delivers pins').toBe(true)
     expect(r.omitted_pinned?.length ?? 0, 'pins over their share are named').toBeGreaterThan(0)

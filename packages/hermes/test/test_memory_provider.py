@@ -218,7 +218,7 @@ class TestHandleToolCall:
         bridge.inject.return_value = {"count": 2, "results": [], "directives": "..."}
         p = PlurMemoryProvider(bridge=bridge)
         result = json.loads(p.handle_tool_call("plur_inject", {"task": "some task"}))
-        bridge.inject.assert_called_once_with("some task", budget=2000, fast=False)
+        bridge.inject.assert_called_once_with("some task", budget=None, fast=False)
         assert result["count"] == 2
 
     def test_plur_feedback_batch(self):

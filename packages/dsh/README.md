@@ -213,7 +213,7 @@ All settings live under the `plur` namespace in `$DSH_HOME/settings.yaml`
 | `path` | `~/.plur` | Store location |
 | `scope` | derived | Which memory scope this harness may read and write. Omitted, it derives per workspace |
 | `injectionMode` | `content` | `content` injects memories; `off` disables injection |
-| `injectionBudget` | `2000` | Approximate token ceiling for the injected block |
+| `injectionBudget` | `4000` | Approximate token ceiling for the injected block |
 | `refreshIntervalMs` | `0` | Floor between recalls; `0` means once per turn |
 | `autoLearn` | `true` | Detect corrections in your messages and store them |
 | `autoCapture` | `true` | Record an episode summary at turn end |
