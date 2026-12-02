@@ -39,6 +39,7 @@ import * as plugin from '../src/index.js'
 import { askedEvents, fakeAgent } from './helpers/agent.js'
 import { cfg } from './helpers/config.js'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { withToolExecutor } from './helpers/host.js'
 
 const settle = (ms = 400) => new Promise(r => setTimeout(r, ms))
 
@@ -105,6 +106,7 @@ async function host(withStore = true) {
   const ctx = new Context() as Context & Record<string, any>
   ctx.plugin(SystemPrompt, {})
   ctx.plugin(Tools, {})
+  await withToolExecutor(ctx)
   ctx.plugin(Commands, {} as never)
   ctx.plugin(Skills, {} as never)
   await settle(200)
@@ -168,6 +170,7 @@ describe('the real prompt registry, with more than one agent', () => {
     const ctx = new Context() as Context & Record<string, any>
     ctx.plugin(SystemPrompt, {})
     ctx.plugin(Tools, {})
+    await withToolExecutor(ctx)
     await settle(200)
     const realSection = ctx.systemPrompt.section.bind(ctx.systemPrompt)
     ctx.systemPrompt.section = (s: { name: string }) => { sections.push(s.name); return realSection(s as never) }
