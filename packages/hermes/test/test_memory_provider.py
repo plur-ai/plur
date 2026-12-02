@@ -909,7 +909,8 @@ class TestOptionalHermesHooks:
     def test_no_pre_compress_checkpoint_claimed(self):
         p, _ = _provider()
         # MemoryManager reads the version with getattr(..., 1); 1 is legacy.
-        assert not hasattr(PlurMemoryProvider, "pre_compress_checkpoint_api_version")
+        # Inside Hermes the class inherits the ABC's legacy value (1); outside it has none.
+        assert int(getattr(PlurMemoryProvider, "pre_compress_checkpoint_api_version", 1)) == 1
         assert int(getattr(p, "pre_compress_checkpoint_api_version", 1)) == 1
         assert _accepts_require_checkpoint(p.on_pre_compress) is False
 

@@ -51,8 +51,25 @@
   neighbouring tools it is not. `plur_similarity_search` stays a separate
   action: it answers a different question (is this a duplicate? raw cosine
   scores, embedding-only) from `plur_recall` (what is relevant to this topic?).
+- **`PLUR_SCOPE`: an operator's default scope** (#2003). Set in the environment of the process that runs PLUR
+  (a Hermes container, the MCP server, the CLI), it is where a memory saved without a scope goes, ahead of the
+  session or `.plur.yaml` scope and auto-routing. It is read once, when PLUR starts, so an agent cannot move it: a
+  session scope set later does not replace it, and the Hermes plugin hands every CLI call the value it read at
+  start. A scope passed with one save still applies to that save. Unset, nothing changes. A value outside the
+  scope-name rule below fails the unscoped save with an error naming `PLUR_SCOPE` instead of saving to `global`.
+- **One scope-name rule** (#2003). `local`, `global`, `project:<name>`, `user:<name>` and `agent:<name>` (case as
+  written) name places PLUR keeps memories on this machine without a store entry; any other scope must be a
+  configured store's scope. `plur rescope --to agent:<name>` (and `user:<name>`) used to refuse a scope `plur learn`
+  writes; rescope, `forget` and `feedback` with a scope, and `PLUR_SCOPE` now all use the same check,
+  `isStorelessScope` in `@plur-ai/core` (exported for harness plugins, with `operatorScopeProblem`).
 
 ### Fixes
+
+- **Hermes Agent 0.23.5 accepts the PLUR memory provider** (#2003). Hermes ignored it ("does not inherit from
+  MemoryProvider") because it checks `isinstance` against its own base class. `PlurMemoryProvider` now inherits from
+  Hermes's `MemoryProvider` when Hermes is installed and from `object` otherwise, so `plur-hermes` still has no
+  dependencies. The `plur-hermes` README now gives the second install step, `hermes plugins enable plur`: Hermes
+  loads only plugins listed in its `plugins.enabled`, and a package cannot add itself there.
 
 - **Claude Desktop: queued saves name what to do in Claude Desktop** (#1977). When the server refuses a save, the
   `plur_learn` reply and the session-start outbox lines now say to put a working key (or server address) in the PLUR
