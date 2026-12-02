@@ -162,10 +162,15 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
       : typeof p.isDirectoryTrusted === 'function' ? 'ok' : 'no-trust'
     return trustRemedy(dir, support, config.path || process.env.PLUR_PATH)
   }), {
-    // One rule with `plur rescope` (#2002 item 10): core's own target check.
+    // One scope-name rule with core (#2003): isStorelessScope or a configured store.
     refusal: async (scope) => {
       const p = plur as PlurClient & { scopeRefusal?: (s: string) => Promise<string | undefined> }
       return typeof p.scopeRefusal === 'function' ? p.scopeRefusal(scope) : undefined
+    },
+    // PLUR_SCOPE as core reads it, ranked as core ranks it.
+    operator: async () => {
+      const p = plur as PlurClient & { operatorScope?: () => Promise<string | undefined> }
+      return typeof p.operatorScope === 'function' ? p.operatorScope() : undefined
     },
     warn: msg => console.warn(msg),
   })

@@ -178,7 +178,7 @@ plur:
 
 ## 配置
 
-dsh 0.2.x：设置写在 profile 的 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中 `plur` 行的 `config` 下；`scope` 与 `path` 仍会依次回退到 `$DSH_HOME/settings.yaml`、`settings.yaml.imported` 的 `plur:` 段，以及 `PLUR_SCOPE` / `PLUR_PATH`。dsh 0.1.x：所有设置位于 `$DSH_HOME/settings.yaml`（通常是 `~/.dsh/settings.yaml`）的 `plur` 命名空间下。
+dsh 0.2.x：设置写在 profile 的 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中 `plur` 行的 `config` 下；`scope` 与 `path` 仍会依次回退到 `$DSH_HOME/settings.yaml`、`settings.yaml.imported` 的 `plur:` 段；`path` 最后回退到 `PLUR_PATH`。`PLUR_SCOPE` 由 core 读取，作为运维默认写入作用域，优先于工作区 `.plur.yaml` 与配置的 `scope`。可写作用域：`local`、`global`、`project:*`、`user:*`、`agent:*` 或已配置存储的作用域。dsh 0.1.x：所有设置位于 `$DSH_HOME/settings.yaml`（通常是 `~/.dsh/settings.yaml`）的 `plur` 命名空间下。
 
 | 配置项 | 默认值 | 含义 |
 |---|---|---|

@@ -115,10 +115,11 @@
 - **`@plur-ai/dsh`: `scope` and `path` are honoured on dsh 0.2.x** (#2002). 0.2.x renames `$DSH_HOME/settings.yaml`
   to `settings.yaml.imported` and dropped the `plur:` section, so writes went to `~/.plur` under a derived scope.
   Settings now go in the profile's `cordis.patch.yml` (documented); `scope` and `path` also fall back to
-  `settings.yaml`, `settings.yaml.imported`, then `PLUR_SCOPE` / `PLUR_PATH`, and `/plur` says which was used.
-- **`@plur-ai/dsh` applies the `plur rescope` scope rule to writes** (#2002). A configured or workspace scope that
-  `plur rescope --to` refuses (for example `agent:<name>` with no store) is no longer written to: the plugin warns and
-  uses the workspace scope. Never `global`. The README names what a local-only store accepts.
+  `settings.yaml`, `settings.yaml.imported`, then (for `path`) `PLUR_PATH`, and `/plur` says which was used.
+  `PLUR_SCOPE` is read by core and outranks the workspace and configured scopes, as elsewhere.
+- **`@plur-ai/dsh` applies core's scope-name rule to writes** (#2002, #2003). A configured or workspace scope that
+  `isStorelessScope` refuses and no configured store holds (for example `team:x`) is no longer written to: the plugin
+  warns and uses the workspace scope. `agent:<name>` and `user:<name>` are accepted. Never `global`.
 - **`@plur-ai/dsh` README: slash commands do not dispatch in headless mode** (#2002): dsh hands a `/plur` task to the
   model as text there; use `plur_status` or `plur status`.
 - **Hermes Agent 0.23.5 accepts the PLUR memory provider** (#2003). Hermes ignored it ("does not inherit from

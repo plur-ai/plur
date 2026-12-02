@@ -85,17 +85,16 @@ describe('defect 4: scope and path from where 0.2.x leaves them', () => {
     expect(sources.scope).toBe('plugin config')
   })
 
-  it('honours PLUR_SCOPE and PLUR_PATH as the last fallback', () => {
-    const { config, sources } = settingsFallback(cfg({}), { home, env: { PLUR_SCOPE: 'project:env', PLUR_PATH: '/env/store' } })
-    expect(config.scope).toBe('project:env')
+  it('honours PLUR_PATH as the last fallback', () => {
+    const { config, sources } = settingsFallback(cfg({}), { home, env: { PLUR_PATH: '/env/store' } })
     expect(config.path).toBe('/env/store')
-    expect(sources.scope).toBe('PLUR_SCOPE')
     expect(sources.path).toBe('PLUR_PATH')
   })
 
-  it('a settings file beats the environment', () => {
-    write('settings.yaml.imported', 'plur:\n  scope: project:file\n')
-    expect(settingsFallback(cfg({}), { home, env: { PLUR_SCOPE: 'project:env' } }).config.scope).toBe('project:file')
+  it('leaves PLUR_SCOPE to core\'s own reader (readOperatorScope), not a second one here', () => {
+    const { config, sources } = settingsFallback(cfg({}), { home, env: { PLUR_SCOPE: 'project:env' } })
+    expect(config.scope).toBeUndefined()
+    expect(sources.scope).toBeUndefined()
   })
 
   it('ignores a malformed file, a missing section and non-string values', () => {
@@ -238,48 +237,55 @@ describe('defect 5: memory in the FIRST request of a one-turn run', () => {
   })
 })
 
-describe('item 10: one scope rule, the one plur rescope applies', () => {
+describe('item 10: one scope rule, core\'s isStorelessScope (#2003)', () => {
   let store: string
   beforeEach(() => { store = tmp('plur-scope-rule-') })
-  afterEach(() => { rmSync(store, { recursive: true, force: true }) })
+  afterEach(() => { rmSync(store, { recursive: true, force: true }); vi.unstubAllEnvs() })
 
-  it('refuses agent:<name> with no store, exactly as plur rescope does', async () => {
+  it('accepts exactly what core\'s isStorelessScope accepts, and refuses the rest', async () => {
+    const { isStorelessScope } = await import('@plur-ai/core')
     const engine = createEngine(cfg({ path: store }))
-    const refusal = await engine.scopeRefusal('agent:bot')
-    expect(refusal).toBeDefined()
-    const { Plur } = await import('@plur-ai/core')
-    const plur = new Plur({ path: store })
-    const learned = await plur.learn('A fact to move.', { scope: 'project:x' }) as { id: string }
-    await expect(plur.rescope([learned.id], 'agent:bot')).rejects.toThrow(refusal!)
+    for (const scope of ['agent:bot', 'user:me', 'project:acme', 'local', 'global', 'team:x', 'group:a/b']) {
+      expect(await engine.scopeRefusal(scope) === undefined, scope).toBe(isStorelessScope(scope))
+    }
+    expect(await engine.scopeRefusal('team:x')).toContain('team:x')
   })
 
-  it('accepts what a local-only store accepts: project:*, local, global', async () => {
-    const engine = createEngine(cfg({ path: store }))
-    for (const scope of ['project:acme', 'local', 'global']) {
-      expect(await engine.scopeRefusal(scope), scope).toBeUndefined()
-    }
+  it('accepts a configured store\'s scope', async () => {
+    writeFileSync(join(store, 'config.yaml'), `stores:\n  - path: ${join(store, 'team')}\n    scope: team:x\n`)
+    expect(await createEngine(cfg({ path: store })).scopeRefusal('team:x')).toBeUndefined()
   })
 
   it('a refused configured scope falls back to the derived workspace scope, never global', async () => {
     const warn = vi.fn()
-    const resolver = createScopeResolver(cfg({ scope: 'agent:bot' }), async () => undefined, {
-      refusal: async s => (s === 'agent:bot' ? 'no configured store matches that scope' : undefined),
+    const resolver = createScopeResolver(cfg({ scope: 'team:x' }), async () => undefined, {
+      refusal: async s => (s === 'team:x' ? 'no configured store matches that scope' : undefined),
       warn,
     })
     const scope = await resolver.resolve('a1', '/w/proj')
     expect(scope).toMatch(/^project:proj-[0-9a-f]{6}$/)
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('agent:bot'))
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('team:x'))
   })
 
   it('a refused workspace scope falls back too', async () => {
-    const resolver = createScopeResolver(cfg({ scope: 'project:configured' }), async () => 'agent:ws', {
-      refusal: async s => (s === 'agent:ws' ? 'refused' : undefined),
+    const resolver = createScopeResolver(cfg({ scope: 'project:configured' }), async () => 'team:ws', {
+      refusal: async s => (s === 'team:ws' ? 'refused' : undefined),
       warn: () => {},
     })
     expect(await resolver.resolve('a1', '/w/proj')).toBe('project:configured')
   })
 
-  it('end to end: plur_learn with scope agent:bot configured writes under the workspace scope', async () => {
+  it('the operator scope (PLUR_SCOPE) outranks the workspace and configured scopes, as in core', async () => {
+    const resolver = createScopeResolver(cfg({ scope: 'project:configured' }), async () => 'project:ws', {
+      refusal: async () => undefined,
+      operator: async () => 'agent:ops',
+      warn: () => {},
+    })
+    expect(await resolver.resolve('a1', '/w/proj')).toBe('agent:ops')
+  })
+
+  /** Boot the plugin on a real engine and save one memory through plur_learn. */
+  async function learnWith(config: Parameters<typeof cfg>[0], statement: string) {
     const tools = new Map<string, { execute: (a: unknown, e: unknown) => Promise<unknown> }>()
     const ctx = new Context() as Context & Record<string, any>
     ctx.plugin(SystemPrompt, {})
@@ -287,22 +293,39 @@ describe('item 10: one scope rule, the one plur rescope applies', () => {
     ctx.tools = { register: (d: never) => { tools.set((d as { name: string }).name, d); return () => {} } } as never
     ctx.skills = { register: () => () => {} } as never
     ctx.commands = { register: () => () => {} } as never
+    apply(ctx, cfg({ path: store, autoLearn: false, autoCapture: false, ...config }))
+    const workspace = join(store, 'ws')
+    mkdirSync(workspace, { recursive: true })
+    const out = await tools.get('plur_learn')!.execute({ statement }, { agent: fakeAgent('learner', workspace), signal: new AbortController().signal })
+    expect(JSON.stringify(out)).not.toMatch(/unavailable/i)
+    const { Plur } = await import('@plur-ai/core')
+    const rows = await new Plur({ path: store }).list() as Array<{ statement: string; scope: string }>
+    return rows.find(r => r.statement.includes(statement.slice(0, 20)))?.scope
+  }
+
+  it('end to end: scope agent:<name> from the plugin config is accepted and the write lands there', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      apply(ctx, cfg({ path: store, scope: 'agent:bot', autoLearn: false, autoCapture: false }))
-      const workspace = join(store, 'ws')
-      mkdirSync(workspace)
-      const agent = fakeAgent('learner', workspace)
-      const out = await tools.get('plur_learn')!.execute({ statement: 'Deploys go through the staging gate.' }, { agent, signal: new AbortController().signal })
-      expect(JSON.stringify(out)).not.toMatch(/unavailable/i)
-      const { Plur } = await import('@plur-ai/core')
-      const rows = await new Plur({ path: store }).list() as Array<{ statement: string; scope: string }>
-      const row = rows.find(r => r.statement.includes('staging gate'))
-      expect(row?.scope).toMatch(/^project:ws-[0-9a-f]{6}$/)
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('agent:bot'))
+      expect(await learnWith({ scope: 'agent:bot' }, 'Deploys go through the staging gate.')).toBe('agent:bot')
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('agent:bot'))
     } finally {
       warn.mockRestore()
     }
+  })
+
+  it('end to end: an unknown team:x without a store is refused with the warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(await learnWith({ scope: 'team:x' }, 'Releases are signed on the build host.')).toMatch(/^project:ws-[0-9a-f]{6}$/)
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('team:x'))
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('end to end: PLUR_SCOPE, read by core, decides the write', async () => {
+    vi.stubEnv('PLUR_SCOPE', 'agent:ops')
+    expect(await learnWith({}, 'The pager rota changes on Mondays.')).toBe('agent:ops')
   })
 })
 

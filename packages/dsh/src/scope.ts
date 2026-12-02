@@ -30,12 +30,14 @@ export interface ScopeResolver {
 }
 
 /**
- * The write-scope rule: why `plur rescope --to <scope>` would refuse this scope, or
- * undefined when it accepts it. ONE rule for both (#2002 item 10): the engine asks
- * core's own rescope target check rather than this package keeping a second list.
+ * The write-scope rule: why core would refuse this scope as a write target, or
+ * undefined when it accepts it. ONE rule (#2003): the engine asks core's
+ * `isStorelessScope` / configured stores rather than this package keeping a list.
  */
 export interface ScopeCheck {
   refusal(scope: string): Promise<string | undefined>
+  /** The operator's default write scope (`PLUR_SCOPE`), as core reads it. */
+  operator?(): Promise<string | undefined>
   warn(message: string): void
 }
 
@@ -73,8 +75,8 @@ export function createScopeResolver(
     if (!warned.has(scope)) {
       warned.add(scope)
       try {
-        check.warn(`[plur] Ignored scope "${scope}" from ${origin}: plur rescope would refuse it too (${refusal}). `
-          + 'Writes go to the workspace scope instead. A local-only store accepts local, global and project:* scopes.')
+        check.warn(`[plur] Ignored scope "${scope}" from ${origin}: ${refusal} `
+          + 'Writes go to the workspace scope instead.')
       } catch { /* a warning must never break scope resolution */ }
     }
     return undefined
@@ -86,8 +88,15 @@ export function createScopeResolver(
       const cached = resolved.get(key)
       if (cached !== undefined) return cached
 
+      // The operator's PLUR_SCOPE outranks the workspace and configured scopes,
+      // exactly as core ranks it for an unscoped write (#2003).
       let scope: string | undefined
-      if (cwd !== undefined) {
+      try {
+        scope = await accepted(await check?.operator?.(), 'PLUR_SCOPE')
+      } catch {
+        scope = undefined
+      }
+      if (scope === undefined && cwd !== undefined) {
         try {
           // Only a NON-EMPTY declaration counts. `??=` below does not fire on an
           // empty string, so assigning '' here would let a blank `scope:` key in

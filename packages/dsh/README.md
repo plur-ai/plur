@@ -245,12 +245,17 @@ A trusted workspace's own `.plur.yaml` scope wins. The `scope` setting below app
 when the workspace declares none — set it, or turn injection off entirely
 (see [Configuration](#configuration) for where settings go on 0.2.x).
 
-**Which scopes are accepted for writes.** One rule, the one `plur rescope --to`
-applies: a local-only store accepts `local`, `global`, `project:*`, plus the
-scope of any store you have configured (`plur stores`). Anything else — an
-`agent:<name>` or `group:<org>/<team>` with no store behind it — is refused,
-with a warning naming the scope, and writes go to the workspace scope instead.
-Nothing ever falls back to `global`.
+**Which scopes are accepted for writes.** One rule, core's (`isStorelessScope`,
+shared with `plur rescope`, `forget`, `feedback` and `PLUR_SCOPE`): a local-only
+store accepts `local`, `global`, `project:*`, `user:*`, `agent:*`, plus the
+scope of any store you have configured (`plur stores`). Anything else — a
+`team:x` or `group:<org>/<team>` with no store behind it — is refused, with a
+warning naming the scope, and writes go to the workspace scope instead. Nothing
+ever falls back to `global`.
+
+`PLUR_SCOPE` in the environment of the process running dsh is the operator's
+default write scope, read by core: as in every other PLUR integration it
+outranks the workspace `.plur.yaml` and the configured `scope`.
 
 ## Configuration
 
@@ -270,9 +275,9 @@ below. dsh 0.2.x no longer reads `$DSH_HOME/settings.yaml`: on first start it
 renames it `settings.yaml.imported`, and a `plur:` section it cannot import
 stays only there. So that 0.1 setups keep working, `scope` and `path` (only
 these two) still fall back, in order, to the `plur:` section of
-`$DSH_HOME/settings.yaml`, then of `settings.yaml.imported`, then to the
-`PLUR_SCOPE` / `PLUR_PATH` environment variables. `/plur` names where each came
-from.
+`$DSH_HOME/settings.yaml`, then of `settings.yaml.imported`; `path` then to
+`PLUR_PATH` (`PLUR_SCOPE` is core's operator default, above). `/plur` names
+where each came from.
 
 **dsh 0.1.x:** all settings live under the `plur` namespace in
 `$DSH_HOME/settings.yaml`.

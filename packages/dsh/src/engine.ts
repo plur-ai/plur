@@ -39,11 +39,13 @@ export interface Engine extends PlurClient {
   /** The folder map's decision for a session folder (security audit 2026-11-06). */
   forFolder(cwd: string | undefined): Promise<FolderMemory>
   /**
-   * Why `plur rescope --to <scope>` would refuse `scope` as a target, or undefined when it
-   * accepts it (#2002 item 10). Asks core's own target check (`_rescopeRoute`) so the
-   * plugin and the CLI apply one rule. Undefined when the engine cannot say.
+   * Why core would refuse `scope` as a write target, or undefined when it accepts it:
+   * core's `isStorelessScope` (#2003), else exactly a configured store's scope — the
+   * rule rescope, forget, feedback and PLUR_SCOPE share. Undefined when the engine cannot say.
    */
   scopeRefusal(scope: string): Promise<string | undefined>
+  /** The operator's default write scope (`PLUR_SCOPE`), read by core's `readOperatorScope`. */
+  operatorScope(): Promise<string | undefined>
   /**
    * PLUR's configured `injection_budget` (the store's config.yaml), else core's
    * `DEFAULT_INJECTION_BUDGET`, else 4000.
@@ -58,6 +60,9 @@ interface CoreModule {
   Plur?: PlurCtor
   semanticModelState?: () => Promise<'ready' | 'cached' | 'missing' | 'unknown'>
   DEFAULT_INJECTION_BUDGET?: number
+  isStorelessScope?: (scope: string) => boolean
+  readOperatorScope?: () => string | null
+  STORELESS_SCOPE_FAMILIES?: string
 }
 
 /** Core's default `injection_budget` (#2001), for a core that does not export it yet. */
@@ -122,15 +127,27 @@ export function createEngine(
       return typeof plur.isDirectoryTrusted === 'function' ? 'ok' : 'no-trust'
     },
     scopeRefusal: async (scope) => {
-      const plur = await engine() as (PlurClient & { _rescopeRoute?: (target: string) => unknown; reloadConfigIfChanged?: () => void }) | undefined
-      if (typeof plur?._rescopeRoute !== 'function') return undefined
+      const core = await loaded()
+      const storeless = core?.core.isStorelessScope
+      if (!core || typeof storeless !== 'function') return undefined
       try {
-        // As rescope() does: a store registered after startup is a valid target.
+        const plur = core.plur as Plur & { reloadConfigIfChanged?: () => void; config?: { stores?: Array<{ scope?: string }> } }
+        // A store registered after startup counts, as it does for core's own checks.
         plur.reloadConfigIfChanged?.()
-        plur._rescopeRoute(scope)
+        if (storeless(scope)) return undefined
+        const stores = plur.config?.stores ?? []
+        if (stores.some(s => s.scope === scope)) return undefined
+        return `"${scope}" is not a scope PLUR can write to without a store. Valid: `
+          + `${core.core.STORELESS_SCOPE_FAMILIES ?? 'local, global, project:<name>, user:<name>, agent:<name>'}, or a configured store scope.`
+      } catch {
         return undefined
-      } catch (error) {
-        return error instanceof Error ? error.message : String(error)
+      }
+    },
+    operatorScope: async () => {
+      try {
+        return (await loaded())?.core.readOperatorScope?.() ?? undefined
+      } catch {
+        return undefined
       }
     },
     injectionBudget: async () => {

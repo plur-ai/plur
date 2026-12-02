@@ -11,7 +11,10 @@
  *   1. the plugin config (the `plur` row in a profile's `cordis.patch.yml`);
  *   2. the `plur:` section of `$DSH_HOME/settings.yaml`;
  *   3. the same section of `$DSH_HOME/settings.yaml.imported`;
- *   4. `PLUR_SCOPE` / `PLUR_PATH`.
+ *   4. `PLUR_PATH` (for `path` only).
+ *
+ * `PLUR_SCOPE` is not read here: core reads it (`readOperatorScope`, #2003) and
+ * the scope resolver ranks it as core does (scope.ts).
  *
  * Nothing here ever produces `global`: an unset scope stays unset and is
  * derived per workspace (scope.ts).
@@ -68,7 +71,7 @@ export function settingsFallback(
   const env = opts.env ?? process.env
   const sources: SettingSources = {}
   const out: Config = { ...config }
-  const envName = { scope: 'PLUR_SCOPE', path: 'PLUR_PATH' } as const
+  const envName = { scope: undefined, path: 'PLUR_PATH' } as const
   for (const key of ['scope', 'path'] as const) {
     if (typeof config[key] === 'string' && config[key]!.trim()) {
       sources[key] = 'plugin config'
@@ -83,11 +86,12 @@ export function settingsFallback(
         break
       }
     }
-    if (sources[key] !== undefined) continue
-    const value = env[envName[key]]?.trim()
+    const name = envName[key]
+    if (sources[key] !== undefined || name === undefined) continue
+    const value = env[name]?.trim()
     if (value) {
       out[key] = value
-      sources[key] = envName[key]
+      sources[key] = name
     }
   }
   return { config: out, sources }

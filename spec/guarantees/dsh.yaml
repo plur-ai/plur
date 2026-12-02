@@ -103,8 +103,8 @@ anchors:
     tests: ["packages/dsh/test/dsh-02x.test.ts::ignores a malformed file, a missing section and non-string values"]
   packages/dsh/src/scope.ts#ScopeCheck:
     kind: guarantee
-    rule: "A write scope is accepted exactly when plur rescope --to would accept it: the engine asks core's own rescope target check, and a refused scope falls back to the workspace scope, never global."
-    tests: ["packages/dsh/test/dsh-02x.test.ts::refuses agent:<name> with no store, exactly as plur rescope does", "packages/dsh/test/dsh-02x.test.ts::a refused configured scope falls back to the derived workspace scope, never global", "packages/dsh/test/dsh-02x.test.ts::end to end: plur_learn with scope agent:bot configured writes under the workspace scope"]
+    rule: "A write scope is accepted exactly when core's isStorelessScope accepts it or a configured store holds it; a refused scope warns and falls back to the workspace scope, never global."
+    tests: ["packages/dsh/test/dsh-02x.test.ts::accepts exactly what core's isStorelessScope accepts, and refuses the rest", "packages/dsh/test/dsh-02x.test.ts::a refused configured scope falls back to the derived workspace scope, never global", "packages/dsh/test/dsh-02x.test.ts::end to end: an unknown team:x without a store is refused with the warning", "packages/dsh/test/dsh-02x.test.ts::end to end: scope agent:<name> from the plugin config is accepted and the write lands there"]
   packages/dsh/src/index.ts#disposed:
     kind: guarantee
     rule: "An assembly for an agent the host disposed does not start a fresh first-turn recall, so disposal is not undone by a late assembly."
