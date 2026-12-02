@@ -73,6 +73,11 @@
 - **Claude Desktop extension wording**: the queued-save file is owner-only on macOS and Linux; the manifest no longer
   promises that on Windows, where PLUR does not change the file's access list.
 
+### Deprecated
+
+- **OpenCode V1 (the `opencode-ai` 1.x line).** `@plur-ai/opencode` still loads there, but PLUR no longer tests it
+  and fixes go to OpenCode V2 (`@opencode/cli`), which is tested on macOS, Linux and Windows.
+
 ## 0.24.0
 
 Agents get the memories recall finds.
