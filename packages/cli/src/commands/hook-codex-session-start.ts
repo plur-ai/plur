@@ -24,12 +24,6 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     // A resumed session keeps its id, but SessionEnd deleted its nonces. Forget that it was asked, so its first prompt asks again
     // with a fresh nonce. Only on resume: startup, clear and compact keep it.
     if (isResumeStart(input)) clearFolderAsk(String(input.session_id ?? input.conversation_id ?? '')) // the key hook-codex-inject asks under
-    // #2001: every SessionStart (startup, resume, clear, compact) opens a
-    // context whose earlier injections may be gone: a new pin epoch, so the
-    // next prompt carries the pins again. Before the folder gate, so a folder
-    // switched on mid-session still starts from a fresh epoch.
-    const rawSessionId = String(input.session_id ?? input.conversation_id ?? '')
-    if (rawSessionId) bumpPinEpoch(codexPinContextId(rawSessionId), { notesRoot: flags.path })
     // Only an `on` folder gets a session batch. An `ask` folder is
     // asked by hook-codex-inject on the first prompt; `off` is silent.
     const dir = payloadDir(input)
@@ -40,6 +34,11 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     if (!sessionId) return
 
     markSessionStarted(sessionId)
+    // #2001: every SessionStart (startup, resume, clear, compact) opens a
+    // context whose earlier injections may be gone: a new pin epoch, so the
+    // next prompt carries the pins again. Only past the folder gate: an off,
+    // undecided or unreadable folder writes no session state at all.
+    bumpPinEpoch(codexPinContextId(sessionId), { notesRoot: flags.path })
 
     // Wrapped like the Cursor equivalent: if inject() throws AFTER the
     // sentinel is written, the guard has already stopped enforcing, so

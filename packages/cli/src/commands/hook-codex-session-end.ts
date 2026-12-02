@@ -29,12 +29,13 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     // This session's ask-flow nonces expire with it, whatever the mode.
     const endingId = typeof input.session_id === 'string' ? input.session_id : ''
     if (endingId) try { endFolderNonceSession(plurRoot(flags), endingId) } catch { /* best-effort */ }
-    // #2001: the session's pin marker goes with it; a later resume offers the pins again.
-    if (endingId) removePinMarker(codexPinContextId(endingId))
     // Otherwise silent unless the folder map says on.
     const dir = payloadDir(input)
     const policy = hookFolderPolicy(dir, flags)
     if (!isWorkingMode(policy)) return
+    // #2001: the session's pin marker goes with it; a later resume offers the
+    // pins again. Only past the folder gate: an off folder changes nothing.
+    if (endingId) removePinMarker(codexPinContextId(endingId))
     const sessionId = codexSessionId(input)
     if (sessionId && sessionDirSafeToSweep(sessionDir())) {
       // Never unlink through a symlinked or foreign directory — the same rule
