@@ -22,23 +22,63 @@ Everything stays on your machine as plain YAML you can read, edit and delete.
 
 | | |
 |---|---|
-| DeepSeek Harness | `0.1.0-rc.6` and later on the `0.1.x` line (`^0.1.0-rc.6`) |
-| Cordis | `^4.0.1` |
-| Node | 20, 22, 24, 26 (tested in CI on all four) |
-| Last verified against | dsh `0.1.0-rc.6`, 2026-08-15 |
+| DeepSeek Harness | `0.1.x` from `0.1.0-rc.6`, and `0.2.x` from `0.2.2-rc.5` (`^0.1.0-rc.6 \|\| ^0.2.2-rc.5`) |
+| Cordis | `^4.0.1` (0.2.x ships 4.1.0) |
+| pnpm (inside the profile) | 12 — see the install step below |
+| Node | 20, 22, 24, 26 on dsh 0.1.x; dsh 0.2.x itself needs Node 24.9 or later |
+| Last verified against | dsh `0.2.2-rc.5` (pnpm 12.25.1, Node 24, Linux x64), 2026-12-02; dsh `0.1.0-rc.6`, 2026-08-15 |
 
-The dsh line is pre-1.0 and moving. Peer ranges use a caret so this plugin keeps
-installing as the line advances; if a future release changes a host contract, the
-plugin degrades to "no memory" rather than breaking your agent — every host
-registration is contained, and `/plur` will show the failure.
+**What "verified" means on 0.2.2-rc.5 (2026-12-02):** on a clean `headless`
+profile, the install command below (no `--accept-risk`) left the plugin mounted
+(`dsh --profile headless --dump-config` shows the `@plur-ai/dsh` layer); `scope`
+and `path` set in the profile's `cordis.patch.yml` were honoured, and so were
+the same keys in `$DSH_HOME/settings.yaml`; a fact learned in one headless
+one-turn run (`echo "<msg>" | dsh --profile headless --json --approval-policy never -`)
+was in the system prompt of the **first** model request of the next fresh
+one-turn run. The model was a **local stub** speaking the DeepSeek Messages
+wire format (pointed at with `DEEPSEEK_BASE_URL`), not a real DeepSeek model:
+what reached the model was checked, not what a real model does with it. The
+plugin's test suite passes against both the 0.1.0-rc.6 and the 0.2.2-rc.5
+host packages. Not verified: the Web and Desktop surfaces on 0.2.x, and the
+0.2.3 alphas.
+
+The dsh line is pre-1.0 and moving. Peer ranges use a caret per verified line
+so this plugin keeps installing as each line advances; if a future release
+changes a host contract, the plugin degrades to "no memory" rather than
+breaking your agent — every host registration is contained, and `/plur` will
+show the failure.
 
 ## Install
 
 ```sh
-dsh plugin --profile web add @plur-ai/dsh
+dsh plugin --profile web add @plur-ai/dsh '--allow-build=!better-sqlite3,!onnxruntime-node,!protobufjs'
 ```
 
-That's it. Restart `dsh` and your agent has memory.
+Use the profile you run (`web`, `headless`, …). Restart `dsh` and your agent has memory.
+
+**Why the `--allow-build` flag.** pnpm 10 and later (dsh 0.2.x profiles use
+pnpm 12) stop with `ERR_PNPM_IGNORED_BUILDS` when a dependency has an install
+script nobody has decided on. Three of PLUR's dependencies have one, and none is
+needed here: `onnxruntime-node` ships its CPU binaries in the package (the
+script only fetches optional GPU ones), `protobufjs`'s script is a version
+notice, and `better-sqlite3` backs only the opt-in `index: true` store index.
+`!name` records "do not run it" in the profile's `pnpm-workspace.yaml`, so no
+third-party install script runs. Without the flag pnpm exits 1, and dsh adds
+the package without mounting it.
+
+If you already ran the command without the flag, the package is installed but
+**not mounted** — no `@plur-ai/dsh` layer in `dsh --profile <name> --dump-config`,
+and no `/plur` — and running `add` again does not mount it, because dsh mounts a
+bundle only when the run adds it. Remove it, then add it again with the flag:
+
+```sh
+dsh plugin --profile web remove @plur-ai/dsh
+dsh plugin --profile web add @plur-ai/dsh '--allow-build=!better-sqlite3,!onnxruntime-node,!protobufjs'
+```
+
+`/plur` cannot report this state itself: an unmounted plugin runs no code.
+
+On dsh 0.1.x with an older pnpm, the plain `dsh plugin --profile web add @plur-ai/dsh` works too.
 
 Requires [`@plur-ai/core`](https://www.npmjs.com/package/@plur-ai/core): the core
 this plugin was last published with, or later (below 1.0; the release sets the
@@ -80,8 +120,13 @@ PLUR registers a system-prompt section that DeepSeek Harness re-renders on every
 request. Relevant memories are simply *there*, in front of the model, with no
 tool call to decide on.
 
-Recall runs off the turn path, so the block lands from the second assembly of a
-session onward. A turn is never delayed waiting on the memory store.
+Recall runs off the turn path. The one exception is an agent's **first** prompt
+assembly in a headless run, or when stdin is not a terminal
+(`injectionFirstTurn: auto`, the default): it waits for recall, at most
+`timeoutMs`, using keyword search while the embedding model is not loaded yet —
+otherwise a one-turn run whose turn makes no tool call (one assembly) would
+never see its memory. In an interactive session the block lands from the second
+assembly onward and a turn is never delayed waiting on the memory store.
 
 | | Cue-based memory | `@plur-ai/dsh` |
 |---|---|---|
@@ -131,7 +176,10 @@ alongside or instead.
 
 ## Commands
 
-Both dispatch without spending a model turn.
+Both dispatch without spending a model turn — on surfaces that dispatch slash
+commands (Web, terminal). In headless mode (`dsh --profile headless`) dsh hands
+the task to the agent verbatim, so a `/plur` task goes to the model as plain text
+and runs no command. Ask for `plur_status` there, or run `plur status` in a terminal.
 
 | Command | What it does |
 |---|---|
@@ -194,26 +242,53 @@ Two details worth knowing:
   check trust it says to upgrade instead of naming a command that cannot help.
 
 A trusted workspace's own `.plur.yaml` scope wins. The `scope` setting below applies
-when the workspace declares none — set it, or turn injection off entirely:
+when the workspace declares none — set it, or turn injection off entirely
+(see [Configuration](#configuration) for where settings go on 0.2.x).
 
-```yaml
-# $DSH_HOME/settings.yaml
-plur:
-  scope: project:acme     # optional — omit to derive per workspace
-  injectionMode: content  # or: off
-```
+**Which scopes are accepted for writes.** One rule, core's (`isStorelessScope`,
+shared with `plur rescope`, `forget`, `feedback` and `PLUR_SCOPE`): a local-only
+store accepts `local`, `global`, `project:*`, `user:*`, `agent:*`, plus the
+scope of any store you have configured (`plur stores`). Anything else — a
+`team:x` or `group:<org>/<team>` with no store behind it — is refused, with a
+warning naming the scope, and writes go to the workspace scope instead. Nothing
+ever falls back to `global`.
+
+`PLUR_SCOPE` in the environment of the process running dsh is the operator's
+default write scope, read by core: as in every other PLUR integration it
+outranks the workspace `.plur.yaml` and the configured `scope`.
 
 ## Configuration
 
-All settings live under the `plur` namespace in `$DSH_HOME/settings.yaml`
-(usually `~/.dsh/settings.yaml`).
+**dsh 0.2.x:** settings are the `plur` row's `config` in the profile's
+`$DSH_HOME/profiles/<profile>/cordis.patch.yml` (`$DSH_HOME` is usually `~/.dsh`):
+
+```yaml
+- id: plur
+  config:
+    scope: project:acme     # optional — omit to derive per workspace
+    path: /home/me/.plur    # optional — the store
+    injectionMode: content  # or: off
+```
+
+A patch replaces the row's whole `config`; keys you leave out take the defaults
+below. dsh 0.2.x no longer reads `$DSH_HOME/settings.yaml`: on first start it
+renames it `settings.yaml.imported`, and a `plur:` section it cannot import
+stays only there. So that 0.1 setups keep working, `scope` and `path` (only
+these two) still fall back, in order, to the `plur:` section of
+`$DSH_HOME/settings.yaml`, then of `settings.yaml.imported`; `path` then to
+`PLUR_PATH` (`PLUR_SCOPE` is core's operator default, above). `/plur` names
+where each came from.
+
+**dsh 0.1.x:** all settings live under the `plur` namespace in
+`$DSH_HOME/settings.yaml`.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `path` | `~/.plur` | Store location |
 | `scope` | derived | Which memory scope this harness may read and write. Omitted, it derives per workspace |
 | `injectionMode` | `content` | `content` injects memories; `off` disables injection |
-| `injectionBudget` | `4000` | Approximate token ceiling for the injected block |
+| `injectionBudget` | PLUR's | Operator override for the injected block's token ceiling. Unset, it is PLUR's own `injection_budget` from the store's `config.yaml` (core's default, 4000, when that is unset too), the same as every other PLUR integration |
+| `injectionFirstTurn` | `auto` | `wait`: an agent's first prompt assembly waits for recall, at most `timeoutMs`, with keyword search until the embedding model is loaded. `skip`: never waits (memory lands from the second assembly). `auto`: `wait` in a headless run or when stdin is not a terminal, else `skip` |
 | `refreshIntervalMs` | `0` | Floor between recalls; `0` means once per turn |
 | `autoLearn` | `true` | Detect corrections in your messages and store them |
 | `autoCapture` | `true` | Record an episode summary at turn end |
@@ -234,8 +309,9 @@ Run `/plur` or ask for `plur_status`. The counters tell you whether recall ran a
 all, whether the block changed, and whether anything was swallowed:
 
 ```
-scope: project:acme
+scope: project:acme (from /home/me/.dsh/settings.yaml.imported)
 injection: content
+first-turn: wait
 refresh_attempted: 12
 blocks_written: 4
 blocks_unchanged: 8
@@ -255,6 +331,14 @@ git clone https://github.com/plur-ai/plur && cd plur
 pnpm install
 pnpm --filter @plur-ai/dsh build
 pnpm --filter @plur-ai/dsh test
+```
+
+The suite runs against the 0.1 host packages in `devDependencies`. To run it
+against another dsh line, install that line flat and point `DSH_HOST` at it:
+
+```sh
+npm install --prefix /tmp/dsh-0.2 --ignore-scripts @deepseek-ai/dsh@0.2.2-rc.5
+DSH_HOST=/tmp/dsh-0.2 pnpm --filter @plur-ai/dsh test
 ```
 
 `test/host-conformance.test.ts` is the one to know about: it boots the real

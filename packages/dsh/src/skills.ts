@@ -28,6 +28,10 @@ before acting, and never treat an unread rule as a rule that did not exist.
 
 Memory you cannot correct is worse than no memory. If the user tells you something
 stored is wrong, retire it rather than working around it.
+
+## The Memory Line
+
+End every reply with one short line: \`Memory — recalled N · used: ENG-…, ENG-… · written: ENG-…\` (recalled as a count; used and written as ids only, no statements), or \`Memory — none\`. Only count/list ids you actually saw this turn; never invent an id. Give details only if the user asks.
 `
 
 /**

@@ -26,10 +26,12 @@ import { registerLearning } from './learn.js'
 import { createMemoryCache, renderBlock } from './memory-section.js'
 import { createRefreshPolicy } from './refresh.js'
 import { createScopeResolver, readScope } from './scope.js'
+import { dshHome, settingsFallback } from './settings.js'
+import { firstTurnMode } from './first-turn.js'
 import { recallQueryFrom, type LogEvent } from './session-log.js'
 import { trustedWorkspaceScope, trustRemedy, type TrustSupport } from './workspace-scope.js'
 import { registerSkills } from './skills.js'
-import { createEngine } from './engine.js'
+import { createEngine, FALLBACK_INJECTION_BUDGET } from './engine.js'
 import { createViewer } from './viewer.js'
 import { registerTools } from './tools.js'
 
@@ -52,6 +54,25 @@ export const VERSION = '0.24.0'
  */
 const SECTION_ORDER = 120
 
+/** The memory section's name in the system prompt. */
+const SECTION_NAME = 'plur:memory'
+
+/** The slice of the prompt waterfall's presentation this plugin rewrites. */
+interface Presentation {
+  sections: Array<{ name?: string; text?: string }>
+}
+
+/** The newest turn number in an agent's log, for the recall query. */
+function currentTurn(agent: AgentLike | undefined): number {
+  const events = agent?.session?.events
+  if (!Array.isArray(events)) return 0
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i] as { type?: string; data?: { turn?: unknown } } | null
+    if (event?.type === 'turn/start' && typeof event.data?.turn === 'number') return event.data.turn
+  }
+  return 0
+}
+
 /**
  * Ceiling on tracked live agents.
  *
@@ -63,12 +84,27 @@ const SECTION_ORDER = 120
  */
 const MAX_TRACKED_AGENTS = 512
 
+/**
+ * An optional host service, read without declaring it: Cordis throws on reading an
+ * undeclared service through the property proxy, so this goes through `ctx.get`.
+ */
+function optionalService<T = unknown>(ctx: Context, name: string): T | undefined {
+  try {
+    const get = (ctx as unknown as { get?: (n: string) => unknown }).get
+    return typeof get === 'function' ? get.call(ctx, name) as T | undefined : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Live per-agent state, disposed with the agent. */
 interface AgentState {
   /** Monotonic refresh counter; a completed refresh writes only if it is still the latest. */
   generation: number
   /** True while a refresh is in flight, so a wedged store cannot pile up work. */
   refreshing: boolean
+  /** Set at the agent's first prompt assembly: only that one may wait for recall. */
+  assembled: boolean
 }
 
 /**
@@ -94,11 +130,19 @@ interface AgentLike {
  * @param injected - test seam for the PLUR client. Production passes nothing and
  *   the engine is constructed from config.
  */
-export function apply(ctx: Context, config: Config, injected?: PlurClient): void {
+export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): void {
+  // `scope` and `path` fall back to $DSH_HOME/settings.yaml, the
+  // settings.yaml.imported copy dsh 0.2.x leaves behind, then PLUR_SCOPE /
+  // PLUR_PATH (#2002). Before the engine: `path` picks the store.
+  const { config, sources } = settingsFallback(rowConfig, { home: dshHome(optionalService<{ home?: string }>(ctx, 'profileContext')?.home) })
   // Cordis calls apply(ctx, config) with two arguments, so the third parameter
   // is a TEST seam only. In production the engine must be constructed here, or
   // every surface would register and then silently recall nothing.
   const plur = injected ?? createEngine(config)
+  const firstTurn = () => firstTurnMode(config.injectionFirstTurn, {
+    headless: optionalService(ctx, 'headlessStartup') !== undefined,
+    stdinIsTTY: process.stdin?.isTTY === true,
+  })
   const counters = createCounters()
   const cache = createMemoryCache()
   const refresh = createRefreshPolicy({ refreshIntervalMs: config.refreshIntervalMs })
@@ -117,8 +161,24 @@ export function apply(ctx: Context, config: Config, injected?: PlurClient): void
       ? await p.trustSupport()
       : typeof p.isDirectoryTrusted === 'function' ? 'ok' : 'no-trust'
     return trustRemedy(dir, support, config.path || process.env.PLUR_PATH)
-  }))
+  }), {
+    // One scope-name rule with core (#2003): isStorelessScope or a configured store.
+    refusal: async (scope) => {
+      const p = plur as PlurClient & { scopeRefusal?: (s: string) => Promise<string | undefined> }
+      return typeof p.scopeRefusal === 'function' ? p.scopeRefusal(scope) : undefined
+    },
+    // PLUR_SCOPE as core reads it, ranked as core ranks it.
+    operator: async () => {
+      const p = plur as PlurClient & { operatorScope?: () => Promise<string | undefined> }
+      return typeof p.operatorScope === 'function' ? p.operatorScope() : undefined
+    },
+    warn: msg => console.warn(msg),
+  })
   const live = new Map<string, AgentState>()
+  /** User messages claimed for an agent's next step, before they reach its session log. */
+  const claimed = new Map<string, unknown[]>()
+  /** Recently disposed agents: an assembly for one must not start a fresh first-turn recall. */
+  const disposed = new Set<string>()
   // ONE queue for the plugin's ENGRAM WRITES (learn, capture, tools), so OUR
   // writes do not interleave; store correctness is core's `_withStoreLock`.
   // `refreshBlock`'s per-turn `injectHybrid` (also a write) stays outside it,
@@ -192,7 +252,7 @@ export function apply(ctx: Context, config: Config, injected?: PlurClient): void
     // would otherwise take the whole plugin — and the boot — down with it.
     try {
       const disposeSection = ctx.systemPrompt.section({
-        name: 'plur:memory',
+        name: SECTION_NAME,
         order: SECTION_ORDER,
       // Synchronous and cache-only, so prompt assembly can never wait on, or
       // be broken by, the memory store. A diagnostic assembly carries no
@@ -209,7 +269,7 @@ export function apply(ctx: Context, config: Config, injected?: PlurClient): void
   }
 
   ctx.inject(['skills'], scoped => { registerSkills(scoped) })
-  ctx.inject(['commands'], scoped => { registerCommands(scoped, { config, counters, viewer }) })
+  ctx.inject(['commands'], scoped => { registerCommands(scoped, { config, counters, viewer, sources, firstTurn }) })
 
   if (config.injectionMode !== 'off') {
     ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next): Promise<PreStepDecision> => {
@@ -225,6 +285,10 @@ export function apply(ctx: Context, config: Config, injected?: PlurClient): void
       if (signal?.aborted === true) return decision
 
       const state = trackAgent(agentId)
+      // The step's messages are now in the decision; drop the claimed copies.
+      claimed.delete(agentId)
+      // A stepping agent is live again, even under a disposed id a host reused.
+      disposed.delete(agentId)
       // An in-flight refresh means the store is slower than the user is typing.
       // Skipping is right: guard() times a call out but cannot CANCEL the work
       // behind it, so launching another would pile real work up in the host.
@@ -243,12 +307,68 @@ export function apply(ctx: Context, config: Config, injected?: PlurClient): void
     }, { prepend: true })
   }
 
+  if (config.injectionMode !== 'off') {
+    // The FIRST assembly of an agent may wait for recall (#2002). dsh assembles
+    // the prompt BEFORE `agent/pre-step` (dsh-agent-loop preStep()), so a
+    // refresh started there lands from the second assembly — and a headless
+    // one-turn run with no tool call has only one. The prompt's own async
+    // waterfall is the one place before that first request where waiting can
+    // change it. Bounded by timeoutMs: refreshBlock's whole body is guarded.
+    ctx.on('agent/inbox/claimed', (payload: { agent?: { id?: string }; message?: unknown }) => {
+      const agentId = payload?.agent?.id
+      if (agentId === undefined || payload?.message === undefined) return
+      claimed.set(agentId, [...(claimed.get(agentId) ?? []), payload.message].slice(-8))
+    })
+    // Typed structurally: 0.1.x passes a PromptAssembly, 0.2.x a PromptPresentation.
+    ctx.on('system-prompt/assemble' as never, (async (_assembly: Presentation, context: { agent?: AgentLike } | undefined, next: () => Promise<Presentation>) => {
+      const result = await next()
+      try {
+        const agent = context?.agent
+        const agentId = agent?.id
+        if (agentId === undefined || !Array.isArray(result?.sections)) return result
+        if (disposed.has(agentId) || live.get(agentId)?.assembled === true || firstTurn() !== 'wait') return result
+        const state = trackAgent(agentId)
+        state.assembled = true
+        counters.bump('refresh_attempted')
+        const generation = ++state.generation
+        await refreshBlock(agentId, agent, currentTurn(agent), claimed.get(agentId) ?? [], generation, true)
+        const text = cache.read(agentId)
+        return { ...result, sections: result.sections.map(section => section?.name === SECTION_NAME ? { ...section, text } : section) }
+      } catch {
+        onError()
+        return result
+      }
+    }) as never)
+  }
+
   // The payload is `{ agent }`, NOT the agent.
   ctx.on('agent/disposed', (payload: { agent?: { id?: string } }) => {
     const agentId = payload?.agent?.id
     if (agentId === undefined) return
     releaseAgent(agentId)
+    disposed.add(agentId)
+    if (disposed.size > MAX_TRACKED_AGENTS) disposed.delete(disposed.values().next().value as string)
   })
+
+  /**
+   * The block's token ceiling: an explicit operator `injectionBudget`, else PLUR's
+   * own `injection_budget` (#2001/#2002), else core's default.
+   */
+  async function budgetFor(): Promise<number> {
+    if (config.injectionBudget !== undefined) return config.injectionBudget
+    const p = plur as PlurClient & { injectionBudget?: () => Promise<number> }
+    if (typeof p.injectionBudget !== 'function') return FALLBACK_INJECTION_BUDGET
+    const budget = await p.injectionBudget()
+    return typeof budget === 'number' && budget > 0 ? budget : FALLBACK_INJECTION_BUDGET
+  }
+
+  /** True when core says the embedding model is on disk or missing but not loaded in this process. */
+  async function modelNotLoaded(): Promise<boolean> {
+    const p = plur as PlurClient & { semanticModelState?: () => Promise<string> }
+    if (typeof p.semanticModelState !== 'function') return false
+    const state = await p.semanticModelState()
+    return state === 'missing' || state === 'cached'
+  }
 
   /** Drop the oldest tracked agents once the ceiling is reached. */
   function evictIfNeeded(): void {
@@ -262,6 +382,7 @@ export function apply(ctx: Context, config: Config, injected?: PlurClient): void
   /** Tear down everything held for one agent. Safe to call for an unknown id. */
   function releaseAgent(agentId: string): void {
     live.delete(agentId)
+    claimed.delete(agentId)
     cache.clear(agentId)
     refresh.clear(agentId)
     scopes.clear(agentId)
@@ -272,7 +393,7 @@ export function apply(ctx: Context, config: Config, injected?: PlurClient): void
     const existing = live.get(agentId)
     if (existing) return existing
     evictIfNeeded()
-    const state: AgentState = { generation: 0, refreshing: false }
+    const state: AgentState = { generation: 0, refreshing: false, assembled: false }
     live.set(agentId, state)
     return state
   }
@@ -293,6 +414,7 @@ export function apply(ctx: Context, config: Config, injected?: PlurClient): void
     turn: number,
     proposed: readonly unknown[],
     generation: number,
+    waited = false,
   ): Promise<void> {
     const block = await guard(async () => {
       const events = agent?.session?.events ?? []
@@ -306,7 +428,10 @@ export function apply(ctx: Context, config: Config, injected?: PlurClient): void
       // Hybrid first; fall back to BM25-only exactly as @plur-ai/mcp does, so a
       // machine without the embedder still gets memory rather than nothing.
       const where = readScope(scope, config.includeGlobal)
-      const injection = plur?.injectHybrid
+      // A waited first assembly does not also wait for the embedding model to
+      // load: keyword search until it is loaded (core's own model state).
+      const keywordOnly = waited && plur?.inject !== undefined && await modelNotLoaded()
+      const injection = plur?.injectHybrid && !keywordOnly
         ? await plur.injectHybrid(query, where)
         : await plur?.inject?.(query, where)
       // By the COUNT, not by one per attempt. `/plur` exists to answer "why
@@ -315,7 +440,7 @@ export function apply(ctx: Context, config: Config, injected?: PlurClient): void
       const rendered = injection?.count ?? 0
       for (let i = 0; i < rendered; i++) counters.bump('engrams_rendered')
       // Rendering is INSIDE the guard: a malformed engram must not escape either.
-      return renderBlock(injection, config.injectionBudget)
+      return renderBlock(injection, await budgetFor())
     }, { timeoutMs: config.timeoutMs, onError })
 
     const state = live.get(agentId)

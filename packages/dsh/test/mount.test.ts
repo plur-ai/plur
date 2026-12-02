@@ -20,6 +20,7 @@ import Tools from '@deepseek-ai/dsh-tools'
 import { describe, expect, it } from 'vitest'
 import * as plugin from '../src/index.js'
 import { cfg } from './helpers/config.js'
+import { withToolExecutor } from './helpers/host.js'
 
 const settle = () => new Promise(r => setTimeout(r, 300))
 
@@ -28,6 +29,7 @@ describe('mounting through ctx.plugin(), as dsh does', () => {
     const ctx = new Context() as Context & Record<string, any>
     ctx.plugin(SystemPrompt, {})
     ctx.plugin(Tools, {})
+    await withToolExecutor(ctx)
     const fiber = ctx.plugin(plugin, cfg())
     await expect(Promise.resolve(fiber)).resolves.toBeDefined()
     await settle()
@@ -41,6 +43,7 @@ describe('mounting through ctx.plugin(), as dsh does', () => {
     const ctx = new Context() as Context & Record<string, any>
     ctx.plugin(SystemPrompt, {})
     ctx.plugin(Tools, {})
+    await withToolExecutor(ctx)
     ctx.plugin(plugin, cfg())
     await settle()
     expect(ctx.tools.get('plur_status')).toBeDefined()
@@ -50,6 +53,7 @@ describe('mounting through ctx.plugin(), as dsh does', () => {
     const ctx = new Context() as Context & Record<string, any>
     ctx.plugin(SystemPrompt, {})
     ctx.plugin(Tools, {})
+    await withToolExecutor(ctx)
     ctx.plugin(plugin, cfg())
     await settle()
     expect(ctx.tools.get('plur_learn')).toBeDefined()
@@ -65,6 +69,7 @@ describe('mounting through ctx.plugin(), as dsh does', () => {
     const ctx = new Context() as Context & Record<string, any>
     ctx.plugin(SystemPrompt, {})
     ctx.plugin(Tools, {})
+    await withToolExecutor(ctx)
     ctx.plugin(plugin, cfg({ injectionMode: 'off' }))
     await settle()
     const assembled = await ctx.systemPrompt.assemble({})
@@ -79,6 +84,7 @@ describe('mounting through ctx.plugin(), as dsh does', () => {
     const ctx = new Context() as Context & Record<string, any>
     ctx.plugin(SystemPrompt, {})
     ctx.plugin(Tools, {})
+    await withToolExecutor(ctx)
     // Raw, NOT through cfg(): the helper runs the same schema and would throw
     // here, testing the helper instead of the container. dsh hands Cordis
     // whatever is in the user's config file, so that is what goes in.

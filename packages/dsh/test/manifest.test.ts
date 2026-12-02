@@ -21,10 +21,11 @@ describe('dsh bundle manifest', () => {
     // An exact pin rejects BOTH the next rc and the eventual 0.1.0 final, so
     // the day either ships every install of this plugin fails ERESOLVE. dsh's
     // own package.json uses `^0.1.0-rc.6` for its siblings; matching that is
-    // what keeps the plugin installable as the pre-1.0 line moves.
+    // what keeps the plugin installable as the pre-1.0 line moves. One caret
+    // per verified line: 0.1.x and, since #2002, 0.2.x from 0.2.2-rc.5.
     for (const [name, range] of Object.entries(pkg.peerDependencies ?? {})) {
       if (name.startsWith('@deepseek-ai/dsh-')) {
-        expect(range, name).toBe('^0.1.0-rc.6')
+        expect(range, name).toBe('^0.1.0-rc.6 || ^0.2.2-rc.5')
       }
     }
   })

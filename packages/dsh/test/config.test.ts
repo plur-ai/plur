@@ -6,7 +6,8 @@ describe('Config', () => {
   it('defaults injection on, in content mode', () => {
     const c = cfg({})
     expect(c.injectionMode).toBe('content')
-    expect(c.injectionBudget).toBe(4000)
+    // Unset: the block ceiling is PLUR's own injection_budget (#2001, #2002).
+    expect(c.injectionBudget).toBeUndefined()
   })
 
   it('leaves scope UNSET so it derives per workspace', () => {
