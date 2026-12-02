@@ -90,12 +90,12 @@
 
 ## 0.24.0
 
-Agents get the memories recall finds.
+Your agent remembers what matters, when it matters.
 
-- Injection follows recall's ranking
-- Feedback reorders recall
-- Pins from other projects and spaces stay out
-- `plur pin` manages pins
+- Learns which memories help you
+- Fixes stay fixed
+- Fresh notes lead
+- Less context: pins only load where needed
 
 What an agent is given at the start of a prompt is now recall's own ranking,
 so the memory you would find with `plur recall` is the memory the agent sees.
