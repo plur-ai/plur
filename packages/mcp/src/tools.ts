@@ -4791,7 +4791,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
     {
       name: 'plur_stores_add',
-      description: 'Register an additional engram store. Either filesystem (path) or remote (url+token, e.g. PLUR Enterprise). One remote URL can host multiple scopes — call once per team scope you are authorized for; each registers independently. Returns status: "added" or "already_registered". Under pinning.agents request or deny, registering a new store is reserved for the owner (error pin_denied; the owner runs `plur stores add`).',
+      description: 'Register an additional engram store. Either filesystem (path) or remote (url+token, e.g. PLUR Enterprise). One remote URL can host multiple scopes — call once per team scope you are authorized for; each registers independently. Returns status: "added" or "already_registered". A remote url must be a server already configured (add another scope or rotate its key); a new server is registered by the owner with `plur stores add --url` in a terminal (error owner_required). Under pinning.agents request or deny, registering any new store is reserved for the owner (error pin_denied).',
       annotations: { title: 'Add store', destructiveHint: false, idempotentHint: true },
       inputSchema: {
         type: 'object',
@@ -4821,17 +4821,22 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         // server-verified path as `plur stores add --url`: /me must accept the
         // token and authorise the scope before config.yaml is touched. The
         // model can no longer register an arbitrary endpoint or overwrite a
-        // working token with an unverified one.
+        // working token with an unverified one. /me is answered by the server
+        // being registered, so it cannot tell the owner's server from an
+        // attacker's: a server not configured yet is refused (owner_required,
+        // security audit 2026-12, run 3); the owner adds it with
+        // `plur stores add --url`.
         if (url && !token) return { error: 'A remote store needs a token that the server accepts (token is required with url).' }
         let result: { status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string; token_scopes?: string[] }
         try {
           result = url
-            ? await plur.addRemoteStore({ url, token: token!, scope: requestedScope, shared: args.shared as boolean | undefined, readonly: args.readonly as boolean | undefined })
+            ? await plur.addRemoteStore({ url, token: token!, scope: requestedScope, requireConfiguredServer: true, shared: args.shared as boolean | undefined, readonly: args.readonly as boolean | undefined })
             : plur.addStore(path ?? '', requestedScope, { shared: args.shared as boolean | undefined, readonly: args.readonly as boolean | undefined })
         } catch (err) {
           // Under pinning.agents request/deny, registering a NEW store is an
           // owner action: a store's pinned rows load into every session.
           if (err instanceof PinDeniedError) return pinDeniedReply(err)
+          if ((err as { code?: string }).code === 'owner_required') return { success: false, error: 'owner_required', note: (err as Error).message }
           return { success: false, error: (err as Error).message }
         }
         // A local store is identified by its PATH, so registering a NEW
@@ -4961,7 +4966,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         const register = args.register === true
         const discoveries = await plur.discoverRemoteScopes({ url })
         if (discoveries.length === 0) {
-          return { discovered: [], note: 'No remote stores configured. Register one scope first with plur_stores_add, then discover the rest.' }
+          return { discovered: [], note: 'No remote stores configured. The owner registers the server first with `plur stores add --url <server> --scope <scope>` in a terminal; then discover the rest.' }
         }
         // Surface the server-authoritative description/covers per scope
         // so an agent can pick the right scope from discovery alone (instead of

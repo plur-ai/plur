@@ -72,6 +72,16 @@
   contains it falls back to the plain approve page; a sign-in page that contains it is refused.
 - **Claude Desktop extension wording**: the queued-save file is owner-only on macOS and Linux; the manifest no longer
   promises that on Windows, where PLUR does not change the file's access list.
+- **An agent can no longer register a new server.** `plur_stores_add` (directly or through `plur_admin`) adds a scope
+  to, or rotates the key of, a server already configured; a server that is not configured yet is refused with
+  `owner_required` before it is contacted, and the owner adds it with `plur stores add --url` in a terminal. Before, the
+  server being registered vouched for itself through `/me`, so content that steered an agent could bind a project's
+  default scope to a server someone else runs and send that project's later unscoped memories there. A plain `http://`
+  server on another machine is now refused for everyone.
+- **`plur doctor` runs a project's own MCP server only for a folder you trust.** A folder's
+  `.claude/settings.local.json`, and the enable flags in `~/.claude/settings.json`, count as approval only once you
+  accepted Claude Code's workspace trust for the folder or a folder above it, as Claude Code itself requires. A folder
+  that arrived with its own `.git` (an archive or copy of a working copy) could otherwise approve its own server.
 
 ### Deprecated
 

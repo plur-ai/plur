@@ -268,7 +268,7 @@ export function formatStatusLines(report: LoginStatusReport): string[] {
   const lines: string[] = []
   if (report.hosts.length === 0) {
     lines.push('No enterprise tokens configured (no remote stores in ~/.plur/config.yaml).')
-    lines.push('To connect: sign in at your enterprise server\'s /auth page and add the store via plur_stores_add.')
+    lines.push('To connect: sign in at your enterprise server\'s /auth page and add the store with `plur stores add --url <server> --scope <scope>`.')
   } else {
     lines.push(`Enterprise token status — ${report.hosts.length} credential(s)`)
     for (const h of report.hosts) {
@@ -295,7 +295,7 @@ export function formatStatusLines(report: LoginStatusReport): string[] {
     lines.push('')
     lines.push(`Note: ~/.plur/config.json holds a legacy \`plur login\` token for ${report.legacyLogin.url} that is`)
     lines.push('not mounted as a store — nothing reads it. Sign in at the server\'s /auth page and add the')
-    lines.push('store via plur_stores_add instead.')
+    lines.push('store with `plur stores add --url <server> --scope <scope>` instead.')
   }
   return lines
 }

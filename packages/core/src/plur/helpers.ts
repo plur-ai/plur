@@ -502,7 +502,7 @@ export function serverEntryScopeRefusal(scope: string, url: string): string {
  *  callers; `message` never contains the token. */
 export class AddRemoteStoreError extends Error {
   constructor(
-    readonly code: 'invalid_url' | 'missing_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict',
+    readonly code: 'invalid_url' | 'missing_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict' | 'owner_required',
     message: string,
     readonly authorised: string[] = [],
   ) {

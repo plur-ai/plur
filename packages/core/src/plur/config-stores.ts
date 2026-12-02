@@ -15,6 +15,7 @@ import { IndexedStorage } from '../storage-indexed.js'
 import { classifyStoreDuplicates, removePrimaryStoreEntries } from '../store-duplicates.js'
 import { collapseExpandedStores, identityBaseOf, isSafeScopeName, isServerStoreEntry, safeOrigin, serverEntryIdentities } from '../store-expand.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
+import { isLoopback } from '../device-sign-in.js'
 import { withLock } from '../file-lock.js'
 import { REFUSED_CREDENTIAL_WRITE } from '../atomic-write.js'
 import { PinDeniedError, type PinActor } from '../pin-policy.js'
@@ -167,6 +168,11 @@ export interface ConfigStoresMethods {
      *  Never implied: without it such a conflict is refused (code
      *  `scope_conflict`). Applied only after /me has verified the token. */
     overwriteScope?: boolean
+    /** Refuse a server that is not configured yet (code `owner_required`),
+     *  before contacting it. Set by the MCP tool: /me is answered by the
+     *  server being registered, so it cannot tell the owner's server from
+     *  one an attacker runs. */
+    requireConfiguredServer?: boolean
   }): Promise<{ status: 'added' | 'already_registered' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[] }>
 
   /**
@@ -746,7 +752,31 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
      *  Never implied: without it such a conflict is refused (code
      *  `scope_conflict`). Applied only after /me has verified the token. */
     overwriteScope?: boolean
+    requireConfiguredServer?: boolean
   }): Promise<{ status: 'added' | 'already_registered' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[] }> {
+    // The server being registered answers the /me check itself, so /me cannot
+    // tell the owner's server from one an attacker runs. Through the MCP tool
+    // an agent may add a scope to, or rotate the key of, a server the owner
+    // configured; a server that is not configured yet is the owner's to
+    // register (security audit 2026-12, run 3). Checked before any request,
+    // so a refused server is not contacted.
+    if (opts.requireConfiguredServer === true) {
+      this.reloadConfigIfChanged()
+      let wanted: string | undefined
+      try { wanted = normalizeEndpointUrl(opts.url) } catch { /* verifyRemoteStore reports the bad URL */ }
+      const known = wanted !== undefined && (loadConfig(this.paths.config).stores ?? [])
+        .some(s => s.url !== undefined && normalizeEndpointUrl(s.url) === wanted)
+      if (wanted !== undefined && !known) {
+        // Under pinning.agents request/deny the policy's own refusal answers,
+        // as addStore would give it.
+        const decision = this._pinDecisionFor(opts.actor ?? this._defaultActor)
+        if (decision !== 'allow') throw new PinDeniedError(null, 'stores.add', storeRegistrationRefusal(decision))
+        throw new AddRemoteStoreError('owner_required',
+          `registering a new server is reserved for the owner. Nothing was changed. ` +
+          `The owner runs \`plur stores add --url ${safeOrigin(opts.url)} --scope ${/^[A-Za-z0-9][A-Za-z0-9:._@/-]{0,199}$/.test(opts.scope) ? opts.scope : '<scope>'}\` in a terminal; ` +
+          `after that, scopes and keys for that server can be added here.`)
+      }
+    }
     const { username, authorised } = await this.verifyRemoteStore(opts)
     const { url, token, scope } = opts
     const { status, token_scopes } = this.addStore('', scope, {
@@ -769,6 +799,11 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     try { parsed = new URL(url) } catch { /* handled below */ }
     if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
       throw new AddRemoteStoreError('invalid_url', `invalid URL "${scrub(String(url))}" — must be a valid http(s) URL`)
+    }
+    // A key sent over plain http to another machine travels unencrypted, and so
+    // would every memory saved to it (security audit 2026-12, run 3).
+    if (parsed.protocol === 'http:' && !isLoopback(parsed.hostname)) {
+      throw new AddRemoteStoreError('invalid_url', `the server address must start with https:// (http:// only for this machine): ${scrub(parsed.origin)}`)
     }
     if (!token) throw new AddRemoteStoreError('missing_token', 'a token is required to register a remote store')
     if (!scope) throw new AddRemoteStoreError('missing_scope', 'a scope is required to register a remote store')
