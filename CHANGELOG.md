@@ -4,6 +4,38 @@
 
 ### Changes
 
+- **Same pins and injection budget in every harness** (#2001). The default `injection_budget` is now 4000 tokens
+  (it was 2000), defined once in core (`DEFAULT_INJECTION_BUDGET`). Every harness injects with the configured
+  `injection_budget`; the hard-coded 2000 and 3000 budgets are gone. Pinned memories are in the model's context
+  exactly once:
+  - **Claude Code**: pins once per context, again after compaction, clear or resume (unchanged). Skill, agent and
+    plan-mode events now use `injection_budget` too; their 3000-token floor is gone.
+  - **Codex**: pins once per context (was: every prompt). The first prompt of a context carries them; every
+    SessionStart (startup, compact, clear, resume) starts a new context, so the next prompt carries them again.
+    The session-start batch no longer repeats them. Uses Claude Code's pin marker, keyed apart (`codex#<id>`).
+    Budget: `injection_budget` (was 2000 per prompt, 3000 at session start).
+  - **Cursor**: pins at session start only, with `injection_budget` (was 3000). They are **not** sent again after
+    a compaction: Cursor's only compaction hook, `preCompact`, is observational, and its output reaches the user,
+    never the model. The pins stay in the generated `alwaysApply` rule file and the conversation's initial system
+    context. Whether Cursor's summary keeps those is up to Cursor.
+  - **Antigravity**: pins with every block, because Antigravity keeps only the last ephemeral message.
+    `injection_budget` on every turn (was 3000 on the first, 2000 after).
+  - **OpenCode** (v1 and v2): pins with every block, because the system block is rebuilt for every request. The
+    budget is now passed explicitly from `injection_budget`.
+  - **OpenClaw**: `assemble()` and the `before_prompt_build` hook offer the pins with every block. Both blocks
+    are rebuilt for every prompt build, and OpenClaw applies `prependContext` to the current turn only, without
+    writing it to the transcript. `before_prompt_build` now renders every section, constraints first. Before, it
+    dropped the constraints section, where pinned rules land. `assemble()` and `before_prompt_build` use `injection_budget` (was 2000). An explicit engine
+    `injection_budget` option still wins. `plur-claw setup` no longer writes `injection_budget: 2000` into the
+    OpenClaw plugin config, and the plugin never read that value.
+  - **Hermes**: pins once per context. Hermes adds the memory block to the turn's user message and replays it in
+    later turns. After `post_compaction`, `on_session_reset`, provider `on_pre_compress` or `on_session_switch`,
+    the next block carries the pins again. The bridge no longer sends `--budget 2000`, and `plur_inject` passes a
+    budget only when the model gives one.
+  - **MCP** `plur_inject` and `plur_session_start`, **LangChain** (was 1500) and the **Python client** use
+    `injection_budget` unless a caller passes a budget. The dsh plugin's block ceiling defaults to 4000 (was 2000).
+  - `plur inject` gains `--no-pins`, and its JSON reports `pins_delivered`.
+
 - **Injection on a primary query store takes its candidates from the store's own searches** (#1913). On a store
   that searches by keyword and by meaning itself (such as the Postgres store), `inject` and `injectHybrid` ask
   those searches for a pool sized from the token budget, add the pinned memories and the memories that replace a
@@ -66,6 +98,18 @@
 - **`@plur-ai/dsh`: the `plur-memory` skill carries the memory line** (`Memory — recalled N · used: … · written: …`
   / `Memory — none`), in the Hermes wording.
 
+- **`PLUR_SCOPE`: an operator's default scope** (#2003). Set in the environment of the process that runs PLUR
+  (a Hermes container, the MCP server, the CLI), it is where a memory saved without a scope goes, ahead of the
+  session or `.plur.yaml` scope and auto-routing. It is read once, when PLUR starts, so an agent cannot move it: a
+  session scope set later does not replace it, and the Hermes plugin hands every CLI call the value it read at
+  start. A scope passed with one save still applies to that save. Unset, nothing changes. A value outside the
+  scope-name rule below fails the unscoped save with an error naming `PLUR_SCOPE` instead of saving to `global`.
+- **One scope-name rule** (#2003). `local`, `global`, `project:<name>`, `user:<name>` and `agent:<name>` (case as
+  written) name places PLUR keeps memories on this machine without a store entry; any other scope must be a
+  configured store's scope. `plur rescope --to agent:<name>` (and `user:<name>`) used to refuse a scope `plur learn`
+  writes; rescope, `forget` and `feedback` with a scope, and `PLUR_SCOPE` now all use the same check,
+  `isStorelessScope` in `@plur-ai/core` (exported for harness plugins, with `operatorScopeProblem`).
+
 ### Fixes
 
 - **`@plur-ai/dsh`: `scope` and `path` are honoured on dsh 0.2.x** (#2002). 0.2.x renames `$DSH_HOME/settings.yaml`
@@ -77,6 +121,11 @@
   uses the workspace scope. Never `global`. The README names what a local-only store accepts.
 - **`@plur-ai/dsh` README: slash commands do not dispatch in headless mode** (#2002): dsh hands a `/plur` task to the
   model as text there; use `plur_status` or `plur status`.
+- **Hermes Agent 0.23.5 accepts the PLUR memory provider** (#2003). Hermes ignored it ("does not inherit from
+  MemoryProvider") because it checks `isinstance` against its own base class. `PlurMemoryProvider` now inherits from
+  Hermes's `MemoryProvider` when Hermes is installed and from `object` otherwise, so `plur-hermes` still has no
+  dependencies. The `plur-hermes` README now gives the second install step, `hermes plugins enable plur`: Hermes
+  loads only plugins listed in its `plugins.enabled`, and a package cannot add itself there.
 - **Claude Desktop: queued saves name what to do in Claude Desktop** (#1977). When the server refuses a save, the
   `plur_learn` reply and the session-start outbox lines now say to put a working key (or server address) in the PLUR
   extension's settings and restart Claude Desktop, or name a PLUR tool. They no longer point a Desktop user at

@@ -294,6 +294,20 @@ export function emitContext(hookEventName: string, additionalContext: string): v
 }
 
 /**
+ * {@link emitContext}, resolved once the write reached stdout (false when it
+ * failed). A pin delivery is recorded only after this says true (#2001).
+ */
+export function emitContextConfirmed(hookEventName: string, additionalContext: string): Promise<boolean> {
+  return new Promise(resolve => {
+    try {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext } }), err => resolve(!err))
+    } catch {
+      resolve(false)
+    }
+  })
+}
+
+/**
  * Run a Codex hook body and guarantee the process ends with exit code 0.
  * Codex discards output on a non-zero exit, and on PreToolUse exit 2 BLOCKS THE
  * TOOL, so any crash (even a native abort during teardown) must not leak into

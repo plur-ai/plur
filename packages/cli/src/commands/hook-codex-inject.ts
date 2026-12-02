@@ -1,7 +1,8 @@
-import { skippedStoreNotice } from '@plur-ai/core'
+import { skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { hookFolderPolicy, payloadDir, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
-import { readStdinJson, runCodexHook, codexSessionId, markSessionStarted, isSessionStarted, emitContext, injectWithFallback } from '../lib/codex-hook-io.js'
+import { readStdinJson, runCodexHook, codexSessionId, markSessionStarted, isSessionStarted, emitContext, emitContextConfirmed, injectWithFallback } from '../lib/codex-hook-io.js'
+import { codexPinContextId, readPinMarker, recordPinsDelivered, resultHasPins } from '../lib/pin-marker.js'
 import { resolveProjectRemote, projectRemoteRefusalNotice, projectRemoteWithheldNotice } from '../lib/project-remote.js'
 import { recordInjected } from '../lib/auto-rate.js'
 
@@ -52,12 +53,19 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       // file cannot point recall at a remote store.
       const projectRemote = resolveProjectRemote(plur, dir)
       const { scope } = sessionSettings(policy, projectRemote.config)
-      // Pins once per context (overhaul R7) applies to Claude Code's skill,
-      // agent and plan-mode events. Codex has no such event and no signal for
-      // a compacted context, so every injection offers the pins (fail open).
+      // #2001: pins once per context. Codex keeps what this hook injected in
+      // the conversation, so the pins go with the first prompt of a context
+      // and not again until SessionStart (compact, clear, resume or a new
+      // startup) bumps the epoch. A missing or unreadable marker, or one whose
+      // epoch has no delivery yet, offers them (fail open).
+      const pinCtx = sessionId ? codexPinContextId(sessionId) : null
+      const pinMarker = pinCtx ? readPinMarker(pinCtx) : null
+      const includePinned = pinMarker?.pins_delivered !== true
+      const pinEpoch = pinMarker?.epoch ?? 0
       const injectOpts = {
-        budget: 2000,
-        include_pinned: true,
+        // config.yaml `injection_budget`, the same budget as every harness (#2001).
+        budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET,
+        include_pinned: includePinned,
         ...(scope ? { scope } : {}),
         ...(projectRemote.remoteProject ? { remote_project: projectRemote.remoteProject } : {}),
       }
@@ -86,10 +94,13 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       }
 
       const notice = notices.length > 0 ? `${notices.join('\n')}\n\n` : ''
-      emitContext(
+      const delivered = await emitContextConfirmed(
         'UserPromptSubmit',
         `${notice}[PLUR Memory — ${result.count} engrams recalled for this prompt via ${mode}]\n\n${body}`,
       )
+      // This context now holds the pins — only when the block had any (H9),
+      // and only for the epoch it was read under (a racing SessionStart wins).
+      if (delivered && includePinned && pinCtx && await resultHasPins(plur, result)) recordPinsDelivered(pinCtx, pinEpoch)
     } catch (err: unknown) {
       // Diagnostics go to stderr: Codex parses stdout as the hook result, and
       // a non-JSON byte there would invalidate the whole output.

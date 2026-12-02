@@ -1,4 +1,4 @@
-import { skippedStoreNotice } from '@plur-ai/core'
+import { skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { existsSync, readFileSync, unlinkSync } from 'fs'
 import { cursorHookFolder, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, isFolderAskText, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
@@ -85,7 +85,13 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     const projectConfig = sessionSettings(policy, projectRemote.config)
     // Cursor injects once, at session start: a new context, so the pins are
     // offered (overhaul R7 has no Cursor event that shares a context).
-    const injectOpts = { budget: 3000, include_pinned: true, ...(projectConfig.scope ? { scope: projectConfig.scope } : {}) }
+    // #2001: after a compaction they are NOT sent again. Cursor's only
+    // compaction hook, preCompact, is observational: its output reaches the
+    // user, not the model. The pins stay in the generated rule file
+    // (`alwaysApply`) and in the conversation's initial system context, which
+    // this hook writes; whether Cursor's summary keeps those is Cursor's.
+    // The budget is config.yaml `injection_budget`, as in every harness.
+    const injectOpts = { budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET, include_pinned: true, ...(projectConfig.scope ? { scope: projectConfig.scope } : {}) }
 
     // NOT hybrid, and therefore NOT remote — see the BM25-only note in this
     // file's header. This hook is bounded at 10s, and hybrid loads the BGE

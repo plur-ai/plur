@@ -1,6 +1,7 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { folderReadContext } from '../lib/folder-gate.js'
+import { resultHasPins } from '../lib/pin-marker.js'
 
 // Note: the supersedes rule assumes the consumer has PLUR MCP tools available
 // (plur_learn). Consumers without MCP tooling can opt out via
@@ -22,16 +23,19 @@ Skip the block only when truly nothing new was discovered.`
  */
 export const FLAGS_WITH_VALUES = ['--budget', '--scope']
 
-export const FLAGS = ['--budget', '--scope', '--no-with-default-protocol']
+export const FLAGS = ['--budget', '--scope', '--no-with-default-protocol', '--no-pins']
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
 
   let task = ''
-  // Unset: core uses config.yaml `injection_budget` (default 2,000).
+  // Unset: core uses config.yaml `injection_budget` (default 4,000).
   let budget: number | undefined
   let scope: string | undefined
   let withProtocol = true
+  // --no-pins: leave the pinned engrams out, for an adapter whose context
+  // already holds them (Hermes, once per context — #2001).
+  let includePinned = true
 
   let i = 0
   while (i < args.length) {
@@ -39,6 +43,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     if (arg === '--budget' && i + 1 < args.length) { budget = parseInt(args[++i], 10); i++ }
     else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
     else if (arg === '--no-with-default-protocol') { withProtocol = false; i++ }
+    else if (arg === '--no-pins') { includePinned = false; i++ }
     // `--` ends flag parsing: the next token is the task, verbatim, even when
     // it starts with `-`.
     else if (arg === '--') { if (!task && i + 1 < args.length) task = args[i + 1]; break }
@@ -47,7 +52,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (!task) {
-    exit(1, 'Usage: plur inject <task> [--budget <n>] [--scope <scope>] [--no-with-default-protocol]')
+    exit(1, 'Usage: plur inject <task> [--budget <n>] [--scope <scope>] [--no-pins] [--no-with-default-protocol]')
   }
 
   // Same semantics as MCP plur_inject / plur_inject_hybrid: `scope` filters
@@ -59,8 +64,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // broken folder map contacts no store at all.
   const { session: dial_session, remote } = folderReadContext(plur, scope)
   const result = flags.fast
-    ? await plur.inject(task, { budget, scope })
-    : await plur.injectHybrid(task, { budget, scope, dial_session, remote })
+    ? await plur.inject(task, { budget, scope, include_pinned: includePinned })
+    : await plur.injectHybrid(task, { budget, scope, dial_session, remote, include_pinned: includePinned })
 
   let directives = result.directives || ''
   if (withProtocol) {
@@ -74,6 +79,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       consider: result.consider,
       count: result.count,
       tokens_used: result.tokens_used,
+      // Whether this block holds at least one pinned engram (#2001): an
+      // adapter that sends pins once per context records a delivery only then.
+      pins_delivered: includePinned && await resultHasPins(plur, result),
       // Pinned engrams the budget dropped. Absent when none were.
       ...(result.omitted_pinned?.length ? { omitted_pinned: result.omitted_pinned } : {}),
       // What the server leg did on this call. The keyword path (--fast) never

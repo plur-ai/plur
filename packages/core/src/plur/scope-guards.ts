@@ -10,6 +10,7 @@ import { MeasuredUnderSchema, type MeasuredUnder } from '../schemas/engram.js'
 import { type ScopeMetadata, type SensitivityCategory } from '../schemas/scope-metadata.js'
 import { decideAutoRoute, rankScopes, SCOPE_MATCH_THRESHOLD, type AutoRouteDecision, type ScopeCandidate, type ScopeSignals, type ScopeSource } from '../scope-routing.js'
 import { isSharedScope } from '../scope-util.js'
+import { operatorScopeProblem } from '../scope-target.js'
 import type { SecretMatch } from '../secrets.js'
 import { detectPromptInjection, detectSecrets, detectSensitive, SCAN_TRUNCATED, sensitivityCategory } from '../secrets.js'
 import type {
@@ -472,7 +473,18 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     // `_routed` marker — "the caller named it" and "nothing named it and the
     // default applied" are different facts and both are absent-marker cases.
     let scopeSource: ScopeSource
-    if (context?.scope == null && sessionScope == null) {
+    // The operator's default (`PLUR_SCOPE`, #2003), read once when this
+    // instance started. It outranks the session / `.plur.yaml` scope and
+    // auto-routing, because an agent can set a session scope and the
+    // operator's choice must not move. An explicit scope on the call still
+    // decides that one write. A name outside the scope-name rule refuses the
+    // write instead of falling back to global.
+    if (context?.scope == null && this._operatorScope != null) {
+      const problem = operatorScopeProblem(this._operatorScope, this.config.stores ?? [])
+      if (problem) throw new Error(problem)
+      scope = this._operatorScope
+      scopeSource = 'session'
+    } else if (context?.scope == null && sessionScope == null) {
       const resolved = await this._resolveUnscopedScope(statement, context)
       scope = resolved.scope
       routed = resolved.routed

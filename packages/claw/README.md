@@ -116,7 +116,7 @@ new PlurContextEngine({
   path: '/custom/storage/path',  // default: ~/.plur/
   auto_learn: true,              // extract learnings automatically (default: true)
   auto_capture: true,            // record episodic summaries (default: true)
-  injection_budget: 2000,        // token budget for engram injection (default: 2000)
+  injection_budget: 4000,        // token budget; default: injection_budget in config.yaml (4000)
 })
 ```
 

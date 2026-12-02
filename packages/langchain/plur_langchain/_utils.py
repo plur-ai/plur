@@ -12,8 +12,12 @@ def make_bridge(plur_path: str | None = None) -> Plur:
     return Plur(path=path)
 
 
-def inject_to_text(bridge: Plur, task: str, budget: int = 1500) -> str:
-    """Inject relevant engrams and return a formatted context string."""
+def inject_to_text(bridge: Plur, task: str, budget: int | None = None) -> str:
+    """Inject relevant engrams and return a formatted context string.
+
+    ``budget=None`` leaves it to config.yaml ``injection_budget`` (default
+    4000), the same budget as every harness (#2001).
+    """
     try:
         result = bridge.inject(task, budget=budget)
     except Exception:

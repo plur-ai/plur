@@ -54,7 +54,9 @@ export function pinMarkerPath(sessionId: unknown): string | null {
   const safe = safeSessionKey(sessionId)
   // A longer id (a subagent context: session id + agent id) is hashed rather
   // than cut, so two contexts never share a marker by truncation.
-  const name = safe.length <= 64 && !sessionId.includes('#agent:')
+  // A context id with a `#` (a subagent `#agent:`, a Codex `codex#` context)
+  // is hashed too, so it can never share a file with a plain session id.
+  const name = safe.length <= 64 && !sessionId.includes('#')
     ? safe
     : `${safe.slice(0, 40)}-${createHash('sha256').update(sessionId).digest('hex').slice(0, 20)}`
   return join(dir, `${name}.pins`)
@@ -227,6 +229,33 @@ export function shouldIncludePins(event: string | null, marker: PinMarker | null
 export function isEpochBumpStart(input: Record<string, unknown>): boolean {
   if (input.hook_event_name !== 'SessionStart') return false
   return input.source === 'compact' || input.source === 'clear' || input.source === 'resume'
+}
+
+/**
+ * #2001: the pin context of a Codex session. Codex keeps what a hook injected
+ * in the conversation, as Claude Code does, so it uses the same marker — keyed
+ * apart (`codex#<id>`), so the same session id in both harnesses cannot make
+ * one leave out pins only the other delivered.
+ */
+export function codexPinContextId(sessionId: string): string {
+  return `codex#${sessionId}`
+}
+
+/**
+ * H9: did this injection's block hold at least one pinned engram? A delivery
+ * is recorded only then: an injection whose pins did not fit (or a store
+ * with none yet) must not make later injections leave out pins they never
+ * gave. Fails toward false (the next injection offers the pins again).
+ */
+export async function resultHasPins(plur: { listPinned(): Promise<Array<{ id: string }>> }, result: { injected_ids?: string[] }): Promise<boolean> {
+  const ids = result.injected_ids ?? []
+  if (ids.length === 0) return false
+  try {
+    const injected = new Set(ids)
+    return (await plur.listPinned()).some(e => injected.has(e.id))
+  } catch {
+    return false
+  }
 }
 
 /** Remove the marker at session end. unlink never follows a symlink. */

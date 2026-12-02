@@ -109,7 +109,6 @@ export class PlurContextEngine implements ContextEngine {
     this.options = {
       auto_learn: true,
       auto_capture: true,
-      injection_budget: 2000,
       ...options,
     }
     this.plur = new Plur({ path: options?.path })
@@ -195,8 +194,12 @@ export class PlurContextEngine implements ContextEngine {
       let injection = null
       if (task) {
         const scope = this._scopeOf(params.sessionKey) || undefined
+        // #2001: config.yaml `injection_budget` unless the engine was given
+        // its own. Pins with EVERY block: assemble() rebuilds the memory
+        // block for every prompt build and keeps nothing of the previous one.
         const injectOpts = {
-          budget: this.options.injection_budget,
+          budget: this.options.injection_budget ?? this.plur.injectionBudget(),
+          include_pinned: true,
           scope,
         }
         try {

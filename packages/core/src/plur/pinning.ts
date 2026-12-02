@@ -9,7 +9,7 @@ import { type PendingPinRequest, type PinActor, type PinDecision, PinDeniedError
 import { type PinApplyOutcome, type PinAuditProposal, auditPins as auditPinsImpl, planPinApply } from '../pin-audit.js'
 import { detectSecrets } from '../secrets.js'
 import { parseNamespacedId } from '../engrams.js'
-import { resolvePinningConfig } from '../schemas/config.js'
+import { resolvePinningConfig, DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 export interface PinningMethods {
   /**
    * Set who this instance writes for when a call names no actor: the MCP
@@ -169,7 +169,7 @@ export const pinningMethods: PinningMethods & ThisType<Plur> = {
   async pinFitReport(options?: { budget?: number }): Promise<PinFitReport> {
     this.reloadConfigIfChanged()
     return computePinFitReport(await this.listPinned(), {
-      budget: options?.budget ?? this.config.injection_budget ?? 2000,
+      budget: options?.budget ?? this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET,
       pinnedRatio: this.config.injection?.pinned_ratio ?? 0.5,
       hardRatio: this.config.injection?.pinned_hard_ratio ?? DEFAULT_PINNED_HARD_RATIO,
     })
