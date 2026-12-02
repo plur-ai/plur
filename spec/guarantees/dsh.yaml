@@ -93,6 +93,14 @@ anchors:
     kind: guarantee
     rule: "Sections are dropped whole, never cut mid-engram; constraints are never dropped silently: when not even the WITHHELD notice fits, the notice is emitted past the budget."
     tests: ["packages/dsh/test/memory-section.test.ts::emits nothing rather than a truncated engram when even directives overflow", "packages/dsh/test/memory-section.test.ts::never sheds CONSTRAINTS silently", "packages/dsh/test/memory-section.test.ts::shows the withheld notice alone when not even the notice fits the budget"]
+  packages/dsh/src/first-turn.ts#(module):
+    kind: guarantee
+    rule: "In a headless run or with stdin not a terminal (auto), an agent's first prompt assembly waits for recall, at most timeoutMs, so a one-turn run's memory reaches its first request."
+    tests: ["packages/dsh/test/dsh-02x.test.ts::wait: the first assembly carries the block", "packages/dsh/test/dsh-02x.test.ts::never waits longer than timeoutMs on a hung store", "packages/dsh/test/dsh-02x.test.ts::auto waits headless or without a terminal on stdin, and skips interactively"]
+  packages/dsh/src/settings.ts#fromFile:
+    kind: guarantee
+    rule: "A missing or malformed settings file never breaks the mount; it contributes nothing."
+    tests: ["packages/dsh/test/dsh-02x.test.ts::ignores a malformed file, a missing section and non-string values"]
   packages/dsh/src/scope.ts#ScopeCheck:
     kind: guarantee
     rule: "A write scope is accepted exactly when plur rescope --to would accept it: the engine asks core's own rescope target check, and a refused scope falls back to the workspace scope, never global."
