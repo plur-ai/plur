@@ -1,4 +1,6 @@
+import { DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
+import { bumpPinEpoch, codexPinContextId } from '../lib/pin-marker.js'
 import { hookFolderPolicy, payloadDir, sessionSettings, clearFolderAsk, isResumeStart, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
 import { readStdinJson, runCodexHook, codexSessionId, markSessionStarted, emitContext, injectWithFallback } from '../lib/codex-hook-io.js'
 import { resolveProjectRemote, projectRemoteRefusalNotice, projectRemoteWithheldNotice } from '../lib/project-remote.js'
@@ -22,6 +24,12 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     // A resumed session keeps its id, but SessionEnd deleted its nonces. Forget that it was asked, so its first prompt asks again
     // with a fresh nonce. Only on resume: startup, clear and compact keep it.
     if (isResumeStart(input)) clearFolderAsk(String(input.session_id ?? input.conversation_id ?? '')) // the key hook-codex-inject asks under
+    // #2001: every SessionStart (startup, resume, clear, compact) opens a
+    // context whose earlier injections may be gone: a new pin epoch, so the
+    // next prompt carries the pins again. Before the folder gate, so a folder
+    // switched on mid-session still starts from a fresh epoch.
+    const rawSessionId = String(input.session_id ?? input.conversation_id ?? '')
+    if (rawSessionId) bumpPinEpoch(codexPinContextId(rawSessionId), { notesRoot: flags.path })
     // Only an `on` folder gets a session batch. An `ask` folder is
     // asked by hook-codex-inject on the first prompt; `off` is silent.
     const dir = payloadDir(input)
@@ -47,12 +55,13 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       // untrusted project cannot redirect memory to its own server.
       const projectRemote = resolveProjectRemote(plur, dir)
       const projectConfig = sessionSettings(policy, projectRemote.config)
-      // Pins once per context (overhaul R7) applies to Claude Code's skill,
-      // agent and plan-mode events. Codex has no such event and no signal for
-      // a compacted context, so every injection offers the pins (fail open).
+      // #2001: the pins are delivered once per context by the prompt hook
+      // (hook-codex-inject), right after this new epoch; the session batch
+      // leaves them out so the context does not hold two copies.
       const injectOpts = {
-        budget: 3000,
-        include_pinned: true,
+        // config.yaml `injection_budget`, the same budget as every harness (#2001).
+        budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET,
+        include_pinned: false,
         ...(projectConfig.scope ? { scope: projectConfig.scope } : {}),
         ...(projectRemote.remoteProject ? { remote_project: projectRemote.remoteProject } : {}),
       }

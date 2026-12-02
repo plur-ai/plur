@@ -1,7 +1,7 @@
 """PlurChatMessageHistory — BaseChatMessageHistory for modern LCEL."""
 from __future__ import annotations
 
-from typing import Any, List, Sequence
+from typing import Any, List, Optional, Sequence
 
 from langchain_core.chat_history import BaseChatMessageHistory  # type: ignore[import]
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage  # type: ignore[import]
@@ -33,7 +33,7 @@ class PlurChatMessageHistory(BaseChatMessageHistory):
     def __init__(
         self,
         session_id: str = "default",
-        inject_budget: int = 1500,
+        inject_budget: Optional[int] = None,
         auto_learn: bool = True,
         plur_path: str | None = None,
     ) -> None:

@@ -552,16 +552,24 @@ class PlurBridge:
             args += ["--", query]
         return self.call("recall", args)
 
-    def inject(self, task: str, budget: int = 2000, fast: bool = True) -> dict:
+    def inject(self, task: str, budget: int | None = None, fast: bool = True,
+               pins: bool = True) -> dict:
+        # No budget: no --budget flag, so the CLI uses config.yaml
+        # injection_budget (default 4000), the same budget as every harness
+        # (#2001). pins=False adds --no-pins: the context already holds them.
         # The task is the user's message — data, not argv (audit 1228-c). One
         # that begins with "-" ("--path=/x …") was read by the CLI's global
         # parser: it re-pointed the store, or the CLI exited 1 and the turn had
         # no memory. It travels after "--" (`plur inject` honours it since the
         # release after 0.20.1); every other task keeps its argv shape.
         flag_like = task.lstrip().startswith("-")
-        args = ([] if flag_like else [task]) + ["--budget", str(budget)]
+        args = [] if flag_like else [task]
+        if budget is not None:
+            args += ["--budget", str(budget)]
         if fast:
             args.append("--fast")
+        if not pins:
+            args.append("--no-pins")
         if flag_like:
             args += ["--", task]
         # Short timeout, no retries — inject runs on the pre-LLM blocking path.

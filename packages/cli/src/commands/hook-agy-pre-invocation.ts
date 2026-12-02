@@ -1,4 +1,4 @@
-import { skippedStoreNotice } from '@plur-ai/core'
+import { skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { agyHookFolder, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
 import type { FolderPolicy } from '@plur-ai/core'
@@ -125,11 +125,12 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     const projectRemote = resolveProjectRemote(plur, workspace ?? process.cwd())
     // With a workspace, the session scope is the folder policy's.
     const projectConfig = policy ? sessionSettings(policy, projectRemote.config) : projectRemote.config
-    // Pins once per context (overhaul R7) applies to Claude Code's skill,
-    // agent and plan-mode events. Antigravity has no such event and no signal
-    // for a compacted context, so every injection offers the pins (fail open).
+    // Pins with EVERY block (#2001): Antigravity keeps only the last
+    // ephemeral message, so the previous turn's copy of the pins is gone when
+    // this one is built. Once-per-context would leave the model without them.
     const injectOpts = {
-      budget: isFirst ? 3000 : 2000,
+      // config.yaml `injection_budget` on every turn, as in every harness (#2001).
+      budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET,
       include_pinned: true,
       ...(projectConfig.scope ? { scope: projectConfig.scope } : {}),
       ...(projectRemote.remoteProject ? { remote_project: projectRemote.remoteProject } : {}),

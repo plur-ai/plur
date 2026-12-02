@@ -27,7 +27,9 @@ export type {
 // Shared engine singleton
 let engine: PlurContextEngine | null = null
 function getEngine(path: string): PlurContextEngine {
-  if (!engine) engine = new PlurContextEngine({ path, auto_learn: true, auto_capture: true, injection_budget: 2000 })
+  // No injection_budget: the engine uses config.yaml `injection_budget`, the
+  // same budget as every harness (#2001).
+  if (!engine) engine = new PlurContextEngine({ path, auto_learn: true, auto_capture: true })
   return engine
 }
 
@@ -100,7 +102,7 @@ const plugin = {
       const e = getEngine(path)
       const task = typeof event?.prompt === 'string' ? event.prompt : ''
       if (!task) return
-      const injection = await e.plur.inject(task, { budget: 2000 })
+      const injection = await e.plur.inject(task, { budget: e.plur.injectionBudget() })
       maybeFlushAfter(recordEvent('recall'))
       const lines: string[] = []
       const warnings = await canary.warnings()

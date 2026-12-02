@@ -1210,7 +1210,8 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
     // An ambiguous/absent session passes NO_SESSION (no session default).
     const session_id = _resolveWriteSession(args, plur)
     const result = await plur.injectHybrid(args.task as string, {
-      budget: args.budget as number | undefined,
+      // #2001: config.yaml `injection_budget` unless the caller gives one.
+      budget: (args.budget as number | undefined) ?? plur.injectionBudget(),
       scope: args.scope as string | undefined,
       source: 'inject',
       session_id,
@@ -1249,7 +1250,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
   // An ambiguous/absent session passes NO_SESSION (no session default).
   const session_id = _resolveWriteSession(args, plur)
   const result = await plur.inject(args.task as string, {
-    budget: args.budget as number | undefined,
+    budget: (args.budget as number | undefined) ?? plur.injectionBudget(),
     scope: args.scope as string | undefined,
     source: 'inject',
     session_id,
@@ -2313,7 +2314,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         properties: {
           task: { type: 'string', description: 'The task description to inject context for' },
           mode: { type: 'string', enum: ['keyword', 'hybrid'], description: 'Selection mode — keyword (default): BM25 only, local store only; hybrid: BM25 + embeddings and the team-store leg, with mode/degraded_reason/remote fields in the reply.' },
-          budget: { type: 'number', description: 'Token budget for injection (default 2000)' },
+          budget: { type: 'number', description: 'Token budget for injection (default: injection_budget in config.yaml, 4000 when unset)' },
           scope: { type: 'string', description: 'Scope filter for engram selection' },
           session_id: { type: 'string', description: 'Session this injection belongs to (from plur_session_start). Optional when one session is open. With none or several open and no session_id, no session default applies and the injection is not attributed to any session.' },
         },
@@ -2330,7 +2331,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         type: 'object',
         properties: {
           task: { type: 'string', description: 'The task description to inject context for' },
-          budget: { type: 'number', description: 'Token budget for injection (default 2000)' },
+          budget: { type: 'number', description: 'Token budget for injection (default: injection_budget in config.yaml, 4000 when unset)' },
           scope: { type: 'string', description: 'Scope filter for engram selection' },
           session_id: { type: 'string', description: 'Session this injection belongs to (from plur_session_start). Optional when one session is open. With none or several open and no session_id, no session default applies and the injection is not attributed to any session.' },
         },
@@ -3965,6 +3966,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         try {
           const result = await plur.injectHybrid(task, {
             scope: tags?.length ? `tags:${tags.join(',')}` : undefined,
+            budget: plur.injectionBudget(), // #2001: the same budget as every harness
             session_id, // stamped on the co_injection provenance event
             source: 'session_start',
             remote_timeout_ms: WARM_REMOTE_RECALL_TIMEOUT_MS, // session_start warm budget
@@ -4007,6 +4009,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           // Fall back to BM25 if hybrid unavailable
           const result = await plur.inject(task, {
             scope: tags?.length ? `tags:${tags.join(',')}` : undefined,
+            budget: plur.injectionBudget(),
             session_id,
             source: 'session_start',
           })

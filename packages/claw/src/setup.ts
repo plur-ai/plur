@@ -120,7 +120,7 @@ function mergeEnable(cfg: OpenclawConfig, openclawHome?: string): MergeResult {
   const nextEntry = {
     ...(existing ?? {}),
     enabled: true,
-    config: (existing as any)?.config ?? { auto_learn: true, auto_capture: true, injection_budget: 2000 },
+    config: (existing as any)?.config ?? { auto_learn: true, auto_capture: true },
     hooks: nextHooks,
   }
   const enableChanged = !existing || existing.enabled !== true
@@ -582,7 +582,7 @@ export function runRepair(opts: { configPath?: string; openclawHome?: string } =
     if (!existing) {
       entries[PLUGIN_ID] = {
         enabled: true,
-        config: { auto_learn: true, auto_capture: true, injection_budget: 2000 },
+        config: { auto_learn: true, auto_capture: true },
         hooks: { allowConversationAccess: true },
       }
       changed = true

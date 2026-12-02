@@ -3,6 +3,7 @@ import { type GlobalFlags } from '../plur.js'
 import { hookFolderPolicy, isWorkingMode, payloadDir, plurRoot } from '../lib/folder-gate.js'
 import { endFolderNonceSession } from '@plur-ai/core'
 import { flushOutboxForHook, HOOK_OUTBOX_BUDGET_MS } from '../lib/hook-outbox-flush.js'
+import { removePinMarker, codexPinContextId } from '../lib/pin-marker.js'
 import {
   readStdinJson,
   runCodexHook,
@@ -28,6 +29,8 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     // This session's ask-flow nonces expire with it, whatever the mode.
     const endingId = typeof input.session_id === 'string' ? input.session_id : ''
     if (endingId) try { endFolderNonceSession(plurRoot(flags), endingId) } catch { /* best-effort */ }
+    // #2001: the session's pin marker goes with it; a later resume offers the pins again.
+    if (endingId) removePinMarker(codexPinContextId(endingId))
     // Otherwise silent unless the folder map says on.
     const dir = payloadDir(input)
     const policy = hookFolderPolicy(dir, flags)

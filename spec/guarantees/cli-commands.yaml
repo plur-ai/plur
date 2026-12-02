@@ -1305,13 +1305,6 @@ anchors:
     rule: "the model is on disk (checked last, bounded by `modelCheckMs`): an event never downloads it."
     tests:
       - packages/cli/test/hook-inject-event-safety.test.ts
-  packages/cli/src/commands/hook-inject.ts#resultHasPins:
-    kind: guarantee
-    rule: >-
-      H9: did this injection's block hold at least one pinned engram? A delivery is recorded only then: an injection whose
-      pins did not fit (or a store with none yet) must not make later events leave out pins they never gave.
-    tests:
-      - packages/cli/test/hook-inject-pins-epoch.test.ts
   packages/cli/src/commands/hook-inject.ts#sessionStartPinLines:
     kind: guarantee
     rule: "Advisory: a failure leaves the line out, never the session start."

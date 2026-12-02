@@ -34,6 +34,7 @@ import type { RecallOptions } from '../types.js'
 import { isRerankerOff } from '../rerankers/index.js'
 import { pinnedShareRatio } from '../inject.js'
 import { resolveInjectionOverhaul } from '../schemas/config.js'
+import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 /**
  * A primary query store's ranking for one injection (#1913): recall's order
  * from the store's own searches, routed, reranked and feedback-ordered as
@@ -444,7 +445,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
   },
 
   async _formatInjection(task: string, options?: InjectOptions, embeddingBoosts?: Map<string, number>, remote?: { engrams: Engram[]; boosts: Map<string, number> }, deadlineAt?: number, intentTask?: string): Promise<InjectionResult> {
-    const budget = options?.budget ?? this.config.injection_budget ?? 2000
+    const budget = options?.budget ?? this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET
     // A primary query store: candidates from its own searches (#1913).
     // Elsewhere — and when the store cannot answer by meaning — the read corpus.
     const injectionStore = this._injectionStore()
