@@ -6,9 +6,17 @@ Persistent memory plugin for [Hermes Agent](https://github.com/NousResearch/herm
 
 ```bash
 pip install plur-hermes
+hermes plugins enable plur
 ```
 
-That's it. The plugin is auto-discovered by Hermes on startup. No other install needed.
+Install into the Python environment Hermes runs from. Hermes then discovers the plugin, and
+`hermes plugins list` shows `plur` as `not enabled`: Hermes plugins are opt-in, and only names listed
+under `plugins.enabled` in Hermes's `config.yaml` load. A package cannot add itself to that list, so the
+second command is required. Run it once per Hermes profile. After that, `hermes plugins list` shows
+`plur` as `enabled`, and the hooks and tools below load on the next start.
+
+Optional: `hermes config set memory.provider plur` also makes PLUR Hermes's external memory provider
+(`hermes memory status` then shows `plur ← active`). The hooks and tools work without this step.
 
 ## What happens
 
@@ -74,10 +82,17 @@ The plugin works with zero configuration. Optional env vars:
 |----------|---------|-------------|
 | `PLUR_PATH` | `~/.plur` | Storage directory |
 | `PLUR_INJECT_MODE` | `fast` | Set to `hybrid` for embedding-based injection (slower, more accurate) |
+| `PLUR_SCOPE` | unset | The operator's default scope. A memory saved without a scope goes here instead of the default (`global`, or wherever auto-routing sends it). Read once when Hermes starts; no tool argument changes it. A `scope` passed with one `plur_learn` call still applies to that call. |
+
+**`PLUR_SCOPE`** is for an agent you deploy, for example one container per agent:
+`PLUR_SCOPE=agent:support-bot`. The value must be `local`, `global`, `project:<name>`, `user:<name>`,
+`agent:<name>`, or the scope of a store you have configured. Any other value (for example `Agent:bot`, or
+a team scope with no store) makes every unscoped save fail with an error naming `PLUR_SCOPE`, rather than
+landing in `global`. Needs `@plur-ai/cli` 0.24.1 or later. An older CLI ignores the variable.
 
 ## Requirements
 
-- Hermes Agent v0.5.0+
+- Hermes Agent v0.5.0+ (registration checked against v0.23.5)
 - Python 3.10+
 - Node.js 22+ (for CLI, auto-resolved via npx if not installed globally)
 

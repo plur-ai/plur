@@ -108,6 +108,7 @@ def test_register_offers_a_provider_hermes_accepts(monkeypatch):
 
     class FakeBridge:
         _plur_path = None
+        operator_scope = None
 
         def status(self):
             return {"engram_count": 0}

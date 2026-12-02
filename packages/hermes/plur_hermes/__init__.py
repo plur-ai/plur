@@ -105,6 +105,8 @@ def register(ctx):
     try:
         status = bridge.status()
         logger.info(f"PLUR: connected — {status.get('engram_count', '?')} engrams")
+        if bridge.operator_scope:
+            logger.info(f"PLUR: unscoped writes go to {bridge.operator_scope} (PLUR_SCOPE, fixed for this run)")
     except PlurNotFoundError as e:
         logger.error(str(e))
         return
@@ -500,13 +502,20 @@ def register(ctx):
     logger.info(f"PLUR registered: 4 hooks + {total_tools} tools (incl. meta)")
 
     # --- MemoryProvider path ---
-    # Register PlurMemoryProvider with Hermes when the context supports it
+    # Offer PlurMemoryProvider to Hermes when the context supports it
     # (Hermes Herald Release and later).  Standalone plugin contexts from older
     # Hermes versions lack register_memory_provider() — guard with hasattr so
-    # those hosts keep working unchanged.
+    # those hosts keep working unchanged.  Hermes 0.23.5 records it only when it
+    # is an instance of its MemoryProvider ABC, which PlurMemoryProvider inherits
+    # whenever Hermes is importable (see memory_provider._resolve_memory_provider_base);
+    # it becomes the active provider only with `memory.provider: plur`.
+    # Keep this import lazy and near the end of the file: Hermes classifies an
+    # entry-point plugin by scanning the first 8192 characters of this module,
+    # and a provider marker there would file plur as an "exclusive" plugin that
+    # the general loader skips (no hooks, no tools).
     if hasattr(ctx, "register_memory_provider"):
         from .memory_provider import PlurMemoryProvider
         ctx.register_memory_provider(
             PlurMemoryProvider(bridge=bridge, standalone_hooks_active=True)
         )
-        logger.info("PLUR MemoryProvider registered (hermes_agent.memory_providers path)")
+        logger.debug("PLUR MemoryProvider offered to Hermes (hermes_agent.memory_providers path)")

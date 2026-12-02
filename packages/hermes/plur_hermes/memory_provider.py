@@ -446,7 +446,37 @@ def _resolve_recall_status_cls() -> type:
     return cls
 
 
-class PlurMemoryProvider:
+# The abstract methods Hermes's MemoryProvider declares (Hermes Agent 0.23.5).
+_HERMES_ABSTRACT_METHODS = frozenset({"name", "is_available", "initialize", "get_tool_schemas"})
+
+
+def _resolve_memory_provider_base() -> type:
+    """Return Hermes's ``MemoryProvider`` ABC when importable, else ``object``.
+
+    Hermes accepts a registered memory provider only when
+    ``isinstance(provider, agent.memory_provider.MemoryProvider)`` holds
+    (``PluginContext._wrong_type``; otherwise it logs "does not inherit from
+    MemoryProvider. Ignoring."), so inside Hermes the provider must subclass the
+    real class.  Outside Hermes there is nothing to inherit and plur-hermes keeps
+    its zero-dependency guarantee.  A top-level ``agent`` package outside Hermes
+    could be unrelated, so the class is used only when it is an abstract class
+    declaring the abstract methods Hermes's ABC declares.
+    """
+    try:
+        from agent.memory_provider import MemoryProvider  # type: ignore[import-not-found]
+    except Exception:
+        return object
+    if not isinstance(MemoryProvider, type):
+        return object
+    if not _HERMES_ABSTRACT_METHODS <= set(getattr(MemoryProvider, "__abstractmethods__", ())):
+        return object
+    return MemoryProvider
+
+
+_MemoryProviderBase: type = _resolve_memory_provider_base()
+
+
+class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
     """Hermes MemoryProvider ABC adapter for PLUR persistent memory.
 
     Implements the MemoryProvider ABC so PLUR can be selected as a first-class

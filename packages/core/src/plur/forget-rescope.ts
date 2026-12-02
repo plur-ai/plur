@@ -5,7 +5,7 @@ import type { RescopeApplyResult, RescopePlan, RescopePlanItem } from './types.j
 import { logger } from '../logger.js'
 import { NEEDS_ACTION_STATUSES } from '../outbox-health.js'
 import type { Engram } from '../schemas/engram.js'
-import { assertScopeNamesATarget, isLocalOnlyScope } from '../scope-target.js'
+import { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, STORELESS_SCOPE_FAMILIES } from '../scope-target.js'
 import { isSharedScope } from '../scope-util.js'
 import { safeOrigin } from '../store-expand.js'
 import { resolveScopeTarget } from '../store-resolver.js'
@@ -871,7 +871,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // `Project:app` as local-family and strand the row under a scope no filter
     // recognises as global, while `isSharedScope` classes `Project:app` as
     // SHARED. Refusing it with the "check for typos" error below fails loud.
-    const isLocalFamily = target === 'local' || target === 'global' || target.startsWith('project:')
+    // The one scope-name rule (#2003): `user:*` and `agent:*` are personal and
+    // learn already writes them here, so a rescope may move a row there too.
+    const isLocalFamily = isStorelessScope(target)
     if (remoteDriver) {
       return { route: 'remote', remoteDriver }
     } else if (storeEntry?.url && storeEntry.readonly === true) {
@@ -888,7 +890,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       const configured = (this.config.stores ?? []).map(s => s.scope)
       throw new Error(
         `Cannot rescope to "${target}": no configured store matches that scope. `
-        + `Valid targets: local, global, project:*`
+        + `Valid targets: ${STORELESS_SCOPE_FAMILIES}`
         + (configured.length ? `, or a configured store scope (${configured.join(', ')})` : '')
         + `. Check for typos — an unmatched shared scope would never reach a team store.`,
       )
