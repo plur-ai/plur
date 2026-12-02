@@ -41,9 +41,9 @@ describe('plur inject honours injection_budget', () => {
 })
 
 describe('event hooks honour a larger injection_budget', () => {
-  it('keeps 3,000 when the config budget is unset or smaller', () => {
-    expect(eventInjectOptions({ remoteOnly: false }).budget).toBe(3000)
-    expect(eventInjectOptions({ remoteOnly: false, configBudget: 2000 }).budget).toBe(3000)
+  it('uses the 4,000 default when unset, and a smaller config budget as given (#2001: no 3,000 floor)', () => {
+    expect(eventInjectOptions({ remoteOnly: false }).budget).toBe(4000)
+    expect(eventInjectOptions({ remoteOnly: false, configBudget: 2000 }).budget).toBe(2000)
   })
   it('uses the config budget when it is larger', () => {
     expect(eventInjectOptions({ remoteOnly: false, configBudget: 10000 }).budget).toBe(10000)

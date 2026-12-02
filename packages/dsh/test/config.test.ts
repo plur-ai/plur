@@ -6,7 +6,7 @@ describe('Config', () => {
   it('defaults injection on, in content mode', () => {
     const c = cfg({})
     expect(c.injectionMode).toBe('content')
-    expect(c.injectionBudget).toBe(2000)
+    expect(c.injectionBudget).toBe(4000)
   })
 
   it('leaves scope UNSET so it derives per workspace', () => {

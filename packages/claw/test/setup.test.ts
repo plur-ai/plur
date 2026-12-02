@@ -32,7 +32,7 @@ describe('claw setup command', () => {
     expect(r.steps.find((s) => s.step === 'slot_selected')!.status).toBe('ok')
     const written = JSON.parse(readFileSync(cfgPath, 'utf8'))
     expect(written.plugins.entries['plur-claw'].enabled).toBe(true)
-    expect(written.plugins.entries['plur-claw'].config).toEqual({ auto_learn: true, auto_capture: true, injection_budget: 2000 })
+    expect(written.plugins.entries['plur-claw'].config).toEqual({ auto_learn: true, auto_capture: true })
     expect(written.plugins.slots.memory).toBe('plur-claw')
     // NB: the `allow` seeding this used to assert is the #51 gating bug — its
     // dedicated (inverted, it.fails) test lives below. On a truly empty config
@@ -676,7 +676,6 @@ describe('claw setup --repair mode', () => {
     expect(written.plugins.entries['plur-claw'].config).toEqual({
       auto_learn: true,
       auto_capture: true,
-      injection_budget: 2000,
     })
     expect(written.plugins.entries['other-plugin']).toEqual({ enabled: true })
   })
