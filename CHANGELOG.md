@@ -112,6 +112,14 @@
 
 ### Fixes
 
+- **The reranker no longer runs out of memory on a long candidate** (#2007). With the bge-reranker-v2-m3 reranker
+  on, one recall could use tens of gigabytes and be killed by the kernel: all 50 candidates were tokenized in one
+  batch with no length cap, so one long engram padded every pair to the tokenizer's 8192-token ceiling. The
+  cross-encoder now scores 8 candidates per model call, each pair capped at 1024 tokens, which bounds one call to
+  about 0.5 GB of attention memory whatever the candidates contain. Text past the first 1024 tokens of a
+  pair no longer counts toward its score. The 50-candidate default and the reranker
+  default (off) are unchanged.
+
 - **`@plur-ai/dsh`: `scope` and `path` are honoured on dsh 0.2.x** (#2002). 0.2.x renames `$DSH_HOME/settings.yaml`
   to `settings.yaml.imported` and dropped the `plur:` section, so writes went to `~/.plur` under a derived scope.
   Settings now go in the profile's `cordis.patch.yml` (documented); `scope` and `path` also fall back to
