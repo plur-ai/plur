@@ -93,6 +93,14 @@ anchors:
     kind: guarantee
     rule: "Sections are dropped whole, never cut mid-engram; constraints are never dropped silently: when not even the WITHHELD notice fits, the notice is emitted past the budget."
     tests: ["packages/dsh/test/memory-section.test.ts::emits nothing rather than a truncated engram when even directives overflow", "packages/dsh/test/memory-section.test.ts::never sheds CONSTRAINTS silently", "packages/dsh/test/memory-section.test.ts::shows the withheld notice alone when not even the notice fits the budget"]
+  packages/dsh/src/scope.ts#ScopeCheck:
+    kind: guarantee
+    rule: "A write scope is accepted exactly when plur rescope --to would accept it: the engine asks core's own rescope target check, and a refused scope falls back to the workspace scope, never global."
+    tests: ["packages/dsh/test/dsh-02x.test.ts::refuses agent:<name> with no store, exactly as plur rescope does", "packages/dsh/test/dsh-02x.test.ts::a refused configured scope falls back to the derived workspace scope, never global", "packages/dsh/test/dsh-02x.test.ts::end to end: plur_learn with scope agent:bot configured writes under the workspace scope"]
+  packages/dsh/src/index.ts#disposed:
+    kind: guarantee
+    rule: "An assembly for an agent the host disposed does not start a fresh first-turn recall, so disposal is not undone by a late assembly."
+    tests: ["packages/dsh/test/host-conformance.test.ts::reclaims an agent from a REAL agent/disposed payload"]
   packages/dsh/src/scope.ts#createScopeResolver:
     kind: guarantee
     rule: "An agent's scope is the workspace's declared scope or the configured default, never the global store; a broken workspace file narrows to the default."

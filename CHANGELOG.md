@@ -51,9 +51,32 @@
   neighbouring tools it is not. `plur_similarity_search` stays a separate
   action: it answers a different question (is this a duplicate? raw cosine
   scores, embedding-only) from `plur_recall` (what is relevant to this topic?).
+- **`@plur-ai/dsh` installs and mounts on DeepSeek Harness 0.2.x** (#2002). The peer ranges admit `0.2.x` from
+  `0.2.2-rc.5` beside `0.1.x`, so `dsh plugin add` no longer needs `allow-version … --accept-risk`. The README's
+  install command adds `--allow-build=!better-sqlite3,!onnxruntime-node,!protobufjs`: pnpm 12 otherwise exits 1 on
+  those install scripts and dsh installs the plugin without mounting it (the README gives the remove-and-add
+  recovery). Verified 2026-12-02 against dsh 0.2.2-rc.5 with a local stub model, not a real DeepSeek model.
+- **`@plur-ai/dsh`: memory in the first request of a headless one-turn run** (#2002). dsh assembles the prompt
+  before `agent/pre-step`, so the block landed from the second assembly and a turn with no tool call never saw it.
+  New `injectionFirstTurn` (`auto`, the default: wait when headless or stdin is not a terminal; `wait`; `skip`):
+  an agent's first assembly waits for recall, bounded by `timeoutMs`, using keyword search while the embedding
+  model is not loaded.
+- **`@plur-ai/dsh`: the memory block's ceiling is PLUR's own `injection_budget`** (core's default when unset), not
+  a dsh-only 2000. `injectionBudget` stays as an explicit operator override, and the bundle patch no longer pins it.
+- **`@plur-ai/dsh`: the `plur-memory` skill carries the memory line** (`Memory — recalled N · used: … · written: …`
+  / `Memory — none`), in the Hermes wording.
 
 ### Fixes
 
+- **`@plur-ai/dsh`: `scope` and `path` are honoured on dsh 0.2.x** (#2002). 0.2.x renames `$DSH_HOME/settings.yaml`
+  to `settings.yaml.imported` and dropped the `plur:` section, so writes went to `~/.plur` under a derived scope.
+  Settings now go in the profile's `cordis.patch.yml` (documented); `scope` and `path` also fall back to
+  `settings.yaml`, `settings.yaml.imported`, then `PLUR_SCOPE` / `PLUR_PATH`, and `/plur` says which was used.
+- **`@plur-ai/dsh` applies the `plur rescope` scope rule to writes** (#2002). A configured or workspace scope that
+  `plur rescope --to` refuses (for example `agent:<name>` with no store) is no longer written to: the plugin warns and
+  uses the workspace scope. Never `global`. The README names what a local-only store accepts.
+- **`@plur-ai/dsh` README: slash commands do not dispatch in headless mode** (#2002): dsh hands a `/plur` task to the
+  model as text there; use `plur_status` or `plur status`.
 - **Claude Desktop: queued saves name what to do in Claude Desktop** (#1977). When the server refuses a save, the
   `plur_learn` reply and the session-start outbox lines now say to put a working key (or server address) in the PLUR
   extension's settings and restart Claude Desktop, or name a PLUR tool. They no longer point a Desktop user at

@@ -30,22 +30,55 @@ export interface ScopeResolver {
 }
 
 /**
+ * The write-scope rule: why `plur rescope --to <scope>` would refuse this scope, or
+ * undefined when it accepts it. ONE rule for both (#2002 item 10): the engine asks
+ * core's own rescope target check rather than this package keeping a second list.
+ */
+export interface ScopeCheck {
+  refusal(scope: string): Promise<string | undefined>
+  warn(message: string): void
+}
+
+/**
  * Build the per-agent scope resolver: the workspace's declared scope, else the configured
  * default — never the ambient global store. A broken workspace file narrows to the default
- * (fail closed on a privacy boundary).
+ * (fail closed on a privacy boundary). A declared or configured scope that `plur rescope`
+ * would refuse (an `agent:<name>` with no store for it, say) is skipped with a warning.
  * @param config - carries the configured default scope.
  * @param readWorkspaceScope - reads a workspace's declared scope, if any.
+ * @param check - the write-scope rule; omitted, every named scope is accepted.
  * @returns the resolver.
  */
 export function createScopeResolver(
   config: { scope?: string },
   readWorkspaceScope: (cwd: string) => Promise<string | undefined>,
+  check?: ScopeCheck,
 ): ScopeResolver {
   // Keyed by agent AND cwd: a host may reuse an agent id, or move an existing
   // agent to a different workspace without emitting `agent/disposed`. Memoising
   // on the id alone would then serve the previous workspace's scope.
   const resolved = new Map<string, string>()
   const keyFor = (agentId: string, cwd: string | undefined) => `${agentId}\u0000${cwd ?? ''}`
+  const warned = new Set<string>()
+  /** The scope if the rule accepts it; a refusal warns once per scope and answers undefined. */
+  const accepted = async (scope: string | undefined, origin: string): Promise<string | undefined> => {
+    if (!scope || !check) return scope
+    let refusal: string | undefined
+    try {
+      refusal = await check.refusal(scope)
+    } catch {
+      refusal = undefined
+    }
+    if (refusal === undefined) return scope
+    if (!warned.has(scope)) {
+      warned.add(scope)
+      try {
+        check.warn(`[plur] Ignored scope "${scope}" from ${origin}: plur rescope would refuse it too (${refusal}). `
+          + 'Writes go to the workspace scope instead. A local-only store accepts local, global and project:* scopes.')
+      } catch { /* a warning must never break scope resolution */ }
+    }
+    return undefined
+  }
 
   return {
     async resolve(agentId, cwd) {
@@ -60,7 +93,7 @@ export function createScopeResolver(
           // empty string, so assigning '' here would let a blank `scope:` key in
           // a .plur.yaml silently become the effective scope.
           const declared = await readWorkspaceScope(cwd)
-          if (declared) scope = declared
+          if (declared) scope = await accepted(declared, 'the workspace .plur.yaml')
         } catch {
           // A broken workspace file must neither widen the scope nor break the turn.
         }
@@ -69,7 +102,7 @@ export function createScopeResolver(
       // be one shared literal: two unconfigured repos sharing `project:dsh` is a
       // cross-project leak between exactly the users least likely to notice.
       // Derive per workspace, the way @plur-ai/core's own store discovery does.
-      scope ??= config.scope ?? (cwd ? derive(cwd) : DEFAULT_SCOPE)
+      scope ??= (await accepted(config.scope, 'the plugin settings')) ?? (cwd ? derive(cwd) : DEFAULT_SCOPE)
       resolved.set(key, scope)
       return scope
     },

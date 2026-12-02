@@ -38,7 +38,30 @@ export interface Engine extends PlurClient {
   trustSupport(): Promise<'ok' | 'no-engine' | 'no-trust'>
   /** The folder map's decision for a session folder (security audit 2026-11-06). */
   forFolder(cwd: string | undefined): Promise<FolderMemory>
+  /**
+   * Why `plur rescope --to <scope>` would refuse `scope` as a target, or undefined when it
+   * accepts it (#2002 item 10). Asks core's own target check (`_rescopeRoute`) so the
+   * plugin and the CLI apply one rule. Undefined when the engine cannot say.
+   */
+  scopeRefusal(scope: string): Promise<string | undefined>
+  /**
+   * PLUR's configured `injection_budget` (the store's config.yaml), else core's
+   * `DEFAULT_INJECTION_BUDGET`, else 4000.
+   */
+  injectionBudget(): Promise<number>
+  /** Can the embedding leg answer now? Core's `semanticModelState`; `unknown` when it cannot say. */
+  semanticModelState(): Promise<'ready' | 'cached' | 'missing' | 'unknown'>
 }
+
+/** What core exports that this module uses. */
+interface CoreModule {
+  Plur?: PlurCtor
+  semanticModelState?: () => Promise<'ready' | 'cached' | 'missing' | 'unknown'>
+  DEFAULT_INJECTION_BUDGET?: number
+}
+
+/** Core's default `injection_budget` (#2001), for a core that does not export it yet. */
+export const FALLBACK_INJECTION_BUDGET = 4000
 
 /**
  * Load `@plur-ai/core` and construct the engine, lazily: if core's WASM store
@@ -53,14 +76,15 @@ async function loadEngine(
   config: Config,
   importCore: () => Promise<unknown>,
   warn: (msg: string) => void,
-): Promise<{ plur: Plur; Plur: PlurCtor } | undefined> {
+): Promise<{ plur: Plur; Plur: PlurCtor; core: CoreModule } | undefined> {
   try {
-    const mod = await importCore() as { Plur?: PlurCtor; default?: { Plur?: PlurCtor } }
+    const mod = await importCore() as CoreModule & { default?: CoreModule }
     // Tolerate both a named export and a default-wrapped namespace: bundlers
     // and Node disagree about interop often enough to be worth two lines.
-    const Plur = mod.Plur ?? mod.default?.Plur
+    const core: CoreModule = typeof mod.Plur === 'function' ? mod : (mod.default ?? mod)
+    const Plur = core.Plur
     if (typeof Plur !== 'function') return undefined
-    return { plur: new Plur({ path: config.path }), Plur }
+    return { plur: new Plur({ path: config.path }), Plur, core }
   } catch (error) {
     warn(`[plur] memory engine unavailable, continuing without memory: ${error}`)
     return undefined
@@ -82,7 +106,7 @@ export function createEngine(
   importCore: () => Promise<unknown> = () => import('@plur-ai/core'),
   warn: (msg: string) => void = (msg) => console.warn(msg),
 ): Engine {
-  let pending: Promise<{ plur: Plur; Plur: PlurCtor } | undefined> | undefined
+  let pending: Promise<{ plur: Plur; Plur: PlurCtor; core: CoreModule } | undefined> | undefined
   const loaded = () => (pending ??= loadEngine(config, importCore, warn))
   const engine = async (): Promise<PlurClient | undefined> => (await loaded())?.plur
 
@@ -96,6 +120,37 @@ export function createEngine(
       const plur = await engine()
       if (!plur) return 'no-engine'
       return typeof plur.isDirectoryTrusted === 'function' ? 'ok' : 'no-trust'
+    },
+    scopeRefusal: async (scope) => {
+      const plur = await engine() as (PlurClient & { _rescopeRoute?: (target: string) => unknown; reloadConfigIfChanged?: () => void }) | undefined
+      if (typeof plur?._rescopeRoute !== 'function') return undefined
+      try {
+        // As rescope() does: a store registered after startup is a valid target.
+        plur.reloadConfigIfChanged?.()
+        plur._rescopeRoute(scope)
+        return undefined
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+      }
+    },
+    injectionBudget: async () => {
+      const core = await loaded()
+      const fallback = core?.core.DEFAULT_INJECTION_BUDGET ?? FALLBACK_INJECTION_BUDGET
+      try {
+        // The raw config value: core's own `injectionBudget()` folds an unset key
+        // into the default of whichever core is installed.
+        const configured = (core?.plur as { config?: { injection_budget?: unknown } } | undefined)?.config?.injection_budget
+        return typeof configured === 'number' && configured > 0 ? configured : fallback
+      } catch {
+        return fallback
+      }
+    },
+    semanticModelState: async () => {
+      try {
+        return (await (await loaded())?.core.semanticModelState?.()) ?? 'unknown'
+      } catch {
+        return 'unknown'
+      }
     },
     trusts: async (dir) => {
       try {

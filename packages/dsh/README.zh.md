@@ -21,10 +21,10 @@ DeepSeek Harness 每次开启新会话时对你一无所知。你得把昨天已
 
 | | |
 |---|---|
-| DeepSeek Harness | `0.1.0-rc.6` 及 `0.1.x` 线上的后续版本（`^0.1.0-rc.6`） |
+| DeepSeek Harness | `0.1.x`（自 `0.1.0-rc.6`）及 `0.2.x`（自 `0.2.2-rc.5`）（`^0.1.0-rc.6 \|\| ^0.2.2-rc.5`） |
 | Cordis | `^4.0.1` |
 | Node | 20、22、24、26（四个版本均在 CI 中测试） |
-| 最近验证 | dsh `0.1.0-rc.6`，2026-08-15 |
+| 最近验证 | dsh `0.2.2-rc.5`（pnpm 12，Node 24，Linux x64），2026-12-02，使用本地桩模型（非真实 DeepSeek 模型）；dsh `0.1.0-rc.6`，2026-08-15。详见英文 README |
 
 dsh 仍处于 1.0 之前且演进很快。peer 版本范围使用 caret，以便本插件能随该版本线
 继续安装；如果未来某个版本改变了宿主契约，本插件会退化为「无记忆」，而不会让你
@@ -33,7 +33,7 @@ dsh 仍处于 1.0 之前且演进很快。peer 版本范围使用 caret，以便
 ## 安装
 
 ```sh
-dsh plugin --profile web add @plur-ai/dsh
+dsh plugin --profile web add @plur-ai/dsh '--allow-build=!better-sqlite3,!onnxruntime-node,!protobufjs'
 ```
 
 就这样。重启 `dsh`，你的 agent 就有记忆了。
@@ -178,14 +178,15 @@ plur:
 
 ## 配置
 
-所有设置位于 `$DSH_HOME/settings.yaml`（通常是 `~/.dsh/settings.yaml`）的 `plur` 命名空间下。
+dsh 0.2.x：设置写在 profile 的 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中 `plur` 行的 `config` 下；`scope` 与 `path` 仍会依次回退到 `$DSH_HOME/settings.yaml`、`settings.yaml.imported` 的 `plur:` 段，以及 `PLUR_SCOPE` / `PLUR_PATH`。dsh 0.1.x：所有设置位于 `$DSH_HOME/settings.yaml`（通常是 `~/.dsh/settings.yaml`）的 `plur` 命名空间下。
 
 | 配置项 | 默认值 | 含义 |
 |---|---|---|
 | `path` | `~/.plur` | 存储位置 |
 | `scope` | 自动派生 | 本 harness 可读写的记忆 scope；省略时按工作区派生 |
 | `injectionMode` | `content` | `content` 注入记忆；`off` 关闭注入 |
-| `injectionBudget` | `2000` | 注入块的近似 token 上限 |
+| `injectionBudget` | PLUR 的 | 注入块 token 上限的显式覆盖；未设置时使用 PLUR 自身的 `injection_budget`（未设置则为 core 默认值 4000） |
+| `injectionFirstTurn` | `auto` | `wait`：agent 的首次提示组装等待召回（最长 `timeoutMs`）；`skip`：不等待；`auto`：headless 或 stdin 非终端时等待 |
 | `refreshIntervalMs` | `0` | 两次召回之间的下限；`0` 表示每轮一次 |
 | `autoLearn` | `true` | 检测你消息中的纠正并存储 |
 | `autoCapture` | `true` | 在轮次结束时记录情节摘要 |
