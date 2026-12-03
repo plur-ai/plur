@@ -257,6 +257,31 @@ ever falls back to `global`.
 default write scope, read by core: as in every other PLUR integration it
 outranks the workspace `.plur.yaml` and the configured `scope`.
 
+**Folders where memory is off, or not decided yet.** dsh follows your folder
+map (`~/.plur/folders.yaml`, managed with `plur folders`), the same policy as
+the MCP server and the other harness plugins, resolved for each session's
+working folder:
+
+- `on`, or a folder with a PLUR project marker such as a `.plur.yaml`: memory
+  works as described above.
+- `off`: nothing is read or written; the memory tools say PLUR is off here.
+- **Not decided yet** (`ask`: a folder with no entry and no PLUR project
+  marker, or one set with `--ask`): also nothing is read or written. The memory
+  tools say there is no decision yet, and the prompt carries a one-line notice
+  instead of memories. dsh does not ask the folder question itself; decide from
+  a terminal, and the next prompt in that folder follows it:
+
+  ```bash
+  plur folders set /path/to/project --on    # memory on here
+  plur folders set /path/to/project --off   # keep it off here
+  ```
+
+  With a store other than `~/.plur`, add `--path <store>` (`plur --path <store> folders set ...`).
+- A folder map that cannot be read: off everywhere until it is fixed
+  (`plur folders repair` shows the change and asks first).
+
+`plur folders list` shows every decision.
+
 ## Configuration
 
 **dsh 0.2.x:** settings are the `plur` row's `config` in the profile's

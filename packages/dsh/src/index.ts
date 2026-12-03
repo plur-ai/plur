@@ -105,6 +105,8 @@ interface AgentState {
   refreshing: boolean
   /** Set at the agent's first prompt assembly: only that one may wait for recall. */
   assembled: boolean
+  /** The first assembly's recall while it runs: an overlapping first assembly waits for it too. */
+  firstRecall?: Promise<void>
 }
 
 /**
@@ -177,8 +179,12 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
   const live = new Map<string, AgentState>()
   /** User messages claimed for an agent's next step, before they reach its session log. */
   const claimed = new Map<string, unknown[]>()
-  /** Recently disposed agents: an assembly for one must not start a fresh first-turn recall. */
-  const disposed = new Set<string>()
+  /**
+   * Disposed agent OBJECTS: a late assembly for one must not start a fresh
+   * first-turn recall. Keyed by object, not id: a host may start a new agent
+   * under a disposed id, and that agent's first prompt needs its memory (4-F2).
+   */
+  const disposed = new WeakSet<object>()
   // ONE queue for the plugin's ENGRAM WRITES (learn, capture, tools), so OUR
   // writes do not interleave; store correctness is core's `_withStoreLock`.
   // `refreshBlock`'s per-turn `injectHybrid` (also a write) stays outside it,
@@ -287,8 +293,6 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
       const state = trackAgent(agentId)
       // The step's messages are now in the decision; drop the claimed copies.
       claimed.delete(agentId)
-      // A stepping agent is live again, even under a disposed id a host reused.
-      disposed.delete(agentId)
       // An in-flight refresh means the store is slower than the user is typing.
       // Skipping is right: guard() times a call out but cannot CANCEL the work
       // behind it, so launching another would pile real work up in the host.
@@ -326,12 +330,20 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
         const agent = context?.agent
         const agentId = agent?.id
         if (agentId === undefined || !Array.isArray(result?.sections)) return result
-        if (disposed.has(agentId) || live.get(agentId)?.assembled === true || firstTurn() !== 'wait') return result
-        const state = trackAgent(agentId)
-        state.assembled = true
-        counters.bump('refresh_attempted')
-        const generation = ++state.generation
-        await refreshBlock(agentId, agent, currentTurn(agent), claimed.get(agentId) ?? [], generation, true)
+        if (disposed.has(agent as object) || firstTurn() !== 'wait') return result
+        const existing = live.get(agentId)
+        if (existing?.assembled === true) {
+          // Another first assembly of this agent is still waiting (4-F3): wait for the same recall.
+          if (!existing.firstRecall) return result
+          await existing.firstRecall
+        } else {
+          const state = trackAgent(agentId)
+          state.assembled = true
+          counters.bump('refresh_attempted')
+          const generation = ++state.generation
+          state.firstRecall = refreshBlock(agentId, agent, currentTurn(agent), claimed.get(agentId) ?? [], generation, true)
+          try { await state.firstRecall } finally { state.firstRecall = undefined }
+        }
         const text = cache.read(agentId)
         return { ...result, sections: result.sections.map(section => section?.name === SECTION_NAME ? { ...section, text } : section) }
       } catch {
@@ -346,8 +358,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
     const agentId = payload?.agent?.id
     if (agentId === undefined) return
     releaseAgent(agentId)
-    disposed.add(agentId)
-    if (disposed.size > MAX_TRACKED_AGENTS) disposed.delete(disposed.values().next().value as string)
+    if (typeof payload.agent === 'object' && payload.agent !== null) disposed.add(payload.agent)
   })
 
   /**
@@ -420,7 +431,8 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
       const events = agent?.session?.events ?? []
       // security audit 2026-11-06: an `off` folder renders an empty block, not the cached one.
       const memory = await memoryFor(agent)
-      if (memory.off) return ''
+      // An undecided folder carries a one-line notice instead (no store read).
+      if (memory.off) return memory.notice ?? ''
       const plur = memory.plur
       const query = recallQueryFrom(events, turn, proposed)
       if (!query) return undefined
