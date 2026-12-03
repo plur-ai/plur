@@ -112,6 +112,17 @@
 
 ### Fixes
 
+- A sign-in through an organisation's installer replaces the per-scope
+  entries an earlier setup left for the same server (one per team or project,
+  each with its own sign-in token), for the scopes the new key was granted.
+  Their `covers`, `description` and `sensitivity` move into the server entry,
+  after the installer's backup of `config.yaml`. Until now only the personal
+  entry was replaced, so each team scope was asked twice and one request
+  failed once the old token expired. `plur doctor` names such entries and the
+  fix. `plur login` leaves them as before. (#1954)
+- **`plur doctor` in a remote-only folder** (#1976). The queue check was always could-not-check there, so the
+  server entry and doctor's overall result were false on every healthy install. It now reads the folder's own
+  queued saves: ok when none is waiting for the server, fail when one is.
 - **The reranker no longer runs out of memory on a long candidate** (#2007). With the bge-reranker-v2-m3 reranker
   on, one recall could use tens of gigabytes and be killed by the kernel: all 50 candidates were tokenized in one
   batch with no length cap, so one long engram padded every pair to the tokenizer's 8192-token ceiling. The
@@ -319,14 +330,6 @@ questions on two test sets (0.23: 1 and 15). Full notes:
   hooks step is skipped, the file is named and left as it was. (#1897)
 - The MCP server skips the hooks step instead of crashing on a malformed or
   null hooks section. (#1352)
-- A sign-in through an organisation's installer replaces the per-scope
-  entries an earlier setup left for the same server (one per team or project,
-  each with its own sign-in token), for the scopes the new key was granted.
-  Their `covers`, `description` and `sensitivity` move into the server entry,
-  after the installer's backup of `config.yaml`. Until now only the personal
-  entry was replaced, so each team scope was asked twice and one request
-  failed once the old token expired. `plur doctor` names such entries and the
-  fix. `plur login` leaves them as before. (#1954)
 - Releases stage npm packages for passkey approval instead of publishing
   directly. (#1904)
 - Test isolation and cleanup fixes for Codex and doctor tests, and planted-bug
