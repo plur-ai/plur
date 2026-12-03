@@ -3,7 +3,7 @@
   "manifest_version": "0.3",
   "name": "plur",
   "display_name": "PLUR Memory",
-  "version": "0.24.0",
+  "version": "0.24.1",
   "description": "Memory you own for Claude. Corrections, preferences and conventions carry over between conversations, on your computer or on your organisation's PLUR server.",
   "long_description": "PLUR keeps memory notes (engrams) and finds them again when they are relevant. With no settings, notes are plain YAML files in ~/.plur on this computer. With your organisation's PLUR server address and key, Claude Desktop signs in to it the way `plur login` does and can share notes with your team; with remote-only memory switched on, notes from Claude Desktop are kept only on the team server.",
   "author": {
