@@ -26,7 +26,7 @@
  *
  * @module
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -83,6 +83,9 @@ let scopeBeta: string
 
 beforeAll(async () => {
   storePath = mkdtempSync(join(tmpdir(), 'plur-hc-'))
+  // The folder policy: an undecided folder stays off, so the test workspaces are decided on.
+  writeFileSync(join(storePath, 'folders.yaml'), ['version: 1', 'folders:',
+    ...['/tmp/alpha', '/tmp/beta', '/tmp/hc'].flatMap(p => [`  - path: ${p}`, '    plur: on']), ''].join('\n'))
   const { Plur } = await import('@plur-ai/core') as { Plur: new (o: { path: string }) => {
     learn: (s: string, c: { scope: string }) => Promise<unknown>
   } }
