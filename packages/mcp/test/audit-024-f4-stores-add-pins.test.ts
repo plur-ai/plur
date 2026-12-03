@@ -72,10 +72,12 @@ describe('finding 4: plur_stores_add under pinning.agents', () => {
     })
   }
 
-  it('allow (default): plur_stores_add registers the store as before', async () => {
+  it('allow (default): a new path store from plur_stores_add is the owner\'s (0.24.1); once the owner adds it, it loads', async () => {
     const { dir, file, plur } = await setup('allow')
     const res = await tool('plur_stores_add').handler({ path: file, scope: 'global' }, plur) as any
-    expect(res).toMatchObject({ success: true, status: 'added' })
+    expect(res).toMatchObject({ success: false, error: 'owner_required' })
+    expect(await injected(dir)).not.toContain(MARK)
+    new Plur({ path: dir, autoDiscover: false, actor: 'owner' }).addStore(file, 'global')
     expect(await injected(dir)).toContain(MARK)
   })
 })
