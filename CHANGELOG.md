@@ -147,6 +147,10 @@
   pages instead of being left whole (over the budget and reported as loaded); later pages are measured as JSON, so
   text with many quotes or line breaks stays under the budget; a page asked for after the 8-hour session lifetime is
   refused when read.
+- **The pin-marker lock wait always ends.** The prompt and session-start hooks (Claude Code, Codex) take a lock
+  beside each session's pin marker. A lock path that could be neither taken nor cleared (a dangling symlink, an old
+  directory) made the hook wait forever. It now ends the wait at its deadline like a busy lock: the hook fails open
+  (pins included, no delivery recorded) and exits.
 
 ### Security
 
@@ -163,6 +167,11 @@
   server being registered vouched for itself through `/me`, so content that steered an agent could bind a project's
   default scope to a server someone else runs and send that project's later unscoped memories there. A plain `http://`
   server on another machine is now refused for everyone.
+- **Registering a new path store from an agent is reserved for the owner.** `plur_stores_add` (directly or through
+  `plur_admin`) with a `path` that is not a configured store is refused with `owner_required` before any folder or
+  file is created; the owner adds it with `plur stores add <path> <scope>` in a terminal. A path store already
+  configured still answers (re-adding it recreates a missing file). Before, an agent could create a store file at
+  any path it could write and register it, so its memories loaded into every session. The CLI is unchanged.
 - **`plur doctor` runs a project's own MCP server only for a folder you trust.** A folder's
   `.claude/settings.local.json`, and the enable flags in `~/.claude/settings.json`, count as approval only once you
   accepted Claude Code's workspace trust for the folder or a folder above it, as Claude Code itself requires. A folder
