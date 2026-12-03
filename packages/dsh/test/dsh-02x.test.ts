@@ -296,6 +296,8 @@ describe('item 10: one scope rule, core\'s isStorelessScope (#2003)', () => {
     apply(ctx, cfg({ path: store, autoLearn: false, autoCapture: false, ...config }))
     const workspace = join(store, 'ws')
     mkdirSync(workspace, { recursive: true })
+    // The folder policy: an undecided folder stays off, so the workspace is decided on.
+    writeFileSync(join(store, 'folders.yaml'), `version: 1\nfolders:\n  - path: ${workspace}\n    plur: on\n`)
     const out = await tools.get('plur_learn')!.execute({ statement }, { agent: fakeAgent('learner', workspace), signal: new AbortController().signal })
     expect(JSON.stringify(out)).not.toMatch(/unavailable/i)
     const { Plur } = await import('@plur-ai/core')

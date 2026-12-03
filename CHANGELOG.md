@@ -139,6 +139,10 @@
   `plur_learn` reply and the session-start outbox lines now say to put a working key (or server address) in the PLUR
   extension's settings and restart Claude Desktop, or name a PLUR tool. They no longer point a Desktop user at
   `plur login`, `config.yaml` or `plur outbox --flush`. Terminal wording is unchanged.
+- **`@plur-ai/dsh`: a new agent under a reused agent id gets memory in its first prompt.** When the host disposed
+  an agent and started a new one with the same id, the new agent's first prompt went out without the memory block
+  (a one-turn headless run under that id got no memory). Two first prompts assembled at the same time for one agent
+  now both carry the block; before, the second went without it.
 - **Session start paging** (#1045 follow-up). One memory longer than the 20,000-character budget is split across
   pages instead of being left whole (over the budget and reported as loaded); later pages are measured as JSON, so
   text with many quotes or line breaks stays under the budget; a page asked for after the 8-hour session lifetime is
@@ -172,6 +176,16 @@
   `.claude/settings.local.json`, and the enable flags in `~/.claude/settings.json`, count as approval only once you
   accepted Claude Code's workspace trust for the folder or a folder above it, as Claude Code itself requires. A folder
   that arrived with its own `.git` (an archive or copy of a working copy) could otherwise approve its own server.
+
+- **`@plur-ai/dsh`: an undecided folder stays off until you decide.** The folder map's `ask` (every folder with no
+  entry in `folders.yaml` and no PLUR project marker such as a `.plur.yaml`, and any folder set with `plur folders set <folder> --ask`)
+  was treated like `on`: personal memories were injected and recalled, and corrections and captures were saved,
+  before the user had decided. dsh now follows the same policy as the MCP server and the other harness plugins:
+  in an undecided folder it reads and writes nothing, the memory tools answer that there is no decision yet and
+  name the terminal command (`plur folders set <folder> --on`, or `--off`), and the prompt carries a one-line
+  notice saying so. dsh does not show the folder question itself. Check after upgrading: a project you use with
+  dsh that has no folder decision and no `.plur.yaml` gets no memory until you run that command at a terminal. Headless agents and containers decide at provisioning
+  time instead: a `.plur.yaml` in the workspace, or a `folders.yaml` written into the image (the dsh README shows both).
 
 ### Deprecated
 

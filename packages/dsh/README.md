@@ -257,6 +257,54 @@ ever falls back to `global`.
 default write scope, read by core: as in every other PLUR integration it
 outranks the workspace `.plur.yaml` and the configured `scope`.
 
+**Folders where memory is off, or not decided yet.** dsh follows your folder
+map (`~/.plur/folders.yaml`, managed with `plur folders`), the same policy as
+the MCP server and the other harness plugins, resolved for each session's
+working folder:
+
+- `on`, or a folder with a PLUR project marker such as a `.plur.yaml`: memory
+  works as described above.
+- `off`: nothing is read or written; the memory tools say PLUR is off here.
+- **Not decided yet** (`ask`: a folder with no entry and no PLUR project
+  marker, or one set with `--ask`): also nothing is read or written. The memory
+  tools say there is no decision yet, and the prompt carries a one-line notice
+  instead of memories. dsh does not ask the folder question itself. There are
+  two ways to decide:
+
+  - **Interactive** (you at a terminal): `plur folders set` works only from an
+    interactive terminal, and the next prompt in that folder follows it:
+
+    ```bash
+    plur folders set /path/to/project --on    # memory on here
+    plur folders set /path/to/project --off   # keep it off here
+    ```
+
+    With a store other than `~/.plur`, add `--path <store>` (`plur --path <store> folders set ...`).
+  - **Headless agents and containers** (no terminal; `plur folders set` refuses
+    there): decide at provisioning time. Either put a `.plur.yaml` in the
+    agent's workspace (an empty file is enough; it also covers subfolders, up
+    to the repository root), or write the folder map into the image or volume
+    before dsh starts, `<store>/folders.yaml`:
+
+    ```yaml
+    version: 1
+    folders:
+      - path: /workspace
+        plur: on
+        trusted: true   # only if the workspace's .plur.yaml settings should apply
+    ```
+
+    A `.plur.yaml` that names a `scope` turns memory on either way, but its
+    scope is used only for a trusted folder (`trusted: true` above, or
+    `plur trust <dir>` at a terminal); until then writes go to the workspace's
+    derived scope and dsh logs a warning saying so. To set the scope without
+    trusting the workspace, use `scope` in the plugin config or `PLUR_SCOPE`
+    (see [Configuration](#configuration)).
+- A folder map that cannot be read: off everywhere until it is fixed
+  (`plur folders repair` shows the change and asks first).
+
+`plur folders list` shows every decision.
+
 ## Configuration
 
 **dsh 0.2.x:** settings are the `plur` row's `config` in the profile's
