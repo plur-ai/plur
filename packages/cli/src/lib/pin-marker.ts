@@ -32,7 +32,8 @@ import { recordHookNote } from './hook-runs.js'
  *   subagent's delivery must not make the main context drop its pins, nor
  *   the main delivery the subagent's. A subagent-descended event without an
  *   agent id always includes the pins and records nothing.
- * - Read-check-write is compare-and-swap under `<marker>.lock` (H8).
+ * - Read-check-write is compare-and-swap under `<marker>.lock` (H8), except
+ *   a bump that timed out on the lock (see bumpPinEpoch).
  *
  * Keyed on the payload `session_id` (plus `agent_id` for a subagent) only. No session id means no marker and
  * pins included — never a ppid key, which changes on every hook process.
@@ -135,7 +136,13 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
-/** Take `<marker>.lock` within `waitMs`; returns the release, or null when busy. */
+/**
+ * Take `<marker>.lock` within `waitMs`; returns the release, or null when busy.
+ * Every path through the loop checks the deadline: a lock path that can be
+ * neither taken nor cleared (a dangling symlink, which stat cannot follow; a
+ * directory, which unlink cannot remove) ends the wait like a busy lock, and
+ * the caller fails open.
+ */
 function lockMarker(path: string, waitMs: number): (() => void) | null {
   const lock = `${path}.lock`
   const until = Date.now() + Math.max(0, waitMs)
@@ -146,9 +153,11 @@ function lockMarker(path: string, waitMs: number): (() => void) | null {
       return () => { try { unlinkSync(lock) } catch { /* gone */ } }
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') return null
+      let cleared = false
       try {
-        if (Date.now() - statSync(lock).mtimeMs > MARKER_LOCK_STALE_MS) { unlinkSync(lock); continue }
-      } catch { continue /* released in between */ }
+        if (Date.now() - statSync(lock).mtimeMs > MARKER_LOCK_STALE_MS) { unlinkSync(lock); cleared = true }
+      } catch { /* released in between, or cannot be cleared: wait and retry */ }
+      if (cleared && Date.now() < until) continue
     }
     if (Date.now() >= until) return null
     sleepSync(10)
@@ -161,6 +170,9 @@ function lockMarker(path: string, waitMs: number): (() => void) | null {
  * `forceOnTimeout` is false, or when the write failed — then the marker is
  * removed and a hook-runs note says why, H13). By default a bump that cannot take the lock in
  * `lockWaitMs` writes anyway: a bump fails toward re-delivering the pins.
+ * That unlocked write is outside H8: a delivery still holding the lock past
+ * `lockWaitMs` (normally held for microseconds) can write its old epoch over
+ * it, and that context then goes without its pins until the next bump.
  */
 export function bumpPinEpoch(sessionId: unknown, opts: { lockWaitMs?: number; forceOnTimeout?: boolean; notesRoot?: string } = {}): PinMarker | null {
   if (typeof sessionId !== 'string' || !sessionId) return null
