@@ -2,6 +2,13 @@
 
 ## 0.24.1
 
+PLUR is now a Claude Desktop extension.
+
+- One-file install, no config
+- Sign in with your server URL
+- Same pins in every harness
+- DeepSeek Harness 0.2 and new Hermes
+
 ### Changes
 
 - **Same pins and injection budget in every harness** (#2001). The default `injection_budget` is now 4000 tokens
