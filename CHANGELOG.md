@@ -175,7 +175,8 @@
   in an undecided folder it reads and writes nothing, the memory tools answer that there is no decision yet and
   name the terminal command (`plur folders set <folder> --on`, or `--off`), and the prompt carries a one-line
   notice saying so. dsh does not show the folder question itself. Check after upgrading: a project you use with
-  dsh that has no folder decision and no `.plur.yaml` gets no memory until you run that command.
+  dsh that has no folder decision and no `.plur.yaml` gets no memory until you run that command at a terminal. Headless agents and containers decide at provisioning
+  time instead: a `.plur.yaml` in the workspace, or a `folders.yaml` written into the image (the dsh README shows both).
 
 ### Deprecated
 
