@@ -4794,7 +4794,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
     {
       name: 'plur_stores_add',
-      description: 'Register an additional engram store. Either filesystem (path) or remote (url+token, e.g. PLUR Enterprise). One remote URL can host multiple scopes — call once per team scope you are authorized for; each registers independently. Returns status: "added" or "already_registered". A remote url must be a server already configured (add another scope or rotate its key); a new server is registered by the owner with `plur stores add --url` in a terminal (error owner_required). Under pinning.agents request or deny, registering any new store is reserved for the owner (error pin_denied).',
+      description: 'Register an additional engram store. Either filesystem (path) or remote (url+token, e.g. PLUR Enterprise). One remote URL can host multiple scopes — call once per team scope you are authorized for; each registers independently. Returns status: "added" or "already_registered". A remote url must be a server already configured (add another scope or rotate its key); a new server is registered by the owner with `plur stores add --url` in a terminal (error owner_required). Likewise a path must be a store already configured; a new path store is registered by the owner with `plur stores add <path> <scope>` (error owner_required). Under pinning.agents request or deny, registering any new store is reserved for the owner (error pin_denied).',
       annotations: { title: 'Add store', destructiveHint: false, idempotentHint: true },
       inputSchema: {
         type: 'object',
@@ -4828,13 +4828,15 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         // being registered, so it cannot tell the owner's server from an
         // attacker's: a server not configured yet is refused (owner_required,
         // security audit 2026-12, run 3); the owner adds it with
-        // `plur stores add --url`.
+        // `plur stores add --url`. A new path store is the owner's too (0.24.1
+        // review): it creates a file and adds a source of rows; the owner adds
+        // it with `plur stores add <path> <scope>`. A configured path still answers.
         if (url && !token) return { error: 'A remote store needs a token that the server accepts (token is required with url).' }
         let result: { status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string; token_scopes?: string[] }
         try {
           result = url
             ? await plur.addRemoteStore({ url, token: token!, scope: requestedScope, requireConfiguredServer: true, shared: args.shared as boolean | undefined, readonly: args.readonly as boolean | undefined })
-            : plur.addStore(path ?? '', requestedScope, { shared: args.shared as boolean | undefined, readonly: args.readonly as boolean | undefined })
+            : plur.addStore(path ?? '', requestedScope, { requireConfiguredPath: true, shared: args.shared as boolean | undefined, readonly: args.readonly as boolean | undefined })
         } catch (err) {
           // Under pinning.agents request/deny, registering a NEW store is an
           // owner action: a store's pinned rows load into every session.

@@ -107,6 +107,10 @@ export interface ConfigStoresMethods {
        *  is refused with PinDeniedError when `pinning.agents` restricts the
        *  caller: a store's rows load with their pins. */
       actor?: PinActor
+      /** Refuse a NEW path store (code `owner_required`) before anything is
+       *  created; an already-registered path still answers. Set by the MCP
+       *  tool: a path store is a new source of rows, which only the owner adds. */
+      requireConfiguredPath?: boolean
     }): {
     status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string
     /** On `token_rotated` for a scope of a server entry: every scope
@@ -448,6 +452,10 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
        *  is refused with PinDeniedError when `pinning.agents` restricts the
        *  caller: a store's rows load with their pins. */
       actor?: PinActor
+      /** Refuse a NEW path store (code `owner_required`) before anything is
+       *  created; an already-registered path still answers. Set by the MCP
+       *  tool: a path store is a new source of rows, which only the owner adds. */
+      requireConfiguredPath?: boolean
     }): {
     status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string
     /** On `token_rotated` for a scope of a server entry: every scope
@@ -576,6 +584,15 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     const authority: StoreWriteAuthority = { kind: 'caller', actor: options?.actor }
     const decision = this._pinDecisionFor(authority.actor)
     if (decision !== 'allow') throw new PinDeniedError(null, 'stores.add', storeRegistrationRefusal(decision))
+    // 0.24.1 review: through the MCP tool, registering a new path store is
+    // the owner's action, as registering a new server is. Refused here, before
+    // the store file or its folders are created.
+    if (!isRemote && options?.requireConfiguredPath === true) {
+      throw new AddRemoteStoreError('owner_required',
+        `registering a new path store is reserved for the owner. Nothing was changed. ` +
+        `The owner runs \`plur stores add ${/^[A-Za-z0-9._~/-]{1,500}$/.test(storePath) ? storePath : '<path>'} ${scope}\` in a terminal; ` +
+        `after that, this store can be used here.`)
+    }
 
     // Different endpoint, same scope: forbid by default to prevent
     // silent ambiguity ("which store does scope X belong to?"). Override
