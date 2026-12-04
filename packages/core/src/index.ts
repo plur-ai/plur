@@ -50,7 +50,7 @@ import {
 } from './remote-recall.js'
 import type { PlurConfig, StoreEntry } from './schemas/config.js'
 import type { Engram } from './schemas/engram.js'
-import { isLocalOnlyScope } from './scope-target.js'
+import { isLocalOnlyScope, readOperatorScope } from './scope-target.js'
 import { isSharedScope } from './scope-util.js'
 import { SessionScopeRegistry } from './session-scopes.js'
 import { resolveScopeTarget } from './store-resolver.js'
@@ -166,7 +166,7 @@ export { computeReceipt } from './receipt.js'
 export type { Receipt, ReceiptInput, ReceiptTopEntry } from './receipt.js'
 export { ScopeMetadataSchema, ScopeSensitivitySchema, SENSITIVITY_CATEGORIES, type ScopeMetadata, type ScopeSensitivity, type SensitivityCategory } from './schemas/scope-metadata.js'
 export { decideAutoRoute, rankScopes, SCOPE_MATCH_THRESHOLD, SUGGEST_DISPLAY_MIN_CONFIDENCE, WEIGHT_TAG, type AutoRouteDecision, type DecideAutoRouteOptions, type RankScopesOptions, type ScopeCandidate, type ScopeSignals, type ScopeSource } from './scope-routing.js'
-export { assertScopeNamesATarget, isLocalOnlyScope, personalStoreEntry } from './scope-target.js'
+export { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, operatorScopeProblem, personalStoreEntry, readOperatorScope, STORELESS_SCOPE_FAMILIES } from './scope-target.js'
 export { recallAuto, type AutoSearchResult, type SearchStrategy } from './search-orchestrator.js'
 export { detectPromptInjection, detectSecrets, detectSensitive, sensitivityCategory } from './secrets.js'
 export { buildSessionManifest, canonicalManifestBytes, computeRecordHash, RECORD_HASH_FIELDS, SESSION_MANIFEST_SCHEMA, verifySessionManifest, type ManifestCheck, type ManifestEntry, type ManifestRole, type ManifestVerification, type SessionManifest, type WormPutResult, type WormStore } from './session-manifest.js'
@@ -272,7 +272,7 @@ export {
     CAPSULE_MAGIC_HEX, CAPSULE_SIZE_LIMITS, CapsuleHeaderSchema, ED25519_SIG_LEN, FORMAT_VERSION_V1, hasFlag, ManifestSummarySchema, parseCapsulePreamble, PayloadDescriptorSchema, PREAMBLE_LEN, ProducerSchema, serializeCapsulePreamble, SignerSchema, SUPPORTED_FORMAT_VERSIONS
 } from './schemas/capsule.js'
 export type { CapsuleHeader, CapsulePreamble, ManifestSummary, PayloadDescriptor, Producer, Signer } from './schemas/capsule.js'
-export { ServerStoreEntrySchema } from './schemas/config.js'
+export { ServerStoreEntrySchema, DEFAULT_INJECTION_BUDGET } from './schemas/config.js'
 export {
   resolveInjectionOverhaul, resolvePinningConfig, resolveConsolidateConfig, resolveLearnConfig, invalidOverhaulConfigKeys,
   INJECTION_OVERHAUL_DEFAULTS, PINNING_DEFAULTS, CONSOLIDATE_DEFAULTS, LEARN_DEFAULTS,
@@ -526,6 +526,12 @@ export class Plur {
   /** @internal */ _llmDisabledUntil: number | null = null
   /** Per-session default write scopes; see `session-scopes.ts`. */
   /** @internal */ _sessionScopes = new SessionScopeRegistry()
+  /**
+   * The operator's default write scope (`PLUR_SCOPE`, #2003), read once here,
+   * when the instance starts. Unscoped writes go to it ahead of the session
+   * scope and auto-routing; see `_guardSensitiveScope`.
+   */
+  /** @internal */ readonly _operatorScope: string | null = readOperatorScope()
   /**
    * The calling client for the current request, per instance (#1470). Entered
    * only through the static `Plur.withRuntime`, never a prototype method: every

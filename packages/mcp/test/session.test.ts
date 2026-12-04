@@ -349,6 +349,11 @@ describe('Session & store tools', () => {
     mkdirSync(storeDir, { recursive: true })
     writeFileSync(storePath, '')
 
+    // 0.24.1: a NEW path store from the tool is the owner's to register.
+    const refused = await callTool('plur_stores_add', { path: storePath, scope: 'space:test', shared: true }) as any
+    expect(refused).toMatchObject({ success: false, error: 'owner_required' })
+    // Once the owner registered it (core, as `plur stores add` does), the tool answers for it.
+    plur.addStore(storePath, 'space:test', { shared: true })
     const result = await callTool('plur_stores_add', {
       path: storePath,
       scope: 'space:test',
@@ -365,10 +370,10 @@ describe('Session & store tools', () => {
     expect(before.count).toBe(1) // Primary only
     expect(before.stores[0].scope).toBe('global')
 
-    // Add a store
+    // Add a store (as the owner: a new path store is not the tool's to add, 0.24.1)
     const storePath = join(dir, 'extra-engrams.yaml')
     writeFileSync(storePath, '')
-    await callTool('plur_stores_add', { path: storePath, scope: 'project:test' })
+    plur.addStore(storePath, 'project:test')
 
     // Re-create plur to reload config
     plur = new Plur({ path: dir })

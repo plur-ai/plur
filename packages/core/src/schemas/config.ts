@@ -332,10 +332,16 @@ export function invalidOverhaulConfigKeys(raw: unknown): string[] {
   return out
 }
 
+/**
+ * The injection budget, in tokens, when config.yaml sets no `injection_budget`
+ * (#2001: one default for every harness; it was 2000).
+ */
+export const DEFAULT_INJECTION_BUDGET = 4000
+
 export const PlurConfigSchema = partialKeepAbsent(z.object({
   auto_learn: z.boolean().default(true),
   auto_capture: z.boolean().default(true),
-  injection_budget: z.number().default(2000),
+  injection_budget: z.number().default(DEFAULT_INJECTION_BUDGET),
   decay_enabled: z.boolean().default(true),
   decay_threshold: z.number().default(0.15),
   packs: z.array(z.string()).default([]),
@@ -354,7 +360,7 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
      * two-tier model). The hard tier is a sub-cap inside the pinned quota, so
      * it is bounded to [0, 1] and can never exceed it; soft pins get what the
      * hard tier leaves. Default 0.5 — at the default `injection_budget` of
-     * 2000 and `pinned_ratio` of 0.5, a 500-token hard tier.
+     * 4000 and `pinned_ratio` of 0.5, a 1000-token hard tier.
      */
     pinned_hard_ratio: z.number().min(0).max(1).default(0.5),
     // ── Retrieval and injection overhaul (W1, W5, W8, D4). `.optional()`

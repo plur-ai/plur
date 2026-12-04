@@ -33,7 +33,7 @@ logger = logging.getLogger("plur_hermes.bridge")
 # therefore uses `--` ONLY for text that begins with "-" (every other query and
 # task keeps its pre-`--` argv), and sends learn/capture text on stdin. The bump
 # itself is release.sh's job (RELEASING.md), not a hand edit.
-_NPX_CLI_VERSION = "0.24.0"
+_NPX_CLI_VERSION = "0.24.1"
 
 _DEFAULT_DEDUP_CACHE_SIZE = 256
 # TTL (seconds) on dedup-cache entries — the in-process half of #120.
@@ -167,7 +167,8 @@ class PlurLockError(PlurBridgeError):
     pass
 
 
-def _run_in_process_group(cmd: list[str], timeout: int, input: str | None = None) -> subprocess.CompletedProcess:
+def _run_in_process_group(cmd: list[str], timeout: int, input: str | None = None,
+                          env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """subprocess.run(timeout=), but killing the whole process group.
 
     subprocess.run's timeout path calls Popen.kill() — SIGKILL to the DIRECT
@@ -198,6 +199,7 @@ def _run_in_process_group(cmd: list[str], timeout: int, input: str | None = None
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
+        env=env,
     ) as proc:
         try:
             stdout, stderr = proc.communicate(input=input, timeout=timeout)
@@ -256,6 +258,26 @@ class PlurBridge:
         self._timeout = int(os.environ.get("PLUR_BRIDGE_TIMEOUT", str(_DEFAULT_TIMEOUT)))
         self._inject_timeout = int(os.environ.get("PLUR_BRIDGE_INJECT_TIMEOUT", str(_DEFAULT_INJECT_TIMEOUT)))
         self._retry_enabled = os.environ.get("PLUR_BRIDGE_RETRY", "true").lower() != "false"
+        # The operator's default scope (#2003), read ONCE, here. Every CLI call
+        # gets this value (or no PLUR_SCOPE at all), so neither a later change
+        # to the process environment nor any tool argument moves the default.
+        # Core applies it to unscoped writes and checks the name with its
+        # scope-name rule (@plur-ai/cli 0.24.1+).
+        raw_scope = os.environ.get("PLUR_SCOPE")
+        self._operator_scope: str | None = raw_scope.strip() if raw_scope and raw_scope.strip() else None
+
+    @property
+    def operator_scope(self) -> str | None:
+        """The PLUR_SCOPE value read when this bridge started, or None."""
+        return self._operator_scope
+
+    def _child_env(self) -> dict[str, str]:
+        """The CLI's environment: the current one with PLUR_SCOPE pinned to the start-time value."""
+        env = dict(os.environ)
+        env.pop("PLUR_SCOPE", None)
+        if self._operator_scope is not None:
+            env["PLUR_SCOPE"] = self._operator_scope
+        return env
 
     @staticmethod
     def _cache_key(normalized: str, scope: str | None) -> str:
@@ -412,8 +434,9 @@ class PlurBridge:
         Lets subprocess.TimeoutExpired and FileNotFoundError propagate (caught
         by call()'s outer layer). All other CLI failures raise PlurBridgeError.
         """
-        result = (_run_in_process_group(cmd, timeout, input=stdin) if stdin is not None
-                  else _run_in_process_group(cmd, timeout))
+        env = self._child_env()
+        result = (_run_in_process_group(cmd, timeout, input=stdin, env=env) if stdin is not None
+                  else _run_in_process_group(cmd, timeout, env=env))
 
         if result.returncode == 2:
             return json.loads(result.stdout) if result.stdout.strip() else {"results": [], "count": 0}
@@ -552,16 +575,24 @@ class PlurBridge:
             args += ["--", query]
         return self.call("recall", args)
 
-    def inject(self, task: str, budget: int = 2000, fast: bool = True) -> dict:
+    def inject(self, task: str, budget: int | None = None, fast: bool = True,
+               pins: bool = True) -> dict:
+        # No budget: no --budget flag, so the CLI uses config.yaml
+        # injection_budget (default 4000), the same budget as every harness
+        # (#2001). pins=False adds --no-pins: the context already holds them.
         # The task is the user's message — data, not argv (audit 1228-c). One
         # that begins with "-" ("--path=/x …") was read by the CLI's global
         # parser: it re-pointed the store, or the CLI exited 1 and the turn had
         # no memory. It travels after "--" (`plur inject` honours it since the
         # release after 0.20.1); every other task keeps its argv shape.
         flag_like = task.lstrip().startswith("-")
-        args = ([] if flag_like else [task]) + ["--budget", str(budget)]
+        args = [] if flag_like else [task]
+        if budget is not None:
+            args += ["--budget", str(budget)]
         if fast:
             args.append("--fast")
+        if not pins:
+            args.append("--no-pins")
         if flag_like:
             args += ["--", task]
         # Short timeout, no retries — inject runs on the pre-LLM blocking path.

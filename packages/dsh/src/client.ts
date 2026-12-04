@@ -57,7 +57,7 @@ export type MemoryFor = (caller?: {
   id?: string
   session?: { header?: { cwd?: string } }
   header?: { cwd?: string }
-}) => Promise<{ off: false; plur?: PlurClient } | { off: true; message: string }>
+}) => Promise<{ off: false; plur?: PlurClient } | { off: true; message: string; notice?: string }>
 
 /** The rating vocabulary core accepts. Note: NOT a number. */
 export type FeedbackSignal = 'positive' | 'negative' | 'neutral'

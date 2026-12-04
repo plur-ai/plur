@@ -1210,7 +1210,8 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
     // An ambiguous/absent session passes NO_SESSION (no session default).
     const session_id = _resolveWriteSession(args, plur)
     const result = await plur.injectHybrid(args.task as string, {
-      budget: args.budget as number | undefined,
+      // #2001: config.yaml `injection_budget` unless the caller gives one.
+      budget: (args.budget as number | undefined) ?? plur.injectionBudget(),
       scope: args.scope as string | undefined,
       source: 'inject',
       session_id,
@@ -1249,7 +1250,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
   // An ambiguous/absent session passes NO_SESSION (no session default).
   const session_id = _resolveWriteSession(args, plur)
   const result = await plur.inject(args.task as string, {
-    budget: args.budget as number | undefined,
+    budget: (args.budget as number | undefined) ?? plur.injectionBudget(),
     scope: args.scope as string | undefined,
     source: 'inject',
     session_id,
@@ -2313,7 +2314,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         properties: {
           task: { type: 'string', description: 'The task description to inject context for' },
           mode: { type: 'string', enum: ['keyword', 'hybrid'], description: 'Selection mode — keyword (default): BM25 only, local store only; hybrid: BM25 + embeddings and the team-store leg, with mode/degraded_reason/remote fields in the reply.' },
-          budget: { type: 'number', description: 'Token budget for injection (default 2000)' },
+          budget: { type: 'number', description: 'Token budget for injection (default: injection_budget in config.yaml, 4000 when unset)' },
           scope: { type: 'string', description: 'Scope filter for engram selection' },
           session_id: { type: 'string', description: 'Session this injection belongs to (from plur_session_start). Optional when one session is open. With none or several open and no session_id, no session default applies and the injection is not attributed to any session.' },
         },
@@ -2330,7 +2331,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         type: 'object',
         properties: {
           task: { type: 'string', description: 'The task description to inject context for' },
-          budget: { type: 'number', description: 'Token budget for injection (default 2000)' },
+          budget: { type: 'number', description: 'Token budget for injection (default: injection_budget in config.yaml, 4000 when unset)' },
           scope: { type: 'string', description: 'Scope filter for engram selection' },
           session_id: { type: 'string', description: 'Session this injection belongs to (from plur_session_start). Optional when one session is open. With none or several open and no session_id, no session default applies and the injection is not attributed to any session.' },
         },
@@ -3965,6 +3966,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         try {
           const result = await plur.injectHybrid(task, {
             scope: tags?.length ? `tags:${tags.join(',')}` : undefined,
+            budget: plur.injectionBudget(), // #2001: the same budget as every harness
             session_id, // stamped on the co_injection provenance event
             source: 'session_start',
             remote_timeout_ms: WARM_REMOTE_RECALL_TIMEOUT_MS, // session_start warm budget
@@ -4007,6 +4009,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           // Fall back to BM25 if hybrid unavailable
           const result = await plur.inject(task, {
             scope: tags?.length ? `tags:${tags.join(',')}` : undefined,
+            budget: plur.injectionBudget(),
             session_id,
             source: 'session_start',
           })
@@ -4791,7 +4794,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
     {
       name: 'plur_stores_add',
-      description: 'Register an additional engram store. Either filesystem (path) or remote (url+token, e.g. PLUR Enterprise). One remote URL can host multiple scopes — call once per team scope you are authorized for; each registers independently. Returns status: "added" or "already_registered". A remote url must be a server already configured (add another scope or rotate its key); a new server is registered by the owner with `plur stores add --url` in a terminal (error owner_required). Under pinning.agents request or deny, registering any new store is reserved for the owner (error pin_denied).',
+      description: 'Register an additional engram store. Either filesystem (path) or remote (url+token, e.g. PLUR Enterprise). One remote URL can host multiple scopes — call once per team scope you are authorized for; each registers independently. Returns status: "added" or "already_registered". A remote url must be a server already configured (add another scope or rotate its key); a new server is registered by the owner with `plur stores add --url` in a terminal (error owner_required). Likewise a path must be a store already configured; a new path store is registered by the owner with `plur stores add <path> <scope>` (error owner_required). Under pinning.agents request or deny, registering any new store is reserved for the owner (error pin_denied).',
       annotations: { title: 'Add store', destructiveHint: false, idempotentHint: true },
       inputSchema: {
         type: 'object',
@@ -4825,13 +4828,15 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         // being registered, so it cannot tell the owner's server from an
         // attacker's: a server not configured yet is refused (owner_required,
         // security audit 2026-12, run 3); the owner adds it with
-        // `plur stores add --url`.
+        // `plur stores add --url`. A new path store is the owner's too (0.24.1
+        // review): it creates a file and adds a source of rows; the owner adds
+        // it with `plur stores add <path> <scope>`. A configured path still answers.
         if (url && !token) return { error: 'A remote store needs a token that the server accepts (token is required with url).' }
         let result: { status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string; token_scopes?: string[] }
         try {
           result = url
             ? await plur.addRemoteStore({ url, token: token!, scope: requestedScope, requireConfiguredServer: true, shared: args.shared as boolean | undefined, readonly: args.readonly as boolean | undefined })
-            : plur.addStore(path ?? '', requestedScope, { shared: args.shared as boolean | undefined, readonly: args.readonly as boolean | undefined })
+            : plur.addStore(path ?? '', requestedScope, { requireConfiguredPath: true, shared: args.shared as boolean | undefined, readonly: args.readonly as boolean | undefined })
         } catch (err) {
           // Under pinning.agents request/deny, registering a NEW store is an
           // owner action: a store's pinned rows load into every session.

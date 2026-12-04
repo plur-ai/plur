@@ -15,6 +15,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { Config } from '../src/config.js'
 import { apply } from '../src/index.js'
 import { cfg } from './helpers/config.js'
+import { withToolExecutor } from './helpers/host.js'
 
 const EXPECTED = ['plur_feedback', 'plur_forget', 'plur_learn', 'plur_recall', 'plur_status']
 
@@ -24,6 +25,7 @@ beforeAll(async () => {
   ctx = new Context() as Context & Record<string, any>
   ctx.plugin(SystemPrompt, {})
   ctx.plugin(Tools, {})
+  await withToolExecutor(ctx)
   await new Promise(r => setTimeout(r, 300))
   ctx.skills = { register: () => () => {} } as never
   ctx.commands = { register: () => () => {} } as never
@@ -68,6 +70,7 @@ describe('real dsh tool registry', () => {
     const isolated = new Context() as Context & Record<string, any>
     isolated.plugin(SystemPrompt, {})
     isolated.plugin(Tools, {})
+    await withToolExecutor(isolated)
     await new Promise(r => setTimeout(r, 300))
     isolated.skills = { register: () => () => {} } as never
     isolated.commands = { register: () => () => {} } as never

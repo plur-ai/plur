@@ -120,7 +120,11 @@ export const setupV2: Plugin.Plugin['setup'] = async ctx => {
     }).catch(debug)
   }
   const recall = async (s: State, query: string, p: ReturnType<typeof policy>) => {
+    // #2001: config.yaml `injection_budget`, the same budget as every harness;
+    // pins with EVERY block, because the context hook rebuilds request.system
+    // for every request and keeps nothing of the previous one.
     const pending = s.plur.injectHybrid(query, { scope: p.settings.scope,
+      budget: s.plur.injectionBudget?.(), include_pinned: true,
       ...(p.remote?.remoteProject ? { remote_project: p.remote.remoteProject } : {}) })
     pendingRecall.add(pending)
     void pending.finally(() => pendingRecall.delete(pending)).catch(debug)

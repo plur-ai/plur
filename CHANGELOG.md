@@ -2,7 +2,46 @@
 
 ## 0.24.1
 
+PLUR is now a Claude Desktop extension.
+
+- One-file install, no config
+- Sign in with your server URL
+- Same pins in every harness
+- DeepSeek Harness 0.2 and new Hermes
+
 ### Changes
+
+- **Same pins and injection budget in every harness** (#2001). The default `injection_budget` is now 4000 tokens
+  (it was 2000), defined once in core (`DEFAULT_INJECTION_BUDGET`). Every harness injects with the configured
+  `injection_budget`; the hard-coded 2000 and 3000 budgets are gone. Pinned memories are in the model's context
+  exactly once:
+  - **Claude Code**: pins once per context, again after compaction, clear or resume (unchanged). Skill, agent and
+    plan-mode events now use `injection_budget` too; their 3000-token floor is gone.
+  - **Codex**: pins once per context (was: every prompt). The first prompt of a context carries them; every
+    SessionStart (startup, compact, clear, resume) starts a new context, so the next prompt carries them again.
+    The session-start batch no longer repeats them. Uses Claude Code's pin marker, keyed apart (`codex#<id>`).
+    Budget: `injection_budget` (was 2000 per prompt, 3000 at session start).
+  - **Cursor**: pins at session start only, with `injection_budget` (was 3000). They are **not** sent again after
+    a compaction: Cursor's only compaction hook, `preCompact`, is observational, and its output reaches the user,
+    never the model. The pins stay in the generated `alwaysApply` rule file and the conversation's initial system
+    context. Whether Cursor's summary keeps those is up to Cursor.
+  - **Antigravity**: pins with every block, because Antigravity keeps only the last ephemeral message.
+    `injection_budget` on every turn (was 3000 on the first, 2000 after).
+  - **OpenCode** (v1 and v2): pins with every block, because the system block is rebuilt for every request. The
+    budget is now passed explicitly from `injection_budget`.
+  - **OpenClaw**: `assemble()` and the `before_prompt_build` hook offer the pins with every block. Both blocks
+    are rebuilt for every prompt build, and OpenClaw applies `prependContext` to the current turn only, without
+    writing it to the transcript. `before_prompt_build` now renders every section, constraints first. Before, it
+    dropped the constraints section, where pinned rules land. `assemble()` and `before_prompt_build` use `injection_budget` (was 2000). An explicit engine
+    `injection_budget` option still wins. `plur-claw setup` no longer writes `injection_budget: 2000` into the
+    OpenClaw plugin config, and the plugin never read that value.
+  - **Hermes**: pins once per context. Hermes adds the memory block to the turn's user message and replays it in
+    later turns. After `post_compaction`, `on_session_reset`, provider `on_pre_compress` or `on_session_switch`,
+    the next block carries the pins again. The bridge no longer sends `--budget 2000`, and `plur_inject` passes a
+    budget only when the model gives one.
+  - **MCP** `plur_inject` and `plur_session_start`, **LangChain** (was 1500) and the **Python client** use
+    `injection_budget` unless a caller passes a budget. The dsh plugin's block ceiling defaults to 4000 (was 2000).
+  - `plur inject` gains `--no-pins`, and its JSON reports `pins_delivered`.
 
 - **Injection on a primary query store takes its candidates from the store's own searches** (#1913). On a store
   that searches by keyword and by meaning itself (such as the Postgres store), `inject` and `injectHybrid` ask
@@ -51,17 +90,85 @@
   neighbouring tools it is not. `plur_similarity_search` stays a separate
   action: it answers a different question (is this a duplicate? raw cosine
   scores, embedding-only) from `plur_recall` (what is relevant to this topic?).
+- **`@plur-ai/dsh` installs and mounts on DeepSeek Harness 0.2.x** (#2002). The peer ranges admit `0.2.x` from
+  `0.2.2-rc.5` beside `0.1.x`, so `dsh plugin add` no longer needs `allow-version … --accept-risk`. The README's
+  install command adds `--allow-build=!better-sqlite3,!onnxruntime-node,!protobufjs`: pnpm 12 otherwise exits 1 on
+  those install scripts and dsh installs the plugin without mounting it (the README gives the remove-and-add
+  recovery). Verified 2026-12-02 against dsh 0.2.2-rc.5 with a local stub model, not a real DeepSeek model.
+- **`@plur-ai/dsh`: memory in the first request of a headless one-turn run** (#2002). dsh assembles the prompt
+  before `agent/pre-step`, so the block landed from the second assembly and a turn with no tool call never saw it.
+  New `injectionFirstTurn` (`auto`, the default: wait when headless or stdin is not a terminal; `wait`; `skip`):
+  an agent's first assembly waits for recall, bounded by `timeoutMs`, using keyword search while the embedding
+  model is not loaded.
+- **`@plur-ai/dsh`: the memory block's ceiling is PLUR's own `injection_budget`** (core's default when unset), not
+  a dsh-only 2000. `injectionBudget` stays as an explicit operator override, and the bundle patch no longer pins it.
+- **`@plur-ai/dsh`: the `plur-memory` skill carries the memory line** (`Memory — recalled N · used: … · written: …`
+  / `Memory — none`), in the Hermes wording.
+
+- **`PLUR_SCOPE`: an operator's default scope** (#2003). Set in the environment of the process that runs PLUR
+  (a Hermes container, the MCP server, the CLI), it is where a memory saved without a scope goes, ahead of the
+  session or `.plur.yaml` scope and auto-routing. It is read once, when PLUR starts, so an agent cannot move it: a
+  session scope set later does not replace it, and the Hermes plugin hands every CLI call the value it read at
+  start. A scope passed with one save still applies to that save. Unset, nothing changes. A value outside the
+  scope-name rule below fails the unscoped save with an error naming `PLUR_SCOPE` instead of saving to `global`.
+- **One scope-name rule** (#2003). `local`, `global`, `project:<name>`, `user:<name>` and `agent:<name>` (case as
+  written) name places PLUR keeps memories on this machine without a store entry; any other scope must be a
+  configured store's scope. `plur rescope --to agent:<name>` (and `user:<name>`) used to refuse a scope `plur learn`
+  writes; rescope, `forget` and `feedback` with a scope, and `PLUR_SCOPE` now all use the same check,
+  `isStorelessScope` in `@plur-ai/core` (exported for harness plugins, with `operatorScopeProblem`).
 
 ### Fixes
 
+- A sign-in through an organisation's installer replaces the per-scope
+  entries an earlier setup left for the same server (one per team or project,
+  each with its own sign-in token), for the scopes the new key was granted.
+  Their `covers`, `description` and `sensitivity` move into the server entry,
+  after the installer's backup of `config.yaml`. Until now only the personal
+  entry was replaced, so each team scope was asked twice and one request
+  failed once the old token expired. `plur doctor` names such entries and the
+  fix. `plur login` leaves them as before. (#1954)
+- **`plur doctor` in a remote-only folder** (#1976). The queue check was always could-not-check there, so the
+  server entry and doctor's overall result were false on every healthy install. It now reads the folder's own
+  queued saves: ok when none is waiting for the server, fail when one is.
+- **The reranker no longer runs out of memory on a long candidate** (#2007). With the bge-reranker-v2-m3 reranker
+  on, one recall could use tens of gigabytes and be killed by the kernel: all 50 candidates were tokenized in one
+  batch with no length cap, so one long engram padded every pair to the tokenizer's 8192-token ceiling. The
+  cross-encoder now scores 8 candidates per model call, each pair capped at 1024 tokens, which bounds one call to
+  about 0.5 GB of attention memory whatever the candidates contain. Text past the first 1024 tokens of a
+  pair no longer counts toward its score. The 50-candidate default and the reranker
+  default (off) are unchanged.
+
+- **`@plur-ai/dsh`: `scope` and `path` are honoured on dsh 0.2.x** (#2002). 0.2.x renames `$DSH_HOME/settings.yaml`
+  to `settings.yaml.imported` and dropped the `plur:` section, so writes went to `~/.plur` under a derived scope.
+  Settings now go in the profile's `cordis.patch.yml` (documented); `scope` and `path` also fall back to
+  `settings.yaml`, `settings.yaml.imported`, then (for `path`) `PLUR_PATH`, and `/plur` says which was used.
+  `PLUR_SCOPE` is read by core and outranks the workspace and configured scopes, as elsewhere.
+- **`@plur-ai/dsh` applies core's scope-name rule to writes** (#2002, #2003). A configured or workspace scope that
+  `isStorelessScope` refuses and no configured store holds (for example `team:x`) is no longer written to: the plugin
+  warns and uses the workspace scope. `agent:<name>` and `user:<name>` are accepted. Never `global`.
+- **`@plur-ai/dsh` README: slash commands do not dispatch in headless mode** (#2002): dsh hands a `/plur` task to the
+  model as text there; use `plur_status` or `plur status`.
+- **Hermes Agent 0.23.5 accepts the PLUR memory provider** (#2003). Hermes ignored it ("does not inherit from
+  MemoryProvider") because it checks `isinstance` against its own base class. `PlurMemoryProvider` now inherits from
+  Hermes's `MemoryProvider` when Hermes is installed and from `object` otherwise, so `plur-hermes` still has no
+  dependencies. The `plur-hermes` README now gives the second install step, `hermes plugins enable plur`: Hermes
+  loads only plugins listed in its `plugins.enabled`, and a package cannot add itself there.
 - **Claude Desktop: queued saves name what to do in Claude Desktop** (#1977). When the server refuses a save, the
   `plur_learn` reply and the session-start outbox lines now say to put a working key (or server address) in the PLUR
   extension's settings and restart Claude Desktop, or name a PLUR tool. They no longer point a Desktop user at
   `plur login`, `config.yaml` or `plur outbox --flush`. Terminal wording is unchanged.
+- **`@plur-ai/dsh`: a new agent under a reused agent id gets memory in its first prompt.** When the host disposed
+  an agent and started a new one with the same id, the new agent's first prompt went out without the memory block
+  (a one-turn headless run under that id got no memory). Two first prompts assembled at the same time for one agent
+  now both carry the block; before, the second went without it.
 - **Session start paging** (#1045 follow-up). One memory longer than the 20,000-character budget is split across
   pages instead of being left whole (over the budget and reported as loaded); later pages are measured as JSON, so
   text with many quotes or line breaks stays under the budget; a page asked for after the 8-hour session lifetime is
   refused when read.
+- **The pin-marker lock wait always ends.** The prompt and session-start hooks (Claude Code, Codex) take a lock
+  beside each session's pin marker. A lock path that could be neither taken nor cleared (a dangling symlink, an old
+  directory) made the hook wait forever. It now ends the wait at its deadline like a busy lock: the hook fails open
+  (pins included, no delivery recorded) and exits.
 
 ### Security
 
@@ -78,10 +185,25 @@
   server being registered vouched for itself through `/me`, so content that steered an agent could bind a project's
   default scope to a server someone else runs and send that project's later unscoped memories there. A plain `http://`
   server on another machine is now refused for everyone.
+- **Registering a new path store from an agent is reserved for the owner.** `plur_stores_add` (directly or through
+  `plur_admin`) with a `path` that is not a configured store is refused with `owner_required` before any folder or
+  file is created; the owner adds it with `plur stores add <path> <scope>` in a terminal. A path store already
+  configured still answers (re-adding it recreates a missing file). Before, an agent could create a store file at
+  any path it could write and register it, so its memories loaded into every session. The CLI is unchanged.
 - **`plur doctor` runs a project's own MCP server only for a folder you trust.** A folder's
   `.claude/settings.local.json`, and the enable flags in `~/.claude/settings.json`, count as approval only once you
   accepted Claude Code's workspace trust for the folder or a folder above it, as Claude Code itself requires. A folder
   that arrived with its own `.git` (an archive or copy of a working copy) could otherwise approve its own server.
+
+- **`@plur-ai/dsh`: an undecided folder stays off until you decide.** The folder map's `ask` (every folder with no
+  entry in `folders.yaml` and no PLUR project marker such as a `.plur.yaml`, and any folder set with `plur folders set <folder> --ask`)
+  was treated like `on`: personal memories were injected and recalled, and corrections and captures were saved,
+  before the user had decided. dsh now follows the same policy as the MCP server and the other harness plugins:
+  in an undecided folder it reads and writes nothing, the memory tools answer that there is no decision yet and
+  name the terminal command (`plur folders set <folder> --on`, or `--off`), and the prompt carries a one-line
+  notice saying so. dsh does not show the folder question itself. Check after upgrading: a project you use with
+  dsh that has no folder decision and no `.plur.yaml` gets no memory until you run that command at a terminal. Headless agents and containers decide at provisioning
+  time instead: a `.plur.yaml` in the workspace, or a `folders.yaml` written into the image (the dsh README shows both).
 
 ### Deprecated
 
@@ -90,12 +212,12 @@
 
 ## 0.24.0
 
-Agents get the memories recall finds.
+Your agent remembers what matters, when it matters.
 
-- Injection follows recall's ranking
-- Feedback reorders recall
-- Pins from other projects and spaces stay out
-- `plur pin` manages pins
+- Learns which memories help you
+- Fixes stay fixed
+- Fresh notes lead
+- Less context: pins only load where needed
 
 What an agent is given at the start of a prompt is now recall's own ranking,
 so the memory you would find with `plur recall` is the memory the agent sees.
@@ -215,14 +337,6 @@ questions on two test sets (0.23: 1 and 15). Full notes:
   hooks step is skipped, the file is named and left as it was. (#1897)
 - The MCP server skips the hooks step instead of crashing on a malformed or
   null hooks section. (#1352)
-- A sign-in through an organisation's installer replaces the per-scope
-  entries an earlier setup left for the same server (one per team or project,
-  each with its own sign-in token), for the scopes the new key was granted.
-  Their `covers`, `description` and `sensitivity` move into the server entry,
-  after the installer's backup of `config.yaml`. Until now only the personal
-  entry was replaced, so each team scope was asked twice and one request
-  failed once the old token expired. `plur doctor` names such entries and the
-  fix. `plur login` leaves them as before. (#1954)
 - Releases stage npm packages for passkey approval instead of publishing
   directly. (#1904)
 - Test isolation and cleanup fixes for Codex and doctor tests, and planted-bug

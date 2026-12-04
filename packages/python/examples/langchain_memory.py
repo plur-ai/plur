@@ -20,7 +20,7 @@ from langchain_openai import ChatOpenAI  # type: ignore
 
 def plur_system_message(plur: Plur, task: str) -> SystemMessage:
     """Build a system message from the engrams PLUR deems relevant to `task`."""
-    ctx = plur.inject(task, budget=1500)
+    ctx = plur.inject(task)  # budget: injection_budget in config.yaml (default 4000)
     sections = [s for s in (ctx["directives"], ctx["constraints"], ctx["consider"]) if s.strip()]
     body = "\n".join(sections) or "(no relevant memory yet)"
     return SystemMessage(content=f"Relevant memory for this task:\n{body}")

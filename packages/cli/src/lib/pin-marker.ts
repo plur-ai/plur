@@ -32,7 +32,8 @@ import { recordHookNote } from './hook-runs.js'
  *   subagent's delivery must not make the main context drop its pins, nor
  *   the main delivery the subagent's. A subagent-descended event without an
  *   agent id always includes the pins and records nothing.
- * - Read-check-write is compare-and-swap under `<marker>.lock` (H8).
+ * - Read-check-write is compare-and-swap under `<marker>.lock` (H8), except
+ *   a bump that timed out on the lock (see bumpPinEpoch).
  *
  * Keyed on the payload `session_id` (plus `agent_id` for a subagent) only. No session id means no marker and
  * pins included — never a ppid key, which changes on every hook process.
@@ -54,7 +55,9 @@ export function pinMarkerPath(sessionId: unknown): string | null {
   const safe = safeSessionKey(sessionId)
   // A longer id (a subagent context: session id + agent id) is hashed rather
   // than cut, so two contexts never share a marker by truncation.
-  const name = safe.length <= 64 && !sessionId.includes('#agent:')
+  // A context id with a `#` (a subagent `#agent:`, a Codex `codex#` context)
+  // is hashed too, so it can never share a file with a plain session id.
+  const name = safe.length <= 64 && !sessionId.includes('#')
     ? safe
     : `${safe.slice(0, 40)}-${createHash('sha256').update(sessionId).digest('hex').slice(0, 20)}`
   return join(dir, `${name}.pins`)
@@ -133,7 +136,13 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
-/** Take `<marker>.lock` within `waitMs`; returns the release, or null when busy. */
+/**
+ * Take `<marker>.lock` within `waitMs`; returns the release, or null when busy.
+ * Every path through the loop checks the deadline: a lock path that can be
+ * neither taken nor cleared (a dangling symlink, which stat cannot follow; a
+ * directory, which unlink cannot remove) ends the wait like a busy lock, and
+ * the caller fails open.
+ */
 function lockMarker(path: string, waitMs: number): (() => void) | null {
   const lock = `${path}.lock`
   const until = Date.now() + Math.max(0, waitMs)
@@ -144,9 +153,11 @@ function lockMarker(path: string, waitMs: number): (() => void) | null {
       return () => { try { unlinkSync(lock) } catch { /* gone */ } }
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') return null
+      let cleared = false
       try {
-        if (Date.now() - statSync(lock).mtimeMs > MARKER_LOCK_STALE_MS) { unlinkSync(lock); continue }
-      } catch { continue /* released in between */ }
+        if (Date.now() - statSync(lock).mtimeMs > MARKER_LOCK_STALE_MS) { unlinkSync(lock); cleared = true }
+      } catch { /* released in between, or cannot be cleared: wait and retry */ }
+      if (cleared && Date.now() < until) continue
     }
     if (Date.now() >= until) return null
     sleepSync(10)
@@ -159,6 +170,9 @@ function lockMarker(path: string, waitMs: number): (() => void) | null {
  * `forceOnTimeout` is false, or when the write failed — then the marker is
  * removed and a hook-runs note says why, H13). By default a bump that cannot take the lock in
  * `lockWaitMs` writes anyway: a bump fails toward re-delivering the pins.
+ * That unlocked write is outside H8: a delivery still holding the lock past
+ * `lockWaitMs` (normally held for microseconds) can write its old epoch over
+ * it, and that context then goes without its pins until the next bump.
  */
 export function bumpPinEpoch(sessionId: unknown, opts: { lockWaitMs?: number; forceOnTimeout?: boolean; notesRoot?: string } = {}): PinMarker | null {
   if (typeof sessionId !== 'string' || !sessionId) return null
@@ -227,6 +241,33 @@ export function shouldIncludePins(event: string | null, marker: PinMarker | null
 export function isEpochBumpStart(input: Record<string, unknown>): boolean {
   if (input.hook_event_name !== 'SessionStart') return false
   return input.source === 'compact' || input.source === 'clear' || input.source === 'resume'
+}
+
+/**
+ * #2001: the pin context of a Codex session. Codex keeps what a hook injected
+ * in the conversation, as Claude Code does, so it uses the same marker — keyed
+ * apart (`codex#<id>`), so the same session id in both harnesses cannot make
+ * one leave out pins only the other delivered.
+ */
+export function codexPinContextId(sessionId: string): string {
+  return `codex#${sessionId}`
+}
+
+/**
+ * H9: did this injection's block hold at least one pinned engram? A delivery
+ * is recorded only then: an injection whose pins did not fit (or a store
+ * with none yet) must not make later injections leave out pins they never
+ * gave. Fails toward false (the next injection offers the pins again).
+ */
+export async function resultHasPins(plur: { listPinned(): Promise<Array<{ id: string }>> }, result: { injected_ids?: string[] }): Promise<boolean> {
+  const ids = result.injected_ids ?? []
+  if (ids.length === 0) return false
+  try {
+    const injected = new Set(ids)
+    return (await plur.listPinned()).some(e => injected.has(e.id))
+  } catch {
+    return false
+  }
 }
 
 /** Remove the marker at session end. unlink never follows a symlink. */

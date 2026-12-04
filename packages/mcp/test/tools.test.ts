@@ -1033,8 +1033,8 @@ describe('MCP tools', () => {
   describe('plur_stores_add honest reporting for a re-registered local path (#406)', () => {
     it('reports success:false and the dropped requested scope when a local path already exists', async () => {
       const storePath = join(dir, 'extra', 'engrams.yaml')
-      const first = await callTool('plur_stores_add', { path: storePath, scope: 'space:original' }) as any
-      expect(first.success).toBe(true)
+      // The owner registers it (a new path store is not the tool's to add, 0.24.1).
+      const first = plur.addStore(storePath, 'space:original')
       expect(first.status).toBe('added')
 
       // Same path, NEW scope: a local store is path-keyed, so the scope is dropped.
@@ -1048,7 +1048,7 @@ describe('MCP tools', () => {
 
     it('still reports success when the same path + same scope is a true no-op', async () => {
       const storePath = join(dir, 'extra2', 'engrams.yaml')
-      await callTool('plur_stores_add', { path: storePath, scope: 'space:same' })
+      plur.addStore(storePath, 'space:same') // the owner registers it (0.24.1)
       const again = await callTool('plur_stores_add', { path: storePath, scope: 'space:same' }) as any
       expect(again.success).toBe(true)                 // idempotent no-op, not a drop
       expect(again.status).toBe('already_registered')
