@@ -88,7 +88,7 @@
         "@id": "engram:ENG-2026-08-12-002"
       },
       "prov:wasAssociatedWith": {
-        "@id": "engram:agent/software/plur-mcp@0.18.0"
+        "@id": "engram:agent/software/vscode@1.95.0"
       }
     },
     {
@@ -107,7 +107,7 @@
       },
       "engram:reason": "corrected the weekday",
       "prov:wasAssociatedWith": {
-        "@id": "engram:agent/software/plur-mcp@0.18.0"
+        "@id": "engram:agent/software/vscode@1.95.0"
       }
     },
     {
@@ -115,13 +115,13 @@
       "@type": "prov:Agent"
     },
     {
-      "@id": "engram:agent/software/plur-mcp@0.18.0",
+      "@id": "engram:agent/software/vscode@1.95.0",
       "@type": [
         "prov:SoftwareAgent",
         "pa:AIAgent"
       ],
-      "engram:runtimeName": "plur-mcp",
-      "engram:runtimeVersion": "0.18.0",
+      "engram:runtimeName": "vscode",
+      "engram:runtimeVersion": "1.95.0",
       "prov:actedOnBehalfOf": {
         "@id": "engram:agent/local:maintainer"
       }
