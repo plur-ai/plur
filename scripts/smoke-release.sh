@@ -66,7 +66,9 @@ npm install --silent --no-audit --no-fund \
 
 say "3. Packaging invariants"
 # pg must NOT be inlined into core's dist — the bug this file exists for.
-if grep -qE "pg-pool|pg-protocol|pg-connection-string" node_modules/@plur-ai/core/dist/index.js 2>/dev/null; then
+# Every file: core has more than one entry (`.` and `./testing`), so shared code
+# sits in chunk files beside index.js.
+if grep -rqE "pg-pool|pg-protocol|pg-connection-string" --include='*.js' node_modules/@plur-ai/core/dist 2>/dev/null; then
   bad "pg is INLINED into core's dist (the published PostgresAdapter would break)"
 else
   ok "pg is external, not inlined"
@@ -76,6 +78,8 @@ node -e "import('@plur-ai/core').then(m => { if (!m.Plur) { console.error('no Pl
   && ok "@plur-ai/core imports and exports Plur" || bad "core import"
 node -e "import('@plur-ai/core').then(m => { if (!m.PostgresAdapter) { console.error('no PostgresAdapter'); process.exit(1) } })" \
   && ok "PostgresAdapter is exported" || bad "PostgresAdapter export"
+node -e "import('@plur-ai/core/testing').then(m => { if (typeof m.runPrimaryStoreContract !== 'function') { console.error('no runPrimaryStoreContract'); process.exit(1) } })" \
+  && ok "@plur-ai/core/testing exports the store contract kit" || bad "core/testing import"
 
 say "4. End-to-end against the default YAML store"
 cat > yaml-smoke.mjs <<'JS'
