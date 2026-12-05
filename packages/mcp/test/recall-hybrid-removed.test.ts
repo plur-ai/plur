@@ -28,13 +28,15 @@ describe('plur_recall_hybrid is removed (#1891)', () => {
     expect(describeToolSurface('lean').admin_actions).not.toContain('plur_recall_hybrid')
   })
 
-  it('plur_admin answers a call to it with the unknown-action error that lists plur_recall', async () => {
+  it('plur_admin answers a call to it with the removal and what to call instead', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'plur-recall-hybrid-gone-'))
     try {
       const admin = getToolDefinitions('lean').find(t => t.name === 'plur_admin')!
       const res = await admin.handler({ action: 'plur_recall_hybrid', args: { query: 'x' } }, new Plur({ path: dir })) as any
       expect(res._isError).toBe(true)
-      expect(res.error).toMatch(/Unknown action "plur_recall_hybrid"/)
+      expect(res.error).toMatch(/plur_recall_hybrid" was removed in 0\.25\.0/)
+      expect(res.replacement).toBe('plur_recall')
+      expect(res.hint).toMatch(/Call plur_recall instead/)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

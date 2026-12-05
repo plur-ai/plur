@@ -1278,6 +1278,32 @@ export type ToolProfile = 'full' | 'lean' | 'cursor'
 // deletes or overwrites memory is destructive (forget, packs_uninstall, tensions_purge, tensions resolve,
 // validate_meta, report_failure); plur_rescope (leaves a copy) and plur_learn_batch (never overwrites) are not.
 // Exported so server.ts's plur://guide builds from this set instead of a second copy.
+/**
+ * Tools that were removed, with what replaces them. A call to a removed name
+ * (directly or through plur_admin) gets an answer that says exactly what to
+ * call instead, never a bare "Unknown tool" (promise TOOL-1).
+ */
+export const REMOVED_TOOLS: Readonly<Record<string, { removedIn: string; use: string; how: string }>> = {
+  plur_recall_hybrid: {
+    removedIn: '0.25.0',
+    use: 'plur_recall',
+    how: 'same arguments; its mode defaults to hybrid',
+  },
+}
+
+/** The error answer for a call to a removed tool, or undefined when the name was never removed. */
+export function removedToolAnswer(name: string): { error: string; success: false; replacement: string; hint: string } | undefined {
+  // Own keys only: a name like "constructor" must not match Object's prototype.
+  if (!Object.prototype.hasOwnProperty.call(REMOVED_TOOLS, name)) return undefined
+  const r = REMOVED_TOOLS[name]
+  return {
+    error: `Tool "${name}" was removed in ${r.removedIn}.`,
+    success: false,
+    replacement: r.use,
+    hint: `Call ${r.use} instead (${r.how}).`,
+  }
+}
+
 export const CURSOR_CORE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'plur_session_start',
   'plur_session_end',
@@ -1391,6 +1417,8 @@ function buildAdminDispatchTool(all: ToolDefinition[]): ToolDefinition {
       }
       const target = byName.get(action)
       if (!target) {
+        const removed = removedToolAnswer(action)
+        if (removed) return { ...removed, _isError: true }
         return { error: `Unknown action "${action}". Valid actions: help, ${adminActions.join(', ')}`, success: false, _isError: true }
       }
       // Enforce the annotation-visibility guarantee documented on
