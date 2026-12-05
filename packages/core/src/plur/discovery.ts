@@ -19,7 +19,7 @@ import { normalizeEndpointUrl, RemoteHttpError, RemoteStore, tokenEnvUnsetMessag
 import { withLock } from '../file-lock.js'
 import { checkStoreWrite, StoreWriteConflictError, type StoreWriteAuthority } from '../store-additions.js'
 import { type PinActor, PinDeniedError } from '../pin-policy.js'
-import { DISCOVERY_SNAPSHOT_KEYS, discoveryChanged, isEnterpriseServerEntry, isPlainObject, sanitizeForbidCategories, scopesServedElsewhere, serverCredential, stableJson, stringList } from './helpers.js'
+import { DISCOVERY_SNAPSHOT_KEYS, discoveryChanged, isEnterpriseServerEntry, isPlainObject, outboxEntryKeys, sanitizeForbidCategories, scopesServedElsewhere, serverCredential, stableJson, stringList } from './helpers.js'
 import { type CheckResult, type RegisterDiscoveredResult, type RemoteHealth, type RemoteScopeDiscovery, type ServerDiscoveryOutcome, type ServerStoreCheck, type StoreSummary } from './types.js'
 
 export interface DiscoveryMethods {
@@ -708,9 +708,20 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     const file = checkOwnerOnly(this.paths.config)
     let queued: Awaited<ReturnType<Plur['listOutbox']>> = []
     const targets = new Map<string, string>()
-    let queueFailed = !!this.remoteOnlyFolder()
-    if (!queueFailed) try {
+    let queueFailed = false
+    let queueDetail = 'could not read the queued saves'
+    try {
+      // Bound to a remote-only folder, listOutbox() shows that folder's own
+      // queued saves only. The check answers from them when they are the whole
+      // queue; a queued entry outside the folder's view leaves it unknown.
       queued = await this.listOutbox()
+      if (this.remoteOnlyFolder()) {
+        const visible = new Set(queued.map(e => `${e.kind}:${e.id}`))
+        if ([...outboxEntryKeys(await this._basePrimaryStore.loadCached())].some(k => !visible.has(k))) {
+          queueFailed = true
+          queueDetail = 'saves queued outside this remote-only folder are not visible from it'
+        }
+      }
       if (queued.length) for (const e of await this._loadCached(this.paths.engrams)) {
         for (const [kind, field] of [['push', '_outbox'], ['retire', '_retireRemote']] as const) {
           const url = (e as any).structured_data?.[field]?.target_url
@@ -771,7 +782,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         return target === normalizeEndpointUrl(entry.url)
       })
       const dates = waiting.map(e => e.queued_at).filter(d => Number.isFinite(Date.parse(d))).sort()
-      add('queue', queueFailed ? 'could-not-check' : waiting.length ? 'fail' : 'ok', queueFailed ? 'could not read the queued saves'
+      add('queue', queueFailed ? 'could-not-check' : waiting.length ? 'fail' : 'ok', queueFailed ? queueDetail
         : waiting.length ? `${waiting.length} queued operation(s), oldest ${dates[0]?.slice(0, 10) ?? 'unknown date'}` : 'no queued saves')
       return { url: redactToken(safeOrigin(entry.url), token ?? ''), checks, ok: checks.every(c => c.result === 'ok') }
     }))

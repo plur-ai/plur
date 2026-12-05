@@ -101,6 +101,18 @@ export function queuedOutboxKeys(rows: Engram[]): Map<string, string | undefined
 }
 
 
+/** `push:<id>` / `retire:<id>` for every outbox entry in `rows`, selected as `listOutbox()` selects them. */
+export function outboxEntryKeys(rows: Engram[]): Set<string> {
+  const out = new Set<string>()
+  for (const e of rows) {
+    const sd = (e as any).structured_data
+    if (sd?._outbox && e.status !== 'retired') out.add(`push:${e.id}`)
+    if (sd?._retireRemote) out.add(`retire:${e.id}`)
+  }
+  return out
+}
+
+
 /** Names one exact claim (or marker) content, for its takeover marker. */
 export function outboxClaimTag(raw: string): string {
   return createHash('sha256').update(raw).digest('hex').slice(0, 16)
@@ -490,7 +502,7 @@ export function serverEntryScopeRefusal(scope: string, url: string): string {
  *  callers; `message` never contains the token. */
 export class AddRemoteStoreError extends Error {
   constructor(
-    readonly code: 'invalid_url' | 'missing_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict',
+    readonly code: 'invalid_url' | 'missing_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict' | 'owner_required',
     message: string,
     readonly authorised: string[] = [],
   ) {

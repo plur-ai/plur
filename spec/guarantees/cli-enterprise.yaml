@@ -10,13 +10,6 @@ anchors:
     kind: guarantee
     rule: "A backup file is always created new and never opened through an existing file or planted link."
     none: "no test plants a file or link at the backup path"
-  packages/cli/src/enterprise/device-name.ts#deviceName:
-    kind: guarantee
-    rule: "The device name is at most 80 UTF-16 units, is never cut inside a surrogate pair, and carries no character the server refuses."
-    tests: ["packages/cli/test/enterprise-device-login.test.ts::names the device after the host and platform, at most 80 characters", "packages/cli/test/enterprise-device-login.test.ts::no half of a surrogate pair"]
-  packages/cli/src/enterprise/device-name.ts#SERVER_REFUSED:
-    kind: note
-    why: "Mirrors the server's own device-name rule; a fact about the server."
   packages/cli/src/enterprise/legacy-login.ts#(module):
     kind: guarantee
     rule: "A legacy config.json key is moved into config.yaml only when the server accepts it and no sign-in to that server exists, the file leaves only once an owner-only copy exists, and the key is never printed."
@@ -34,11 +27,3 @@ anchors:
     kind: guarantee
     rule: "Asking the server who a key belongs to never throws, and the reason it gives never contains the key."
     none: "no test calls the /me check with a failing server and inspects the reason"
-  packages/cli/src/enterprise/sign-in-shared.ts#normaliseHost:
-    kind: guarantee
-    rule: "An enterprise host over plain http is refused unless it is a loopback address."
-    none: "no test passes a non-loopback http:// host"
-  packages/cli/src/enterprise/sign-in-shared.ts#readJson:
-    kind: guarantee
-    rule: "Reading a response body as JSON never throws; anything that is not an object gives undefined."
-    none: "no test covers a malformed response body here"

@@ -27,7 +27,8 @@ class PlurMemory(BaseMemory):
     memory_key: str = "history"
     input_key: str = "input"
     output_key: str = "response"
-    inject_budget: int = 1500
+    # None: config.yaml injection_budget (default 4000), as in every harness (#2001).
+    inject_budget: Optional[int] = None
     auto_learn: bool = True
     plur_path: Optional[str] = None
 

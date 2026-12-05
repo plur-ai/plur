@@ -50,7 +50,7 @@ import {
 } from './remote-recall.js'
 import type { PlurConfig, StoreEntry } from './schemas/config.js'
 import type { Engram } from './schemas/engram.js'
-import { isLocalOnlyScope } from './scope-target.js'
+import { isLocalOnlyScope, readOperatorScope } from './scope-target.js'
 import { isSharedScope } from './scope-util.js'
 import { SessionScopeRegistry } from './session-scopes.js'
 import { resolveScopeTarget } from './store-resolver.js'
@@ -157,15 +157,16 @@ export { scanForInversions, type InversionSuspect } from './inversion-scan.js'
 export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, setSchemaVersion, type Migration, type MigrationResult } from './migrations/index.js'
 export { resolveOperationTier, selectModel, selectModelForOperation, type LlmTierConfig, type ModelTier } from './model-routing.js'
 export {
-    classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict
+    classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict, type RemedyHost
 } from './outbox-health.js'
+import type { RemedyHost } from './outbox-health.js'
 export { orderBySupersedes } from './outbox-order.js'
 export { generateProfile, getProfileForInjection, loadProfileCache, markProfileDirty, profileNeedsRegeneration, saveProfileCache, type ProfileCache } from './profile.js'
 export { computeReceipt } from './receipt.js'
 export type { Receipt, ReceiptInput, ReceiptTopEntry } from './receipt.js'
 export { ScopeMetadataSchema, ScopeSensitivitySchema, SENSITIVITY_CATEGORIES, type ScopeMetadata, type ScopeSensitivity, type SensitivityCategory } from './schemas/scope-metadata.js'
 export { decideAutoRoute, rankScopes, SCOPE_MATCH_THRESHOLD, SUGGEST_DISPLAY_MIN_CONFIDENCE, WEIGHT_TAG, type AutoRouteDecision, type DecideAutoRouteOptions, type RankScopesOptions, type ScopeCandidate, type ScopeSignals, type ScopeSource } from './scope-routing.js'
-export { assertScopeNamesATarget, isLocalOnlyScope, personalStoreEntry } from './scope-target.js'
+export { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, operatorScopeProblem, personalStoreEntry, readOperatorScope, STORELESS_SCOPE_FAMILIES } from './scope-target.js'
 export { recallAuto, type AutoSearchResult, type SearchStrategy } from './search-orchestrator.js'
 export { detectPromptInjection, detectSecrets, detectSensitive, sensitivityCategory } from './secrets.js'
 export { buildSessionManifest, canonicalManifestBytes, computeRecordHash, RECORD_HASH_FIELDS, SESSION_MANIFEST_SCHEMA, verifySessionManifest, type ManifestCheck, type ManifestEntry, type ManifestRole, type ManifestVerification, type SessionManifest, type WormPutResult, type WormStore } from './session-manifest.js'
@@ -178,7 +179,7 @@ export { autoSummary, generateSummary, needsSummary } from './summary.js'
 // importing it from here would form index → inject → index. They are imported
 // above for internal use and re-exported here so the public `@plur-ai/core` API
 // (`isSharedScope`, `isPersonalScope`, `SHARED_SCOPE_PREFIXES`) is unchanged.
-export { isPersonalScope, isSharedScope, makeVisibilityPredicate, scopeAllowFilter, SHARED_SCOPE_PREFIXES } from './scope-util.js'
+export { isPersonalScope, isScopeWithin, isSharedScope, makeVisibilityPredicate, scopeAllowFilter, SHARED_SCOPE_PREFIXES } from './scope-util.js'
 export { detectPlurStorage, type PlurPaths } from './storage.js'
 export { pruneBackups, registerClaudeUserMcp, type RegisterClaudeUserMcpOptions, type RegisterClaudeUserMcpResult } from './claude-user-config.js'
 export { loadConfig, storeEntryForDisk, tokenFromEnv } from './config.js'
@@ -271,7 +272,7 @@ export {
     CAPSULE_MAGIC_HEX, CAPSULE_SIZE_LIMITS, CapsuleHeaderSchema, ED25519_SIG_LEN, FORMAT_VERSION_V1, hasFlag, ManifestSummarySchema, parseCapsulePreamble, PayloadDescriptorSchema, PREAMBLE_LEN, ProducerSchema, serializeCapsulePreamble, SignerSchema, SUPPORTED_FORMAT_VERSIONS
 } from './schemas/capsule.js'
 export type { CapsuleHeader, CapsulePreamble, ManifestSummary, PayloadDescriptor, Producer, Signer } from './schemas/capsule.js'
-export { ServerStoreEntrySchema } from './schemas/config.js'
+export { ServerStoreEntrySchema, DEFAULT_INJECTION_BUDGET } from './schemas/config.js'
 export {
   resolveInjectionOverhaul, resolvePinningConfig, resolveConsolidateConfig, resolveLearnConfig, invalidOverhaulConfigKeys,
   INJECTION_OVERHAUL_DEFAULTS, PINNING_DEFAULTS, CONSOLIDATE_DEFAULTS, LEARN_DEFAULTS,
@@ -352,11 +353,19 @@ export { AUTO_FEEDBACK_MIN_CONFIDENCE, detectInjectionSignal, rateInjectedEngram
 // so CLI surfaces (login --status) compare hosts the same way the core does.
 export { decodeJwtExpiry, decodeJwtPayload, type JwtExpiry } from './jwt.js'
 export { containsToken, redactToken, redactTokenDeep, tokenForms } from './redact-token.js'
+// Device sign-in (RFC 8628), shared by `plur login` and `plur-mcp desktop` (#1979).
+export {
+  normaliseHost, readJson, requestDeviceCode, pollForToken, startDeviceSignIn, finishDeviceSignIn, deviceSignIn, openUrl,
+  DEVICE_CLIENT_ID, DEVICE_KEY_RE,
+  type FetchFn, type SleepFn, type DeviceCodeResponse, type TokenResponse, type DeviceSignInOptions, type DeviceSignInResult, type DeviceSignInStart,
+} from './device-sign-in.js'
+export { urlOpener } from './open-url.js'
+export { deviceName, isWslRelease, DEVICE_NAME_MAX } from './device-name.js'
 export { normalizeEndpointUrl } from './store/remote-store.js'
 
 export * from './types.js'
 
-export { acceptDiscoveredScopes, foldStoresIntoServerEntry, legacyScopeEntries, PersonalScopeTakenError, SignInHeldError } from './server-discovery.js'
+export { acceptDiscoveredScopes, foldStoresIntoServerEntry, legacyScopeEntries, servedScopes, PersonalScopeTakenError, SignInHeldError } from './server-discovery.js'
 export type { AcceptedDiscovery, DiscoveryStatus, FoldKeptReason, FoldReport, ScopeHolder, ScopeRejection } from './server-discovery.js'
 export type { WriteCheckResult } from './store/remote-store.js'
 
@@ -518,6 +527,12 @@ export class Plur {
   /** Per-session default write scopes; see `session-scopes.ts`. */
   /** @internal */ _sessionScopes = new SessionScopeRegistry()
   /**
+   * The operator's default write scope (`PLUR_SCOPE`, #2003), read once here,
+   * when the instance starts. Unscoped writes go to it ahead of the session
+   * scope and auto-routing; see `_guardSensitiveScope`.
+   */
+  /** @internal */ readonly _operatorScope: string | null = readOperatorScope()
+  /**
    * The calling client for the current request, per instance (#1470). Entered
    * only through the static `Plur.withRuntime`, never a prototype method: every
    * public prototype method captures the folder binding when it is called, and
@@ -597,6 +612,8 @@ export class Plur {
   /** @internal */ readonly _readonly: boolean = false
   /** Who this instance writes for when a call names no actor. */
   /** @internal */ _defaultActor: PinActor | undefined
+  /** Where the user acts on what this instance reports: next steps are worded for it (#1977). */
+  /** @internal */ _remedyHost: RemedyHost = 'terminal'
   /** Unsubscribes this instance from its store's id-rename reports; see `close()`. */
   /** @internal */ _unsubscribeRenames: (() => void) | null = null
 
@@ -642,8 +659,15 @@ export class Plur {
      * policy (`pinning.agents`) applies to every pin, as for an agent.
      */
     actor?: PinActor
+    /**
+     * Where the user acts on this instance's next steps (queued writes,
+     * needs-action): `terminal` (default) or `claude-desktop`, which the
+     * Claude Desktop extension's server passes (#1977).
+     */
+    remedyHost?: RemedyHost
   }) {
     this.paths = detectPlurStorage(options?.path)
+    if (options?.remedyHost) this._remedyHost = options.remedyHost
     this._readonly = options?.readonly === true
     if (options?.actor !== undefined) this.setDefaultActor(options.actor)
     const baseStore = options?.store ?? new YamlPrimaryStore(this.paths.engrams)
@@ -861,6 +885,9 @@ export class Plur {
 
   /** Who this instance writes for when a call names no actor. */
   get defaultActor(): PinActor | undefined { return this._defaultActor }
+
+  /** Where the user acts on this instance's next steps: a terminal (default) or the Claude Desktop extension. */
+  get remedyHost(): RemedyHost { return this._remedyHost }
 
   /**
    * The in-place half of a local rescope: rewrite `scope` and stamp

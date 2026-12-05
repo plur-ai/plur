@@ -59,7 +59,7 @@ export class YamlPrimaryStore implements AsyncPrimaryStore {
   }
 
   async save(engrams: Engram[], opts?: SaveOptions): Promise<void> {
-    saveEngrams(this.filePath, engrams, { allowShrink: opts?.allowShrink })
+    saveEngrams(this.filePath, engrams, { allowShrink: opts?.allowShrink, ownerOnly: opts?.ownerOnly })
     this.cache = null
   }
 

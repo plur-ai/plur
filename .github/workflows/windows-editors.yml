@@ -74,7 +74,11 @@ jobs:
   scenario:
     needs: changes
     if: needs.changes.outputs.run == 'true'
-    runs-on: windows-latest
+    # Pinned: windows-latest moved to a Visual Studio 2026 image that node-gyp
+    # cannot find, so a missed better-sqlite3 prebuild failed the install.
+    # The latest channel (windows-editors-latest.yml) stays on windows-latest
+    # to report image drift.
+    runs-on: ${{ inputs.channel == 'latest' && 'windows-latest' || 'windows-2025' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false

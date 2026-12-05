@@ -902,7 +902,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       delivery,
       warning: `Scope "${scope}" is shared, but ${why}. No one else will see it. ` +
         `To share this scope, register a writable store for "${scope}" ` +
-        `(plur_stores_add with url, token and scope "${scope}", or a url store in ~/.plur/config.yaml). ` +
+        `(\`plur stores add --url <server> --scope ${scope}\` in a terminal, or plur_stores_add when that server is already configured). ` +
         `Engrams already saved here are not moved automatically.`,
     }
   },
@@ -911,12 +911,17 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     const ob = (engram as any).structured_data?._outbox as
       { target_scope?: string; last_status?: number; last_error?: string; auth_failed?: boolean } | undefined
     const scope = ob?.target_scope ?? engram.scope
+    const desktop = this._remedyHost === 'claude-desktop'
     const v = classifyOutboxFailure({
+      host: this._remedyHost,
       last_status: ob?.last_status, last_error: ob?.last_error, scope,
       has_store: (this.config.stores ?? []).some(s => !!s.url && s.scope === scope && s.readonly !== true),
     })
     const status = ob?.last_status
     const queued = `Saved on this machine and queued for ${scope}`
+    const retried = desktop
+      ? 'It is retried at the next session start; restarting Claude Desktop starts one.'
+      : 'It is retried on the next session start or `plur outbox --flush`.'
     const unsetVar = TOKEN_ENV_UNSET_RE.exec(ob?.last_error ?? '')?.[1]
     if (unsetVar) {
       return {
@@ -927,8 +932,11 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     if (v.state === 'needs_action' && (status === 401 || status === 403 || ob?.auth_failed === true)) {
       return {
         reason_code: 'auth_rejected',
-        reason: `${queued}: the store rejected the token${status ? ` (HTTP ${status})` : ''} — it is expired, revoked or lacks write access. ` +
-          `Check it with \`plur login --status\`, refresh the token for ${scope} in config.yaml, then run \`plur outbox --flush\`.`,
+        reason: desktop
+          ? `${queued}: the server rejected the key${status ? ` (HTTP ${status})` : ''} — it is expired, revoked or lacks write access. ` +
+            `Put a working key in the PLUR extension's settings, then restart Claude Desktop; the next session start sends it.`
+          : `${queued}: the store rejected the token${status ? ` (HTTP ${status})` : ''} — it is expired, revoked or lacks write access. ` +
+            `Check it with \`plur login --status\`, refresh the token for ${scope} in config.yaml, then run \`plur outbox --flush\`.`,
       }
     }
     if (v.state === 'needs_action' && v.reason?.startsWith('no writable store')) {
@@ -937,13 +945,12 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     if (v.state === 'needs_action' || (typeof status === 'number' && status >= 400)) {
       return {
         reason_code: 'server_error',
-        reason: `${queued}: ${v.reason ?? `the store answered HTTP ${status}`}.${v.next_step ? ` Next: ${v.next_step}.` : ' It is retried on the next session start or `plur outbox --flush`.'}`,
+        reason: `${queued}: ${v.reason ?? `the store answered HTTP ${status}`}.${v.next_step ? ` Next: ${v.next_step}.` : ` ${retried}`}`,
       }
     }
     return {
       reason_code: 'unreachable',
-      reason: `${queued}: the server is unreachable (${ob?.last_error ?? 'no answer'}). ` +
-        `It is retried on the next session start or \`plur outbox --flush\`.`,
+      reason: `${queued}: the server is unreachable (${ob?.last_error ?? 'no answer'}). ${retried}`,
     }
   },
 

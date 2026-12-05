@@ -6,7 +6,9 @@
  *
  * The files below already made network calls before 0.23 (remote stores, the
  * optional OpenAI embedder, the version check, pack downloads, remote recall,
- * opt-in telemetry). They are
+ * opt-in telemetry). Device sign-in (0.24.1, #1979) joined them
+ * with the owner's approval: HTTPS to the organisation's own server only, like
+ * the remote store. They are
  * pinned so that a new network call anywhere else in core fails here, and so
  * that removing one shrinks the list on purpose.
  */
@@ -25,6 +27,7 @@ const PRE_EXISTING_NETWORK = new Set([
   'remote-recall.ts',
   'telemetry-flush.ts',
   'telemetry-miss-signal.ts',
+  'device-sign-in.ts',
 ])
 
 function files(dir: string): string[] {

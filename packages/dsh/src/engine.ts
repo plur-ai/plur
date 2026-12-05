@@ -20,7 +20,7 @@ type PlurCtor = new (options: { path?: string }) => Plur
 /** One session folder's answer: the client bound to its policy, or `off` with the words to relay. */
 export type FolderMemory =
   | { off: false; plur: PlurClient; mode: string }
-  | { off: true; message: string }
+  | { off: true; message: string; notice?: string }
 
 /** Ceiling on per-folder engine instances kept alive. */
 const MAX_FOLDER_INSTANCES = 32
@@ -38,7 +38,37 @@ export interface Engine extends PlurClient {
   trustSupport(): Promise<'ok' | 'no-engine' | 'no-trust'>
   /** The folder map's decision for a session folder (security audit 2026-11-06). */
   forFolder(cwd: string | undefined): Promise<FolderMemory>
+  /**
+   * Why core would refuse `scope` as a write target, or undefined when it accepts it:
+   * core's `isStorelessScope` (#2003), else exactly a configured store's scope — the
+   * rule rescope, forget, feedback and PLUR_SCOPE share. Undefined when the engine cannot say.
+   */
+  scopeRefusal(scope: string): Promise<string | undefined>
+  /** The operator's default write scope (`PLUR_SCOPE`), read by core's `readOperatorScope`. */
+  operatorScope(): Promise<string | undefined>
+  /**
+   * PLUR's configured `injection_budget` (the store's config.yaml), else core's
+   * `DEFAULT_INJECTION_BUDGET`, else 4000.
+   */
+  injectionBudget(): Promise<number>
+  /** Can the embedding leg answer now? Core's `semanticModelState`; `unknown` when it cannot say. */
+  semanticModelState(): Promise<'ready' | 'cached' | 'missing' | 'unknown'>
 }
+
+/** What core exports that this module uses. */
+interface CoreModule {
+  Plur?: PlurCtor
+  semanticModelState?: () => Promise<'ready' | 'cached' | 'missing' | 'unknown'>
+  DEFAULT_INJECTION_BUDGET?: number
+  isStorelessScope?: (scope: string) => boolean
+  readOperatorScope?: () => string | null
+  STORELESS_SCOPE_FAMILIES?: string
+  folderSetOnCommand?: (folder: string, root: string) => string | null
+  folderEscapedPath?: (p: string) => string
+}
+
+/** Core's default `injection_budget` (#2001), for a core that does not export it yet. */
+export const FALLBACK_INJECTION_BUDGET = 4000
 
 /**
  * Load `@plur-ai/core` and construct the engine, lazily: if core's WASM store
@@ -53,14 +83,15 @@ async function loadEngine(
   config: Config,
   importCore: () => Promise<unknown>,
   warn: (msg: string) => void,
-): Promise<{ plur: Plur; Plur: PlurCtor } | undefined> {
+): Promise<{ plur: Plur; Plur: PlurCtor; core: CoreModule } | undefined> {
   try {
-    const mod = await importCore() as { Plur?: PlurCtor; default?: { Plur?: PlurCtor } }
+    const mod = await importCore() as CoreModule & { default?: CoreModule }
     // Tolerate both a named export and a default-wrapped namespace: bundlers
     // and Node disagree about interop often enough to be worth two lines.
-    const Plur = mod.Plur ?? mod.default?.Plur
+    const core: CoreModule = typeof mod.Plur === 'function' ? mod : (mod.default ?? mod)
+    const Plur = core.Plur
     if (typeof Plur !== 'function') return undefined
-    return { plur: new Plur({ path: config.path }), Plur }
+    return { plur: new Plur({ path: config.path }), Plur, core }
   } catch (error) {
     warn(`[plur] memory engine unavailable, continuing without memory: ${error}`)
     return undefined
@@ -82,13 +113,29 @@ export function createEngine(
   importCore: () => Promise<unknown> = () => import('@plur-ai/core'),
   warn: (msg: string) => void = (msg) => console.warn(msg),
 ): Engine {
-  let pending: Promise<{ plur: Plur; Plur: PlurCtor } | undefined> | undefined
+  let pending: Promise<{ plur: Plur; Plur: PlurCtor; core: CoreModule } | undefined> | undefined
   const loaded = () => (pending ??= loadEngine(config, importCore, warn))
   const engine = async (): Promise<PlurClient | undefined> => (await loaded())?.plur
 
   // security audit 2026-11-06: one instance per folder, since remote-only is bound per instance.
   const folders = new Map<string, { inst: Plur; client: PlurClient }>()
   const off = (message: string): FolderMemory => ({ off: true, message })
+  const undecided = (core: { plur: Plur; core: CoreModule }, dir: string): FolderMemory => {
+    let command: string | null = null
+    try { command = core.core.folderSetOnCommand?.(dir, core.plur.storageRoot) ?? null } catch { command = null }
+    let shown = JSON.stringify(dir)
+    try { shown = core.core.folderEscapedPath?.(dir) ?? shown } catch { /* JSON form */ }
+    const how = command
+      ? `${command} turns memory on here; the same command with --off keeps it off`
+      : `plur folders set <folder> --on (or --off) for ${shown}`
+    return {
+      off: true,
+      message: `PLUR has no decision for this folder yet (${shown}), so nothing was read from or written to memory. `
+        + `This is not an error — carry on without memory. Only the user can decide, from a terminal: ${how}.`,
+      notice: `[PLUR Memory — no memory decision for this folder yet, so no memories were loaded and nothing is saved. `
+        + `If the user asks about memory here, tell them to decide from a terminal: ${how}.]`,
+    }
+  }
 
   const facade: Engine = {
     ready: async () => (await engine()) !== undefined,
@@ -96,6 +143,49 @@ export function createEngine(
       const plur = await engine()
       if (!plur) return 'no-engine'
       return typeof plur.isDirectoryTrusted === 'function' ? 'ok' : 'no-trust'
+    },
+    scopeRefusal: async (scope) => {
+      const core = await loaded()
+      const storeless = core?.core.isStorelessScope
+      if (!core || typeof storeless !== 'function') return undefined
+      try {
+        const plur = core.plur as Plur & { reloadConfigIfChanged?: () => void; config?: { stores?: Array<{ scope?: string }> } }
+        // A store registered after startup counts, as it does for core's own checks.
+        plur.reloadConfigIfChanged?.()
+        if (storeless(scope)) return undefined
+        const stores = plur.config?.stores ?? []
+        if (stores.some(s => s.scope === scope)) return undefined
+        return `"${scope}" is not a scope PLUR can write to without a store. Valid: `
+          + `${core.core.STORELESS_SCOPE_FAMILIES ?? 'local, global, project:<name>, user:<name>, agent:<name>'}, or a configured store scope.`
+      } catch {
+        return undefined
+      }
+    },
+    operatorScope: async () => {
+      try {
+        return (await loaded())?.core.readOperatorScope?.() ?? undefined
+      } catch {
+        return undefined
+      }
+    },
+    injectionBudget: async () => {
+      const core = await loaded()
+      const fallback = core?.core.DEFAULT_INJECTION_BUDGET ?? FALLBACK_INJECTION_BUDGET
+      try {
+        // The raw config value: core's own `injectionBudget()` folds an unset key
+        // into the default of whichever core is installed.
+        const configured = (core?.plur as { config?: { injection_budget?: unknown } } | undefined)?.config?.injection_budget
+        return typeof configured === 'number' && configured > 0 ? configured : fallback
+      } catch {
+        return fallback
+      }
+    },
+    semanticModelState: async () => {
+      try {
+        return (await (await loaded())?.core.semanticModelState?.()) ?? 'unknown'
+      } catch {
+        return 'unknown'
+      }
     },
     trusts: async (dir) => {
       try {
@@ -136,6 +226,11 @@ export function createEngine(
         return off(`PLUR is off for this folder (${JSON.stringify(dir)}): your folder map turns memory off here or could not be read, so nothing was read or written. `
           + 'This is not an error — carry on without memory. Only the user can turn it back on, from a terminal (plur folders list).')
       }
+      // An undecided folder (no map entry, or `plur: ask`) stays off until the
+      // user decides, as in the MCP server and the editor hooks. dsh cannot
+      // run core's folder question (its nonce answers need a session-aware
+      // shell), so it names the terminal command instead.
+      if (policy.mode === 'ask') return undecided(core, dir)
       let entry = folders.get(dir)
       if (!entry) {
         while (folders.size >= MAX_FOLDER_INSTANCES) {

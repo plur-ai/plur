@@ -22,13 +22,82 @@ import { normalizeEndpointUrl } from '../store/remote-store.js'
 import { withLock } from '../file-lock.js'
 import type { DegradedReason, InjectionResult, InjectOptions } from '../types.js'
 
-import { type FusedHit, type RerankOptions } from '../hybrid-search.js'
-import { type LoadedPack } from '../engrams.js'
-import { UNIFIED_RECALL_LIMIT, type UnifiedPool, type UnifiedResult, buildInjectionQuery, buildUnifiedPool, orderRecallCandidates, packUnified } from '../inject-unified.js'
-import { isQueryRewriteDisabled } from '../intent/index.js'
+import { applyReranker, fuseLegs, type FusedHit, type RerankOptions } from '../hybrid-search.js'
+import { parseNamespacedId, type LoadedPack } from '../engrams.js'
+import { UNIFIED_RECALL_LIMIT, type UnifiedPool, type UnifiedResult, buildInjectionQuery, buildUnifiedPool, injectionPoolSize, orderRecallCandidates, packUnified } from '../inject-unified.js'
+import { applyIntentRouting, isQueryRewriteDisabled, rewriteLexicalQuery } from '../intent/index.js'
+import { applyFeedbackOrder } from '../feedback-order.js'
+import { searchEngramsScored } from '../fts.js'
+import { withoutRemoteOnlyQueued } from '../remote-only-rows.js'
+import type { StorageAdapter } from '../storage-adapter.js'
+import type { RecallOptions } from '../types.js'
 import { isRerankerOff } from '../rerankers/index.js'
 import { pinnedShareRatio } from '../inject.js'
 import { resolveInjectionOverhaul } from '../schemas/config.js'
+import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
+/**
+ * A primary query store's ranking for one injection (#1913): recall's order
+ * from the store's own searches, routed, reranked and feedback-ordered as
+ * recall orders it, with the fusion scores the relevance signals read.
+ */
+export interface StoreRanking {
+  /** Candidate ids in rank order. */
+  order: string[]
+  /** Per id: the fused score, keyword score and query coverage. */
+  fused: Map<string, FusedHit>
+  /** The reranker's score per id, when it ran. */
+  rerankScores: Map<string, number>
+  /** Set when the meaning leg did not contribute (deadline). */
+  degraded?: UnifiedResult['ranking_degraded']
+}
+
+/** {@link StoreRanking} plus the rows: the injection's candidate pool on a primary query store. */
+export interface StoreInjectionPool extends StoreRanking {
+  /** Searched rows, pinned rows, replacements of searched rows, and the rows outside the primary store. */
+  engrams: Engram[]
+  /** Clamped cosine per id from the store's meaning search, when it ran. */
+  meaning?: Map<string, number>
+}
+
+/** Whether the lexical query is rewritten for this injection (D6: off in the hook path unless configured). */
+function injectionQueryRewrite(options: InjectOptions | undefined): boolean {
+  const envRewrite = (process.env.PLUR_QUERY_REWRITE ?? '').toLowerCase()
+  return options?.query_rewrite
+    ?? (options?.source === 'hook' ? envRewrite === 'on' || envRewrite === '1' || envRewrite === 'true' : !isQueryRewriteDisabled())
+}
+
+/**
+ * The configured reranker under the injection's hard time cap, and the scores
+ * it gave (by statement). Undefined `rerank` when none is configured.
+ */
+async function cappedInjectionReranker(plur: Plur, options: InjectOptions | undefined, deadlineAt: number | undefined): Promise<{ rerank?: RerankOptions; rerankByText: Map<string, number> }> {
+  const rerankByText = new Map<string, number>()
+  // The reranker runs only when configured (PLUR_RERANKER or rerank: true),
+  // as recall runs it, but under a hard time cap; past it the fused order stands.
+  const rerankOpts = plur._remoteOnly ? undefined : await plur._resolveRerankOptions(options?.rerank)
+  if (!rerankOpts?.reranker || isRerankerOff(rerankOpts.reranker)) return { rerankByText }
+  const inner = rerankOpts.reranker
+  const capMs = parseInt(process.env.PLUR_INJECT_RERANK_CAP_MS ?? '', 10) || (options?.source === 'hook' ? 1500 : 10_000)
+  const capped = Object.create(inner) as typeof inner & { scoreBatch: typeof inner.scoreBatch }
+  capped.scoreBatch = async (q: string, docs: string[]) => {
+    const capAt = Math.min(deadlineAt ?? Number.POSITIVE_INFINITY, Date.now() + capMs)
+    const res = await settleBy(inner.scoreBatch(q, docs), capAt)
+    if (!res.done) throw new Error(`reranker did not answer within the ${capMs} ms injection cap`)
+    if (res.error !== undefined) throw res.error
+    const scores = res.value!
+    docs.forEach((d, i) => rerankByText.set(d, scores[i]))
+    return scores
+  }
+  return { rerank: { ...rerankOpts, reranker: capped }, rerankByText }
+}
+
+/** Reciprocal-rank fusion of id lists; ties keep first-seen order. */
+function rrfOrder(lists: string[][], k = 60): string[] {
+  const score = new Map<string, number>()
+  for (const list of lists) list.forEach((id, rank) => score.set(id, (score.get(id) ?? 0) + 1 / (k + rank + 1)))
+  return [...score.keys()].sort((a, b) => score.get(b)! - score.get(a)!)
+}
+
 export interface InjectionMethods {
   /** Scored injection within token budget (BM25 only). Returns formatted strings. */
   inject(task: string, options?: InjectOptions): Promise<InjectionResult>
@@ -44,6 +113,9 @@ export interface InjectionMethods {
 
   /** Scored injection with embedding boost when available. Falls back to BM25 if embeddings not installed. */
   injectHybrid(task: string, options?: InjectOptions): Promise<InjectionResult>
+
+  /** @internal */
+  _corpusMeaningBoosts(query: string, options: InjectOptions | undefined, unifiedSelection: boolean, signal: AbortSignal | undefined, deadlineAt: number | undefined): Promise<Map<string, number> | undefined>
 
   /** @internal */
   _formatInjection(task: string, options?: InjectOptions, embeddingBoosts?: Map<string, number>, remote?: { engrams: Engram[]; boosts: Map<string, number> }, deadlineAt?: number, intentTask?: string): Promise<InjectionResult>
@@ -77,7 +149,30 @@ export interface InjectionMethods {
    * leg may run.
    */
   /** @internal */
-  _selectUnified(task: string, options: InjectOptions | undefined, engrams: Engram[], packs: LoadedPack[], budget: number, meaning: Map<string, number> | undefined, deadlineAt: number | undefined, intentTask?: string): Promise<UnifiedResult>
+  _selectUnified(task: string, options: InjectOptions | undefined, engrams: Engram[], packs: LoadedPack[], budget: number, meaning: Map<string, number> | undefined, deadlineAt: number | undefined, intentTask?: string, storeRanking?: StoreRanking): Promise<UnifiedResult>
+
+  /**
+   * The primary query store injection takes its candidates from (#1913): one
+   * that searches by keyword and by meaning itself (`_primaryHybridAdapter`)
+   * and offers the pinned-engram read (`loadPinned`) and the read by id
+   * (`loadByIds`). Null in a remote-only folder and for every other store,
+   * which keep the whole-store read.
+   */
+  /** @internal */
+  _injectionStore(): StorageAdapter | null
+
+  /**
+   * The candidate pool from the store's own searches, the route hybrid recall
+   * takes (`_primaryHybridRecall`, #1787), sized from the budget
+   * (`injectionPoolSize`), plus the pinned rows (`loadPinned`), the rows that
+   * replace a found row (`loadByIds`), and the rows outside the primary store
+   * (other stores, packs). Reads no row beyond those. Writes nothing.
+   * Null when the store cannot answer by meaning though the embedder works
+   * (vectors still missing, a failed search): the caller then takes the
+   * whole-store path, as recall does.
+   */
+  /** @internal */
+  _storeInjectionPool(store: StorageAdapter, query: string, options: InjectOptions | undefined, budget: number, semantic: boolean, deadlineAt: number | undefined): Promise<StoreInjectionPool | null>
 }
 
 export const injectionMethods: InjectionMethods & ThisType<Plur> = {
@@ -170,101 +265,17 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // FUSED list; the cosine-stage reranker and intent boosts below are the
     // legacy selection's.
     const unifiedSelection = this._injectionMode(options) === 'unified'
+    // A primary query store answers the meaning leg with its own search
+    // inside _formatInjection (#1913): no corpus read here.
+    const storePath = this._injectionStore() !== null
     const semanticLeg = async (): Promise<void> => {
     // remote-only: no embedder (see recallSemantic).
     if (this._remoteOnly) return
     if (await semanticModelState() === 'missing') { modelMissing = true; return }
+    // An empty map says the meaning leg may run; the store fills it.
+    if (storePath) { embeddingBoosts = new Map(); return }
     try {
-      // remote-only: the read corpus (team store rows + packs), and no PGLite
-      // index, which mirrors the personal store.
-      const engrams = (await this._readCorpus()).filter(e => e.status === 'active')
-      // Route through PGLite/pgvector when active, intersecting hits
-      // with the YAML-rooted `engrams` set; else the JSON cache path.
-      let results: SimilarityResult[] = []
-      if (this.pgliteAdapter && !this._remoteOnly) {
-        const { embed } = await import('../embeddings.js')
-        const queryVec = await embed(query, 'query')
-        if (queryVec) {
-          try {
-            // Scope-restricted in-query, same reason as the recall legs. Less
-            // acute here because `limit` is `engrams.length` rather than a
-            // small k, so there is no cut for permitted rows to fall below;
-            // passing it keeps every vector path consistent and safe if that
-            // limit changes.
-            const hits = await this.pgliteAdapter!.searchVector(queryVec, engrams.length, { scopes: options?.scopes })
-            if (hits.length > 0) {
-              const allowed = new Map<string, Engram>(engrams.map(e => [e.id, e]))
-              for (const hit of hits) {
-                const e = allowed.get(hit.engram.id)
-                if (e) results.push({ engram: e, score: Math.max(0, Math.min(1, hit.score)) })
-              }
-            }
-          } catch (err) {
-            logger.warning(`[plur] PGLite searchVector failed in injectHybrid: ${(err as Error).message}.`)
-          }
-        }
-      }
-      if (results.length === 0) {
-        results = await embeddingSearchWithScores(engrams, query, engrams.length, this.paths.root, { signal: semanticAbort.signal, deadlineAt })
-      }
-      // Cross-encoder rerank stage: replace the cosine boosts for the
-      // top-K with the reranker's relevance, min-max normalized into [0,1] so
-      // the selectAndSpread 0.5 threshold stays meaningful. Off by default.
-      const rerank = unifiedSelection ? undefined : await this._resolveRerankOptions(options?.rerank)
-      if (rerank && results.length > 0) {
-        const topK = Math.max(1, Math.min(results.length, rerank.topK ?? 50))
-        const head = results.slice(0, topK)
-        try {
-          const scores = await rerank.reranker!.scoreBatch(query, head.map(r => r.engram.statement))
-          if (scores.length === head.length) {
-            const min = Math.min(...scores)
-            const max = Math.max(...scores)
-            const span = max - min
-            for (let i = 0; i < head.length; i++) {
-              const normalized = span > 0 ? (scores[i] - min) / span : 0.5
-              head[i] = { engram: head[i].engram, score: normalized }
-            }
-            head.sort((a, b) => b.score - a.score)
-            results = [...head, ...results.slice(topK)]
-          }
-        } catch (err) {
-          logger.warning(`[plur] injectHybrid reranker "${rerank.reranker!.name}" failed: ${(err as Error).message}. Falling back to cosine boosts.`)
-        }
-      }
-      if (results.length > 0) {
-        embeddingBoosts = new Map()
-        for (const r of results) {
-          embeddingBoosts.set(r.engram.id, r.score)
-        }
-      }
-      // Intent-aware boost: modest (<=1.5x) upweight for engrams matching
-      // the query intent. Boost cap stays 1.0 so the 0.5 threshold keeps meaning.
-      const intent = unifiedSelection ? undefined : this._resolveIntentProfile(query, options?.intentOverride)
-      if (intent && embeddingBoosts) {
-        for (const e of results.map(r => r.engram)) {
-          let mult = 1.0
-          if (intent.profile.entityBoost !== 1.0 && isEntityDomain(e.domain)) {
-            mult *= intent.profile.entityBoost
-          }
-          if (intent.profile.episodeBoost !== 1.0 && Array.isArray(e.episode_ids) && e.episode_ids.length > 0) {
-            mult *= intent.profile.episodeBoost
-          }
-          if (intent.profile.recencyBoost !== 1.0) {
-            const ts = e.activation?.last_accessed ?? e.temporal?.learned_at
-            if (ts) {
-              const days = (Date.now() - Date.parse(ts)) / (1000 * 60 * 60 * 24)
-              if (Number.isFinite(days) && days >= 0) {
-                const r = Math.exp(-days / 30) // half-life ~30 days
-                mult *= 1.0 + r * (intent.profile.recencyBoost - 1.0)
-              }
-            }
-          }
-          if (mult !== 1.0) {
-            const cur = embeddingBoosts.get(e.id) ?? 0
-            embeddingBoosts.set(e.id, Math.min(1.0, cur * mult))
-          }
-        }
-      }
+      embeddingBoosts = await this._corpusMeaningBoosts(query, options, unifiedSelection, semanticAbort.signal, deadlineAt)
     } catch (err) {
       // Continue without boosts — but say so.
       embedFailure = (err as Error)?.message ?? String(err)
@@ -283,7 +294,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const boosts = embeddingBoosts
     // A swallowed failure shows in the embedder's status. Embeddings the USER
     // turned off (`disabled`) are a choice, not a degradation: never flagged.
-    const st = embedderStatus()
+    let st = embedderStatus()
     if (semanticComplete && !embedFailure && !st.disabled && !st.available) embedFailure = st.lastError ?? 'embedder unavailable'
     // Server rows join the candidate pool + boost channel. Visibility/
     // authorization run over them INSIDE _remoteInjectCandidates, before any
@@ -291,11 +302,19 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const { result: remoteResult, report } = await this._awaitRemote(remotePromise, deadlineAt)
     const remote = this._remoteInjectCandidates(remoteResult, options)
     const result = await this._formatInjection(query, options, boosts, remote, deadlineAt, task)
+    // On the store path the query is embedded inside _formatInjection: the
+    // embedder's state is read after it.
+    if (storePath) {
+      st = embedderStatus()
+      if (semanticComplete && !embedFailure && !st.disabled && !st.available) embedFailure = st.lastError ?? 'embedder unavailable'
+    }
     if (query !== task) result.query = query
     // What the server leg did on THIS call, as on recall.
     result.remote = report
     if (this._remoteOnly) result.remote_only = this._remoteOnlyStatus(remoteResult)
-    result.results_complete = semanticComplete && (report.state === 'ok' || report.state === 'not_dialed')
+    // Store path: a meaning search cut by the deadline leaves the result incomplete, as on recall.
+    const storeCut = storePath && result.degraded_reason === 'semantic_deadline'
+    result.results_complete = semanticComplete && !storeCut && (report.state === 'ok' || report.state === 'not_dialed')
     if (!semanticComplete) {
       // Cut by the deadline — not an embedder fault, so no operator log line.
       if (st.disabled) {
@@ -327,10 +346,140 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     return result
   },
 
+  // The meaning leg over the whole read corpus: PGLite's vector search when
+  // active, else the embeddings cache; then, for the legacy selection, the
+  // cosine-stage reranker and the intent boosts. Throws when the embedder fails.
+  async _corpusMeaningBoosts(query: string, options: InjectOptions | undefined, unifiedSelection: boolean, signal: AbortSignal | undefined, deadlineAt: number | undefined): Promise<Map<string, number> | undefined> {
+    // remote-only: the read corpus (team store rows + packs), and no PGLite
+    // index, which mirrors the personal store.
+    const engrams = (await this._readCorpus()).filter(e => e.status === 'active')
+    // Route through PGLite/pgvector when active, intersecting hits
+    // with the YAML-rooted `engrams` set; else the JSON cache path.
+    let results: SimilarityResult[] = []
+    if (this.pgliteAdapter && !this._remoteOnly) {
+      const { embed } = await import('../embeddings.js')
+      const queryVec = await embed(query, 'query')
+      if (queryVec) {
+        try {
+          // Scope-restricted in-query, same reason as the recall legs. Less
+          // acute here because `limit` is `engrams.length` rather than a
+          // small k, so there is no cut for permitted rows to fall below;
+          // passing it keeps every vector path consistent and safe if that
+          // limit changes.
+          const hits = await this.pgliteAdapter!.searchVector(queryVec, engrams.length, { scopes: options?.scopes })
+          if (hits.length > 0) {
+            const allowed = new Map<string, Engram>(engrams.map(e => [e.id, e]))
+            for (const hit of hits) {
+              const e = allowed.get(hit.engram.id)
+              if (e) results.push({ engram: e, score: Math.max(0, Math.min(1, hit.score)) })
+            }
+          }
+        } catch (err) {
+          logger.warning(`[plur] PGLite searchVector failed in injectHybrid: ${(err as Error).message}.`)
+        }
+      }
+    }
+    if (results.length === 0) {
+      results = await embeddingSearchWithScores(engrams, query, engrams.length, this.paths.root, { signal: signal, deadlineAt })
+    }
+    // Cross-encoder rerank stage: replace the cosine boosts for the
+    // top-K with the reranker's relevance, min-max normalized into [0,1] so
+    // the selectAndSpread 0.5 threshold stays meaningful. Off by default.
+    const rerank = unifiedSelection ? undefined : await this._resolveRerankOptions(options?.rerank)
+    if (rerank && results.length > 0) {
+      const topK = Math.max(1, Math.min(results.length, rerank.topK ?? 50))
+      const head = results.slice(0, topK)
+      try {
+        const scores = await rerank.reranker!.scoreBatch(query, head.map(r => r.engram.statement))
+        if (scores.length === head.length) {
+          const min = Math.min(...scores)
+          const max = Math.max(...scores)
+          const span = max - min
+          for (let i = 0; i < head.length; i++) {
+            const normalized = span > 0 ? (scores[i] - min) / span : 0.5
+            head[i] = { engram: head[i].engram, score: normalized }
+          }
+          head.sort((a, b) => b.score - a.score)
+          results = [...head, ...results.slice(topK)]
+        }
+      } catch (err) {
+        logger.warning(`[plur] injectHybrid reranker "${rerank.reranker!.name}" failed: ${(err as Error).message}. Falling back to cosine boosts.`)
+      }
+    }
+    let embeddingBoosts: Map<string, number> | undefined
+    if (results.length > 0) {
+      embeddingBoosts = new Map()
+      for (const r of results) {
+        embeddingBoosts.set(r.engram.id, r.score)
+      }
+    }
+    // Intent-aware boost: modest (<=1.5x) upweight for engrams matching
+    // the query intent. Boost cap stays 1.0 so the 0.5 threshold keeps meaning.
+    const intent = unifiedSelection ? undefined : this._resolveIntentProfile(query, options?.intentOverride)
+    if (intent && embeddingBoosts) {
+      for (const e of results.map(r => r.engram)) {
+        let mult = 1.0
+        if (intent.profile.entityBoost !== 1.0 && isEntityDomain(e.domain)) {
+          mult *= intent.profile.entityBoost
+        }
+        if (intent.profile.episodeBoost !== 1.0 && Array.isArray(e.episode_ids) && e.episode_ids.length > 0) {
+          mult *= intent.profile.episodeBoost
+        }
+        if (intent.profile.recencyBoost !== 1.0) {
+          const ts = e.activation?.last_accessed ?? e.temporal?.learned_at
+          if (ts) {
+            const days = (Date.now() - Date.parse(ts)) / (1000 * 60 * 60 * 24)
+            if (Number.isFinite(days) && days >= 0) {
+              const r = Math.exp(-days / 30) // half-life ~30 days
+              mult *= 1.0 + r * (intent.profile.recencyBoost - 1.0)
+            }
+          }
+        }
+        if (mult !== 1.0) {
+          const cur = embeddingBoosts.get(e.id) ?? 0
+          embeddingBoosts.set(e.id, Math.min(1.0, cur * mult))
+        }
+      }
+    }
+    return embeddingBoosts
+  },
+
   async _formatInjection(task: string, options?: InjectOptions, embeddingBoosts?: Map<string, number>, remote?: { engrams: Engram[]; boosts: Map<string, number> }, deadlineAt?: number, intentTask?: string): Promise<InjectionResult> {
+    const budget = options?.budget ?? this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET
+    // A primary query store: candidates from its own searches (#1913).
+    // Elsewhere — and when the store cannot answer by meaning — the read corpus.
+    const injectionStore = this._injectionStore()
+    const storePool = injectionStore
+      ? await this._storeInjectionPool(injectionStore, task, options, budget, embeddingBoosts !== undefined && !embedderStatus().disabled, deadlineAt)
+      : null
     // remote-only: team store rows + packs, never the personal store.
-    let allEngrams = await this._readCorpus()
+    let allEngrams = storePool ? storePool.engrams : await this._readCorpus()
+    // The store could not answer by meaning (#1967 review): its promise to fill
+    // the meaning channel falls to the whole-corpus meaning leg, as before #1913.
+    let fallbackDegraded: StoreRanking['degraded']
+    if (injectionStore && !storePool && embeddingBoosts !== undefined && embeddingBoosts.size === 0 && !embedderStatus().disabled) {
+      const leg = this._corpusMeaningBoosts(task, options, this._injectionMode(options) === 'unified', undefined, deadlineAt)
+      const settled: { done: boolean; value?: Map<string, number>; error?: unknown } = deadlineAt === undefined
+        ? await leg.then(value => ({ done: true as const, value }), (error: unknown) => ({ done: true as const, error }))
+        : await settleBy(leg, deadlineAt)
+      if (!settled.done) {
+        embeddingBoosts = undefined
+        fallbackDegraded = { embedder_error: Plur.DEGRADED_MESSAGES.semantic_deadline, degraded_reason: 'semantic_deadline' }
+      } else if (settled.error !== undefined) {
+        embeddingBoosts = undefined
+        fallbackDegraded = { embedder_error: (settled.error as Error)?.message ?? String(settled.error) }
+      } else {
+        embeddingBoosts = settled.value ?? new Map()
+      }
+    }
     const allPacks = this._remoteOnly?.blocked ? [] : this._loadInstalledPacks()
+    if (storePool?.meaning) {
+      // The store's cosines feed the same channel the in-memory meaning leg fills.
+      const merged = new Map(embeddingBoosts ?? [])
+      for (const [id, v] of storePool.meaning) merged.set(id, Math.max(v, merged.get(id) ?? 0))
+      embeddingBoosts = merged
+    }
+    let storeOrder = storePool?.order
 
     if (remote && remote.engrams.length > 0) {
       // Candidate-pool dedup by namespaced id — the SERVER copy wins (fresher
@@ -348,6 +497,12 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         }
       } else {
         embeddingBoosts = remote.boosts
+      }
+      // Store path: the server's rows are fused into the store's order (RRF),
+      // highest server score first.
+      if (storeOrder) {
+        const serverOrder = [...remote.engrams].sort((a, b) => (remote.boosts.get(b.id) ?? 0) - (remote.boosts.get(a.id) ?? 0)).map(e => e.id)
+        storeOrder = rrfOrder([storeOrder, serverOrder])
       }
     }
 
@@ -374,14 +529,14 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         .map(p => ({ ...p, engrams: p.engrams.filter(inScope) }))
         .filter(p => p.engrams.length > 0)
 
-    const budget = options?.budget ?? this.config.injection_budget ?? 2000
     const selection = this._injectionMode(options)
     const includePinned = options?.include_pinned !== false
     let relevance: InjectionResult['relevance']
     let taskIds: string[] | undefined
 
     const unifiedResult = selection === 'unified'
-      ? await this._selectUnified(task, options, engrams, packs, budget, embeddingBoosts, deadlineAt, intentTask)
+      ? await this._selectUnified(task, options, engrams, packs, budget, embeddingBoosts, deadlineAt, intentTask,
+        storePool ? { ...storePool, order: storeOrder! } : undefined)
       : null
     if (unifiedResult) { relevance = unifiedResult.relevance; taskIds = unifiedResult.task_ids }
     const result = unifiedResult ?? selectAndSpread(
@@ -597,6 +752,8 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // Surface persisted tensions touching this injection: flag, don't
     // adjudicate.
     const warnings = this._tensionWarningsFor(injected_ids)
+    // The legacy selection on the store path reports a degraded meaning leg too.
+    const rankingDegraded = unifiedResult?.ranking_degraded ?? storePool?.degraded ?? fallbackDegraded
 
     return {
       directives: directivesStr,
@@ -615,10 +772,10 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       ...(includePinned ? { pinned_share_tokens: Math.floor(budget * pinnedShareRatio(this.config.injection?.pinned_ratio)) } : {}),
       ...(relevance ? { relevance } : {}),
       ...(taskIds ? { task_ids: taskIds } : {}),
-      ...(unifiedResult?.ranking_degraded ? {
+      ...(rankingDegraded ? {
         mode: 'hybrid-degraded' as const,
-        embedder_error: unifiedResult.ranking_degraded.embedder_error,
-        ...(unifiedResult.ranking_degraded.degraded_reason ? { degraded_reason: unifiedResult.ranking_degraded.degraded_reason } : {}),
+        embedder_error: rankingDegraded.embedder_error,
+        ...(rankingDegraded.degraded_reason ? { degraded_reason: rankingDegraded.degraded_reason } : {}),
       } : {}),
     }
   },
@@ -640,13 +797,11 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     meaning: Map<string, number> | undefined,
     deadlineAt: number | undefined,
     intentTask?: string,
+    storeRanking?: StoreRanking,
   ): Promise<UnifiedResult> {
     const s = resolveInjectionOverhaul(this.config)
-    const hook = options?.source === 'hook'
     // D6: in the hook path the query rewrite is off unless configured.
-    const envRewrite = (process.env.PLUR_QUERY_REWRITE ?? '').toLowerCase()
-    const queryRewrite = options?.query_rewrite
-      ?? (hook ? envRewrite === 'on' || envRewrite === '1' || envRewrite === 'true' : !isQueryRewriteDisabled())
+    const queryRewrite = injectionQueryRewrite(options)
     const config = {
       expiry: this.config.expiry,
       pinned_hard_ratio: this.config.injection?.pinned_hard_ratio,
@@ -665,6 +820,17 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const limit = Math.max(0, config.recall_limit ?? UNIFIED_RECALL_LIMIT)
     if (pool.candidates.length === 0) return packUnified(ctx, pool, [], config)
 
+    // Store path (#1913): the pool came from the store's own searches, already
+    // in recall's order; there is no wider corpus to search deeper in.
+    if (storeRanking) {
+      const ranked = orderRecallCandidates(storeRanking.order, pool, storeRanking.fused, meaning)
+      const scores = storeRanking.rerankScores.size > 0
+        ? new Map(ranked.filter(c => storeRanking.rerankScores.has(c.engram.id)).map(c => [c.engram.id, storeRanking.rerankScores.get(c.engram.id)!]))
+        : undefined
+      const out = packUnified(ctx, pool, ranked, config, scores)
+      return storeRanking.degraded ? { ...out, ranking_degraded: storeRanking.degraded } : out
+    }
+
     // Recall's candidate set, so BM25's statistics and the meaning leg's
     // centring are recall's; pool candidates recall would not load (rows the
     // injection's remote leg brought) are ranked with them.
@@ -674,26 +840,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
 
     const semantic = meaning !== undefined && !this._remoteOnly
     const intent = this._remoteOnly ? undefined : this._resolveIntentProfile(task, options?.intentOverride)
-    // The reranker runs only when configured (PLUR_RERANKER or rerank: true),
-    // as recall runs it, but under a hard time cap; past it the fused order stands.
-    const rerankOpts = this._remoteOnly ? undefined : await this._resolveRerankOptions(options?.rerank)
-    const rerankByText = new Map<string, number>()
-    let rerank: RerankOptions | undefined
-    if (rerankOpts?.reranker && !isRerankerOff(rerankOpts.reranker)) {
-      const inner = rerankOpts.reranker
-      const capMs = parseInt(process.env.PLUR_INJECT_RERANK_CAP_MS ?? '', 10) || (hook ? 1500 : 10_000)
-      const capped = Object.create(inner) as typeof inner & { scoreBatch: typeof inner.scoreBatch }
-      capped.scoreBatch = async (q: string, docs: string[]) => {
-        const capAt = Math.min(deadlineAt ?? Number.POSITIVE_INFINITY, Date.now() + capMs)
-        const res = await settleBy(inner.scoreBatch(q, docs), capAt)
-        if (!res.done) throw new Error(`reranker did not answer within the ${capMs} ms injection cap`)
-        if (res.error !== undefined) throw res.error
-        const scores = res.value!
-        docs.forEach((d, i) => rerankByText.set(d, scores[i]))
-        return scores
-      }
-      rerank = { ...rerankOpts, reranker: capped }
-    }
+    const { rerank, rerankByText } = await cappedInjectionReranker(this, options, deadlineAt)
 
     let depth = Math.max(1, limit)
     const order: string[] = []
@@ -732,6 +879,112 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         return rankingDegraded ? { ...out, ranking_degraded: rankingDegraded } : out
       }
       depth *= 4
+    }
+  },
+
+  _injectionStore(): StorageAdapter | null {
+    if (this._remoteOnly) return null
+    const adapter = this._primaryHybridAdapter()
+    if (!adapter || typeof adapter.loadPinned !== 'function') return null
+    if (typeof this._primaryStore.loadByIds !== 'function') return null
+    return adapter
+  },
+
+  // This path never calls load(), loadCached() or loadFiltered() on the
+  // store: searches, the pinned read and the read by id only (#1913).
+  async _storeInjectionPool(store: StorageAdapter, query: string, options: InjectOptions | undefined, budget: number, semantic: boolean, deadlineAt: number | undefined): Promise<StoreInjectionPool | null> {
+    const s = resolveInjectionOverhaul(this.config)
+    const size = injectionPoolSize(budget, Math.max(0, s.recall_limit ?? UNIFIED_RECALL_LIMIT))
+    const lexical = injectionQueryRewrite(options) ? rewriteLexicalQuery(query) : query
+    // Scope and the allow-list go into the store's queries. Temporal validity
+    // is left to the injection's own gates (soft expiry has a grace period
+    // recall does not have).
+    const restrict: RecallOptions & { include_expired: boolean } = { scope: options?.scope, scopes: options?.scopes, include_expired: true }
+    let keyword: Engram[] = []
+    let meaningHits: SimilarityResult[] = []
+    let ranked: Engram[] | undefined
+    let degraded: StoreRanking['degraded']
+    if (semantic) {
+      let early: Engram[] | undefined
+      // Set once the deadline has passed: the abandoned search may still
+      // finish in the background; its late rows are ignored for this injection.
+      let abandoned = false
+      const call = this._primaryHybridRecall(store, query, size, undefined, restrict, undefined, kw => { if (!abandoned) early = kw }, {
+        lexicalQuery: lexical,
+        onLegs: (k, m) => { if (!abandoned) { keyword = k; meaningHits = m } },
+      })
+      // No deadline (a plain local injection): wait for the answer.
+      const answer: Awaited<ReturnType<typeof settleBy<Awaited<typeof call>>>> = deadlineAt === undefined
+        ? await call.then(value => ({ done: true as const, value }), (error: unknown) => ({ done: true as const, error }))
+        : await settleBy(call, deadlineAt)
+      if (!answer.done) {
+        abandoned = true
+        // The query embedding missed the deadline: the keyword ranking stands (REC-7).
+        meaningHits = []
+        if (early) { keyword = early; ranked = early }
+        degraded = { embedder_error: Plur.DEGRADED_MESSAGES.semantic_deadline, degraded_reason: 'semantic_deadline' }
+      } else if (answer.error !== undefined) {
+        return null
+      } else if ('result' in answer.value!) {
+        ranked = answer.value.result.engrams
+      } else if (embedderStatus().available) {
+        // The store could not answer by meaning though the embedder works:
+        // the whole-store path, as recall takes it.
+        return null
+      }
+      // Otherwise no query vector (the embedder failed): keyword ranking
+      // below; injectHybrid reports the embedder's state.
+    }
+    if (!ranked) {
+      keyword = await this._primaryKeywordLeg(store, lexical, size, restrict)
+      ranked = keyword
+    }
+    // Recall's order on top of the fused list: intent routing, the reranker
+    // (under the injection's cap), then feedback.
+    const intent = this._resolveIntentProfile(query, options?.intentOverride)
+    if (intent) ranked = applyIntentRouting(ranked, intent.profile)
+    const { rerank, rerankByText } = await cappedInjectionReranker(this, options, deadlineAt)
+    if (rerank) ranked = (await applyReranker(ranked, query, rerank)).engrams
+    ranked = applyFeedbackOrder(ranked, e => e)
+
+    const fused = new Map(fuseLegs(searchEngramsScored(keyword, lexical, keyword.length), meaningHits.map(m => m.engram)).map(f => [f.engram.id, f]))
+    const byId = new Map<string, Engram>()
+    const add = (e: Engram): void => { if (!byId.has(e.id)) byId.set(e.id, e) }
+    for (const e of ranked) add(e)
+    for (const e of keyword) add(e)
+    for (const m of meaningHits) add(m.engram)
+    // Pinned rows, whatever the task: they fill the pinned slot first.
+    if (options?.include_pinned !== false) {
+      const pinned = await store.loadPinned!({
+        status: 'active',
+        scope: options?.scope,
+        scopes: options?.scopes,
+        visibilityGrants: this._grantedScopes(),
+      })
+      for (const e of withoutRemoteOnlyQueued(pinned)) add(e)
+    }
+    // The rows that replace a found row, so a deliverable replacement takes
+    // its place as on the whole-store path. Bounded: a few hops cover the
+    // supersede loops the gates look for.
+    const asked = new Set<string>()
+    for (let hop = 0; hop < 3; hop++) {
+      const missing = [...new Set([...byId.values()].flatMap(e => e.relations?.superseded_by ?? []))]
+        .filter(id => !byId.has(id) && !asked.has(id) && parseNamespacedId(id) === null)
+      if (missing.length === 0) break
+      for (const id of missing) asked.add(id)
+      for (const e of withoutRemoteOnlyQueued(await this._primaryStore.loadByIds!(missing))) add(e)
+    }
+    // Rows of other stores and packs are not in the primary store: read as the
+    // whole-store path reads them.
+    for (const e of await this._engramsOutsidePrimaryStore({ scope: options?.scope, scopes: options?.scopes })) add(e)
+
+    return {
+      engrams: [...byId.values()],
+      order: ranked.map(e => e.id),
+      fused,
+      rerankScores: new Map(ranked.filter(e => rerankByText.has(e.statement)).map(e => [e.id, rerankByText.get(e.statement)!])),
+      ...(semantic && meaningHits.length > 0 ? { meaning: new Map(meaningHits.map(m => [m.engram.id, m.score])) } : {}),
+      ...(degraded ? { degraded } : {}),
     }
   },
 }

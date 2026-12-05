@@ -9,7 +9,6 @@
       name: "@plur-ai/dsh"
       config:
         injectionMode: content
-        injectionBudget: 2000
         autoLearn: true
         autoCapture: true
         viewerEnabled: true

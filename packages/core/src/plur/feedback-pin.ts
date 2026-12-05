@@ -28,6 +28,7 @@ function pushedContentSignature(engram: Engram): string {
 }
 
 import { type PinActor, PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied, withoutPinRequest } from '../pin-policy.js'
+import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 export interface FeedbackPinMethods {
   /**
    * Update feedback_signals and adjust retrieval_strength. Searches primary, stores, then packs.
@@ -1016,7 +1017,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
 
   hardTierCap(): number {
     return pinnedHardCap(
-      this.config.injection_budget ?? 2000,
+      this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET,
       this.config.injection?.pinned_hard_ratio ?? DEFAULT_PINNED_HARD_RATIO,
       this.config.injection?.pinned_ratio ?? 0.5,
     )
@@ -1059,7 +1060,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     /** Set when `candidateId` names a not-yet-pinned engram: what pinning it would cost. */
     candidate?: { id: string; cost: number; would_be: number; fits: boolean }
   }> {
-    const budget = this.config.injection_budget ?? 2000
+    const budget = this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET
     const ratio = this.config.injection?.pinned_ratio ?? 0.5
     const quota = Math.floor(budget * ratio)
     const pinned = await this.listPinned()

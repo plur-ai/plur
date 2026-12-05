@@ -18,7 +18,7 @@ import { recordHookRun, recordHookNote, type HookNote } from '../lib/hook-runs.j
 import { cachedServerLines } from '../lib/server-session.js'
 import { cleanupLegacyProjectAtSessionStart } from '../lib/legacy-plur-yaml.js'
 import { hookSessionDir, readSessionTask, writeSessionTask } from '../lib/session-task.js'
-import { readPinMarker, bumpPinEpoch, recordPinsDelivered, pinContext, isEpochBumpStart } from '../lib/pin-marker.js'
+import { readPinMarker, bumpPinEpoch, recordPinsDelivered, pinContext, isEpochBumpStart, resultHasPins } from '../lib/pin-marker.js'
 import { buildHookQueryContext, contentWordCount, isEventLabel, readGitBranch, readLastUserTurns } from '../lib/hook-query.js'
 
 // Remote budget (ms) for the recall leg inside injectHybrid. The hook runs on
@@ -159,7 +159,7 @@ function emitContextConfirmed(hookEventName: string, additionalContext: string):
 
 const REMINDER_INTERVAL_MS = 10 * 60 * 1000 // 10 minutes
 
-import { claimHookDegradationLines, type Plur } from '@plur-ai/core'
+import { claimHookDegradationLines, DEFAULT_INJECTION_BUDGET, type Plur } from '@plur-ai/core'
 import { resolveProjectRemote, projectRemoteRefusalNotice, projectRemoteWithheldNotice, type ProjectRemote } from '../lib/project-remote.js'
 import { hookSessionKey } from '../lib/session-key.js'
 
@@ -656,11 +656,11 @@ export function eventInjectOptions(o: {
   sessionId?: string
   queryContext?: string[]
   includePinned?: boolean
-  /** config.yaml `injection_budget`; used when larger than the 3,000 event floor. */
+  /** config.yaml `injection_budget` (#2001: the same budget as every other injection, no 3,000 floor). */
   configBudget?: number
 }) {
   return {
-    budget: Math.max(3000, o.configBudget ?? 0),
+    budget: o.configBudget ?? DEFAULT_INJECTION_BUDGET,
     source: 'hook' as const,
     include_pinned: o.includePinned ?? true,
     ...(o.remoteOnly
@@ -1348,23 +1348,6 @@ async function injectSession(
   if (delivered && pendingMarker && marker) try { writeFileSync(marker, pendingMarker, { mode: 0o600 }) } catch { /* fail-open */ }
   // R7: this context now holds the pins — only when the block had any (H9).
   if (delivered && await resultHasPins(plur, result)) recordPinsDelivered(input.session_id, pinEpoch)
-}
-
-/**
- * H9: did this injection's block hold at least one pinned engram? A delivery
- * is recorded only then: an injection whose pins did not fit (or a store
- * with none yet) must not make later events leave out pins they never gave.
- * Fails toward false (the next event offers the pins again).
- */
-async function resultHasPins(plur: Pick<Plur, 'listPinned'>, result: { injected_ids?: string[] }): Promise<boolean> {
-  const ids = result.injected_ids ?? []
-  if (ids.length === 0) return false
-  try {
-    const injected = new Set(ids)
-    return (await plur.listPinned()).some(e => injected.has(e.id))
-  } catch {
-    return false
-  }
 }
 
 /**

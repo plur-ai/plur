@@ -1,4 +1,6 @@
+import { DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
+import { bumpPinEpoch, codexPinContextId } from '../lib/pin-marker.js'
 import { hookFolderPolicy, payloadDir, sessionSettings, clearFolderAsk, isResumeStart, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
 import { readStdinJson, runCodexHook, codexSessionId, markSessionStarted, emitContext, injectWithFallback } from '../lib/codex-hook-io.js'
 import { resolveProjectRemote, projectRemoteRefusalNotice, projectRemoteWithheldNotice } from '../lib/project-remote.js'
@@ -32,6 +34,11 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     if (!sessionId) return
 
     markSessionStarted(sessionId)
+    // #2001: every SessionStart (startup, resume, clear, compact) opens a
+    // context whose earlier injections may be gone: a new pin epoch, so the
+    // next prompt carries the pins again. Only past the folder gate: an off,
+    // undecided or unreadable folder writes no session state at all.
+    bumpPinEpoch(codexPinContextId(sessionId), { notesRoot: flags.path })
 
     // Wrapped like the Cursor equivalent: if inject() throws AFTER the
     // sentinel is written, the guard has already stopped enforcing, so
@@ -47,12 +54,13 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       // untrusted project cannot redirect memory to its own server.
       const projectRemote = resolveProjectRemote(plur, dir)
       const projectConfig = sessionSettings(policy, projectRemote.config)
-      // Pins once per context (overhaul R7) applies to Claude Code's skill,
-      // agent and plan-mode events. Codex has no such event and no signal for
-      // a compacted context, so every injection offers the pins (fail open).
+      // #2001: the pins are delivered once per context by the prompt hook
+      // (hook-codex-inject), right after this new epoch; the session batch
+      // leaves them out so the context does not hold two copies.
       const injectOpts = {
-        budget: 3000,
-        include_pinned: true,
+        // config.yaml `injection_budget`, the same budget as every harness (#2001).
+        budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET,
+        include_pinned: false,
         ...(projectConfig.scope ? { scope: projectConfig.scope } : {}),
         ...(projectRemote.remoteProject ? { remote_project: projectRemote.remoteProject } : {}),
       }

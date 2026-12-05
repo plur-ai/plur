@@ -97,6 +97,22 @@ export const UNIFIED_RECALL_LIMIT = 20
 export const UNIFIED_PROHIBITION_RATIO = 0.2
 /** How deep in the ranking prohibitions are taken from (D4). */
 export const PROHIBITION_DEPTH = 50
+/** About the fewest tokens one rendered memory costs; sizes the store candidate pool from the budget (#1913). */
+export const MIN_TOKENS_PER_MEMORY = 15
+/** Upper bound on the store candidate pool (#1913). */
+export const INJECTION_POOL_MAX = 500
+
+/**
+ * How many candidates injection asks a primary query store's searches for
+ * (#1913): enough memories to fill the whole budget at the smallest size a
+ * memory renders at, and at least the depth prohibitions are taken from and
+ * five times the task list, capped at {@link INJECTION_POOL_MAX}.
+ */
+export function injectionPoolSize(budget: number, recallLimit: number): number {
+  const byBudget = Math.ceil(Math.max(0, budget) / MIN_TOKENS_PER_MEMORY)
+  return Math.min(INJECTION_POOL_MAX, Math.max(PROHIBITION_DEPTH, recallLimit * 5, byBudget))
+}
+
 /** ×0.3 for a superseded engram with no deliverable replacement (as in legacy). */
 const SUPERSEDED_PENALTY = 0.3
 const RRF_K = 60

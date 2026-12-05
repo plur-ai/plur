@@ -81,8 +81,10 @@ export function formatServerSessionLine(s: ServerSessionState): string {
   if (s.queued && s.queued.count > 0) {
     const q = s.queued
     line += ` · ${q.count} ${q.count === 1 ? 'save' : 'saves'} waiting since ${q.since} — `
+    // A rejected key is fixed by setup; any other reason by the step the
+    // outbox lines give (#1969), so setup is not offered for it.
     line += q.needsAction
-      ? `${q.reason ?? 'key rejected'}; run ${ENTERPRISE_SETUP_COMMAND} again`
+      ? (q.reason ?? `key rejected; run ${ENTERPRISE_SETUP_COMMAND} again`)
       : 'server unreachable; they retry automatically'
   }
   if (s.keyExpiresAt !== null) {

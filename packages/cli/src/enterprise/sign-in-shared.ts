@@ -10,46 +10,10 @@ import { join } from 'path'
 import { currentWindowsAccount, redactToken, type OwnerOnlyExec, type PersonalScopeTakenError, type ScopeHolder } from '@plur-ai/core'
 import { backupWriter } from './backup.js'
 
-export type FetchFn = typeof fetch
-
-/** True for a loopback host, the only place http:// is allowed. */
-function isLoopback(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
-}
-
-/**
- * Normalise the host to an origin URL (strips trailing slashes and paths).
- * Rejects http:// for non-localhost hosts — enterprise tokens must not travel over plaintext.
- */
-export function normaliseHost(host: string): string {
-  let origin: string
-  try {
-    origin = new URL(host).origin
-  } catch {
-    // If missing scheme, try prepending https://
-    try {
-      origin = new URL(`https://${host}`).origin
-    } catch {
-      throw new Error(`Invalid host: ${host}. Provide a full URL, e.g. https://plur.example.com`)
-    }
-  }
-  if (origin === 'null') throw new Error(`Invalid host: ${host}. Provide a full URL, e.g. https://plur.example.com`)
-  const parsed = new URL(origin)
-  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback(parsed.hostname))) {
-    throw new Error(`Insecure host: ${host}. Use https:// (http:// is only permitted for localhost).`)
-  }
-  return origin
-}
-
-/** A JSON object body, else undefined (never throws). */
-export async function readJson(r: Response): Promise<Record<string, unknown> | undefined> {
-  try {
-    const v = await r.json() as unknown
-    return v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined
-  } catch {
-    return undefined
-  }
-}
+// The origin rule and the JSON reader belong to the device sign-in client in
+// core (shared with the Claude Desktop extension, #1979).
+export { normaliseHost, readJson, type FetchFn } from '@plur-ai/core'
+import { readJson, type FetchFn } from '@plur-ai/core'
 
 export type MeAnswer =
   | { status: 'ok'; username: string; orgId: string; scopes: string[] }

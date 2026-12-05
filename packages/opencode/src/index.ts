@@ -247,6 +247,12 @@ export const PlurPlugin: Plugin = async (ctx) => {
           const { settings, remote } = state
           const pending = plur.injectHybrid(query, {
             scope: settings.scope,
+            // #2001: config.yaml `injection_budget`, the same budget as every
+            // harness. Pins with EVERY block: the block lives in the system
+            // transform, which OpenCode rebuilds for every request and does
+            // not keep, so the previous request's copy of the pins is gone.
+            budget: plur.injectionBudget?.(),
+            include_pinned: true,
             // Without this the remote leg dials only when the session scope
             // happens to match a store already registered in the user's global
             // config, so a user onboarded with `plur init-remote` would get

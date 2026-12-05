@@ -44,7 +44,16 @@ export function statusFromErrorText(text: string | undefined): number | undefine
   return n >= 100 && n <= 599 ? n : undefined
 }
 
+/**
+ * Where the user acts on a queued write: a terminal (the default), or the
+ * Claude Desktop extension, whose user has its settings and a restart, not
+ * terminal commands (#1977).
+ */
+export type RemedyHost = 'terminal' | 'claude-desktop'
+
 export interface OutboxFailureInput {
+  /** Where the next step is carried out; words it for that place. Default `terminal`. */
+  host?: RemedyHost
   /** HTTP status of the last failed push, when one was recorded. */
   last_status?: number
   /** Message of the last failed push. */
@@ -72,6 +81,31 @@ export interface OutboxVerdict {
 export const OUTBOX_CLAIM_ERROR_PREFIX = 'push claim could not be recorded: '
 
 export function classifyOutboxFailure(input: OutboxFailureInput): OutboxVerdict {
+  const v = classifyForTerminal(input)
+  return input.host === 'claude-desktop' ? forClaudeDesktop(input, v) : v
+}
+
+/**
+ * The same verdict with the next step a Claude Desktop user can take: the
+ * extension's settings and a restart (a restart is a session start, which
+ * sends the queue), or a PLUR tool. No terminal command.
+ */
+function forClaudeDesktop(input: OutboxFailureInput, v: OutboxVerdict): OutboxVerdict {
+  if (v.state !== 'needs_action') return v
+  const scope = input.scope ?? '<scope>'
+  const status = typeof input.last_status === 'number' ? input.last_status : statusFromErrorText(input.last_error)
+  const settings = "the PLUR extension's settings in Claude Desktop"
+  const sends = 'then restart Claude Desktop; the next session start sends it'
+  let next: string | undefined
+  if (input.has_store === false || status === 404) next = `check the server address in ${settings}, ${sends}`
+  else if (status === 401) next = `put a working key in ${settings}, ${sends}`
+  else if (status === 403 || (status === undefined && REFUSAL_TEXT.test(input.last_error ?? ''))) next = `ask the server's admin for write access to ${scope}, ${sends}`
+  else if (status === 422) next = 'read the error with the plur_outbox tool, and retire the write with plur_forget'
+  else next = v.next_step?.replace(/,? then `plur outbox --flush`/g, `, ${sends}`)
+  return { ...v, ...(next ? { next_step: next } : {}) }
+}
+
+function classifyForTerminal(input: OutboxFailureInput): OutboxVerdict {
   const scope = input.scope ?? '<scope>'
   // The id is not embedded: the same line is shown once per scope and reason, over
   // several entries, next to the listing that names them.
@@ -199,4 +233,93 @@ export function describeHeld(summary: OutboxSummary): string[] {
 export function describeNeedsAction(summary: OutboxSummary): string[] {
   return summary.scopes.map(s =>
     `${s.count} queued write(s) for ${s.scope} will not deliver: ${s.reason}. Next: ${s.next_step}.`)
+}
+
+/**
+ * A next step as prose, its commands left to the lines below it: an aside
+ * that only names a command is dropped, and the outbox's own commands are
+ * said in words. Any other command keeps its text, without backticks.
+ * Shared by `plur doctor` and the session-start outbox lines.
+ */
+export function nextStepProse(next: string): string {
+  return next
+    .replace(/\s*\([^()]*`[^`]+`[^()]*\)/g, '')
+    .replace(/`plur outbox --flush`/g, 'flush the outbox')
+    .replace(/move it with `plur rescope[^`]*`/g, 'move the writes to another scope')
+    .replace(/`/g, '')
+    .replace(/[.\s]+$/, '')
+}
+
+/** The commands a next step names, in order (the text between backticks). */
+export function nextStepCommands(next: string): string[] {
+  return [...next.matchAll(/`([^`]+)`/g)].map(m => m[1])
+}
+
+export interface NeedsActionGroup {
+  /** The reason with the scope taken out, so it reads for every scope in the group. */
+  reason: string
+  /** The next step with the scope taken out. */
+  next: string
+  rows: Array<{ scope: string; count: number }>
+  count: number
+}
+
+/**
+ * Undeliverable writes grouped by why, across scopes: each reason once, with
+ * the scopes it holds and the step that resolves it. `plur doctor` and
+ * session start both read this, so they say the same thing.
+ */
+export function groupNeedsActionByReason(
+  scopes: ReadonlyArray<{ scope: string; count: number; reason?: string; next_step?: string }>,
+): NeedsActionGroup[] {
+  const general = (text: string | undefined, scope: string) =>
+    (text ?? '').split(scope).join('<scope>').replace(/ for <scope>/g, '').trim()
+  const groups = new Map<string, NeedsActionGroup>()
+  for (const r of scopes) {
+    const reason = general(r.reason, r.scope)
+    const next = general(r.next_step, r.scope)
+    const key = `${reason}\u0000${next}`
+    const g = groups.get(key) ?? { reason, next, rows: [], count: 0 }
+    g.rows.push({ scope: r.scope, count: r.count })
+    g.count += r.count
+    groups.set(key, g)
+  }
+  for (const g of groups.values()) g.rows.sort((a, b) => b.count - a.count)
+  return [...groups.values()]
+}
+
+/** Scopes named per reason line before the rest are counted. */
+const SESSION_SCOPES_PER_REASON = 3
+
+/**
+ * The outbox at session start, short: a header and one line per reason for
+ * writes that will not deliver until someone acts (the same reason and step
+ * `plur doctor` prints), and one line for writes that are only waiting to be
+ * retried. No write is named; `plur outbox` lists them.
+ *
+ * @param retryHint - when the retryable writes are tried again, as the caller
+ *   can do it (e.g. "the next session start or plur_sync").
+ */
+export function describeOutboxForSession(summary: OutboxSummary, opts: { retryHint: string; host?: RemedyHost }): string[] {
+  const lines: string[] = []
+  if (summary.needs_action > 0) {
+    lines.push(
+      `⚠️ OUTBOX: ${summary.needs_action} queued team write(s) will not deliver until someone acts; retrying does not help. `
+      + `Tell the user. Nothing is dropped automatically; ${opts.host === 'claude-desktop' ? 'the plur_outbox tool lists them' : '`plur outbox` lists them'}.`,
+    )
+    for (const g of groupNeedsActionByReason(summary.scopes)) {
+      const shown = g.rows.slice(0, SESSION_SCOPES_PER_REASON).map(r => `${r.scope} (${r.count})`)
+      const rest = g.rows.length - shown.length
+      const where = shown.join(', ') + (rest > 0 ? `, +${rest} more scope(s)` : '')
+      const commands = nextStepCommands(g.next)
+      const next = g.next ? ` Next: ${nextStepProse(g.next)}${commands.length ? ` (${commands.map(c => `\`${c}\``).join(', ')})` : ''}.` : ''
+      lines.push(`- Will not deliver${g.reason ? ` (${g.reason})` : ''}: ${g.count} write(s) for ${where}.${next}`)
+    }
+  }
+  const retrying = summary.retrying - (summary.held ?? []).reduce((n, h) => n + h.count, 0)
+  if (retrying > 0) {
+    lines.push(`${retrying} queued team write(s) could not be sent yet; they are retried on ${opts.retryHint}.`)
+  }
+  lines.push(...describeHeld(summary))
+  return lines
 }

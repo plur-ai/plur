@@ -86,9 +86,13 @@ export interface RecallMethods {
    * `onKeyword` receives the keyword leg's ranking as soon as it is in, so a
    * meaning search that misses the recall deadline still leaves the keyword
    * match to answer with (REC-7).
+   * `legsOpts` is for injection (#1913), which ranks with the same searches:
+   * `lexicalQuery` replaces the keyword leg's query (injection decides the
+   * rewrite itself), and `onLegs` receives both legs' rows (the meaning leg
+   * with its clamped cosine) once they are fused.
    */
   /** @internal */
-  _primaryHybridRecall(adapter: StorageAdapter, query: string, limit: number, rerank?: RerankOptions, options?: Omit<RecallOptions, 'mode' | 'llm'>, onFused?: (r: HybridSearchResult) => void, onKeyword?: (engrams: Engram[]) => void): Promise<{ result: HybridSearchResult } | { fallback: DegradedReason | null }>
+  _primaryHybridRecall(adapter: StorageAdapter, query: string, limit: number, rerank?: RerankOptions, options?: Omit<RecallOptions, 'mode' | 'llm'>, onFused?: (r: HybridSearchResult) => void, onKeyword?: (engrams: Engram[]) => void, legsOpts?: PrimaryHybridExtra): Promise<{ result: HybridSearchResult } | { fallback: DegradedReason | null }>
 
   /** Search engrams using LLM-assisted semantic filtering. Async, requires llm function. */
   recallAsync(query: string, options: RecallOptions & { llm: LlmFunction }): Promise<Engram[]>
@@ -354,6 +358,14 @@ export interface RecallMethods {
       searchOpts?: Parameters<typeof hybridSearchWithMeta>[5]
       restrict?: Pick<RecallOptions, 'scope' | 'scopes'>
     }): Promise<HybridSearchResult>
+}
+
+/** Injection's additions to {@link RecallMethods._primaryHybridRecall} (#1913). */
+export interface PrimaryHybridExtra {
+  /** The keyword leg's query, in place of recall's own rewrite. */
+  lexicalQuery?: string
+  /** Both legs' rows once fused: the keyword ranking, and the meaning hits with their clamped cosine. */
+  onLegs?: (keyword: Engram[], meaning: SimilarityResult[]) => void
 }
 
 export const recallMethods: RecallMethods & ThisType<Plur> = {
@@ -928,13 +940,13 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     }
   },
 
-  async _primaryHybridRecall(adapter: StorageAdapter, query: string, limit: number, rerank?: RerankOptions, options?: Omit<RecallOptions, 'mode' | 'llm'>, onFused?: (r: HybridSearchResult) => void, onKeyword?: (engrams: Engram[]) => void): Promise<{ result: HybridSearchResult } | { fallback: DegradedReason | null }> {
+  async _primaryHybridRecall(adapter: StorageAdapter, query: string, limit: number, rerank?: RerankOptions, options?: Omit<RecallOptions, 'mode' | 'llm'>, onFused?: (r: HybridSearchResult) => void, onKeyword?: (engrams: Engram[]) => void, legsOpts?: PrimaryHybridExtra): Promise<{ result: HybridSearchResult } | { fallback: DegradedReason | null }> {
     const wantReranker = rerank?.reranker && !isRerankerOff(rerank.reranker)
     const embLimit = wantReranker ? Math.max(limit * 3, 50) : limit * 2
     const bm25Limit = wantReranker ? Math.max(limit * 3, 50) : limit * 3
     // The lexical leg gets the deterministic rewrite; the vector leg and the
     // reranker keep the original query (as hybridSearchWithMeta does).
-    const lexicalQuery = isQueryRewriteDisabled() ? query : rewriteLexicalQuery(query)
+    const lexicalQuery = legsOpts?.lexicalQuery ?? (isQueryRewriteDisabled() ? query : rewriteLexicalQuery(query))
     // The keyword leg starts BEFORE the query embedding (REC-7): a cold or slow
     // model can miss the recall deadline, and the deadline fallback answers with
     // this ranking (handed over through `onKeyword`) rather than with nothing.
@@ -994,11 +1006,12 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
         ? await embeddingSearchWithScores(extra, query, embLimit, this.paths.root)
         : []
       // One meaning list on the same clamped cosine metric, as _primarySemanticRecall merges it.
-      const meaning = [...primaryScored, ...outsiderScored]
+      const meaningScored = [...primaryScored, ...outsiderScored]
         .sort((a, b) => b.score - a.score)
         .slice(0, embLimit)
-        .map(s => s.engram)
+      const meaning = meaningScored.map(s => s.engram)
       const merged = pgliteRrfMerge([keyword, meaning])
+      legsOpts?.onLegs?.(keyword, meaningScored)
       const topScore = merged.length > 0 ? rrfScoreOf(merged[0].id, [keyword, meaning]) : null
       onFused?.({ engrams: merged.slice(0, limit), mode: 'hybrid', embedderError: null, topScore, reranked: 0 })
       const reranked = await applyReranker(merged, query, rerank)
