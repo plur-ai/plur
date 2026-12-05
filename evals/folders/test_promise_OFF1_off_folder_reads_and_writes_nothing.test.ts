@@ -28,7 +28,7 @@ const MEMORY_CALLS: Array<[string, Record<string, unknown>]> = [
   ['plur_learn', { statement: 'quokka-new local learning', scope: 'global' }],
   ['plur_learn', { statement: 'quokka-new team learning', scope: TEAM_SCOPE }],
   ['plur_recall', { query: 'quokka deploy target', scope: PROJECT }],
-  ['plur_recall', { query: 'quokka deploy target', scope: PROJECT, mode: 'keyword' }],
+  ['plur_recall_hybrid', { query: 'quokka deploy target', scope: PROJECT }],
   ['plur_inject', { task: 'quokka deploy target team builds', scope: PROJECT }],
   ['plur_inject_hybrid', { task: 'quokka deploy target team builds', scope: PROJECT }],
   ['plur_session_start', { task: 'quokka deploy target team builds' }],

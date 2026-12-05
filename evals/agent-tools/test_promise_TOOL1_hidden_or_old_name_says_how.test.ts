@@ -9,14 +9,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mcpSession, type McpSession } from '../helpers/agent-tools-hooks-mcp.js'
 
 // plur_packs_list: a real tool that the lean profile does not list (hidden).
-// The answer names the gateway, plur_admin, and the action to pass it.
+// plur_recall_hybrid: the deprecated pre-0.16 name of hybrid recall (old).
 const CASES = [
   { kind: 'hidden', name: 'plur_packs_list', args: {} },
+  { kind: 'old', name: 'plur_recall_hybrid', args: { query: 'billing service deploys' } },
 ] as const
-
-// plur_recall_hybrid: hybrid recall's old name, removed in 0.25.0 (old).
-// The answer names the tool that replaces it, plur_recall, with the same arguments.
-const OLD = { name: 'plur_recall_hybrid', args: { query: 'billing service deploys' } } as const
 
 describe('TOOL-1 an old or hidden tool name gets told how to call it now', () => {
   let s: McpSession
@@ -45,33 +42,10 @@ describe('TOOL-1 an old or hidden tool name gets told how to call it now', () =>
       const followed = await s.call('plur_admin', { action: named![1], args: c.args })
       expect(followed.isError, `following the instruction failed: ${followed.text}`).toBe(false)
       expect(followed.json?.success, `following the instruction was refused: ${followed.text}`).not.toBe(false)
+      if (c.name === 'plur_recall_hybrid') {
+        const found = JSON.stringify(followed.json)
+        expect(found, 'following the instruction did not run the real recall: the stored memory is missing').toContain('blue-green rollouts')
+      }
     })
   }
-
-  it(`old name ${OLD.name}`, async () => {
-    s = await mcpSession({ profile: 'lean' })
-    await s.plur.learn('Billing service deploys use blue-green rollouts', { scope: 'global' })
-
-    const listed = (await s.client.listTools()).tools.map((t: { name: string }) => t.name)
-    expect(listed, `precondition: ${OLD.name} is not a tool any more, so calling it is the case under test`)
-      .not.toContain(OLD.name)
-
-    for (const [how, call] of [
-      ['directly', () => s.call(OLD.name, OLD.args)],
-      ['through plur_admin', () => s.call('plur_admin', { action: OLD.name, args: OLD.args })],
-    ] as const) {
-      const answer = await call()
-      expect(answer.text, `calling ${OLD.name} ${how} answered only "unknown": ${answer.text}`)
-        .not.toMatch(/unknown (tool|action)/i)
-      const named = answer.text.match(/Call (plur_[a-z_]+) instead/)
-      expect(named?.[1], `the answer to ${OLD.name} ${how} does not say which tool to call instead: ${answer.text}`)
-        .toBe('plur_recall')
-
-      // Follow the instruction literally: the named tool, the same arguments.
-      const followed = await s.call(named![1], OLD.args)
-      expect(followed.isError, `following the instruction failed: ${followed.text}`).toBe(false)
-      expect(JSON.stringify(followed.json), 'following the instruction did not run the real recall: the stored memory is missing')
-        .toContain('blue-green rollouts')
-    }
-  })
 })

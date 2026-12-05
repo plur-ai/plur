@@ -54,7 +54,7 @@ describe('REC-6 in the MCP recall replies, a replaced memory is hidden or visibl
   afterEach(async () => { await m?.close(); m = undefined })
 
   for (const embedder of ['off', 'bag-of-words'] as const) {
-    it(`plur_recall (hybrid and keyword) (embedder: ${embedder})`, async () => {
+    it(`plur_recall (hybrid and keyword) and plur_recall_hybrid (embedder: ${embedder})`, async () => {
       useEmbedder(embedder)
       m = await mcpSession({ profile: 'full' })
       const old = await m.plur.learn('The invoice export runs nightly at 02:00 from the reporting host', { scope: 'global' })
@@ -65,6 +65,7 @@ describe('REC-6 in the MCP recall replies, a replaced memory is hidden or visibl
       for (const [name, tool, args] of [
         ['plur_recall (hybrid)', 'plur_recall', { query, limit: 10 }],
         ['plur_recall (keyword)', 'plur_recall', { query, limit: 10, mode: 'keyword' }],
+        ['plur_recall_hybrid', 'plur_recall_hybrid', { query, limit: 10 }],
       ] as const) {
         const res = await m.call(tool, args)
         expect(res.isError, `${name} failed: ${res.text}`).toBe(false)

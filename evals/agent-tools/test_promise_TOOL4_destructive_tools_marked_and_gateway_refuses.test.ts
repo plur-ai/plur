@@ -386,6 +386,7 @@ describe('TOOL-4 deleting and overwriting tools are marked destructive, and the 
       plur_profile: { ...llm, force_regenerate: true },
       plur_promote: { id: plain.id },
       plur_provenance: { id: plain.id },
+      plur_recall_hybrid: { query: 'ledger service' },
       plur_report_failure: { engram_id: proc.id, failure_context: 'the previous image tag had been garbage-collected', ...llm },
       plur_rescope: { id: plain.id, target_scope: 'project:elsewhere', dry_run: true },
       plur_scopes_discover: {},
