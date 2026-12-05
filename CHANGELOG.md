@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.25.0
+
+### Removed
+
+- **`plur_recall_hybrid` is gone (#1891).** It was deprecated in 0.16 with
+  removal announced for 0.18. Use `plur_recall`: its mode defaults to hybrid,
+  with the same arguments (`query`, `scope`, `domain`, `limit`, `budget`,
+  `caller_session_id`, `include_episodes`, `session_id`). A call to the old
+  name, directly or through `plur_admin`, is answered with the removal and
+  what to call instead (`replacement: "plur_recall"`), never a bare unknown-tool
+  error. The `plur_admin` description's example call now uses a current action
+  (`plur_packs_list`).
+
 ## 0.24.1
 
 PLUR is now a Claude Desktop extension.
