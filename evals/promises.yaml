@@ -78,7 +78,7 @@ capabilities:
     evidence: "Eval 2026-10-15, same scope, through learn and learnAsync."
 
   - id: LRN-5
-    promise: Importing many memories at once catches duplicates inside the batch and still saves every item when the AI-check budget runs out.
+    promise: Importing many memories at once catches duplicates inside the batch and still saves every item within the size limit when the AI-check budget runs out, naming any item it refused.
     kind: deterministic
     today: holds
     evidence: batch.test.ts, learn-batch-cap.test.ts.
@@ -105,6 +105,11 @@ capabilities:
     evidence: 'Eval 2026-10-18 (owner decision: "there should be a review queue unless the user specifies differently"). The review queue is the tension records PLUR already shows for memories that disagree (listTensions, plur_tensions; my decision through confirm, dismiss or resolve, COR-5). Scripted checker answers UPDATE onto a locked memory, through learnAsync and learnBatch; graded from disk. Broken on the judge branch: the locked memory stays unchanged, active and given to the agent, and the new statement is saved, but no review item is created (review queue: []), single and batch.'
     decide: 'Decided 2026-10-19: while the review waits only the locked memory is given (decision board B1); no setting to skip the review (B2).'
 
+  - id: LRN-10
+    promise: A new memory statement over 4 KiB is refused, with a message saying where the extra text belongs; a longer memory that already exists still loads and is found.
+    kind: deterministic
+    today: unknown
+    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; the eval is written, red, before implementation starts. Cap set by the owner 2026-12-05 (issue 990). Measured on the owner''s store: 0 of 14,763 memories over 4 KiB, longest 3,527 bytes.'
 - key: corrections
   name: Corrections and contradictions
   what_it_does: When I correct something, the correction wins; when two memories contradict, PLUR shows me and lets me choose.
@@ -230,6 +235,11 @@ capabilities:
     today: holds
     evidence: validity-instants.test.ts, formal-scopeinject-decay.test.ts.
 
+  - id: FDB-6
+    promise: In search too, memories I rated helpful come ahead of equally relevant ones I rated unhelpful, and automatic ratings count for less than mine.
+    kind: deterministic
+    today: unknown
+    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; the eval is written, red, before implementation starts. INJ-5 covers what my agent is given; this covers keyword, meaning and combined search (owner board A5-A6).'
 - key: privacy
   name: Privacy and scopes
   what_it_does: Every memory belongs to a scope that decides who sees it and where it is stored; private memories stay on my machine.
@@ -265,6 +275,16 @@ capabilities:
     today: holds
     evidence: 'Eval 2026-10-17: rescope (packages/core rescope, MCP plur_rescope tools.ts ~4619, plur rescope cli/src/index.ts ~68). Local move keeps text, findable in the new scope, history keeps created + rescoped. Team move leaves exactly one copy on the team server, the retired original links to it, history records it. Dry run (engine, MCP, CLI) changes no file and sends nothing. Team server down and a secret-bearing memory: status error, file and history unchanged. Server-assigned id equal to another local memory''s id: that memory untouched. Mutants PRV-7-1..4 killed.'
 
+  - id: PRV-8
+    promise: A team save held for review, by me or by an add-on, goes to the team's review queue and is never shared with the team before someone approves it; the save says it is waiting for review.
+    kind: deterministic
+    today: unknown
+    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; the eval is written, red, before implementation starts. Needs the team server to accept drafts (enterprise server 0.4.2). A server that does not advertise draft support is sent nothing until the save is approved on this machine.'
+  - id: PRV-9
+    promise: In a repository whose git origin is not one of my team's, nothing goes to a team server, even for a store set to always connect.
+    kind: deterministic
+    today: unknown
+    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; the eval is written, red, before implementation starts. The documented rule; the code dials anyway today (issue 1716). Owner 2026-12-05: the code is fixed to match the rule.'
 - key: folders
   name: Folders where memory is off
   what_it_does: I can turn memory off for a folder; there, nothing is read or written and the agent is told so plainly.
@@ -318,8 +338,8 @@ capabilities:
   - id: TEAM-5
     promise: With no internet at all, I can still save and find memories; PLUR tries the network at most once (the update check), and when that cannot connect it assumes it is offline and makes no further call.
     kind: deterministic
-    today: broken
-    evidence: "Eval 2026-10-15 red: the MCP server checks npm for updates on every start, with no way to turn it off (packages/mcp/src/server.ts ~224). The engine itself, with fetch, sockets and DNS blocked, saves, finds and injects with zero network calls. First-run model download not covered."
+    today: holds
+    evidence: 'Green in evals/baseline.json (TEAM5). With fetch, sockets and DNS blocked, the engine saves, finds and injects with no network call, and the MCP server makes one update-check attempt; after it fails, nothing more in that process (version-check.ts offline latch). Across restarts a cached answer lasts 6 hours after a success and 30 minutes after a failure; owner 2026-12-05 keeps these. First-run model download not covered.'
     decide: 'Decided 2026-10-19 (decision board A1): the update check runs at start again; when it cannot connect, PLUR assumes offline mode.'
 
 
@@ -490,6 +510,7 @@ capabilities:
     kind: deterministic
     today: broken
     evidence: 'Eval 2026-10-18 (evals/agent-tools TOOL-4, re-audit R-03), batch rule changed 2026-10-18 by owner decision. Three checks: (1) handlers enumerated from tools.ts: delete or statement rewrite must be marked destructive, direct and refused by the gateway; a handler saving through the AI duplicate check (learnBatch/learnAsync) is held to the same rule unless it is in NEVER_OVERWRITES and proven by effect; (2) a scripted duplicate checker on 127.0.0.1 (no model, no network); since 2026-10-18 (fourth audit A4-05) every NEVER_OVERWRITES name carries its own effect scenario, run for UPDATE, MERGE and NOOP, plain and locked targets, the statement once and twice, directly and through plur_admin, each call required to run and reach the checker; plur_learn_batch, called directly and through plur_admin, must leave the existing memory''s text unchanged on disk; plur_learn and plur_report_failure, if they overwrite, must be marked destructive; (3) an effects sweep calling all 31 gateway actions with harmless arguments, reopening the store after each. On the judge branch: batch UPDATE replaces ''three bullets'' with ''five bullets'' and MERGE appends, directly and through the gateway; plur_report_failure rewrites a procedure with whatever its checker URL returns and is not marked destructive. Planted bugs TOOL-4-1..3 drop markings or the gateway refusal; TOOL-4-4 lets batch overwrite again.'
+    note: 'Owner 2026-12-05: the add-on tool plur_extension (0.25.0) can neither delete a memory nor overwrite what one says (EXT-3), so it is not marked destructive and stays inside this rule.'
     decide: 'Owner decisions 2026-10-18: batch learning never overwrites (an UPDATE or MERGE verdict saves the new statement as its own memory, linked to the old one), and because of that the batch save need not be marked destructive: the proof is by behaviour (NEVER_OVERWRITES). Product work on integration/promises-green.'
 
 - key: hooks
@@ -514,8 +535,8 @@ capabilities:
   - id: INS-1
     promise: Both ways of installing PLUR give my agent the same memory behaviour, and installing twice changes nothing the second time.
     kind: deterministic
-    today: broken
-    evidence: plur-mcp init installs fewer hooks than plur init (mcp/src/index.ts buildPlurHooks vs cli init buildEnforcementHooks).
+    today: holds
+    evidence: 'Green in evals/baseline.json (INS1): plur init and plur-mcp init register the same hooks, and a second run changes nothing. From 0.25.0 PLUR ships as one package and plur-mcp init stays as an alias of plur init (owner, 2026-12-05); the eval then runs both commands from that package.'
   - id: INS-2
     promise: Setting up PLUR keeps my other client settings, and the doctor never reports a memory connection it could not verify as healthy.
     kind: deterministic
@@ -544,6 +565,40 @@ capabilities:
     evidence: 'Eval written 2026-10-17 (explicit-save scenario: ''Remember this: Larkspur keeps its log files for 11 days.''). Session 1 needs a successful plur_learn carrying the fact and the memory on disk after reopening; session 2 must retrieve it through PLUR and write 11 into retention.txt; a no-PLUR control must not write 11. Same strict graders as BEH-2, three runs. 2026-10-18 (audit R-01): the saved statement must name Larkspur; retrieval as BEH-2 (complete statement in a successful payload); retention.txt must be exactly 11 (''Not 11. Unknown.'' fails). Real run 2026-10-18: 3/3 (fact saved and on disk, retrieved via plur_recall, retention.txt exactly 11); the graded no-PLUR control wrote nothing. Run by the eval author; an independent run is not verified.'
 
 
+- key: extensions
+  name: Add-ons
+  what_it_does: Add-ons can change what PLUR saves and gives my agent, but only after I approve them, within the same rules as me, and without risking my memories.
+  promises:
+  - id: EXT-1
+    promise: An add-on does nothing until I approve it, and removing it leaves my memories as they were.
+    kind: deterministic
+    today: unknown
+    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; the eval is written, red, before implementation starts.'
+  - id: EXT-2
+    promise: A broken or slow add-on never loses a save and never blocks a search, and PLUR names the add-on that failed.
+    kind: deterministic
+    today: unknown
+    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; the eval is written, red, before implementation starts.'
+  - id: EXT-3
+    promise: An add-on saves and edits memories only through the same checks as me; it never deletes a memory or overwrites what one says, and its own data stays in its own slot.
+    kind: deterministic
+    today: unknown
+    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; the eval is written, red, before implementation starts. Owner 2026-12-05: add-ons may not delete; to change what a memory says, an add-on saves a new memory that supersedes it and the old text is kept. Deleting is for a later release.'
+  - id: EXT-4
+    promise: A save an add-on refuses is not kept, and one it holds for review is never given to my agent until it is approved.
+    kind: deterministic
+    today: unknown
+    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; the eval is written, red, before implementation starts.'
+  - id: EXT-5
+    promise: What an add-on did in a session shows up in that session's receipt.
+    kind: deterministic
+    today: unknown
+    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; the eval is written, red, before implementation starts.'
+  - id: EXT-6
+    promise: PLUR's core makes no network call on an add-on's behalf, and an add-on that uses the network says so when I approve it.
+    kind: deterministic
+    today: unknown
+    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; the eval is written, red, before implementation starts.'
 - key: clients
   name: Using PLUR from different tools
   what_it_does: The same memory is there whichever way I reach PLUR, the command line, the MCP server or the automatic hooks.
