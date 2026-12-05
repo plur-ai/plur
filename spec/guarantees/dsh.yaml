@@ -93,6 +93,22 @@ anchors:
     kind: guarantee
     rule: "Sections are dropped whole, never cut mid-engram; constraints are never dropped silently: when not even the WITHHELD notice fits, the notice is emitted past the budget."
     tests: ["packages/dsh/test/memory-section.test.ts::emits nothing rather than a truncated engram when even directives overflow", "packages/dsh/test/memory-section.test.ts::never sheds CONSTRAINTS silently", "packages/dsh/test/memory-section.test.ts::shows the withheld notice alone when not even the notice fits the budget"]
+  packages/dsh/src/first-turn.ts#(module):
+    kind: guarantee
+    rule: "In a headless run or with stdin not a terminal (auto), an agent's first prompt assembly waits for recall, at most timeoutMs, so a one-turn run's memory reaches its first request."
+    tests: ["packages/dsh/test/dsh-02x.test.ts::wait: the first assembly carries the block", "packages/dsh/test/dsh-02x.test.ts::never waits longer than timeoutMs on a hung store", "packages/dsh/test/dsh-02x.test.ts::auto waits headless or without a terminal on stdin, and skips interactively"]
+  packages/dsh/src/settings.ts#fromFile:
+    kind: guarantee
+    rule: "A missing or malformed settings file never breaks the mount; it contributes nothing."
+    tests: ["packages/dsh/test/dsh-02x.test.ts::ignores a malformed file, a missing section and non-string values"]
+  packages/dsh/src/scope.ts#ScopeCheck:
+    kind: guarantee
+    rule: "A write scope is accepted exactly when core's isStorelessScope accepts it or a configured store holds it; a refused scope warns and falls back to the workspace scope, never global."
+    tests: ["packages/dsh/test/dsh-02x.test.ts::accepts exactly what core's isStorelessScope accepts, and refuses the rest", "packages/dsh/test/dsh-02x.test.ts::a refused configured scope falls back to the derived workspace scope, never global", "packages/dsh/test/dsh-02x.test.ts::end to end: an unknown team:x without a store is refused with the warning", "packages/dsh/test/dsh-02x.test.ts::end to end: scope agent:<name> from the plugin config is accepted and the write lands there"]
+  packages/dsh/src/index.ts#disposed:
+    kind: guarantee
+    rule: "An assembly for an agent the host disposed does not start a fresh first-turn recall, so disposal is not undone by a late assembly."
+    tests: ["packages/dsh/test/host-conformance.test.ts::reclaims an agent from a REAL agent/disposed payload"]
   packages/dsh/src/scope.ts#createScopeResolver:
     kind: guarantee
     rule: "An agent's scope is the workspace's declared scope or the configured default, never the global store; a broken workspace file narrows to the default."

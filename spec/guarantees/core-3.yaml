@@ -126,6 +126,16 @@ anchors:
       - >-
         packages/core/test/formal-apply-core-scope-family.test.ts::an uncovered project scope still never reaches the
         network
+  packages/core/src/scope-target.ts#operatorScopeProblem:
+    kind: guarantee
+    rule: >-
+      PLUR_SCOPE is accepted only when it follows the one scope-name rule (local, global, project:*, user:*, agent:*)
+      or exactly names a configured store; otherwise unscoped writes are refused, never sent to global
+    tests:
+      - packages/core/test/scope-name-rule-2003.test.ts::operatorScopeProblem uses the same rule
+      - >-
+        packages/core/test/scope-name-rule-2003.test.ts::a name outside the rule refuses the unscoped write rather than
+        falling back to global
   packages/core/src/scope-target.ts#personalStoreEntry:
     kind: guarantee
     rule: >-
@@ -359,6 +369,16 @@ anchors:
       - >-
         packages/core/test/register-enterprise-server.test.ts::keeps an entry with a different token separate and says
         why
+  packages/core/src/server-discovery.ts#input:
+    kind: guarantee
+    rule: a legacy per-scope entry that stays after a sign-in is put back exactly as it was and never holds the new key
+    tests:
+      - >-
+        packages/core/test/legacy-scope-migration.test.ts::keeps a legacy entry whose settings conflict with the server
+        entry's own settings for the scope
+      - >-
+        packages/core/test/legacy-scope-migration.test.ts::keeps an entry for a scope the new key was not granted,
+        unchanged
   packages/core/src/server-discovery.ts#legacyJwt:
     kind: note
     why: >-

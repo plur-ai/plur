@@ -436,11 +436,6 @@ anchors:
       - >-
         packages/cli/test/init-cursor-symlink-write.test.ts::does not merge into a JSON file a .cursor/mcp.json symlink
         points at
-  packages/cli/src/lib/open-url.ts#urlOpener:
-    kind: guarantee
-    rule: On Windows a URL is opened with rundll32, never cmd /c start, so it is not split at &.
-    tests:
-      - packages/cli/test/windows-codex-1604-audit.test.ts::uses rundll32 url.dll,FileProtocolHandler on Windows
   packages/cli/src/lib/plur-configured.ts#isPlurConfigured:
     kind: guarantee
     rule: Project detection never counts a plur entry in the global settings as configuring a project.
@@ -581,6 +576,14 @@ anchors:
     tests:
       - packages/cli/test/llm-bridge.test.ts
       - packages/cli/test/llm-bridge-key-s13.test.ts
+  packages/cli/src/lib/pin-marker.ts#resultHasPins:
+    kind: guarantee
+    rule: >-
+      H9: did this injection's block hold at least one pinned engram? A delivery is recorded only then: an injection whose
+      pins did not fit (or a store with none yet) must not make later injections leave out pins they never gave.
+    tests:
+      - packages/cli/test/hook-inject-pins-epoch.test.ts
+      - packages/cli/test/harness-parity-2001.test.ts
   packages/cli/src/lib/pin-marker.ts#name:
     kind: guarantee
     rule: than cut, so two contexts never share a marker by truncation.

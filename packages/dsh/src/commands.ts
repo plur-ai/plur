@@ -10,12 +10,17 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { CommandDefinition, CommandResult } from '@deepseek-ai/dsh-commands'
 import type { Config } from './config.js'
 import type { Counters } from './counters.js'
+import type { SettingSources } from './settings.js'
 import type { ViewerController } from './viewer.js'
 
 /** The registry slice we use, structurally, so a host without it is fine. */
 interface CommandRegistryLike {
   register?: (definition: CommandDefinition) => () => void
 }
+
+/** Where a setting came from, for `/plur`; nothing when it is the plugin config itself. */
+const from = (source: string | undefined): string =>
+  source === undefined || source === 'plugin config' ? '' : ` (from ${source})`
 
 /** How the scope is described when it is derived rather than configured. */
 const DERIVED_SCOPE = 'derived per workspace (.plur.yaml, else project:<dir>)'
@@ -29,7 +34,7 @@ const DERIVED_SCOPE = 'derived per workspace (.plur.yaml, else project:<dir>)'
  */
 export function registerCommands(
   ctx: Context,
-  deps: { config: Config; counters: Counters; viewer?: ViewerController },
+  deps: { config: Config; counters: Counters; viewer?: ViewerController; sources?: SettingSources; firstTurn?: () => string },
 ): () => void {
   const commands = (ctx as { commands?: CommandRegistryLike }).commands
   if (typeof commands?.register !== 'function') return () => {}
@@ -47,8 +52,10 @@ export function registerCommands(
             // config.scope is unset in the default configuration, because the
             // scope is derived per workspace; describe that instead of
             // printing "undefined".
-            `scope: ${deps.config.scope ?? DERIVED_SCOPE}`,
+            `scope: ${deps.config.scope ?? DERIVED_SCOPE}${from(deps.sources?.scope)}`,
+            ...(deps.config.path ? [`store: ${deps.config.path}${from(deps.sources?.path)}`] : []),
             `injection: ${deps.config.injectionMode}`,
+            ...(deps.firstTurn ? [`first-turn: ${deps.firstTurn()}`] : []),
             `auto-learn: ${deps.config.autoLearn}`,
             ...Object.entries(snapshot).map(([key, value]) => `${key}: ${value}`),
           ].join('\n'),

@@ -81,7 +81,7 @@ Tool families (~40 tools total):
 |---|---|
 | Lifecycle | `plur_session_start`, `plur_session_end` |
 | Learning | `plur_learn`, `plur_learn_batch`, `plur_capture`, `plur_ingest`, `plur_extract_meta` |
-| Recall | `plur_recall`, `plur_inject`, `plur_inject_hybrid`, `plur_similarity_search` |
+| Recall | `plur_recall`, `plur_get`, `plur_inject`, `plur_inject_hybrid`, `plur_similarity_search` |
 | Scopes | `plur_suggest_scope`, `plur_scopes_discover` |
 | Lifecycle (engram) | `plur_forget`, `plur_pin`, `plur_promote`, `plur_feedback`, `plur_history` |
 | Multi-store | `plur_stores_add`, `plur_stores_list` |

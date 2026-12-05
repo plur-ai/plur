@@ -3,6 +3,7 @@ import { type GlobalFlags } from '../plur.js'
 import { hookFolderPolicy, isWorkingMode, payloadDir, plurRoot } from '../lib/folder-gate.js'
 import { endFolderNonceSession } from '@plur-ai/core'
 import { flushOutboxForHook, HOOK_OUTBOX_BUDGET_MS } from '../lib/hook-outbox-flush.js'
+import { removePinMarker, codexPinContextId } from '../lib/pin-marker.js'
 import {
   readStdinJson,
   runCodexHook,
@@ -32,6 +33,9 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     const dir = payloadDir(input)
     const policy = hookFolderPolicy(dir, flags)
     if (!isWorkingMode(policy)) return
+    // #2001: the session's pin marker goes with it; a later resume offers the
+    // pins again. Only past the folder gate: an off folder changes nothing.
+    if (endingId) removePinMarker(codexPinContextId(endingId))
     const sessionId = codexSessionId(input)
     if (sessionId && sessionDirSafeToSweep(sessionDir())) {
       // Never unlink through a symlinked or foreign directory — the same rule

@@ -21,8 +21,8 @@ inputs:
     default: 2.1.289
   codex-version:
     default: 0.160.1
-  opencode-version:
-    default: 1.18.34
+  # opencode is not installed here: its V1 line (opencode-ai) is deprecated,
+  # and the V2 CLI is tested on Windows by opencode-hosts.yml.
   cursor-agent-version:
     default: 2026.10.01-e373342
   cursor-agent-sha256:
@@ -76,19 +76,18 @@ runs:
         if ($v -notmatch [regex]::Escape($env:PLUR_CI_VERSION)) { Write-Error "plur --version is $v, expected $env:PLUR_CI_VERSION"; exit 1 }
         "plur $v"
 
-    - name: Install editor CLIs (Claude Code, Codex, opencode)
+    - name: Install editor CLIs (Claude Code, Codex)
       shell: pwsh
       env:
         CHANNEL: ${{ inputs.channel }}
         CLAUDE_V: ${{ inputs.claude-code-version }}
         CODEX_V: ${{ inputs.codex-version }}
-        OPENCODE_V: ${{ inputs.opencode-version }}
       run: |
-        if ($env:CHANNEL -eq 'latest') { $specs = '@anthropic-ai/claude-code@latest','@openai/codex@latest','opencode-ai@latest' }
-        else { $specs = "@anthropic-ai/claude-code@$env:CLAUDE_V","@openai/codex@$env:CODEX_V","opencode-ai@$env:OPENCODE_V" }
+        if ($env:CHANNEL -eq 'latest') { $specs = '@anthropic-ai/claude-code@latest','@openai/codex@latest' }
+        else { $specs = "@anthropic-ai/claude-code@$env:CLAUDE_V","@openai/codex@$env:CODEX_V" }
         npm install -g --no-audit --no-fund @specs
         if ($LASTEXITCODE -ne 0) { exit 1 }
-        claude --version; codex --version; opencode --version
+        claude --version; codex --version
 
     - name: Install Cursor's agent CLI
       shell: pwsh
@@ -126,7 +125,7 @@ runs:
     - name: Real-editor checks (${{ inputs.scenario }})
       shell: pwsh
       env:
-        PLUR_EDITORS_REQUIRED: ${{ inputs.cursor-required == 'true' && 'claude,codex,opencode,cursor' || 'claude,codex,opencode' }}
+        PLUR_EDITORS_REQUIRED: ${{ inputs.cursor-required == 'true' && 'claude,codex,cursor' || 'claude,codex' }}
       run: node scripts/windows-editors-probe.mjs --scenario ${{ inputs.scenario }}
 
     - name: Codex upgrade and actual host memory roundtrip
@@ -155,13 +154,11 @@ runs:
       env:
         CLAUDE_V: ${{ inputs.claude-code-version }}
         CODEX_V: ${{ inputs.codex-version }}
-        OPENCODE_V: ${{ inputs.opencode-version }}
         CURSOR_V: ${{ inputs.cursor-agent-version }}
       run: |
         $rows = @(
           @('Claude Code', $env:CLAUDE_V, ((claude --version) -split ' ')[0]),
           @('Codex', $env:CODEX_V, ((codex --version) -split ' ')[-1]),
-          @('opencode', $env:OPENCODE_V, (opencode --version)),
           @('Cursor agent', $env:CURSOR_V, $(if ($env:PLUR_CURSOR_AGENT) { & $env:PLUR_CURSOR_AGENT --version } else { 'not installed' }))
         )
         $out = @('## Editor drift', '', '| Editor | Pinned | Latest | |', '|---|---|---|---|')

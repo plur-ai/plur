@@ -105,6 +105,8 @@ def register(ctx):
     try:
         status = bridge.status()
         logger.info(f"PLUR: connected — {status.get('engram_count', '?')} engrams")
+        if bridge.operator_scope:
+            logger.info(f"PLUR: unscoped writes go to {bridge.operator_scope} (PLUR_SCOPE, fixed for this run)")
     except PlurNotFoundError as e:
         logger.error(str(e))
         return
@@ -128,9 +130,21 @@ def register(ctx):
         try:
             mode = os.environ.get("PLUR_INJECT_MODE", "fast")
             fast = mode != "hybrid"
-            result = bridge.inject(user_message, fast=fast)
+            # #2001: pins once per context. Hermes appends this context to the
+            # turn's user message and replays it, so the pins stay in the
+            # conversation; post_compaction and on_session_reset clear the
+            # delivery. A session with no state (a resume in a new process)
+            # starts without one: pins offered (fail open).
+            state = _session_state.setdefault(session_id, {"count": 0, "started": time.time()})
+            offer_pins = not state.get("pins_delivered")
+            if offer_pins:
+                result = bridge.inject(user_message, fast=fast)
+            else:
+                result = bridge.inject(user_message, fast=fast, pins=False)
             if result.get("count", 0) == 0:
                 return
+            if offer_pins and result.get("pins_delivered") is True:
+                state["pins_delivered"] = True
             injected_ids = result.get("injected_ids", [])
             injected_engrams = [
                 {"id": e.get("id"), "statement": e.get("statement", "")}
@@ -213,6 +227,19 @@ def register(ctx):
     ctx.register_hook("post_llm_call", post_llm_call)
     ctx.register_hook("on_session_end", on_session_end)
 
+    # #2001: a compaction summarises away the block that held the pins, and a
+    # reset starts a new context: the next pre_llm_call carries them again.
+    def _forget_pins(session_id="", old_session_id="", **kwargs):
+        for sid in (session_id, old_session_id, kwargs.get("new_session_id", "")):
+            if sid and sid in _session_state:
+                _session_state[sid].pop("pins_delivered", None)
+
+    for _name in ("post_compaction", "on_session_reset"):
+        try:
+            ctx.register_hook(_name, _forget_pins)
+        except Exception as e:  # an older Hermes without the hook
+            logger.debug(f"PLUR: hook {_name} not registered: {e}")
+
     # --- Tools ---
     TOOL_SCHEMAS = {
         "plur_learn": {
@@ -257,7 +284,7 @@ def register(ctx):
                 "type": "object",
                 "properties": {
                     "task": {"type": "string"},
-                    "budget": {"type": "integer", "default": 2000},
+                    "budget": {"type": "integer", "description": "Token budget; default: injection_budget in PLUR config.yaml"},
                     "fast": {"type": "boolean", "default": False},
                 },
                 "required": ["task"],
@@ -383,7 +410,7 @@ def register(ctx):
                 elif tool_name == "plur_recall":
                     result = bridge.recall(args["query"], limit=args.get("limit", 10), fast=args.get("fast", False))
                 elif tool_name == "plur_inject":
-                    result = bridge.inject(args["task"], budget=args.get("budget", 2000), fast=args.get("fast", False))
+                    result = bridge.inject(args["task"], budget=args.get("budget"), fast=args.get("fast", False))
                 elif tool_name == "plur_list":
                     result = bridge.list_engrams(domain=args.get("domain"), type=args.get("type"),
                                                   scope=args.get("scope"), limit=args.get("limit"), meta=args.get("meta", False))
@@ -500,13 +527,20 @@ def register(ctx):
     logger.info(f"PLUR registered: 4 hooks + {total_tools} tools (incl. meta)")
 
     # --- MemoryProvider path ---
-    # Register PlurMemoryProvider with Hermes when the context supports it
+    # Offer PlurMemoryProvider to Hermes when the context supports it
     # (Hermes Herald Release and later).  Standalone plugin contexts from older
     # Hermes versions lack register_memory_provider() — guard with hasattr so
-    # those hosts keep working unchanged.
+    # those hosts keep working unchanged.  Hermes 0.23.5 records it only when it
+    # is an instance of its MemoryProvider ABC, which PlurMemoryProvider inherits
+    # whenever Hermes is importable (see memory_provider._resolve_memory_provider_base);
+    # it becomes the active provider only with `memory.provider: plur`.
+    # Keep this import lazy and near the end of the file: Hermes classifies an
+    # entry-point plugin by scanning the first 8192 characters of this module,
+    # and a provider marker there would file plur as an "exclusive" plugin that
+    # the general loader skips (no hooks, no tools).
     if hasattr(ctx, "register_memory_provider"):
         from .memory_provider import PlurMemoryProvider
         ctx.register_memory_provider(
             PlurMemoryProvider(bridge=bridge, standalone_hooks_active=True)
         )
-        logger.info("PLUR MemoryProvider registered (hermes_agent.memory_providers path)")
+        logger.debug("PLUR MemoryProvider offered to Hermes (hermes_agent.memory_providers path)")

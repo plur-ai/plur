@@ -19,6 +19,18 @@ export const MS_MARCO_MINILM_L6_MODEL_ID = 'Xenova/ms-marco-MiniLM-L-6-v2'
 
 type Dtype = 'q8' | 'fp32'
 
+/**
+ * Token cap per (query, document) pair (#2007). Without an explicit max_length, truncation falls back to the
+ * tokenizer's model_max_length (8192 for bge-reranker-v2-m3), so one long candidate padded a whole call to 8192.
+ */
+export const RERANK_MAX_TOKENS = 1024
+/**
+ * Pairs per model call (#2007). With RERANK_MAX_TOKENS this bounds the attention scores of one call to about
+ * 8 x 16 heads x 1024^2 x 4 bytes = 0.5 GB, whatever the candidates contain (it was ~36 GB for 50 candidates
+ * padded to 3,366 tokens).
+ */
+export const RERANK_MICRO_BATCH = 8
+
 interface LoadedPipeline {
   tokenizer: {
     (
@@ -27,6 +39,7 @@ interface LoadedPipeline {
         text_pair?: string | string[]
         padding?: boolean
         truncation?: boolean
+        max_length?: number
         return_tensor?: boolean
       },
     ): Promise<Record<string, unknown>> | Record<string, unknown>
@@ -97,24 +110,28 @@ export function makeTransformersCrossEncoder(name: string, modelId: string, dtyp
   async function scoreBatch(query: string, documents: string[]): Promise<number[]> {
     if (documents.length === 0) return []
     const pipe = await loadPipeline(modelId, dtype)
-    const queries = documents.map(() => query)
-    const inputs = (await pipe.tokenizer(queries, {
-      text_pair: documents,
-      padding: true,
-      truncation: true,
-      return_tensor: true,
-    })) as Record<string, unknown>
-    const output = await pipe.model(inputs)
-    const logits = output.logits
-    const data = logits.data instanceof Float32Array ? logits.data : new Float32Array(logits.data)
-    // Single-label head: logits are [batch, 1]. Read the first (only) label
-    // per row; a multi-label head would still yield a monotone relevance signal
-    // from column 0 for these models.
-    const numLabels = logits.dims[logits.dims.length - 1] ?? 1
-    const batch = documents.length
-    const scores: number[] = new Array(batch)
-    for (let i = 0; i < batch; i++) {
-      scores[i] = data[i * numLabels]
+    const scores: number[] = new Array(documents.length)
+    // Micro-batches with an explicit token cap keep one call's memory bounded (#2007): padding pads every pair in a
+    // call to its longest one, and attention memory grows with batch x length^2.
+    for (let offset = 0; offset < documents.length; offset += RERANK_MICRO_BATCH) {
+      const docs = documents.slice(offset, offset + RERANK_MICRO_BATCH)
+      const inputs = (await pipe.tokenizer(docs.map(() => query), {
+        text_pair: docs,
+        padding: true,
+        truncation: true,
+        max_length: RERANK_MAX_TOKENS,
+        return_tensor: true,
+      })) as Record<string, unknown>
+      const output = await pipe.model(inputs)
+      const logits = output.logits
+      const data = logits.data instanceof Float32Array ? logits.data : new Float32Array(logits.data)
+      // Single-label head: logits are [batch, 1]. Read the first (only) label
+      // per row; a multi-label head would still yield a monotone relevance signal
+      // from column 0 for these models.
+      const numLabels = logits.dims[logits.dims.length - 1] ?? 1
+      for (let i = 0; i < docs.length; i++) {
+        scores[offset + i] = data[i * numLabels]
+      }
     }
     return scores
   }

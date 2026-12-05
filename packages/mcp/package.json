@@ -1,7 +1,7 @@
 {
   "name": "@plur-ai/mcp",
   "mcpName": "io.github.plur-ai/plur",
-  "version": "0.24.0",
+  "version": "0.24.1",
   "type": "module",
   "bin": {
     "plur-mcp": "dist/index.js"
@@ -24,8 +24,9 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^25.5.0",
-    "@plur-ai/gateway": "workspace:*"
+    "@anthropic-ai/mcpb": "2.1.2",
+    "@plur-ai/gateway": "workspace:*",
+    "@types/node": "^25.5.0"
   },
   "license": "Apache-2.0",
   "description": "PLUR MCP server — persistent memory tools for any AI agent",

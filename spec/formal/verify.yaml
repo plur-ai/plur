@@ -403,6 +403,8 @@ models:
       - packages/cli/src/enterprise/legacy-login.ts
       - packages/cli/src/enterprise/device-name.ts
       - packages/cli/src/enterprise/sign-in-shared.ts
+      - packages/core/src/device-sign-in.ts
+      - packages/core/src/device-name.ts
   - model: PlurSpec/SaveDestination.lean
     covers:
       - packages/cli/src/lib/hook-runs.ts

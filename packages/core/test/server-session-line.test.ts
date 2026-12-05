@@ -30,6 +30,12 @@ it('distinguishes a rejected key from an automatic retry', () => {
   expect(formatServerSessionLine({ ...base, queued: { ...queued, needsAction: false } }))
     .toContain('server unreachable; they retry automatically')
 })
+it('a queued save held for another reason than the key points at the outbox step, not at setup again (#1969)', () => {
+  const queued = { count: 2, since: '2026-10-13', needsAction: true, reason: 'they will not deliver until someone acts; the OUTBOX lines say what to do' }
+  const line = formatServerSessionLine({ ...base, queued })
+  expect(line).toContain('2 saves waiting since 2026-10-13 — they will not deliver until someone acts; the OUTBOX lines say what to do')
+  expect(line).not.toContain('init again')
+})
 it('expiry distinguishes unknown, absent, near and expired', () => {
   const now = Date.parse('2026-10-19T00:00:00Z')
   expect(formatServerSessionLine({ ...base, keyExpiresAt: undefined })).toContain('key expiry unknown')

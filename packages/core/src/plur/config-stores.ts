@@ -15,6 +15,7 @@ import { IndexedStorage } from '../storage-indexed.js'
 import { classifyStoreDuplicates, removePrimaryStoreEntries } from '../store-duplicates.js'
 import { collapseExpandedStores, identityBaseOf, isSafeScopeName, isServerStoreEntry, safeOrigin, serverEntryIdentities } from '../store-expand.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
+import { isLoopback } from '../device-sign-in.js'
 import { withLock } from '../file-lock.js'
 import { REFUSED_CREDENTIAL_WRITE } from '../atomic-write.js'
 import { PinDeniedError, type PinActor } from '../pin-policy.js'
@@ -106,6 +107,10 @@ export interface ConfigStoresMethods {
        *  is refused with PinDeniedError when `pinning.agents` restricts the
        *  caller: a store's rows load with their pins. */
       actor?: PinActor
+      /** Refuse a NEW path store (code `owner_required`) before anything is
+       *  created; an already-registered path still answers. Set by the MCP
+       *  tool: a path store is a new source of rows, which only the owner adds. */
+      requireConfiguredPath?: boolean
     }): {
     status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string
     /** On `token_rotated` for a scope of a server entry: every scope
@@ -126,6 +131,9 @@ export interface ConfigStoresMethods {
   registerEnterpriseServer(url: string, opts: {
     token?: string; tokenEnv?: string; personalScope: string; enterprise?: Record<string, string>; removeStale?: boolean
     migrateLegacyPersonal?: boolean
+    /** Installer-only: the shared scopes the new key was granted (a fresh /me answer). The server's legacy
+     *  per-scope entries for them are replaced by the server entry, their settings kept (#1954). */
+    migrateLegacyScopes?: readonly string[]
     /** Required for a legacy conversion; verifies its backup under this lock. */
     beforeLegacyMigration?: (configPath: string) => void
     /** Installer rollback evidence, delivered under the write lock. Contains secrets; never log. */
@@ -141,7 +149,7 @@ export interface ConfigStoresMethods {
      *  scope on one) follows addStore's store-registration policy; a new key
      *  for the same scopes does not. */
     actor?: PinActor
-  }): Promise<{ status: 'added' | 'updated' | 'unchanged'; fold: FoldReport; removed: ScopeHolder[]; migratedLegacy?: boolean }>
+  }): Promise<{ status: 'added' | 'updated' | 'unchanged'; fold: FoldReport; removed: ScopeHolder[]; migratedLegacy?: boolean; migratedLegacyScopes?: string[] }>
 
   /**
    * Register a remote store only after the server vouches for it: validate the
@@ -164,6 +172,11 @@ export interface ConfigStoresMethods {
      *  Never implied: without it such a conflict is refused (code
      *  `scope_conflict`). Applied only after /me has verified the token. */
     overwriteScope?: boolean
+    /** Refuse a server that is not configured yet (code `owner_required`),
+     *  before contacting it. Set by the MCP tool: /me is answered by the
+     *  server being registered, so it cannot tell the owner's server from
+     *  one an attacker runs. */
+    requireConfiguredServer?: boolean
   }): Promise<{ status: 'added' | 'already_registered' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[] }>
 
   /**
@@ -439,6 +452,10 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
        *  is refused with PinDeniedError when `pinning.agents` restricts the
        *  caller: a store's rows load with their pins. */
       actor?: PinActor
+      /** Refuse a NEW path store (code `owner_required`) before anything is
+       *  created; an already-registered path still answers. Set by the MCP
+       *  tool: a path store is a new source of rows, which only the owner adds. */
+      requireConfiguredPath?: boolean
     }): {
     status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string
     /** On `token_rotated` for a scope of a server entry: every scope
@@ -567,6 +584,15 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     const authority: StoreWriteAuthority = { kind: 'caller', actor: options?.actor }
     const decision = this._pinDecisionFor(authority.actor)
     if (decision !== 'allow') throw new PinDeniedError(null, 'stores.add', storeRegistrationRefusal(decision))
+    // 0.24.1 review: through the MCP tool, registering a new path store is
+    // the owner's action, as registering a new server is. Refused here, before
+    // the store file or its folders are created.
+    if (!isRemote && options?.requireConfiguredPath === true) {
+      throw new AddRemoteStoreError('owner_required',
+        `registering a new path store is reserved for the owner. Nothing was changed. ` +
+        `The owner runs \`plur stores add ${/^[A-Za-z0-9._~/-]{1,500}$/.test(storePath) ? storePath : '<path>'} ${scope}\` in a terminal; ` +
+        `after that, this store can be used here.`)
+    }
 
     // Different endpoint, same scope: forbid by default to prevent
     // silent ambiguity ("which store does scope X belong to?"). Override
@@ -619,6 +645,9 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
   async registerEnterpriseServer(url: string, opts: {
     token?: string; tokenEnv?: string; personalScope: string; enterprise?: Record<string, string>; removeStale?: boolean
     migrateLegacyPersonal?: boolean
+    /** Installer-only: the shared scopes the new key was granted (a fresh /me answer). The server's legacy
+     *  per-scope entries for them are replaced by the server entry, their settings kept (#1954). */
+    migrateLegacyScopes?: readonly string[]
     /** Required for a legacy conversion; verifies its backup under this lock. */
     beforeLegacyMigration?: (configPath: string) => void
     /** Installer rollback evidence, delivered under the write lock. Contains secrets; never log. */
@@ -634,7 +663,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
      *  scope on one) follows addStore's store-registration policy; a new key
      *  for the same scopes does not. */
     actor?: PinActor
-  }): Promise<{ status: 'added' | 'updated' | 'unchanged'; fold: FoldReport; removed: ScopeHolder[]; migratedLegacy?: boolean }> {
+  }): Promise<{ status: 'added' | 'updated' | 'unchanged'; fold: FoldReport; removed: ScopeHolder[]; migratedLegacy?: boolean; migratedLegacyScopes?: string[] }> {
     let parsed: URL
     try { parsed = new URL(url) } catch {
       throw new Error('registerEnterpriseServer: the server address is not a valid http(s) URL')
@@ -664,8 +693,8 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     try {
       this._updateRawStores(rawStores => {
         try {
-          result = registerServerEntry(rawStores, { url, token: tokenEnv ? undefined : opts.token, tokenEnv, personalScope: personal, enterprise: opts.enterprise, removeStale: opts.removeStale === true, keepSignIn: opts.keepSignIn === true, migrateLegacyPersonal: opts.migrateLegacyPersonal === true })
-          if (result.migratedLegacy) {
+          result = registerServerEntry(rawStores, { url, token: tokenEnv ? undefined : opts.token, tokenEnv, personalScope: personal, enterprise: opts.enterprise, removeStale: opts.removeStale === true, keepSignIn: opts.keepSignIn === true, migrateLegacyPersonal: opts.migrateLegacyPersonal === true, migrateLegacyScopes: Array.isArray(opts.migrateLegacyScopes) ? opts.migrateLegacyScopes.filter(s => typeof s === 'string') : undefined })
+          if (result.migratedLegacy || result.migratedLegacyScopes.length) {
             if (!opts.beforeLegacyMigration) throw new Error('legacy migration requires a verified configuration backup')
             opts.beforeLegacyMigration(this.paths.config)
           }
@@ -726,7 +755,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     }
     const queued_by_scope: Record<string, number> = Object.fromEntries(counts)
     logger.info(`[plur:register] ${r.status} the server entry for ${safeOrigin(url)}: ${r.report.folded.length} folded, ${r.report.kept_separate.length} kept separate${r.removed.length ? `, ${r.removed.length} stale removed` : ''}`)
-    return { status: r.status, fold: { ...r.report, queued_by_scope }, removed: r.removed, ...(r.migratedLegacy ? { migratedLegacy: true } : {}) }
+    return { status: r.status, fold: { ...r.report, queued_by_scope }, removed: r.removed, ...(r.migratedLegacy ? { migratedLegacy: true } : {}), ...(r.migratedLegacyScopes.length ? { migratedLegacyScopes: r.migratedLegacyScopes } : {}) }
   },
 
   async addRemoteStore(opts: {
@@ -740,7 +769,31 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
      *  Never implied: without it such a conflict is refused (code
      *  `scope_conflict`). Applied only after /me has verified the token. */
     overwriteScope?: boolean
+    requireConfiguredServer?: boolean
   }): Promise<{ status: 'added' | 'already_registered' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[] }> {
+    // The server being registered answers the /me check itself, so /me cannot
+    // tell the owner's server from one an attacker runs. Through the MCP tool
+    // an agent may add a scope to, or rotate the key of, a server the owner
+    // configured; a server that is not configured yet is the owner's to
+    // register (security audit 2026-12, run 3). Checked before any request,
+    // so a refused server is not contacted.
+    if (opts.requireConfiguredServer === true) {
+      this.reloadConfigIfChanged()
+      let wanted: string | undefined
+      try { wanted = normalizeEndpointUrl(opts.url) } catch { /* verifyRemoteStore reports the bad URL */ }
+      const known = wanted !== undefined && (loadConfig(this.paths.config).stores ?? [])
+        .some(s => s.url !== undefined && normalizeEndpointUrl(s.url) === wanted)
+      if (wanted !== undefined && !known) {
+        // Under pinning.agents request/deny the policy's own refusal answers,
+        // as addStore would give it.
+        const decision = this._pinDecisionFor(opts.actor ?? this._defaultActor)
+        if (decision !== 'allow') throw new PinDeniedError(null, 'stores.add', storeRegistrationRefusal(decision))
+        throw new AddRemoteStoreError('owner_required',
+          `registering a new server is reserved for the owner. Nothing was changed. ` +
+          `The owner runs \`plur stores add --url ${safeOrigin(opts.url)} --scope ${/^[A-Za-z0-9][A-Za-z0-9:._@/-]{0,199}$/.test(opts.scope) ? opts.scope : '<scope>'}\` in a terminal; ` +
+          `after that, scopes and keys for that server can be added here.`)
+      }
+    }
     const { username, authorised } = await this.verifyRemoteStore(opts)
     const { url, token, scope } = opts
     const { status, token_scopes } = this.addStore('', scope, {
@@ -763,6 +816,11 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     try { parsed = new URL(url) } catch { /* handled below */ }
     if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
       throw new AddRemoteStoreError('invalid_url', `invalid URL "${scrub(String(url))}" — must be a valid http(s) URL`)
+    }
+    // A key sent over plain http to another machine travels unencrypted, and so
+    // would every memory saved to it (security audit 2026-12, run 3).
+    if (parsed.protocol === 'http:' && !isLoopback(parsed.hostname)) {
+      throw new AddRemoteStoreError('invalid_url', `the server address must start with https:// (http:// only for this machine): ${scrub(parsed.origin)}`)
     }
     if (!token) throw new AddRemoteStoreError('missing_token', 'a token is required to register a remote store')
     if (!scope) throw new AddRemoteStoreError('missing_scope', 'a scope is required to register a remote store')

@@ -43,6 +43,7 @@ export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
   'plur_packs_uninstall',
   // read engrams
   'plur_recall',
+  'plur_get',
   'plur_inject',
   'plur_inject_hybrid',
   'plur_similarity_search',

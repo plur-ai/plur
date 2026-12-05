@@ -790,7 +790,7 @@ describe('MCP tools', () => {
     // answer /me in-process so the token is accepted for both scopes.
     beforeEach(() => {
       vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => String(input).endsWith('/api/v1/me')
-        ? new Response(JSON.stringify({ username: 'tester', org_id: 'plur', scopes: ['group:plur/plur-ai/engineering', 'group:plur/plur-ai/comms'] }), { status: 200, headers: { 'content-type': 'application/json' } })
+        ? new Response(JSON.stringify({ username: 'tester', org_id: 'plur', scopes: ['group:plur/plur-ai/engineering', 'group:plur/plur-ai/comms', 'group:plur/plur-ai/research'] }), { status: 200, headers: { 'content-type': 'application/json' } })
         : new Response('{}', { status: 404 })))
     })
     afterEach(() => { vi.unstubAllGlobals() })
@@ -808,6 +808,8 @@ describe('MCP tools', () => {
     })
 
     it('reports status:added for a second scope on the same remote URL', async () => {
+      // A new server is the owner's to register (security audit 2026-12, run 3); the tool then adds its scopes.
+      await new Plur({ path: dir, actor: 'owner' }).addRemoteStore({ url, token: 'tok', scope: 'group:plur/plur-ai/research' })
       const first = await callTool('plur_stores_add', { url, token: 'tok', scope: 'group:plur/plur-ai/engineering' }) as any
       expect(first).toMatchObject({ success: true, status: 'added', kind: 'remote' })
 
@@ -824,6 +826,7 @@ describe('MCP tools', () => {
     })
 
     it('reports status:already_registered on an exact url+scope repeat', async () => {
+      await new Plur({ path: dir, actor: 'owner' }).addRemoteStore({ url, token: 'tok', scope: 'group:plur/plur-ai/research' })
       await callTool('plur_stores_add', { url, token: 'tok', scope: 'group:plur/plur-ai/engineering' })
       const repeat = await callTool('plur_stores_add', { url, token: 'tok', scope: 'group:plur/plur-ai/engineering' }) as any
       expect(repeat).toMatchObject({ success: true, status: 'already_registered' })
@@ -976,8 +979,8 @@ describe('MCP tools', () => {
   describe('plur_stores_add honest reporting for a re-registered local path (#406)', () => {
     it('reports success:false and the dropped requested scope when a local path already exists', async () => {
       const storePath = join(dir, 'extra', 'engrams.yaml')
-      const first = await callTool('plur_stores_add', { path: storePath, scope: 'space:original' }) as any
-      expect(first.success).toBe(true)
+      // The owner registers it (a new path store is not the tool's to add, 0.24.1).
+      const first = plur.addStore(storePath, 'space:original')
       expect(first.status).toBe('added')
 
       // Same path, NEW scope: a local store is path-keyed, so the scope is dropped.
@@ -991,7 +994,7 @@ describe('MCP tools', () => {
 
     it('still reports success when the same path + same scope is a true no-op', async () => {
       const storePath = join(dir, 'extra2', 'engrams.yaml')
-      await callTool('plur_stores_add', { path: storePath, scope: 'space:same' })
+      plur.addStore(storePath, 'space:same') // the owner registers it (0.24.1)
       const again = await callTool('plur_stores_add', { path: storePath, scope: 'space:same' }) as any
       expect(again.success).toBe(true)                 // idempotent no-op, not a drop
       expect(again.status).toBe('already_registered')

@@ -122,7 +122,7 @@ _PLUR_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "task": {"type": "string"},
-                "budget": {"type": "integer", "default": 2000},
+                "budget": {"type": "integer", "description": "Token budget; default: injection_budget in PLUR config.yaml"},
                 "fast": {"type": "boolean", "default": False},
             },
             "required": ["task"],
@@ -446,7 +446,37 @@ def _resolve_recall_status_cls() -> type:
     return cls
 
 
-class PlurMemoryProvider:
+# The abstract methods Hermes's MemoryProvider declares (Hermes Agent 0.23.5).
+_HERMES_ABSTRACT_METHODS = frozenset({"name", "is_available", "initialize", "get_tool_schemas"})
+
+
+def _resolve_memory_provider_base() -> type:
+    """Return Hermes's ``MemoryProvider`` ABC when importable, else ``object``.
+
+    Hermes accepts a registered memory provider only when
+    ``isinstance(provider, agent.memory_provider.MemoryProvider)`` holds
+    (``PluginContext._wrong_type``; otherwise it logs "does not inherit from
+    MemoryProvider. Ignoring."), so inside Hermes the provider must subclass the
+    real class.  Outside Hermes there is nothing to inherit and plur-hermes keeps
+    its zero-dependency guarantee.  A top-level ``agent`` package outside Hermes
+    could be unrelated, so the class is used only when it is an abstract class
+    declaring the abstract methods Hermes's ABC declares.
+    """
+    try:
+        from agent.memory_provider import MemoryProvider  # type: ignore[import-not-found]
+    except Exception:
+        return object
+    if not isinstance(MemoryProvider, type):
+        return object
+    if not _HERMES_ABSTRACT_METHODS <= set(getattr(MemoryProvider, "__abstractmethods__", ())):
+        return object
+    return MemoryProvider
+
+
+_MemoryProviderBase: type = _resolve_memory_provider_base()
+
+
+class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
     """Hermes MemoryProvider ABC adapter for PLUR persistent memory.
 
     Implements the MemoryProvider ABC so PLUR can be selected as a first-class
@@ -503,6 +533,11 @@ class PlurMemoryProvider:
         self._recall: Optional[tuple[str, int]] = None
         self._recall_generation = 0
         self._meta_pipeline: Any = None  # lazily created
+        # #2001: sessions whose context already holds the pins. Hermes keeps
+        # the prefetch block in the turn's user message (replayed later), so
+        # the pins go once per context; a compaction or a session switch
+        # clears this. Guarded by _injected_lock.
+        self._pins_delivered: set[str] = set()
 
     # -- Recall indicator state ----------------------------------------------
 
@@ -569,6 +604,7 @@ class PlurMemoryProvider:
         self._agent_context = kwargs.get("agent_context", "primary")
         with self._injected_lock:
             self._pending_by_session[session_id] = []
+            self._pins_delivered.discard(session_id)
         self._learn_by_session[session_id] = 0
         try:
             bridge = self._get_bridge()
@@ -633,7 +669,14 @@ class PlurMemoryProvider:
             bridge = self._get_bridge()
             mode = os.environ.get("PLUR_INJECT_MODE", "fast")
             fast = mode != "hybrid"
-            result = bridge.inject(query, fast=fast)
+            # #2001: pins once per context — the block stays in the
+            # conversation (Hermes replays the API-bound user message).
+            with self._injected_lock:
+                offer_pins = session_key not in self._pins_delivered
+            if offer_pins:
+                result = bridge.inject(query, fast=fast)
+            else:
+                result = bridge.inject(query, fast=fast, pins=False)
             if result.get("count", 0) == 0:
                 return ""
 
@@ -656,6 +699,10 @@ class PlurMemoryProvider:
             if result.get("consider"):
                 lines.append(result["consider"])
             block = "\n".join(lines) if lines else ""
+
+            if block and offer_pins and result.get("pins_delivered") is True:
+                with self._injected_lock:
+                    self._pins_delivered.add(session_key)
 
             count = result.get("count", 0)
             if block and isinstance(count, int) and not isinstance(count, bool) and count > 0:
@@ -834,7 +881,7 @@ class PlurMemoryProvider:
         if tool_name == "plur_inject":
             return bridge.inject(
                 args["task"],
-                budget=args.get("budget", 2000),
+                budget=args.get("budget"),
                 fast=args.get("fast", False),
             )
         if tool_name == "plur_list":
@@ -1033,14 +1080,26 @@ class PlurMemoryProvider:
         rewound: bool = False,
         **kwargs,
     ) -> None:
-        """No-op: pending engrams are keyed by the ``session_id`` each call passes."""
+        """A new or rewound context: its next prefetch carries the pins (#2001).
+
+        Pending engrams are keyed by the ``session_id`` each call passes.
+        """
+        with self._injected_lock:
+            self._pins_delivered.discard(new_session_id)
+            if reset or rewound:
+                self._pins_delivered.discard(self._session_id)
 
     def on_pre_compress(self, messages: List[Dict[str, Any]]) -> str:
-        """No-op: returns ``""``, so nothing is added to the compression summary.
+        """Returns ``""``, so nothing is added to the compression summary.
 
+        The compaction summarises away the block that held the pins, so every
+        session forgets its delivery and the next prefetch carries them again
+        (#2001; the hook names no session, so all are cleared — fail open).
         PLUR does not advertise the pre-compress checkpoint API, so Hermes
         treats this as the best-effort legacy hook.
         """
+        with self._injected_lock:
+            self._pins_delivered.clear()
         return ""
 
     def on_delegation(self, task: str, result: str, *, child_session_id: str = "", **kwargs) -> None:

@@ -22,7 +22,8 @@ async function hardTotal(plur: Plur): Promise<number> {
 }
 
 let dir: string
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plur-pinned-cap-')) })
+// #2001: the default budget became 4000; these cases are sized for 2000.
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plur-pinned-cap-')); writeFileSync(join(dir, 'config.yaml'), 'injection_budget: 2000\n') })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
 
 describe('the hard-tier cap', () => {
@@ -34,7 +35,7 @@ describe('the hard-tier cap', () => {
   })
 
   it('honours a configured injection.pinned_hard_ratio', async () => {
-    writeFileSync(join(dir, 'config.yaml'), 'injection:\n  pinned_hard_ratio: 0.2\n')
+    writeFileSync(join(dir, 'config.yaml'), 'injection_budget: 2000\n' + 'injection:\n  pinned_hard_ratio: 0.2\n')
     const plur = new Plur({ path: dir })
     expect(plur.hardTierCap()).toBe(200)
   })
@@ -144,7 +145,7 @@ describe('every write path that can produce a hard-tier engram is capped', () =>
 
   it('learnRouted (remote route) refuses before POSTing', async () => {
     writeFileSync(join(dir, 'config.yaml'),
-      'stores:\n  - scope: "group:acme/eng"\n    url: "https://example.invalid"\n    token: "t"\n')
+      'injection_budget: 2000\n' + 'stores:\n  - scope: "group:acme/eng"\n    url: "https://example.invalid"\n    token: "t"\n')
     const plur = new Plur({ path: dir })
     let posts = 0
     withRemote(plur, async () => { posts++; return { id: 'ENG-2026-09-28-900' } })
@@ -160,7 +161,7 @@ describe('every write path that can produce a hard-tier engram is capped', () =>
 
   it('learnRouted remote-failure fallback is capped and commits under the same lock', async () => {
     writeFileSync(join(dir, 'config.yaml'),
-      'stores:\n  - scope: "group:acme/eng"\n    url: "https://example.invalid"\n    token: "t"\n')
+      'injection_budget: 2000\n' + 'stores:\n  - scope: "group:acme/eng"\n    url: "https://example.invalid"\n    token: "t"\n')
     const plur = new Plur({ path: dir })
     withRemote(plur, async () => { throw new Error('remote down') })
     // Concurrent hard-tier writes whose POSTs all fail: every one would fall
@@ -200,7 +201,7 @@ describe('every write path that can produce a hard-tier engram is capped', () =>
 
   it('a remote re-pin that restores a hard tier over the cap is reverted and refused', async () => {
     writeFileSync(join(dir, 'config.yaml'),
-      'stores:\n  - scope: "group:acme/eng"\n    url: "https://example.invalid"\n    token: "t"\n')
+      'injection_budget: 2000\n' + 'stores:\n  - scope: "group:acme/eng"\n    url: "https://example.invalid"\n    token: "t"\n')
     const plur = new Plur({ path: dir })
     await plur.ready()
     const calls: Array<Record<string, unknown>> = []
@@ -248,7 +249,7 @@ describe('an over-cap tier does not block writes that cannot grow it', () => {
     const first = new Plur({ path: dir })
     const a = await first.learn(`hard rule A ${'a'.repeat(700)}`, { pinned: true, pin_tier: 'hard', scope: 'global' })
     const b = await first.learn(`hard rule B ${'b'.repeat(700)}`, { pinned: true, pin_tier: 'hard', scope: 'global' })
-    writeFileSync(join(dir, 'config.yaml'), 'injection:\n  pinned_hard_ratio: 0.2\n')
+    writeFileSync(join(dir, 'config.yaml'), 'injection_budget: 2000\n' + 'injection:\n  pinned_hard_ratio: 0.2\n')
     const plur = new Plur({ path: dir })
     expect(plur.hardTierCap()).toBe(200)
     expect(await hardTotal(plur)).toBeGreaterThan(plur.hardTierCap())
@@ -278,7 +279,7 @@ describe('an over-cap tier does not block writes that cannot grow it', () => {
 
 describe('admission and injection use the same pinned_ratio', () => {
   it('pinned_ratio 0.3 shrinks the injection pinned share to the quota', async () => {
-    writeFileSync(join(dir, 'config.yaml'), 'injection:\n  pinned_ratio: 0.3\n')
+    writeFileSync(join(dir, 'config.yaml'), 'injection_budget: 2000\n' + 'injection:\n  pinned_ratio: 0.3\n')
     const plur = new Plur({ path: dir })
     const q = await plur.pinnedQuota()
     expect(q.quota).toBe(600)
@@ -293,7 +294,7 @@ describe('admission and injection use the same pinned_ratio', () => {
   })
 
   it('with a larger pinned_ratio, every hard engram admitted at write time is injected', async () => {
-    writeFileSync(join(dir, 'config.yaml'), 'injection:\n  pinned_ratio: 0.8\n')
+    writeFileSync(join(dir, 'config.yaml'), 'injection_budget: 2000\n' + 'injection:\n  pinned_ratio: 0.8\n')
     const plur = new Plur({ path: dir })
     expect(plur.hardTierCap()).toBe(800)
     const admitted: string[] = []
@@ -312,7 +313,7 @@ describe('admission and injection use the same pinned_ratio', () => {
 describe('remote re-pin records the prior state', () => {
   function remotePlur(driver: Record<string, unknown>): Plur {
     writeFileSync(join(dir, 'config.yaml'),
-      'stores:\n  - scope: "group:acme/eng"\n    url: "https://example.invalid"\n    token: "t"\n')
+      'injection_budget: 2000\n' + 'stores:\n  - scope: "group:acme/eng"\n    url: "https://example.invalid"\n    token: "t"\n')
     const plur = new Plur({ path: dir })
     ;(plur as unknown as { _getRemoteDriver: () => unknown })._getRemoteDriver = () => driver
     return plur

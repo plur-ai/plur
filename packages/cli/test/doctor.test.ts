@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import { execSync } from 'child_process'
 import { builtCliPath } from './helpers/built-cli.js'
 import { isolatedHomeEnv } from './helpers/isolated-env.js'
+import { legacyScopeEntryLines } from '../src/commands/doctor.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 
@@ -168,6 +169,43 @@ describe('plur doctor', () => {
       expect(doctor().ignoredDuplicateStores).toEqual([
         { path: other, scope: 'project:o', duplicateOf: 'store "project:o"', primary: false },
       ])
+    } finally {
+      rmSync(store, { recursive: true, force: true })
+    }
+  }, 60000)
+
+  it('warns about legacy per-scope entries beside a server entry, and says nothing without them (#1954)', () => {
+    const store = mkdtempSync(join(tmpdir(), 'plur-1954-store-'))
+    try {
+      writeFileSync(join(store, 'engrams.yaml'), 'engrams: []\n')
+      const server = 'https://memory.example.invalid'
+      const jwt = [JSON.stringify({ alg: 'HS256', typ: 'JWT' }), JSON.stringify({ sub: 'member' }), 'synthetic-signature']
+        .map(s => Buffer.from(s).toString('base64url')).join('.')
+      const scopes = ['group:example/platform', 'project:example/platform/api']
+      const legacy = scopes.map(scope => `  - url: ${server}/sse\n    scope: ${scope}\n    token: ${jwt}\n    shared: true\n`).join('')
+      const entry = `  - url: ${server}\n    token: plur_sk_${'n'.repeat(32)}\n    scope: user:example:member\n    enterprise: {}\n    scopes:\n      - user:example:member\n${scopes.map(s => `      - ${s}\n`).join('')}`
+      const env = { ...process.env, HOME: home, USERPROFILE: home, PLUR_PATH: store, PLUR_DISABLE_EMBEDDINGS: '1' }
+      const doctor = (): string => {
+        try {
+          return execSync(`node ${CLI} doctor --no-handshake --json`, { encoding: 'utf-8', timeout: 15000, cwd: home, env })
+        } catch (err: any) { return err.stdout?.toString() ?? '' }
+      }
+
+      writeFileSync(join(store, 'config.yaml'), `stores:\n${legacy}${entry}`)
+      const out = doctor()
+      const found = JSON.parse(out).legacyScopeEntries
+      expect(found).toEqual([{ server, scopes }])
+      expect(out).not.toContain(jwt)
+      // The text a terminal shows for that list (piped output is JSON).
+      const text = legacyScopeEntryLines(found).join('\n')
+      expect(text).toContain(`config.yaml still holds 2 entries from an earlier setup for ${server}`)
+      for (const scope of scopes) expect(text).toContain(`   - "${scope}"`)
+      expect(text).toContain('Fix: run `plur-enterprise init` again for that server.')
+
+      // The server entry alone: nothing to report, in either form.
+      writeFileSync(join(store, 'config.yaml'), `stores:\n${entry}`)
+      expect(JSON.parse(doctor()).legacyScopeEntries).toEqual([])
+      expect(legacyScopeEntryLines([])).toEqual([])
     } finally {
       rmSync(store, { recursive: true, force: true })
     }
@@ -483,8 +521,10 @@ describe('plur doctor', () => {
     execSync('git init -q', { cwd: repo, env: isolatedHomeEnv(home) })
     writeFileSync(join(repo, '.mcp.json'), JSON.stringify({ mcpServers: { plur: { command: repoServer, args: [] } } }))
     const local = join(repo, '.claude', 'settings.local.json')
+    // The folder's own file counts only once its workspace trust is accepted (audit run 3).
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [realpathSync(repo)]: { hasTrustDialogAccepted: true } } }))
 
-    // (a) untracked approval, nothing in ~/.claude.json → the project entry is probed
+    // (a) untracked approval, trusted folder, no approval in ~/.claude.json → the project entry is probed
     writeFileSync(local, JSON.stringify({ enabledMcpjsonServers: ['plur'] }))
     expect(doctorJsonIn(repo).handshake.command).toContain(repoServer)
 
