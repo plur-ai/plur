@@ -1817,7 +1817,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         })
         if (!admission.ok) throw refusalError(admission)
         const statement = admission.statement!
-        const gateWarnings = admission.changes.length > 0 ? { warnings: changeWarnings(admission.changes) } : {}
+        const said = changeWarnings(admission.changes, statement)
+        const gateWarnings = said.length > 0 ? { warnings: said } : {}
 
         // A NEW pinned engram is the other way to create a pin, so it is held
         // to the same quota as `plur_pin`.
@@ -2003,7 +2004,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         'carries `likely_duplicate_of` { id, checker_decision: UPDATE | MERGE, note }; the existing memory is unchanged. ' +
         'A checker NOOP writes nothing and returns the existing id. Exact-hash dedup ' +
         'also applies WITHIN the batch: a statement duplicating an earlier item in the same array resolves to NOOP ' +
-        'against it. Similarity never suppresses a write — each result carries `dedup.mode` (llm | cosine | hash-only) ' +
+        'against it. Similarity never suppresses a write — each result carries `dedup.mode` (llm | cosine | lexical | hash-only) ' +
         'and, when similarity ran, `dedup.near_duplicates`. Read dedup.mode before trusting an ADD: hash-only means ' +
         '"not identical", NOT "not a duplicate". Returns `ids` aligned 1:1 with the input array ' +
         '(ids[i] is the engram id for input i, or null if input i failed), the per-item decisions (each carrying its ' +
@@ -2082,7 +2083,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           statement: (() => {
             const admission = plur.admitWrite({ operation: 'learn', caller: 'plur_learn_batch', statement: e.statement, toolSupplied: true })
             if (!admission.ok) { gateRefused.set(i, admission.reason); return String(e.statement ?? '') }
-            for (const w of changeWarnings(admission.changes)) gateWarnings.push(`engrams[${i}]: ${w}`)
+            for (const w of changeWarnings(admission.changes, admission.statement)) gateWarnings.push(`engrams[${i}]: ${w}`)
             return admission.statement!
           })(),
           context: {
@@ -4624,7 +4625,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
             // written; the others are.
             const admission = plur.admitWrite({ operation: 'learn', caller: 'plur_session_end', statement, toolSupplied: true, inferred: true })
             if (!admission.ok) { items.push({ statement, type, scope, refused: admission.reason }); continue }
-            for (const w of changeWarnings(admission.changes)) gateWarnings.push(`engram_suggestions[${i}]: ${w}`)
+            for (const w of changeWarnings(admission.changes, admission.statement)) gateWarnings.push(`engram_suggestions[${i}]: ${w}`)
             items.push({ statement: admission.statement!, type, scope, visibility })
           }
         }

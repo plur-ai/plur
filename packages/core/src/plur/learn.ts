@@ -1,3 +1,4 @@
+import { closestByWords } from '../fts.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import { OWN_READ } from './serve-pass.js'
 import { heldBy } from './write-pass.js'
@@ -60,7 +61,7 @@ export interface LearnMethods {
    * has exact content-hash dedup). Never throws: a reporting failure must not affect a write that already happened.
    * @param excludeId engram to omit — pass the just-written id so it does not match itself at 1.0.
    */
-  nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<{ mode: 'cosine' | 'hash-only'; near_duplicates?: Array<{ id: string; score: number }> }>
+  nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<{ mode: 'cosine' | 'lexical' | 'hash-only'; near_duplicates?: Array<{ id: string; score: number }> }>
 
   learnRouted(statement: string, context?: LearnContext, options?: LearnRoutedOptions): Promise<Engram>
 
@@ -595,7 +596,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     return new ExtensionRefusedError(extension, 'save', `extension "${extension}" holds it for review, and this folder keeps nothing on this machine to review`)
   },
 
-  async nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<{ mode: 'cosine' | 'hash-only'; near_duplicates?: Array<{ id: string; score: number }> }> {
+  async nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<{ mode: 'cosine' | 'lexical' | 'hash-only'; near_duplicates?: Array<{ id: string; score: number }> }> {
     // Respect the existing dedup switches. This costs a bounded recall plus one
     // query embedding on every learn, which is a real addition to a hot path —
     // so `dedup.enabled: false` or `mode: 'off'` must turn it off, exactly as
@@ -605,8 +606,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     if (dedupCfg.enabled === false || dedupCfg.mode === 'off') return { mode: 'hash-only' }
     // remote-only: no embedder (see recallSemantic).
     if (this._activeBinding()) return { mode: 'hash-only' }
+    let candidates: Engram[] = []
     try {
-      let candidates: Engram[] = []
       try {
         candidates = await this.withoutWithheld(await this.recall(statement, { limit: 6, [OWN_READ]: true } as RecallOptions))
       } catch { candidates = [] }
@@ -631,7 +632,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // same floor and the recorded distribution stays comparable.
       const { NEAR_DUPLICATE_OBSERVATION_FLOOR } = await import('../learn-async.js')
       const scored = await embeddingSearchWithScores(candidates, query, candidates.length, this.paths.root)
-      if (scored.length === 0) return { mode: 'hash-only' }
+      if (scored.length === 0) return { mode: 'lexical', near_duplicates: closestByWords(statement, candidates) }
 
       // Carry the neighbour's own text, not just its id. Reporting id+score
       // alone makes "read the neighbour first" an extra tool call, which tends
@@ -678,8 +679,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       }
       return { mode: 'cosine', near_duplicates: ranked.slice(0, 3) }
     } catch (err) {
-      logger.warning(`near-duplicate reporting unavailable: ${err}`)
-      return { mode: 'hash-only' }
+      logger.warning(`near-duplicate reporting without a model: ${err}`)
+      return candidates.length > 0 ? { mode: 'lexical', near_duplicates: closestByWords(statement, candidates) } : { mode: 'hash-only' }
     }
   },
 

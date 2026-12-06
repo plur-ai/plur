@@ -372,7 +372,11 @@ export function applyRepairedFields(
   }
 }
 
-/** The changes as the plain sentences a tool reports under `warnings`. */
-export function changeWarnings(changes: WriteChange[]): string[] {
-  return changes.map(c => c.detail)
+const LONG_STATEMENT_CHARS = 600
+
+/** The changes as the plain sentences a tool reports under `warnings`, and one for a statement too long to be read (#1784). */
+export function changeWarnings(changes: WriteChange[], statement = ''): string[] {
+  return [...changes.map(c => c.detail), ...(statement.length > LONG_STATEMENT_CHARS
+    ? [`The statement is ${statement.length} characters; past ${LONG_STATEMENT_CHARS} it is rarely read or found. Keep the rule, and move the reason to rationale and the origin to source, or split it.`]
+    : [])]
 }

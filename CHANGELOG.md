@@ -47,6 +47,9 @@
   with the field, by `plur doctor`, `plur provenance <id>` and `plur recall <id>`
   (#990). Doctor also fails when a team scope has no `covers` here although its
   server sends them; `plur scopes refresh` copies them (#1173).
+- **Near-duplicates are reported without an embedding model** too, scored by shared
+  words (`dedup.mode: "lexical"`). A statement past 600 characters gets a warning
+  (#1784).
 - **`plur stores add --url … --readonly` works on a store that is already
   registered** (#1289).
 - **The private mark counts at the moment of sending.** A memory marked private

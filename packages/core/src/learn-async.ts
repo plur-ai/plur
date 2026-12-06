@@ -1,6 +1,7 @@
 /**
  * Async learning with LLM-driven deduplication.
  */
+import { closestByWords } from './fts.js'
 import { buildDedupPrompt, parseDedupResponse } from './dedup.js'
 import { appendHistory } from './history.js'
 import { logger } from './logger.js'
@@ -431,7 +432,7 @@ export async function learnAsync(
   const llm = context?.llm
   let decision: DedupDecision = 'ADD'
   let targetId: string | null = null
-  let dedupMode: 'llm' | 'cosine' | 'hash-only' = 'hash-only'
+  let dedupMode: 'llm' | 'cosine' | 'lexical' | 'hash-only' = 'hash-only'
   let nearDuplicates: Array<{ id: string; score: number }> | undefined
 
   if (mode === 'llm' && llm && deps.isLlmAvailable()) {
@@ -543,12 +544,19 @@ export async function learnAsync(
     }
   }
 
+  const paraphrases = nearDuplicates
+  // No model: shared words, for the report only.
+  if (dedupMode === 'hash-only' && deps.similarityScores) {
+    dedupMode = 'lexical'
+    nearDuplicates = closestByWords(statement, candidates)
+  }
+
   // Step 5: Execute
   const executed = await executeDedupDecision(deps, statement, context, decision, targetId, opts)
-  if (deps.queueParaphrases && nearDuplicates?.length && (executed.decision === 'ADD' || executed.decision === 'UPDATE')) {
+  if (deps.queueParaphrases && paraphrases?.length && (executed.decision === 'ADD' || executed.decision === 'UPDATE')) {
     const scopeOf = new Map(candidates.map(c => [c.id, c.scope]))
     try {
-      deps.queueParaphrases(executed.engram, nearDuplicates.map(n => ({ id: n.id, score: n.score, scope: scopeOf.get(n.id) })), context)
+      deps.queueParaphrases(executed.engram, paraphrases.map(n => ({ id: n.id, score: n.score, scope: scopeOf.get(n.id) })), context)
     } catch { /* best effort */ }
   }
   return { ...executed, dedup: { mode: dedupMode, ...(nearDuplicates ? { near_duplicates: nearDuplicates } : {}) } }

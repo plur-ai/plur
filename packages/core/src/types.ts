@@ -229,11 +229,12 @@ export interface LearnAsyncResult {
    *
    *  - 'llm'       — an LLM judged it
    *  - 'cosine'    — local embeddings judged it, no API call
+   *  - 'lexical' — no model: scored by shared words (1 the same words, 0 none)
    *  - 'hash-only' — neither was available; only exact content-hash ran, so an
    *                  ADD here means "not identical", NOT "not a duplicate"
    */
   dedup?: {
-    mode: 'llm' | 'cosine' | 'hash-only'
+    mode: 'llm' | 'cosine' | 'lexical' | 'hash-only'
     /**
      * Closest candidates and their scores — present whenever similarity ran.
      *

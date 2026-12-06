@@ -1,4 +1,4 @@
-import { heldBy } from '@plur-ai/core'
+import { changeWarnings, heldBy } from '@plur-ai/core'
 import { extensionFields } from '../lib/extension-output.js'
 import { withLockedConfirmation } from '../lib/locked-confirm.js'
 import { scopeArg } from '@plur-ai/core'
@@ -307,6 +307,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
         ? { demoted: { from: demoted.from, to: demoted.to, patterns: demoted.patterns }, ...(scopeProvided ? { requested_scope: demoted.from } : {}) }
         : {}),
       ...(domainHint ? { domain_hint: domainHint } : {}),
+      ...(changeWarnings([], engram.statement).length ? { warnings: changeWarnings([], engram.statement) } : {}),
       ...(routed ? { routed: { scope: routed.scope, confidence: routed.confidence, reason: routed.reason } } : {}),
       ...(routeRefused ? { route_refused: { scope: routeRefused.scope, confidence: routeRefused.confidence, reason: routeRefused.reason } } : {}),
     })
@@ -355,6 +356,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
         `the team, or move it with plur rescope.`,
       )
     }
+    for (const w of changeWarnings([], engram.statement)) outputInfo(`  Warning: ${w}`, flags)
     if (domainHint) {
       outputInfo(`  Hint: ${domainHint}`, flags)
     }
