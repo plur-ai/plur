@@ -47,7 +47,7 @@ function snapshot(root: string): Record<string, string> {
     for (const name of readdirSync(d)) {
       const p = join(d, name)
       const rel = relative(root, p)
-      if (rel === 'folder-nonces' || rel.startsWith('.folders') || rel.endsWith('.lock')) continue
+      if (rel === 'folder-nonces' || rel.startsWith('.folders') || rel.endsWith('.lock') || rel.endsWith('.lockdb')) continue
       if (statSync(p).isDirectory()) walk(p)
       else out[rel] = createHash('sha256').update(readFileSync(p)).digest('hex')
     }
