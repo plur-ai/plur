@@ -72,6 +72,8 @@
   thread; it is there to try against the "mutex lock failed" line some macOS
   processes print at exit (#904, #1014).
 - **A save that is queued prints one line about it, not two** (#1703).
+- **On Windows, `plur doctor` no longer leaves the server it tested running**
+  when that server was started through `npx` or a `.cmd` file (#1911).
 - **A project folder cannot bring its own git.** When PLUR asks git about the
   folder it is opened in, it starts git by absolute path from a `PATH`
   directory outside that folder, and the folder's settings start no program

@@ -1,4 +1,5 @@
-import type { ChildProcess } from 'child_process'
+import { spawnSync, type ChildProcess } from 'child_process'
+import { windowsSystemRoot } from '@plur-ai/core'
 
 /**
  * Stop a process the CLI started AND everything it started: doctor's server
@@ -10,12 +11,21 @@ import type { ChildProcess } from 'child_process'
  * spawned `detached`, so it leads its own process group and the whole tree is signalled at once: SIGTERM, then SIGKILL
  * after a short grace if anything in the group is still there. The grace
  * timer is unref'd, so it never holds the CLI open. Windows has no process
- * groups; there only the spawned process is stopped (known gap, see #1911).
+ * groups: there the system's taskkill ends the tree, while the launcher is
+ * still running to lead to it.
  */
-export function stopProcessTree(proc: ChildProcess, graceMs = 1000): void {
-  try { proc.stdin?.end() } catch { /* ignore */ }
+export function stopProcessTree(proc: ChildProcess, graceMs = 1000, host: {
+  platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; run?: (file: string, args: string[]) => unknown
+} = {}): void {
   const pid = proc.pid
-  if (process.platform === 'win32' || !pid) {
+  const windows = (host.platform ?? process.platform) === 'win32'
+  if (windows && pid && proc.exitCode === null && proc.signalCode === null) {
+    const root = windowsSystemRoot(host.env ?? process.env)
+    const run = host.run ?? ((file, args) => spawnSync(file, args, { stdio: 'ignore', timeout: 5000, windowsHide: true, cwd: root ?? undefined }))
+    try { if (root) run(`${root}\\System32\\taskkill.exe`, ['/PID', String(pid), '/T', '/F']) } catch { /* the launcher is stopped below */ }
+  }
+  try { proc.stdin?.end() } catch { /* ignore */ }
+  if (windows || !pid) {
     try { proc.kill() } catch { /* ignore */ }
     return
   }
