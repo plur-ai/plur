@@ -128,6 +128,15 @@ describe('plur trust / untrust (D2)', () => {
       expect(list.trusted).toContain(target)
     })
 
+    it('says so after removing the folder\'s own grant too (#1417)', () => {
+      const sub = join(target, 'inner')
+      mkdirSync(sub)
+      const both = () => writeFileSync(join(plurHome, 'folders.yaml'), `version: 1\nfolders:\n  - path: ${target}\n    trusted: true\n  - path: ${sub}\n    trusted: true\n`)
+      both()
+      expect(JSON.parse(run(`untrust ${sub}`))).toEqual({ success: true, removed: true, still_trusted: true, covering_ancestor: target })
+      expect(JSON.parse(run(`untrust ${target}`))).toEqual({ success: true, removed: true, still_trusted: false })
+    })
+
     it('untrusting the named covering ancestor actually revokes coverage', () => {
       run(`trust ${grant(target)}`)
       const sub = join(target, 'packages', 'inner')

@@ -79,10 +79,11 @@ jobs:
           node scripts/ci-stamp-version.mjs ci.wsl > /opt/plur-ci-version
           pnpm --filter '@plur-ai/cli...' --filter '@plur-ai/mcp...' --filter '@plur-ai/opencode...' build
           mkdir -p /opt/plur-tarballs
-          for package in core mcp cli opencode; do
+          node scripts/assemble-packages.mjs
+          for package in core plur/dist/plur opencode; do
             (cd "packages/$package" && pnpm pack --pack-destination /opt/plur-tarballs)
           done
-          npm install -g --no-audit --no-fund /opt/plur-tarballs/plur-ai-core-*.tgz /opt/plur-tarballs/plur-ai-mcp-*.tgz /opt/plur-tarballs/plur-ai-cli-*.tgz
+          npm install -g --no-audit --no-fund /opt/plur-tarballs/plur-ai-core-*.tgz /opt/plur-tarballs/plur-ai-plur-*.tgz
       - name: Upgrade, hooks, token forwarding and real Codex memory roundtrip
         shell: wsl-bash {0}
         run: |

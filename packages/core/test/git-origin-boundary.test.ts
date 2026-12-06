@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import yaml from 'js-yaml'
-import { Plur } from '../src/index.js'
+import { Plur, projectRemoteSuppressedNotice } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
 
 const SCOPE = 'project:acme/team/backend'
@@ -101,6 +101,24 @@ it('control: a listed, trusted repository and a folder outside git dial the alwa
   await fresh.recallHybridWithMeta('canary deployments')
   fresh.close()
   expect(stub.recallCalls).toBe(2)
+})
+
+it('a trusted project\'s own server: not searched without a scope, which the notice says, and searched once the folder has one (#1735)', async () => {
+  const own = new StubServer('own-token')
+  const { url, token } = await own.start()
+  try {
+    writeFileSync(join(repo, '.plur.yaml'), `remote_url: ${url}\nremote_token: ${token}\n`)
+    const search = async (policy: ReturnType<typeof bind>) =>
+      recall({ ...(policy.scope ? { scope: policy.scope } : {}), remote_project: { url, token, scopes: ['group:other/eng'] } })
+    const local = bind({ trusted: true })
+    await search(local)
+    expect(own.recallCalls).toBe(0)
+    expect(projectRemoteSuppressedNotice(local, repo, root)).toContain('is not searched here')
+    const scoped = bind({ trusted: true, scope: 'project:hobby' })
+    await search(scoped)
+    expect(own.recallCalls).toBe(1)
+    expect(projectRemoteSuppressedNotice(scoped, repo, root)).toBeNull()
+  } finally { await own.stop() }
 })
 
 it.each([`scope: ${SCOPE}\n`, 'remote_url: http://127.0.0.1:9/\nremote_token: x\n'])('an untrusted .plur.yaml (%j) gets no server dialled', async text => {

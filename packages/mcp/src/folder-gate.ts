@@ -1,5 +1,5 @@
 import {
-  folderOffEntries, folderMapProblem, folderAsk, hostFolderAsk, folderNonceOutstanding, endFolderNonceSession,
+  folderOffEntries, folderMapProblem, folderAsk, hostFolderAsk, folderNonceOutstanding, folderNotNowGiven, endFolderNonceSession,
   sweepFolderNonces, coversHomeOrRoot, workspaceScopeDecision, FOLDER_NONCE_TTL_MS, type WorkspaceScopeDecision, type FolderMapProblem, type Plur, type FolderAsk, type FolderAskAnswer,
   type FolderAskHost, escapedText, isDisplaySafeText,
 } from '@plur-ai/core'
@@ -456,15 +456,14 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
 
   /**
    * "Not now" to this session's own question about `dir`, if the user gave
-   * it: their command consumed its nonce while the question's other nonces
-   * are still there. Marks the folder off for the rest of the session, and
+   * it (core records a consumed "not now"; a nonce that is merely gone is no
+   * answer). Marks the folder off for the rest of the session, and
    * the folder question is never asked again in it.
    */
   const notNowGiven = (dir: string): FolderOffAnswer | null => {
     const entry = asked.get(dir)
     if (entry?.ask.notNowNonce === undefined) return null
-    const notNowNonce = entry.ask.notNowNonce
-    if (outstanding(notNowNonce) || !entry.ask.nonces.some(n => n !== notNowNonce && outstanding(n))) return null
+    if (!folderNotNowGiven(plur.storageRoot, sessionId, entry.ask.notNowNonce)) return null
     log(`folder ${escapedText(entry.ask.folder)}: the user answered "not now"; memory tools do nothing for the rest of this session.`)
     notNow.add(dir)
     asked.delete(dir)
@@ -472,11 +471,9 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
   }
 
   const askFor = (dir: string, policy: ReturnType<Plur['resolveFolderPolicy']>): FolderOffAnswer | FolderAskPayload => {
-    // "Not now" first: it holds for the rest of the
-    // session, whatever happens to the question afterwards. Consumed, not
-    // just gone: "not now" leaves the question's other nonces in place, while
-    // a session file that was swept or ended loses them all. Only the first
-    // is an answer; the second falls through and the question is asked afresh.
+    // "Not now" first: it holds for the rest of the session, whatever happens
+    // to the question afterwards. A question whose nonces were swept or ended
+    // falls through and is asked afresh.
     const given = notNowGiven(dir)
     if (given) return given
     let entry = asked.get(dir)
@@ -501,15 +498,10 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
     if (!entry && !ended) {
       const shown = hosted.get(dir)
       if (shown) {
-        // "Not now" was answered: its nonce (in the host's session) is gone
-        // while the question's other nonces are still there. All of them gone
-        // means the host's question ended, which is no answer.
-        const hostSession = shown.hostSession
-        const inHost = (n: string): boolean => {
-          try { return hostSession !== undefined && folderNonceOutstanding(plur.storageRoot, hostSession, n) } catch { return false }
-        }
-        const nn = shown.notNowNonce
-        if (nn !== undefined && !inHost(nn) && shown.nonces.some(n => n !== nn && inHost(n))) {
+        // "Not now" was answered, in the host's session. Nonces that are
+        // merely gone mean the host's question ended, which is no answer.
+        if (shown.notNowNonce !== undefined && shown.hostSession !== undefined &&
+          folderNotNowGiven(plur.storageRoot, shown.hostSession, shown.notNowNonce)) {
           log(`folder ${escapedText(shown.folder)}: the user answered "not now"; memory tools do nothing for the rest of this session.`)
           hosted.delete(dir)
           notNow.add(dir)

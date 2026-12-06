@@ -4,7 +4,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
-import { Plur, PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, mergeWithheld, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
+import { Plur, PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate, disagreeingRoots, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, mergeWithheld, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
 import { FOLDER_SCOPE, type FolderScopeContext, getToolDefinitions, removedToolAnswer, mcpCanary, validateToolArgs, CURSOR_CORE_TOOL_NAMES, type ToolProfile, resolveToolProfile, setActiveToolProfile } from './tools.js'
 import { payloadDropLogPath, recordPayloadDrop } from './drop-log.js'
 import { FOLDER_GATED_TOOLS, createFolderGate, createWorkspaceDirs, folderOffAnswer, workspaceUnknownAnswer, workspaceWriteScope, workspaceKey } from './folder-gate.js'
@@ -385,7 +385,7 @@ export async function createServer(plur?: Plur, options?: {
     const key = (git: FolderPolicy['git']) => git?.kind === 'scope' ? `scope:${git.scope}`
       : git?.kind === 'local' || git?.kind === 'unknown' ? 'local' : 'absent'
     const git = defaults.every(d => key(d) === key(defaults[0])) ? defaults[0]
-      : defaults.some(Boolean) ? { kind: 'unknown' as const, reason: 'ambiguous-mapping' as const } : undefined
+      : defaults.some(Boolean) ? disagreeingRoots(defaults) : undefined
     // Explicit map scopes need the same agreement as Git defaults. A mixed
     // workspace has no session default; the first root is not authoritative.
     const scope = defaultPolicies.every(p => p.scope === defaultPolicies[0]?.scope) ? defaultPolicies[0]?.scope : undefined

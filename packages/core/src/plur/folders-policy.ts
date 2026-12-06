@@ -318,6 +318,7 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
           ? 'this repository saves to another server' : undefined
       return formatServerSessionLine({
         host: normalizeEndpointUrl(entry.url),
+        named: entries.length > 1,
         username: typeof cache.username === 'string' ? cache.username : undefined,
         status,
         target, writeWarning,

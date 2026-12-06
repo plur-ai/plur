@@ -184,16 +184,17 @@ describe('plur doctor store checks (#1968)', () => {
   }, 90000)
 
   describe('item 6: a per-scope remote store is ok only after a verified round trip', () => {
-    let server: Server, meStatus: number, url: string
+    let server: Server, meStatus: number, url: string, covers: string[] | undefined
     const scope = 'group:example/eng'
     const key = `plur_sk_${'k'.repeat(32)}`
     beforeEach(async () => {
       meStatus = 200
+      covers = undefined
       server = createServer((req, res) => {
         res.setHeader('content-type', 'application/json')
         if (req.url === '/api/v1/me') {
           res.writeHead(meStatus)
-          res.end(meStatus === 200 ? JSON.stringify({ username: 'fixture-user', org_id: 'example', scopes: [scope], scopes_status: 'ok' }) : '{"error":"unauthorized"}')
+          res.end(meStatus === 200 ? JSON.stringify({ username: 'fixture-user', org_id: 'example', scopes: [scope], scopes_status: 'ok', ...(covers ? { scope_metadata_status: 'ok', scope_metadata: [{ scope, description: 'Engineering', covers }] } : {}) }) : '{"error":"unauthorized"}')
           return
         }
         res.writeHead(404); res.end('{}')
@@ -211,6 +212,22 @@ describe('plur doctor store checks (#1968)', () => {
       expect(report.overall).toBe('ok')
       expect(status).toBe(0)
     }, 60000)
+
+    it('a scope without the covers its server sends fails until it is refreshed (#1173); so does a quarantined memory (#990)', async () => {
+      covers = ['deploy']
+      config([{ url, scope, token: key }])
+      const before = await doctor([])
+      expect(before.report).toMatchObject({ scopesMissingCovers: [scope], overall: 'fail' })
+      expect(text(before.report)).toContain('plur scopes refresh')
+      const refreshed = spawn(process.execPath, [CLI, 'scopes', 'refresh', '--json'], { cwd: home, env: { ...isolatedHomeEnv(home), PLUR_PATH: root, PLUR_DISABLE_EMBEDDINGS: '1' }, stdio: 'ignore' })
+      expect(await new Promise(resolve => refreshed.once('close', resolve))).toBe(0)
+      expect((await doctor([])).report.overall).toBe('ok')
+
+      writeFileSync(join(root, 'engrams.yaml'), 'engrams:\n  - id: ENG-2026-01-01-001\n    statement: A broken record\n    status: nope\n')
+      const held = await doctor([])
+      expect(held.report).toMatchObject({ quarantined: { count: 1 }, overall: 'fail' })
+      expect(text(held.report)).toMatch(/quarantined: 1 .*ENG-2026-01-01-001/)
+    }, 120000)
 
     it('unreachable: unverified, not ok', async () => {
       const closed = createServer()

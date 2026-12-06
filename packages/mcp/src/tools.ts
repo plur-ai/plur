@@ -1835,7 +1835,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         })
         if (!admission.ok) throw refusalError(admission)
         const statement = admission.statement!
-        const gateWarnings = admission.changes.length > 0 ? { warnings: changeWarnings(admission.changes) } : {}
+        const said = changeWarnings(admission.changes, statement)
+        const gateWarnings = said.length > 0 ? { warnings: said } : {}
 
         // A NEW pinned engram is the other way to create a pin, so it is held
         // to the same quota as `plur_pin`.
@@ -2025,7 +2026,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         'carries `likely_duplicate_of` { id, checker_decision: UPDATE | MERGE, note }; the existing memory is unchanged. ' +
         'A checker NOOP writes nothing and returns the existing id. Exact-hash dedup ' +
         'also applies WITHIN the batch: a statement duplicating an earlier item in the same array resolves to NOOP ' +
-        'against it. Similarity never suppresses a write — each result carries `dedup.mode` (llm | cosine | hash-only) ' +
+        'against it. Similarity never suppresses a write — each result carries `dedup.mode` (llm | cosine | lexical | hash-only) ' +
         'and, when similarity ran, `dedup.near_duplicates`. Read dedup.mode before trusting an ADD: hash-only means ' +
         '"not identical", NOT "not a duplicate". Returns `ids` aligned 1:1 with the input array ' +
         '(ids[i] is the engram id for input i, or null if input i failed), the per-item decisions (each carrying its ' +
@@ -2104,7 +2105,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           statement: (() => {
             const admission = plur.admitWrite({ operation: 'learn', caller: 'plur_learn_batch', statement: e.statement, toolSupplied: true })
             if (!admission.ok) { gateRefused.set(i, admission.reason); return String(e.statement ?? '') }
-            for (const w of changeWarnings(admission.changes)) gateWarnings.push(`engrams[${i}]: ${w}`)
+            for (const w of changeWarnings(admission.changes, admission.statement)) gateWarnings.push(`engrams[${i}]: ${w}`)
             return admission.statement!
           })(),
           context: {
@@ -3396,7 +3397,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           if (!matches.length) {
             return {
               found: false,
-              message: `Nothing matched "${args.search}". Try different words, or pass an exact id.`,
+              message: `Nothing matched "${ellipsise(args.search, 200)}". Try different words, or pass an exact id.`,
             }
           }
           id = matches[0].id
@@ -3415,7 +3416,10 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
         const record = await plur.provenanceFor(id, { mode: 'portable' })
         if (!record) {
-          return { found: false, message: `No engram with id ${id}.` }
+          const held = (await plur.quarantinedEngrams()).find(q => q.id === id)
+          return { found: false, message: held
+            ? `${id} is quarantined: its record in ${held.file} is not valid (${held.reason}). It is kept in the file and not read.`
+            : `No engram with id ${ellipsise(id, 200)}.` }
         }
 
         // An unrecognised format is refused rather than falling through to
@@ -3573,6 +3577,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
               : 'server scopes not loaded yet in this process (0 cached); the server may still hold engrams',
           })
         }
+        const held = await plur.quarantinedEngrams()
+        if (held.length) checks.push({ check: 'quarantined memories', ok: false, detail: `${held.length} not read because the record is not valid: ${held.slice(0, 5).map(q => `${q.id ?? '(no id)'} (${q.reason})`).join('; ')}. They are kept in ${[...new Set(held.map(q => q.file))].join(', ')}; correct them there.` })
         if (status.upkeep) {
           const { schema, config } = status.upkeep
           checks.push({ check: 'schema up to date', ok: schema.ok, detail: schema.detail })
@@ -4708,7 +4714,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
             // written; the others are.
             const admission = plur.admitWrite({ operation: 'learn', caller: 'plur_session_end', statement, toolSupplied: true, inferred: true })
             if (!admission.ok) { items.push({ statement, type, scope, refused: admission.reason }); continue }
-            for (const w of changeWarnings(admission.changes)) gateWarnings.push(`engram_suggestions[${i}]: ${w}`)
+            for (const w of changeWarnings(admission.changes, admission.statement)) gateWarnings.push(`engram_suggestions[${i}]: ${w}`)
             items.push({ statement: admission.statement!, type, scope, visibility })
           }
         }
@@ -4999,7 +5005,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         // review): it creates a file and adds a source of rows; the owner adds
         // it with `plur stores add <path> <scope>`. A configured path still answers.
         if (url && !token) return { error: 'A remote store needs a token that the server accepts (token is required with url).' }
-        let result: { status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string; token_scopes?: string[] }
+        let result: { status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated'; scope: string; token_scopes?: string[] }
         try {
           result = url
             ? await plur.addRemoteStore({ url, token: token!, scope: requestedScope, requireConfiguredServer: true, shared: args.shared as boolean | undefined, readonly: args.readonly as boolean | undefined })
