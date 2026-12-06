@@ -1,5 +1,4 @@
-import { isatty } from 'tty'
-import { Plur, folderMapProblem, type ProjectConfig } from '@plur-ai/core'
+import { Plur, folderMapProblem, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type ProjectConfig } from '@plur-ai/core'
 import { join, resolve } from 'path'
 import { homedir } from 'os'
 import type { OutputOptions } from './output.js'
@@ -138,25 +137,11 @@ export function getLastPlurInstance(): Plur | null {
 let cliActor: 'owner' | 'agent' = 'owner'
 export function setCliActor(actor: 'owner' | 'agent'): void { cliActor = actor }
 
-/**
- * Environment variables agent harnesses set in the shells they run commands
- * in: Claude Code (CLAUDECODE), Codex (CODEX_SANDBOX, CODEX_THREAD_ID), the
- * Cursor agent (CURSOR_AGENT), Gemini CLI / Antigravity (GEMINI_CLI,
- * ANTIGRAVITY_AGENT), opencode (OPENCODE). Best effort: a harness that sets
- * none still runs commands without a terminal, which the stdin check catches.
- */
-export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'CURSOR_AGENT', 'GEMINI_CLI', 'ANTIGRAVITY_AGENT', 'OPENCODE'] as const
+// The agent-harness variables and their detection live in core, with the
+// owner check that also reads them (packages/core/src/owner-gate.ts).
+export { AGENT_ENV_MARKERS, agentEnvironmentMarker }
 
-/** The first agent marker set (non-empty, not "0") in `env`, or null. */
-export function agentEnvironmentMarker(env: NodeJS.ProcessEnv = process.env): string | null {
-  for (const k of AGENT_ENV_MARKERS) {
-    const v = env[k]
-    if (v !== undefined && v !== '' && v !== '0') return k
-  }
-  return null
-}
-
-export function resolveCliActor(env: NodeJS.ProcessEnv = process.env, stdinIsTTY: boolean = isatty(0)): 'owner' | 'agent' {
+export function resolveCliActor(env: NodeJS.ProcessEnv = process.env, stdinIsTTY: boolean = ownerTerminalState({ env }).stdin): 'owner' | 'agent' {
   if (env.PLUR_ACTOR === 'agent' || cliActor === 'agent') return 'agent'
   if (env.PLUR_ACTOR === 'owner') return 'owner'
   if (agentEnvironmentMarker(env)) return 'agent'

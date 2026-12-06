@@ -5,17 +5,21 @@ import { homedir } from 'os'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
+import { requireOwner } from '../lib/owner-gate.js'
+import { nonceSession } from './folders.js'
 import { resolveProjectRemote, projectRemoteWithheldNotice } from '../lib/project-remote.js'
 import {
-  AddRemoteStoreError, FolderMapError, canonicalize, coversHomeOrRoot, findProjectConfigPath, readProjectConfigFromPath,
-  normalizeEndpointUrl, redactToken, redactTokenDeep, type FolderPolicy,
+  AddRemoteStoreError, FolderMapError, canonicalize, coversHomeOrRoot, findProjectConfigPath, folderMapProblem, readProjectConfigFromPath,
+  normalizeEndpointUrl, redactToken, redactTokenDeep, type FolderPolicy, type OwnerTerminalPass,
 } from '@plur-ai/core'
 
 /**
  * `plur remote`: the one way to connect a folder to a team store.
  *   plur remote --url <u> --token <t> [--scope <s> | --scopes <a,b,...>]
  *   plur remote                 # show this folder's connection and check it (exit 0 ok, 2 unreachable, 1 none)
- * With flags it verifies the token for every scope first and writes nothing if any is refused; then registers url
+ * With flags it needs the owner at an interactive terminal, or the folder question's nonce for this folder and
+ * its scope (the owner check `plur folders set` has), checks that folders.yaml can be written, and verifies
+ * the token for every scope, writing nothing if any of that fails; then registers url
  * stores in the user's config.yaml and maps the folder in folders.yaml under the folder-map lock. Nothing goes into
  * `.plur.yaml`, so the token never lands in a repo and no trust grant is needed.
  * `plur init-remote` is a hidden alias. The token is never printed — not in text, --json or errors.
@@ -34,8 +38,15 @@ OPTIONS
                      --token - from stdin, so it need not sit in shell history
   --scope SCOPE      Team scope to use in this folder, e.g. group:example/eng
   --scopes A,B       Several scopes; this folder writes to the first
+  --nonce N          The one-time code the folder question printed for this
+                     folder and scope, for a run without a terminal
 
 WHAT THIS DOES
+  Connecting works only from an interactive terminal (stdin and stdout),
+  outside an agent session, or with --nonce: where this folder's memories go
+  is your decision, not an agent's. That check is friction, not a security
+  boundary: a program running as you can open a pseudo-terminal or edit the
+  files. Showing the connection (no flags) works anywhere.
   Checks the token against the server first and writes nothing if it is
   rejected or a scope is not authorised. Then it registers each scope as a
   store in your config.yaml (the token is kept there; with --token-env only
@@ -50,13 +61,15 @@ interface Parsed {
   tokenEnv?: string
   scope?: string
   scopes?: string[]
+  nonce?: string
+  session?: string
   verify?: boolean
   help?: boolean
 }
 
 function parseArgs(args: string[]): Parsed | { error: string } {
   const out: Parsed = {}
-  const VALUE_FLAGS = new Set(['--url', '--token', '--token-env', '--scope', '--scopes'])
+  const VALUE_FLAGS = new Set(['--url', '--token', '--token-env', '--scope', '--scopes', '--nonce', '--session'])
   for (let i = 0; i < args.length; i++) {
     const a = args[i]
     if (a === '--help' || a === '-h') { out.help = true; continue }
@@ -76,6 +89,8 @@ function parseArgs(args: string[]): Parsed | { error: string } {
       if (a === '--token-env') out.tokenEnv = next
       if (a === '--scope') out.scope = next
       if (a === '--scopes') out.scopes = next.split(',').map(s => s.trim()).filter(Boolean)
+      if (a === '--nonce') out.nonce = next
+      if (a === '--session') out.session = next
       continue
     }
     return { error: `Unknown argument ${a}` }
@@ -193,15 +208,59 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   if (parsed.help) { outputText(HELP); return }
 
   const connecting = parsed.url !== undefined || parsed.token !== undefined || parsed.tokenEnv !== undefined ||
-    parsed.scope !== undefined || parsed.scopes !== undefined
+    parsed.scope !== undefined || parsed.scopes !== undefined || parsed.nonce !== undefined || parsed.session !== undefined
   if (parsed.verify && connecting) return exit(1, 'Error: --verify takes no other flags (it is bare `plur remote`).')
   if (!connecting) return show(flags)
   return connect(parsed, flags)
 }
 
+/**
+ * #1432: connecting a folder to a server decides where its memories go, so
+ * it takes the owner check `plur folders set` has. Without the owner at an
+ * interactive terminal, or a nonce the folder question issued for exactly
+ * this folder and the scope it gets (the first one), it is refused (exit 1)
+ * before a token is read from stdin, a server is dialled or a file is
+ * written. The question offers only scopes that already have a store, and
+ * core will not move such a scope to another server, so the question's
+ * nonce cannot add a server. Friction, not a security boundary (core's
+ * owner-gate.ts).
+ */
+function requireOwnerToConnect(
+  flags: GlobalFlags, json: boolean, folder: string, scope: string | undefined, nonce: string | undefined, session: string | undefined,
+): OwnerTerminalPass {
+  return requireOwner({
+    what: 'plur remote',
+    byHand: 'Run plur remote yourself in a terminal to connect this folder. Bare `plur remote` (no flags) shows the connection from anywhere.',
+    root: flags.path || process.env.PLUR_PATH || join(homedir(), '.plur'),
+    // As the write records it: one real folder, never a pattern.
+    folder, literal: true,
+    ...(scope !== undefined ? { answer: { scope } } : {}),
+    ...(nonce !== undefined ? { nonce } : {}),
+    ...(session !== undefined ? { session } : {}),
+  }, json)
+}
+
+/**
+ * #1433: the message for a folders.yaml that is broken, or null. Checked
+ * before the server is asked and before a store is registered, so a
+ * `plur remote` that fails on the folder map never leaves a store behind in
+ * config.yaml.
+ */
+function mapNotWritable(root: string): string | null {
+  const problem = folderMapProblem(root)
+  if (!problem) return null
+  const where = problem.line !== undefined ? ` (line ${problem.line})` : ''
+  const how = problem.fixable ? 'Run `plur folders repair` to fix it' : 'Fix it by hand (`plur folders repair` re-checks it)'
+  return `Not connected: the folder map ${problem.file}${where} ${problem.problem.replace(/\.$/, '')}. ${how}, then run plur remote again. ` +
+    'Nothing was changed: no store was registered and no folder was mapped.'
+}
+
 async function connect(parsed: Parsed, flags: GlobalFlags): Promise<void> {
   const json = shouldOutputJson(flags)
   const { url } = parsed
+  const here = canonicalize(process.cwd())
+  const session = parsed.nonce !== undefined ? nonceSession(parsed.session, json) : {}
+  const pass = requireOwnerToConnect(flags, json, here, parsed.scopes?.[0] ?? parsed.scope, parsed.nonce, session.session)
   if (parsed.token !== undefined && parsed.tokenEnv !== undefined) {
     return exit(1, 'Error: pass one of --token or --token-env, not both.')
   }
@@ -237,8 +296,12 @@ async function connect(parsed: Parsed, flags: GlobalFlags): Promise<void> {
   // it (the design keeps $HOME at ask). Refused before any server is dialled.
   // This is the fast check; the write itself refuses again under the
   // folder-map lock (refuseCoveringHome), on the path it actually records.
-  const folder = canonicalize(process.cwd())
+  const folder = here
   if (coversHomeOrRoot(folder, homedir())) return exit(1, `${coversHomeMessage(folder)} Nothing was written.`)
+
+  // #1433: before the server is asked and before a store is registered.
+  const unwritable = mapNotWritable(flags.path || process.env.PLUR_PATH || join(homedir(), '.plur'))
+  if (unwritable) return fail(json, unwritable, { code: 'malformed' })
 
   const plur = createPlur(flags)
   // Finding 4 (0.24 audit): registering team stores is an owner action under
@@ -246,6 +309,17 @@ async function connect(parsed: Parsed, flags: GlobalFlags): Promise<void> {
   // session). Core refuses an agent; PLUR_ACTOR=owner needs the S1 question.
   if (plur.defaultActor === 'owner') {
     await requirePinPolicyConfirmation(plur, 'Register team stores (their pinned engrams load into every session)')
+  }
+  // A nonce answers the folder question, which is shown only while the
+  // folder is undecided. The write refuses a stale one too, under the lock;
+  // asked here first, so nothing is registered for a folder decided since.
+  if (pass.via === 'nonce') {
+    let decided: FolderPolicy | undefined
+    try { decided = plur.resolveFolderPolicy(folder, { readOnly: true }) } catch { /* the write decides */ }
+    if (decided && decided.mode !== 'ask' && decided.reason !== 'untrusted-plur-yaml') {
+      return fail(json, `Not connected: this folder was decided another way after the question was shown (memory here is now ${decided.mode}), ` +
+        'so the nonce no longer applies. Nothing was changed. Run plur remote yourself in a terminal to change it.', { code: 'nonce-stale' })
+    }
   }
   const refuse = (err: unknown, prefix: string): never => {
     const raw = err instanceof Error ? err.message : String(err)
@@ -287,14 +361,25 @@ async function connect(parsed: Parsed, flags: GlobalFlags): Promise<void> {
     // also covers its siblings. refuseCoveringHome: the $HOME/root refusal is
     // made again on the key written, under the lock, so a folder swapped for
     // a symlink to $HOME while /me was answering is still refused.
-    mapped = plur.setFolder(folder, { scope: scopes[0] }, { literal: true, refuseCoveringHome: true }).path
+    mapped = plur.setFolder(folder, { scope: scopes[0] }, {
+      literal: true, refuseCoveringHome: true,
+      // Checked again under the folder-map lock, and used up once the map is saved.
+      ...(parsed.nonce !== undefined ? { nonce: parsed.nonce, ...session } : {}),
+    }).path
   } catch (err) {
     if (err instanceof FolderMapError && err.code === 'covers-home') {
       const stores = scopes.join(', ')
       return exit(1, `${coversHomeMessage(canonicalize(folder))} The store (${stores}) is registered in config.yaml, ` +
         'but no folder was mapped in folders.yaml.')
     }
-    return refuse(err, `The store is registered in config.yaml, but ${folder} could not be mapped in folders.yaml: `)
+    // The stores are registered by now. Core's message ends "nothing was
+    // changed", which is true of folders.yaml only; say exactly that.
+    const raw = (err instanceof Error ? err.message : String(err))
+      .replace(/\s*\(nothing was changed\)/, '').replace(/;\s*nothing was changed\.?$/, '.')
+    const code = err instanceof FolderMapError ? err.code : 'error'
+    return fail(json, redactToken(
+      `The store (${scopes.join(', ')}) is registered in config.yaml, but ${folder} could not be mapped in folders.yaml, which was not changed: ${raw}`, tok),
+    redactTokenDeep({ code, url }, tok))
   }
 
   const legacy = legacyRemote(canonicalize(folder))

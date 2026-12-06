@@ -11,9 +11,9 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
-import { issueFolderNonce, findPlurMarker, safeSessionKey as coreSafeSessionKey } from '@plur-ai/core'
+import { checkOwnerTerminal, issueFolderNonce, findPlurMarker, safeSessionKey as coreSafeSessionKey } from '@plur-ai/core'
 import { isPlurConfigured } from '../src/lib/plur-configured.js'
-import { nonceRequired } from '../src/commands/folders.js'
+import { ownerShellEnv } from './owner-shell-env.js'
 import { spawnSync, spawn } from 'child_process'
 import yaml from 'js-yaml'
 import { safeSessionKey } from '../src/lib/session-key.js'
@@ -81,7 +81,8 @@ describe('plur folders (#1347)', () => {
   it.skipIf(!hasPythonPty)(
     'in an interactive terminal, set without --nonce is accepted',
     () => {
-      const env = { ...process.env, HOME: dir, USERPROFILE: dir, TMPDIR: join(dir, 'tmp'), PLUR_PATH: plurHome }
+      // The owner's own shell: a terminal inside an agent session is refused.
+      const env = ownerShellEnv({ ...process.env, HOME: dir, USERPROFILE: dir, TMPDIR: join(dir, 'tmp'), PLUR_PATH: plurHome })
       const r = spawnSync('python3', [
         '-c', 'import os,pty,sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))',
         'node', CLI, 'folders', 'set', target, '--ask', '--json',
@@ -299,7 +300,7 @@ describe('plur folders (#1347)', () => {
   }, 60_000)
 
   it.skipIf(!hasPythonPty)('in an interactive terminal, plur trust and untrust need no nonce', () => {
-    const env = { ...process.env, HOME: dir, USERPROFILE: dir, TMPDIR: join(dir, 'tmp'), PLUR_PATH: plurHome }
+    const env = ownerShellEnv({ ...process.env, HOME: dir, USERPROFILE: dir, TMPDIR: join(dir, 'tmp'), PLUR_PATH: plurHome })
     const pty = (args: string[]) => spawnSync('python3', [
       '-c', 'import os,pty,sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))',
       'node', CLI, ...args,
@@ -313,12 +314,16 @@ describe('plur folders (#1347)', () => {
   }, 60_000)
 })
 
-describe('nonceRequired (#1347)', () => {
+describe('the owner check for a folder decision (#1347)', () => {
+  // The rule moved from the CLI's nonceRequired into core's owner check,
+  // which every owner-only command now uses.
   it('only a TTY on both stdin and stdout skips the nonce', () => {
-    expect(nonceRequired(true, true)).toBe(false)
-    expect(nonceRequired(true, false)).toBe(true)
-    expect(nonceRequired(false, true)).toBe(true)
-    expect(nonceRequired(undefined, undefined)).toBe(true)
+    const check = (stdinIsTTY: boolean, stdoutIsTTY: boolean) =>
+      checkOwnerTerminal({ what: 'plur folders set', folder: '/work/app', answer: { mode: 'on' }, io: { stdinIsTTY, stdoutIsTTY, env: {} } })
+    expect(check(true, true)).toMatchObject({ ok: true, via: 'terminal' })
+    for (const [i, o] of [[true, false], [false, true], [false, false]]) {
+      expect(check(i, o), `${i}/${o}`).toMatchObject({ ok: false, code: 'nonce-required' })
+    }
   })
 })
 

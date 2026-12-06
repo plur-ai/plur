@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { codexHostFixture } from './codex-host-fixture.mjs';
 import { StubServer } from '../packages/core/test/helpers/stub-server.ts';
@@ -71,7 +72,13 @@ async function cli(args,expectedCode=0){
  const status=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{child.kill();reject(Error('CLI timeout'))},90000);child.on('error',e=>{clearTimeout(timer);reject(e)});child.on('exit',c=>{clearTimeout(timer);resolve(c)})});
  assert.equal(status,expectedCode,err+'\n'+out);return JSON.parse(out);
 }
-const connected=await cli(['remote','--url',url,'--token-env','SYNTHETIC_PLUR_TOKEN','--scope',scope,'--json']);
+// `plur remote --url` needs the owner's terminal or the folder question's nonce (#1432). This
+// probe has no terminal, so it issues the nonce the question would: for this folder and scope.
+const coreDir=createRequire(join(globalRoot,'@plur-ai','cli','package.json')).resolve.paths('@plur-ai/core').map(p=>join(p,'@plur-ai','core')).find(p=>existsSync(join(p,'package.json')));
+assert(coreDir);
+const {issueFolderNonce}=await import(pathToFileURL(join(coreDir,'dist','index.js')).href);
+const nonce=issueFolderNonce(store,'codex-upgrade-probe',project,{scope},undefined,{literal:true});
+const connected=await cli(['remote','--url',url,'--token-env','SYNTHETIC_PLUR_TOKEN','--scope',scope,'--nonce',nonce,'--json']);
 assert.equal(connected.codex.status,'updated');
 assert(getConfig().includes('SYNTHETIC_PLUR_TOKEN'));assert(!getConfig().includes(env.SYNTHETIC_PLUR_TOKEN));
 const registered=getEntry();assert(registered.env_vars.includes('SYNTHETIC_PLUR_TOKEN'));

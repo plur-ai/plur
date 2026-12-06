@@ -3,10 +3,11 @@ import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../o
 import { createInterface } from 'readline'
 import {
   FolderMapError, folderMapProblem, repairFolderMap, plurCommand, isDefaultStore,
-  type FolderChange, type FolderEntry, type FolderMapIssue, type FolderMapProblem,
+  type FolderAnswer, type FolderChange, type FolderEntry, type FolderMapIssue, type FolderMapProblem, type OwnerTerminalPass,
 } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
 import { askPinPolicyConfirmation } from '../lib/pin-confirm.js'
+import { requireOwner } from '../lib/owner-gate.js'
 import { resolveProjectRemote } from '../lib/project-remote.js'
 
 const USAGE =
@@ -15,20 +16,10 @@ const USAGE =
   '       plur folders set <folder> (--scope <s> | --on | --off | --ask | --remote-only --scope <s>) [--trusted | --no-trusted] [--nonce <n>] [--session <id>]\n' +
   '       plur folders set <folder> --not-now --nonce <n> [--session <id>]\n' +
   '       plur folders rm <folder> [--nonce <n>]\n' +
-  'Without --nonce, set and rm work only from an interactive terminal.\n' +
+  'Without --nonce, set and rm work only from an interactive terminal (stdin and stdout), outside an agent session.\n' +
+  'That check is friction against an agent, not a security boundary: a program running as you can open a pseudo-terminal or edit folders.yaml.\n' +
   '--trusted covers the .plur.yaml files in every folder below it. A repository\'s own memory store is still added only after plur folders set <repo> --on, or plur trust <repo>.\n' +
   'Under pinning.agents request or deny, a repository\'s own store and the server its .plur.yaml names are connected only by the owner at a terminal (without --nonce), after a typed yes.'
-
-/**
- * Whether a `folders set`/`rm` or `trust` must carry a `--nonce`: unless both
- * stdin and stdout are TTYs, the caller is a script or agent, which must not
- * skip the nonce check by omitting `--nonce`. `plur untrust` is exempt (it
- * only removes trust). Does NOT stop a pty-wrapped process or direct edits of
- * folders.yaml; the nonce binds a write to one folder and answer, not a person.
- */
-export function nonceRequired(stdinIsTTY: boolean | undefined, stdoutIsTTY: boolean | undefined): boolean {
-  return !(stdinIsTTY === true && stdoutIsTTY === true)
-}
 
 /**
  * `plur folders` — the only way to write the folder map (`<PLUR home>/folders.yaml`):
@@ -71,10 +62,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       if (rest[i] === '--nonce' && rest[i + 1] && !rest[i + 1].startsWith('--')) { rmNonce = rest[++i]; continue }
       exit(1, `Unexpected argument ${rest[i]}.\n${USAGE}`)
     }
-    refuseWithoutNonce(rmNonce, json)
+    const rmSession = rmNonce !== undefined ? nonceSession() : {}
+    requireOwnerForFolder('plur folders rm', flags, json, folder, { remove: true }, rmNonce, rmSession.session)
     const plur = createPlur(flags)
     try {
-      const removed = plur.removeFolder(folder, rmNonce !== undefined ? { nonce: rmNonce, ...nonceSession() } : undefined)
+      const removed = plur.removeFolder(folder, rmNonce !== undefined ? { nonce: rmNonce, ...rmSession } : undefined)
       if (json) return outputJson({ success: true, removed })
       return outputText(removed ? `Removed the entry for ${folder}.` : `${folder} has no entry of its own.`)
     } catch (err) {
@@ -138,16 +130,17 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       return fail(err, json)
     }
   }
-  refuseWithoutNonce(nonce, json)
+  const setSession = nonce !== undefined ? nonceSession(session, json) : {}
+  const pass = requireOwnerForFolder('plur folders set', flags, json, folder, change, nonce, setSession.session)
 
   const plur = createPlur(flags)
   let entry: FolderEntry
   try {
-    entry = plur.setFolder(folder, change, nonce !== undefined ? { nonce, ...nonceSession(session, json) } : undefined)
+    entry = plur.setFolder(folder, change, nonce !== undefined ? { nonce, ...setSession } : undefined)
   } catch (err) {
     return fail(err, json)
   }
-  const connected = await connectRepository(plur, folder, nonce === undefined)
+  const connected = await connectRepository(plur, folder, pass.via === 'terminal')
   if (json) return outputJson({ success: true, entry, ...connected.json })
   outputInfo(`Recorded: ${describe(entry)}`, flags)
   for (const l of connected.lines) outputInfo(l, flags)
@@ -262,11 +255,29 @@ export function nonceSession(flag?: string, json = false): { session?: string } 
   return s ? { session: s } : {}
 }
 
-export function refuseWithoutNonce(nonce: string | undefined, json: boolean): void {
-  if (nonce !== undefined || !nonceRequired(process.stdin.isTTY, process.stdout.isTTY)) return
-  fail(new FolderMapError('nonce-required',
-    'Not an interactive terminal: plur folders set/rm needs the --nonce the ask flow issued. ' +
-    'Run it yourself in a terminal to record a decision by hand.'), json)
+/**
+ * The owner check for a folder decision (`plur folders set` / `rm`, and
+ * `plur trust` through trust.ts): the owner at an interactive terminal, or
+ * the `--nonce` the folder question issued for exactly this folder and this
+ * answer. Without either the command is refused (exit 1) before the store is
+ * opened, so a refused run writes nothing. The write itself checks the nonce again
+ * under the folder-map lock and uses it up once the map is saved. Friction,
+ * not a security boundary (see core's owner-gate.ts): it does not stop a
+ * pseudo-terminal or a direct edit of folders.yaml.
+ */
+export function requireOwnerForFolder(
+  what: string, flags: GlobalFlags, json: boolean, folder: string, answer: FolderAnswer,
+  nonce: string | undefined, session: string | undefined, options: { literal?: boolean; byHand?: string } = {},
+): OwnerTerminalPass {
+  return requireOwner({
+    what,
+    byHand: options.byHand ?? 'Run it yourself in a terminal to record a decision by hand.',
+    // As createPlur resolves the store: an empty --path or PLUR_PATH is unset.
+    root: flags.path || process.env.PLUR_PATH || plurRoot(), folder, answer,
+    ...(nonce !== undefined ? { nonce } : {}),
+    ...(session !== undefined ? { session } : {}),
+    ...(options.literal ? { literal: true } : {}),
+  }, json)
 }
 
 function describe(f: FolderEntry): string {

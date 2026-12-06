@@ -28,6 +28,46 @@
   `plur_report_failure` are refused when they hold a credential, with the
   same message as a save.
 
+### Owner-only commands
+
+- **One owner check for every command only you may run.** Pinning under
+  `pinning.agents: request` or `deny`, `plur folders set`, `plur folders rm`,
+  `plur trust` and `plur remote --url …` now ask the same question the same
+  way. A command passes at an interactive terminal, or, for the folder
+  commands and `plur remote`, with the one-time `--nonce` the folder question
+  printed. A refused
+  command prints one message (what was refused, why, how you do it yourself),
+  exits 1 and changes nothing.
+  **What changed for you:**
+  - "Interactive terminal" now means stdin *and* stdout are a terminal, for
+    pins too (it was stdin only). `plur pin <id> | cat` under `request` or
+    `deny` is refused.
+  - A terminal inside an agent session is refused: when `CLAUDECODE`,
+    `CODEX_SANDBOX`, `CODEX_THREAD_ID`, `CURSOR_AGENT`, `GEMINI_CLI`,
+    `ANTIGRAVITY_AGENT` or `OPENCODE` is set, the message names the variable.
+    `PLUR_ACTOR=owner` does not lift this. A nonce from the folder question
+    still works there (#1932).
+  - **`plur remote --url …` needs an interactive terminal, or `--nonce`**
+    (#1432). It used to run from any script. A script that pipes the token on
+    stdin (`… | plur remote --token -`) or runs without a terminal is refused
+    and writes nothing. Run it in a terminal; for unattended provisioning (an
+    image, a container), write the store entry in `config.yaml` and the
+    folder entry in `folders.yaml` when you build it. The nonce is the one
+    the folder question issued for this folder and the scope it gets. Bare
+    `plur remote` (show the connection) works anywhere.
+  - A wrong, used or expired `--nonce` is refused before the store is opened.
+  This check is **friction, not a security boundary**. It stops an agent from
+  doing one of these by accident or because a line of text told it to. A
+  program running as you can open a pseudo-terminal, clear those variables, or
+  edit `config.yaml`, `folders.yaml` and the memory files directly.
+- **A failed `plur remote` writes nothing.** With a `folders.yaml` that cannot
+  be read, it used to register the store (with its token) in `config.yaml`,
+  then fail, saying both "the store is registered" and "nothing was changed".
+  The folder map is now checked before the server is asked and before
+  anything is written (#1433).
+- The check is exported from `@plur-ai/core` (`requireOwnerTerminal`,
+  `checkOwnerTerminal`, `confirmOwner`) for other commands that need it.
+
 ### Fixed
 
 - **`plur verify` no longer accepts an edited history whose hashes were

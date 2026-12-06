@@ -22,6 +22,7 @@ import yaml from 'js-yaml'
 import { issueFolderNonce } from '@plur-ai/core'
 import { StubServer } from '../../core/test/helpers/stub-server.js'
 import { builtCliPath } from './helpers/built-cli.js'
+import { jsonLine, ptyAvailable, runAtTerminal } from './owner-shell-env.js'
 // Warm the module graph at collection time (see login.test.ts).
 import '../src/commands/remote.js'
 
@@ -40,7 +41,10 @@ let baseUrl: string
 /** Every byte any run in this file printed — grepped for the tokens at the end. */
 const allOutput: string[] = []
 
-describe('plur remote (#1413)', () => {
+// Connecting needs the owner at an interactive terminal (#1432), so the
+// connecting runs go through a pseudo-terminal; without one (Windows, no
+// python3) this file is skipped.
+describe.skipIf(!ptyAvailable)('plur remote (#1413)', () => {
   let root: string
   let plurDir: string
   let home: string
@@ -76,7 +80,28 @@ describe('plur remote (#1413)', () => {
   const foldersText = () => existsSync(foldersPath()) ? readFileSync(foldersPath(), 'utf8') : null
   const folders = () => ((yaml.load(foldersText() ?? '') ?? { folders: [] }) as { folders: Array<Record<string, unknown>> }).folders ?? []
 
+  const CONNECT_FLAGS = ['--url', '--token', '--token-env', '--scope', '--scopes']
+  const connects = (args: string[]) => args.some(a => CONNECT_FLAGS.includes(a))
+
+  /**
+   * A connecting run, as the owner at a terminal. A terminal shows stdout and
+   * stderr together: `stderr` is all of it, and `stdout` is the JSON line of
+   * a `--json` run (all of it otherwise).
+   */
+  async function atTerminal(args: string[], opts: { cwd?: string; env?: Record<string, string | undefined> } = {}): Promise<Run> {
+    const r = await runAtTerminal(['node', CLI, ...args, '--path', plurDir], {
+      env: { ...process.env, HOME: home, USERPROFILE: home, PLUR_PATH: plurDir, ...(opts.env ?? {}) },
+      cwd: opts.cwd ?? work, timeoutMs: SPAWN_KILL_MS,
+    })
+    allOutput.push(r.output)
+    const all = r.output.trim()
+    let stdout = all
+    if (args.includes('--json')) { try { stdout = JSON.stringify(jsonLine(r.output)) } catch { /* no JSON printed: the test sees all of it */ } }
+    return { status: r.status ?? 1, stdout, stderr: all }
+  }
+
   function cli(args: string[], opts: { cwd?: string; env?: Record<string, string | undefined> } = {}): Promise<Run> {
+    if ((args[0] === 'remote' || args[0] === 'init-remote') && connects(args)) return atTerminal(args, opts)
     return new Promise((resolve, reject) => {
       const child = spawn('node', [CLI, ...args, '--path', plurDir], {
         env: { ...process.env, HOME: home, USERPROFILE: home, PLUR_PATH: plurDir, ...(opts.env ?? {}) },
@@ -105,8 +130,15 @@ describe('plur remote (#1413)', () => {
     })
   }
 
-  /** Run `plur remote` in THIS process in text mode (a spawned child is never a TTY). */
+  /**
+   * Run `plur remote` in text mode. Bare `plur remote` runs in THIS process;
+   * a connecting run needs the owner's terminal, so it is spawned under one.
+   */
   async function inProcess(args: string[], cwd: string): Promise<{ out: string; code: number | undefined }> {
+    if (connects(args)) {
+      const r = await atTerminal(['remote', ...args], { cwd })
+      return { out: r.stderr, code: r.status === 0 ? undefined : r.status }
+    }
     const { run } = await import('../src/commands/remote.js')
     let out = ''
     let code: number | undefined

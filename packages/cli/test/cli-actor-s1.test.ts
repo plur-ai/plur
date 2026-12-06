@@ -134,13 +134,21 @@ describe('pinning.agents: request — no shell bypass (S1)', () => {
     expect((await store().getById(e.id))!.pinned).toBe(true)
   }, 120_000)
 
-  it.skipIf(!ptyAvailable)('at a terminal inside an agent environment, plur pin is a request (the actor is the agent)', async () => {
+  // #1932: a (pseudo-)terminal inside an agent session no longer counts as
+  // the owner's terminal. Before, the typed yes was accepted there and the
+  // agent's pin was recorded as a request; now the command is refused, as it
+  // is for an agent without a terminal, and with PLUR_ACTOR=owner too.
+  it.skipIf(!ptyAvailable)('at a terminal inside an agent environment, plur pin is refused, typed yes or not', async () => {
     const e = await store().learn('Prefer tabs')
-    const r = await runInPty([process.execPath, CLI, 'pin', e.id], { env: baseEnv({ CLAUDECODE: '1' }), cwd: home, answer: 'yes' })
-    expect(r.status, r.output).toBe(0)
-    expect((await store().getById(e.id))!.pinned).toBeUndefined()
-    expect(r.output).toMatch(/NOT pinned/)
-  }, 60_000)
+    for (const extra of [{ CLAUDECODE: '1' }, { CLAUDECODE: '1', PLUR_ACTOR: 'owner' }]) {
+      const r = await runInPty([process.execPath, CLI, 'pin', e.id], { env: baseEnv(extra), cwd: home, answer: 'yes' })
+      expect(r.status, r.output).toBe(1)
+      expect(r.output).toMatch(/agent session \(CLAUDECODE is set\)/)
+      const row = (await store().getById(e.id))!
+      expect(row.pinned).toBeUndefined()
+      expect(pinRequestOf(row)).toBeNull()
+    }
+  }, 120_000)
 
   it('H11: plur import of a pinned record from a non-terminal imports it unpinned, as a pin request, and says so', async () => {
     const file = join(home, 'in.json')

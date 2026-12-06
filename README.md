@@ -431,6 +431,15 @@ plur folders set ~/private --off
 plur folders list
 ```
 
+`plur folders set`, `plur folders rm`, `plur trust` and `plur remote --url …`
+take effect only when you ask for them: at an interactive terminal (stdin and
+stdout, in a shell no agent started), or with the one-time `--nonce` the
+folder question printed. Pinning under
+`pinning.agents: request` or `deny` uses the same check. It is friction, not a
+security boundary: it stops an agent from deciding for you by accident or
+because a file told it to, and it does not stop a program running as you that
+opens a pseudo-terminal or edits the files.
+
 The file starts with a commented example of every setting, and the CLI keeps
 your comments and order when it writes. Details, including exactly what a
 remote-only folder refuses and what happens when the team server is down:
