@@ -418,3 +418,54 @@ describe('the write gate: updating a row that lives on a team server', () => {
     expect(patched).toEqual([{ pinned: true, status: 'active', statement: long }])
   })
 })
+
+describe('the write gate runs before anything else reads the text', () => {
+  let dir: string
+  let plur: Plur
+  afterEach(() => { setEmbeddingsEnabled(true); try { plur.close() } catch { /* closed */ } rmSync(dir, { recursive: true, force: true }) })
+
+  it('learnAsync and learnBatch: a refused statement never reaches the duplicate check or its model', async () => {
+    setEmbeddingsEnabled(false, 'test: no model')
+    ;({ dir, plur } = open())
+    await plur.ready()
+    // A near neighbour, so the duplicate check has a candidate to ask the model about.
+    await plur.learn('The release script pushes from the runner', { scope: 'global' })
+    const prompts: string[] = []
+    const llm = async (prompt: string) => { prompts.push(prompt); return 'ADD' }
+
+    await expect(plur.learnAsync(WITH_TOKEN, { scope: 'global', llm })).rejects.toThrow(/Secret detected/)
+    const batch = await plur.learnBatch([{ statement: WITH_TOKEN, context: { scope: 'global' } }], llm)
+    expect(batch.failures.map(f => f.error)).toEqual([expect.stringMatching(/Secret detected/)])
+    expect(prompts.filter(p => p.includes(TOKEN)), 'the credential was put into a model prompt').toEqual([])
+
+    // Precondition: the same call with clean text does ask the model, so "never asked" is not vacuous.
+    await plur.learnAsync('The release script pushes from the build runner', { scope: 'global', llm })
+    expect(prompts.length).toBeGreaterThan(0)
+  })
+
+  it('an enrichment label holding a credential is refused; with allow_secrets: true it is stored', async () => {
+    const label = `when deploying with ${TOKEN}`
+    const model = async (prompt: string) => {
+      const items = JSON.parse(prompt.slice(prompt.indexOf('Items:') + 'Items:'.length)) as Array<{ id: string }>
+      return JSON.stringify(items.map(i => ({ id: i.id, kind: 'rule', task_family: 'code', outcome: 'none', applies_when: 'when working in the repository' })))
+    }
+    for (const allow of [false, true]) {
+      ({ dir, plur } = open(`backend: yaml\n${allow ? 'allow_secrets: true\n' : ''}`))
+      await plur.ready()
+      const row = await plur.learn('Run the linter before pushing', { scope: 'global' })
+      const plan = await plur.planEnrichment({ llm: model, model: 'test-model' })
+      const res = await plur.applyEnrichmentPlan({ ...plan, items: plan.items.map(i => ({ ...i, applies_when: label })) })
+      const stored = ((await plur.getById(row.id))! as { structured_data?: { enrichment?: { applies_when?: string } } }).structured_data?.enrichment
+      if (allow) {
+        expect(stored?.applies_when).toBe(label)
+      } else {
+        expect(stored).toBeUndefined()
+        expect(res.skipped).toEqual([expect.objectContaining({ id: row.id, reason: expect.stringMatching(/secret/) })])
+        expect(filesContaining(dir, TOKEN)).toEqual([])
+      }
+      plur.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+    ;({ dir, plur } = open())
+  })
+})

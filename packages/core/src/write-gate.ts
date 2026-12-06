@@ -316,7 +316,8 @@ export function admitWrite(request: WriteRequest, policy: WritePolicy): WriteAdm
   // 4. Credentials, in every field. One walk; the findings name their field.
   const record: Record<string, unknown> = { ...(fields ?? {}) }
   if (statement !== undefined) record.statement = statement
-  const findings: RecordFinding[] = scanRecord(record)
+  // Nothing reads the findings when credentials are allowed and the write is not inferred.
+  const findings: RecordFinding[] = policy.allowSecrets && !request.inferred ? [] : scanRecord(record)
   if (!policy.allowSecrets) {
     const credential = findings.find(f => f.kind === 'credential')
     if (credential) {
