@@ -12,8 +12,12 @@ anchors:
     none: no test makes the directory fsync fail
   packages/core/src/store/async-lock.ts#(module):
     kind: guarantee
-    rule: The lock file is never visible without its owner token, and callers in one process get the lock in arrival order.
+    rule: >-
+      On one machine, at most one process is inside a lock at a time, crashes and 0.24 clients included: the kernel lock is taken first,
+      then the lock file, and nothing runs with neither.
     tests:
+      - "packages/core/test/kernel-lock.test.ts::0.24.1 writers and current writers on one file, over 1,000 holds, with holders killed on both sides"
+      - "packages/core/test/kernel-lock.test.ts::a runtime without node:sqlite: same, and processes with and without it exclude each other"
       - packages/core/test/async-lock-empty-takeover.test.ts::core never exposes an empty lock while acquiring
       - packages/core/test/async-lock-contention.test.ts::grants the lock in FIFO order
   packages/core/src/store/async-lock.ts#abandonedByAge:
@@ -34,13 +38,6 @@ anchors:
   packages/core/src/store/async-lock.ts#GUARD_STALE_MS:
     kind: note
     why: Defines the age after which an unprobeable steal guard counts as abandoned; "cannot be" is descriptive.
-  packages/core/src/store/async-lock.ts#judgeStealSlot:
-    kind: guarantee
-    rule: A steal-guard slot whose writer is alive, or that was just created and not yet written, is never judged dead.
-    tests:
-      - >-
-        packages/core/test/formal-r2-persist-guard.test.ts::a guard slot held by a live stealer is never removed or
-        bypassed (sync twin)
   packages/core/src/store/async-lock.ts#publishLockFile:
     kind: guarantee
     rule: A lock file never exists without its owner token; a killed process leaves at most an inert private file.
@@ -74,6 +71,13 @@ anchors:
       - >-
         packages/core/test/async-lock-empty-takeover.test.ts::concurrent acquirers in separate processes racing to take
         over abandoned empty locks never hold it together
+  packages/core/src/store/async-lock.ts#stealSlotState:
+    kind: guarantee
+    rule: A steal-guard slot whose writer is alive, or that was just created and not yet written, is never judged dead.
+    tests:
+      - >-
+        packages/core/test/formal-r2-persist-guard.test.ts::a guard slot held by a live stealer is never removed or
+        bypassed (sync twin)
   packages/core/src/store/async-lock.ts#takeOver:
     kind: guarantee
     rule: >-
@@ -104,6 +108,14 @@ anchors:
       - >-
         packages/core/test/formal-r2-persist-followups.test.ts::does not warn for the default or for a threshold that
         clears the bound
+  packages/core/src/store/kernel-lock.ts#(module):
+    kind: guarantee
+    rule: >-
+      A kernel lock ends with its holder's process, and a lock database that cannot give exclusion is reported as
+      unavailable, never as held.
+    tests:
+      - "packages/core/test/kernel-lock.test.ts::a holder killed with SIGKILL is replaced in under 100 ms, whatever its lock file says"
+      - "packages/core/test/kernel-lock.test.ts::%s: the lock file alone is used, with one warning"
   packages/core/src/store/memory-primary-store.ts#MemoryPrimaryStore.updateMany:
     kind: guarantee
     rule: "A row handed to updateMany is never dropped: a missing id is re-inserted and no other row is deleted."

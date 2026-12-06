@@ -94,7 +94,7 @@ landing in `global`. Needs `@plur-ai/cli` 0.24.1 or later. An older CLI ignores 
 
 - Hermes Agent v0.5.0+ (registration checked against v0.23.5)
 - Python 3.10+
-- Node.js 22+ (for CLI, auto-resolved via npx if not installed globally)
+- Node.js 22.13+ (for CLI, auto-resolved via npx if not installed globally)
 
 ## Links
 

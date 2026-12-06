@@ -99,7 +99,7 @@ describe('hook-auto-rate × remote store (#1318 review)', { timeout: 120_000 }, 
   async function idle(timeoutMs = 45_000): Promise<void> {
     const t0 = Date.now()
     for (;;) {
-      const busy = existsSync(rateDir()) && readdirSync(rateDir()).some(f => /\.(queue|worker)/.test(f))
+      const busy = existsSync(rateDir()) && readdirSync(rateDir()).some(f => /\.(queue|worker)(?!db)/.test(f))
       if (!busy) return
       if (Date.now() - t0 > timeoutMs) throw new Error(`auto-rate still busy: ${readdirSync(rateDir()).join(', ')}`)
       await new Promise(r => setTimeout(r, 100))

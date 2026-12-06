@@ -1,6 +1,7 @@
-import { openSync, closeSync, unlinkSync, statSync, constants } from 'fs'
+import { unlinkSync } from 'fs'
 import { join } from 'path'
 import { createHash } from 'crypto'
+import { lockFile } from '@plur-ai/core'
 import { hookSessionDir, readStateFile, writeStateFile } from './session-task.js'
 import { safeSessionKey } from './session-key.js'
 import { recordHookNote } from './hook-runs.js'
@@ -127,41 +128,14 @@ function writePinMarker(m: PinMarker): { ok: true } | { ok: false; error: string
   return writeStateFile(path, JSON.stringify(m))
 }
 
-// H8: the marker's read-check-write runs under `<marker>.lock` (O_EXCL), so
-// a bump cannot land between a delivery's read and write and be overwritten.
-// Held for microseconds; one older than this belongs to a killed process.
+// H8: the marker's read-check-write runs under `<marker>.lock`, so a bump
+// cannot land between a delivery's read and write and be overwritten. Held for
+// microseconds; an older client's lock untouched this long is a killed process's.
 const MARKER_LOCK_STALE_MS = 2_000
 
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-}
-
-/**
- * Take `<marker>.lock` within `waitMs`; returns the release, or null when busy.
- * Every path through the loop checks the deadline: a lock path that can be
- * neither taken nor cleared (a dangling symlink, which stat cannot follow; a
- * directory, which unlink cannot remove) ends the wait like a busy lock, and
- * the caller fails open.
- */
+/** Take `<marker>.lock` within `waitMs`; returns the release, or null when busy or not lockable (fail open). */
 function lockMarker(path: string, waitMs: number): (() => void) | null {
-  const lock = `${path}.lock`
-  const until = Date.now() + Math.max(0, waitMs)
-  for (;;) {
-    try {
-      const fd = openSync(lock, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600)
-      closeSync(fd)
-      return () => { try { unlinkSync(lock) } catch { /* gone */ } }
-    } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') return null
-      let cleared = false
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > MARKER_LOCK_STALE_MS) { unlinkSync(lock); cleared = true }
-      } catch { /* released in between, or cannot be cleared: wait and retry */ }
-      if (cleared && Date.now() < until) continue
-    }
-    if (Date.now() >= until) return null
-    sleepSync(10)
-  }
+  return lockFile(`${path}.lock`, { waitMs: Math.max(0, waitMs), staleThreshold: MARKER_LOCK_STALE_MS })
 }
 
 /**

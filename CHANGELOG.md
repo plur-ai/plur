@@ -70,6 +70,17 @@
 
 ### Fixed
 
+- **Two PLUR processes on one machine can no longer hold the store lock at once, and
+  a crashed one no longer blocks the next.** The lock is now held by the
+  operating system (through Node's built-in SQLite) and ends with the process.
+  PLUR 0.24 processes on the same store still take turns with 0.25 ones. Empty hidden
+  `.*.lockdb` files appear next to the store files; leave them there. Where a
+  filesystem has no working locks, PLUR warns once and uses the lock file alone
+  (#825, #1439, #1440, #1454, #1478). **This needs Node.js 22.13 or newer.**
+- **Short writes wait up to 15 seconds for a busy lock, up from 3**, and sleep
+  instead of using the processor while they wait.
+- **Two processes that register a store at the same moment both keep their
+  entry** in `config.yaml` (#709).
 - **`plur verify` no longer accepts an edited history whose hashes were
   removed.** An event with no hash after the chain began is a break
   (`unchained_after_chain`). If an older PLUR wrote to the store, accept those

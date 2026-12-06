@@ -68,7 +68,7 @@ function sleepSync(ms: number): void {
 function waitIdle(e: Env, timeoutMs = 90_000): void {
   const dir = join(e.root, 'tmp', 'plur-auto-rate')
   const t0 = Date.now()
-  while (existsSync(dir) && readdirSync(dir).some(f => /\.(queue|worker)/.test(f))) {
+  while (existsSync(dir) && readdirSync(dir).some(f => /\.(queue|worker)(?!db)/.test(f))) {
     if (Date.now() - t0 > timeoutMs) throw new Error(`auto-rate still busy: ${readdirSync(dir).join(', ')}`)
     sleepSync(100)
   }

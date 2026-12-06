@@ -847,23 +847,20 @@ anchors:
       - packages/core/test/feedback-commitment.test.ts::leaves an unknown value untouched rather than advancing it
     promises:
       - FDB-2
-  packages/core/src/file-lock.ts#steal:
+  packages/core/src/file-lock.ts#lockFile:
+    kind: guarantee
+    rule: lockFile never throws; a lock that stays busy or cannot be taken answers null.
+    tests:
+      - "packages/cli/test/pin-marker-lock-deadline.test.ts"
+  packages/core/src/file-lock.ts#withLock:
     kind: guarantee
     rule: >-
-      A lock whose holder is confirmed alive is never stolen, however old; at most one process holds the lock, crashes
-      included.
-    lean:
-      - PlurSpec/R2Persist.lean:ladder_mutex
-      - PlurSpec/R2Persist.lean:ladder_guard_excl
+      The body never runs without the lock, and a lock whose holder is confirmed alive is never taken from it, however
+      old.
     tests:
       - packages/core/test/lock.test.ts::does not steal from a holder confirmed to be alive, however old the lock
       - >-
-        packages/core/test/formal-r2-persist-guard.test.ts::two live stealers never share the guard, so at most one
-        holder is in the critical section
-  packages/core/src/file-lock.ts#withLock:
-    kind: guarantee
-    rule: A lock file is published complete, never visible as an empty file.
-    none: no test checks that the synchronous lock file is never visible empty; the async lock has that test
+        packages/core/test/lock.test.ts::throws rather than running fn() when a stale cleanup lands on the final attempt
   packages/core/src/folder-ask.ts#(module):
     kind: guarantee
     rule: >-
