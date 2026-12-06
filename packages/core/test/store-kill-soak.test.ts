@@ -47,7 +47,6 @@ describe('no acknowledged save is lost', () => {
         await plur.learn(s, { scope: 'global' })
         appendFileSync(${JSON.stringify(join(dir, `acks-${w}`))}, s + '\\n')
       }
-      process.exit(0)
     `], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PLUR_DISABLE_EMBEDDINGS: '1', HOME: dir, USERPROFILE: dir } })
     const cs = Array.from({ length: WRITERS }, (_, w) => writer(w))
     const exits = cs.map(c => new Promise<number | null>(r => c.on('exit', r)))
@@ -71,6 +70,10 @@ describe('no acknowledged save is lost', () => {
     const acked = cs.flatMap((_, w) => acks(w))
     expect(acked.length).toBeGreaterThanOrEqual((WRITERS - 1) * SAVES)
     expect(acked.filter(s => !stored.has(s))).toEqual([])
+    // Only the killed writer can have left a lock file (when it was the last to hold it), and the next save clears it.
+    const lock = join(dir, 'engrams.yaml.lock')
+    if (existsSync(lock)) expect(readFileSync(lock, 'utf8').split(':')[1]).toBe(String(cs[0].pid))
+    await new Plur({ path: dir }).learn('one more fact after the kill', { scope: 'global' })
     expect(readdirSync(dir).filter(f => f === 'engrams.yaml.lock' || f.includes('.guard-'))).toEqual([])
   }, 180_000)
 })
