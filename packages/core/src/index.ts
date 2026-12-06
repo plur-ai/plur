@@ -187,6 +187,7 @@ export { autoSummary, generateSummary, needsSummary } from './summary.js'
 // (`isSharedScope`, `isPersonalScope`, `SHARED_SCOPE_PREFIXES`) is unchanged.
 export { isPersonalScope, isScopeWithin, isSharedScope, makeVisibilityPredicate, scopeAllowFilter, SHARED_SCOPE_PREFIXES } from './scope-util.js'
 // The one serving rule: whether a memory may be given to an asker. No caller yet.
+export { serveMarkFields, serveMarks, serveMarkText, type ServeMarks } from './serve-marks.js'
 export { compileServe, decideServe, serveColumns, servePredicate, SERVE_TABLE } from './serve-rule.js'
 export type {
   Readers, RefuseReason, Requester, ServableEngram, ServeAction, ServeColumns, ServeContext, ServeDecision,
