@@ -35,7 +35,7 @@ describe('rescope of several memories', () => {
     for (const id of ids) expect((await plur.rowForChange(id))?.scope).toBe('project:x')
   })
 
-  it('to a team scope, with one failed push: one store write, and that memory is left as it was', async () => {
+  it('to a team scope, with one failed push: two store writes, and that memory is left as it was', async () => {
     const ids = await save(4)
     const driver = (plur as any)._resolveRemoteStoreForScope(TEAM)
     const push = driver.appendAndGetServerId.bind(driver)
@@ -45,7 +45,8 @@ describe('rescope of several memories', () => {
     const r = await plur.rescope(ids, TEAM, { include_private: true })
     expect(r.results.map(x => x.status)).toEqual(['rescoped', 'error', 'rescoped', 'rescoped'])
     expect(r.success).toBe(false)
-    expect(writes).toHaveBeenCalledTimes(1)
+    // One before the first request (the keys), one after the last.
+    expect(writes).toHaveBeenCalledTimes(2)
     expect(await Promise.all(ids.map(statusOf))).toEqual(['retired', 'active', 'retired', 'retired'])
     expect((await plur.rowForChange(ids[1]))?.scope).toBe('global')
   })

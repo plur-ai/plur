@@ -9,7 +9,7 @@ import { parseEngramEntry } from './engrams.js'
 import { mayHaveStored, recordFailure, type FailureRecord, type RemoteFailure } from './remote-failure.js'
 import type { Engram } from './schemas/engram.js'
 import { buildWireBody, normalizeEndpointUrl } from './store/remote-store.js'
-import { isStoredPrivate } from './visibility.js'
+import { staysHere } from './may-leave.js'
 
 /** The delivery state on a queued row (`structured_data._outbox`). */
 export interface QueuedWrite extends FailureRecord {
@@ -254,8 +254,8 @@ export function withdrawSent(sd: Record<string, unknown>, write: QueuedWrite, at
   return addRemoval(sd, { url: write.corrects?.url ?? write.body_url ?? write.last_url ?? write.target_url, scope: write.target_scope, ...openSends(write) }, at)
 }
 
-/** A row marked private keeps its place in the queue, held, as a new write; what was sent of it is withdrawn. Mutates `sd`. */
-export function withdrawForPrivate(sd: Record<string, unknown>, at: string): boolean {
+/** A row marked private or given named readers keeps its place in the queue, held, as a new write; what was sent of it is withdrawn. Mutates `sd`. */
+export function withdrawHeld(sd: Record<string, unknown>, at: string): boolean {
   const write = sd._outbox as QueuedWrite | undefined
   if (!write || !withdrawSent(sd, write, at)) return false
   sd._outbox = reviseWrite(write, true)
@@ -311,13 +311,13 @@ export function correctsDelivered(row: Engram, sent: SentCopy): boolean {
 }
 
 /**
- * The row was marked private while its text was on the wire. It stays here,
+ * The row was marked private, or given named readers, while its text was on the wire. It stays here,
  * held in the queue under a new key, and the copy the server just stored is
  * queued for retirement. False: not marked.
  */
 export function holdsMarkedRow(row: Engram, sent: SentCopy, at: string): boolean {
   const sd = (row as { structured_data?: Record<string, unknown> }).structured_data
-  if (!isStoredPrivate(row) || !sd?._outbox || !sent.id) return false
+  if (!staysHere(row) || !sd?._outbox || !sent.id) return false
   const write = sd._outbox as QueuedWrite
   withdrawSent(sd, write, at)
   addRemoval(sd, removalOf(sent), at)
@@ -347,5 +347,53 @@ export function withdrawUnheard(row: Engram, sent: Omit<SentCopy, 'id' | 'maybeT
   if (!sent.key || write?.idempotency_key === sent.key || write?.unsettled?.some(u => u.key === sent.key)) return false
   if (!addRemoval(sd, { url: sent.url, scope: sent.scope, ids: [], keys: [{ key: sent.key, text: sent.text ?? '' }] }, at)) return false
   ;(row as { structured_data?: unknown }).structured_data = sd
+  return true
+}
+
+/** One send of a move to a team scope, kept on the source until its outcome is known. */
+export interface MoveSend {
+  url: string
+  scope: string
+  key: string
+  /** Hash of the statement, and of everything that was sent. */
+  text: string
+  content: string
+  /** The source's scope then. */
+  from: string
+  /** The caller chose to send it although it is marked private. */
+  opted?: true
+}
+
+export const movesOf = (row: Engram): MoveSend[] => {
+  const m = (row as { structured_data?: { _moving?: unknown } }).structured_data?._moving
+  return Array.isArray(m) ? m as MoveSend[] : []
+}
+
+/** Replace a row's move record. Mutates `row`. */
+export function setMoves(row: Engram, moves: MoveSend[]): void {
+  const { _moving: _was, ...sd } = (row as { structured_data?: Record<string, unknown> }).structured_data ?? {}
+  if (moves.length > 0) (sd as Record<string, unknown>)._moving = moves
+  ;(row as { structured_data?: unknown }).structured_data = Object.keys(sd).length > 0 ? sd : undefined
+}
+
+/** Is this send no longer wanted: the source forgotten, moved elsewhere, private or for named readers? */
+export function moveWithdrawn(row: Engram, m: MoveSend): boolean {
+  const stays = staysHere(row)
+  return row.status === 'retired' || row.scope !== m.from || (stays !== null && !(m.opted && stays.why === 'private'))
+}
+
+/** Queue the removal of what these sends may have left on a server. Mutates `row`. */
+export function removeMoved(row: Engram, sends: MoveSend[], at: string): void {
+  const sd = { ...(row as { structured_data?: Record<string, unknown> }).structured_data }
+  for (const m of sends) addRemoval(sd, { url: m.url, scope: m.scope, ids: [], keys: [{ key: m.key, text: m.text }] }, at)
+  ;(row as { structured_data?: unknown }).structured_data = Object.keys(sd).length > 0 ? sd : undefined
+}
+
+/** Turn the sends of withdrawn moves into removals. Mutates `row`; false: nothing to do. */
+export function withdrawMoves(row: Engram, at: string): boolean {
+  const moves = movesOf(row), gone = moves.filter(m => moveWithdrawn(row, m))
+  if (gone.length === 0) return false
+  setMoves(row, moves.filter(m => !gone.includes(m)))
+  removeMoved(row, gone, at)
   return true
 }

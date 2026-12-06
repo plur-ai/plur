@@ -266,7 +266,7 @@ describe('rescope — remote route (StubServer)', () => {
   it('authorization denied (401) fails loud and leaves the source untouched — no outbox, no retire (constraint 2)', async () => {
     const plur = remotePlur('wrong-token')
     const e = await plur.learn('Auth denied statement', { scope: 'local' })
-    const yamlBefore = readFileSync(join(dir, 'engrams.yaml'), 'utf-8')
+    const before = readLocalEngrams(dir)
 
     const { results, success } = await plur.rescope(e.id, 'group:test')
     expect(success).toBe(false)
@@ -277,7 +277,8 @@ describe('rescope — remote route (StubServer)', () => {
 
     // Atomic: nothing landed, nothing changed locally, nothing queued.
     expect(server.engramCount).toBe(0)
-    expect(readFileSync(join(dir, 'engrams.yaml'), 'utf-8')).toBe(yamlBefore)
+    // The same record; a move writes its key down and takes it out again, so the bytes may differ.
+    expect(readLocalEngrams(dir)).toEqual(before)
     const srcRow = readLocalEngrams(dir).find(r => r.id === e.id)
     expect(srcRow.status).toBe('active')
     expect(srcRow.structured_data?._outbox).toBeUndefined()

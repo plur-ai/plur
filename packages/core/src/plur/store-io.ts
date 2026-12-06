@@ -1,3 +1,4 @@
+import { withdrawMoves } from '../outbox-write.js'
 import { dropOldQuotesOnce } from '../forgotten-quotes.js'
 import { SharedFileStore } from '../extensions/shared-file-store.js'
 import * as fs from 'fs'
@@ -784,6 +785,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
 
   async _updateEngrams(corpus: Engram[], changed: Engram[]): Promise<void> {
     if (changed.length === 0) return
+    for (const e of changed) withdrawMoves(e, this._now().toISOString())
     if (this._primaryStore.updateMany) {
       await this._primaryStore.updateMany(changed)
     } else {
