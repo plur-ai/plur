@@ -7,6 +7,8 @@ import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.
  * syncFromYaml (default) or, with --full, a drop-and-rebuild of the derived
  * index from YAML (the source of truth; use after embedder upgrades, schema
  * migrations, or a suspect index).
+ * `--fresh-history` (shared remote only): push one clean commit instead of a
+ * history that holds private memories; the old history stays on a local branch.
  * Then retries queued team writes (the outbox), like MCP `plur_sync`; a failed
  * flush is reported, never swallowed, and does not fail the sync. A failed git
  * step still sends the queue, then fails the command.
@@ -16,18 +18,20 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   let remote: string | undefined
   let full = false
+  let freshHistory = false
 
   let i = 0
   while (i < args.length) {
     const arg = args[i]
     if (arg === '--full') { full = true; i++ }
+    else if (arg === '--fresh-history') { freshHistory = true; i++ }
     else if (!remote && !arg.startsWith('--')) { remote = arg; i++ }
     else { i++ }
   }
 
   let result: Awaited<ReturnType<typeof plur.sync>>
   try {
-    result = await plur.sync(remote, { full })
+    result = await plur.sync(remote, { full, freshHistory })
   } catch (err) {
     // A refused sync is not a failed git step: nothing else runs.
     throw err instanceof RemoteOnlyWriteError ? err : await flushAfterFailedSync(err, plur)

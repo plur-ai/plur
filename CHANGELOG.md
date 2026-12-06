@@ -28,6 +28,37 @@
   `plur_report_failure` are refused when they hold a credential, with the
   same message as a save.
 
+### Locked memories, packs and shared history
+
+- **A memory you locked changes only when you say so.** Forgetting it, moving
+  it to another scope, rewording or unlocking it, replacing it, or letting
+  another memory win over it is refused for agents on every path (MCP, the
+  CLI, Claw, dsh, batch saves). The refusal names the command to run; at your
+  own terminal `plur forget <id>` asks, and does it when you type yes. A
+  memory PLUR locked by itself because it kept coming back stays changeable,
+  and repetition no longer moves a memory you locked to `global`.
+- **A store cannot be emptied a little at a time.** The guard against a save
+  that drops more than 10% of your memories now also adds up small removals
+  made by separate processes. It keeps its mark in `engrams.yaml.shrink`, on
+  this machine only, and only while such removals are adding up.
+- **`plur verify-manifest` notices more.** A session's list made from 0.25 on
+  also shows CHANGED when a memory was pinned or unpinned, or its validity
+  dates changed, and a rating no longer makes a memory look changed. Lists
+  made by 0.23 and 0.24 verify as before; those versions cannot read new ones.
+- **Every field of a pack memory is checked, also when the pack was copied
+  into the packs folder by hand.** A field beside the statement that tells
+  your agent to ignore its instructions is left out; no pack memory arrives
+  pinned or locked, or replaces a memory of yours.
+- **A pack with no integrity file is refused** by `plur packs install`,
+  `plur_packs_install` and Claw. `plur packs install <source> --force`
+  installs it anyway. Packs already installed, and packs exported with
+  `plur packs export`, are not affected.
+- **A shared sync repository never receives your private history.** When the
+  local git history holds anything that may not be shared, `plur sync` refuses
+  to push to a shared remote and names one command: `plur sync <remote>
+  --fresh-history` pushes a single clean commit and keeps the old history on
+  a local branch. A personal remote works as before.
+
 ### Owner-only commands
 
 - **One owner check for every command only you may run.** Pinning under
