@@ -49,7 +49,7 @@ const ALWAYS_ASYNC = new Set([
   // machine's queue, and the raw-row and display readers.
   'countExtensionSlots', 'purgeExtensionSlots', 'queuedElsewhere',
   'withoutWithheld', 'findForChange', 'extensionsSettled', 'pendingRemoval', 'dismissRemoval',
-  'rowForChange', 'forgottenAmong', 'tensionsForDisplay',
+  'rowForChange', 'forgottenAmong', 'tensionsForDisplay', 'forgetMatching', 'learnUserFacts',
   // Network / index plumbing.
   'checkRemoteHealth', 'discoverRemoteScopes', 'registerDiscoveredScopes',
   'registerScope', 'offerableScopes', 'warmRemoteCaches', 'waitForIndex',

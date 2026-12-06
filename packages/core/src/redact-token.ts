@@ -6,6 +6,17 @@
  */
 const REDACTED = '[redacted]'
 
+/** The longest key taken for a server; none issues a longer one, and header limits are near it. */
+export const MAX_TOKEN_CHARS = 8 * 1024
+
+/** `s` with its percent-escapes in upper case. Same length. */
+const upperEscapes = (s: string): string => s.replace(/%[0-9a-f]{2}/gi, m => m.toUpperCase())
+
+/** A lone surrogate has no percent-encoding. */
+const encoded = (encode: (s: string) => string, token: string): string => {
+  try { return encode(token) } catch { return '' }
+}
+
 export function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -16,8 +27,8 @@ export function tokenForms(token: string): string[] {
   const b64 = Buffer.from(token, 'utf8').toString('base64')
   const forms = new Set<string>([
     token,
-    encodeURIComponent(token),
-    encodeURI(token),
+    encoded(encodeURIComponent, token),
+    encoded(encodeURI, token),
     JSON.stringify(token).slice(1, -1),
     b64,
     b64.replace(/=+$/, ''),
@@ -26,16 +37,23 @@ export function tokenForms(token: string): string[] {
   return [...forms].filter(f => f.length > 0).sort((a, b) => b.length - a.length)
 }
 
-/** `text` with every form of `token` replaced by `[redacted]`. */
+/**
+ * `text` with every form of `token` replaced by `[redacted]`. Plain string
+ * search: a pattern built from a long token fails, with the token in the error.
+ */
 export function redactToken(text: string, token: string): string {
   let out = String(text)
   for (const form of tokenForms(token)) {
     // Percent-escapes are case-insensitive in hex; everything else is exact.
-    const pattern = /%[0-9A-F]{2}/.test(form)
-      ? new RegExp(escapeRegExp(form).replace(/%([0-9A-F]{2})/g, (_m, h: string) =>
-          `%[${h[0]}${h[0].toLowerCase()}][${h[1]}${h[1].toLowerCase()}]`), 'g')
-      : new RegExp(escapeRegExp(form), 'g')
-    out = out.replace(pattern, REDACTED)
+    const wanted = upperEscapes(form)
+    const searched = upperEscapes(out)
+    let from = 0
+    let next = ''
+    for (let at = searched.indexOf(wanted); at !== -1; at = searched.indexOf(wanted, from)) {
+      next += out.slice(from, at) + REDACTED
+      from = at + wanted.length
+    }
+    out = next + out.slice(from)
   }
   return out
 }

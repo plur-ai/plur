@@ -268,9 +268,10 @@ describe('the folder map cannot be read', { timeout: 180_000 }, () => {
 })
 
 describe('plur import', { timeout: 60_000 }, () => {
-  it('--path is the input file: the default store is written, and its map decides', async () => {
+  it('--file is the input: the default store is written, and its map decides; without it nothing is read', async () => {
     const file = join(root, 'in.json'); writeFileSync(file, JSON.stringify([{ statement: 'An imported rule about okapis' }]))
-    const args = ['import', '--from', 'generic', '--path', file]
+    const args = ['import', '--from', 'generic', '--file', file]
+    expect((await run(['import', '--from', 'generic', '--path', file])).stderr).toContain('--file')
     await expectRefused(await run(args), 'folder-undecided')
     map(entry(work, 'on'))
     const r = await run(args)

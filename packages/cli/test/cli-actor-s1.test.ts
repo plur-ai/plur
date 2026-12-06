@@ -156,7 +156,7 @@ describe('pinning.agents: request — no shell bypass (S1)', () => {
       { statement: 'Always run the linter before committing', pinned: true },
       { statement: 'Prefer short functions over long ones' },
     ]))
-    const r = await cli(['import', '--from', 'generic', '--path', file, '--store', root], baseEnv({ PLUR_ACTOR: 'owner' }))
+    const r = await cli(['import', '--from', 'generic', '--file', file, '--store', root], baseEnv({ PLUR_ACTOR: 'owner' }))
     expect(r.status, r.stderr + r.stdout).toBe(0)
     const rows = await store().list({})
     const pinnedRow = rows.find(e => e.statement.startsWith('Always run the linter'))!
@@ -171,7 +171,7 @@ describe('pinning.agents: request — no shell bypass (S1)', () => {
     writeFileSync(join(root, 'config.yaml'), 'embeddings:\n  enabled: false\nindex: false\npinning:\n  agents: deny\n')
     const file = join(home, 'in.json')
     writeFileSync(file, JSON.stringify([{ statement: 'Always run the linter before committing', pinned: true }]))
-    const r = await cli(['import', '--from', 'generic', '--path', file, '--store', root, '--json'], baseEnv({ PLUR_ACTOR: 'owner' }))
+    const r = await cli(['import', '--from', 'generic', '--file', file, '--store', root, '--json'], baseEnv({ PLUR_ACTOR: 'owner' }))
     expect(r.status, r.stderr + r.stdout).toBe(0)
     const report = JSON.parse(r.stdout)
     expect(report.errors).toBe(0)
@@ -184,7 +184,7 @@ describe('pinning.agents: request — no shell bypass (S1)', () => {
   it.skipIf(!ptyAvailable)('H11: at a terminal the owner confirms with yes and the imported record is pinned', async () => {
     const file = join(home, 'in.json')
     writeFileSync(file, JSON.stringify([{ statement: 'Always run the linter before committing', pinned: true }]))
-    const yes = await runInPty([process.execPath, CLI, 'import', '--from', 'generic', '--path', file, '--store', root], { env: baseEnv(), cwd: home, answer: 'yes' })
+    const yes = await runInPty([process.execPath, CLI, 'import', '--from', 'generic', '--file', file, '--store', root], { env: baseEnv(), cwd: home, answer: 'yes' })
     expect(yes.status, yes.output).toBe(0)
     const row = (await store().list({})).find(e => e.statement.startsWith('Always run the linter'))!
     expect(row.pinned).toBe(true)

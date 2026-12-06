@@ -168,12 +168,9 @@ describe('shared-scope saves and cross-scope recurrence (#1268)', () => {
 
       const queued = await plur.learnRouted('pin node versions', { scope: TEAM })
       expect((queued as any).structured_data?._outbox).toBeDefined()
-      // Decision A1 (2026-09-29): shared saves are credited, never absorbed, so
-      // the ladder is driven by personal saves.
-      await plur.learnRouted('pin node versions', { scope: 'user:a' })   // recurrence 1 on the team engram
-      const promoted = await plur.learnRouted('pin node versions', { scope: 'user:b' })
-      expect(promoted.scope).toBe('global')
-      expect(promoted.id).not.toBe(queued.id)
+      // Driven by shared saves since 0.25: a personal save leaves a team's memory alone (#1287).
+      await plur.learnRouted('pin node versions', { scope: 'project:a' })   // recurrence 1 on the team engram
+      await plur.learnRouted('pin node versions', { scope: 'project:b' })
 
       const team = primaryRows().find(e => e.id === queued.id)
       expect(team.scope).toBe(TEAM)
@@ -182,7 +179,7 @@ describe('shared-scope saves and cross-scope recurrence (#1268)', () => {
       expectCopy('pin node versions', queued.id, 2)
 
       // Idempotent: a further recurrence credits the same copy.
-      await plur.learnRouted('pin node versions', { scope: 'user:c' })
+      await plur.learnRouted('pin node versions', { scope: 'project:c' })
       expectCopy('pin node versions', queued.id, 3)
       expect(primaryRows().find(e => e.id === queued.id).recurrence_count).toBe(3)
 
@@ -202,11 +199,9 @@ describe('shared-scope saves and cross-scope recurrence (#1268)', () => {
       globalThis.fetch = vi.fn(async () =>
         ({ ok: true, status: 200, json: async () => ({ rows: [], total_count: 0 }), text: async () => '' } as Response)) as any
       plur = new Plur({ path: dir })
-      // Decision A1 (2026-09-29): shared saves are credited, never absorbed, so
-      // the ladder is driven by personal saves.
-      await plur.learn('lint before commit', { scope: 'user:a' })
-      const promoted = await plur.learn('lint before commit', { scope: 'user:b' })
-      expect(promoted.scope).toBe('global')
+      // Driven by shared saves since 0.25: a personal save leaves a team's memory alone (#1287).
+      await plur.learn('lint before commit', { scope: 'project:a' })
+      await plur.learn('lint before commit', { scope: 'project:b' })
       expect(primaryRows().find(e => e.id === seed.id).scope).toBe(TEAM)
       expectCopy('lint before commit', seed.id, 2)
     })
@@ -218,17 +213,15 @@ describe('shared-scope saves and cross-scope recurrence (#1268)', () => {
         // Seed the engram IN the shared store file (a teammate's write).
         await new Plur({ path: storeDir }).learn('review migrations in pairs', { scope: TEAM })
         plur.addStore(storePath, TEAM, { shared: true, readonly: false })
-        // Decision A1: driven by personal saves (shared saves are credited only).
-        const first = await plur.learn('review migrations in pairs', { scope: 'user:a' })
-        const teamId = first.id
+        // Since 0.25 a personal save leaves the team's memory alone (#1287), so
+        // shared saves drive this. The file's row has one recurrence already.
+        writeFileSync(storePath, readFileSync(storePath, 'utf8').replace('recurrence_count: 0', 'recurrence_count: 1'))
         const fileBefore = readFileSync(storePath, 'utf8')
-        const promoted = await plur.learn('review migrations in pairs', { scope: 'user:b' })
-        expect(promoted.scope).toBe('global')
+        expect(fileBefore).toContain('recurrence_count: 1')
+        const teamId = (await plur.list()).find(e => e.statement === 'review migrations in pairs')!.id
+        await plur.learn('review migrations in pairs', { scope: 'project:a' })
         expect(readFileSync(storePath, 'utf8')).toBe(fileBefore)   // team file untouched
         expectCopy('review migrations in pairs', teamId, 2)
-        await plur.learn('review migrations in pairs', { scope: 'user:c' })
-        expectCopy('review migrations in pairs', teamId, 3)
-        expect(readFileSync(storePath, 'utf8')).toBe(fileBefore)
       } finally { rmSync(storeDir, { recursive: true, force: true }) }
     })
 

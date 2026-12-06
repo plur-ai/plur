@@ -32,6 +32,8 @@ export const LEARN_CONTEXT_FIELD_ROLES = {
   type: 'control',
   scope: 'control',
   visibility: 'control',
+  // Names of people and roles.
+  readers: 'content',
   commitment: 'control',
   memory_class: 'control',
   pinned: 'control',

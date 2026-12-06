@@ -148,7 +148,7 @@ describe('4. errors never carry the token', () => {
     stub.meBody = { error: echo(TOKEN) }
     const [o] = await new Plur({ path: dir }).refreshServerScopes()
     expect(o.status).toBe('auth_failed')
-    expect(o.error).toMatch(/\[redacted\]/)
+    expect(o.error).toMatch(/^Remote \/me failed: 401$/)
     expect(o.error).not.toContain(TOKEN)
     expect(o.error).not.toContain(encodeURIComponent(TOKEN))
     expect(o.error).not.toContain(Buffer.from(TOKEN).toString('base64'))

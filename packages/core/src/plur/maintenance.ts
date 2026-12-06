@@ -523,7 +523,9 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
   timeline(query?: TimelineQuery): Episode[] {
     // remote-only: the local timeline is personal session history.
     if (this._remoteOnly) return []
-    return queryTimeline(this.paths.episodes, query)
+    const hidden = this._suppressedRow()
+    const found = queryTimeline(this.paths.episodes, query)
+    return hidden ? found.filter(e => !hidden(e)) : found
   },
 
   async ingest(content: string, options?: IngestOptions): Promise<IngestCandidate[]> {
@@ -605,7 +607,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
     const queuedRow = engrams.find(isRemoteOnlyQueued)
     if (queuedRow) throw this._queuedStaysRemote(queuedRow)
     const configured = (this.config as any)?.provenance?.default_license as string | undefined
-    return exportPack(engrams, outputDir, manifest, configured, knownExtensionNames(this.paths.root), this._now().getTime())
+    return exportPack(engrams, outputDir, manifest, configured, knownExtensionNames(this.paths.root), this._now().getTime(), this._serveRequest('export').context)
   },
 
   listPacks(): ReturnType<typeof listPacks> {

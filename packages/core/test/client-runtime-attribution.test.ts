@@ -165,18 +165,17 @@ describe('Plur.withRuntime', () => {
   })
 
   it('records the client on a team copy promoted during the request', async () => {
-    // A third personal save of the same text promotes a global copy (the
-    // cross-scope ladder, _promoteTeamCopy when a shared store holds it, or the
-    // in-place broadening otherwise). The copy is built during this request.
+    // A repeated shared save promotes a global copy (_promoteTeamCopy), built
+    // during this request. A personal save no longer does (#1287).
     const TEAM = 'group:example/eng'
     const storeDir = mkdtempSync(join(tmpdir(), 'plur-client-runtime-shared-'))
     try {
       await new Plur({ path: storeDir }).learn('review migrations in pairs', { scope: TEAM })
       const plur = new Plur({ path: dir })
       plur.addStore(join(storeDir, 'engrams.yaml'), TEAM, { shared: true, readonly: false })
-      await plur.learn('review migrations in pairs', { scope: 'user:a' })
-      const promoted = await Plur.withRuntime(plur, CLIENT, () => plur.learn('review migrations in pairs', { scope: 'user:b' }))
-      expect(promoted.scope).toBe('global')
+      const own = await plur.learn('review migrations in pairs', { scope: 'project:a' })
+      await plur.forget(own.id)   // so that the next save meets the team's memory again
+      await Plur.withRuntime(plur, CLIENT, () => plur.learn('review migrations in pairs', { scope: 'project:b' }))
       const rows = ((yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as any).engrams as any[])
       const copy = rows.find(r => r.scope === 'global' && r.statement === 'review migrations in pairs')
       expect(copy?.derived_from).toBeTruthy()

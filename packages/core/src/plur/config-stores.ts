@@ -5,7 +5,7 @@ import { initFilesystemStore, storePrefix } from '../engrams.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { canonicalize } from '../project-config.js'
-import { containsToken, redactToken } from '../redact-token.js'
+import { MAX_TOKEN_CHARS, containsToken, redactToken } from '../redact-token.js'
 import type { PlurConfig, StoreEntry } from '../schemas/config.js'
 import { mergeSensitivityForWriteback } from '../sensitivity-writeback.js'
 import { PersonalScopeTakenError, registerServerEntry, SignInHeldError, withoutRememberedAccount, type FoldReport, type ScopeHolder } from '../server-discovery.js'
@@ -848,6 +848,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       throw new AddRemoteStoreError('invalid_url', `the server address must start with https:// (http:// only for this machine): ${scrub(parsed.origin)}`)
     }
     if (!token) throw new AddRemoteStoreError('missing_token', 'a token is required to register a remote store')
+    if (token.length > MAX_TOKEN_CHARS) throw new AddRemoteStoreError('invalid_token', `the token is too long (${token.length} characters, at most ${MAX_TOKEN_CHARS}); nothing was sent`)
     if (!scope) throw new AddRemoteStoreError('missing_scope', 'a scope is required to register a remote store')
 
     // A throwaway driver, not _getRemoteDriver: an unverified token must not

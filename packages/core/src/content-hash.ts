@@ -81,24 +81,22 @@ export function isHashable(statement: string): boolean {
   return normalizeStatement(statement).length > 0
 }
 
+/** The hash versions before 0.19 stored (normalizer v1, ASCII letters only). */
+const firstContentHash = (statement: string) => sha256(statement.toLowerCase().replace(/[^\w\s]/g, '').replace(/\s+/g, ' ').trim())
+
 type HashedRow = { statement: string; content_hash?: string }
 
 /**
  * The test for "this stored memory says the same thing as `statement`", or
- * null when the statement cannot be hashed. A row an older version wrote, or
- * one in a store nobody may migrate, still carries the v2 hash; it is found
- * by that and then judged by its text, because a v2 hash also covers
- * statements that say the opposite.
+ * null when the statement cannot be hashed. A row of a store that was not
+ * migrated carries an older hash, or none; it is found by that and then judged
+ * by its text, because an older hash also covers other statements.
  */
 export function sameContent(statement: string): ((row: HashedRow) => boolean) | null {
   const normalized = normalizeStatement(statement)
   if (normalized === '') return null
-  const hash = sha256(normalized)
-  const legacy = legacyContentHash(statement)
-  return row => {
-    const stored = row.content_hash
-    return stored !== undefined && (stored === hash || stored === legacy) && normalizeStatement(row.statement) === normalized
-  }
+  const hashes = new Set([sha256(normalized), legacyContentHash(statement), firstContentHash(statement)])
+  return row => (!row.content_hash || hashes.has(row.content_hash)) && typeof row.statement === 'string' && normalizeStatement(row.statement) === normalized
 }
 
 /** {@link sameContent} through a store's own hash lookup. */

@@ -79,18 +79,19 @@ describe('recurrence decisions A1–A3', () => {
       ) as Response) as any
       const plur = new Plur({ path: dir })
       const queued = await plur.learnRouted('rotate keys quarterly', { scope: ENG })
-      await plur.learn('rotate keys quarterly', { scope: 'local' })       // recurrence 1
-      await plur.learn('rotate keys quarterly', { scope: 'user:alice' })  // recurrence 2 → promotion
+      // Driven by shared saves since 0.25: a personal save leaves a team's memory alone (#1287).
+      await plur.learn('rotate keys quarterly', { scope: 'project:a' })  // recurrence 1
+      await plur.learn('rotate keys quarterly', { scope: 'project:b' })  // recurrence 2 → promotion
       const row = rows().find(e => e.id === queued.id)
       expect(row.scope).toBe(ENG)
       expect(row.structured_data?._outbox).toBeDefined()
       expect(row.recurrence_count).toBe(2)
-      expect(row.sources.map((s: any) => s.scope)).toContain('user:alice')
+      expect(row.sources.map((s: any) => s.scope)).toContain('project:b')
       const copies = rows().filter(e => e.statement === 'rotate keys quarterly' && e.scope === 'global')
       expect(copies).toHaveLength(1)
       expect(copies[0].derived_from).toBe(queued.id)
 
-      await plur.learn('rotate keys quarterly', { scope: 'agent:helper' })  // recurrence 3
+      await plur.learn('rotate keys quarterly', { scope: 'project:c' })  // recurrence 3
       expect(rows().find(e => e.id === queued.id).recurrence_count).toBe(3)
       const again = rows().filter(e => e.statement === 'rotate keys quarterly' && e.scope === 'global')
       expect(again).toHaveLength(1)
@@ -140,7 +141,8 @@ describe('recurrence decisions A1–A3', () => {
         ({ ok: true, status: 200, json: async () => ({ rows: [], total_count: 0 }), text: async () => '' } as Response)) as any
       const plur = new Plur({ path: dir })
       await plur.learn('lint before commit', { scope: ENG })
-      for (const s of ['local', 'user:a', 'agent:b', 'user:c', 'agent:d']) {
+      // Driven by shared saves since 0.25: a personal save leaves a team's memory alone (#1287).
+      for (const s of ['project:a', 'project:b', 'project:c', 'project:d', 'project:e']) {
         await plur.learn('lint before commit', { scope: s })
       }
       const copy = rows().find(e => e.statement === 'lint before commit' && e.scope === 'global')

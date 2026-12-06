@@ -7,7 +7,7 @@ import { buildPackProvenanceRecord, buildProvenanceRecord, serializeProvenanceRe
 import type { Engram } from '../schemas/engram.js'
 import { computePackIntegrity } from './integrity.js'
 import { primaryReplacements } from '../inject.js'
-import { compileServe, type RefuseReason, type ServableEngram } from '../serve-rule.js'
+import { compileServe, type RefuseReason, type ServableEngram, type ServeContext } from '../serve-rule.js'
 import { isBlockingPrivacyIssue, type PrivacyScanResult, scanPrivacy } from './privacy.js'
 
 
@@ -131,6 +131,8 @@ export function exportPack(
   extensionNames?: ReadonlySet<string>,
   /** The instant validity dates are judged at, epoch ms. */
   nowMs: number = Date.now(),
+  /** What the store this pack leaves from keeps out of everything it gives. */
+  kept: Pick<ServeContext, 'suppressed'> = {},
 ): ExportResult {
   assertSafePackName(manifest.name)
   // An extension's slot stays on this machine (EXT-10). Dropped first, so the
@@ -165,6 +167,7 @@ export function exportPack(
     purpose: 'export',
     nowMs,
     context: {
+      ...kept,
       resolve: id => ({ id, scope: 'global', status: 'active' }) as ServableEngram,
       replacedBy: id => {
         const ids = replacements.get(id)

@@ -31,6 +31,11 @@ import { tensionsMethods, type TensionsMethods } from './plur/tensions.js'
 import { consolidationMethods, type ConsolidationMethods } from './plur/consolidation.js'
 import { pinningMethods, type PinningMethods } from './plur/pinning.js'
 import { enrichmentMethods, type EnrichmentMethods } from './plur/enrichment.js'
+import { hasRestrictedReaders } from './readers.js'
+import type { Requester } from './serve-rule.js'
+import { requesterFromEnv, servingMethods, type ServingMethods } from './plur/serving.js'
+import { userFactsMethods, type UserFactsMethods } from './plur/user-facts.js'
+import { forgetMatchingMethods, type ForgetMatchingMethods } from './plur/forget-matching.js'
 import type { PinActor } from './pin-policy.js'
 import { type IndexSyncError } from './plur/types.js'
 import { type RerankerAdapter } from './rerankers/index.js'
@@ -162,7 +167,7 @@ export { generateGuardrails } from './guardrails.js'
 // implementation so @plur-ai/claw and @plur-ai/opencode render the PLUR
 // memory block byte-identically instead of each vendoring a copy.
 export { SHIPPED_CLAW_SECTIONS, SHIPPED_CURSOR_RULES, SHIPPED_PLUR_SECTIONS } from './instruction-history.js'
-export { backupFile, hasStandaloneMarker, InstructionWriteRefused, isShippedText, upsertInstructionSection, writeWithBackup, type InstructionSectionOptions, type InstructionSectionResult } from './instruction-section.js'
+export { backupFile, hasStandaloneMarker, InstructionWriteRefused, isShippedText, removeInstructionSections, upsertInstructionSection, writeWithBackup, type InstructionSectionOptions, type InstructionSectionResult } from './instruction-section.js'
 export { PLUR_MEMORY_INSTRUCTIONS, renderMemoryBlock } from './memory-block.js'
 // Shared learning-extraction heuristics: one
 // implementation so @plur-ai/claw and @plur-ai/opencode derive learning
@@ -235,6 +240,10 @@ export type {
   Readers, RefuseReason, Requester, ServableEngram, ServeAction, ServeColumns, ServeContext, ServeDecision,
   ServeMark, ServePredicate, ServePurpose, ServeRequest, SuppressedHash,
 } from './serve-rule.js'
+export { ForgetNeedsOwnerError, isForgetNeedsOwnerError } from './plur/forget-matching.js'
+export type { ForgetMatch, ForgetMatchingResult, SuppressionInfo } from './plur/forget-matching.js'
+export { hasRestrictedReaders, parseReaders, READERS_STAY_REASON, readersText } from './readers.js'
+export { asksForAdvice, extractUserFacts, USER_FACT_TAG, type ConversationTurn } from './user-facts.js'
 export { effectiveVisibility, isStoredPrivate, STORED_PRIVATE_REASON, type Visibility } from './visibility.js'
 export { detectPlurStorage, type PlurPaths } from './storage.js'
 export { pruneBackups, registerClaudeUserMcp, type RegisterClaudeUserMcpOptions, type RegisterClaudeUserMcpResult } from './claude-user-config.js'
@@ -274,6 +283,8 @@ export { asyncAtomicWrite, MemoryPrimaryStore, ReadonlyStoreError, ReadonlyStore
 // vectors identically to core's hybrid search (same model + EMBED_DIM). The
 // model identity and EMBED_DIM are a stable contract; changing them is breaking
 // for any consumer that persists vectors. See embeddings.ts.
+export { semanticSearchNotice, semanticSearchProblem } from './embeddings.js'
+export { claimSemanticSearchNotice, embedderHome, embeddingLibrary, hasNativeRuntime, installedEmbedderVersion } from './embedders/library.js'
 export { DEFAULT_EMBEDDER, EMBEDDER_NAMES, resolveEmbedderName, type EmbedderAdapter, type EmbedderName } from './embedders/index.js'
 export { _appendEmbeddingCacheEntries, activeEmbedderDim, allowBackgroundModelLoad, cosineSimilarity, embed, EMBED_DIM, embedderStatus, semanticModelState, type EmbedderStatus } from './embeddings.js'
 // Reranker surface — factory + runtime status so MCP/CLI can
@@ -336,12 +347,13 @@ export { offlineByEnv, offlineInferred, offlineNow, updateCheckDisabledByEnv } f
 export { checkOwnerOnly, currentWindowsAccount, currentWindowsSid, defaultOwnerOnlyExec, protectOwnerOnly, windowsSystemRoot, windowsSystemTool, type OwnerOnlyCheck, type OwnerOnlyExec, type OwnerOnlyOptions, type OwnerOnlyResult } from './owner-only.js'
 export { _resetRemoteCapabilityCache, _resetRemoteHostBreaker, clearRemoteHostDown, FEEDBACK_SOURCE_CAPABILITY, markRemoteHostDown, remoteHostDownRemainingMs, salvageRemoteRow } from './store/remote-store.js'
 export { buildBatchContradictionPrompt, buildContradictionPrompt, daysApart, domainSegmentsOverlap, engramDate, engramOrigin, getCandidatePairs, getCandidatePairsDetailed, inTemporalDomain, MEASURED_UNDER_CONFIDENCE_CAP, MEASURED_UNDER_DIMENSIONS, measuredUnderDiffers, measuredUnderGateApplies, parseBatchContradictionResponse, parseContradictionResponse, scanForTensions, scopesOverlap, SNAPSHOT_CONFIDENCE_CAP, statementOverlap, subjectsOverlap, temporalDiscountFactor, type CandidatePairOptions, type CandidatePairs, type ContradictionVerdict, type JudgeStatement, type TemporalGateOptions, type TensionPair, type TensionScanOptions, type TensionScanResult, type TensionSkips } from './tensions.js'
-export { checkForUpdate, clearVersionCache, getCachedUpdateCheck, minorVersionsBehind, settleVersionChecks, updateCheckOffline, VERSION_CHECK_FAILURE_TTL_MS, VERSION_CHECK_SUCCESS_TTL_MS, formatUpdateCheckFailure, type VersionCheckResult, type UpdateCheckFailure, type CheckForUpdateOptions } from './version-check.js'
+export { olderOrEqual, parseSemver, plurNpxPin, type McpLaunch } from './mcp-launch.js'
+export { PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate, clearVersionCache, getCachedUpdateCheck, minorVersionsBehind, settleVersionChecks, updateCheckOffline, VERSION_CHECK_FAILURE_TTL_MS, VERSION_CHECK_SUCCESS_TTL_MS, formatUpdateCheckFailure, type VersionCheckResult, type UpdateCheckFailure, type CheckForUpdateOptions } from './version-check.js'
 export { npmLatest, resolveNpmCli, type NpmLatestResult } from './npm-latest.js'
 // Tension lifecycle persistence
 export { TensionCategorySchema, TensionRecordSchema, TensionStatusSchema, type TensionCategory, type TensionRecord, type TensionStatus } from './schemas/tension.js'
 export { categorizeTension, generateTensionId, loadTensions, saveTensions, tensionPairKey } from './tension-store.js'
-// Migration importers — `plur import --from <source> --path <file>`.
+// Migration importers — `plur import --from <source> --file <file>`.
 export { CapabilityCanary, type CanaryStatus, type Capability } from './capability-canary.js'
 export { readCapsule, verifyCapsuleIntegrity, writeCapsule } from './capsule.js'
 export type { ReadCapsuleResult, WriteCapsuleOptions } from './capsule.js'
@@ -471,6 +483,8 @@ export class Plur {
   /** @internal */ _remoteDelivered = new WeakSet<object>()
   /** Which server holds a returned engram, kept per object, never on the row (row fields are content-scanned). */
   /** @internal */ _heldBy = new WeakMap<object, string>()
+  /** Engrams of this process that the server holds for an admin's approval.
+   *  @internal */ _heldForReview = new WeakSet<object>()
   /** @internal */ paths: PlurPaths
   /** @internal */ config: PlurConfig
   /** @internal */ indexedStorage: IndexedStorage | null = null
@@ -756,6 +770,7 @@ export class Plur {
   /** @internal */ readonly _readonly: boolean = false
   /** Who this instance writes for when a call names no actor. */
   /** @internal */ _defaultActor: PinActor | undefined
+  /** @internal */ _defaultRequester: Requester | undefined
   /** Where the user acts on what this instance reports: next steps are worded for it (#1977). */
   /** @internal */ _remedyHost: RemedyHost = 'terminal'
   /** Unsubscribes this instance from its store's id-rename reports; see `close()`. */
@@ -816,6 +831,12 @@ export class Plur {
      */
     actor?: PinActor
     /**
+     * Who reads through this instance when a call names nobody: set by the
+     * surface from its own settings. Absent: `PLUR_AS`, `PLUR_ROLES` (comma
+     * separated) and `PLUR_AGENT`, then the configured identity.
+     */
+    requester?: Requester
+    /**
      * Where the user acts on this instance's next steps (queued writes,
      * needs-action): `terminal` (default) or `claude-desktop`, which the
      * Claude Desktop extension's server passes (#1977).
@@ -871,6 +892,7 @@ export class Plur {
     }
     if (options?.remedyHost) this._remedyHost = options.remedyHost
     this._readonly = options?.readonly === true
+    this._defaultRequester = options?.requester ?? requesterFromEnv()
     if (options?.actor !== undefined) this.setDefaultActor(options.actor)
     const baseStore = options?.store ?? new QueuedYamlStore(this.paths.engrams)
     if (baseStore instanceof QueuedYamlStore) this._queuedStore = baseStore
@@ -1300,7 +1322,7 @@ export class Plur {
     // An unreadable map / unresolvable folder writes NOTHING, an explicit team
     // scope included.
     if (ro.blocked) refuse('blocked')
-    if (context?.visibility === 'private') refuse('private')
+    if (context?.visibility === 'private' || hasRestrictedReaders(context)) refuse('private')
     const target = requested ?? ro.scope
     if (!target) refuse('no-scope')
     // A scope two servers claim is refused by the shared resolver's own error,
@@ -1316,9 +1338,9 @@ export class Plur {
   }
 }
 
-export interface Plur extends StoreIoMethods, RoutingMethods, ProvenanceIdentityMethods, LearnDedupMethods, ScopeGuardsMethods, LearnMethods, RecallMethods, OutboxMethods, RemoteResultsMethods, InjectionMethods, FeedbackPinMethods, ForgetRescopeMethods, MaintenanceMethods, StatusReportMethods, TensionsMethods, ConfigStoresMethods, FoldersPolicyMethods, DiscoveryMethods, ConsolidationMethods, PinningMethods, EnrichmentMethods, ExtensionMethods {}
+export interface Plur extends StoreIoMethods, RoutingMethods, ProvenanceIdentityMethods, LearnDedupMethods, ScopeGuardsMethods, LearnMethods, RecallMethods, OutboxMethods, RemoteResultsMethods, InjectionMethods, FeedbackPinMethods, ForgetRescopeMethods, MaintenanceMethods, StatusReportMethods, TensionsMethods, ConfigStoresMethods, FoldersPolicyMethods, DiscoveryMethods, ConsolidationMethods, PinningMethods, EnrichmentMethods, ExtensionMethods, ServingMethods, ForgetMatchingMethods, UserFactsMethods {}
 
-for (const methods of [storeIoMethods, routingMethods, provenanceIdentityMethods, learnDedupMethods, scopeGuardsMethods, learnMethods, recallMethods, outboxMethods, remoteResultsMethods, injectionMethods, feedbackPinMethods, forgetRescopeMethods, maintenanceMethods, statusReportMethods, tensionsMethods, configStoresMethods, foldersPolicyMethods, discoveryMethods, consolidationMethods, pinningMethods, enrichmentMethods, extensionMethods]) {
+for (const methods of [storeIoMethods, routingMethods, provenanceIdentityMethods, learnDedupMethods, scopeGuardsMethods, learnMethods, recallMethods, outboxMethods, remoteResultsMethods, injectionMethods, feedbackPinMethods, forgetRescopeMethods, maintenanceMethods, statusReportMethods, tensionsMethods, configStoresMethods, foldersPolicyMethods, discoveryMethods, consolidationMethods, pinningMethods, enrichmentMethods, extensionMethods, servingMethods, forgetMatchingMethods, userFactsMethods]) {
   for (const [name, fn] of Object.entries(methods)) {
     Object.defineProperty(Plur.prototype, name, { value: fn, writable: true, enumerable: false, configurable: true })
   }

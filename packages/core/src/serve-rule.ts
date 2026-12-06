@@ -10,6 +10,7 @@
  * here: this module only says what may be served.
  * @module
  */
+import type { Readers } from './readers.js'
 import type { Engram } from './schemas/engram.js'
 import { isScopeWithin, scopeAllowFilter } from './scope-util.js'
 import { evaluationInstant, isExpired, isExpiredBeyondGrace, isNotYetValid } from './validity.js'
@@ -41,16 +42,15 @@ export interface Requester {
   owner?: boolean
 }
 
-/** Who may read a memory inside its scope. Absent means everyone in the scope. */
-export interface Readers { mode: 'author' | 'named' | 'scope'; principals?: string[]; roles?: string[] }
+export type { Readers }
 
 /** One suppressed content hash in one scope. */
 export interface SuppressedHash { scope: string; hash: string }
 
 /** Facts about other rows, gathered once per request by the caller. */
 export interface ServeContext {
-  /** True when this stored hash is suppressed in this scope. Matching is the caller's exact hash comparison. */
-  suppressed?: (scope: string, contentHash: string | undefined) => boolean
+  /** True when this memory is suppressed in this scope, by its stored hash or by its text. Matching is the caller's. */
+  suppressed?: (scope: string, contentHash: string | undefined, engram: ServableEngram) => boolean
   /** The same fact as data (exact scope, exact hash), which a storage backend can put in a query. */
   suppressedHashes?: readonly SuppressedHash[]
   /**
@@ -341,12 +341,12 @@ export function compileServe(req: ServeRequest): (e: ServableEngram) => ServeDec
       }
     }
 
-    // 3. Suppressed content, by its stored hash.
+    // 3. Suppressed content.
     const hash: unknown = e.content_hash
     if (!absent(hash) && !isString(hash)) return UNREADABLE
     if (act.suppressed !== 'allow') {
       const h = isString(hash) ? hash : undefined
-      if (suppressedFn !== null && suppressedFn(scope, h)) return REFUSED.suppressed
+      if (suppressedFn !== null && suppressedFn(scope, h, e)) return REFUSED.suppressed
       if (suppressedIn !== null && h !== undefined && suppressedIn.get(scope)?.has(h)) return REFUSED.suppressed
     }
 
@@ -440,6 +440,22 @@ export function compileServe(req: ServeRequest): (e: ServableEngram) => ServeDec
  */
 export function decideServe(e: ServableEngram, req: ServeRequest): ServeDecision {
   return compileServe(req)(e)
+}
+
+/** A request that also knows the rows around a memory: what replaced it, and what it lost to. */
+export function withReplacements(
+  request: ServeRequest,
+  resolve: (id: string) => Engram | undefined,
+  told: ReadonlyMap<string, readonly string[]>,
+  lost: ReadonlyMap<string, readonly string[]> | undefined,
+): ServeRequest {
+  const replacedBy: ServeContext['replacedBy'] = id => {
+    const ids = told.get(id)
+    if (ids) return { ids, why: 'superseded' }
+    const winners = lost?.get(id)
+    return winners && { ids: winners, why: 'tension' }
+  }
+  return { ...request, context: { ...request.context, resolve: id => resolve(id) as ServableEngram | undefined, replacedBy } }
 }
 
 /**

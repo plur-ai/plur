@@ -43,7 +43,7 @@ function shippedFolder(dir: string): string {
 }
 
 const init = (cwd: string, extraEnv: NodeJS.ProcessEnv = {}) =>
-  cli(['init', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--no-opencode'], cwd, extraEnv)
+  cli(['init', '--claude', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--no-opencode'], cwd, extraEnv)
 
 function expectNoDecision(dir: string, out: string) {
   expect(text(join(plurRoot, 'folders.yaml'))).not.toContain(dir)
@@ -54,7 +54,8 @@ function expectNoDecision(dir: string, out: string) {
 }
 
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), 'plur-audit024-f6-')))
+  // native: PLUR records the long form of a Windows 8.3 path (C:\Users\RUNNER~1).
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), 'plur-audit024-f6-')))
   home = join(base, 'home'); plurRoot = join(home, '.plur')
   mkdirSync(plurRoot, { recursive: true }); mkdirSync(join(base, 'tmp'))
   env = {

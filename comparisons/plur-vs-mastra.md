@@ -29,7 +29,7 @@ your memory must be framework-agnostic and portable — shared across multiple t
 ## Install PLUR
 
 ```
-npx @plur-ai/mcp init      # Claude Code / Cursor / Windsurf (any MCP client)
+npx @plur-ai/plur init     # Claude Code / Cursor / Windsurf (any MCP client)
 openclaw plugins install @plur-ai/claw && openclaw gateway --force   # OpenClaw
 pip install plur-hermes    # Hermes Agent (Python)
 ```

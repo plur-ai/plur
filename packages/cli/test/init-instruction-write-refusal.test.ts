@@ -22,7 +22,7 @@ describe('plur init and a CLAUDE.md it must not write', () => {
   it('a dangling symlink is left as it is, and init says so', () => {
     const link = join(home, 'CLAUDE.md')
     symlinkSync(join(home, 'notes', 'missing.md'), link)
-    const out = execSync('node ' + CLI + ' init --global --no-desktop --no-codex --no-opencode', {
+    const out = execSync('node ' + CLI + ' init --project --no-desktop --no-codex --no-opencode', {
       encoding: 'utf-8', timeout: 60000, env: isolatedHomeEnv(home), cwd: home,
     })
     expect(lstatSync(link).isSymbolicLink()).toBe(true)

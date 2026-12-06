@@ -3,31 +3,53 @@
 PLUR is a local-first shared-memory MCP server. Engrams (memories) are stored as
 plain YAML under `~/.plur/`. No account, no API key, nothing phones home.
 
-## One-command setup (recommended)
+## Setup (recommended)
 
 ```
-npx -y @plur-ai/mcp init
+npm install -g @plur-ai/plur
+plur init
 ```
 
-`init` writes the MCP server entry into the caller's config and creates `~/.plur/`.
+`plur init` sets up the editors it finds (Claude Code, Claude Desktop, Cursor,
+Codex, Antigravity, opencode), creates `~/.plur/` and installs the embedding
+library. `plur uninstall` takes it back out.
+
+If npm's global folder needs root (`EACCES`), do not use sudo. Once:
+`npm config set prefix ~/.local`, and have `~/.local/bin` on PATH.
 
 ## Manual MCP config
 
-Add this server to the MCP settings (for Cline: `cline_mcp_settings.json`):
+For a client `plur init` does not set up (for Cline: `cline_mcp_settings.json`),
+use the launcher `plur init` installed, with its full path:
+
+```json
+{
+  "mcpServers": {
+    "plur": {
+      "command": "/home/you/.plur/bin/plur-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+Without a global install, use npx with an exact version, the output of
+`npm view @plur-ai/plur version`. An entry without one is resolved again on
+every release and can fail while npx replaces its cache.
 
 ```json
 {
   "mcpServers": {
     "plur": {
       "command": "npx",
-      "args": ["-y", "@plur-ai/mcp"]
+      "args": ["-y", "@plur-ai/plur@<version>", "mcp"]
     }
   }
 }
 ```
 
-- **Command:** `npx -y @plur-ai/mcp` (stdio transport)
-- **Env vars:** none required. Optional: `PLUR_HOME` to relocate the store (default `~/.plur`).
+- **Transport:** stdio.
+- **Env vars:** none required. Optional: `PLUR_PATH` to relocate the store (default `~/.plur`).
 - **Requirements:** Node.js 22.13+.
 
 ## Verify

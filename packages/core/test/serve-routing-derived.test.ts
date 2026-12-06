@@ -32,9 +32,9 @@ describe('derived text follows the serving rule', () => {
   }
 
   it('a confirmed contradiction with a forgotten side injects none of the forgotten text', async () => {
-    const { a, b } = await contradiction()
+    const { a, b, tension } = await contradiction()
     const before = await plur.inject('where is the cellar key at the inn')
-    expect(before.warnings?.join(' '), 'precondition: the contradiction warns while both stand').toContain('cellar key hangs')
+    expect(before.warnings?.join(' '), 'precondition: the contradiction warns while both stand').toContain(tension)
     await plur.forget(a.id, 'x', { force: true })
     const after = await plur.inject('where is the cellar key at the inn')
     expect(after.injected_ids).toContain(b.id)
@@ -115,7 +115,7 @@ describe('derived text follows the serving rule', () => {
     const old = await plur.learn('Ovens preheat for five minutes', pub)
     await plur.learn('Ovens preheat for twelve minutes on Sundays', { ...pub, supersedes: [old.id] })
     const gone = await plur.learn(SAID, pub)
-    const rows = await plur.list()
+    const rows = await plur.list({ include_replaced: true })
     await plur.forget(gone.id, 'x', { force: true })
     const out = join(dir, 'out-pack')
     const result = plur.exportPack([...rows.filter(e => e.id !== gone.id), (await plur.rowForChange(gone.id))!], out,

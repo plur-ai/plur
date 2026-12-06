@@ -101,7 +101,7 @@ describe('plur-mcp init registers in ~/.claude.json (#1561)', { timeout: 300_000
     expect(readFileSync(userConfig(), 'utf8')).toBe(u1)
     expect(readFileSync(legacyFile(), 'utf8')).toBe(l1)
     expect([...backups(home, '.claude.json'), ...backups(join(home, '.claude'), 'mcp.json')]).toEqual(b1)
-    expect(out).toMatch(/MCP:\s+already registered/)
+    expect(out).toMatch(/MCP server \(plur\): already registered/)
   })
 
   it('an unparseable ~/.claude.json is refused; neither file is touched', () => {
@@ -113,6 +113,6 @@ describe('plur-mcp init registers in ~/.claude.json (#1561)', { timeout: 300_000
     const out = init(false)
     expect(readFileSync(userConfig(), 'utf8')).toBe(broken)
     expect(read(legacyFile()).mcpServers.plur).toEqual({ command: '/opt/plur-mcp', args: [] })
-    expect(out).toMatch(/MCP:\s+not registered/)
+    expect(out).toMatch(/MCP server \(plur\): not registered/)
   })
 })
