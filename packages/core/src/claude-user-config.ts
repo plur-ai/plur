@@ -4,6 +4,7 @@ import {
 } from 'fs'
 import { basename, dirname, join } from 'path'
 import { randomBytes } from 'crypto'
+import { credentialFileMode } from './credential-mode.js'
 import { backupPath } from './instruction-section.js'
 
 /**
@@ -171,14 +172,15 @@ export function registerClaudeUserMcp(opts: RegisterClaudeUserMcpOptions): Regis
     if (!a.changed) return done(a.status, a.label, null)
 
     const dir = dirname(target)
-    const mode = Number(before.mode) & 0o7777
+    const next = serialize(p.config)
+    const mode = credentialFileMode(target, next) ?? (Number(before.mode) & 0o7777)
     const tmp = join(dir, `.${basename(target)}.plur-tmp-${process.pid}-${randomBytes(4).toString('hex')}`)
     const backup = backupPath(target)
     const cleanup = () => {
       for (const f of [tmp, backup]) { try { unlinkSync(f) } catch { /* not there */ } }
     }
     try {
-      writeFileSync(tmp, serialize(p.config), { flag: 'wx', mode })
+      writeFileSync(tmp, next, { flag: 'wx', mode })
       chmodSync(tmp, mode)
       syncFile(tmp)
       writeFileSync(backup, raw, { flag: 'wx', mode: 0o600 })

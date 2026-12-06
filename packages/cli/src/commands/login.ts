@@ -5,6 +5,7 @@ import {
   doctorRemoteRemediation, normalizeEndpointUrl, redactToken, detectPlurStorage, PersonalScopeTakenError,
   resolveScopeTarget, loadConfig, deviceSignIn, openUrl,
   type RemoteHealth, type DeviceSignInResult,
+  describeHeldClaims,
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { outputText, outputInfo, outputError, outputJson, shouldOutputJson } from '../output.js'
@@ -232,7 +233,7 @@ export function buildStatusReport(
             ? { probed: true, reachable: true, ...(h.reason ? { reason: h.reason } : {}) }
             : { probed: true, reachable: false, ...(h.reason ? { reason: h.reason } : {}) }
     // An unset token_env variable is fixed by setting it, not by re-authenticating.
-    const remediation = h.tokenEnvUnset
+    const remediation = h.misconfigured ? `${h.reason}.` : h.tokenEnvUnset
       ? `Set the environment variable ${h.tokenEnvUnset} where PLUR runs — it holds the token for ${normalizeEndpointUrl(h.url)}.`
       : remediationFor(status, h.url, h.tokenExpiresInDays)
     return {
@@ -487,6 +488,10 @@ async function runSignIn(origin: string, parsed: ParsedArgs, flags: GlobalFlags)
   const d = discovery[0]
   if (d?.status === 'ok' || d?.status === 'degraded') {
     say(`Scopes: ${d.scopes.length ? d.scopes.join(', ') : '(none yet)'}`)
+    if (d.accepted?.git_host && d.accepted.git_groups.length) {
+      say(`Repositories: this server may take saves from ${d.accepted.git_groups.map(g => `${d.accepted!.git_host}/${g}/…`).join(', ')}, in folders you trust. Another host or group needs your yes.`)
+    }
+    for (const line of describeHeldClaims(plur.heldServerClaims())) say(line)
   } else if (d?.status === 'not_synced') {
     say('Your account is not in the server\'s graph yet; its scopes will be fetched at a later session start.')
   } else {

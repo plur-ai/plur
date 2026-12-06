@@ -4,6 +4,7 @@ import { type OutboxSummary } from '../outbox-health.js'
 import type { PlurConfig } from '../schemas/config.js'
 import { type StoreUpkeep } from '../store-upkeep.js'
 import { type ScopeMetadata } from '../schemas/scope-metadata.js'
+import type { AcceptedClaims, HeldServerClaims } from '../server-claims.js'
 import { type DiscoveryStatus, type ScopeRejection } from '../server-discovery.js'
 import { DEFAULT_REMOTE_WRITE_TIMEOUT_MS } from './helpers.js'
 import type { ChangeRecord } from '../change-journal.js'
@@ -94,6 +95,8 @@ export interface StatusResult {
    * artifact rather than throw, since MCP `session_start` awaits it.
    */
   store_errors?: Record<string, string>
+  /** What team servers claim beyond what the owner accepted at sign-in; absent when nothing. */
+  held_server_claims?: HeldServerClaims[]
   /** @deprecated Use `store_errors.packs`. Kept so existing readers still work. */
   pack_registry_error?: string
   /**
@@ -169,6 +172,8 @@ export interface ServerDiscoveryOutcome {
   rejected: ScopeRejection[]
   /** `pinned_scopes` the server's list does not name (they stay registered). */
   pinned_unlisted: string[]
+  /** What the owner has accepted from this server (server-claims.ts), after this refresh. */
+  accepted?: AcceptedClaims
   username?: string
   error?: string
 }
@@ -188,6 +193,8 @@ export interface RemoteHealth {
   scopes: string[]
   /** 'ok' = /me succeeded; 'auth_expired' = 401/403 or JWT exp passed; 'unreachable' = network/timeout/5xx. */
   status: 'ok' | 'auth_expired' | 'unreachable'
+  /** The store's address or key has to be changed on this machine (plain http, a redirect); `reason` says what. */
+  misconfigured?: true
   /** True only for status 'ok'. */
   ok: boolean
   /**
@@ -247,6 +254,8 @@ export interface RescopeOptions {
    * Ignored for local (in-place) rescopes — those move the row, nothing to keep.
    */
   keep_local?: boolean
+  /** The owner confirmed moving a locked memory; see locked.ts. Without it one is refused (`refused_locked`). */
+  ownerConfirmed?: boolean
   /** Report what WOULD happen without mutating anything, local or remote. */
   dry_run?: boolean
   /**
@@ -350,6 +359,8 @@ export interface RescopeResult {
   dry_run?: boolean
   /** The error is the stored-private refusal: `include_private` sends it. */
   refused_private?: true
+  /** Refused because the memory is locked and the owner has not confirmed the move. */
+  refused_locked?: true
   /**
    * Set when the source carried a PENDING outbox delivery that the rescope
    * cancelled.
@@ -395,6 +406,8 @@ export interface LearnRoutedOptions {
    * {@link DEFAULT_REMOTE_WRITE_TIMEOUT_MS}.
    */
   remoteTimeoutMs?: number
+  /** The owner confirmed that this memory replaces a locked one; see locked.ts. */
+  ownerConfirmed?: boolean
 }
 
 

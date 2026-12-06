@@ -35,7 +35,7 @@ import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
 import { inspectExtensions } from '@plur-ai/core'
 import yaml from 'js-yaml'
-import { computeContentHash, describeLeftovers, inspectStoreUpkeep, type StoreUpkeep, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
+import { describeHeldClaims, type HeldServerClaims, computeContentHash, describeLeftovers, inspectStoreUpkeep, type StoreUpkeep, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
 import { readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
 import type { ServerStoreCheck } from '@plur-ai/core'
@@ -241,6 +241,8 @@ interface DoctorReport {
    * The server is named by origin only. Advisory: does not fail the check.
    */
   legacyScopeEntries: Array<{ server: string; scopes: string[] }>
+  /** What team servers claim beyond what the owner accepted at sign-in. */
+  heldServerClaims?: HeldServerClaims[]
   /**
    * Store entries in config.yaml that look configured but do not work as
    * written (#1968): two entries for one server serving the same scope, a key
@@ -702,6 +704,14 @@ function findLegacyScopeEntries(flags: GlobalFlags): DoctorReport['legacyScopeEn
   }
 }
 
+function findHeldServerClaims(flags: GlobalFlags): HeldServerClaims[] {
+  let plur: ReturnType<typeof createPlur> | undefined
+  try {
+    plur = createPlur(flags, { readonly: true, autoDiscover: false })
+    return plur.heldServerClaims()
+  } catch { return [] } finally { plur?.close() }
+}
+
 /** The doctor text for `findLegacyScopeEntries`; empty when there is nothing to say. */
 export function legacyScopeEntryLines(found: DoctorReport['legacyScopeEntries']): string[] {
   const lines: string[] = []
@@ -922,6 +932,8 @@ async function checkScopeStores(flags: GlobalFlags, rawStores: unknown[], skip: 
       else if (h.status === 'auth_expired') rows.push({ ...row, result: 'fail', detail: h.tokenEnvUnset
         ? `its key variable ${h.tokenEnvUnset} is unset`
         : typeof h.tokenExpiresInDays === 'number' && h.tokenExpiresInDays < 0 ? 'the key has expired' : 'the server refused the key' })
+      // Core's own wording (authenticated-fetch.ts): origins only.
+      else if (h.misconfigured) rows.push({ ...row, result: 'fail', detail: h.reason ?? 'its address or key has to be changed in config.yaml' })
       else rows.push({ ...row, result: 'could-not-check', detail: 'the server could not be reached or did not answer in time' })
     }
     for (const [key, r] of endpoints) {
@@ -2050,7 +2062,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
 
     return {
       configs, hooksInstalled, mcpRegistered, claudeCodeMcp, datacoreCollision, staleNpxHooks, ...(staleEventTimeouts.length ? { staleEventTimeouts } : {}), staleNpxMcp, brokenNodeMcp,
-      legacyScopeEntries, storeProblems, versionSplit, remoteStores,
+      legacyScopeEntries, heldServerClaims: findHeldServerClaims(flags), storeProblems, versionSplit, remoteStores,
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
@@ -2435,6 +2447,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   }
 
   for (const line of legacyScopeEntryLines(report.legacyScopeEntries ?? [])) outputText(line)
+  for (const line of describeHeldClaims(report.heldServerClaims ?? [])) outputText(`\n⚠  ${line}`)
 
   // #1968: entries that look configured but do not work as written.
   for (const p of report.storeProblems ?? []) {

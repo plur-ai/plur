@@ -12,6 +12,7 @@ import {
   plurRoot,
   AddRemoteStoreError, FolderMapError, canonicalize, coversHomeOrRoot, findProjectConfigPath, folderMapProblem, readProjectConfigFromPath,
   normalizeEndpointUrl, redactToken, redactTokenDeep, type FolderPolicy, type OwnerTerminalPass,
+  authenticatedFetch, RemoteConfigurationError,
 } from '@plur-ai/core'
 
 /**
@@ -428,16 +429,18 @@ interface ServedStore {
   reason?: string
   /** The variable holding the token is unset; nothing was sent. */
   token_env_unset?: string
+  /** The address or key has to be changed here; `reason` says what. */
+  needs_action?: true
 }
 
 /** GET <origin>/api/v1/me for a `.plur.yaml` remote (its token is not in config.yaml). */
-async function probeLegacy(url: string, token: string): Promise<Pick<ServedStore, 'ok' | 'status' | 'username' | 'reason'>> {
+async function probeLegacy(url: string, token: string): Promise<Pick<ServedStore, 'ok' | 'status' | 'username' | 'reason' | 'needs_action'>> {
   let base: string
   try { base = new URL(url).origin } catch { return { ok: false, status: 'unreachable', reason: 'invalid URL' } }
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 5000)
   try {
-    const r = await fetch(`${base}/api/v1/me`, {
+    const r = await authenticatedFetch(`${base}/api/v1/me`, {
       signal: ctrl.signal,
       headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
     })
@@ -447,7 +450,8 @@ async function probeLegacy(url: string, token: string): Promise<Pick<ServedStore
     const username = safeUsername(data.username)
     return { ok: true, status: 'ok', ...(username ? { username } : {}) }
   } catch (err) {
-    return { ok: false, status: 'unreachable', reason: err instanceof Error ? err.message : String(err) }
+    return { ok: false, status: 'unreachable', reason: err instanceof Error ? err.message : String(err),
+      ...(err instanceof RemoteConfigurationError ? { needs_action: true as const } : {}) }
   } finally {
     clearTimeout(timer)
   }
@@ -480,6 +484,7 @@ async function show(flags: GlobalFlags): Promise<void> {
           url: h.url, scope: policy.scope, source: 'config', ok: h.ok, status: h.status,
           ...(safeUsername(h.username) ? { username: safeUsername(h.username) } : {}),
           ...(h.reason ? { reason: h.reason } : {}),
+          ...(h.misconfigured ? { needs_action: true as const } : {}),
           ...(h.tokenEnvUnset ? { token_env_unset: h.tokenEnvUnset } : {}),
         })
       }
@@ -540,6 +545,7 @@ async function show(flags: GlobalFlags): Promise<void> {
       if (s.ok) lines.push(`  ✓ ${where} — reachable${s.username ? ` as ${s.username}` : ''}`)
       else if (s.token_env_unset) lines.push(`  ✗ ${where} — no token: ${s.reason ?? `set ${s.token_env_unset} where PLUR runs`}`)
       else if (s.status === 'auth_expired') lines.push(`  ✗ ${where} — token rejected${s.reason ? `: ${s.reason}` : ''}`)
+      else if (s.needs_action) lines.push(`  ✗ ${where} — needs action: ${s.reason}`)
       else lines.push(`  ✗ ${where} — unreachable${s.reason ? `: ${s.reason}` : ''}`)
     }
   }

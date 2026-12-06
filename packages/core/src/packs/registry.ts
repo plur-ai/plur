@@ -30,6 +30,8 @@ export interface RegistryEntry {
    * changes made before it. A reinstall writes a fresh row without it.
    */
   integrity_carried_from?: 'v1'
+  /** Installed with `allowInjection`: the read paths keep its instruction-like text (`guardPackRows`). */
+  injection_allowed?: true
   /**
   /**
    * Set on a legacy row (no `dir`) when a pack that could have owned it was

@@ -166,6 +166,11 @@ function classifyForTerminal(input: OutboxFailureInput): OutboxVerdict {
 
   const kind = recordedFailureKind(input)
   if (kind === undefined) return { state: 'retrying' }
+  // Our own wording (authenticated-fetch.ts), recorded with the attempt: it names the store and the fix.
+  const address = kind === 'local' ? /^the team store \S+ (?:uses plain http|redirects to )/.exec(input.last_error ?? '') : null
+  if (address) {
+    return { state: 'needs_action', reason: input.last_error!, next_step: `correct the url of the ${scope} store in config.yaml, ${retry}` }
+  }
   const status = typeof input.last_status === 'number' ? input.last_status
     : input.last_failure === undefined ? statusFromErrorText(input.last_error) : undefined
   const said = status === undefined ? '' : ` (${status})`

@@ -11,7 +11,7 @@ import {
     remoteRecall,
     resolveRecallDeadlineMs,
     resolveRemoteRecallTimeoutMs, scopeOrg, MAX_REMOTE_QUERY_CHARS,
-    settleBy,
+    settleBy, withoutShadowingRows,
     type RecallRemoteReport, type RecallRemoteSkip,
     type RemoteRecallHost, type RemoteRecallResult,
     type RemoteStoreStatusEntry
@@ -86,6 +86,10 @@ export interface RemoteResultsMethods {
    *  else now + `deadline_ms` (env and default as {@link resolveRecallDeadlineMs}). */
   /** @internal */
   _recallDeadlineAt(options?: { deadline_ms?: number; deadline_at?: number }): number
+
+  /** `rows` without the server rows whose id a memory of the primary store has. */
+  /** @internal */
+  _withoutPrimaryShadows(rows: Engram[]): Promise<Engram[]>
 
   /**
    * Merge the remote leg into a local result set via RRF. Server rows go
@@ -369,12 +373,19 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     return Date.now() + resolveRecallDeadlineMs(options?.deadline_ms)
   },
 
+  async _withoutPrimaryShadows(rows: Engram[]): Promise<Engram[]> {
+    const ids = rows.filter(e => (e as { _fromRemoteStore?: unknown })._fromRemoteStore === true).map(e => e.id)
+    if (ids.length === 0) return rows
+    const primary = this._primaryStore.loadByIds ? await this._primaryStore.loadByIds(ids) : await this._loadCached(this.paths.engrams)
+    return withoutShadowingRows(rows, primary)
+  },
+
   async _mergeRemoteRecall(local: Engram[], remotePromise: (Promise<RemoteRecallResult> & { hostUrls?: string[]; skipped?: RecallRemoteSkip }) | null, options: (RecallOptions & { include_expired?: boolean }) | undefined, limit: number, deadlineAt: number = Infinity): Promise<{ engrams: Engram[]; remote: RecallRemoteReport }> {
     // Team rows from a warm cache sit among the local results.
     this._noteSeenRows(local)
     const { result: remote, report } = await this._awaitRemote(remotePromise, deadlineAt)
     if (!remote) return { engrams: local, remote: report }
-    const rows = this._filterRemoteRows(remote.engrams, options)
+    const rows = withoutShadowingRows(await this._withoutPrimaryShadows(this._filterRemoteRows(remote.engrams, options)), local)
     if (rows.length === 0) return { engrams: local, remote: report }
     const merged = pgliteRrfMerge([rows, local]).slice(0, limit)
     // Every live remote row returned, by the server id it carries.
@@ -420,6 +431,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
         host: normalizeEndpointUrl(o.url),
         ...(this._enterpriseRecoveryEndpoint(o.url) ? { enterprise: true } : {}),
         status: o.state,
+        ...(o.state === 'misconfigured' && o.detail ? { detail: o.detail } : {}),
         ...(o.dropped_scopes && o.dropped_scopes.length > 0 ? { dropped_scopes: o.dropped_scopes } : {}),
         ms: o.ms,
         count: o.count,
@@ -463,7 +475,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     // Delegates to the SAME loader `_loadAllEngrams` uses, so remote stores,
     // id namespacing, scope narrowing and the containment guard cannot drift
     // between the pushdown path and every other read path.
-    let filtered = (await this._loadSecondaryAndPacks()).filter(e => e.status === 'active')
+    let filtered = (await this._withoutPrimaryShadows(withoutShadowingRows(await this._loadSecondaryAndPacks()))).filter(e => e.status === 'active')
     if (options?.scopes !== undefined) {
       const allowed = scopeAllowFilter(options.scopes)
       filtered = filtered.filter(e => allowed(e.scope))

@@ -106,6 +106,8 @@ export {
     type OwnerConfirmation, type OwnerRefusalReason, type OwnerTerminalIO, type OwnerTerminalPass, type OwnerTerminalRefusal,
     type OwnerTerminalRequest, type OwnerTerminalState,
 } from './owner-gate.js'
+// Locked memories: changed only with the owner's confirmation. See locked.ts.
+export { isLockedMemoryError, isOwnerLocked, LockedMemoryError, type OwnerConfirmedOption } from './locked.js'
 // Folder map — the user's on/off/ask, default scope and trust
 // decisions per folder, in <PLUR home>/folders.yaml. See folders.ts.
 export {
@@ -204,8 +206,9 @@ export type {
   WriteAdmission, WriteAdmitted, WriteChange, WriteChangeKind, WriteOperation, WritePolicy, WriteRefusalCode, WriteRefused, WriteRequest,
 } from './write-gate.js'
 export type { FindingKind, RecordFinding } from './secrets.js'
-export { buildSessionManifest, canonicalManifestBytes, computeRecordHash, RECORD_HASH_FIELDS, SESSION_MANIFEST_SCHEMA, verifySessionManifest, type ManifestCheck, type ManifestEntry, type ManifestRole, type ManifestVerification, type SessionManifest, type WormPutResult, type WormStore } from './session-manifest.js'
+export { buildSessionManifest, canonicalManifestBytes, computeRecordHash, computeRecordHashV1, RECORD_HASH_FIELDS, SESSION_MANIFEST_SCHEMA, SESSION_MANIFEST_SCHEMA_V1, verifySessionManifest, type ManifestCheck, type ManifestEntry, type ManifestRole, type ManifestVerification, type SessionManifest, type WormPutResult, type WormStore } from './session-manifest.js'
 export { resolveScopeTarget, ScopeConflictError, type ScopeTarget } from './store-resolver.js'
+export { authenticatedFetch, RemoteConfigurationError } from './store/authenticated-fetch.js'
 export { RemoteHttpError, TOKEN_ENV_UNSET_RE, tokenEnvUnsetDetail, TokenEnvUnsetError, tokenEnvUnsetFix, tokenEnvUnsetMessage } from './store/remote-store.js'
 export { autoSummary, generateSummary, needsSummary } from './summary.js'
 
@@ -313,6 +316,8 @@ export { hashStoreFile, verifyChain, type BreakReason, type ChainBreak, type Cha
  * that hold a secret (the installer's backups and key file reuse them).
  */
 export { writeConfigFile } from './config-file.js'
+export { describeHeldClaims, type HeldServerClaims } from './server-claims.js'
+export { credentialFileMode } from './credential-mode.js'
 export { offlineByEnv, offlineInferred, offlineNow, updateCheckDisabledByEnv } from './offline.js'
 export { checkOwnerOnly, currentWindowsAccount, currentWindowsSid, defaultOwnerOnlyExec, protectOwnerOnly, windowsSystemRoot, windowsSystemTool, type OwnerOnlyCheck, type OwnerOnlyExec, type OwnerOnlyOptions, type OwnerOnlyResult } from './owner-only.js'
 export { _resetRemoteCapabilityCache, _resetRemoteHostBreaker, clearRemoteHostDown, FEEDBACK_SOURCE_CAPABILITY, markRemoteHostDown, remoteHostDownRemainingMs, salvageRemoteRow } from './store/remote-store.js'
@@ -596,6 +601,8 @@ export class Plur {
    * when the instance starts. Unscoped writes go to it ahead of the session
    * scope and auto-routing; see `_guardSensitiveScope`.
    */
+  /** Servers registered on this instance whose sign-in answer has not been fetched yet (normalized url). */
+  /** @internal */ readonly _signedInServers: Set<string> = new Set()
   /** @internal */ readonly _operatorScope: string | null = readOperatorScope()
   /**
    * The calling client for the current request, per instance (#1470). Entered

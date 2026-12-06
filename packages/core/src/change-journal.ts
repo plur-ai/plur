@@ -182,6 +182,8 @@ export interface UndoChangeOptions {
    * to make every field count.
    */
   ignoreFields?: readonly string[]
+  /** The owner confirmed an undo that changes a locked memory; see locked.ts. */
+  ownerConfirmed?: boolean
 }
 
 /** Base class for change journal errors. */

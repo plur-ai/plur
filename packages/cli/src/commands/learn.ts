@@ -1,3 +1,4 @@
+import { withLockedConfirmation } from '../lib/locked-confirm.js'
 import { scopeArg } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
@@ -232,7 +233,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // into large stores, leave the store lock behind, and exit before core's
   // outbox fallback runs. A server that does not answer in time takes the
   // outbox; this awaits whatever core does. Exit 1 only when core throws.
-  const engram = await plur.learnRouted(statement, ctx, { remoteTimeoutMs: REMOTE_WRITE_TIMEOUT_MS })
+  const engram = await withLockedConfirmation(ownerConfirmed => plur.learnRouted(statement, ctx, { remoteTimeoutMs: REMOTE_WRITE_TIMEOUT_MS, ownerConfirmed }))
 
   // Where the engram went — remote, outbox or local. A shared scope that
   // stayed local also carries a warning, because nothing else would tell the

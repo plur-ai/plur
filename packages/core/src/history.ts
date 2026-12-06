@@ -7,7 +7,7 @@ import { dirname, join } from 'path'
 import { createHash } from 'crypto'
 // session-manifest imports this module too; the cycle is safe because the
 // record hash is only called at checkpoint time, after both have loaded.
-import { computeRecordHash } from './session-manifest.js'
+import { computeRecordHashV1 } from './session-manifest.js'
 import type { Engram } from './schemas/engram.js'
 
 export interface HistoryEvent {
@@ -834,7 +834,7 @@ export function attestStore(engramsPath: string): { store_hash: string; engram_c
   // Hash parsed CONTENT, not bytes, so the digest is stable across line
   // endings, emitter and platform. Relies on sortKeysDeep honouring toJSON
   // (js-yaml yields Date objects). Each engram reduces to id, status and its
-  // record hash (`computeRecordHash`), never usage counters, so ordinary
+  // record hash (`computeRecordHashV1`), never usage counters, so ordinary
   // recall/feedback does not make `plur verify` report BROKEN.
   const parsed = yaml.load(raw)
   const engram_count = countActive(parsed, engramsPath)
@@ -876,7 +876,7 @@ function storeRecords(parsed: unknown): Array<{ id: string; status: string; reco
   if (!Array.isArray(list)) return []
   return list
     .filter((e): e is Record<string, unknown> => e !== null && typeof e === 'object')
-    .map(e => ({ id: String(e.id ?? ''), status: String(e.status ?? 'active'), record: computeRecordHash(e as unknown as Engram) }))
+    .map(e => ({ id: String(e.id ?? ''), status: String(e.status ?? 'active'), record: computeRecordHashV1(e as unknown as Engram) }))
 }
 
 /**

@@ -1,4 +1,5 @@
 import { findSameContent, sameContent } from '../content-hash.js'
+import { AUTO_LOCK_REASON_PREFIX, isOwnerLocked } from '../locked.js'
 import { engramIdDatePrefix, generateEngramId } from '../engrams.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
@@ -294,7 +295,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       e.commitment = this._stepCommitment(e.commitment, lockBlocked)
       if (e.commitment === 'locked' && !e.locked_at) {
         e.locked_at = lockedAt
-        e.locked_reason = `Auto-locked: cross-scope recurrence detected (${count}x)`
+        e.locked_reason = `${AUTO_LOCK_REASON_PREFIX}${count}x)`
       }
     }
 
@@ -437,7 +438,8 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
         //
         // Never widen an engram bound for a team store (including a row that
         // still carries `_outbox`, queued under its current scope).
-        if (isSharedScope(e.scope) && !this._isTeamStoreBound(e)) e.scope = 'global'
+        // A memory the owner locked keeps the scope they gave it.
+        if (!isOwnerLocked(e) && isSharedScope(e.scope) && !this._isTeamStoreBound(e)) e.scope = 'global'
         if (e.commitment !== 'locked') {
           // Forward-only ladder: exploring → leaning → decided → locked, capped
           // by `recurrence.max_commitment` — team validations included.
@@ -447,7 +449,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
           }
           if (e.commitment === 'locked' && !e.locked_at) {
             e.locked_at = lockedAt
-            e.locked_reason = `Auto-locked: cross-scope recurrence detected (${newRecurrence}x)`
+            e.locked_reason = `${AUTO_LOCK_REASON_PREFIX}${newRecurrence}x)`
           }
         }
       }

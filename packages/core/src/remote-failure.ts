@@ -9,13 +9,14 @@
  * queued write (`last_status`, or `last_failure` when there was no status) and
  * every later reader derives the kind from that.
  */
+import { RemoteConfigurationError } from './store/authenticated-fetch.js'
 import {
   PrivateEngramNotSentError, RemoteAbortedError, RemoteHttpError, RemoteProtocolError, RemoteRequestError,
   RemoteTimeoutError, TokenEnvUnsetError,
 } from './store/remote-store.js'
 
 export type RemoteFailureKind =
-  /** The request could not be built here; nothing was sent. */
+  /** The store's address or key has to change here: the request was not built, not sent, or redirected. */
   | 'local'
   /** No answer: connection refused, DNS, TLS, a dropped socket. */
   | 'transport'
@@ -101,7 +102,7 @@ export function classifyRemoteFailure(err: unknown): RemoteFailure {
   if (err instanceof RemoteAbortedError) return { kind: 'cut' }
   if (err instanceof RemoteTimeoutError) return { kind: 'timeout' }
   if (err instanceof RemoteProtocolError) return { kind: 'protocol' }
-  if (err instanceof RemoteRequestError || err instanceof TokenEnvUnsetError || err instanceof PrivateEngramNotSentError) return { kind: 'local' }
+  if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError || err instanceof TokenEnvUnsetError || err instanceof PrivateEngramNotSentError) return { kind: 'local' }
   return { kind: 'transport' }
 }
 

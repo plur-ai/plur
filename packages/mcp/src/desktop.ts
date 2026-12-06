@@ -40,6 +40,7 @@ import {
   plurRoot,
   Plur, normalizeEndpointUrl, normaliseHost, redactToken, startDeviceSignIn, finishDeviceSignIn, openUrl, deviceName, isWslRelease,
   type FolderPolicy, type DeviceSignInStart,
+  authenticatedFetch, RemoteConfigurationError,
 } from '@plur-ai/core'
 
 export interface DesktopSettings {
@@ -88,8 +89,9 @@ async function fetchMe(origin: string, key: string, f: typeof fetch, timeoutMs: 
   try {
     let r: Response
     try {
-      r = await f(`${origin}/api/v1/me`, { signal: ctrl.signal, headers: { authorization: `Bearer ${key}`, accept: 'application/json' } })
+      r = await authenticatedFetch(`${origin}/api/v1/me`, { signal: ctrl.signal, headers: { authorization: `Bearer ${key}`, accept: 'application/json' } }, f)
     } catch (err) {
+      if (err instanceof RemoteConfigurationError) throw new DesktopSetupError(`${err.message}.`)
       throw new DesktopSetupError(`${origin} did not answer (${(err as Error)?.name === 'AbortError' ? 'timed out' : 'network error'}).`)
     }
     if (r.status === 401 || r.status === 403) throw new DesktopSetupError(`${origin} did not accept the key (HTTP ${r.status}).`)

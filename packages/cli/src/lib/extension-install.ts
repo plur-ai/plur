@@ -22,6 +22,21 @@ export const NPM_INSTALL_ARGS = [
   '--no-global', '--no-workspaces', '--no-audit', '--no-fund', '--no-update-notifier', '--loglevel=error',
 ]
 
+/**
+ * The oldest npm that keeps a package's code from running during the install.
+ * npm 10 (shipped with Node 22) runs the `prepare` script of a folder or git
+ * dependency even with `--ignore-scripts`, and does not know `--allow-git`.
+ */
+export const MIN_NPM = [11, 9] as const
+
+/** Why this npm may not install an extension, or null when it may. A version that does not read counts as too old. */
+export function npmTooOld(version: string): string | null {
+  const m = /^(\d+)\.(\d+)\.\d+/.exec(version.trim())
+  if (m && (+m[1] > MIN_NPM[0] || (+m[1] === MIN_NPM[0] && +m[2] >= MIN_NPM[1]))) return null
+  return `npm ${version.trim() || '(unknown version)'} can run an extension's code while installing it, before you approved it. `
+    + `Update npm to ${MIN_NPM.join('.')} or later (npm install -g npm@latest), then run this again.`
+}
+
 /** `name`, `name@version`, or a local folder or .tgz. Addresses and git sources are refused. */
 export function packageSpec(source: string, cwd: string): string {
   const local = /^(?:\.{1,2}(?:[\\/]|$)|[\\/]|[A-Za-z]:[\\/])/.test(source) || /\.(?:tgz|tar\.gz)$/.test(source)
@@ -42,6 +57,9 @@ export function installExtension(root: string, source: string, cwd: string = pro
   const spec = packageSpec(source, cwd)
   const npm = resolveNpmCli()
   if (!npm) throw new Error('npm was not found. Install npm, then run this again.')
+  const npmVersion = spawnSync(process.execPath, [npm, '--version'], { encoding: 'utf8', windowsHide: true, timeout: 30_000 })
+  const tooOld = npmTooOld(npmVersion.status === 0 ? npmVersion.stdout : '')
+  if (tooOld) throw new Error(tooOld)
   const packages = join(extensionsDir(root), '.packages')
   mkdirSync(packages, { recursive: true, mode: 0o700 })
   const staging = mkdtempSync(join(packages, '.staging-'))
