@@ -24,7 +24,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   // Resolve exactly as the engine does (index.ts `_postgresUrl`): environment
   // first, then config.yaml, so a store configured only in config.yaml is found.
-  const paths = detectPlurStorage(flags.path || process.env.PLUR_PATH || undefined)
+  const paths = detectPlurStorage(flags.path)
   const config = loadConfig(paths.config) as { postgres?: { url?: string, schema?: string } }
   const url = process.env.PLUR_POSTGRES_URL || config.postgres?.url
   if (!url) {

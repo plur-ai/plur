@@ -580,7 +580,7 @@ function commandIsExecutableFile(path: string): boolean {
  */
 function countStaleContentHashes(flags: GlobalFlags): number {
   try {
-    const paths = detectPlurStorage(flags.path || process.env.PLUR_PATH || undefined)
+    const paths = detectPlurStorage(flags.path)
     const engrams = loadEngrams(paths.engrams)
     let count = 0
     for (const e of engrams) {
@@ -616,7 +616,7 @@ export async function readPinOverflow(flags: GlobalFlags): Promise<{ pinOverflow
 /** The configured extensions and why one does not run. Reads files only. */
 function checkExtensions(flags: GlobalFlags): DoctorReport['extensions'] {
   try {
-    const found = inspectExtensions(flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')).map(e => ({
+    const found = inspectExtensions(plurRoot(flags)).map(e => ({
       name: e.name, state: e.state, ...(e.manifest ? { version: e.manifest.version } : {}),
       ...(e.reason ? { note: e.reason } : e.manifest?.needsLocalRecords ? { note: 'needs records on this machine, so it is not loaded in a remote-only folder' } : {}),
     }))
@@ -663,7 +663,7 @@ async function checkServers(flags: GlobalFlags): Promise<ServerStoreCheck[]> {
  */
 function findIgnoredDuplicateStores(flags: GlobalFlags): DoctorReport['ignoredDuplicateStores'] {
   try {
-    const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+    const root = plurRoot(flags)
     const stores = loadConfig(join(root, 'config.yaml')).stores ?? []
     return classifyStoreDuplicates(stores, join(root, 'engrams.yaml')).ignored.map(d => ({
       path: d.entry.path ?? '', scope: d.entry.scope, duplicateOf: d.duplicateOf, primary: d.primary,
@@ -749,17 +749,13 @@ function quoted(scopes: string[]): string {
 /** The `stores` list of config.yaml as written, or `[]` when it is absent or unreadable. */
 function readRawStores(flags: GlobalFlags): unknown[] {
   try {
-    const path = join(plurRootOf(flags), 'config.yaml')
+    const path = join(plurRoot(flags), 'config.yaml')
     if (!existsSync(path)) return []
     const stores = (yaml.load(readFileSync(path, 'utf8')) as { stores?: unknown } | null)?.stores
     return Array.isArray(stores) ? stores : []
   } catch {
     return []
   }
-}
-
-function plurRootOf(flags: GlobalFlags): string {
-  return flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
 }
 
 /**
@@ -927,7 +923,7 @@ async function checkScopeStores(flags: GlobalFlags, rawStores: unknown[], skip: 
  * here and its `error` instead (H15), so doctor says it could not check.
  */
 export function readInvalidConfigKeys(flags: GlobalFlags): { keys: string[]; error?: string } {
-  const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+  const root = plurRoot(flags)
   const path = join(root, 'config.yaml')
   try {
     if (!existsSync(path)) return { keys: [] }
@@ -1009,7 +1005,7 @@ function findTokenEnv(flags: GlobalFlags): { unset: DoctorReport['tokenEnvUnset'
   const unset: DoctorReport['tokenEnvUnset'] = []
   const found: DoctorReport['tokenEnvFound'] = []
   try {
-    const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+    const root = plurRoot(flags)
     const stores = loadConfig(join(root, 'config.yaml')).stores ?? []
     const entries = declaredPlurMcpEnvs()
     for (const s of stores) {
@@ -1997,7 +1993,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // PGLite + embedding-gemma: the vector cache is keyed on dimension only, so
     // the role-prefix change needs a one-time re-embed. The backend half uses
     // the real resolver (config or PLUR_BACKEND); the embedder half is env-only.
-    const gemmaRoot = process.env.PLUR_PATH || join(homedir(), '.plur')
+    const gemmaRoot = plurRoot(flags)
     const pgliteGemmaReembedNeeded =
       resolveBackendTier({
         env: process.env.PLUR_BACKEND,
@@ -2016,7 +2012,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // `--json` consumers see it too. "Selected" goes through the real
     // resolver: `backend: pglite` in config.yaml counts exactly as
     // PLUR_BACKEND=pglite does.
-    const orphanRoot = process.env.PLUR_PATH || join(homedir(), '.plur')
+    const orphanRoot = plurRoot(flags)
     const orphanPglitePath = join(orphanRoot, 'store.pglite')
     const pgliteSelected = resolveBackendTier({
       env: process.env.PLUR_BACKEND,
@@ -2030,7 +2026,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
 
     const ignoredDuplicateStores = findIgnoredDuplicateStores(flags)
     const legacyScopeEntries = findLegacyScopeEntries(flags)
-    const storeProblems = findStoreProblems(rawStores, { legacy: legacyScopeEntries, primaryPath: join(plurRootOf(flags), 'engrams.yaml') })
+    const storeProblems = findStoreProblems(rawStores, { legacy: legacyScopeEntries, primaryPath: join(plurRoot(flags), 'engrams.yaml') })
     const { keys: invalidConfigKeys, error: invalidConfigKeysError } = readInvalidConfigKeys(flags)
     const skippedProjectStores = findSkippedProjectStores(flags)
 

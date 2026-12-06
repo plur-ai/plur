@@ -28,6 +28,16 @@
   `plur_report_failure` are refused when they hold a credential, with the
   same message as a save.
 
+### Store
+
+- **A project folder cannot bring its own git.** When PLUR asks git about the
+  folder it is opened in, it starts git by absolute path from a `PATH`
+  directory outside that folder, and the folder's settings start no program
+  (#1944).
+- **An empty `PLUR_PATH` means "not set" everywhere.** In the edit hook,
+  `plur-mcp packs`, the Claw commands, the folder checks and the remote-health
+  file it meant the current directory (#1423).
+
 ### Owner-only commands
 
 - **One owner check for every command only you may run.** Pinning under

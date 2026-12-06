@@ -6,8 +6,7 @@ import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../o
 import { detectPlurStorage } from '@plur-ai/core'
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  const path = flags.path || process.env.PLUR_PATH || undefined
-  const paths = detectPlurStorage(path)
+  const paths = detectPlurStorage(flags.path)
   const subcommand = args[0] || 'up'
 
   if (subcommand === 'status') {

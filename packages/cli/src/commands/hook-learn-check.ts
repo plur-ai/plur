@@ -1,7 +1,7 @@
+import { plurRoot } from '@plur-ai/core'
 import { readSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSync, openSync, fstatSync, closeSync, constants as fsConstants } from 'fs'
 import { createHash } from 'crypto'
 import { join } from 'path'
-import { homedir } from 'os'
 import { type GlobalFlags } from '../plur.js'
 import { ensureSessionDir, ticketCounter } from '../lib/codex-hook-io.js'
 import { hookFolderOn, payloadDir, parsePayload } from '../lib/folder-gate.js'
@@ -71,7 +71,7 @@ function incrementCounter(path: string): number {
  * cwd".
  */
 export function checkpointRoot(flags: GlobalFlags): string {
-  return flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+  return plurRoot(flags.path)
 }
 
 // The checkpoint stays where its readers look (hook-session-end,

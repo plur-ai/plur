@@ -37,6 +37,7 @@ import { appendFileSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { hostname, release } from 'os'
 import {
+  plurRoot,
   Plur, normalizeEndpointUrl, normaliseHost, redactToken, startDeviceSignIn, finishDeviceSignIn, openUrl, deviceName, isWslRelease,
   type FolderPolicy, type DeviceSignInStart,
 } from '@plur-ai/core'
@@ -138,7 +139,8 @@ export async function prepareDesktop(env: NodeJS.ProcessEnv, opts: { fetch?: typ
   const s = readDesktopSettings(env)
   const notes: string[] = []
   if (s.remoteOnly && !s.server) throw new DesktopSetupError('remote-only memory needs the server address and key.')
-  const plur = new Plur({ path: setting(env.PLUR_PATH), actor: 'owner', autoDiscover: false })
+  const { PLUR_PATH } = env
+  const plur = new Plur({ path: plurRoot(setting(PLUR_PATH), {}), actor: 'owner', autoDiscover: false })
   try {
     const folder = join(plur.storageRoot, 'claude-desktop')
     mkdirSync(folder, { recursive: true })

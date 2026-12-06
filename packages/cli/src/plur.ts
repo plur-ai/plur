@@ -1,6 +1,5 @@
-import { Plur, folderMapProblem, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type ProjectConfig } from '@plur-ai/core'
-import { join, resolve } from 'path'
-import { homedir } from 'os'
+import { plurRoot, Plur, folderMapProblem, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type ProjectConfig } from '@plur-ai/core'
+import { resolve } from 'path'
 import type { OutputOptions } from './output.js'
 
 export interface GlobalFlags extends OutputOptions {
@@ -149,7 +148,7 @@ export function resolveCliActor(env: NodeJS.ProcessEnv = process.env, stdinIsTTY
 }
 
 export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; autoDiscover?: boolean }): Plur {
-  const path = flags.path || process.env.PLUR_PATH || undefined
+  const path = plurRoot(flags.path)
   lastInstance = new Plur({
     path,
     readonly: options?.readonly,

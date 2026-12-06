@@ -10,8 +10,8 @@
  */
 
 import * as fs from 'fs'
+import { plurRoot } from './plur-home.js'
 import { createHash } from 'crypto'
-import { homedir } from 'os'
 import { join, dirname } from 'path'
 import { z } from 'zod'
 import type { Engram } from './schemas/engram.js'
@@ -485,8 +485,7 @@ export function tokenHealthKey(token: string): string {
 
 /** Default health-file path. Honors PLUR_PATH like the rest of the CLI. */
 export function remoteHealthPath(env: NodeJS.ProcessEnv = process.env): string {
-  const root = env.PLUR_PATH ?? join(homedir(), '.plur')
-  return join(root, 'cache', 'remote-health.json')
+  return join(plurRoot(undefined, env), 'cache', 'remote-health.json')
 }
 
 export function readRemoteHealth(path: string): RemoteHealthFile {

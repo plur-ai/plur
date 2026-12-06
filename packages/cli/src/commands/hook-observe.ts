@@ -1,7 +1,6 @@
 import { mkdirSync, appendFileSync, readSync } from 'fs'
 import { join } from 'path'
-import { homedir } from 'os'
-import { detectSecrets } from '@plur-ai/core'
+import { plurRoot, detectSecrets } from '@plur-ai/core'
 import { type GlobalFlags } from '../plur.js'
 import { hookFolderPolicy, payloadDir, parsePayload } from '../lib/folder-gate.js'
 
@@ -123,7 +122,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   const obsDir = join(
-    process.env.PLUR_PATH ?? join(homedir(), '.plur'),
+    plurRoot(),
     'observations'
   )
   const dateStr = new Date().toISOString().slice(0, 10)

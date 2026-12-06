@@ -9,6 +9,7 @@ import { requireOwner } from '../lib/owner-gate.js'
 import { nonceSession } from './folders.js'
 import { resolveProjectRemote, projectRemoteWithheldNotice } from '../lib/project-remote.js'
 import {
+  plurRoot,
   AddRemoteStoreError, FolderMapError, canonicalize, coversHomeOrRoot, findProjectConfigPath, folderMapProblem, readProjectConfigFromPath,
   normalizeEndpointUrl, redactToken, redactTokenDeep, type FolderPolicy, type OwnerTerminalPass,
 } from '@plur-ai/core'
@@ -231,7 +232,7 @@ function requireOwnerToConnect(
   return requireOwner({
     what: 'plur remote',
     byHand: 'Run plur remote yourself in a terminal to connect this folder. Bare `plur remote` (no flags) shows the connection from anywhere.',
-    root: flags.path || process.env.PLUR_PATH || join(homedir(), '.plur'),
+    root: plurRoot(flags.path),
     // As the write records it: one real folder, never a pattern.
     folder, literal: true,
     ...(scope !== undefined ? { answer: { scope } } : {}),
@@ -300,7 +301,7 @@ async function connect(parsed: Parsed, flags: GlobalFlags): Promise<void> {
   if (coversHomeOrRoot(folder, homedir())) return exit(1, `${coversHomeMessage(folder)} Nothing was written.`)
 
   // #1433: before the server is asked and before a store is registered.
-  const unwritable = mapNotWritable(flags.path || process.env.PLUR_PATH || join(homedir(), '.plur'))
+  const unwritable = mapNotWritable(plurRoot(flags.path))
   if (unwritable) return fail(json, unwritable, { code: 'malformed' })
 
   const plur = createPlur(flags)

@@ -1,7 +1,7 @@
 import { PlurContextEngine, type PlurContextEngineOptions } from './context-engine.js'
 import { ensureSystemPrompt, PLUR_SYSTEM_SECTION } from './system-prompt.js'
 import { join } from 'path'
-import { checkForUpdate, formatUpdateCheckFailure, CapabilityCanary, recordEvent, flushIfNeeded, registerFlushOnExit, shortPackIntegrity, renderMemoryBlock, serveMarkText } from '@plur-ai/core'
+import { plurRoot, checkForUpdate, formatUpdateCheckFailure, CapabilityCanary, recordEvent, flushIfNeeded, registerFlushOnExit, shortPackIntegrity, renderMemoryBlock, serveMarkText } from '@plur-ai/core'
 import { CLAW_VERSION } from './version.js'
 
 // Telemetry is core's module, not a copy, so the heartbeat endpoint cannot
@@ -49,7 +49,7 @@ const plugin = {
 
   register(api: any) {
     const cfg = api.pluginConfig || {}
-    const path = cfg.path || process.env.PLUR_PATH || `${process.env.HOME || '/root'}/.plur`
+    const path = plurRoot(cfg.path)
 
     // 1. Auto-setup SYSTEM.md
     const workspacePath = api.config?.agents?.defaults?.workspace || `${process.env.HOME || '/root'}/.openclaw/workspace`

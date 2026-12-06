@@ -427,8 +427,7 @@ async function runSignIn(origin: string, parsed: ParsedArgs, flags: GlobalFlags)
   }
   const personalScope = personalScopeOf(me as Extract<MeAnswer, { status: 'ok' }>)
 
-  const root = flags.path || process.env.PLUR_PATH || undefined
-  const configPath = detectPlurStorage(root).config
+  const configPath = detectPlurStorage(flags.path).config
   const plur = createPlur(flags, { autoDiscover: false })
   // Every line from here on is redacted with the key: the server's user
   // name, key name, scopes and errors are its own text and could repeat it.

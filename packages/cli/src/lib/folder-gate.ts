@@ -1,8 +1,8 @@
 import { existsSync, readSync, realpathSync } from 'fs'
 import { join, resolve, posix, relative, sep, isAbsolute, win32 } from 'path'
 import { fileURLToPath } from 'url'
-import { homedir } from 'os'
 import {
+  plurRoot as plurHome,
   resolveFolderPolicy,
   loadGitScopeSources,
   workspaceFolderScope,
@@ -47,7 +47,7 @@ export {
 
 /** The PLUR home the hooks read the map from: `--path`, else PLUR_PATH, else ~/.plur. */
 export function plurRoot(flags?: { path?: string }): string {
-  return flags?.path ?? process.env.PLUR_PATH ?? join(homedir(), '.plur')
+  return plurHome(flags?.path)
 }
 
 /**

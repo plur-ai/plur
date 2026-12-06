@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from 'fs'
 import { join } from 'path'
-import { homedir } from 'os'
+import { plurRoot } from './plur-home.js'
 
 export interface PlurPaths {
   root: string
@@ -18,9 +18,7 @@ export interface PlurPaths {
 }
 
 export function detectPlurStorage(explicitPath?: string): PlurPaths {
-  const root = explicitPath
-    || process.env.PLUR_PATH
-    || join(homedir(), '.plur')
+  const root = plurRoot(explicitPath)
 
   if (!existsSync(root)) mkdirSync(root, { recursive: true })
   const packsDir = join(root, 'packs')

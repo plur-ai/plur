@@ -608,10 +608,9 @@ async function runInit() {
 // --- Packs subcommands ---
 
 async function runPacks(): Promise<void> {
-  const plurPath = process.env.PLUR_PATH ?? join(homedir(), '.plur')
-  const { Plur } = await import('@plur-ai/core')
+  const { Plur, plurRoot } = await import('@plur-ai/core')
   const { packsCommand } = await import('./packs-cli.js')
-  const plur = new Plur({ path: plurPath })
+  const plur = new Plur({ path: plurRoot() })
 
   // The branch logic lives in `packs-cli.ts` so it can be tested without
   // spawning a process. This function's only job is streams and exit.

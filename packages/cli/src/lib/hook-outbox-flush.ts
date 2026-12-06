@@ -8,9 +8,9 @@
  * `PLUR_HOOK_OUTBOX_FLUSH=0` disables it; `PLUR_HOOK_OUTBOX_FLUSH_MS` sets the budget
  * (keep it below the harness budget minus process start).
  */
+import { plurRoot } from '@plur-ai/core'
 import { existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { homedir } from 'os'
 import type { FolderPolicy, Plur } from '@plur-ai/core'
 // Type-only: the engine is loaded lazily below, so a hook with nothing queued
 // never pays the import of @plur-ai/core (Cursor's stop hook fires every turn).
@@ -68,7 +68,7 @@ function storeRoot(flags: GlobalFlags): string {
   // `||`, not `??`: an empty PLUR_PATH (or --path "") means unset, as it does
   // for createPlur and the other hook readers; `??` would resolve
   // `./engrams.yaml` in the current directory.
-  return flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+  return plurRoot(flags.path)
 }
 
 /**

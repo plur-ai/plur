@@ -1,6 +1,7 @@
+import { plurRoot } from '@plur-ai/core'
 import { openSync, writeSync, closeSync, renameSync, unlinkSync, readFileSync, constants } from 'fs'
 import { join } from 'path'
-import { tmpdir, homedir } from 'os'
+import { tmpdir } from 'os'
 import { randomBytes } from 'crypto'
 import { ensureSessionDir } from './codex-hook-io.js'
 import { safeSessionKey } from './session-key.js'
@@ -15,7 +16,7 @@ export function hookSessionDir(): string | null {
   const shared = join(tmpdir(), 'plur-sessions')
   if (ensureSessionDir(shared)) return shared
   // `||`, not `??`: an empty PLUR_PATH means unset, never "the cwd".
-  const fallback = join(process.env.PLUR_PATH || join(homedir(), '.plur'), 'hook-sessions')
+  const fallback = join(plurRoot(), 'hook-sessions')
   return ensureSessionDir(fallback) ? fallback : null
 }
 

@@ -50,7 +50,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // Paths are resolved directly rather than through a Plur instance: this
   // command exists for the case where the store is unreadable, and constructing
   // an engine would be the very thing that fails.
-  const paths = detectPlurStorage(flags.path || process.env.PLUR_PATH || undefined)
+  const paths = detectPlurStorage(flags.path)
   const root = paths.root
   const storePath = paths.engrams
 

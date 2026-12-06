@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from '
 import { homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { resolveTelemetry } from '@plur-ai/core'
+import { plurRoot, resolveTelemetry } from '@plur-ai/core'
 
 type OpenclawConfig = {
   plugins?: {
@@ -164,7 +164,7 @@ function mergeEnable(cfg: OpenclawConfig, openclawHome?: string): MergeResult {
   const servers = mcp.servers && typeof mcp.servers === 'object' ? mcp.servers : {}
   let mcpChanged = false
   if (!servers.plur) {
-    const plurPath = process.env.PLUR_PATH || join(homedir(), '.plur')
+    const plurPath = plurRoot()
     servers.plur = { command: 'npx', args: ['-y', '@plur-ai/mcp'], env: { PLUR_PATH: plurPath } }
     mcpChanged = true
   }
