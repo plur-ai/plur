@@ -35,7 +35,8 @@ export function registeredHooks(extension: PlurExtension): HookName[] {
 export function policyStandIn(missing: { name: string; version: string; polices: Polices }, why: string): PlurExtension | null {
   const { name, version, polices } = missing
   if (!polices.write && !polices.serve) return null
-  const reason = `extension "${name}" decides this and is not running (${why}). To go on without it, run in a terminal: plur extensions disable ${name}`
+  // The way out comes before the cause: a report cuts a long reason at its end.
+  const reason = `extension "${name}" decides this and is not running. To go on without it, run in a terminal: plur extensions disable ${name}. Why it is not running: ${why}`
   const hooks: ExtensionHooks = {}
   if (polices.write) hooks.beforeWrite = () => ({ allow: false, reason })
   if (polices.serve) hooks.beforeServe = () => { throw new Error(reason) }

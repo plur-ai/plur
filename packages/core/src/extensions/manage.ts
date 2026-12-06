@@ -6,7 +6,7 @@
  */
 import { lstatSync, realpathSync, rmSync } from 'fs'
 import { join } from 'path'
-import { updateConfigFile } from '../config.js'
+import { readConfigDocument, updateConfigFile } from '../config.js'
 import { dropApproval, readApprovals, recordApproval, type ExtensionApproval } from './approvals.js'
 import { extensionsDir } from './records.js'
 import { assertExtensionName } from './names.js'
@@ -96,9 +96,9 @@ export function removeExtension(root: string, name: string): boolean {
 /** Is it still listed, approved or installed? Then it is removed before its data is purged. */
 export function extensionInUse(root: string, name: string): boolean {
   const read = readApprovals(root)
-  let listed = false
-  updateConfigFile(join(root, 'config.yaml'), doc => { listed = rawEntries(doc).some(e => e.name === name); return false })
-  return listed || lstatSync(packageDir(root, name), { throwIfNoEntry: false }) !== undefined
+  const config = readConfigDocument(join(root, 'config.yaml'))
+  if (config.status === 'unreadable') throw new Error(`config.yaml ${config.problem}, so it does not say whether ${name} is in use.`)
+  return rawEntries(config.doc).some(e => e.name === name) || lstatSync(packageDir(root, name), { throwIfNoEntry: false }) !== undefined
     || (read.status === 'ok' && read.approvals.some(a => a.name === name))
 }
 
