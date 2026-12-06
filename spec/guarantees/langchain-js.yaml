@@ -1,0 +1,15 @@
+anchors:
+  packages/langchain-js/src/memory.ts#Memory.open:
+    kind: guarantee
+    rule: "Where the folder map turns memory off, has no decision or cannot be read, the LangChain adapter reads and saves nothing; the decision is looked up on every call."
+    tests:
+      - "packages/langchain-js/test/middleware.test.ts::%s: nothing is added or saved, the agent answers, and it is said once"
+      - "packages/langchain-js/test/middleware.test.ts::%s: no personal memory reaches the model"
+      - "packages/langchain-js/test/middleware.test.ts::a decision made while the app runs counts from the next message"
+  packages/langchain-js/src/store.ts#PlurStore:
+    kind: guarantee
+    rule: "A LangGraph namespace is exactly one project scope, so items of two namespaces never mix, and a PLUR failure or refusal does not stop the graph."
+    tests:
+      - "packages/langchain-js/test/store.test.ts::the same item in two namespaces stays two items"
+      - "packages/langchain-js/test/store.test.ts::refuses a scope, a namespace and a value it cannot keep"
+      - "packages/langchain-js/test/store.test.ts::where memory is off or PLUR fails it is empty, saves nothing and does not stop a graph"
