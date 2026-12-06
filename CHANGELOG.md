@@ -4,6 +4,13 @@
 
 ### What your agent is given
 
+- **Facts about you from a conversation, if you turn it on.** With
+  `user_facts: true` in `config.yaml`, an app that embeds PLUR can call
+  `plur.learnUserFacts(turns, { llm, session_id })` with its own model: your
+  messages, not the assistant's, are read for lasting facts ("The user
+  commutes 40 minutes"), and each saved fact names its conversation. Hybrid
+  recall then also searches those facts when a question asks for advice.
+  Off by default; PLUR itself contacts no model. (#2022)
 - **A replaced memory is no longer returned.** Search, lists, similarity
   search and lookup by id now leave out a memory a correction replaced, as
   automatic loading already did. It is left out only when the correction can

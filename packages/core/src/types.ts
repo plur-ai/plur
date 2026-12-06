@@ -331,6 +331,8 @@ export interface RecallOptions {
    * identity. An `agent:` scope in the request also names an agent.
    */
   requester?: Requester
+  /** Hybrid recall: for a question that asks for advice, also search the saved facts about the user. Default: `user_facts` in config.yaml (off). */
+  user_facts?: boolean
   /** Search mode: 'fast' (BM25, default) or 'agentic' (LLM-assisted semantic search) */
   mode?: 'fast' | 'agentic'
   /** LLM function for agentic mode. Required when mode='agentic'. */

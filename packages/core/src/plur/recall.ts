@@ -719,6 +719,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     // Fold the server leg in (RRF) before reactivation so displaced
     // local rows are not reactivated and server rows rank on merged order.
     const mergedLegs = await this._mergeRemoteRecall(result.engrams, remotePromise, options, limit, deadlineAt)
+    mergedLegs.engrams = await this._withUserFacts(query, mergedLegs.engrams, options, limit, deadlineAt)
     result = {
       ...result,
       engrams: mergedLegs.engrams,
