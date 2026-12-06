@@ -39,6 +39,15 @@
   with no record that they were forgotten, is refused
   (`PLUR_SYNC_ACCEPT_REMOVALS=1` accepts it once). If a store was emptied, the
   earlier versions are in its git history and in `backups/` on each machine.
+- **A new machine can join your existing store: `plur sync --join <remote>`.**
+  It takes over the remote's history and adds this machine's memories as one
+  commit on top. Memories marked local stay here, a copy of the previous files
+  goes to `backups/`, and an interrupted join is finished by running it again.
+  `plur sync <remote>` no longer pushes over a remote that already holds
+  another store; it tells you about `--join` (#1793).
+- **A memory saved while a sync runs is no longer reported as a conflict**
+  (#1794), and the store's git folder is packed when its loose files pass
+  100 MB, instead of growing by the size of the store on every sync (#1626).
 - **A project folder cannot bring its own git.** When PLUR asks git about the
   folder it is opened in, it starts git by absolute path from a `PATH`
   directory outside that folder, and the folder's settings start no program

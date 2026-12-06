@@ -1839,3 +1839,12 @@ anchors:
     tests:
       - packages/core/test/sync-large-store.test.ts::a store another machine emptied is not taken over, with or without changes of one's own
       - packages/core/test/sync-large-store.test.ts::forgotten memories compacted away on another machine are still removed here
+  packages/core/src/sync.ts#sync:
+    kind: guarantee
+    rule: >-
+      A write that lands while a sync runs is committed and the pull is tried again; it is not reported as a conflict.
+      A store is not pushed over a remote that holds another history.
+    tests:
+      - packages/core/test/sync-join.test.ts::a write that lands during a sync is committed and pulled around, never reported as a conflict
+      - packages/core/test/sync-join.test.ts::is not pushed over by a new machine, which is left as it was
+      - packages/core/test/sync-join.test.ts::a join killed at any git command loses nothing, and running it again finishes it

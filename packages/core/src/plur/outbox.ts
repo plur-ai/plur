@@ -21,7 +21,8 @@ import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
 import { normalizeEndpointUrl, RemoteStore, safeOrigin } from '../store/remote-store.js'
 import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import { withLock } from '../file-lock.js'
-import { getSyncStatus, sync as gitSync, type SyncRemoteType, type SyncResult, type SyncStatus } from '../sync.js'
+import { adoptHistory, fetchHistory } from '../sync-join.js'
+import { getSyncStatus, sync as gitSync, syncRemote, type SyncRemoteType, type SyncResult, type SyncStatus } from '../sync.js'
 import type { UploadLocalResult } from '../types.js'
 import { OUTBOX_CLAIM_LEASE_MS, OUTBOX_CLAIM_MAX_AGE_MS, OUTBOX_ID_MAP_MAX, OUTBOX_TAKEOVER_MAX_DEPTH, outboxClaimTag, pidAlive, queuedOutboxKeys } from './helpers.js'
 
@@ -121,7 +122,7 @@ export interface OutboxMethods {
    * deletes every row in the derived index and replays YAML. YAML is never
    * touched in either mode.
    */
-  sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType }): Promise<SyncResult>
+  sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType; join?: boolean; progress?: boolean }): Promise<SyncResult>
 
   /** Get git sync status without making changes. */
   syncStatus(): SyncStatus
@@ -492,7 +493,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     } catch { /* derived state — a failed write must never fail a flush */ }
   },
 
-  async sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType }): Promise<SyncResult> {
+  async sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType; join?: boolean; progress?: boolean }): Promise<SyncResult> {
     this._remoteOnlyRefuseLocalStore('Syncing the store (run it outside the remote-only folder)')
     // Explicit option > config.sync.remote_type > 'personal' (mirror
     // everything; `shared` is an explicit opt-in that filters the push set to
@@ -504,14 +505,23 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     // CALLER CONTRACT: do NOT call `sync()` from inside `_withStoreLock` — the in-process lock is not reentrant and
     // has no timeout, so nesting hangs.
     // security audit 2026-11-06: the pull rewrites the sibling stores too, so their own locks are held (fixed order, no deadlock)
-    const result = await this._withStoreLock(this.paths.engrams, async () => {
+    // A join fetches the remote's whole history first, outside the locks: it can take minutes.
+    const origin = options?.join ? syncRemote(this.paths.root) : null
+    if (options?.join && !remote && !origin) throw new Error('plur sync --join needs the address of the remote to join.')
+    if (options?.join && origin && remote && origin !== remote) throw new Error('This store already syncs with another remote. Nothing was changed.')
+    const history = options?.join && remote && !origin ? await fetchHistory(this.paths.root, remote, options.progress === true) : null
+    const locked = async () => await this._withStoreLock(this.paths.engrams, async () => {
       // What is still queued in engrams.yaml leaves it before it is committed.
       await this._moveLegacyQueue()
       return withLock(this.paths.tensions, () =>
         withLock(this.paths.episodes, () =>
-          withLock(this.paths.candidates, () =>
-            gitSync(this.paths.root, remote, { remoteType }))))
+          withLock(this.paths.candidates, () => {
+            if (history) adoptHistory(this.paths.root, remote!, history)
+            return gitSync(this.paths.root, history ? undefined : remote, { remoteType })
+          })))
     })
+    let result: SyncResult
+    try { result = await locked() } finally { if (history) fs.rmSync(history.dir, { recursive: true, force: true }) }
     // `git pull --rebase` may have REPLACED engrams.yaml underneath us, so any
     // cached snapshot the store is holding now describes a file that no longer
     // exists in that form. This is the one place where the bytes change

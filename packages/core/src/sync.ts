@@ -1,5 +1,6 @@
 import { extensionSlotsById, knownExtensionNames, reattachExtensionSlots, withoutExtensionSlots } from './extensions/slots.js'
 import { execFileSync } from 'child_process'
+import { homedir } from 'os'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'fs'
 import * as yaml from 'js-yaml'
 import { basename, join, relative } from 'path'
@@ -9,6 +10,7 @@ import { ENGRAM_ID_TOKEN, engramStoreEntries, freshDuplicateId, heldRecoveryPath
 import { recordStoreSync, storeRecordMap } from './history.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import { isSharedScope } from './scope-util.js'
+import { connectRelated, remoteBranch, SyncJoinNeededError } from './sync-join.js'
 import { effectiveVisibility } from './visibility.js'
 import {
     GIT_COMMAND_TIMEOUT_MS,
@@ -157,11 +159,16 @@ function isGitRepo(root: string): boolean {
 
 function hasGitCli(): boolean {
   try {
-    execFileSync('git', ['--version'], { encoding: 'utf8', timeout: 5_000 })
+    execFileSync('git', ['--version'], { cwd: homedir(), encoding: 'utf8', timeout: 5_000 })
     return true
   } catch {
     return false
   }
+}
+
+/** The address this store syncs with, or null. */
+export function syncRemote(root: string): string | null {
+  return isGitRepo(root) ? getRemote(root) : null
 }
 
 function getRemote(root: string): string | null {
@@ -302,7 +309,7 @@ const YAML_DUMP_OPTS = { lineWidth: 120, noRefs: true, quotingType: '"' as const
  * engrams.yaml would let a `shared` remote receive private-derived text
  * through these files even though the engrams themselves were withheld.
  */
-const SIBLING_STRIP_FILES = ['episodes.yaml', 'candidates.yaml', 'tensions.yaml'] as const
+export const SIBLING_STRIP_FILES = ['episodes.yaml', 'candidates.yaml', 'tensions.yaml'] as const
 
 /**
  * Dump options matching the sibling-file writers (episodes.ts / tension-store.ts
@@ -921,6 +928,7 @@ function pullRebaseClean(root: string, remoteType: SyncRemoteType, mergeRenames:
     const heldNow = renames.length > 0 ? readHeldRecovery(root) : null
     if (heldNow && heldNow.length > 0) writeHeldRecovery(root, heldNow, renames)
     stageStoreFiles(root)
+    // Stripped like every other commit: scope:local engrams never ride into the remote on a merge.
     stageStripped(root, remoteType)
     const merged = gitSafe(['commit', '--no-edit', '-m', 'plur sync: merged both devices\' changes'], root)
     if (merged === null) {
@@ -934,25 +942,32 @@ function pullRebaseClean(root: string, remoteType: SyncRemoteType, mergeRenames:
     }
     return countDiff(root, 'behind') === 0
   }
-  if (mergeResult !== null) return true
-  // Merge conflict — check for conflict markers before staging
-  if (hasConflictMarkers(root)) {
-    // Abort the merge rather than committing corrupt files
-    gitSafe(['merge', '--abort'], root)
-    throw new Error('Sync conflict: YAML files have merge conflicts that require manual resolution. Your local changes are preserved.')
+  // No merge was started: git refused before touching a file, because a store
+  // file was written meanwhile, or because it could not reach the remote. Not
+  // a conflict. The caller commits such a write and pulls again.
+  return mergeResult !== null
+}
+
+/** Loose objects above this size (KiB) are packed after a sync. Git's own clean-up counts objects, and here each is a copy of the whole store. */
+const LOOSE_LIMIT_KIB = 100 * 1024
+
+/**
+ * Pack the repository when its loose objects pass the limit, and drop the ones
+ * nothing refers to any more (a staged version a privacy filter replaced).
+ * Best effort: a sync does not fail over it.
+ */
+export function repackIfLarge(root: string, limitKiB = LOOSE_LIMIT_KIB): boolean {
+  const size = /^size: (\d+)$/m.exec(gitSafe(['count-objects', '-v'], root) ?? '')
+  if (!size || Number(size[1]) <= limitKiB) return false
+  heartbeatHeldLocks()
+  try {
+    const opts = { cwd: root, timeout: 10 * 60_000, stdio: 'ignore' as const }
+    execFileSync('git', ['repack', '-d', '-q'], opts)
+    execFileSync('git', ['prune', '--expire=1.hour.ago'], opts)
+    return true
+  } catch {
+    return false
   }
-  stageStoreFiles(root)
-  // Strip the staged blob exactly like every other commit path, so
-  // scope:local engrams never ride into the remote on the conflict-resolution
-  // commit.
-  stageStripped(root, remoteType)
-  const committed = gitSafe(['commit', '-m', 'plur sync: merge conflict resolved (kept both)'], root)
-  // When the rebase refused (dirty tree), the merge fallback aborted, and
-  // there were no conflict markers to catch, the remote changes were never
-  // integrated. The honest test is the ledger, not the exit code of the last
-  // command: if we are still behind the upstream, the pull did not happen.
-  if (committed === null) return false
-  return countDiff(root, 'behind') === 0
 }
 
 /** Set to 1 to let one sync take over a removal of many memories that nothing records. */
@@ -1111,7 +1126,9 @@ function mergeRecordLists(
  * base predates it — so it takes a fresh id, and every reference to it on
  * this side follows (keep both, rename one).
  */
-function renameLocalClashes(base: unknown[], ours: unknown[], theirs: unknown[]): { ours: unknown[]; renames: IdRename[] } {
+function renameLocalClashes(
+  base: unknown[], ours: unknown[], theirs: unknown[], isSame: (theirs: unknown, ours: unknown) => boolean = sameEngramContent,
+): { ours: unknown[]; renames: IdRename[] } {
   const idOf = (r: unknown) => (r as { id?: unknown } | null)?.id
   const baseIds = new Set(base.map(idOf).filter((x): x is string => typeof x === 'string'))
   const theirsById = new Map<string, unknown>()
@@ -1123,7 +1140,7 @@ function renameLocalClashes(base: unknown[], ours: unknown[], theirs: unknown[])
   for (const r of ours) {
     const id = idOf(r)
     if (typeof id !== 'string' || baseIds.has(id) || !theirsById.has(id)) continue
-    if (sameEngramContent(theirsById.get(id), r)) continue
+    if (isSame(theirsById.get(id), r)) continue
     const to = freshDuplicateId(id, r, taken)
     taken.add(to)
     map.set(id, to)
@@ -1339,6 +1356,8 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
 
   // State 1: No git repo — initialize
   if (!isGitRepo(root)) {
+    // Before anything is created: a new store is not pushed over an existing one.
+    if (remote && remoteBranch(root, remote) !== null) throw new SyncJoinNeededError(root, remote)
     initRepo(root, remoteType)
     if (remote) {
       git(['remote', 'add', 'origin', remote], root)
@@ -1360,7 +1379,12 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
   let heldPending = recoverHeld(root)
 
   // Add remote if provided and not yet set
-  const existingRemote = getRemote(root)
+  let existingRemote = getRemote(root)
+  const history = remote && !existingRemote ? remoteBranch(root, remote) : null
+  if (remote && history !== null) {
+    connectRelated(root, remote, history)
+    existingRemote = remote
+  }
   if (remote && !existingRemote) {
     git(['remote', 'add', 'origin', remote], root)
     const filesChanged = commitChanges(root, remoteType)
@@ -1395,7 +1419,15 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
     assertIncomingKeepsStore(root)
     const storePath = join(root, 'engrams.yaml')
     const before = existsSync(storePath) ? readFileSync(storePath, 'utf8') : null
-    const pulledResult = pullRebase(root, remoteType)
+    // A process outside the store lock (an older client) may have written
+    // since the commit above. Commit that write too, or git refuses the pull.
+    commitChanges(root, remoteType)
+    let pulledResult = pullRebase(root, remoteType)
+    if (!pulledResult.ok && commitChanges(root, remoteType) > 0) {
+      const rewrote = pulledResult.rewroteSiblings
+      pulledResult = pullRebase(root, remoteType)
+      pulledResult.rewroteSiblings.push(...rewrote)
+    }
     pullFailed = !pulledResult.ok
     if (pulledResult.unresolved.length > 0) heldPending = readHeldRecovery(root) ?? pulledResult.unresolved
     recordPulledCount(storePath, before)
@@ -1421,6 +1453,8 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
       pushError = ((err as Error).message || '').trim() || 'git push failed'
     }
   }
+
+  repackIfLarge(root)
 
   const heldNote = heldPendingNote(root, heldPending)
   const warn = (): string | undefined => {
@@ -1458,6 +1492,15 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
     warning: warn(),
     ...(pushError ? { push_error: pushError } : {}),
   }
+}
+
+/** For sync-join.ts only. */
+export const _syncInternals = {
+  git, gitSafe, assertNoUnmergedStoreFiles, renameLocalClashes, renameSiblingClashes, renameIdRefs, mergeRecordLists, mergeReview, onePerReviewPair,
+  GITIGNORE, YAML_DUMP_OPTS, SIBLING_DUMP_OPTS,
+  /** A file sync carries: a root store file, or an allowlisted file inside a pack. */
+  syncable: (file: string): boolean => file === 'packs' ? false : (SYNC_PATHS as readonly string[]).includes(file)
+    || (file.startsWith('packs/') && !file.split('/').some(seg => seg === '..' || seg === '') && (PACK_ALLOW_NAMES as readonly string[]).includes(basename(file))),
 }
 
 /** security audit 2026-11-06: files derived from a store take the store file's mode (undefined when it cannot be stat'ed). */
