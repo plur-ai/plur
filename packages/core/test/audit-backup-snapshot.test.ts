@@ -5,7 +5,8 @@ import * as fs from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import yaml from 'js-yaml'
-import { _resetBackupProcessState, maybeDailyBackup, restoreBackup, listBackups } from '../src/backup.js'
+import { _resetBackupProcessState, maybeDailyBackup, listBackups } from '../src/backup.js'
+import { restoreBackup } from '../src/restore.js'
 import { EngramSchemaPassthrough } from '../src/schemas/engram.js'
 
 const probe = vi.hoisted(() => ({ target: '', reads: 0, swap: '' }))

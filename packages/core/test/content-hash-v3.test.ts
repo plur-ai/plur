@@ -49,6 +49,13 @@ describe('normalizeStatement v3', () => {
     const word = 'Café opens at 9'
     expect(computeContentHash(word)).toBe(computeContentHash(word.normalize('NFD')))
   })
+  it('a long run of one character does not slow it down', () => {
+    for (const run of [' ', '\n', '-', '=', '>', '1']) {
+      const start = performance.now()
+      normalizeStatement(`a${run.repeat(50_000)}b`)
+      expect(performance.now() - start, JSON.stringify(run)).toBeLessThan(2_000)
+    }
+  })
   it('signs alone do not make a statement hashable', () => {
     for (const s of ['+++', '>= <=', '-%', '!!!']) expect(isHashable(s), s).toBe(false)
   })

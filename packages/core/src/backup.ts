@@ -17,8 +17,6 @@ import { logger } from './logger.js'
 import { atomicWrite } from './atomic-write.js'
 import { storeFileMode } from './sync.js'
 
-export { planRestore, restoreBackup, type RestorePlan, type RestoreResult } from './restore.js'
-
 /** Directory under the plur root holding snapshots and their state. */
 export const BACKUP_DIR = 'backups'
 

@@ -73,6 +73,7 @@ function names(dir: string): string[] {
 function findLeftovers(storePath: string, home: boolean, now = Date.now()): Leftover[] {
   const dir = dirname(storePath)
   const store = escape(basename(storePath))
+  const bases = [basename(storePath), ...(home ? SIDE_FILES : [])]
   const temp = new RegExp(`^(${[store, ...(home ? SIDE_FILES.map(escape) : [])].join('|')})\\.(?:(\\d+)\\.\\d+|${UUID})\\.tmp$`)
   const guard = new RegExp(`^${store}\\.lock\\.guard-[0-9a-f]{16}-\\d+$`)
   const stage = new RegExp(`^${store}\\.${UUID}\\.migration-stage(?:\\.\\d+\\.\\d+\\.tmp)?$`)
@@ -85,6 +86,7 @@ function findLeftovers(storePath: string, home: boolean, now = Date.now()): Left
     } catch { /* gone meanwhile */ }
   }
   for (const name of names(dir)) {
+    if (!bases.some(b => name.startsWith(b))) continue
     const path = join(dir, name)
     const t = temp.exec(name)
     if (t) {
@@ -168,8 +170,9 @@ function schemaHealth(storePath: string, configPath: string): SchemaHealth {
       ok: parts.length === 0, version, latest, pending, ...(stores.length > 0 ? { stores } : {}),
       detail: (parts.length === 0 ? 'up to date' : `${parts.join('; ')}. Run: plur migrate up`) + (kept && `${parts.length === 0 ? '.' : ''}${kept}`),
     }
-  } catch (err) {
-    return { ok: false, version: null, latest, pending: 0, detail: `the schema version cannot be read: ${(err as Error).message}` }
+  } catch {
+    // Not the error's text: a parser quotes the lines it fails on.
+    return { ok: false, version: null, latest, pending: 0, detail: 'the schema version cannot be checked: the store or config.yaml cannot be read' }
   }
 }
 

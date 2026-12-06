@@ -169,12 +169,11 @@ export type { DomainCoverage, EvidenceEntry, Falsification, HierarchyPosition, M
 // would then miss stale rows and try to "fix" pack entries it does not own.
 export { loadEngrams, saveEngrams } from './engrams.js'
 export {
-    BACKUP_DIR, listBackups, maybeDailyBackup, planRestore,
-    restoreBackup,
+    BACKUP_DIR, listBackups, maybeDailyBackup,
     validateStore
 } from './backup.js'
-export type { BackupEntry, BackupOutcome, RestorePlan, RestoreResult, StoreValidity } from './backup.js'
-export { restoreFolderRefusal, type ForgottenMemory, type RestoreOptions } from './restore.js'
+export type { BackupEntry, BackupOutcome, StoreValidity } from './backup.js'
+export { planRestore, restoreBackup, type RestorePlan, type RestoreResult, restoreFolderRefusal, type ForgottenMemory, type RestoreOptions } from './restore.js'
 export { computeContentHash, legacyContentHash, sameContent, isHashable, normalizeStatement, HASH_NORMALIZER_VERSION } from './content-hash.js'
 export { buildBatchDedupPrompt, buildDedupPrompt, parseDedupResponse } from './dedup.js'
 export { bareEngramId, legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from './engrams.js'

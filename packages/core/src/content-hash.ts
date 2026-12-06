@@ -13,12 +13,14 @@ const NON_WORD = /[^\p{L}\p{N}\p{M}_\s]/gu
 
 /** The rewrites of {@link normalizeStatement}, in order. */
 const RULES: ReadonlyArray<readonly [RegExp, string | ((c: string) => string)]> = [
+  // Long runs first, so that the rules below stay linear. A line break is kept for the line-start rule.
+  [/\s+/g, run => run.includes('\n') ? '\n' : ' '], [/-{3,}/g, '--'], [/={4,}/g, ' '],
   // Full-width signs, as East Asian keyboards type them, and the typographic minus.
   [/[＜＞＝＋－％]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)],
   [/−/g, '-'],
   // A quote or list mark at the start of a line, an arrow and a ruler are layout.
   [/^\s*(?:>+\s?(?![\s\p{N}])|\+\s)/gmu, ''],
-  [/<[-=]+>|[-=]+>|<[-=]{2,}|<-(?!\p{N})|={4,}/gu, ' '],
+  [/<[-=]+>|[-=]+>|<[-=]{2,}|<-(?!\p{N})/gu, ' '],
   // One spelling per comparison. `==` and `===` are `=`.
   [/[!/]=+/g, '≠'], [/>=/g, '≥'], [/<=/g, '≤'], [/={2,3}/g, '='],
   // 2026-12-06, 2026/12/06 and 20261206 are one date.

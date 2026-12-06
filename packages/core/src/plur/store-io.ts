@@ -376,7 +376,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
       if (this._autoMigrate) await this._migrateOnOpen(startDir)
       await tidyStoreFiles(this.paths.engrams, { home: true })
       for (const s of this.config.stores ?? []) {
-        if (s.path && !s.url && !s.readonly) await tidyStoreFiles(s.path)
+        if (s.path && !s.url && !s.readonly && fs.existsSync(s.path)) await tidyStoreFiles(s.path)
       }
     } catch (err) {
       logger.warning(`[plur] opening clean-up failed: ${(err as Error).message}`)
