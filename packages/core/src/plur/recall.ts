@@ -229,14 +229,8 @@ export interface RecallMethods {
 
   recallAutoSearch(query: string, options?: RecallOptions): Promise<AutoSearchResult>
 
-  /**
-   * Get a single engram by ID, from the primary store, every other store and
-   * packs, when the serving rule allows it: a forgotten memory is not found
-   * (null). A draft, a replaced and an expired one are found.
-   * `ownerForensic` is for code acting for the store's owner: it returns a
-   * forgotten memory too. No tool or command passes it.
-   */
-  getById(id: string, options?: { ownerForensic?: boolean }): Promise<Engram | null>
+  /** Get a single engram by ID, regardless of status. Searches primary + all stores. */
+  getById(id: string): Promise<Engram | null>
 
   /**
    * The stored row an id names, whatever its status, for code that is about to
@@ -1122,16 +1116,8 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     return result
   },
 
-  async getById(id: string, options?: { ownerForensic?: boolean }): Promise<Engram | null> {
-    // Decided on the row the id names: a forgotten match is "not found", and
-    // the lookup does not go on to another row.
-    const row = await this.rowForChange(id)
-    if (!row) return null
-    const nowMs = this._now().getTime()
-    const decide = compileServe(options?.ownerForensic === true
-      ? { purpose: 'forensic', nowMs, requester: { owner: true }, options: { includeForgotten: true } }
-      : { purpose: 'get', nowMs, options: { includeReplaced: true, includeExpired: true } })
-    return decide(row as ServableEngram).serve ? row : null
+  async getById(id: string): Promise<Engram | null> {
+    return await this.rowForChange(id)
   },
 
   async rowForChange(id: string): Promise<Engram | null> {

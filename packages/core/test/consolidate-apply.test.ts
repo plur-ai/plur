@@ -120,7 +120,7 @@ describe('plur consolidate: plan, apply, undo', () => {
     expect(merged.statement).toBe(`${a.statement} (merged)`)
     expect([...(merged.relations?.supersedes ?? [])].sort()).toEqual([a.id, b.id].sort())
     for (const id of [a.id, b.id]) {
-      const o = (await plur.rowForChange(id))!
+      const o = (await plur.getById(id))!
       expect(o.status).toBe('retired')
       expect(o.relations?.superseded_by).toContain(merged_id)
       const h = plur.getEngramHistory(id)

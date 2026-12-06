@@ -89,7 +89,7 @@ describe('incremental write seam through Plur (#740)', () => {
       await plur.forget(e.id)
       expect(updateMany).toHaveBeenCalledTimes(2)
       expect(save).not.toHaveBeenCalled()
-      expect((await plur.rowForChange(e.id))?.status).toBe('retired')
+      expect((await plur.getById(e.id))?.status).toBe('retired')
     })
 
     it('learn with supersedes persists the reverse edges via updateMany (the ffe04e0 regression)', async () => {

@@ -130,7 +130,7 @@ describe('plur_tensions lifecycle (#181)', () => {
     expect(result.record.status).toBe('resolved')
     expect(result.record.resolved_by).toBe(b.id)
     expect(result.retired).toBe(a.id)
-    expect((await plur.rowForChange(a.id))?.status).toBe('retired')
+    expect((await plur.getById(a.id))?.status).toBe('retired')
     expect((await plur.getById(b.id))?.status).toBe('active')
   })
 

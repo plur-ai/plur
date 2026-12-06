@@ -268,13 +268,13 @@ describe('an over-cap tier does not block writes that cannot grow it', () => {
     const { plur, a } = await overCapTier()
     const grown = `${a.statement} ${'g'.repeat(800)}`
     expect(await plur.updateEngram({ ...a, statement: grown, status: 'retired' } as Engram)).toBe(true)
-    expect((await plur.rowForChange(a.id))!.status).toBe('retired')
+    expect((await plur.getById(a.id))!.status).toBe('retired')
   })
 
   it('editing an already-retired hard engram succeeds', async () => {
     const { plur, a } = await overCapTier()
     await plur.updateEngram({ ...a, status: 'retired' } as Engram)
-    const retired = (await plur.rowForChange(a.id))!
+    const retired = (await plur.getById(a.id))!
     expect(await plur.updateEngram({ ...retired, statement: `${retired.statement} ${'e'.repeat(900)}` } as Engram)).toBe(true)
   })
 })

@@ -108,7 +108,7 @@ describe('Plur — concurrent writes', () => {
     await Promise.all(ids.map(id => plur.forget(id)))
 
     for (const id of ids) {
-      expect((await plur.rowForChange(id))?.status, `engram ${id} not retired`).toBe('retired')
+      expect((await plur.getById(id))?.status, `engram ${id} not retired`).toBe('retired')
     }
   })
 

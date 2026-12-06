@@ -64,7 +64,7 @@ describe('Plur is source-of-truth agnostic', () => {
     // Mutating write path.
     await plur.feedback(learned.id, 'positive')
     await plur.forget(learned.id, 'no longer true')
-    expect((await plur.rowForChange(learned.id))?.status).toBe('retired')
+    expect((await plur.getById(learned.id))?.status).toBe('retired')
 
     // The state genuinely lives in the injected store, not in a hidden cache.
     expect((await store.load()).map(e => e.id)).toContain(learned.id)

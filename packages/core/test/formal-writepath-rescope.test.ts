@@ -74,7 +74,7 @@ describe('formal WritePath — rescope remote route reports what happened (candi
     expect(ra.error).toMatch(/SRV-1/)
     expect(rb.status).toBe('rescoped')
     expect(out!.success).toBe(false)
-    expect((await plur.rowForChange(b.id))!.status).toBe('retired')
+    expect((await plur.getById(b.id))!.status).toBe('retired')
   })
 
   it('a source that vanished during the push gets no engram_retired history event', async () => {
@@ -102,6 +102,6 @@ describe('formal WritePath — rescope remote route reports what happened (candi
     const { results, success } = await plur.rescope(e.id, TEAM)
     expect(success).toBe(true)
     expect(results[0]).toMatchObject({ status: 'rescoped', new_id: 'SRV-1' })
-    expect((await plur.rowForChange(e.id))!.status).toBe('retired')
+    expect((await plur.getById(e.id))!.status).toBe('retired')
   })
 })

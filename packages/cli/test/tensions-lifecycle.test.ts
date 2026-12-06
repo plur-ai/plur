@@ -123,7 +123,7 @@ describe('plur tensions lifecycle (#181)', () => {
     expect(resolved.retired).toBe(aId)
 
     const plur = new Plur({ path: dir })
-    expect((await plur.rowForChange(aId))?.status).toBe('retired')
+    expect((await plur.getById(aId))?.status).toBe('retired')
     expect((await plur.getById(bId))?.status).toBe('active')
   })
 

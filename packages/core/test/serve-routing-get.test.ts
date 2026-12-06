@@ -24,19 +24,6 @@ describe('reading a memory by id goes through the serving rule', () => {
     expect((await plur.getByIds([gone.id, kept.id])).map(e => e.id)).toEqual([kept.id])
   })
 
-  it('getById answers null for a forgotten memory, and the store keeps the row', async () => {
-    const gone = await plur.learn(SAID, { scope: 'global' })
-    await plur.forget(gone.id, 'x', { force: true })
-    expect(await plur.getById(gone.id)).toBeNull()
-    expect(readFileSync(join(dir, 'engrams.yaml'), 'utf8')).toContain(gone.id)
-  })
-
-  it('the owner can ask core for a forgotten memory explicitly', async () => {
-    const gone = await plur.learn(SAID, { scope: 'global' })
-    await plur.forget(gone.id, 'x', { force: true })
-    expect(await plur.getById(gone.id, { ownerForensic: true })).toMatchObject({ status: 'retired', statement: SAID })
-  })
-
   it('code that changes a row still loads a forgotten one', async () => {
     const gone = await plur.learn(SAID, { scope: 'global' })
     await plur.forget(gone.id, 'x', { force: true })

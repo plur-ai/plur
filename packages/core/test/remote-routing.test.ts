@@ -476,7 +476,7 @@ describe('forget() — remote routing (issue #84)', () => {
     expect(deletes.length).toBe(0)
 
     // Verify local retirement
-    const found = await plur.rowForChange(engram.id)
+    const found = await plur.getById(engram.id)
     expect(found!.status).toBe('retired')
   })
 
@@ -581,7 +581,7 @@ describe('forget() — remote routing (issue #84)', () => {
       await plur.forget('ENG-COLLIDE-002', 'local is stale', { scope: 'primary' })
 
       expect(deleteCalls().length).toBe(0)
-      const local = await plur.rowForChange('ENG-COLLIDE-002')
+      const local = await plur.getById('ENG-COLLIDE-002')
       expect(local!.status).toBe('retired')
     })
 
@@ -627,7 +627,7 @@ describe('forget() — remote routing (issue #84)', () => {
       await plur.forget('ENG-COLLIDE-006', 'local is stale', { scope: 'global' })
 
       expect(deleteCalls().length).toBe(0)
-      const local = await plur.rowForChange('ENG-COLLIDE-006')
+      const local = await plur.getById('ENG-COLLIDE-006')
       expect(local!.status).toBe('retired')
     })
 
@@ -680,7 +680,7 @@ describe('forget() — remote routing (issue #84)', () => {
       await plur.forget('ENG-COLD-002', 'local is stale', { scope: 'primary' })
 
       expect(deleteCalls().length).toBe(0)
-      const local = await plur.rowForChange('ENG-COLD-002')
+      const local = await plur.getById('ENG-COLD-002')
       expect(local!.status).toBe('retired')
     })
 
