@@ -696,14 +696,6 @@ anchors:
     rule: Running init again does not duplicate PLUR's hooks.
     tests:
       - packages/cli/test/init.test.ts::is idempotent — re-running does not duplicate hooks or mcp entries
-  packages/cli/src/commands/init.ts#cliPkg:
-    kind: guarantee
-    rule: >-
-      plur init takes @plur-ai/mcp only from the CLI's own install root, never from a package planted in an ancestor
-      directory.
-    tests:
-      - "packages/cli/test/init-mcp-entry-install-root.test.ts::npm: a drive-root ancestor is ignored"
-      - "packages/cli/test/init-mcp-entry-install-root.test.ts::pnpm: above the store is ignored"
   packages/cli/src/commands/init.ts#CODEX_TRUST_NOTICE:
     kind: note
     why: >-
@@ -798,16 +790,13 @@ anchors:
       - >-
         packages/cli/test/init-telemetry.test.ts::promptTelemetryOptIn: explicit PLUR_TELEMETRY skips the prompt and
         writes nothing
-  packages/cli/src/commands/init.ts#refusal:
+  packages/cli/src/commands/init.ts#installClaudeHooks:
     kind: guarantee
     rule: >-
       A Claude Code settings file that does not parse is left byte-identical and the refusal is reported, never replaced
       by a merge into an empty object.
     tests:
       - packages/cli/test/config-clobber-1059.test.ts::leaves the file byte-identical and reports the refusal
-  packages/cli/src/commands/init.ts#resolveMcpEntrypoint:
-    kind: note
-    why: Explains the development-checkout lookup; "never" describes what happened without it.
   packages/cli/src/commands/init.ts#run:
     kind: note
     why: Explains to maintainers that Cursor setup always comes with the Claude Code hooks; no rule of its own.
@@ -829,10 +818,14 @@ anchors:
       - >-
         packages/cli/test/init-windows-1267.test.ts::removes only PLUR hooks from an entry and keeps hooks PLUR did not
         write
-  packages/cli/src/commands/init.ts#target:
+  packages/cli/src/commands/init.ts#installAgentsMd:
     kind: guarantee
-    rule: Antigravity setup only writes the project AGENTS.md, never the Codex global one it would not read.
-    none: no test runs init --antigravity with a Codex AGENTS.md present
+    rule: >-
+      The AGENTS.md section goes to the tool's own user file, and into the current folder only with --project;
+      Antigravity setup never writes the Codex file it would not read.
+    tests:
+      - "packages/cli/test/init-placement-1796.test.ts::run in a repository, it writes nothing into the repository"
+      - "packages/cli/test/init-placement-1796.test.ts::--project writes both into the repository"
   packages/cli/src/commands/init.ts#telemetryConfigPath:
     kind: note
     why: Summarises the telemetry prompt rules; the rules are backed on the prompt function.
@@ -1378,3 +1371,18 @@ anchors:
     rule: never fails the status.
     tests:
       - packages/cli/test/consolidate-cli.test.ts
+  packages/cli/src/commands/init.ts#installMcpBinary:
+    kind: guarantee
+    rule: >-
+      An init run through npx never registers a server in npx's cache; editors get the pinned npx entry, or an installed
+      server that is already recorded.
+    tests:
+      - "packages/cli/test/init-npx-run.test.ts::editors get the pinned npx entry, and a launcher whose server is gone is removed"
+  packages/cli/src/commands/init.ts#writeSettings:
+    kind: guarantee
+    rule: >-
+      A Claude Code settings file is replaced whole, with a backup; a file changed since it was read and a hard link are
+      refused.
+    tests:
+      - "packages/cli/test/init-settings-writer-1501.test.ts::replaces the file by rename, follows a symlink to its target"
+      - "packages/cli/test/init-settings-writer-1501.test.ts::a hard-linked settings file is not rewritten, and init says so"

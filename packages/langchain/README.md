@@ -6,7 +6,7 @@
 
 ```bash
 pip install "plur-langchain @ git+https://github.com/plur-ai/plur.git#subdirectory=packages/langchain"
-npm install -g @plur-ai/cli
+npm install -g @plur-ai/plur
 ```
 
 > **Note:** `plur-langchain` is not yet on PyPI. Use the git install above until [#915](https://github.com/plur-ai/plur/issues/915) is resolved.

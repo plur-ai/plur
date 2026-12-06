@@ -98,7 +98,7 @@ describe('plur init', () => {
 
   it('writes per-engram scope-selection guidance into CLAUDE.md (#296)', () => {
     runInit()
-    const claudeMd = readFileSync(join(home, 'CLAUDE.md'), 'utf-8')
+    const claudeMd = readFileSync(join(home, '.claude', 'CLAUDE.md'), 'utf-8')
     expect(claudeMd).toContain('Scope selection')
     expect(claudeMd).toMatch(/per engram/i)
     expect(claudeMd).toContain('group:<org>/<team>')

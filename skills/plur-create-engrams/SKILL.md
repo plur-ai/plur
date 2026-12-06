@@ -167,13 +167,13 @@ Delivery is not uniform, and authoring against the wrong layer wastes the work.
 
 | Section | Layer | Rendered |
 | --- | --- | --- |
-| `CONSTRAINTS` (prohibitions, `apply`/`analyze`) | 2 | statement + contraindications |
+| `CONSTRAINTS` (prohibitions, `apply`/`analyze`) | 3 | statement + contraindications + rationale + domain/commitment/confidence |
 | `DIRECTIVES` (everything else) | 3 | statement + contraindications + rationale + domain/commitment/confidence |
 | `ALSO CONSIDER` (low-relevance tail) | 1 | `summary` alone, ~80 chars |
 
 Consequences worth designing around:
 
-- **A constraint's `rationale` is indexed but never shown** (plur-ai/plur#1144). For a prohibition, any mechanism the model must weigh belongs in the `statement`.
+- **A constraint's `rationale` is shown with it, except in the one-line form.** A condition the model must never miss still belongs in the `statement`.
 - **A `summary` may be the only text delivered.** If a rule is qualified, its `summary` must not read as unconditional.
 - Never hide a load-bearing exception exclusively in metadata.
 - Constraints are emitted first and are the last section dropped under budget pressure — a prohibition is not shed to fit.

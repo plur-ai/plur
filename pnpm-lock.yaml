@@ -131,9 +131,6 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     optionalDependencies:
-      '@huggingface/transformers':
-        specifier: ^4.3.2
-        version: 4.3.2(@types/node@25.5.0)
       better-sqlite3:
         specifier: ^12.0.0
         version: 12.11.1
@@ -141,6 +138,9 @@ importers:
         specifier: ^8.16.3
         version: 8.22.0
     devDependencies:
+      '@huggingface/transformers':
+        specifier: ^4.3.2
+        version: 4.3.2(@types/node@25.5.0)
       '@types/better-sqlite3':
         specifier: ^9.0.0
         version: 9.6.0
@@ -289,6 +289,8 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
+
+  packages/plur: {}
 
   packages/ui:
     devDependencies:
@@ -4492,11 +4494,9 @@ snapshots:
     dependencies:
       hono: 4.13.23
 
-  '@huggingface/jinja@0.5.13':
-    optional: true
+  '@huggingface/jinja@0.5.13': {}
 
-  '@huggingface/tokenizers@0.2.0':
-    optional: true
+  '@huggingface/tokenizers@0.2.0': {}
 
   '@huggingface/transformers@4.3.2(@types/node@25.5.0)':
     dependencies:
@@ -4507,10 +4507,8 @@ snapshots:
       sharp: 0.35.6(@types/node@25.5.0)
     transitivePeerDependencies:
       - '@types/node'
-    optional: true
 
-  '@img/colour@1.1.0':
-    optional: true
+  '@img/colour@1.1.0': {}
 
   '@img/sharp-darwin-arm64@0.35.6':
     optionalDependencies:
@@ -5549,8 +5547,7 @@ snapshots:
 
   acorn@8.16.0: {}
 
-  adm-zip@0.6.1:
-    optional: true
+  adm-zip@0.6.1: {}
 
   agent-base@7.1.4: {}
 
@@ -5819,7 +5816,6 @@ snapshots:
       es-define-property: 1.0.1
       es-errors: 1.3.0
       gopd: 1.2.0
-    optional: true
 
   define-lazy-prop@3.0.0: {}
 
@@ -5828,7 +5824,6 @@ snapshots:
       define-data-property: 1.1.4
       has-property-descriptors: 1.0.2
       object-keys: 1.1.1
-    optional: true
 
   depd@2.0.0: {}
 
@@ -5945,8 +5940,7 @@ snapshots:
 
   escape-html@1.0.3: {}
 
-  escape-string-regexp@4.0.0:
-    optional: true
+  escape-string-regexp@4.0.0: {}
 
   eslint-visitor-keys@3.4.3: {}
 
@@ -6086,8 +6080,7 @@ snapshots:
       mlly: 1.8.2
       rollup: 4.60.0
 
-  flatbuffers@25.9.23:
-    optional: true
+  flatbuffers@25.9.23: {}
 
   flora-colossus@2.0.0:
     dependencies:
@@ -6187,13 +6180,11 @@ snapshots:
       matcher: 4.0.0
       semver: 7.7.4
       serialize-error: 8.1.0
-    optional: true
 
   globalthis@1.0.4:
     dependencies:
       define-properties: 1.2.1
       gopd: 1.2.0
-    optional: true
 
   google-auth-library@10.5.0:
     dependencies:
@@ -6241,13 +6232,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  guid-typescript@1.0.9:
-    optional: true
+  guid-typescript@1.0.9: {}
 
   has-property-descriptors@1.0.2:
     dependencies:
       es-define-property: 1.0.1
-    optional: true
 
   has-symbols@1.1.0: {}
 
@@ -6506,7 +6495,6 @@ snapshots:
   matcher@4.0.0:
     dependencies:
       escape-string-regexp: 4.0.0
-    optional: true
 
   math-intrinsics@1.1.0: {}
 
@@ -6716,8 +6704,7 @@ snapshots:
 
   object-inspect@1.13.4: {}
 
-  object-keys@1.1.1:
-    optional: true
+  object-keys@1.1.1: {}
 
   obug@2.1.1: {}
 
@@ -6729,18 +6716,15 @@ snapshots:
     dependencies:
       wrappy: 1.0.2
 
-  onnxruntime-common@1.30.0:
-    optional: true
+  onnxruntime-common@1.30.0: {}
 
-  onnxruntime-common@1.31.0-dev.20260911-2a43ec07e:
-    optional: true
+  onnxruntime-common@1.31.0-dev.20260911-2a43ec07e: {}
 
   onnxruntime-node@1.30.0:
     dependencies:
       adm-zip: 0.6.1
       global-agent: 4.1.8
       onnxruntime-common: 1.30.0
-    optional: true
 
   onnxruntime-web@1.31.0-dev.20260914-8d85527a0:
     dependencies:
@@ -6750,7 +6734,6 @@ snapshots:
       onnxruntime-common: 1.31.0-dev.20260911-2a43ec07e
       platform: 1.3.6
       protobufjs: 8.7.1
-    optional: true
 
   open@11.0.4:
     dependencies:
@@ -6990,8 +6973,7 @@ snapshots:
       mlly: 1.8.2
       pathe: 2.0.3
 
-  platform@1.3.6:
-    optional: true
+  platform@1.3.6: {}
 
   playwright-core@1.61.1: {}
 
@@ -7209,8 +7191,7 @@ snapshots:
 
   semver@7.8.5: {}
 
-  semver@7.8.6:
-    optional: true
+  semver@7.8.6: {}
 
   send@1.2.1:
     dependencies:
@@ -7231,7 +7212,6 @@ snapshots:
   serialize-error@8.1.0:
     dependencies:
       type-fest: 0.20.2
-    optional: true
 
   serve-static@2.2.1:
     dependencies:
@@ -7280,7 +7260,6 @@ snapshots:
       '@img/sharp-win32-ia32': 0.35.6
       '@img/sharp-win32-x64': 0.35.6
       '@types/node': 25.5.0
-    optional: true
 
   shebang-command@2.0.0:
     dependencies:
@@ -7571,8 +7550,7 @@ snapshots:
     dependencies:
       safe-buffer: 5.2.1
 
-  type-fest@0.20.2:
-    optional: true
+  type-fest@0.20.2: {}
 
   type-fest@0.21.3: {}
 

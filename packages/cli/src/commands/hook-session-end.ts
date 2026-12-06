@@ -1,11 +1,10 @@
 import { readSync, readFileSync, existsSync, unlinkSync, mkdirSync } from 'fs'
 import { join } from 'path'
-import { homedir } from 'os'
 import { type GlobalFlags } from '../plur.js'
 import { createPlur } from '../plur.js'
 import { hookFolderPolicy, isWorkingMode, payloadDir } from '../lib/folder-gate.js'
 import type { FolderPolicy } from '@plur-ai/core'
-import { endFolderNonceSession } from '@plur-ai/core'
+import { plurRoot, endFolderNonceSession } from '@plur-ai/core'
 import { safeSessionKey } from '../lib/session-key.js'
 import { flushOutboxForHook, HOOK_OUTBOX_BUDGET_MS } from '../lib/hook-outbox-flush.js'
 import { hookSessionKey, legacyHookSessionKeys } from '../lib/session-key.js'
@@ -46,7 +45,7 @@ function sessionKeys(payloadSessionId?: string): string[] {
 function plurPath(flags: GlobalFlags): string {
   // `||`, as createPlur and the checkpoint writer resolve it: an
   // empty PLUR_PATH means "unset" everywhere, not "the current directory".
-  return flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+  return plurRoot(flags.path)
 }
 
 function readStdinRaw(): string {

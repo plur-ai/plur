@@ -111,4 +111,18 @@ describe('re-running init with 8.3 short names keeps one set of hooks (win32 stu
     expect(hookConfigs.map((c) => c.label).sort()).toEqual([...HOOK_FILES].sort())
     for (const c of hookConfigs) expect(c.hasPlurHooks, c.label).toBe(true)
   })
+
+  // #1465: a short name keeps `(`, `'` and `&`, so it is no better than the long path there.
+  it.each(['JOHN(W~1', "O'BRIE~1", 'A&BCO~1'])('short name %s: three runs leave the hook counts of one run', (user) => {
+    const answer = `C:\\Users\\${user}\\PLUR~1\\bin\\PLUR-H~1.CMD`
+    writeFileSync(join(bin, 'cmd.exe'), `#!/bin/sh\ncat <<'EOT'\n${answer}\nEOT\n`, { mode: 0o755 })
+    const init = ['init', '--global', '--no-desktop', '--no-opencode', '--cursor', '--codex', '--antigravity', '--no-prompt']
+    run(init)
+    expect(commands(files().Cursor)[0]).toMatch(/^& "/)
+    const first = counts()
+    for (const n of Object.values(first)) expect(n).toBeGreaterThan(0)
+    run(init)
+    run(init)
+    expect(counts()).toEqual(first)
+  })
 })

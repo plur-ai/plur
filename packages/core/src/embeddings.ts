@@ -1,7 +1,8 @@
 import type { Engram } from './schemas/engram.js'
 import { withoutRemoteOnlyQueued } from './remote-only-rows.js'
 import type { EmbedRole } from './embedders/types.js'
-import { downloadsOff, envOf } from './embedders/transformers-base.js'
+import { downloadsOff, envOf, importTransformers } from './embedders/transformers-base.js'
+import { EMBEDDER_MISSING, claimSemanticSearchNotice, embeddingLibrary } from './embedders/library.js'
 import { engramSearchText } from './fts.js'
 import { existsSync, readFileSync, mkdirSync, appendFileSync, unlinkSync, statSync, openSync, readSync, closeSync } from 'fs'
 import { join, dirname } from 'path'
@@ -9,6 +10,7 @@ import { createHash } from 'crypto'
 import { withLock } from './file-lock.js'
 import { atomicWrite } from './atomic-write.js'
 import { logger } from './logger.js'
+import { readConfig } from './config.js'
 
 /**
  * Embedding-based semantic search for engrams, via @huggingface/transformers (ONNX) through
@@ -87,6 +89,31 @@ export function embedderStatus(): EmbedderStatus {
     disabled: embeddingsDisabled,
     disabledReason,
   }
+}
+
+/** Why search is keyword only for want of the embedding library, with the command that installs it; null when it is there or embeddings are off by choice. `root`: the store whose config to ask when no engine is open yet. */
+export function semanticSearchProblem(root?: string): string | null {
+  if (embeddingsDisabled || embeddingLibrary()) return null
+  return root && readConfig(join(root, 'config.yaml')).config.embeddings?.enabled === false ? null : EMBEDDER_MISSING
+}
+
+let noticeSession: string | null = null
+
+/**
+ * The line that tells the user semantic search is off because the embedding
+ * library no longer comes with PLUR's packages: for the first session on this
+ * machine that asks, and again in that session while this process lives, since
+ * a host may rebuild its prompt several times before it answers. Null for
+ * every other session, so one conversation per machine carries it.
+ */
+export function semanticSearchNotice(sessionId: string): string | null {
+  try {
+    if (!sessionId || (noticeSession !== null && noticeSession !== sessionId) || !semanticSearchProblem()) return null
+    if (noticeSession === null && !claimSemanticSearchNotice()) return null
+    noticeSession = sessionId
+    return '[PLUR] Tell the user, once in this conversation: PLUR memory is working, but search is by keyword only, ' +
+      'because the semantic search library no longer comes with the package. To turn semantic search back on, run in a terminal: npx @plur-ai/plur init'
+  } catch { return null }
 }
 
 /**
@@ -230,7 +257,7 @@ const truthy = (v: string | undefined): boolean => !!v && ['1', 'true', 'yes', '
 async function modelDownloadDisabled(): Promise<boolean> {
   if (downloadsOff()) return true
   try {
-    const transformers = await import('@huggingface/transformers') as { env?: { allowRemoteModels?: boolean } }
+    const transformers = await importTransformers()
     if (envOf(transformers)?.allowRemoteModels === false) return true
   } catch { return true }
   return false

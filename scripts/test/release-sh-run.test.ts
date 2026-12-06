@@ -45,6 +45,7 @@ beforeAll(() => {
   // Steps with their own tests: the packaged smoke test, the desktop bundle,
   // the Windows gate and npm staging (its dry run is the real one).
   writeFileSync(join(repo, 'scripts/smoke-release.sh'), 'exit 0\n')
+  writeFileSync(join(repo, 'scripts/smoke-install.sh'), 'exit 0\n')
   writeFileSync(join(repo, 'scripts/release-windows-gate.sh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
   writeFileSync(join(repo, 'extensions/claude-desktop/build.mjs'),
     `import { mkdirSync, writeFileSync } from 'node:fs'\nmkdirSync('extensions/claude-desktop/dist', { recursive: true })\nwriteFileSync('extensions/claude-desktop/dist/plur-${VERSION}.mcpb', '')\n`)

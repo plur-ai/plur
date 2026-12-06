@@ -37,12 +37,14 @@ export const COMMAND_ACCESS: Readonly<Record<string, CommandAccess>> = {
   packs: ['', 'list', 'preview', 'inspect', 'discover'],
   migrate: ['status'],
   // settings and diagnostics
-  status: 'admin', doctor: 'admin', verify: 'admin', init: 'admin', folders: 'admin', trust: 'admin', untrust: 'admin',
+  status: 'admin', doctor: 'admin', verify: 'admin', init: 'admin', uninstall: 'admin', folders: 'admin', trust: 'admin', untrust: 'admin',
   stores: 'admin', scopes: 'admin', remote: 'admin', 'init-remote': 'admin', login: 'admin',
   // run-jobs runs extension code that may read and save memories; pending,
   // release and reject show held ones. doctor loads nothing where memory is off.
   extensions: ['', 'list', 'add', 'approve', 'disable', 'enable', 'remove', 'purge', 'records', 'doctor'],
   identity: 'admin', keys: 'admin', '_embedder-probe': 'admin',
+  // the server decides per call (packages/mcp/src/folder-gate.ts)
+  mcp: 'admin',
   // editor hooks
   'hook-inject': 'hook', 'hook-observe': 'hook', 'hook-learn-check': 'hook', 'hook-session-guard': 'hook',
   'hook-session-end': 'hook', 'hook-session-mark': 'hook', 'hook-session-remind': 'hook', 'hook-session-resume': 'hook',
@@ -55,20 +57,16 @@ export const COMMAND_ACCESS: Readonly<Record<string, CommandAccess>> = {
 
 /** True when the folder decision applies to this call. A command missing from the table is gated. */
 export function commandIsGated(command: string, args: readonly string[]): boolean {
+  // Without an input file it only prints its usage, which names --file.
+  if (command === 'import' && !args.includes('--file')) return false
   const access = Object.prototype.hasOwnProperty.call(COMMAND_ACCESS, command) ? COMMAND_ACCESS[command] : 'gated'
   return typeof access === 'string' ? access === 'gated' : !access.includes(args[0] ?? '')
 }
 
-/**
- * The store `plur import` writes: `--store`. Its `--path` is the input file,
- * unless `--file` names that, so it is the store only then.
- */
+/** The store `plur import` writes: `--store`, an older name for the global `--path`. */
 export function importStore(args: readonly string[], flags: GlobalFlags): GlobalFlags {
-  const valueOf = (name: string): string | undefined => {
-    const at = args.lastIndexOf(name)
-    return at === -1 ? undefined : args[at + 1]
-  }
-  return { ...flags, path: valueOf('--store') || (valueOf('--file') !== undefined ? flags.path : undefined) }
+  const at = args.lastIndexOf('--store')
+  return { ...flags, path: (at === -1 ? undefined : args[at + 1]) || flags.path }
 }
 
 /**
