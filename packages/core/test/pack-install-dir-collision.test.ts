@@ -38,7 +38,7 @@ function source(rel: string, manifestName: string, statement: string, version = 
 }
 
 const names = () => listPacks(packs).map(p => p.manifest?.name).sort()
-const dirs = () => readdirSync(packs).filter(e => e !== 'registry.yaml' && !e.startsWith('.')).sort()
+const dirs = () => readdirSync(packs).filter(e => e !== 'registry.yaml' && e !== 'registry.yaml.lockdb' && !e.startsWith('.')).sort()
 
 describe('install directory collisions', () => {
   it('a second, different pack from a same-named folder does not replace the first', async () => {

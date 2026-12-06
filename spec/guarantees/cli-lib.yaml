@@ -52,8 +52,8 @@ anchors:
   packages/cli/src/lib/auto-rate.ts#acquireWorkerLock:
     kind: guarantee
     rule: >-
-      Acquiring the auto-rate worker lock never displaces a live worker: a stale lock is taken over only through core's
-      guarded takeover, which re-judges it under the steal guard.
+      Acquiring the auto-rate worker lock never displaces a live worker: a stale lock is taken over only under core's
+      kernel lock and steal guard, which judges it again.
     tests:
       - >-
         packages/cli/test/formal-hook-counters-worker-lock.test.ts::two workers race for a stale lock while a third

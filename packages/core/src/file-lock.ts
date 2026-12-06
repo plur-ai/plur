@@ -43,7 +43,8 @@ function acquireSync(lock: LockAttempt, waitMs: number, minAttempts: number): bo
  * `withAsyncLock` (store/async-lock.ts), for short synchronous holds (tensions,
  * config, episodes). The wait sleeps but blocks the event loop, so it is bounded
  * by 15 s; callers that must wait out a slow holder belong on `withAsyncLock`.
- * Nesting on another path is fine; on the same path it throws at once.
+ * `fn` never runs without the lock. Nesting on another path is fine; on the same
+ * path it throws at once.
  */
 export function withLock<T>(
   filePath: string,
@@ -76,7 +77,7 @@ export function withLock<T>(
 /**
  * Take the lock file at `lockPath` (the full path, not the file it protects)
  * within `waitMs` (default: one attempt). Returns its release, or null when it
- * stayed busy or cannot be taken at all; does not throw. The hold may outlive
+ * stayed busy or cannot be taken at all; it never throws. The hold may outlive
  * the call: the system frees it when the process ends.
  */
 export function lockFile(lockPath: string, opts: LockAttemptOptions & { waitMs?: number } = {}): (() => void) | null {

@@ -374,7 +374,8 @@ type Abandoned = (holder: string, mtimeMs: number) => boolean
  * without the guard it could remove the same file, let a third process publish,
  * and have this one remove THAT lock. The guard goes with the lock file itself.
  * Under it, only the same token AND inode is claimed (empty locks have equal
- * contents), and only if STILL abandoned (the holder may have refreshed it).
+ * contents), and only if STILL abandoned: a holder that refreshed its lock
+ * meanwhile is never stolen from.
  */
 function* takeOver(lockPath: string, abandoned: Abandoned): Steps<boolean> {
   const seen = yield* inspectLock(lockPath)
@@ -407,8 +408,8 @@ const GUARD_STALE_MS = 10_000
 /**
  * Path of guard slot `k` for stealing the lock instance whose token is `expected`.
  *
- * Keyed by the judged token, so a slot abandoned by a crashed stealer stays in
- * place while that token is at `lockPath`: until then nobody but a slot's own
+ * Keyed by the judged token, so a slot abandoned by a crashed stealer is never
+ * removed while that token is at `lockPath`: until then nobody but a slot's own
  * writer unlinks it (a read-then-unlink of someone else's file is the race being
  * closed). Once the path holds another lock, its holder clears them
  * ({@link LockAttempt}).
@@ -581,11 +582,13 @@ export class LockAttempt {
 
   /**
    * How long to sleep before the next step. Short and random, so that waiters
-   * in several processes do not keep meeting; none right after a change was seen.
+   * in several processes do not keep meeting. None right after a change was
+   * seen, except every fifth time: a lock path that can be neither read nor
+   * taken (a directory, a dangling link) looks like endless change.
    */
   delay(result: 'again' | 'busy'): number {
     this.streak = result === 'again' ? this.streak + 1 : 0
-    if (result === 'again' && this.streak < 5) return 0
+    if (this.streak % 5 !== 0) return 0
     return Math.min(50, 2 ** Math.min(this.attempts, 6)) * (0.5 + Math.random())
   }
 

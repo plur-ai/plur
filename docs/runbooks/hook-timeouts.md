@@ -110,9 +110,10 @@ Every Codex and Antigravity hook force-exits when it is done, and the Claude
 Code hook force-exits past a missed hybrid deadline and on its 15s watchdog.
 `process.exit()` does not wait for in-flight work, and the abandoned hybrid
 search still records its injection under `engrams.yaml.lock`. Exiting inside
-that write leaves the lock behind — often empty, which core cannot attribute,
-so every later writer waits out the 60s stale threshold and the next prompts
-come back with no memory.
+that write leaves the lock file behind. Since 0.25 another PLUR 0.25 process
+replaces it at once: the kernel lock beside it (`engrams.yaml.lockdb`) ended
+with the process. A 0.24 client on the same store still judges the file itself,
+and waits 10s for an empty one.
 
 So each of those exits first waits, bounded, until the process has no lock
 operation in flight (core's `pendingStoreLockOps()`, which also sees a create
@@ -121,6 +122,21 @@ that is issued but not yet on disk) and no lock file of its own
 watchdog has fired (15s + 3s stays below the 20s budget). A lock left by a
 hook that was *killed* at the harness budget is not covered — that is case B
 above. If one is there and no PLUR process is running, it is safe to delete.
+
+## The lock files in a store
+
+- `<file>.lockdb` stays on disk and is always empty. It carries a lock held by
+  the operating system, which ends with the process. It is not synced.
+- `<file>.lock` exists while a process holds the lock. It keeps 0.24 clients out.
+
+On a network drive or a container mount the operating system's lock may not
+reach the other machine. If the filesystem refuses it, PLUR warns once ("no
+kernel lock for …") and uses the lock file alone, as 0.24 did. If the filesystem
+accepts it without telling the other machine, nothing can be detected; the lock
+file still decides between machines: a crashed writer there is replaced after
+60s, and two machines with the same hostname cannot be told apart. A folder
+synced by copying (Dropbox, Syncthing) has no lock that works between machines:
+use `plur sync` instead.
 
 ## If the store is remote
 

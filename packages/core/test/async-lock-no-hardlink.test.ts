@@ -42,7 +42,7 @@ describe('store lock without hard links (#1354 fallback)', () => {
     const seen = await withAsyncLock(filePath, async () => readFile(filePath + '.lock', 'utf8'))
     expect(seen).not.toBe('')
     expect(existsSync(filePath + '.lock')).toBe(false)
-    expect(readdirSync(dir)).toEqual(['engrams.yaml'])
+    expect(readdirSync(dir)).toEqual(['engrams.yaml', 'engrams.yaml.lockdb'])
     expect(link).toHaveBeenCalled() // the fallback really ran
   })
 
@@ -53,12 +53,12 @@ describe('store lock without hard links (#1354 fallback)', () => {
       await writeFile(filePath, String(n + 1))
     })))
     expect(await readFile(filePath, 'utf8')).toBe('10')
-    expect(readdirSync(dir)).toEqual(['engrams.yaml'])
+    expect(readdirSync(dir)).toEqual(['engrams.yaml', 'engrams.yaml.lockdb'])
   })
 
   it('sync: holds and releases, leaving nothing behind', () => {
     expect(withLock(filePath, () => 'ok')).toBe('ok')
     expect(linkSync).toHaveBeenCalled()
-    expect(readdirSync(dir)).toEqual(['engrams.yaml'])
+    expect(readdirSync(dir)).toEqual(['engrams.yaml', 'engrams.yaml.lockdb'])
   })
 })

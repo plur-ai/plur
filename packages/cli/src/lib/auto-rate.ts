@@ -254,7 +254,8 @@ const workerLocks = new Map<string, () => void>()
 /**
  * Exported for tests. Acquire this session's worker lock: core's kernel lock,
  * so a worker that died is replaced at once, plus the lock file older workers
- * read (their token format, judged by {@link workerLockAbandoned}).
+ * read (their token format, judged by {@link workerLockAbandoned}). A live
+ * worker is never displaced.
  */
 export function acquireWorkerLock(path: string): boolean {
   // A short wait: taking over a dead worker's file needs a second attempt.
