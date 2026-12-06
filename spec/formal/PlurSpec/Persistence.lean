@@ -22,7 +22,9 @@ Checked against integration/0.25.0 (2026-12-06), by reading the diff since 0.24.
 * §2, migrations: the version stamp goes through `updateConfigFile` (same lock, atomic write).
 * §3, the lock: replaced. See `KernelLock.lean`.
 * §3b, the heartbeat: unchanged. It is what `KernelLock.Env.heartbeatInTime` rests on, and its
-  bound assumes no pause of the holder longer than one git command (30 s).
+  bound assumes no pause of the holder longer than one git command (30 s). Saves do not rest on it
+  (`SaveDurable.lean`): a writer checks its lock file before each rename and git command, and every
+  store load refreshes it.
 -/
 
 namespace PlurSpec.Persistence
