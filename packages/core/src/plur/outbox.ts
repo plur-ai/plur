@@ -1281,7 +1281,14 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         // again; until the server can be asked, this one waits.
         if (outbox.unsettled?.length) {
           try {
-            correctAlso(outbox, await driver.findWrites(outbox.unsettled), storeEntry.url!)
+            const { ours, maybe } = await driver.findWrites(outbox.unsettled)
+            correctAlso(outbox, ours, storeEntry.url!)
+            // Replacing a teammate's memory cannot be undone from here; a
+            // duplicate can be retired by whoever sees it.
+            if (maybe.length > 0) {
+              expired_warnings.push(`${engram.id}: possible duplicate on ${safeOrigin(storeEntry.url!)} — ${maybe.join(', ')} has the text this memory had before it was edited. `
+                + `The server does not say who sent it, so it was left as it is. If it is yours, retire it there.`)
+            }
             delete outbox.unsettled
           } catch (err) {
             const failure = classifyRemoteFailure(err)

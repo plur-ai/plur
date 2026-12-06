@@ -1154,13 +1154,14 @@ export class RemoteStore {
   }
 
   /**
-   * Which of these writes does the server hold? Matched by idempotency key, and
-   * on a server that records none, by the hash of the statement. Throws when
-   * the whole scope could not be read: "could not look" is not "not there".
+   * Which of these writes does the server hold? `ours` are the rows that carry
+   * one of the keys: only a key shows that a row is this client's. A row without
+   * any key but with the same text is `maybe`: it can be a teammate's. Throws
+   * when the whole scope could not be read: "could not look" is not "not there".
    */
-  async findWrites(writes: ReadonlyArray<{ key: string; text: string }>): Promise<string[]> {
+  async findWrites(writes: ReadonlyArray<{ key: string; text: string }>): Promise<{ ours: string[]; maybe: string[] }> {
     const keys = new Set(writes.map(w => w.key)), texts = new Set(writes.map(w => w.text))
-    const found: string[] = []
+    const ours: string[] = [], maybe: string[] = []
     const limit = 200
     for (let offset = 0; ;) {
       const r = await this.fetchBounded(`${this.apiBase}/engrams?scope=${encodeURIComponent(this.scope)}&limit=${limit}&offset=${offset}`, { headers: this.headers() }, this.readBoundedPage)
@@ -1170,11 +1171,13 @@ export class RemoteStore {
       for (const row of rows) {
         if (!isPlainObject(row) || !isServerId(row.id)) continue
         const data = isPlainObject(row.data) ? row.data : {}
-        if (typeof data.idempotency_key === 'string' ? keys.has(data.idempotency_key)
-          : typeof data.statement === 'string' && texts.has(createHash('sha256').update(data.statement).digest('hex'))) found.push(row.id)
+        if (typeof data.idempotency_key === 'string') {
+          if (keys.has(data.idempotency_key)) ours.push(row.id)
+        } else if (row.status !== 'retired' && typeof data.statement === 'string'
+          && texts.has(createHash('sha256').update(data.statement).digest('hex'))) maybe.push(row.id)
       }
       offset += rows.length
-      if (typeof total_count === 'number' ? offset >= total_count : rows.length < limit) return found
+      if (typeof total_count === 'number' ? offset >= total_count : rows.length < limit) return { ours, maybe }
       if (rows.length === 0) throw new RemoteProtocolError(`Remote look-up: the list ended after ${offset} of ${String(total_count)} rows`)
     }
   }

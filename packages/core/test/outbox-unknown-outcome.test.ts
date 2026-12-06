@@ -88,13 +88,27 @@ describe('never two live copies after an edit', () => {
     expect(await plur.flushOutbox({ force: true })).toMatchObject({ flushed: 0, failed: 1 })
   })
 
-  it('a server that keeps no keys: the copy is found by its text', async () => {
+  it('a server that keeps no keys: an identical memory may be a teammate\'s, so it is left alone and reported', async () => {
     let s!: { id: string }
     await lostAnswer(async () => { s = await plur.learnRouted('First version', { scope: SCOPE }, { remoteTimeoutMs: 300 }) })
     delete (stub.getEngram('ENG-SRV-001')!.data as any).idempotency_key
     await edit(s.id, 'Second version')
-    await plur.flushOutbox({ force: true })
-    expect(stub.lastAppendBody).toMatchObject({ statement: 'Second version', supersedes: ['ENG-SRV-001'] })
+    const r = await plur.flushOutbox({ force: true })
+    expect(r).toMatchObject({ flushed: 1 })
+    expect(stub.lastAppendBody).toMatchObject({ statement: 'Second version' })
+    expect(stub.lastAppendBody).not.toHaveProperty('supersedes')
+    expect(r.expired_warnings.join('\n')).toMatch(/possible duplicate.*ENG-SRV-001/)
+    expect(stub.getEngram('ENG-SRV-001')?.status).toBe('active')
+  })
+
+  it('a teammate\'s identical memory with a key of its own is not ours, and not a possible duplicate', async () => {
+    stub.seedEngram({ id: 'ENG-SRV-800', scope: SCOPE, status: 'active', data: { statement: 'First version', idempotency_key: 'a-teammates-key' } })
+    let s!: { id: string }
+    await lostAnswer(async () => { s = await plur.learnRouted('First version', { scope: SCOPE }, { remoteTimeoutMs: 300 }) })
+    await edit(s.id, 'Second version')
+    const r = await plur.flushOutbox({ force: true })
+    expect(stub.lastAppendBody).toMatchObject({ supersedes: ['ENG-SRV-001'] })
+    expect(r.expired_warnings).toEqual([])
   })
 
   it('two versions that both landed unheard are both corrected', async () => {
