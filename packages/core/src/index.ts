@@ -49,6 +49,7 @@ import {
     type HostRecallOutcome
 } from './remote-recall.js'
 import type { PlurConfig, StoreEntry } from './schemas/config.js'
+import type { ConfigIssue, ConfigStatus } from './config.js'
 import type { Engram } from './schemas/engram.js'
 import { isLocalOnlyScope, readOperatorScope } from './scope-target.js'
 import { isSharedScope } from './scope-util.js'
@@ -182,7 +183,11 @@ export { autoSummary, generateSummary, needsSummary } from './summary.js'
 export { isPersonalScope, isScopeWithin, isSharedScope, makeVisibilityPredicate, scopeAllowFilter, SHARED_SCOPE_PREFIXES } from './scope-util.js'
 export { detectPlurStorage, type PlurPaths } from './storage.js'
 export { pruneBackups, registerClaudeUserMcp, type RegisterClaudeUserMcpOptions, type RegisterClaudeUserMcpResult } from './claude-user-config.js'
-export { loadConfig, storeEntryForDisk, tokenFromEnv } from './config.js'
+export {
+  loadConfig, readConfig, readConfigDocument, updateConfigFile, describeConfigIssue, storeEntryForDisk, tokenFromEnv,
+  ConfigUnreadableError, ConfigInvalidError,
+  type ConfigIssue, type ConfigStatus, type ConfigReadResult, type ConfigDocument, type ConfigUpdate, type ConfigUpdateOptions,
+} from './config.js'
 export {
     asDerivedIndex, DERIVED_INDEX_DEFAULTS, EF_SEARCH_FILTER_HEADROOM,
     efSearchFor, EXACT_VECTOR_INDEX,
@@ -600,6 +605,11 @@ export class Plur {
    *  disk; see {@link _loadConfig}. */
   /** @internal */ _ignoredDuplicates: Array<{ entry: StoreEntry; duplicateOf: string }> = []
   /** @internal */ _warnedDuplicateStores = new Set<string>()
+  /** What in config.yaml was not used as written, as of the last load; see {@link configIssues}. */
+  /** @internal */ _configIssues: ConfigIssue[] = []
+  /** @internal */ _configStatus: ConfigStatus = 'missing'
+  /** key\0reason of the config issues already logged by this instance. */
+  /** @internal */ _warnedConfigIssues = new Set<string>()
   /** url\0scope of pinned scopes already warned as unlisted by /me. */
   /** @internal */ _warnedPinnedUnlisted = new Set<string>()
   /** Whether constructor-time cwd store discovery is enabled for this instance. */

@@ -5,9 +5,9 @@
  * name and does not assign the stores list; the one that edits it
  * (removePrimaryStoreEntries) only removes entries.
  *
- * What must break for this to fail: a new call of writeConfigFile in another
- * function, or a `.stores =` assignment in a config writer other than the two
- * guarded ones.
+ * What must break for this to fail: a new call of the config writer
+ * (updateConfigFile, or writeConfigFile under it) in another function, or a
+ * `.stores =` assignment in a config writer other than the two guarded ones.
  */
 import { describe, it, expect, afterEach } from 'vitest'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
@@ -25,7 +25,7 @@ const OTHER_WRITERS = new Set([
   'store-duplicates.ts#removePrimaryStoreEntries',
   'migrations/runner.ts#setSchemaVersion',
   'plur/provenance-identity.ts#setIdentity',
-  'plur/discovery.ts#persistDismissedScopes',
+  'plur/discovery.ts#_updateDismissedScopes',
 ])
 
 function sources(dir: string): string[] {
@@ -41,12 +41,14 @@ function scan(): { writers: string[]; storesAssignments: string[] } {
   const storesAssignments: string[] = []
   for (const path of sources(SRC)) {
     const rel = relative(SRC, path).split('\\').join('/')
-    if (rel === 'config-file.ts') continue
+    // The writer itself: config-file.ts (the owner-only write) and config.ts
+    // (updateConfigFile, the one read-modify-write every writer below calls).
+    if (rel === 'config-file.ts' || rel === 'config.ts') continue
     const sf = ts.createSourceFile(rel, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true)
     const visit = (n: ts.Node, fn: string) => {
       let name = fn
       if ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isPropertyAssignment(n)) && n.name) name = n.name.getText(sf)
-      if (ts.isCallExpression(n) && /(^|\.)writeConfigFile$/.test(n.expression.getText(sf))) writers.push(`${rel}#${name}`)
+      if (ts.isCallExpression(n) && /(^|\.)(writeConfigFile|updateConfigFile)$/.test(n.expression.getText(sf))) writers.push(`${rel}#${name}`)
       if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken
         && ts.isPropertyAccessExpression(n.left) && n.left.name.getText(sf) === 'stores'
         && !/^this\.config/.test(n.left.expression.getText(sf))) storesAssignments.push(`${rel}#${name}`)
@@ -59,7 +61,7 @@ function scan(): { writers: string[]; storesAssignments: string[] } {
 
 /**
  * Direct writes of PLUR's config.yaml in another package: a write call
- * (writeConfigFile, atomicWrite, writeFileSync, appendFileSync) whose target
+ * (updateConfigFile, writeConfigFile, atomicWrite, writeFileSync, appendFileSync) whose target
  * names config.yaml, `.config` of the storage paths, or a variable set from
  * one of those. Those packages go through core's methods instead.
  */
@@ -78,7 +80,7 @@ function directConfigWrites(dir: string): string[] {
       if (ts.isCallExpression(n)) {
         const callee = n.expression.getText(sf)
         const target = n.arguments[0]?.getText(sf) ?? ''
-        if (/(^|\.)writeConfigFile$/.test(callee)) found.push(`${relative(dir, path)}: ${callee}`)
+        if (/(^|\.)(writeConfigFile|updateConfigFile)$/.test(callee)) found.push(`${relative(dir, path)}: ${callee}`)
         else if (/(^|\.)(atomicWrite|writeFileSync|appendFileSync)$/.test(callee) && (names.test(target) || configVars.has(target))) {
           found.push(`${relative(dir, path)}: ${callee}(${target})`)
         }

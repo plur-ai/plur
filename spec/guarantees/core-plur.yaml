@@ -1,10 +1,4 @@
 anchors:
-  packages/core/src/plur/config-stores.ts#after:
-    kind: guarantee
-    rule: >-
-      Saving the stores list replaces config.yaml atomically, so a crash mid-write leaves the previous complete config
-      rather than a truncated one.
-    none: no test crashes a stores write mid-way; the atomic-write helper is tested on its own, not through this writer
   packages/core/src/plur/config-stores.ts#canonicalStorePath:
     kind: guarantee
     rule: >-
@@ -76,13 +70,17 @@ anchors:
     kind: guarantee
     rule: >-
       Saving the stores list never truncates a live config.yaml when it cannot be read, and a key update that matches no
-      entry or several is refused with nothing written.
+      entry or several is refused with nothing written. Saving the stores list replaces config.yaml atomically, so a
+      crash mid-write leaves the previous complete config rather than a truncated one.
     lean:
       - PlurSpec/StoreEntry.lean:mistarget_impossible
     tests:
       - >-
         packages/core/test/pr3-config-robustness.test.ts::aborts the write (does not discard auto_learn/embeddings/etc)
         when the config read fails transiently
+      - >-
+        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
+        next write goes through
       - >-
         packages/core/test/server-entry-writeback-identity.test.ts::a scope that two server entries on one url both list
         is refused and nothing changes
@@ -200,10 +198,16 @@ anchors:
       - >-
         packages/core/test/check-server-stores.test.ts::reports a malformed enterprise entry instead of silently
         dropping its server
-  packages/core/src/plur/discovery.ts#discoveryMethods.persistDismissedScopes:
+  packages/core/src/plur/discovery.ts#discoveryMethods._updateDismissedScopes:
     kind: guarantee
     rule: Saving dismissed scopes replaces config.yaml atomically, so a crash mid-write leaves the previous complete config.
-    none: no test crashes a dismissed-scopes write mid-way
+    tests:
+      - >-
+        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
+        next write goes through
+      - >-
+        packages/core/test/config-update-file.test.ts::two engine instances: neither writes from what it held in
+        memory
   packages/core/src/plur/discovery.ts#discoveryMethods.refreshServerScopes:
     kind: guarantee
     rule: >-
@@ -1186,7 +1190,10 @@ anchors:
     rule: >-
       Setting the identity rewrites config.yaml under the config lock and atomically, so a crash mid-write cannot erase
       other settings.
-    none: no test crashes the identity write mid-way
+    tests:
+      - >-
+        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
+        next write goes through
   packages/core/src/plur/provenance-identity.ts#sessionId:
     kind: guarantee
     rule: The scope-selecting session key is never recorded as a memory's session id; only an explicit session id is.

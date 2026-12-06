@@ -1,9 +1,7 @@
-import { readFileSync } from 'fs'
 import { isDeepStrictEqual } from 'util'
 import yaml from 'js-yaml'
 import { canonicalize } from './project-config.js'
-import { withLock } from './file-lock.js'
-import { writeConfigFile } from './config-file.js'
+import { updateConfigFile } from './config.js'
 import type { StoreEntry } from './schemas/config.js'
 
 /**
@@ -60,47 +58,44 @@ export function classifyStoreDuplicates(stores: StoreEntry[], primaryEngramsPath
  * (`plur stores prune`); returns the removed entries (empty → file untouched).
  * Edited as text to keep every other byte; the result is re-parsed and must equal the
  * original minus those entries, else (flow style, anchors, …) it throws and changes
- * nothing. Atomic write under the config lock.
+ * nothing. Atomic write under the config lock, through the one config writer.
  */
 export function removePrimaryStoreEntries(configPath: string, primaryEngramsPath: string): StoreEntry[] {
-  return withLock(configPath, () => {
-    let text: string
-    try {
-      text = readFileSync(configPath, 'utf8')
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return []
-      throw err
-    }
-    const before = (yaml.load(text) as Record<string, unknown> | null | undefined) ?? {}
-    const stores = Array.isArray(before.stores) ? (before.stores as unknown[]) : []
-    const primary = canonicalize(primaryEngramsPath)
-    const remove = new Set<number>()
+  const primary = canonicalize(primaryEngramsPath)
+  let stores: unknown[] = []
+  const remove = new Set<number>()
+  updateConfigFile(configPath, (doc) => {
+    const list = Array.isArray(doc.stores) ? (doc.stores as unknown[]) : []
+    stores = [...list]
     stores.forEach((s, i) => {
       const e = s as { path?: unknown; url?: unknown } | null
       if (e && typeof e === 'object' && typeof e.path === 'string' && e.url === undefined && canonicalize(e.path) === primary) {
         remove.add(i)
       }
     })
-    if (remove.size === 0) return []
-
-    // A leading UTF-8 byte-order mark is not part of the YAML (loadConfig and
-    // js-yaml skip it), but it would hide a `stores:` on the first line from
-    // the text scan. Edit without it and put it back on write.
-    const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
-    const body = removeSequenceItems(text.slice(bom.length), stores.length, remove)
-    const edited = body === null ? null : bom + body
-    const expected = { ...before, stores: stores.filter((_, i) => !remove.has(i)) }
-    let after: unknown
-    try { after = edited === null ? undefined : yaml.load(edited) } catch { after = undefined }
-    if (edited === null || !isDeepStrictEqual(after, expected)) {
-      throw new Error(
-        `cannot remove the entry safely: the stores list in ${configPath} is not in plain block style. ` +
-        `Nothing was changed; remove the entries that name ${primaryEngramsPath} by hand.`,
-      )
-    }
-    writeConfigFile(configPath, edited)
-    return [...remove].map(i => stores[i] as StoreEntry)
+    if (remove.size === 0) return false
+    // Taken out of the list in place: this writer only ever removes entries.
+    for (let i = list.length - 1; i >= 0; i--) if (remove.has(i)) list.splice(i, 1)
+  }, {
+    render: (text, expected) => {
+      // A leading UTF-8 byte-order mark is not part of the YAML (loadConfig and
+      // js-yaml skip it), but it would hide a `stores:` on the first line from
+      // the text scan. Edit without it and put it back on write.
+      const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
+      const body = removeSequenceItems(text.slice(bom.length), stores.length, remove)
+      const edited = body === null ? null : bom + body
+      let after: unknown
+      try { after = edited === null ? undefined : yaml.load(edited) } catch { after = undefined }
+      if (edited === null || !isDeepStrictEqual(after, expected)) {
+        throw new Error(
+          `cannot remove the entry safely: the stores list in ${configPath} is not in plain block style. ` +
+          `Nothing was changed; remove the entries that name ${primaryEngramsPath} by hand.`,
+        )
+      }
+      return edited
+    },
   })
+  return [...remove].map(i => stores[i] as StoreEntry)
 }
 
 /**

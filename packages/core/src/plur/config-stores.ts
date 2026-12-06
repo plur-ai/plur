@@ -1,8 +1,6 @@
 import * as fs from 'fs'
-import yaml from 'js-yaml'
 import { dirname } from 'path'
-import { writeConfigFile } from '../config-file.js'
-import { loadConfig, storeEntryForDisk } from '../config.js'
+import { describeConfigIssue, readConfig, storeEntryForDisk, updateConfigFile, type ConfigIssue, type ConfigStatus } from '../config.js'
 import { initFilesystemStore, storePrefix } from '../engrams.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
@@ -57,6 +55,19 @@ export interface ConfigStoresMethods {
    * Returns the removed entries.
    */
   removeDuplicatePrimaryStores(): StoreEntry[]
+
+  /**
+   * What in config.yaml was not used as written, as of the last load (the
+   * file is re-read first when it changed on disk): one entry per setting,
+   * block or store entry, with its key path, a reason and the type of the
+   * value found. The value itself is not included. A file that cannot be read
+   * at all is one issue with the key `(file)`. Empty when nothing is wrong,
+   * and when there is no config.yaml.
+   */
+  configIssues(): ConfigIssue[]
+
+  /** Whether config.yaml was there and could be read at the last load. */
+  configStatus(): ConfigStatus
 
   /**
    * Reload this.config if config.yaml's mtime changed since the last load, so
@@ -210,7 +221,18 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
   },
 
   _loadConfig(): PlurConfig {
-    const config = loadConfig(this.paths.config)
+    const { config, issues, status } = readConfig(this.paths.config)
+    this._configIssues = issues
+    this._configStatus = status
+    // Each issue is said once per instance, not on every reload; a config
+    // with nothing wrong clears the memory, so a later mistake is said again.
+    if (issues.length === 0) this._warnedConfigIssues.clear()
+    for (const issue of issues) {
+      const key = `${issue.key}\0${issue.reason}`
+      if (this._warnedConfigIssues.has(key)) continue
+      this._warnedConfigIssues.add(key)
+      logger.warning(describeConfigIssue(this.paths.config, issue))
+    }
     const stores = config.stores ?? []
     // Two different scopes behind one id prefix: said once at load, and every
     // action by a namespaced id for them is refused.
@@ -256,6 +278,16 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     return ignored.length ? { ...config, stores: kept } : config
   },
 
+  configIssues(): ConfigIssue[] {
+    this.reloadConfigIfChanged()
+    return this._configIssues.map(i => ({ ...i }))
+  },
+
+  configStatus(): ConfigStatus {
+    this.reloadConfigIfChanged()
+    return this._configStatus
+  },
+
   ignoredDuplicateStores(): StoreEntry[] {
     return this._ignoredDuplicates.map(d => d.entry)
   },
@@ -297,23 +329,12 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
      *  and nothing is written. The collapse step never writes a token. */
     serverEntryToken?: { entry: StoreEntry; token: string; tokenEnv?: string }
   }): void {
-    withLock(this.paths.config, () => {
-      let configData: Record<string, unknown> = {}
-      let before: string | null = null
-      // Read the existing config to preserve other top-level keys (auto_learn,
-      // packs, embeddings, routing defaults, …). A TRANSIENT read failure on an
-      // EXISTING file (EACCES, a concurrent truncating writer, a momentary FS
-      // error) must NOT be swallowed: proceeding from `{}` would write a
-      // stores-only file and silently drop every other top-level setting. Only an
-      // ENOENT (the config genuinely doesn't exist yet) is safe to start from `{}`;
-      // any other error aborts the writeback so we never truncate a live config.
-      try {
-        const raw = fs.readFileSync(this.paths.config, 'utf8')
-        before = raw
-        if (raw) configData = (yaml.load(raw) as Record<string, unknown>) ?? {}
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
-      }
+    // One read-modify-write under the config lock ({@link updateConfigFile}):
+    // the stores list is merged onto the file as it is on disk now, so the
+    // other top-level keys (auto_learn, packs, embeddings, routing defaults, …)
+    // and another writer's change are kept. A config that exists but cannot be
+    // read aborts the writeback; it is never replaced by a stores-only file.
+    updateConfigFile(this.paths.config, (configData) => {
       // A `token_env` entry keeps its reference and never the token it was
       // resolved to at load: the typed entries carry that value.
       //
@@ -379,15 +400,10 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       // The one store-registration rule (0.24 review round 6), on the list
       // read under this lock and the list about to be written.
       checkStoreWrite(beforeStores, configData.stores as unknown[], opts?.authority, actor => this._pinDecisionFor(actor))
-      // Atomic + fsynced. A plain writeFileSync truncates in place, and
-      // loadConfig turns a parse failure into DEFAULT config — so a crash
-      // mid-write would silently erase store registrations and route later
-      // writes to the local default store. atomicWrite is tmp + fsync +
-      // rename, so a crash leaves the previous complete config.
-      const after = yaml.dump(configData, { lineWidth: 120, noRefs: true })
-      writeConfigFile(this.paths.config, after)
-      opts?.onConfigWrite?.(before, after)
-    })
+      // The write itself is atomic and fsynced (tmp + fsync + rename), so a
+      // crash leaves the previous complete config, never a truncated one that
+      // would load with no store registrations.
+    }, { onWrite: opts?.onConfigWrite })
     this.config = this._loadConfig()
     this.configMtimeMs = this.statConfigMtime()
   },
@@ -498,7 +514,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
 
     // Pick up any out-of-process config edit before we dedup/write.
     this.reloadConfigIfChanged()
-    const config = loadConfig(this.paths.config)
+    const config = readConfig(this.paths.config).config
 
     // Dedup identity:
     // - REMOTE: normalized url + scope (`https://x.com`, `.../` and `.../sse` are
@@ -781,7 +797,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       this.reloadConfigIfChanged()
       let wanted: string | undefined
       try { wanted = normalizeEndpointUrl(opts.url) } catch { /* verifyRemoteStore reports the bad URL */ }
-      const known = wanted !== undefined && (loadConfig(this.paths.config).stores ?? [])
+      const known = wanted !== undefined && (readConfig(this.paths.config).config.stores ?? [])
         .some(s => s.url !== undefined && normalizeEndpointUrl(s.url) === wanted)
       if (wanted !== undefined && !known) {
         // Under pinning.agents request/deny the policy's own refusal answers,
@@ -866,7 +882,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     // normalized url+scope match is the SAME entry, not a conflict).
     {
       this.reloadConfigIfChanged()
-      const stores = loadConfig(this.paths.config).stores ?? []
+      const stores = readConfig(this.paths.config).config.stores ?? []
       const same = stores.some(s => s.url !== undefined && s.scope === scope &&
         normalizeEndpointUrl(s.url) === normalizeEndpointUrl(url))
       const other = same ? undefined : stores.find(s => s.scope === scope)

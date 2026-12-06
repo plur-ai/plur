@@ -1,13 +1,12 @@
 import * as fs from 'fs'
 import { createHash, randomUUID } from 'node:crypto'
-import * as yaml from 'js-yaml'
 import { join } from 'path'
 import { loadEngrams, saveEngrams, engramStoreEntries } from '../engrams.js'
 import { recordLastWritten } from '../backup.js'
 import { withLock } from '../file-lock.js'
 import { atomicWrite, fsyncDir } from '../atomic-write.js'
 import { storeFileMode } from '../sync.js'
-import { writeConfigFile } from '../config-file.js'
+import { ConfigUnreadableError, readConfigDocument, updateConfigFile } from '../config.js'
 import { logger } from '../logger.js'
 import type { Migration } from './types.js'
 
@@ -31,22 +30,19 @@ export interface MigrationResult {
   backup_path: string | null
 }
 
-/** Read schema_version from config.yaml. Defaults to 0 if not present. */
+/**
+ * Read schema_version from config.yaml, through the reader every config load
+ * uses. Defaults to 0 if not present.
+ */
 export function getSchemaVersion(configPath: string): number {
-  let raw: unknown
-  try {
-    raw = yaml.load(fs.readFileSync(configPath, 'utf8'))
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 0
-    throw new Error('Cannot read or parse migration configuration')
+  const d = readConfigDocument(configPath)
+  if (d.status === 'missing') return 0
+  // A scalar or a list is not a config. (An empty or comment-only file is an
+  // empty mapping, as loadConfig treats it.)
+  if (d.status === 'unreadable') {
+    throw new Error(d.cause === 'shape' ? 'Cannot read migration schema version: config must be a mapping' : 'Cannot read or parse migration configuration')
   }
-  // An empty or comment-only file loads as null/undefined: that is an empty
-  // mapping, as loadConfig treats it. A scalar or a list is not.
-  const config: unknown = raw ?? {}
-  if (typeof config !== 'object' || config === null || Array.isArray(config)) {
-    throw new Error('Cannot read migration schema version: config must be a mapping')
-  }
-  const version = Object.hasOwn(config, 'schema_version') ? (config as Record<string, unknown>).schema_version : 0
+  const version = Object.hasOwn(d.doc, 'schema_version') ? d.doc.schema_version : 0
   assertVersion(version)
   return version
 }
@@ -64,28 +60,18 @@ function assertVersion(version: unknown): asserts version is number {
 }
 
 /**
- * Write schema_version to config.yaml, preserving other fields, under the same `withLock(configPath)` as every
- * config writer (else a stale concurrent write erases it and migrations re-apply). Only ENOENT means "start
- * empty"; other read errors throw rather than drop every other key.
+ * Write schema_version to config.yaml, preserving other fields, through the one config writer: under the config
+ * lock (else a stale concurrent write erases it and migrations re-apply), atomic and fsynced. Only a missing
+ * file means "start empty"; a config that cannot be read throws rather than drop every other key.
  */
 export function setSchemaVersion(configPath: string, version: number): void {
   assertVersion(version)
-  withLock(configPath, () => {
-    let configData: Record<string, unknown> = {}
-    try {
-      const raw = fs.readFileSync(configPath, 'utf8')
-      const parsed: unknown = yaml.load(raw) ?? {}
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('Migration config must be a mapping')
-      configData = parsed as Record<string, unknown>
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw new Error('Cannot read or parse migration configuration')
-    }
-    configData.schema_version = version
-    // Atomic + fsynced for the same reason persistStores is: loadConfig turns a
-    // parse failure into DEFAULT config, so a crash mid-write does not fail
-    // loudly — it silently reverts settings.
-    writeConfigFile(configPath, yaml.dump(configData, { lineWidth: 120, noRefs: true }))
-  })
+  try {
+    updateConfigFile(configPath, (configData) => { configData.schema_version = version })
+  } catch (err) {
+    if (err instanceof ConfigUnreadableError) throw new Error('Cannot read or parse migration configuration')
+    throw err
+  }
 }
 
 /** Create a backup of engrams.yaml before migration. Returns backup path. */

@@ -304,6 +304,26 @@ anchors:
       - >-
         packages/core/test/config-owner-only.test.ts::protection that cannot be established: the write is refused and
         config.yaml is unchanged
+  packages/core/src/config.ts#ConfigIssue:
+    kind: guarantee
+    rule: >-
+      A config issue records the key path, a reason and the type of the value found, never the value of a setting: any
+      key can hold a credential. A store entry is named by its scope, url origin or path.
+    tests:
+      - packages/core/test/config-reader.test.ts::an issue carries the type of the value, never the value
+      - packages/core/test/config-reader.test.ts::the warning for broken YAML does not quote the file
+      - packages/core/test/config-update-file.test.ts::the refusal names the key and never the value
+  packages/core/src/config.ts#FAIL_SAFE_BLOCKS:
+    kind: guarantee
+    rule: >-
+      When the pinning block or auto_route_scope is set but cannot be read, the restrictive value applies
+      (pinning.agents request, automatic routing off), never the permissive default.
+    tests:
+      - "packages/core/test/config-reader.test.ts::leaves every store loaded, and the pin policy fails safe"
+      - >-
+        packages/core/test/config-reader.test.ts::auto_route_scope that cannot be read turns routing off, not on (the
+        only reason to set it)
+      - packages/core/test/audit-024-f5-config-pinning-failsafe.test.ts::a pinning section that cannot be read itself fails safe to request
   packages/core/src/config.ts#fallbackConfig:
     kind: guarantee
     rule: >-
@@ -341,10 +361,64 @@ anchors:
     tests:
       - packages/core/test/formal-store-entry.test.ts::drops the field, not every store
       - packages/core/test/pr3-config-robustness.test.ts::a bad forbid category does NOT drop the entry
+  packages/core/src/config.ts#parseStores:
+    kind: guarantee
+    rule: >-
+      An invalid store entry is dropped on its own and named by scope, origin or path, never by its token; the other
+      stores load.
+    tests:
+      - >-
+        packages/core/test/codex4-log-credentials.test.ts::discovery, refresh and key rotation: no captured line
+        carries the planted credential
+      - packages/core/test/config-reader.test.ts::an issue carries the type of the value, never the value
+  packages/core/src/config.ts#readConfig:
+    kind: guarantee
+    rule: >-
+      Each top-level block of config.yaml is parsed on its own, so one bad block never drops the stores or another
+      block. A config.yaml that cannot be read at all, or is not a YAML mapping, loads no store and turns automatic
+      scope routing off. A missing file is the defaults with no issue.
+    tests:
+      - "packages/core/test/config-reader.test.ts::of the wrong type: every store loads and one issue names"
+      - packages/core/test/config-reader.test.ts::leaves every store loaded, and the pin policy fails safe
+      - >-
+        packages/core/test/config-reader.test.ts::broken YAML: no store, the unscoped save is not routed, and the
+        warning says "0 stores loaded" and names the file
+      - >-
+        packages/core/test/config-reader.test.ts::the routing gate itself is closed: stores still in memory are not
+        routed to while the file is unreadable
+      - packages/core/test/config-reader.test.ts::no issue, the defaults, no warning
   packages/core/src/config.ts#storeEntryForDisk:
     kind: guarantee
     rule: The in-memory scope-expansion marker is never written to the config file.
     none: no test checks the expansion marker is absent from the written config
+  packages/core/src/config.ts#updateConfigFile:
+    kind: guarantee
+    rule: >-
+      Every change to config.yaml is one read-modify-write under the config lock, on the file as it is on disk: keys
+      the change does not touch are kept, including ones this version does not know; a config that exists but cannot
+      be read or parsed is never written over; a change that would make a setting or a store entry unusable is
+      refused; when the change throws or is refused the file is untouched. The file is replaced atomically and
+      owner-only, so a write that dies mid-way leaves the previous complete config.
+    tests:
+      - >-
+        packages/core/test/config-update-file.test.ts::an unknown top-level key and an unknown key inside a known block
+        are kept
+      - >-
+        packages/core/test/config-update-file.test.ts::two engine instances: neither writes from what it held in
+        memory
+      - >-
+        packages/core/test/config-update-file.test.ts::two processes writing at the same time: every change of both is
+        in the file
+      - "packages/core/test/config-update-file.test.ts::a mutate that throws: the file is byte-identical and the error is the mutate's"
+      - "packages/core/test/config-update-file.test.ts::is refused: the file is byte-identical"
+      - packages/core/test/config-update-file.test.ts::YAML that cannot be parsed is never written over, by any writer
+      - >-
+        packages/core/test/config-update-file.test.ts::a token given by environment-variable reference is written as
+        the reference, never the token
+      - >-
+        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
+        next write goes through
+      - packages/core/test/config-update-file.test.ts::the config lock is taken by updateConfigFile and nowhere else in core
   packages/core/src/content-fields.ts#LEARN_CONTEXT_FIELD_ROLES:
     kind: note
     why: >-

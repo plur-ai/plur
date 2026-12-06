@@ -31,4 +31,7 @@ anchors:
   packages/core/src/migrations/runner.ts#setSchemaVersion:
     kind: guarantee
     rule: The schema version is written to config atomically and fsynced.
-    none: no test interrupts the schema version write
+    tests:
+      - >-
+        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
+        next write goes through

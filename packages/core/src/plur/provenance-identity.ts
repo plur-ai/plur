@@ -1,6 +1,3 @@
-import * as fs from 'fs'
-import yaml from 'js-yaml'
-import { writeConfigFile } from '../config-file.js'
 import { appendHistory, type HistoryEvent as HistoryEventType } from '../history.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
@@ -13,7 +10,7 @@ import {
 } from '../remote-only.js'
 import type { Engram } from '../schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
-import { withLock } from '../file-lock.js'
+import { updateConfigFile } from '../config.js'
 import type {
     LearnContext
 } from '../types.js'
@@ -186,23 +183,14 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
         + '(local:yourname) or a DID if you intend to share.'
       : undefined
     if (warning) logger.warning(`[plur:identity] ${warning}`)
-    // Same read-modify-write discipline as every other config mutation here:
-    // under the config lock, and written atomically. A plain write truncates in
-    // place, and a parse failure makes loadConfig fall back to DEFAULT config —
-    // so a crash mid-write would silently erase store registrations too.
-    withLock(this.paths.config, () => {
-      let configData: Record<string, unknown> = {}
-      try {
-        const raw = fs.readFileSync(this.paths.config, 'utf8')
-        if (raw) configData = (yaml.load(raw) as Record<string, unknown>) ?? {}
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
-      }
+    // Through the one config writer: under the config lock, on the file as it
+    // is on disk now, and replaced atomically, so a crash mid-write cannot
+    // leave a truncated config that loads with no store registrations.
+    updateConfigFile(this.paths.config, (configData) => {
       const provenance = (configData.provenance as Record<string, unknown> | undefined) ?? {}
       if (value) provenance.identity = value
       else delete provenance.identity
       configData.provenance = provenance
-      writeConfigFile(this.paths.config, yaml.dump(configData, { lineWidth: 120, noRefs: true }))
     })
     this.config = this._loadConfig()
     this.configMtimeMs = this.statConfigMtime()
