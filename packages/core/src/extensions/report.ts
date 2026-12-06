@@ -10,7 +10,7 @@ export const EXTENSION_DATA_CAP_BYTES = 8 * 1024
 /** The longest reason or error text kept in a report entry. */
 const REASON_MAX_CHARS = 300
 
-type Section = Exclude<keyof ExtensionReport, 'context'>
+type Section = Exclude<keyof ExtensionReport, 'context' | 'labels'>
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -34,6 +34,8 @@ export class OperationReport {
   private sections: Partial<Record<Section, ExtensionReportEntry[]>> | null = null
   /** Text for the model that has no block to go into (recall). */
   context: Array<{ extension: string; text: string }> = []
+  /** Labels on served items, by memory id. */
+  labels: Record<string, { extension: string; label: string }> = {}
 
   /** Record one entry in a section of the report. */
   add(section: Section, entry: ExtensionReportEntry): void {
@@ -82,13 +84,15 @@ export class OperationReport {
       any = true
     }
     const s = this.sections
-    if (!any && !s && !this.context.length) return undefined
+    const labelled = Object.keys(this.labels).length > 0
+    if (!any && !s && !this.context.length && !labelled) return undefined
     const report: ExtensionReport = { skipped: s?.skipped ?? [], refused: s?.refused ?? [], warnings: s?.warnings ?? [] }
     if (s?.held) report.held = s.held
     if (s?.removed) report.removed = s.removed
     if (s?.adjusted) report.adjusted = s.adjusted
     if (s?.added) report.added = s.added
     if (this.context.length) report.context = this.context
+    if (labelled) report.labels = this.labels
     out.report = report
     return out as ExtensionsResult
   }

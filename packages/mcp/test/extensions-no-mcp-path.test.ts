@@ -18,9 +18,9 @@ describe('extensions and the MCP server', () => {
     expect(sources(SRC).filter(f => changes.test(readFileSync(f, 'utf8')))).toEqual([])
   })
 
-  it('no tool is named for extensions', () => {
+  it('one tool is named for extensions, and it only asks one to do what it offers', () => {
     const names = getToolDefinitions('full').map(t => t.name)
     expect(names.length).toBeGreaterThan(10)
-    expect(names.filter(n => /extension/.test(n))).toEqual([])
+    expect(names.filter(n => /extension/.test(n))).toEqual(['plur_extension'])
   })
 })

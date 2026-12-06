@@ -7,8 +7,8 @@ import { ScopeMetadataSchema, type ScopeMetadata } from '../schemas/scope-metada
 import type { ScopeSource } from '../scope-routing.js'
 import { isScopeWithin } from '../scope-util.js'
 import { redactToken } from '../redact-token.js'
-import { hasRestrictedReaders, READERS_STAY_REASON } from '../readers.js'
-import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
+import { staysHere } from '../may-leave.js'
+import { STORED_PRIVATE_REASON } from '../visibility.js'
 import { authenticatedFetch, RemoteConfigurationError, RemoteRequestError, safeOrigin } from './authenticated-fetch.js'
 
 export { RemoteRequestError, safeOrigin }
@@ -209,8 +209,8 @@ export function isFileStoreRow(row: unknown, stores?: ReadonlyArray<{ path?: str
 
 /** The last gate before the wire, for every request that carries a memory's text. */
 function assertMaySend(row: { id?: unknown; visibility?: unknown; readers?: unknown }, scope: string): void {
-  if (isStoredPrivate(row)) throw new PrivateEngramNotSentError(String(row.id))
-  if (hasRestrictedReaders(row)) throw new PrivateEngramNotSentError(String(row.id), READERS_STAY_REASON)
+  const stays = staysHere(row)
+  if (stays) throw new PrivateEngramNotSentError(String(row.id), stays.reason)
   // A stamp naming this store's own scope is no evidence of a file; the engine, which knows the config, decides that one.
   if (isFileStoreRow(row) && (row as { _storeScope?: unknown })._storeScope !== scope) throw new FileStoreEngramNotSentError(String(row.id))
 }
@@ -1239,7 +1239,7 @@ export class RemoteStore {
     // forgets. Thrown before any request is built.
     assertMaySend(engram, this.scope)
     const draft = (engram as { commitment?: unknown }).commitment === 'draft' || (opts?.body !== undefined && JSON.parse(opts.body).commitment === 'draft')
-    if (draft && !(await this.hasCapability(DRAFT_CAPABILITY))) throw new DraftNotAcceptedError(engram.id, this.url)
+    if (draft && staysHere({ commitment: 'draft' }, await this.hasCapability(DRAFT_CAPABILITY))) throw new DraftNotAcceptedError(engram.id, this.url)
     const idempotencyKey = opts?.idempotencyKey
     const body = opts?.body ?? buildWireBody(engram, idempotencyKey)
     const r = await this.fetchBounded(`${this.apiBase}/engrams`, {

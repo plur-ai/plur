@@ -310,6 +310,8 @@ export interface RemoteProjectConfig {
 export interface RecallOptions {
   /** Opaque values for extensions. Passed to every hook, not read or stored by core. */
   hints?: Record<string, unknown>
+  /** `false`: reading this does not count as use. No recency, no frequency, no miss signal. */
+  track?: boolean
   /** The session this recall belongs to, for the session's receipt only. */
   session_id?: string
   scope?: string
@@ -447,6 +449,8 @@ export interface InjectOptions {
    * Omitted: `session_id` sets the dialing context.
    */
   dial_session?: string
+  /** `start`: this is the first injection of a session, so extensions' `sessionStart` hooks take part. */
+  session_event?: 'start'
   /** Which surface asked for this injection. Recorded on the co_injection event. */
   source?: InjectionSource
   /**

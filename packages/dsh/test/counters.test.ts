@@ -9,6 +9,8 @@ describe('createCounters', () => {
       blocks_unchanged: 0,
       engrams_rendered: 0,
       learn_captured: 0,
+      constraints_withheld: 0,
+      degraded_refreshes: 0,
       errors_swallowed: 0,
     })
   })

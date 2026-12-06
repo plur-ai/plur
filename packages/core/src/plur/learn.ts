@@ -1,7 +1,8 @@
+import { staysHere } from '../may-leave.js'
 import { closestByWords } from '../fts.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import { OWN_READ } from './serve-pass.js'
-import { heldBy } from './write-pass.js'
+import { extensionWriter, heldBy, heldDraft } from './write-pass.js'
 import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'
 import type { LearnAsyncDeps } from '../learn-async.js'
 import { randomUUID } from 'crypto'
@@ -228,8 +229,11 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // `PrimaryStore.findActiveByContentHash`). Only a hit the writer can persist graduates; pack, readonly or
       // remote-cache hits fall through to a new row, noted in history.
       const inferred = context?.claim_class === 'inferred'
+      // An extension repeating a memory is no evidence for it: nothing is credited or widened.
+      const writer = extensionWriter(this)
       // A memory with named readers neither credits nor is credited by anyone else's.
-      const cross = readers ? { hit: null, foreign: null } : await this._crossScopeMatch(statement, allEngrams, scope, { inferred })
+      const match = readers ? { hit: null, foreign: null } : await this._crossScopeMatch(statement, allEngrams, scope, { inferred })
+      const cross = writer ? { hit: null, foreign: null } : match
       if (cross.hit && inferred) return cross.hit
       // `engrams` is empty under delegation, so `_recordCrossScopeRecurrence`
       // takes its secondary-store branch — which is where every match it can
@@ -343,6 +347,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
 
       // Extensions are asked here: after dedup, on the row as it will be
       // stored, and before anything is written. A refusal throws.
+      if (writer) engram = heldDraft(engram, writer)
       if (pass) engram = await pass.ask('learn', engram)
       const held = heldBy(engram)
 
@@ -364,11 +369,12 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // on failure it stays in the outbox for retry at next session start
       // or plur_sync.
       const remoteDriver = this._resolveRemoteStoreForScope(scope)
-      if (remoteDriver && (context?.visibility === 'private' || readers)) {
+      const stays = remoteDriver ? staysHere(engram, remoteDriver.knownCapability(DRAFT_CAPABILITY)) : null
+      if (stays && stays.why !== 'draft') {
         // Private engrams stay local — sending to a shared remote contradicts
         // the "only I see this" semantics.
         logger.warning(`[plur:learn] ${readers ? `engram not sent to the team server: ${READERS_STAY_REASON}` : 'private engram not routed to remote'} (scope=${scope}), writing locally`)
-      } else if (remoteDriver && engram.commitment === 'draft' && !remoteDriver.knownCapability(DRAFT_CAPABILITY)) {
+      } else if (remoteDriver && stays) {
         // A team save that waits for review stays here, unqueued, until it is
         // approved. Where nothing may stay here, it cannot be held.
         if (this._remoteOnly) throw held ? this._heldNeedsLocalStore(held) : new DraftNotAcceptedError(engram.id, remoteDriver.endpointUrl)
@@ -424,7 +430,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         for (const m of this._dropQuotes(engram.relations?.supersedes ?? [])) logger.warning(`[plur] learn: ${m}`)
 
         const body = write?.body
-        const rowsSeen: RowsSeen = { stamp: this._engramsFileStamp(), keys: new Map([[engram.id, pushKey]]), marked: new Set() }
+        const rowsSeen: RowsSeen = { stamp: this._engramsFileStamp(), keys: new Map([[engram.id, pushKey]]), leaving: new Map() }
         // Fire-and-forget push, started only after the local write commits (a transactional store would otherwise
         // hand over a dead connection). Push failure and local cleanup failure are caught SEPARATELY, so a cleanup
         // error is never recorded as a failed push (that would duplicate on retry). The trailing `.catch()` is
@@ -438,8 +444,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
               await this._editQueuedWrite(engram.id, pushKey, unmarkSend)
               return
             }
-            // Forgotten, moved or marked private since the save: not sent.
-            if (write && (!(await this._outboxRowStillQueued(engram.id, pushKey, rowsSeen)) || rowsSeen.marked.has(engram.id))) {
+            // Forgotten, moved, marked private or given readers since the save: not sent.
+            if (write && (!(await this._outboxRowStillQueued(engram.id, pushKey, rowsSeen)) || staysHere(rowsSeen.leaving.get(engram.id)))) {
               await this._editQueuedWrite(engram.id, pushKey, unmarkSend)
               this._releaseOutboxClaim(engram.id)
               return
@@ -565,7 +571,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           data: { type: engram.type, scope: engram.scope, source: engram.source, routed_to: 'remote', outbox: true },
         })
         if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, engram.id)
-        this._maybeWriteProvenance(engram.id)
         pass?.committed('learn', engram)
         return engram
       }
@@ -589,7 +594,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         data: { type: engram.type, scope: engram.scope, source: engram.source },
       })
       if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, engram.id)
-      this._maybeWriteProvenance(engram.id)
       pass?.committed('learn', engram)
       return engram
     }, { retryIfLost: true })
@@ -664,7 +668,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
             engram_id: top.id,
             timestamp: this._now().toISOString(),
             data: {
-              statement: statement.slice(0, 200),
+              content_hash: computeContentHash(statement),
               top_score: Number(top.score.toFixed(4)),
               scope: context?.scope ?? null,
               incoming_has_domain: Boolean(context?.domain),
@@ -728,7 +732,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // An engram the caller explicitly marked private does not go to a remote
     // store, whichever method was called. Take the local route and let
     // learn() apply its private-engram branch.
-    if (!remoteDriver || context?.visibility === 'private' || hasRestrictedReaders(context)) {
+    if (!remoteDriver || staysHere(context)) {
       // Local route — sync learn() owns dedup, build, write, history. learn()'s
       // own guard sees the already-demoted (local) context and no-ops, so the
       // demotion marker is stamped here for the learnRouted-demoted case.
@@ -826,7 +830,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // the row its id, so they see the placeholder id.
     if (pass) localPlaceholder = await pass.ask('learn', localPlaceholder)
     const held = heldBy(localPlaceholder)
-    if (localPlaceholder.commitment === 'draft' && !(await this._takesDrafts(remoteDriver, remoteTimeoutMs))) {
+    if (staysHere(localPlaceholder, localPlaceholder.commitment !== 'draft' || await this._takesDrafts(remoteDriver, remoteTimeoutMs))) {
       if (this._remoteOnly) throw held ? this._heldNeedsLocalStore(held) : new DraftNotAcceptedError('this save', remoteDriver.endpointUrl)
       ;(localPlaceholder as any).structured_data = { ...((localPlaceholder as any).structured_data ?? {}), _awaitsReview: { scope } }
       return await this._withStoreLock(this.paths.engrams, async () => {
@@ -842,7 +846,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           timestamp: now,
           data: { type: engram.type, scope, source: engram.source, held: true },
         })
-        this._maybeWriteProvenance(engram.id)
         pass?.committed('learn', engram)
         return engram
       }, { retryIfLost: true })
@@ -933,7 +936,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           data: { type: localPlaceholder.type, scope, source: localPlaceholder.source, routed_to: 'outbox', error: (err as Error).message },
         })
         if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, localPlaceholder.id)
-        this._maybeWriteProvenance(localPlaceholder.id, localPlaceholder)
         logger.warning(`[plur:outbox] remote write failed for ${localPlaceholder.id}, queued for retry: ${(err as Error).message}`)
         return localPlaceholder
       }
@@ -954,7 +956,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         data: { type: serverEngram.type, scope: serverEngram.scope, source: serverEngram.source, routed_to: 'remote' },
       })
       if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, serverEngram.id)
-      this._maybeWriteProvenance(serverEngram.id)
     } catch (err) {
       logger.warning(
         `[plur] engram ${serverEngram.id} was stored remotely but its history record could not be ` +

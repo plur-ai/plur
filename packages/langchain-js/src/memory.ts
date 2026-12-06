@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import {
-  coversHomeOrRoot, folderSetOnCommand, loadConfig, Plur, serveMarkText, workspaceFolderScope, type Engram, type LearnContext,
+  commandFolderPolicy, loadConfig, memoryRefusal, Plur, serveMarkText, workspaceFolderScope, type Engram, type LearnContext,
 } from '@plur-ai/core'
 
 /** The key under which core holds the folder's scope: the default for calls that name none. */
@@ -26,20 +26,18 @@ export class Memory {
   open(): Plur | null {
     // No store discovery: creating an adapter should not change config.yaml.
     const plur = (this.plur ??= new Plur({ path: this.plurPath, autoDiscover: false, actor: 'agent', configExtensions: true }))
-    const dir = process.cwd()
-    const policy = plur.bindFolder(dir)
-    const broken = policy.reason === 'malformed-map' || policy.reason === 'resolver-error'
-    // As on PLUR's other surfaces, the home folder and those above it are not asked about.
-    const undecided = policy.mode === 'ask' && !coversHomeOrRoot(dir)
-    if (broken || undecided || policy.mode === 'off') {
-      const how = undecided && !broken ? folderSetOnCommand(dir, plur.storageRoot) : null
-      this.report('folder', `PLUR memory is off in ${JSON.stringify(dir)} (${
-        broken ? 'the folder map cannot be read; see: plur folders repair'
-          : undecided ? `no decision yet; to turn it on, run in a terminal: ${how ?? 'plur folders set <folder> --on'}`
-            : 'turned off in the folder map; see: plur folders list'
-      }). Nothing is read or saved.`)
+    // Core's rule for a process started in a folder, asked as an agent: the
+    // owner being at the terminal does not decide for a model.
+    const refusal = memoryRefusal({ root: plur.storageRoot, env: { ...process.env, PLUR_ACTOR: 'agent' } })
+    if (refusal) {
+      this.report('folder', refusal.code === 'folder-undecided'
+        ? `PLUR memory is off in ${JSON.stringify(refusal.folder)}: there is no decision for this folder yet. To turn it on, run in a terminal: ${
+          refusal.commands?.join(' and ') ?? 'plur folders set <folder> --on'}`
+        : refusal.message)
       return null
     }
+    const { dir, policy } = commandFolderPolicy(d => plur.resolveFolderPolicy(d, { readOnly: true }))
+    plur.bindFolderPolicy(dir, policy)
     const scope = workspaceFolderScope([dir], d => plur.resolveFolderPolicy(d, { readOnly: true }))
     plur.setSessionScope(scope, { session: SESSION })
     return plur

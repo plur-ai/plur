@@ -359,6 +359,8 @@ export interface RescopeResult {
   kept_local?: boolean
   /** Echoed when options.dry_run was set — nothing was mutated. */
   dry_run?: boolean
+  /** With `error`: the server's answer was lost, so a copy may be there. Running the move again settles it. */
+  outcome_unknown?: true
   /** The error is the stored-private refusal: `include_private` sends it. */
   refused_private?: true
   /** Refused because the memory is locked and the owner has not confirmed the move. */

@@ -1,5 +1,5 @@
 import { CLI_VERSION } from './version.js'
-import { plurRoot, Plur, commandFolderPolicy, commandFolders, folderMapProblem, resolveFolderPolicy, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type ProjectConfig } from '@plur-ai/core'
+import { plurRoot, Plur, commandFolderPolicy, commandFolders, folderMapProblem, resolveFolderPolicy, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type LlmFunction, type ProjectConfig } from '@plur-ai/core'
 import type { OutputOptions } from './output.js'
 
 export interface GlobalFlags extends OutputOptions {
@@ -150,7 +150,7 @@ export function resolveCliActor(env: NodeJS.ProcessEnv = process.env, stdinIsTTY
   return stdinIsTTY ? 'owner' : 'agent'
 }
 
-export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; autoDiscover?: boolean }): Plur {
+export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; autoDiscover?: boolean; extensionLlm?: LlmFunction }): Plur {
   const root = plurRoot(flags.path)
   // Every command is bound to the folder it runs in, so `plur learn`,
   // `recall`, `inject`, `capture`, `import` … obey a remote-only folder
@@ -174,6 +174,7 @@ export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; a
     readonly: options?.readonly,
     actor: resolveCliActor(),
     configExtensions: true,
+    ...(options?.extensionLlm ? { extensionLlm: options.extensionLlm } : {}),
     runtime: { name: 'plur-cli', version: CLI_VERSION },
     ...(autoDiscover !== undefined ? { autoDiscover } : {}),
   })

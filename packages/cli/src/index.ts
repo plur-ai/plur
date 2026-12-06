@@ -98,6 +98,7 @@ const COMMANDS: Record<string, string> = {
   untrust: './commands/untrust.js',
   folders: './commands/folders.js',
   extensions: './commands/extensions.js',
+  ext: './commands/ext.js',
   scopes: './commands/scopes.js',
   outbox: './commands/outbox.js',
   checkpoint: './commands/checkpoint.js',

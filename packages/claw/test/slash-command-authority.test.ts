@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Plur } from '@plur-ai/core'
 import plugin from '../src/index.js'
 
 function register(p: any = plugin) {
@@ -21,9 +22,9 @@ function register(p: any = plugin) {
 }
 
 describe('claw slash command authority', () => {
-  it('sync, packs and forget require operator.admin', () => {
+  it('every command that changes memory, and sync-status, requires operator.admin', () => {
     const { commands, dir } = register()
-    for (const n of ['sync', 'packs', 'forget']) expect(commands[n]?.requiredScopes).toEqual(['operator.admin'])
+    for (const n of ['learn', 'sync', 'sync-status', 'packs', 'forget']) expect(commands[n]?.requiredScopes).toEqual(['operator.admin'])
     expect(commands.recall?.requiredScopes).toEqual(['operator.read'])
     rmSync(dir, { recursive: true, force: true })
   })
@@ -56,6 +57,25 @@ describe('claw slash command authority', () => {
     const nonOwnerGateway = await run({ senderIsOwner: false, gatewayClientScopes: ['operator.read'] })
     expect(nonOwnerGateway.text).toMatch(/^Found \d+ memories\. Only the owner/)
     expect((await run({ senderIsOwner: false })).text).not.toContain('DUMMY-SLASH-MARKER')
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('/learn and /sync-status through OpenClaw run for the owner only', async () => {
+    const exec = await loadOpenClawExecutePluginCommand()
+    vi.resetModules()
+    const { commands, dir } = register((await import('../src/index.js')).default)
+    const run = (name: string, extra: Record<string, unknown>) => exec({
+      command: { ...commands[name], pluginId: 'plur' }, args: 'DUMMY-SLASH-MARKER always use pnpm',
+      senderId: 'u1', channel: 'telegram', isAuthorizedSender: true, commandBody: `/${name}`, config: {}, ...extra,
+    })
+    for (const other of [{ senderIsOwner: false }, { senderIsOwner: false, gatewayClientScopes: ['operator.write'] }]) {
+      expect((await run('learn', other)).text).not.toContain('Remembered')
+      expect((await run('sync-status', other)).text).not.toContain('Sync status')
+    }
+    const store = new Plur({ path: dir, autoDiscover: false })
+    expect(await store.list()).toEqual([])
+    expect((await run('learn', { senderIsOwner: true })).text).toContain('Remembered')
+    expect((await run('sync-status', { senderIsOwner: true })).text).toContain('Sync status')
     rmSync(dir, { recursive: true, force: true })
   })
 })

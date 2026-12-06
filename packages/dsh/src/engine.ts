@@ -10,6 +10,7 @@
  * @module
  */
 import { resolve } from 'node:path'
+import { inspect } from 'node:util'
 import type { FolderMapProblem, FolderPolicy, Plur } from '@plur-ai/core'
 import type { Config } from './config.js'
 import type { PlurClient } from './client.js'
@@ -92,17 +93,24 @@ async function loadEngine(
   importCore: () => Promise<unknown>,
   warn: (msg: string) => void,
 ): Promise<{ plur: Plur; Plur: PlurCtor; core: CoreModule } | undefined> {
+  // A host's logger that throws changes nothing: the load result is kept, and
+  // a rejected one would fail every later call.
+  const unavailable = (why: string): undefined => {
+    const store = config.path || process.env.PLUR_PATH || '~/.plur'
+    try { warn(`[plur] memory engine unavailable, continuing without memory (store: ${store}): ${why}`) } catch { /* as above */ }
+  }
   try {
     const mod = await importCore() as CoreModule & { default?: CoreModule }
     // Tolerate both a named export and a default-wrapped namespace: bundlers
     // and Node disagree about interop often enough to be worth two lines.
     const core: CoreModule = typeof mod.Plur === 'function' ? mod : (mod.default ?? mod)
     const Plur = core.Plur
-    if (typeof Plur !== 'function') return undefined
+    if (typeof Plur !== 'function') {
+      return unavailable(`core loaded but exports no Plur constructor (got ${typeof Plur}); the plugin and @plur-ai/core are probably different versions`)
+    }
     return { plur: new Plur({ path: config.path }), Plur, core }
   } catch (error) {
-    warn(`[plur] memory engine unavailable, continuing without memory: ${error}`)
-    return undefined
+    return unavailable(error instanceof Error ? String(error) : inspect(error))
   }
 }
 

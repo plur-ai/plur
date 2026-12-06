@@ -8,7 +8,7 @@
  */
 import type { Plur } from '../index.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
-import { HOOK_TOTALS, type HookRunner } from '../extensions/runner.js'
+import { extensionActor, HOOK_TOTALS, type HookRunner } from '../extensions/runner.js'
 import type { AfterWriteOperation, BeforeWriteOperation, ExtensionsResult, OutcomeEvent } from '../extensions/types.js'
 import type { Engram } from '../schemas/engram.js'
 
@@ -19,6 +19,19 @@ export interface WriteCaller { hints?: Record<string, unknown>; actor?: string; 
 export function heldBy(engram: object | null | undefined): string | undefined {
   const held = (engram as { structured_data?: { _held?: { by?: unknown } } } | null | undefined)?.structured_data?._held
   return typeof held?.by === 'string' ? held.by : undefined
+}
+
+/** The extension whose write through PLUR is in progress, if any. */
+export function extensionWriter(plur: Plur): string | undefined {
+  return (plur.constructor as typeof Plur)._extensionWriter.getStore()
+}
+
+/** A save as a draft `by` holds for review. */
+export function heldDraft(row: Engram, by: string): Engram {
+  const held = { ...row, commitment: 'draft', structured_data: { ...((row as { structured_data?: object }).structured_data ?? {}), _held: { by } } } as Engram
+  delete (held as { locked_at?: unknown }).locked_at
+  delete (held as { locked_reason?: unknown }).locked_reason
+  return held
 }
 
 /** A change that only takes a memory away: no extension is asked about it. */
@@ -41,12 +54,15 @@ export class WritePass {
   constructor(private readonly plur: Plur, private readonly runner: HookRunner, private readonly caller: WriteCaller) {}
 
   private begin(operation: AfterWriteOperation, totalMs?: number) {
-    const { hints, actor } = this.caller
+    const { hints, actor, session_id } = this.caller
+    const writer = extensionWriter(this.plur)
     return this.runner.begin({
       operation,
-      actor: actor ?? this.plur._defaultActor,
+      actor: writer ? extensionActor(writer) : actor ?? this.plur._defaultActor,
+      ...this.plur._claimedClient(),
       remoteOnly: this.plur._remoteOnly !== null,
       ...(hints ? { hints } : {}),
+      ...(session_id ? { session: session_id } : {}),
       ...(totalMs !== undefined ? { totalMs } : {}),
     })
   }
@@ -58,25 +74,24 @@ export class WritePass {
    * hold refuses.
    */
   async ask(operation: BeforeWriteOperation, row: Engram, options?: { hold?: boolean }): Promise<Engram> {
+    if ((this.plur.constructor as typeof Plur)._ownerReview.getStore()) return row
     const op = this.begin(operation, this.leftMs)
-    const decision = await op.beforeWrite({ operation, engram: row })
+    const decision = await op.beforeWrite({ operation, engram: row, store: this.plur._storeName(row) })
     this.leftMs = Math.max(0, this.leftMs - op.spentMs)
     this.extensions = op.result()
     this.plur._recordExtensionActivity(op.takeActivity(), this.caller.session_id)
     if (decision.decision === 'allow') return row
     if (decision.decision === 'refuse') throw new ExtensionRefusedError(decision.extension, 'save', decision.reason)
     if (options?.hold === false) throw new ExtensionRefusedError(decision.extension, 'save', `extension "${decision.extension}" asked to hold it for review, which this kind of save cannot do: ${decision.reason}`)
-    const held = { ...row, commitment: 'draft', structured_data: { ...((row as { structured_data?: object }).structured_data ?? {}), _held: { by: decision.extension } } } as Engram
-    delete (held as { locked_at?: unknown }).locked_at
-    delete (held as { locked_reason?: unknown }).locked_reason
-    return held
+    return heldDraft(row, decision.extension)
   }
 
   /** Tell the observers about a committed write. Nothing waits for them. */
   committed(operation: AfterWriteOperation, engram: Engram): void {
     if (this.extensions) this.plur._extensionResults.set(engram, this.extensions)
     const op = this.begin(operation)
-    this.observe(() => op.afterWrite({ operation, engram }), op)
+    const store = this.plur._storeName(engram)
+    this.observe(() => op.afterWrite({ operation, engram, store }), op)
   }
 
   /** Tell the observers that a rating arrived for something served. */
