@@ -595,7 +595,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
     const queuedRow = engrams.find(isRemoteOnlyQueued)
     if (queuedRow) throw this._queuedStaysRemote(queuedRow)
     const configured = (this.config as any)?.provenance?.default_license as string | undefined
-    return exportPack(engrams, outputDir, manifest, configured, knownExtensionNames(this.paths.root))
+    return exportPack(engrams, outputDir, manifest, configured, knownExtensionNames(this.paths.root), this._now().getTime())
   },
 
   listPacks(): ReturnType<typeof listPacks> {

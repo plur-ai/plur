@@ -1,3 +1,4 @@
+import { serveMarkFields, serveMarkText } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 
@@ -45,6 +46,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
         type: r.engram.type,
         polarity: r.engram.polarity ?? null,
         tags: r.engram.tags ?? [],
+        ...serveMarkFields(r.engram),
       })),
       count: results.length,
     })
@@ -53,7 +55,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       const preview = r.engram.statement.length > 80
         ? r.engram.statement.slice(0, 77) + '...'
         : r.engram.statement
-      outputText(`${idx + 1}. [${r.score.toFixed(4)}] ${preview}`)
+      outputText(`${idx + 1}. [${r.score.toFixed(4)}] ${preview}${serveMarkText(r.engram)}`)
       outputText(`   ID: ${r.engram.id} | Scope: ${r.engram.scope} | Type: ${r.engram.type}`)
     })
   }

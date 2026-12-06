@@ -172,6 +172,7 @@ export { buildBatchDedupPrompt, buildDedupPrompt, parseDedupResponse } from './d
 export { bareEngramId, legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from './engrams.js'
 export { freshTailBoost } from './fresh-tail.js'
 export { resolveClock, type Clock, type ClockOption } from './clock.js'
+export { withoutForgottenText, historyQuotes } from './history.js'
 export { appendHistory, appendHistoryStamped, attestStore, canonicalEventBytes, clearChainHeadMemCache, computeEventHash, computeQueryHash, countEngramsInStore, countInjectionEvents, emitCheckpoint, findLatestInjectionFor, generateEventId, generateInjectionId, hashEngramsFile, listHistoryMonths, readChainHead, readCoInjections, readHistory, readHistoryForEngram, sortKeysDeep, tailSeekLastHash, type CheckpointData, type CheckpointSigningOptions, type CoInjectionData, type CoInjectionEvent, type CoInjectionReadResult, type HistoryEvent, type InjectionEventCounts, type InjectionSource } from './history.js'
 export { assignLayer, formatLayer1, formatLayer2, formatLayer3, formatWithLayer, type InjectionLayer } from './inject.js'
 export { selectUnified, buildUnifiedPool, buildInjectionQuery, rankForInjection, packUnified, type RelevanceSignals, type RelevanceSignalName, type UnifiedConfig, type UnifiedResult } from './inject-unified.js'
@@ -185,7 +186,7 @@ export {
 import type { RemedyHost } from './outbox-health.js'
 export { orderBySupersedes } from './outbox-order.js'
 export { OUTBOX_FILE } from './outbox-store.js'
-export { generateProfile, getProfileForInjection, loadProfileCache, markProfileDirty, profileNeedsRegeneration, saveProfileCache, type ProfileCache } from './profile.js'
+export { dropProfileOf, generateProfile, getProfileForInjection, loadProfileCache, markProfileDirty, profileNeedsRegeneration, saveProfileCache, type ProfileCache } from './profile.js'
 export { computeReceipt } from './receipt.js'
 export type { Receipt, ReceiptInput, ReceiptTopEntry } from './receipt.js'
 export { ScopeMetadataSchema, ScopeSensitivitySchema, SENSITIVITY_CATEGORIES, type ScopeMetadata, type ScopeSensitivity, type SensitivityCategory } from './schemas/scope-metadata.js'
@@ -210,6 +211,7 @@ export { autoSummary, generateSummary, needsSummary } from './summary.js'
 // (`isSharedScope`, `isPersonalScope`, `SHARED_SCOPE_PREFIXES`) is unchanged.
 export { isPersonalScope, isScopeWithin, isSharedScope, makeVisibilityPredicate, scopeAllowFilter, SHARED_SCOPE_PREFIXES } from './scope-util.js'
 // The one serving rule: whether a memory may be given to an asker. No caller yet.
+export { serveMarkFields, serveMarks, serveMarkText, type ServeMarks } from './serve-marks.js'
 export { compileServe, decideServe, serveColumns, servePredicate, SERVE_TABLE } from './serve-rule.js'
 export type {
   Readers, RefuseReason, Requester, ServableEngram, ServeAction, ServeColumns, ServeContext, ServeDecision,

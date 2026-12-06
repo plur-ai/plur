@@ -97,6 +97,6 @@ describe('core-index#7 — a partial or stale remote cache is not proof of absen
     const { plur, local, remote } = await setup('fresh')
     await plur.forget(local.id)
     expect(remote.probes).not.toContain(local.id)
-    expect((await plur.getById(local.id))?.status).toBe('retired')
+    expect((await plur.rowForChange(local.id))?.status).toBe('retired')
   })
 })

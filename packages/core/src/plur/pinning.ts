@@ -159,7 +159,7 @@ export const pinningMethods: PinningMethods & ThisType<Plur> = {
     if (typeof priority !== 'number' || !Number.isInteger(priority) || priority < 1 || priority > 100) {
       throw new TypeError(`plur.setPinPriority: priority must be an integer from 1 to 100, got ${String(priority)}`)
     }
-    const row = await this.getById(id)
+    const row = await this.rowForChange(id)
     if (!row) return null
     if (row.pinned !== true) throw new Error(`${id} is not pinned; pin it first (plur pin ${id}).`)
     return await this._updateEngramReturning({ ...row, pinned_priority: priority } as Engram, { actor: options?.actor })

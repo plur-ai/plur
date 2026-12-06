@@ -6,6 +6,8 @@ import { userStructuredData } from '../content-fields.js'
 import { buildPackProvenanceRecord, buildProvenanceRecord, serializeProvenanceRecord } from '../provenance.js'
 import type { Engram } from '../schemas/engram.js'
 import { computePackIntegrity } from './integrity.js'
+import { primaryReplacements } from '../inject.js'
+import { compileServe, type RefuseReason, type ServableEngram } from '../serve-rule.js'
 import { isBlockingPrivacyIssue, type PrivacyScanResult, scanPrivacy } from './privacy.js'
 
 
@@ -78,6 +80,8 @@ export interface ExportResult {
   path: string
   engram_count: number
   privacy: PrivacyScanResult
+  /** Memories left out because the serving rule does not let them be exported (waiting for review, replaced, forgotten, expired). */
+  not_served?: Array<{ engram_id: string; reason: RefuseReason }>
   match_terms: string[]
   integrity: string
 }
@@ -125,6 +129,8 @@ export function exportPack(
   configuredLicense?: string,
   /** The extensions this PLUR home has known: their slots on a memory stay out of the pack. */
   extensionNames?: ReadonlySet<string>,
+  /** The instant validity dates are judged at, epoch ms. */
+  nowMs: number = Date.now(),
 ): ExportResult {
   assertSafePackName(manifest.name)
   // An extension's slot stays on this machine (EXT-10). Dropped first, so the
@@ -150,6 +156,28 @@ export function exportPack(
       + 'Use "unlicensed" to state plainly that you are granting nothing.',
     )
   }
+
+  // What may be exported at all. A pack carries no replacement links, so a
+  // replaced memory would arrive as current: one that has a link is left out
+  // whether or not its replacement is in this pack.
+  const replacements = primaryReplacements(engrams)
+  const decide = compileServe({
+    purpose: 'export',
+    nowMs,
+    context: {
+      resolve: id => ({ id, scope: 'global', status: 'active' }) as ServableEngram,
+      replacedBy: id => {
+        const ids = replacements.get(id)
+        return ids && { ids, why: 'superseded' }
+      },
+    },
+  })
+  const notServed: NonNullable<ExportResult['not_served']> = []
+  engrams = engrams.filter(e => {
+    const decision = decide(e as ServableEngram)
+    if (!decision.serve) notServed.push({ engram_id: e.id, reason: decision.reason })
+    return decision.serve
+  })
 
   // Privacy scan: filter out problematic engrams
   const allPrivacy = scanPrivacy(engrams)
@@ -340,6 +368,7 @@ export function exportPack(
     path: outputDir,
     engram_count: safeEngrams.length,
     privacy: allPrivacy,
+    ...(notServed.length > 0 ? { not_served: notServed } : {}),
     match_terms: matchTerms,
     integrity,
     ...(shipsProvenance ? { provenance_files: provenanceFiles } : {}),

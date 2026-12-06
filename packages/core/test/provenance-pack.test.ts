@@ -396,7 +396,8 @@ describe('an exported pack names nothing the recipient cannot resolve', () => {
   const SESSION = 'EP-2026-08-23-005'
   const linked = (id: string, extra: Record<string, unknown> = {}) => engramOf(id, {
     derived_from: OUTSIDE[0],
-    relations: { supersedes: [OUTSIDE[1]], superseded_by: [OUTSIDE[2]] },
+    // No superseded_by: a replaced memory is not exported at all.
+    relations: { supersedes: [OUTSIDE[1], OUTSIDE[2]], superseded_by: [] },
     provenance: { origin: `session:${SESSION}`, chain: [OUTSIDE[3]], signature: null, license: 'cc-by-4.0' },
     episode_ids: [SESSION],
     sources: [{ scope: 'global', session_id: SESSION, stored_at: '2026-08-23T00:00:00Z' }],

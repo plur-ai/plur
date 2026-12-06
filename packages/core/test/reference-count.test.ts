@@ -143,7 +143,7 @@ describe('reference-counted content-addressed dedup (#107)', () => {
       expect((await plur.getById(a.id))!.status).toBe('active')
 
       await plur.forget(a.id) // 1 → 0 → retired
-      const final = await plur.getById(a.id)
+      const final = await plur.rowForChange(a.id)
       expect(final!.status).toBe('retired')
       expect(final!.write_count).toBe(0)
     })
@@ -151,7 +151,7 @@ describe('reference-counted content-addressed dedup (#107)', () => {
     it('retired engrams are excluded from dedup — new write creates new engram', async () => {
       const first = await plur.learn('phoenix correction', { scope: 'global' })
       await plur.forget(first.id) // 1 → 0 → retired
-      expect((await plur.getById(first.id))!.status).toBe('retired')
+      expect((await plur.rowForChange(first.id))!.status).toBe('retired')
 
       const second = await plur.learn('phoenix correction', { scope: 'global' })
       expect(second.id).not.toBe(first.id)

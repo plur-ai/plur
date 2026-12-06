@@ -753,7 +753,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
 
     // Surface persisted tensions touching this injection: flag, don't
     // adjudicate.
-    const warnings = this._tensionWarningsFor(injected_ids)
+    const warnings = await this._tensionWarningsFor(injected_ids)
     // The legacy selection on the store path reports a degraded meaning leg too.
     const rankingDegraded = unifiedResult?.ranking_degraded ?? storePool?.degraded ?? fallbackDegraded
 

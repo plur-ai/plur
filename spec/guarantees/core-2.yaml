@@ -281,24 +281,19 @@ anchors:
       - >-
         packages/core/test/formal-inject-budget-sections.test.ts::pinned_ratio 1: pins fill the budget, the constraints
         floor gets nothing more
-  packages/core/src/inject.ts#skipForApproval:
+  packages/core/src/inject.ts#automaticGate:
     kind: guarantee
-    rule: A memory awaiting approval is never given to the agent, though explicit recall still finds it.
+    rule: >-
+      A memory awaiting approval is never given to the agent, though explicit recall still finds it. A memory that is
+      not yet valid is never injected, and an expired one is skipped in hard mode or once past the grace window.
     tests:
       - packages/core/test/draft-approval-gate.test.ts::does not inject a draft engram
       - packages/core/test/draft-approval-gate.test.ts::still returns a draft from an explicit recall
-    promises:
-      - INJ-4
-  packages/core/src/inject.ts#skipForValidity:
-    kind: guarantee
-    rule: >-
-      A memory that is not yet valid is never injected, and an expired one is skipped in hard mode or once past the
-      grace window.
-    tests:
       - packages/core/test/plur.test.ts::learn with future valid_from is skipped by inject (not-yet-valid)
       - packages/core/test/inject.test.ts::hard mode (default) skips recently-expired engrams
       - packages/core/test/inject.test.ts::soft mode still skips engrams expired beyond the grace window
     promises:
+      - INJ-4
       - FDB-5
   packages/core/src/injection-signal.ts#(module):
     kind: guarantee

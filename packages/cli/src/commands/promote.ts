@@ -19,7 +19,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
             '       plur promote <engram-id> --to <scope>  (move to another scope — alias of plur rescope)')
   }
 
-  const engram = await plur.getById(id)
+  const engram = await plur.rowForChange(id)
   if (!engram) {
     exit(1, `Engram not found: ${id}`)
   }

@@ -134,7 +134,7 @@ async function priority(rest: string[], flags: GlobalFlags): Promise<void> {
   // (PLUR_ACTOR=owner can be set by an agent) it asks the S1 question `plur
   // pin` asks. An agent is refused by core; lowering strengthens nothing.
   if (plur.defaultActor === 'owner') {
-    const row = await plur.getById(id)
+    const row = await plur.rowForChange(id)
     if (row && isPinEscalation(row, { ...row, pinned_priority: n } as never)) {
       await requirePinPolicyConfirmation(plur, `Raise the priority of ${id} to ${n}`)
     }

@@ -1248,7 +1248,7 @@ anchors:
         no permanent row
     promises:
       - OFF-1
-  packages/core/src/plur/recall.ts#allowed:
+  packages/core/src/plur/recall.ts#mayServe:
     kind: guarantee
     rule: >-
       The in-memory recall path applies the permitted-scope list exactly as the database pushdown does; an empty list
@@ -1749,7 +1749,7 @@ anchors:
       - >-
         packages/core/test/learn-update-supersede-stores.test.ts::independently minted same-day ids: each store resolves
         the edge to the replacement or to nothing
-  packages/core/src/plur/tensions.ts#fires:
+  packages/core/src/plur/tensions.ts#firing:
     kind: guarantee
     rule: >-
       In a remote-only folder, a contradiction warning fires only when both memories were injected, so it never carries

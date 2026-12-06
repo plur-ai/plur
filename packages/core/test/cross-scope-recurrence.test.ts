@@ -259,7 +259,7 @@ describe('cross-scope recurrence (#176)', () => {
       const first = await plur.learn('phoenix rule', { scope: 'project:a' })
       // Retire (force count to 0 then forget)
       await plur.forget(first.id)
-      expect((await plur.getById(first.id))!.status).toBe('retired')
+      expect((await plur.rowForChange(first.id))!.status).toBe('retired')
 
       // Cross-scope re-learn should create a NEW engram, not resurrect
       const fresh = await plur.learn('phoenix rule', { scope: 'user:b' })
@@ -286,7 +286,7 @@ describe('cross-scope recurrence (#176)', () => {
 
       // With force: one call retires completely (#766 fix)
       await plur.forget(eng.id, undefined, { force: true })
-      const afterForce = await plur.getById(eng.id)
+      const afterForce = await plur.rowForChange(eng.id)
       expect(afterForce?.status).toBe('retired')
 
       // Re-learn at a different scope creates fresh engram — resurrection is prevented

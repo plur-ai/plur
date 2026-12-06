@@ -68,6 +68,16 @@ describe('registerTools', () => {
       .toContain('[ENG-1] Pin your deps.')
   })
 
+  it('plur_recall says which memory waits for review and which was replaced', async () => {
+    const plur = { recall: async () => [
+      { id: 'ENG-1', statement: 'Pin your deps.', commitment: 'draft' },
+      { id: 'ENG-2', statement: 'Use npm.', relations: { superseded_by: ['ENG-3'] } },
+    ] }
+    const text = await run(byName(collect(plur).tools, 'plur_recall'), { query: 'deps' })
+    expect(text).toContain('[ENG-1] Pin your deps. [waiting for review]')
+    expect(text).toContain('[ENG-2] Use npm. [replaced by ENG-3]')
+  })
+
   it('plur_recall says so plainly when nothing matches', async () => {
     const plur = { recall: async () => [] }
     expect(await run(byName(collect(plur).tools, 'plur_recall'), { query: 'x' }))

@@ -321,11 +321,8 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
   },
 
   _filterRemoteRows(rows: Engram[], options?: RecallOptions & { include_expired?: boolean }): Engram[] {
-    let filtered = rows.filter(e => e.status === 'active')
-    if (options?.scopes !== undefined) {
-      const allowed = scopeAllowFilter(options.scopes)
-      filtered = filtered.filter(e => allowed(e.scope))
-    }
+    // What was asked for; what may be served is the rule's (status, permitted scopes, dates).
+    let filtered = rows
     if (options?.domain) filtered = filtered.filter(e => e.domain?.startsWith(options.domain!))
     if (options?.scope) {
       const visible = makeVisibilityPredicate(options.scope, this._grantedScopes())

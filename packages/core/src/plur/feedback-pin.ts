@@ -1177,7 +1177,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         : entry
           ? await this._getRemoteDriver({ url: entry.url!, token: entry.token, scope: entry.scope })
             .getById(this._stripForScope(candidateId, entry.scope))
-          : await this.getById(candidateId)
+          : await this.rowForChange(candidateId)
       // Already-pinned is a no-op re-pin, not a new commitment — it must not
       // be charged twice or it would refuse itself.
       if (e && (e as { pinned?: boolean }).pinned !== true) {

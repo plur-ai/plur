@@ -51,11 +51,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // If it looks like an ID (ENG-* or ABS-*), use direct forget
   // If --search flag or doesn't look like an ID, use search mode
   if (!isSearch && /^(ENG|ABS|META)-/.test(target)) {
-    // With an explicit scope, let forget() do the resolving: getById is
+    // With an explicit scope, let forget() do the resolving: rowForChange is
     // first-match-wins across stores, so on a colliding id it can return — and
     // this command would then echo as retired — an engram that is not the one
     // forget() acts on. Same rule as the MCP plur_forget handler.
-    const engram = scope ? null : await plur.getById(target)
+    const engram = scope ? null : await plur.rowForChange(target)
     if (engram) {
       if (engram.status === 'retired') exit(1, `Already retired: ${target}`)
       // force: `plur forget` is an explicit user-facing forget — same

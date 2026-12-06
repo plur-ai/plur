@@ -139,7 +139,7 @@ describe('every public Plur method in a remote-only folder', () => {
       rerankerSelfEval: [], rerankerEvalStatus: [], checkRerankerFit: [], embedderStatus: [], resetEmbedder: [],
       rerankerStatus: [], resetReranker: [], similaritySearch: ['dentist PERSONALZEBRA'],
       recallExpanded: ['dentist PERSONALZEBRA', { llm }], recallAutoSearch: ['dentist PERSONALZEBRA'],
-      getById: [pid], getByIds: [[pid, pinned.id, 'ENG-PMI-2026-10-01-050']], list: [], ready: [],
+      getById: [pid], rowForChange: [pid], forgottenAmong: [[pid]], tensionsForDisplay: [[]], getByIds: [[pid, pinned.id, 'ENG-PMI-2026-10-01-050']], list: [], ready: [],
       remoteHealthStatePath: [], outboxIdMapPath: [], outboxClaimsDir: [], remoteStoreStatus: [], noteRemoteHostReachable: [baseUrl],
       remoteEndpointTokenConflicts: [], inject: ['dentist PERSONALZEBRA'], injectHybrid: ['dentist PERSONALZEBRA'],
       feedback: [pid, 'positive'], saveMetaEngrams: [[{ ...personalRow, id: 'META-2026-1001-001' }]],
