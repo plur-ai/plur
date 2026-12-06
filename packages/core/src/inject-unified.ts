@@ -43,7 +43,7 @@ import { fuseLegs } from './hybrid-search.js'
 import { rewriteLexicalQuery } from './intent/rewrite.js'
 import {
   type InjectionContext, type InternalInjectionResult, type ScoredEngram, type WireEngram, type ExpiryConfig, type OmittedPinned,
-  isInjectVisible, skipForApproval, skipForValidity, isReplacedByDeliverable, primaryReplacements, diversityCaps, hasHistoricalIntent,
+  isInjectVisible, automaticGate, isReplacedByDeliverable, primaryReplacements, diversityCaps, hasHistoricalIntent,
   isSupersededEngram, getPackMetadata, stripAssociations, stripScoring, splitWireSections, estimateTokens,
   fillTokenBudget, hardPinnedReserve, pinnedHardCap, DEFAULT_PINNED_HARD_RATIO, PINNED_TOKEN_BUDGET_RATIO,
   DEFAULT_MAX_TOKENS, DEFAULT_GRACE_DAYS, EMBEDDING_RELEVANCE_FLOOR,
@@ -168,6 +168,7 @@ export function buildUnifiedPool(
   const nowMs = config.now ? config.now.getTime() : Date.now()
   const expiryMode = config.expiry?.mode ?? 'hard'
   const graceDays = config.expiry?.grace_days ?? DEFAULT_GRACE_DAYS
+  const mayLoad = automaticGate(nowMs, expiryMode, graceDays)
   const includePinned = config.include_pinned !== false
   const historical = hasHistoricalIntent(ctx.intentPrompt ?? ctx.prompt)
 
@@ -182,7 +183,7 @@ export function buildUnifiedPool(
     // Visibility FIRST and once: an engram this injection cannot see is not a
     // candidate for any slot, and no later step can revive it (R4).
     if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return
-    if (skipForApproval(engram) || skipForValidity(engram, nowMs, expiryMode, graceDays)) return
+    if (!mayLoad(engram)) return
     deliverableIds.add(engram.id)
     visible.push(packName ? ({ ...engram, _pack: packName } as Engram) : engram)
   }

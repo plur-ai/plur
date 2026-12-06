@@ -8,7 +8,8 @@ import { computeConfidence } from './confidence.js'
 import { freshTailBoost } from './fresh-tail.js'
 import { makeVisibilityPredicate } from './scope-util.js'
 import { collapseLineTerminators } from './sanitize.js'
-import { isNotYetValid, isExpired, isExpiredBeyondGrace } from './validity.js'
+import { compileServe, type ServableEngram } from './serve-rule.js'
+import { isExpired } from './validity.js'
 import { ftsTokenize } from './fts.js'
 import { escapeRegExp } from './redact-token.js'
 
@@ -226,35 +227,18 @@ export interface ExpiryConfig {
 export const DEFAULT_GRACE_DAYS = 30
 
 /**
- * True when the engram must be skipped for temporal validity. Not-yet-valid
- * engrams (`valid_from` in the future) are always skipped; expired engrams
- * are skipped in hard mode, and in soft mode once past the grace window.
+ * The serving rule for automatic loading, compiled once per injection: active,
+ * approved (a draft MUST NOT be injected; search still returns it, marked) and
+ * inside its dates. In soft mode an expired engram passes inside the grace
+ * window; a not-yet-valid one does not.
  *
- * Delegates to `validity.ts`, which compares instants rather than date
- * strings, so RFC 3339 timestamps are evaluated correctly.
+ * Replacement is not decided here. Injection lifts it for a historical prompt
+ * and counts a replacement in its grace window, so both selection paths keep
+ * `isReplacedByDeliverable` for it.
  */
-export function skipForValidity(
-  engram: Engram,
-  nowMs: number,
-  mode: 'hard' | 'soft',
-  graceDays: number,
-): boolean {
-  const t = engram.temporal
-  if (isNotYetValid(t, nowMs)) return true
-  if (isExpired(t, nowMs)) {
-    if (mode !== 'soft') return true
-    if (isExpiredBeyondGrace(t, nowMs, graceDays)) return true
-  }
-  return false
-}
-
-/**
- * An engram awaiting human approval (`commitment: 'draft'`) MUST NOT be
- * injected; enforced in core so no deployment has to reimplement it. Explicit
- * retrieval (`plur_recall`) is deliberately unaffected, so drafts can be reviewed.
- */
-export function skipForApproval(engram: Engram): boolean {
-  return (engram as { commitment?: string }).commitment === 'draft'
+export function automaticGate(nowMs: number, mode: 'hard' | 'soft', graceDays: number): (engram: Engram) => boolean {
+  const decide = compileServe({ purpose: 'automatic', nowMs, options: mode === 'soft' ? { softExpiryGraceDays: graceDays } : {} })
+  return engram => decide(engram as ServableEngram).serve
 }
 
 /**
@@ -891,6 +875,7 @@ export function selectAndSpread(
   const nowMs = now.getTime()
   const expiryMode = config?.expiry?.mode ?? 'hard'
   const graceDays = config?.expiry?.grace_days ?? DEFAULT_GRACE_DAYS
+  const mayLoad = automaticGate(nowMs, expiryMode, graceDays)
 
   // Step 0: Build engram map for spreading activation.
   // `nonActiveIds` tracks personal engrams that exist locally but are not active
@@ -926,8 +911,7 @@ export function selectAndSpread(
     // NOT added to nonActiveIds: a draft is active, it is simply ungated for
     // delivery. That set feeds spread_drops accounting for retired or
     // unresolvable targets, and a pending-review engram is neither.
-    const deliverable = !skipForApproval(engram)
-      && !skipForValidity(engram, nowMs, expiryMode, graceDays)
+    const deliverable = mayLoad(engram)
     // Visibility BEFORE the map and the score (see isInjectVisible): nothing
     // below — pinned exemption, embedding boost, spreading — may revive it.
     if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) { scopeExcludedIds.add(engram.id); continue }
@@ -972,8 +956,7 @@ export function selectAndSpread(
     for (const engram of pack.engrams) {
       if (engram.relations?.superseded_by?.length) supersededBy.set(engram.id, engram.relations.superseded_by)
       if (engram.status !== 'active') continue
-      const deliverable = !skipForApproval(engram)
-        && !skipForValidity(engram, nowMs, expiryMode, graceDays)
+      const deliverable = mayLoad(engram)
       if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) { scopeExcludedIds.add(engram.id); continue }
       if (deliverable) deliverableIds.add(engram.id)
       if (!deliverable) continue
