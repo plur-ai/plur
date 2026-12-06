@@ -52,7 +52,7 @@ export async function runRecall(
     err('Usage: claw recall <query>\n')
     return 1
   }
-  const { Plur } = await import('@plur-ai/core')
+  const { Plur, serveMarkText } = await import('@plur-ai/core')
   const plurPath = opts.plurPath ?? process.env.PLUR_PATH ?? join(homedir(), '.plur')
   const plur = new Plur({ path: plurPath })
   const results = await plur.recall(query, { limit: 10 })
@@ -61,7 +61,7 @@ export async function runRecall(
     return 0
   }
   for (const e of results) {
-    out(`[${e.id}] ${e.statement}\n`)
+    out(`[${e.id}] ${e.statement}${serveMarkText(e)}\n`)
   }
   return 0
 }

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { Plur } from '@plur-ai/core'
 import { runLearn, runRecall, runForget } from '../src/cli.js'
 
 function newPlurDir(): string {
@@ -76,6 +77,18 @@ describe('claw CLI — learn/recall/forget subcommands (item 5)', () => {
       expect(code).toBe(0)
       const output = lines.join('')
       expect(output).toContain('PostgreSQL')
+    })
+
+    it('says which memory waits for review and which was replaced', async () => {
+      const plur = new Plur({ path: plurPath })
+      await plur.learn('Greenhouse vents open at dawn', { scope: 'global', commitment: 'draft' })
+      const old = await plur.learn('Greenhouse lamps go off at nine', { scope: 'global' })
+      const fix = await plur.learn('Greenhouse lamps go off at ten', { scope: 'global', supersedes: [old.id] })
+      let output = ''
+      await runRecall(['greenhouse'], { plurPath, out: s => { output += s } })
+      expect(output).toContain('Greenhouse vents open at dawn [waiting for review]\n')
+      expect(output).toContain(`Greenhouse lamps go off at nine [replaced by ${fix.id}]\n`)
+      expect(output).toContain('Greenhouse lamps go off at ten\n')
     })
 
     it('reports no engrams when store is empty', async () => {

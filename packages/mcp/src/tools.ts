@@ -1,7 +1,7 @@
 import { existsSync, unlinkSync } from 'fs'
 import { join, dirname, resolve } from 'path'
 import { homedir } from 'os'
-import { Plur, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig } from '@plur-ai/core'
+import { Plur, serveMarkFields, serveMarkText, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig } from '@plur-ai/core'
 import { folderMapAdvice } from './folder-map-advice.js'
 import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from './session-start-budget.js'
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
@@ -192,8 +192,8 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
     const results = kwMeta.engrams
     const response: Record<string, unknown> = {
       results: results.map(e => {
-        const supersededBy = e.relations?.superseded_by
-        const annotation = supersededBy?.length ? ` [superseded by ${supersededBy.join(', ')}]` : ''
+        // Waiting for review, replaced by: said in the text the agent reads and as fields.
+        const annotation = serveMarkText(e)
         const raw = e as any
         // Surface measured_under so callers can see the measurement context.
         const measuredUnder: Record<string, string> | undefined = raw.measured_under
@@ -223,6 +223,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
           // stays fixed.
           content_hash: (e as { content_hash?: string }).content_hash,
           ...(measuredUnder ? { measured_under: measuredUnder } : {}),
+          ...serveMarkFields(e),
         }
       }),
       count: results.length,
@@ -278,8 +279,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
   const response: Record<string, unknown> = {
     results: boundedResults.map(e => {
       const raw = e as any
-      const supersededBy = (e as any).relations?.superseded_by
-      const annotation = supersededBy?.length ? ` [superseded by ${supersededBy.join(', ')}]` : ''
+      const annotation = serveMarkText(e)
       // Surface measured_under so callers can see the measurement context.
       const measuredUnder: Record<string, string> | undefined = raw.measured_under
       const measuredAnnotation = measuredUnder
@@ -299,6 +299,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
         // formatter. Both shapes carry it or an agent gets it only sometimes.
         content_hash: raw.content_hash,
         ...(measuredUnder ? { measured_under: measuredUnder } : {}),
+        ...serveMarkFields(e),
       }
       if (includeEpisodes && raw.episode_ids?.length > 0) {
         const episodes = plur.timeline({ search: '' })
@@ -3244,6 +3245,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           const out: Record<string, unknown> = Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_')))
           if (typeof raw._pack === 'string') out.from_pack = raw._pack
           if (raw._fromRemoteStore === true) out.from_remote_store = true
+          Object.assign(out, serveMarkFields(e))
           engrams.push(out)
         }
         return {
@@ -5512,7 +5514,8 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         return {
           results: results.map(r => ({
             engram_id: r.engram.id,
-            statement: r.engram.statement,
+            statement: r.engram.statement + serveMarkText(r.engram),
+            ...serveMarkFields(r.engram),
             scope: r.engram.scope,
             cosine_score: Math.round(r.score * 1000) / 1000,
             type: r.engram.type,

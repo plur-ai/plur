@@ -1,3 +1,4 @@
+import { serveMarkFields, serveMarkText } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.js'
 
@@ -82,6 +83,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
         type: e.type,
         domain: e.domain ?? null,
         strength: e.activation.retrieval_strength,
+        ...serveMarkFields(e),
       })),
       count: engrams.length,
     })
@@ -94,7 +96,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     outputText(`${'ID'.padEnd(20)} ${'TYPE'.padEnd(14)} ${'SCOPE'.padEnd(20)} STATEMENT`)
     outputText('-'.repeat(100))
     for (const e of engrams) {
-      outputText(`${e.id.padEnd(20)} ${e.type.padEnd(14)} ${e.scope.padEnd(20)} ${clipToWidth(e.statement, MAX_STMT)}`)
+      outputText(`${e.id.padEnd(20)} ${e.type.padEnd(14)} ${e.scope.padEnd(20)} ${clipToWidth(e.statement, MAX_STMT)}${serveMarkText(e)}`)
     }
     outputInfo(`\nTotal: ${engrams.length}`, flags)
   }

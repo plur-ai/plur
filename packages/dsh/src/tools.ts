@@ -57,6 +57,15 @@ const TEXT_OUTPUT = {
   ],
 }
 
+/**
+ * Core's words for a memory that is waiting for review or was replaced. Loaded
+ * lazily like the engine; a core too old to have them adds nothing.
+ */
+async function marker(): Promise<(engram: object) => string> {
+  const core = await import('@plur-ai/core').catch(() => undefined) as { serveMarkText?: (engram: object) => string } | undefined
+  return core?.serveMarkText ?? (() => '')
+}
+
 const UNAVAILABLE = 'PLUR is unavailable right now; continuing without memory.'
 
 /**
@@ -108,7 +117,8 @@ export function registerTools(ctx: Context, deps: ToolDeps): Array<() => void> {
         const scope = await resolveScope(callerOf(exec))
         const results = (await plur?.recall?.(query, { ...readScope(scope, config.includeGlobal), limit: 10 })) ?? []
         if (results.length === 0) return 'No matching engrams.'
-        return results.map(r => `[${r.id}] ${r.statement}`).join('\n')
+        const mark = await marker()
+        return results.map(r => `[${r.id}] ${r.statement}${mark(r)}`).join('\n')
       }),
     },
     {

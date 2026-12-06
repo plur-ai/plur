@@ -1,3 +1,4 @@
+import { serveMarkFields, serveMarkText } from '@plur-ai/core'
 import { WARM_REMOTE_RECALL_TIMEOUT_MS } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
@@ -110,13 +111,14 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
         type: e.type,
         domain: e.domain ?? null,
         strength: e.activation.retrieval_strength,
+        ...serveMarkFields(e),
       })),
       count: engrams.length,
       ...report,
     })
   } else {
     engrams.forEach((e, idx) => {
-      outputText(`${idx + 1}. [${e.id}] ${e.statement}`)
+      outputText(`${idx + 1}. [${e.id}] ${e.statement}${serveMarkText(e)}`)
       outputText(`   Scope: ${e.scope} | Type: ${e.type}${e.domain ? ` | Domain: ${e.domain}` : ''} | Strength: ${e.activation.retrieval_strength.toFixed(3)}`)
     })
   }
