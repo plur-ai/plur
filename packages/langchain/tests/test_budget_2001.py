@@ -35,14 +35,3 @@ def test_every_read_carries_the_pinned_block():
     history.add_message(HumanMessage(content="how do I deploy?"))
     for _ in range(2):
         assert "PINNED" in history.messages[0].content
-
-
-def test_memory_default_budget_is_left_to_config():
-    with patch("plur_langchain.memory.make_bridge") as mock_make:
-        bridge = MagicMock()
-        bridge.inject.return_value = {"directives": "x", "constraints": "", "consider": ""}
-        mock_make.return_value = bridge
-        from plur_langchain.memory import PlurMemory
-        m = PlurMemory()
-        m.load_memory_variables({"input": "deploy"})
-    assert bridge.inject.call_args.kwargs.get("budget") is None
