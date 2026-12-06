@@ -23,7 +23,8 @@ import { type ScopeSource } from '../scope-routing.js'
 import { isSharedScope } from '../scope-util.js'
 import type { SecretMatch } from '../secrets.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
-import { correctsDelivered, freezeBody, recordAttempt, type QueuedWrite } from '../outbox-write.js'
+import type { RowsSeen } from './outbox.js'
+import { correctsDelivered, freezeBody, holdsMarkedRow, markSend, recordAttempt, textHash, unmarkSend, type QueuedWrite } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY } from '../remote-failure.js'
 import { normalizeEndpointUrl, RemoteAbortedError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
 import { autoSummary } from '../summary.js'
@@ -387,8 +388,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           // The body is on the row before it is sent, like the key. A correction
           // whose target has no id on the server yet waits for a flush.
           const edges = this._wireSupersedes(engram, storeEntry.url!, canDelegate && context?.supersedes?.length ? await ps.loadByIds!(context.supersedes) : engrams, { keepUnknown: true })
+          if (edges.kept.length > 0) write.server_edges = edges.kept
           if (edges.waits_for) write.waits_for = edges.waits_for
-          else freezeBody(write, engram, storeEntry.url!, edges)
+          else { freezeBody(write, engram, storeEntry.url!, edges); markSend(write) }
           ;(engram as any).structured_data = { ...((engram as any).structured_data ?? {}), _outbox: write }
         }
         // Incremental write: append the new engram; on a store without
@@ -404,6 +406,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         await this._syncIndex()
 
         const body = write?.body
+        const rowsSeen: RowsSeen = { stamp: this._engramsFileStamp(), keys: new Map([[engram.id, pushKey]]), marked: new Set() }
         // Fire-and-forget push, started only after the local write commits (a transactional store would otherwise
         // hand over a dead connection). Push failure and local cleanup failure are caught SEPARATELY, so a cleanup
         // error is never recorded as a failed push (that would duplicate on retry). The trailing `.catch()` is
@@ -411,16 +414,28 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         if (!write?.waits_for) this._afterStoreCommit(() => {
           this._outboxInFlight.add(engram.id)
           void (async () => {
-            // One pusher per entry: a flush that started
-            // between the local write and this push must not POST it too.
-            if (this._claimOutboxEntry(engram.id, () => pushKey).status === 'busy') return
+            // One pusher per entry: a flush that started between the local write
+            // and this push does not POST it too.
+            if (this._claimOutboxEntry(engram.id, () => pushKey).status === 'busy') {
+              await this._editQueuedWrite(engram.id, pushKey, unmarkSend)
+              return
+            }
+            // Forgotten, moved or marked private since the save: not sent.
+            if (write && (!(await this._outboxRowStillQueued(engram.id, pushKey, rowsSeen)) || rowsSeen.marked.has(engram.id))) {
+              await this._editQueuedWrite(engram.id, pushKey, unmarkSend)
+              this._releaseOutboxClaim(engram.id)
+              return
+            }
             let pushed = false
             // Keep the id the server assigned — if a forget/rescope
             // cancels the delivery while this POST is on the wire, the accepted
             // remote copy is queued for retirement by that id.
             let serverId: string | undefined
+            let maybeTheirs = false
             try {
-              ;({ id: serverId } = await remoteDriver.appendAndGetServerId(engram, { idempotencyKey: pushKey, body }))
+              const answer = await remoteDriver.appendAndGetServerId(engram, { idempotencyKey: pushKey, body })
+              serverId = answer.id
+              maybeTheirs = answer.deduplicated === true && !answer.by_key
               this._noteSeenOnServer([{ id: serverId, scope: engram.scope }])
               if (write) this._noteDelivered(engram.id, serverId, write.target_url)
               pushed = true
@@ -467,10 +482,14 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                 // but for a store that has not received it. Deleting the row in
                 // either case loses a decision; keep it and say so.
                 const pushedTarget = storeEntry ? { url: storeEntry.url!, scope } : undefined
+                if (idx !== -1 && pushedTarget && holdsMarkedRow(fresh[idx], { ...pushedTarget, id: serverId, key: pushKey, text: textHash(engram.statement), maybeTheirs }, now)) {
+                  await this._updateEngrams(fresh, [fresh[idx]])
+                  return
+                }
                 // Edited during the push: the edit stays queued, as a correction
                 // of the version the server just stored.
                 if (idx !== -1 && pushedTarget && (fresh[idx] as any).structured_data?._outbox?.idempotency_key !== pushKey
-                  && correctsDelivered(fresh[idx], { ...pushedTarget, id: serverId })) {
+                  && correctsDelivered(fresh[idx], { ...pushedTarget, id: serverId, key: pushKey, maybeTheirs })) {
                   await this._updateEngrams(fresh, [fresh[idx]])
                   return
                 }
@@ -480,11 +499,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                   // copy the remote just accepted; flushOutbox() retries it (and,
                   // for a retargeted row, before it delivers to the new store).
                   const queuedRetire = serverId
-                    ? Plur._queueRetireRemote(fresh[idx], {
-                        target_url: pushedTarget?.url ?? '',
-                        target_scope: scope,
-                        server_id: serverId,
-                      }, new Date().toISOString())
+                    ? Plur._queueRetireRemote(fresh[idx], { url: pushedTarget?.url ?? '', scope, id: serverId, key: pushKey, text: textHash(engram.statement), maybeTheirs }, new Date().toISOString())
                     : false
                   if (queuedRetire) await this._updateEngrams(fresh, [fresh[idx]])
                   logger.warning(
@@ -555,7 +570,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       this._maybeWriteProvenance(engram.id)
       pass?.committed('learn', engram)
       return engram
-    })
+    }, { retryIfLost: true })
   },
 
   _heldNeedsLocalStore(extension: string): ExtensionRefusedError {
@@ -818,8 +833,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       attempt_count: 0, last_error: '', idempotency_key: writeKey,
     }
     const edges = this._wireSupersedes(localPlaceholder, remoteDriver.endpointUrl, allEngrams, { keepUnknown: true })
-    if (edges.waits_for) write.waits_for = edges.waits_for
-    else freezeBody(write, localPlaceholder, remoteDriver.endpointUrl, edges)
+    if (edges.kept.length > 0) write.server_edges = edges.kept
+          if (edges.waits_for) write.waits_for = edges.waits_for
+    else { freezeBody(write, localPlaceholder, remoteDriver.endpointUrl, edges); markSend(write) }
     try {
       // Not attempted: the write it corrects has no id on the server yet.
       if (write.waits_for) throw new Error(`waits for ${write.waits_for}, which has not reached the server yet`)
@@ -881,7 +897,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         logger.warning(`[plur:outbox] remote write failed for ${localPlaceholder.id}, queued for retry: ${(err as Error).message}`)
         return localPlaceholder
       }
-      return lockHeld ? await saveFallback() : await this._withStoreLock(this.paths.engrams, saveFallback)
+      return lockHeld ? await saveFallback() : await this._withStoreLock(this.paths.engrams, saveFallback, { retryIfLost: true })
     }
 
     // History is appended OUTSIDE the try that guards the remote write: a

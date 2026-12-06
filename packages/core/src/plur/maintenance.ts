@@ -562,6 +562,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
           // scope; elsewhere `global`.
           scope: options?.scope ?? (this._remoteOnly ? undefined : 'global'),
           domain: options?.domain,
+          visibility: options?.visibility,
           source: candidate.source,
           // Auto-harvested, not asserted by the user: the write gate's
           // injection check and the (inferred) render mark key on this.

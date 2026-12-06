@@ -66,7 +66,8 @@ structure Env where
   /-- A process reported gone is gone: one machine and one process-id namespace per hostname. -/
   goneIsGone : Bool := true
   /-- No live holder leaves its lock file untouched past the stale threshold (60 s). Age is used
-  only for a holder that cannot be probed: another machine or container, or an old token. -/
+  only for a holder that cannot be probed: another machine or container, or an old token.
+  A suspended laptop breaks this. Saves do not rest on it: `SaveDurable.lean`. -/
   heartbeatInTime : Bool := true
   /-- The steal guard is in force. A protection of the code, not an assumption. -/
   guarded : Bool := true
@@ -411,7 +412,9 @@ theorem killed_holder_replaced :
 
 /-- **Finding: the property does not survive a takeover by age.** Attempt 1 (0.25) is inside and
 stalls past the threshold. Attempt 10 is a 0.24 client that cannot probe it (another container or
-machine), judges the file by its age and takes it over. Both are inside. Replayed on real code. -/
+machine), judges the file by its age and takes it over. Both are inside. Replayed on real code.
+A 0.25 holder finds out before it writes (`assertLockHeld`), so no save is lost by it:
+`SaveDurable.stalled_holder_gives_up`. -/
 theorem age_takeover_two_holders :
     get { heartbeatInTime := false }
       (acquire 1 ++ [(10, .start)] ++ steal 10 ++ [(10, .publish), (10, .enter)]) =

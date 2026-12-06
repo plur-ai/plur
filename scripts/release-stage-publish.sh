@@ -65,7 +65,11 @@ VERS=("$VERSION" "$VERSION" "$VERSION" "$VERSION")
 if [ -n "$CLAW_VERSION" ]; then PKGS+=(claw); VERS+=("$CLAW_VERSION"); fi
 if [ -n "$DSH_VERSION" ]; then PKGS+=(dsh); VERS+=("$DSH_VERSION"); fi
 if [ -n "$OPENCODE_VERSION" ]; then PKGS+=(opencode); VERS+=("$OPENCODE_VERSION"); fi
+PKGS+=(langchain); VERS+=("$VERSION")
 COUNT=${#PKGS[@]}
+
+# Where a package is packed from. packages/langchain is the Python package.
+pkg_dir() { case "$1" in langchain) echo "packages/langchain-js" ;; *) echo "packages/$1" ;; esac; }
 
 # pnpm names a scoped package's tarball <scope>-<name>-<version>.tgz.
 tarball() { echo "plur-ai-$1-$2.tgz"; }
@@ -78,7 +82,7 @@ if [ "$DRY_RUN" = true ]; then
   while [ "$i" -lt "$COUNT" ]; do
     p="${PKGS[$i]}"; v="${VERS[$i]}"
     echo "  # @plur-ai/$p@$v"
-    echo "  cd packages/$p && pnpm pack --pack-destination <pack-dir>/$p"
+    echo "  cd $(pkg_dir "$p") && pnpm pack --pack-destination <pack-dir>/$p"
     echo "  npm stage publish <pack-dir>/$p/$(tarball "$p" "$v") --access public --tag next"
     i=$((i + 1))
   done
@@ -132,8 +136,8 @@ while [ "$i" -lt "$COUNT" ]; do
   dest="$PACK_DIR/$p"
   mkdir -p "$dest"
   echo "  @plur-ai/$p@$v"
-  echo "    cd packages/$p && pnpm pack --pack-destination $dest"
-  if ! (cd "packages/$p" && pnpm pack --pack-destination "$dest" > "$dest/pack.log" 2>&1); then
+  echo "    cd $(pkg_dir "$p") && pnpm pack --pack-destination $dest"
+  if ! (cd "$(pkg_dir "$p")" && pnpm pack --pack-destination "$dest" > "$dest/pack.log" 2>&1); then
     cat "$dest/pack.log"
     stage_failed "could not pack @plur-ai/$p."
   fi

@@ -46,6 +46,7 @@ export { AddRemoteStoreError, BOOKKEEPING_RESERVE_MS, DEFAULT_REMOTE_WRITE_TIMEO
 export type { CheckResult, IndexSyncError, IngestCandidate, IngestOptions, LearnDelivery, LearnRoutedOptions, MutationOutcome, OutboxReasonCode, RegisterDiscoveredResult, RemoteHealth, RemoteScopeDiscovery, RescopeOptions, RescopeResult, RescopePlan, RescopePlanItem, RescopeApplyResult, EnrichPlan, EnrichPlanItem, EnrichApplyResult, ServerDiscoveryOutcome, ServerStoreCheck, StatusResult, StoreSummary } from './plur/types.js'
 export { formatSaveDestination, formatServerSessionLine, type SaveDestinationInput, type ServerSessionState } from './save-destination.js'
 import { type BackendSelection } from './backend-selection.js'
+import type { WithheldServers } from './folders.js'
 import { type GitScopeOutcome, type OriginRead } from './git-origin.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import {
@@ -69,6 +70,7 @@ import { ReadonlyStoreError, ReadonlyStoreGuard } from './store/readonly-store-g
 import { QueueHoldStore, RemoteOnlyStoreGuard } from './store/remote-only-store-guard.js'
 import { normalizeEndpointUrl, RemoteStore } from './store/remote-store.js'
 import { QueuedYamlStore } from './outbox-store.js'
+import { addRemoval, removalOf, type SentCopy } from './outbox-write.js'
 import type {
     LearnContext
 } from './types.js'
@@ -103,18 +105,24 @@ export {
     type OwnerConfirmation, type OwnerRefusalReason, type OwnerTerminalIO, type OwnerTerminalPass, type OwnerTerminalRefusal,
     type OwnerTerminalRequest, type OwnerTerminalState,
 } from './owner-gate.js'
+// The folder decision for a command run in a shell (`plur`, `claw`): why a
+// memory command must not run in this folder. See memory-gate.ts.
+export {
+    commandFolderPolicy, commandFolders, folderMapProblemText, memoryRefusal,
+    type MemoryRefusal, type MemoryRefusalCode, type MemoryRefusalOptions,
+} from './memory-gate.js'
 // Locked memories: changed only with the owner's confirmation. See locked.ts.
 export { isLockedMemoryError, isOwnerLocked, LockedMemoryError, type OwnerConfirmedOption } from './locked.js'
 // Folder map — the user's on/off/ask, default scope and trust
 // decisions per folder, in <PLUR home>/folders.yaml. See folders.ts.
 export {
     answerFolderNotNow, clearFolderTrust, consumeFolderNonce, coversHomeOrRoot, endFolderNonceSession, findPlurMarker, FOLDER_HOST_START_TOLERANCE_MS, FOLDER_NONCE_TTL_MS, FolderMapError, folderMapPath, folderMapProblem, folderNonceOutstanding, folderOffEntries, folderPatternMatches,
-    folderPatternSpecificity, hasOwnFolderDecision, hostFolderNonces, issueFolderNonce, loadFolderMap, removeFolderEntry, removeLegacyTrustEntry, repairFolderMap, resolveFolderPolicy, safeSessionKey, sameFolderPath, saveFolderMap, setFolderEntry, sweepFolderNonces, verifyFolderNonce, workspaceFolderScope,
+    folderPatternSpecificity, hasOwnFolderDecision, hostFolderNonces, issueFolderNonce, loadFolderMap, mergeWithheld, removeFolderEntry, removeLegacyTrustEntry, repairFolderMap, resolveFolderPolicy, safeSessionKey, sameFolderPath, saveFolderMap, setFolderEntry, sweepFolderNonces, verifyFolderNonce, workspaceFolderScope,
     workspaceScopeDecision, type FolderAnswer, type FolderAskHost, type FolderChange, type FolderEntry,
     type FolderMap, type FolderMapErrorCode,
     type FolderMapFault,
     type FolderMapProblem,
-    type FolderMapRepairResult, type FolderMode, type FolderPolicy,
+    type FolderMapRepairResult, type FolderMode, type FolderPolicy, type WithheldServers,
     type FolderPolicySource, type WorkspaceScopeDecision
 } from './folders.js'
 // remote-only folders: what a bound instance
@@ -679,6 +687,17 @@ export class Plur {
     const ctx = Plur._lockBinding.getStore()
     return ctx?.plur === this ? ctx.mode : this._boundMode
   }
+  /** @internal */ _boundWithheld?: WithheldServers
+  /**
+   * True when the bound folder sends this server nothing on its own
+   * (WithheldServers in folders.ts). `certain`: only when the server's own
+   * list says so, not when that list is stale or unreadable.
+   */
+  _withholdsServer(url: string, opts: { certain?: boolean } = {}): boolean {
+    const w = this._boundWithheld
+    if (!w || (opts.certain && !w.certain)) return false
+    return w.servers === 'all' || w.servers.includes(normalizeEndpointUrl(url))
+  }
   /** @internal */ _gitFolderScope(): string | null {
     const ctx = Plur._lockBinding.getStore()
     const git = ctx?.plur === this ? ctx.git : this._boundGit
@@ -1219,18 +1238,10 @@ export class Plur {
    * POSTs, so it cannot resurrect anything. Idempotent: an entry for the same
    * server id is left as it is. Returns whether the row changed. Mutates `row`.
    */
-  /** @internal */ static _queueRetireRemote(
-    row: Engram,
-    target: { target_url: string; target_scope: string; server_id: string },
-    now: string,
-  ): boolean {
-    if (!target.server_id || !target.target_url) return false
-    const sd = ((row as any).structured_data && typeof (row as any).structured_data === 'object')
-      ? { ...(row as any).structured_data as Record<string, unknown> } : {}
-    const existing = sd._retireRemote as { server_id?: string } | undefined
-    if (existing?.server_id === target.server_id) return false
-    sd._retireRemote = { ...target, queued_at: now, last_attempt: '', attempt_count: 0, last_error: '' }
-    ;(row as any).structured_data = sd
+  /** @internal */ static _queueRetireRemote(row: Engram, sent: SentCopy, now: string): boolean {
+    const sd = { ...(row as { structured_data?: Record<string, unknown> }).structured_data }
+    if (!addRemoval(sd, removalOf(sent), now)) return false
+    ;(row as { structured_data?: unknown }).structured_data = sd
     return true
   }
 

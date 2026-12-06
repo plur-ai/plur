@@ -1,3 +1,4 @@
+import { withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import type { WritePass } from './write-pass.js'
 import { dropProfileOf } from '../profile.js'
@@ -173,8 +174,13 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           // folder than the one this instance is bound to (if any).
           const fresh = await this._basePrimaryStore.load()
           refuseLocked(fresh.find(e => e.id === id))
-          const kept = fresh.filter(e => e.id !== id)
-          if (kept.length === fresh.length) return
+          const gone = fresh.find(e => e.id === id) as any
+          if (!gone) return
+          // Its content goes. What a server may hold of it still has to be
+          // removed there, so a row without any of the text carries that.
+          const sd: Record<string, unknown> = { ...(gone.structured_data?._retireRemote ? { _retireRemote: gone.structured_data._retireRemote } : {}) }
+          withdrawSent(sd, gone.structured_data._outbox, this._now().toISOString())
+          const kept = fresh.flatMap(e => e.id !== id ? [e] : !sd._retireRemote ? [] : [withoutContent({ ...e, structured_data: sd } as Engram, '(forgotten)')])
           await this._basePrimaryStore.save(kept, { allowShrink: true })
           await this._syncIndex()
         })
@@ -319,6 +325,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         // flushOutbox() never attempts to push this engram.
         if ((engram as any).structured_data?._outbox) {
           const sd = { ...((engram as any).structured_data as Record<string, unknown>) }
+          // A send nobody heard back from may be on the server: that copy goes too.
+          withdrawSent(sd, sd._outbox as QueuedWrite, this._now().toISOString())
           delete sd._outbox
           ;(engram as any).structured_data = Object.keys(sd).length > 0 ? sd : undefined
         }
@@ -440,6 +448,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       // retires a row of a store that does not claim that scope.
       if (targetScope && entry.scope !== targetScope) continue
       const serverId = this._stripRemotePrefix(id, entry.scope)
+      // A bare id names no store: one this folder sends nothing to on its own is not asked.
+      if (!targetScope && serverId === id && this._withholdsServer(entry.url)) continue
       if (entry.readonly === true) {
         // Check if the engram exists here before throwing, so readonly
         // errors are specific ("cannot retire from readonly") not generic.
@@ -820,6 +830,11 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       ;(copy as any).structured_data = {
         ...cleanSd,
         _rescoped_from: { id, scope: source.scope, at: now },
+      }
+      // The checks above read the row a while ago: its mark counts now.
+      if (!opts.includePrivate && isStoredPrivate((await this._loadCached(this.paths.engrams)).find(e => e.id === id))) {
+        return { id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,
+          error: `Not sent: ${id} was marked private while it was being moved, so it stays on this machine.` }
       }
       let serverId: string
       const refusedBy = await refusal(copy)

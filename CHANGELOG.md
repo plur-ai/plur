@@ -10,6 +10,18 @@
   refuses to post one. Each can be told to send it for that one call:
   `plur upload --include-private`, `plur rescope … --include-private`,
   `plur outbox --flush --include-private`.
+- **`visibility: "private"` works in every tool that saves.** `plur_learn_batch`,
+  `plur_session_end` and `plur_ingest` ignored it, so such a memory could be sent
+  to a team. `plur ingest` has `--visibility`, and an imported row that says
+  `private` keeps the mark.
+- **Forgetting a team save, or marking it private, also removes a copy the server
+  stored without PLUR hearing back.** The removal stays listed in `plur outbox`
+  until the server confirms that the copy is gone or was never there.
+- **The private mark counts at the moment of sending.** A memory marked private
+  while the queue is being sent is not sent. If its text was already on its way,
+  the memory stays here and the server's copy is retired. Updating or evolving a
+  memory no longer sends the text of a private one, or of one kept in a local
+  store file, to a team server.
 - **Visibility is stored only when you state it.** A save with no visibility
   writes no `visibility` field; every rule still treats it as private (packs,
   shared sync, provenance). Memories saved by earlier versions all carry
@@ -66,6 +78,28 @@
 - **An injection that was not used is not counted.** When a prompt hook falls
   back to keyword search, the abandoned search records nothing (#1394), so
   receipt and status counts can be lower than before.
+### Folders
+
+- **Where memory is off, the `plur` command does nothing either.** Every
+  command that reads, writes or moves memories refuses in an off folder and
+  prints the command that turns memory on. It used to keep printing what is on
+  this machine. `folders`, `status`, `doctor`, `init`, `stores`, `verify`,
+  `login` and the other settings commands keep working.
+- **In a folder nobody decided about, an agent or a script gets the folder
+  question instead of memory.** You at a terminal work as before, and so does
+  everything run from the home folder.
+  **After upgrading:** a script or CI job that uses `plur` (or the Python SDK)
+  needs its folder turned on once: `plur folders set <folder> --on`.
+- **A `folders.yaml` that cannot be read pauses memory everywhere**, with the
+  line and `plur folders repair` in the message: the `plur` command, the Cursor
+  and Antigravity hooks and the OpenClaw plugin now do this too.
+- **The Python SDK and the Hermes plugin say "memory is off here"**
+  (`PlurMemoryOffError`) instead of "exited with code 1".
+- **A company server gets nothing from a repository it does not list**, also
+  with `dial: always` and also when the call names a personal scope (#1716).
+  Queued saves wait for another folder. Naming the team scope still works.
+- **A cloned repository's untrusted `.plur.yaml` gets no team server dialled.**
+- `plur import --path <file>` works without `--store` again.
 
 ### Team servers
 
@@ -227,6 +261,17 @@
   entry** in `config.yaml` (#709).
 - **A retried team save sends exactly what the first attempt sent**, so a server
   that checks its retry key no longer refuses the retry.
+- **A process that was paused for over a minute no longer overwrites a save made
+  meanwhile by an older PLUR on another machine or in another container.** It
+  notices that its lock was taken before it writes; a save is then made again.
+- **An edit, a forget or a private mark never touches a teammate's memory** that has
+  the same text. When the server cannot say whose it is, it is left and reported.
+- **A team save edited after a send that got no answer never becomes two
+  memories on the server.** PLUR first asks the server what it stored, and waits
+  when it cannot ask.
+- **A waiting save that cannot leave is reported.** An edited correction of a team
+  memory is delivered, and a server that fails on a save five times, also with
+  missing answers in between, shows it as needing action.
 - **An edit made while a team save is being sent is no longer lost.** It is sent
   as a correction of the version the server stored. The old text is not sent again.
 - **Replacing a scope's server with `plur stores add --overwrite-scope` no longer
@@ -336,6 +381,14 @@
   `create_plur_tools`. `PlurChatMessageHistory` stays. `PlurMemory` is gone:
   LangChain removed the class it was built on. Needs `langchain-core` 1.4.7 or
   later; the versions it allowed before have known security advisories (#1782).
+- **New: `@plur-ai/langchain`, the same for JavaScript and TypeScript.**
+  `plurMiddleware`, `PlurStore`, `PlurRetriever` and `createPlurTools`, for
+  LangChain 1.6.10 or later. It runs PLUR in your app's process, with no
+  command to install, and follows your decision for the folder the app runs
+  in: where memory is off or undecided it adds nothing and saves nothing. A
+  PLUR problem is logged and the agent goes on; a `PlurStore` write that cannot
+  be kept is an error, as in Python. Both packages read each
+  other's store items.
 - **A test kit for your own store (`@plur-ai/core/testing`).**
   `runPrimaryStoreContract` checks a primary store and its query adapter
   against the rules core relies on: writes, reads by id, locking, and that

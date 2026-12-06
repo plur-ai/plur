@@ -48,7 +48,9 @@ describe('the staged-publish step, dry run (#1904)', () => {
   })
 
   it.each(publishable)('prints `npm stage publish` for %s, to @next, public', (dir) => {
-    const line = stageLines.find((l) => l.includes(`plur-ai-${dir}-`))
+    // The tarball carries the npm name; packages/langchain-js is @plur-ai/langchain.
+    const name = JSON.parse(read(`packages/${dir}/package.json`)).name.replace('@plur-ai/', '')
+    const line = stageLines.find((l) => l.includes(`plur-ai-${name}-`))
     expect(line, `no stage command for ${dir} in:\n${out}`).toBeDefined()
     expect(line).toMatch(/npm stage publish \S+\.tgz --access public --tag next/)
   })
