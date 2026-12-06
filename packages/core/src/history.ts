@@ -789,6 +789,14 @@ export interface CheckpointData {
   /** The session this checkpoint closed, when a session end wrote it. */
   session_id?: string
   /**
+   * The owner's acceptance of events that carry no hash although the chain had
+   * begun (an older PLUR wrote to this store): how many such events precede
+   * this checkpoint. `plur verify` stops reporting exactly that many. Written
+   * only on an explicit request (`plur checkpoint --accept-unchained`), never
+   * by a session end.
+   */
+  accepts_unchained?: number
+  /**
    * Ed25519 signature over the checkpoint's canonical bytes, base64-encoded.
    * Present only when the acting identity has a key configured.
    * An unsigned checkpoint is a valid L2 object — absence is "unsigned", not error.
@@ -979,6 +987,7 @@ export function emitCheckpoint(
   timestamp?: string,
   signing?: CheckpointSigningOptions,
   sessionId?: string,
+  accept?: { acceptUnchained?: boolean },
 ): CheckpointData {
   const ts = timestamp ?? new Date().toISOString()
 
@@ -999,6 +1008,9 @@ export function emitCheckpoint(
     // rare. A throw aborts the checkpoint (see onPrevFailure).
     const { store_hash, engram_count, store_buckets } = attestStore(engramsPath)
     const data: CheckpointData = { chain_head: prev, store_hash, store_buckets, engram_count, actor, ...(sessionId ? { session_id: sessionId } : {}) }
+    // Counted here, under the chain lock, so the number is the log this
+    // checkpoint chains onto.
+    if (accept?.acceptUnchained) data.accepts_unchained = countUnchainedAfterChain(root)
     event.data = data as unknown as Record<string, unknown>
 
     // Sign the checkpoint if a key is available. The signature is
@@ -1089,6 +1101,29 @@ export function mintedIdsWithPrefix(root: string, yearMonth: string, prefixes: s
 /**
  * List all available history months (YYYY-MM format).
  */
+/**
+ * How many events carry no hash although an earlier event in the log does.
+ * - Chaining PLUR always writes a hash, so these come from an older PLUR
+ *   writing to the same store, or from an edit that deleted the hashes.
+ * - A line that will not parse is skipped: `plur verify` refuses on it itself.
+ */
+export function countUnchainedAfterChain(root: string): number {
+  let chained = false
+  let count = 0
+  for (const month of listHistoryMonths(root)) {
+    let text: string
+    try { text = fs.readFileSync(join(root, 'history', `${month}.jsonl`), 'utf8') } catch { continue }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue
+      let ev: { hash?: unknown } | null
+      try { ev = JSON.parse(line) } catch { continue }
+      if (ev === null || typeof ev !== 'object') continue
+      if (ev.hash === undefined) { if (chained) count++ } else chained = true
+    }
+  }
+  return count
+}
+
 export function listHistoryMonths(root: string): string[] {
   const historyDir = join(root, 'history')
   if (!fs.existsSync(historyDir)) return []
