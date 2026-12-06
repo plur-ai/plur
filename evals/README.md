@@ -97,6 +97,58 @@ so a variable left on cannot weaken the gate.
 | No eval reads or writes the real `~/.plur` (`helpers/setup.ts` moves `HOME`) or reaches the network. Team-store evals use the in-process stub server. `setup.ts` makes `fetch` to anything but this machine fail, but only inside the vitest process: a child process an eval spawns (the CLI, hooks, git) and other transports (`node:http`, sockets) are not covered by it, so an eval that spawns one must point it at a local stub itself. | Evals that pass on one machine only. |
 | **Skipped means red.** Never use `it.skip` or `skipIf` to get past a missing dependency; the eval must fail and say what was missing. | A suite that silently skipped whenever nothing was built. |
 
+## Shared tools for "never" and "every" promises
+
+An audit on 2026-12-06 found that most evals proved only part of their sentence,
+for three reasons that are about the harness, not about any one eval. Each reason
+now has a tool. They are for new and revised evals; no existing eval was changed.
+
+| The reason an eval proved less than its sentence | The tool | Use it when |
+|---|---|---|
+| The team server stub is always honest, and "nothing was sent" was read off one counter of one route. | `helpers/hostile-server.ts`: the same stub behind one interception point. It records **every** request (method, path, query, headers, full body; refused, hung and child-process requests too) and can be scripted to lie with named, composable `lie.*` values: rows from a scope nobody asked for, pinned or locked rows, local-only markers and colliding ids, instruction text, a credential, a 1 MB statement, 10,000 rows, a widened `/api/v1/me`, a write acknowledged but not stored / stored twice / answered with another id, slow, hung, cut mid-body. | The promise is about what a team server may receive ("never sent", "nothing over the network"): assert over `requests` / `mentions(text)`, not over a counter. The promise is about what a server can do to the local store or the agent: script the lie, and assert `fired[name] > 0` as the precondition that it was told. |
+| Nobody had the list of paths, so "whichever way" meant the one or two ways the author thought of. | `helpers/surfaces.ts` enumerates every public `Plur` method, MCP tool, CLI command and network or process call site **from the code**. `surfaces/registry.yaml` classifies each by hand (write, read, egress, other) with one status per promise group. `forEachWritePath` / `forEachReadPath` (`helpers/surface-paths.ts`) drive every path that has an adapter through one loop, with `pathHarness(store)` supplying the MCP client and the CLI child process. | The promise says never, every, always or whichever way about saving, reading back or sending. |
+| Every eval ran on the YAML store; a store past about 5,000 memories runs on the SQLite index. | `helpers/backends.ts`: `describeEachBackend(name, ({ backend, open }) => ...)` runs the suite once per embedded backend (`EVAL_BACKENDS`: yaml, sqlite, pglite), selected by `backend:` in config.yaml as an install does. `indexFacts(dir)` reads the index from outside the engine, for the precondition that the run used the backend it names. | The promise is about what is stored, found or given, unless it names one backend. PGLite costs about 3 seconds per store; an eval that leaves a backend out says why. |
+
+**The rule.** A promise that says *never*, *every* or *whichever way* is proven only
+when (1) its eval loops over `forEachWritePath` / `forEachReadPath` instead of naming
+paths, and (2) `surfaces/registry.yaml` shows no `not-covered` for that promise. Until
+both hold, the promise's `evidence` in `promises.yaml` says which paths are proven and
+that the rest are not; the table the self-test prints is where to read that off.
+
+How the registry stays true:
+
+- The list of items is never typed in. A new public method, tool, command or `fetch`
+  makes `surfaces/surfaces.unit.test.ts` fail and name it until someone classifies it.
+  The same test fails for an entry the code no longer has, a missing or malformed
+  status, and a `covered-by` that names no eval or an eval that never names the path.
+- `not-covered` is allowed: it is an honest gap, and the test prints how many there are
+  per promise group. `out-of-scope` needs a reason, and when in doubt the answer is
+  `not-covered`, because what a promise means is the owner's to decide.
+- `adapter: todo` marks a write or read path the loops cannot drive yet. Writing the
+  adapter (one `save` or `read` function in `surface-paths.ts`) is part of writing the
+  eval that needs it.
+- A new source path and its registry entry cannot go in one pull request (the
+  separation rule below). The code lands first; the self-test is then red until the
+  entry follows. It is not part of the gate for that reason, so run it when you touch
+  either side.
+
+These tools test themselves (not promise evals, never on the scoreboard):
+
+```bash
+pnpm exec vitest run --config evals/vitest.diagnostics.config.ts evals/helpers
+#   hostile-server.unit.test.ts     every lie does what its name says; the recorder misses nothing
+#   backends.unit.test.ts           save and find on each backend; the sqlite run reads the SQLite index
+#   surfaces-registry.unit.test.ts  brings in surfaces/surfaces.unit.test.ts: the registry matches the
+#                                   code, the check bites, every adapter round-trips; prints the table
+```
+
+Two things the tools cannot do for an eval. `setup.ts` and the hostile server see
+traffic to themselves only: a child process that reaches somewhere else (the update
+check runs `npm view` in a child of the MCP server) is invisible to both, so
+`pathHarness` switches the update check off unless asked not to. And the list covers
+the engine, the MCP server and the CLI; the plugin packages that call the engine in
+process are not enumerated yet (the registry header says which).
+
 ## Who may change what
 
 - **Implementers never edit evals.** An existing eval, mutant or gold set is
