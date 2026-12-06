@@ -42,6 +42,7 @@ export { engramContentFields, LEARN_CONTENT_FIELDS, LEARN_CONTEXT_FIELD_ROLES, l
 export { ENTERPRISE_SETUP_COMMAND, enterpriseRecoveryHint } from './enterprise.js'
 export { inspectStoreUpkeep, describeLeftovers, type StoreUpkeep, type SchemaHealth, type LeftoverKind } from './store-upkeep.js'
 export { SyncJoinNeededError } from './sync-join.js'
+export { shutdownModels } from './shutdown-models.js'
 export { plurRoot } from './plur-home.js'
 export { probeGit, samePath, type GitProbeResult } from './git-probe.js'
 export { gitDefaultScope, loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from './git-origin.js'

@@ -8,6 +8,7 @@
  * - ms-marco-minilm-l6: Xenova ONNX of cross-encoder/ms-marco-MiniLM-L-6-v2; English, Apache-2.0, ~23 MB; tens of
  *   milliseconds for 10-50 candidates.
  */
+import { modelSessionOptions } from '../embedders/session-options.js'
 import type { RerankerAdapter } from './types.js'
 import {
   importTransformers, resolveLoadCacheDir, envOf, weightsFileFor, refuseMissingModelOffline, localOnlyOptions,
@@ -76,7 +77,7 @@ async function loadPipeline(modelId: string, dtype: Dtype): Promise<LoadedPipeli
       const offline = { ...pinnedLoadOptions(modelId), ...localOnlyOptions() }
       const [tokenizer, model] = await Promise.all([
         AutoTokenizer.from_pretrained(modelId, offline),
-        AutoModelForSequenceClassification.from_pretrained(modelId, { dtype, ...offline }),
+        AutoModelForSequenceClassification.from_pretrained(modelId, { dtype, ...offline, ...modelSessionOptions() }),
       ])
       try {
         await verifyDownload()
@@ -92,6 +93,13 @@ async function loadPipeline(modelId: string, dtype: Dtype): Promise<LoadedPipeli
     pending.set(modelId, p)
   }
   return await p
+}
+
+/** Release every loaded reranker model; the next call loads it afresh. */
+export async function disposeCrossEncoders(): Promise<void> {
+  const loading = [...pending.values()]
+  pending.clear()
+  for (const p of loading) await disposeQuietly((await p.catch(() => null))?.model)
 }
 
 /**
