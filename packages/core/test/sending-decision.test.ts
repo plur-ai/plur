@@ -5,11 +5,12 @@
  * settled by running the move again, or removed when the memory is withdrawn.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { basename, join } from 'path'
+import { execFileSync } from 'child_process'
 import { MemoryPrimaryStore, Plur } from '../src/index.js'
-import { storeRows, storeText, writeStoreRows } from './queued-rows.js'
+import { storeRows, writeStoreRows } from './queued-rows.js'
 import { recordingStubServer, type RecordingStubServer } from './recording-stub-server.js'
 
 const TEAM = 'group:test', MARK = 'STAYSMARK'
@@ -88,7 +89,7 @@ describe('a move to a team scope whose answer is lost', () => {
     expect((await plur.rescope(id, TEAM)).results[0]).toMatchObject({ status: 'rescoped', new_id: 'ENG-SRV-001' })
     expect(stub.engramCount).toBe(1)
     expect(storeRows(root).find(r => r.id === id)).toMatchObject({ status: 'retired' })
-    expect(storeText(root)).not.toContain('_moving')
+    expect(existsSync(join(root, 'outbox.yaml.moves'))).toBe(false)
     await plur.flushOutbox({ force: true })
     expect(copy()?.status).toBe('active')
   })
@@ -114,6 +115,25 @@ describe('a move to a team scope whose answer is lost', () => {
     writeStoreRows(root, storeRows(root).map(r => r.id === id ? { ...r, visibility: 'private' } : r))
     await open().flushOutbox({ force: true })
     expect(copy()?.status).toBe('retired')
+  })
+
+  it('moved again and refused, then marked private: the first copy is still removed', async () => {
+    const id = await lost()
+    stub.appendErrorResponse = { status: 403, body: 'no' }
+    expect((await plur.rescope(id, TEAM)).results[0].status).toBe('error')
+    stub.appendErrorResponse = null
+    await edit(id, { visibility: 'private' })
+    await plur.flushOutbox({ force: true })
+    expect(copy()?.status).toBe('retired')
+  })
+
+  it('the record is not shared through git', async () => {
+    await lost()
+    execFileSync('git', ['init', '-q', '--bare', join(root, '..', `${basename(root)}.git`)])
+    await plur.sync(join(root, '..', `${basename(root)}.git`))
+    expect(existsSync(join(root, 'outbox.yaml.moves'))).toBe(true)
+    expect(execFileSync('git', ['-C', root, 'ls-files'], { encoding: 'utf8' })).not.toContain('moves')
+    rmSync(join(root, '..', `${basename(root)}.git`), { recursive: true, force: true })
   })
 
   it('edited, then moved again: the new text is there once, the old copy goes', async () => {
@@ -143,7 +163,7 @@ it('a refused move leaves no record behind', async () => {
   const { results: [r] } = await plur.rescope(s.id, TEAM)
   expect(r.status).toBe('error')
   expect(r).not.toHaveProperty('outcome_unknown')
-  expect(storeText(root)).not.toContain('_moving')
+  expect(existsSync(join(root, 'outbox.yaml.moves'))).toBe(false)
 })
 
 it('a process that ended in the middle of a batch: moving them again leaves each on one side', async () => {

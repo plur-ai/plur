@@ -1,6 +1,7 @@
 import { pushedContentSignature } from './feedback-pin.js'
 import { staysHere, type Stays } from '../may-leave.js'
-import { addRemoval, movesOf, removalOf, removeMoved, sameServer, setMoves, textHash, withdrawSent, withoutContent, type MoveSend, type QueuedWrite } from '../outbox-write.js'
+import { editMoves, forgetMove, readMoves, removeSent, type MoveSend } from '../move-record.js'
+import { addRemoval, removalOf, sameServer, textHash, withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import type { WritePass } from './write-pass.js'
 import { randomUUID } from 'crypto'
@@ -29,6 +30,8 @@ import { isOwnerLocked, lockedForgetError, lockedMemoryError } from '../locked.j
 /** The local half of one engram's rescope, made later with the others. */
 export interface RescopeStep {
   id: string
+  /** A request went out for it, so its move record is settled by this step. */
+  sent?: true
   /** Only once this other engram of the batch has moved: this one is its duplicate. */
   after?: string
   /** Change the row as it is now, under the store lock. False: leave it. */
@@ -85,7 +88,7 @@ export interface ForgetRescopeMethods {
 
   /** Record, on each row a move is about to send, the key it goes under. */
   /** @internal */
-  _recordMoves(ids: string[], target: string, url: string, opts: { keepLocal: boolean; includePrivate: boolean }): Promise<Map<string, MoveSend>>
+  _recordMoves(ids: string[], target: string, url: string, opts: { keepLocal: boolean; includePrivate: boolean }): Promise<Map<string, MoveSend & { again?: boolean }>>
 
   /**
    * One engram's rescope up to its local change, which {@link _finishRescope}
@@ -710,46 +713,51 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const opts = { dryRun: options?.dry_run === true, keepLocal: options?.keep_local === true, includePrivate: options?.include_private === true, ownerConfirmed: options?.ownerConfirmed === true }
     // First everything that leaves the machine, one engram at a time; then one
     // locked write for every local change (each write rewrites the whole store).
-    // Before that, one write records the keys of what is about to be sent: a
-    // lost answer, or a process that ends in between, is then settled by
-    // running the move again, or by withdrawing the memory.
+    // Before that, the keys of what is about to be sent are recorded (move-record.ts).
     const results: Array<RescopeResult | RescopeStep> = []
     const moved: MovedInBatch[] = []
-    const sends = route === 'remote' && !opts.dryRun ? await this._recordMoves(ids, target, remoteDriver!.endpointUrl, opts) : new Map<string, MoveSend>()
+    const sends = route === 'remote' && !opts.dryRun ? await this._recordMoves(ids, target, remoteDriver!.endpointUrl, opts) : new Map<string, MoveSend & { again?: boolean }>()
     for (const id of ids) {
       const send = sends.get(id)
       sends.delete(id)
       const r = await this._rescopeOne(id, target, route, remoteDriver, opts, moved, send)
-      // Not sent after all: its record goes.
-      results.push(!send || 'change' in r ? r : {
-        id, change: row => { setMoves(row, movesOf(row).filter(m => m.key !== send.key)); return true }, done: () => r,
-      })
+      results.push(r)
+      // Not sent after all: its record goes. One of an earlier move, whose
+      // outcome is still unknown, stays unless this one ended it.
+      if (send && ('change' in r ? !r.sent : !send.again)) forgetMove(this.paths.root, id, [send.key])
     }
     return await this._finishRescope(results)
   },
 
-  async _recordMoves(ids: string[], target: string, url: string, opts: { keepLocal: boolean; includePrivate: boolean }): Promise<Map<string, MoveSend>> {
-    return await this._withStoreLock(this.paths.engrams, async () => {
-      const fresh = await this._loadTargeted(ids)
-      const sends = new Map<string, MoveSend>()
-      const changed: Engram[] = []
-      for (const row of fresh) {
+  async _recordMoves(ids: string[], target: string, url: string, opts: { keepLocal: boolean; includePrivate: boolean }): Promise<Map<string, MoveSend & { again?: boolean }>> {
+    const sends = new Map<string, MoveSend & { again?: boolean }>()
+    const rows = (await this._loadCached(this.paths.engrams)).filter(e => ids.includes(e.id) && e.status !== 'retired' && e.scope !== target)
+    const replaced = new Map<string, MoveSend[]>()
+    if (rows.length > 0) editMoves(this.paths.root, moves => {
+      for (const row of rows) {
         const stays = staysHere(row)
-        if (!ids.includes(row.id) || row.status === 'retired' || row.scope === target || (stays && !(opts.includePrivate && stays.why === 'private'))) continue
+        if (stays && !(opts.includePrivate && stays.why === 'private')) continue
         const content = textHash(pushedContentSignature(row))
-        const known = movesOf(row)
+        const known = moves[row.id] ?? []
         const same = known.find(m => m.scope === target && sameServer(m.url, url) && m.content === content && m.from === row.scope)
         const send: MoveSend = { ...(same ?? { url, scope: target, key: randomUUID(), text: textHash(row.statement), content, from: row.scope }), ...(stays ? { opted: true as const } : {}) }
         // An earlier version sent there is replaced; after a move, so is a copy sent elsewhere.
         const old = known.filter(m => m !== same && (!opts.keepLocal || m.scope === target))
-        setMoves(row, [...known.filter(m => m !== same && !old.includes(m)), send])
-        removeMoved(row, old, this._now().toISOString())
-        sends.set(row.id, send)
-        changed.push(row)
+        if (old.length > 0) replaced.set(row.id, old)
+        moves[row.id] = [...known.filter(m => m !== same), send]
+        sends.set(row.id, { ...send, again: same !== undefined })
       }
-      await this._updateEngrams(fresh, changed)
-      return sends
     })
+    if (replaced.size > 0) {
+      await this._withStoreLock(this.paths.engrams, async () => {
+        const fresh = await this._loadTargeted([...replaced.keys()])
+        const changed = fresh.filter(e => replaced.has(e.id))
+        for (const row of changed) removeSent(row, replaced.get(row.id)!, this._now().toISOString())
+        await this._updateEngrams(fresh, changed)
+      })
+      for (const [id, old] of replaced) forgetMove(this.paths.root, id, old.map(m => m.key))
+    }
+    return sends
   },
 
   async _finishRescope(pending: Array<RescopeResult | RescopeStep>): Promise<{ results: RescopeResult[]; success: boolean }> {
@@ -977,11 +985,11 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
               + 'Run the same move again to settle it; forgetting it or marking it private removes the copy if there is one.',
           }
           return {
-            id,
+            id, sent: true,
             // Withdrawn while the request was under way: a removal settled then proves nothing.
             change: row => {
-              if (movesOf(row).some(m => m.key === send.key)) return false
-              removeMoved(row, [send], this._now().toISOString())
+              if ((readMoves(this.paths.root)[id] ?? []).some(m => m.key === send.key)) return false
+              removeSent(row, [send], this._now().toISOString())
               return true
             },
             done: () => unknown,
@@ -1013,25 +1021,23 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       const settle = (step: RescopeStep): RescopeStep => {
         let refused: RescopeResult | undefined
         return {
-          id,
+          id, sent: true,
           change: async row => {
-            const left = movesOf(row).filter(m => m.key !== send.key)
-            if (row.status !== 'retired' && !withdrawn(row)) {
-              setMoves(row, left)
-              await step.change(row)
-              return true
-            }
+            if (row.status !== 'retired' && !withdrawn(row)) return await step.change(row)
             // Another process finished the same move.
             if ((row as any).structured_data?._rescoped?.to_scope === target) return false
             refused = row.status === 'retired'
-              ? { id, status: 'error', action, from_scope: source.scope, to_scope: target, error: `Not moved: ${id} was forgotten while it was being moved.` } : notMoved()
-            setMoves(row, left)
+              ? { id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId, error: `Not moved: ${id} was forgotten while it was being moved.` } : notMoved()
             const sd = { ...(row as any).structured_data }
             addRemoval(sd, removalOf({ url: send.url, scope: target, id: serverId, key: send.key, text: send.text, maybeTheirs }), this._now().toISOString())
             ;(row as any).structured_data = sd
             return true
           },
-          done: (landed, error) => refused && landed ? refused : step.done(landed, error),
+          done: (landed, error) => {
+            // A store that could not be written keeps the record: moving again settles it.
+            if (!error) forgetMove(this.paths.root, id, [send.key])
+            return refused && landed ? refused : step.done(landed, error)
+          },
         }
       }
       if (!opts.keepLocal) {

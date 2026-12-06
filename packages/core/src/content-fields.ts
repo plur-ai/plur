@@ -110,8 +110,6 @@ export const PLUR_BOOKKEEPING_KEYS: ReadonlySet<string> = new Set([
   '_outbox', '_routed', '_demoted', '_rescoped_from', '_expiry_extracted',
   // The queued "retire on remote" entry (server id + target url/scope).
   '_retireRemote',
-  // What a move to a team scope sent and was not answered for.
-  '_moving',
   // The names of the memory's extension slots (extensions/slots.ts).
   EXTENSION_SLOT_KEY,
   // Both of them, when they belong to another machine's queue.

@@ -928,8 +928,6 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     let changed = false
     if (storedSd && '_retireRemote' in storedSd) { sd._retireRemote = storedSd._retireRemote; changed = true }
     else if ('_retireRemote' in sd) { delete sd._retireRemote; changed = true }
-    if (storedSd && '_moving' in storedSd) { sd._moving = storedSd._moving; changed = true }
-    else if ('_moving' in sd) { delete sd._moving; changed = true }
     // Queue bookkeeping is PLUR's own, like the flag above: a caller's version
     // would be sent as the idempotency key without a scan.
     const pending = storedSd?._outbox as { target_url?: string; target_scope?: string } | undefined

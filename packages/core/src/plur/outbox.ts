@@ -1,3 +1,4 @@
+import { hasWithdrawnMove, readMoves } from '../move-record.js'
 import { staysHere, takeLeaving, type Leaving } from '../may-leave.js'
 import { dropForgottenQuotesLocked } from '../forgotten-quotes.js'
 import type { OwnerConfirmedOption } from '../locked.js'
@@ -12,7 +13,7 @@ import { orderBySupersedes } from '../outbox-order.js'
 import { outboxFileProblem } from '../outbox-store.js'
 import {
   addressCorrected, correctAlso, correctsDelivered, freezeBody, frozenBody, hasOpenSends, holdsMarkedRow, markSend, openSends, recordAttempt, removalIds,
-  movesOf, moveWithdrawn, reviseWrite, sameServer, sameServerCorrected, sendsSameBody, settleRemoval, textHash, unmarkSend, withdrawHeld, withdrawMoves, withdrawUnheard, withoutContent,
+  reviseWrite, sameServer, sameServerCorrected, sendsSameBody, settleRemoval, textHash, unmarkSend, withdrawHeld, withdrawUnheard, withoutContent,
   type QueuedWrite, type Removal, type WireEdges,
 } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY, mayHaveStored, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
@@ -1094,14 +1095,13 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     // Withdrawn by hand or by an older version, after a send that may have
     // landed: the copy on the server goes.
     const withdrawn = (e: Engram): boolean => Plur._stillQueued(e) && staysHere(e) !== null && hasOpenSends((e as any).structured_data._outbox)
-    if (engrams.some(e => withdrawn(e) || movesOf(e).some(m => moveWithdrawn(e, m)))) {
+    const moves = readMoves(this.paths.root)
+    if (engrams.some(withdrawn) || hasWithdrawnMove(moves, engrams)) {
       await this._withStoreLock(this.paths.engrams, async () => {
         const corpus = await this._primaryStore.load()
         const at = this._now().toISOString()
-        const changed = corpus.filter(e => {
-          const move = withdrawMoves(e, at)
-          return (withdrawn(e) && withdrawHeld((e as any).structured_data, at)) || move
-        })
+        // `_updateEngrams` queues the removals of withdrawn moves.
+        const changed = corpus.filter(e => (withdrawn(e) && withdrawHeld((e as any).structured_data, at)) || hasWithdrawnMove(moves, [e]))
         await this._updateEngrams(corpus, changed)
       }, { retryIfLost: true })
       rowsSeen.stamp = this._engramsFileStamp()
