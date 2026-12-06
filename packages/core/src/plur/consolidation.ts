@@ -167,7 +167,7 @@ export interface ConsolidationMethods {
 
 export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
   beginChange(kind: string, meta: Record<string, unknown> = {}): PendingChange {
-    const id = newChangeId()
+    const id = newChangeId(this._now())
     let used = false
     return {
       id,
@@ -183,7 +183,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
 
   async undoChange(changeId: string, options: UndoChangeOptions = {}): Promise<ChangeRecord> {
     const ignore = options.ignoreFields ?? UNDO_BOOKKEEPING_FIELDS
-    const undoId = newChangeId()
+    const undoId = newChangeId(this._now())
     return await this._applyChange(undoId, 'undo', { undoes: changeId }, (tx) => {
       // Read under the lock, so a concurrent undo of the same change sees the first one's record.
       const record = readChangeJournal(this.paths.root).find(r => r.id === changeId)
@@ -300,7 +300,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     if (hits.length === 0) return 0
     try {
       if (this._remoteOnly) return 0
-      const at = new Date().toISOString()
+      const at = this._now().toISOString()
       const fresh = hits.map(n => JSON.stringify({ at, id, neighbour_id: n.id, score: Number(n.score.toFixed(4)), scope }))
       const path = join(this.paths.root, CONSOLIDATE_QUEUE_FILE)
       const add = fresh.join('\n') + '\n'
@@ -326,7 +326,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
   async consolidatePlan(options: ConsolidatePlanOptions = {}): Promise<ConsolidationPlan> {
     this._remoteOnlyRefuseLocalStore('Planning a consolidation (run it outside the remote-only folder)')
     this.reloadConfigIfChanged()
-    const now = options.now ?? new Date()
+    const now = options.now ?? this._now()
     let plan: ConsolidationPlan
     if (options.resumeFrom) {
       assertConsolidationPlan(options.resumeFrom)
@@ -336,7 +336,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     }
     if (options.llm) await this._decideClusters(plan, options.llm, options.batchSize ?? 8, options.onProgress)
     refreshProgress(plan)
-    plan.updated_at = new Date().toISOString()
+    plan.updated_at = this._now().toISOString()
     this._finishNightlyPlan(plan)
     return plan
   },
@@ -478,7 +478,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
         else if (d.decision === 'split') { c.decision = 'split'; c.reason = d.reason }
       })
       refreshProgress(plan)
-      plan.updated_at = new Date().toISOString()
+      plan.updated_at = this._now().toISOString()
       await onProgress?.(plan)
     }
   },
@@ -514,7 +514,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       if (polarityOf({ statement, polarity: null }) !== cluster.polarity) { skip('polarity_changed'); continue }
       if (detectSecrets(statement).length > 0 || this._offendingHitsForScope(statement, cluster.scope).length > 0) { skip('sensitive'); continue }
       if (this._isRemoteBackedScope(cluster.scope)) { skip('not_local', cluster.scope); continue }
-      const outcome = await this._applyConsolidationCluster(plan, cluster, statement, options.now ?? new Date())
+      const outcome = await this._applyConsolidationCluster(plan, cluster, statement, options.now ?? this._now())
       if ('skip' in outcome) skip(outcome.skip, outcome.detail)
       else result.applied.push(outcome)
     }
@@ -561,7 +561,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
           throw new Skip('needs_approval', 'a member is pinned, locked or a prohibition, or a non-base member carries a body, rationale or dual coding')
         }
         const all = tx.all()
-        mergedId = generateEngramId(all, idsInUse)
+        mergedId = generateEngramId(all, idsInUse, this._now())
         const merged = mergeEngrams(members, { id: mergedId, statement, now, planId: plan.plan_id, clusterId: cluster.id })
         tx.put(merged)
         for (const e of members) tx.put(retireInto(e, mergedId, now))
@@ -613,7 +613,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     const corpus = await this._primaryStore.load()
     const active = corpus.filter(e => e.status === 'active')
     const eligible = corpus.filter(e => !this._consolidationExclusion(e))
-    const seed = options.seed ?? nightlySeed(options.now ?? new Date())
+    const seed = options.seed ?? nightlySeed(options.now ?? this._now())
     let near_copy: StoreHealth['near_copy']
     const { engramVectors, cosineSimilarity } = await import('../embeddings.js')
     const { vectors, embedder } = await engramVectors(eligible, this.paths.root, { embedMissing: false })
@@ -749,12 +749,13 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
             s.row = asPinRequested(s.row, buildPinRequest(actor ?? this._defaultActor, `change:${kind}`, {
               tier: (s.row as { pinned_tier?: 'hard' | 'soft' }).pinned_tier,
               priority: (s.row as { pinned_priority?: number }).pinned_priority,
+              requested_at: this._now().toISOString(),
             }))
           }
         }
       }
 
-      const at = new Date().toISOString()
+      const at = this._now().toISOString()
       const rows: ChangeRowSnapshot[] = order.map(rid => {
         const i = position.get(rid)
         return {
@@ -796,7 +797,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
         const now = stored.get(r.id) ?? null
         if (canonicalRow(now) !== canonicalRow(r.after)) { adjusted[r.id] = now; r.after = now }
       }
-      journalCommit(this.paths.root, id, adjusted)
+      journalCommit(this.paths.root, id, adjusted, this._now().toISOString())
       // History is the audit trail, never a gate on the write.
       for (const r of effective) {
         // A row the change took to `retired` (consolidation retiring an

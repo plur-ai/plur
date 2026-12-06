@@ -23,6 +23,8 @@ import type { LearnContext, LearnAsyncContext, LearnAsyncResult, LearnBatchResul
 export const NEAR_DUPLICATE_OBSERVATION_FLOOR = 0.75
 
 export interface LearnAsyncDeps {
+  /** The engine's clock, for the history events written here. Absent: real time. */
+  now?: () => Date
   /** Content hash dedup against all engrams. Scope-aware: only matches same scope. */
   hashDedup: (statement: string, scope?: string) => Promise<Engram | null>
   /** Hybrid recall for semantic similarity. */
@@ -342,7 +344,7 @@ async function executeDedupDecision(
       appendHistory(deps.rootPath, {
         event: 'engram_updated',
         engram_id: existing.id,
-        timestamp: new Date().toISOString(),
+        timestamp: (deps.now?.() ?? new Date()).toISOString(),
         data: { superseded_by: engram.id, new_statement: statement, reason: 'LLM dedup UPDATE: saved as a new memory that supersedes this one' },
         ...(dedupActor ? { actor: dedupActor } : {}),
       })
@@ -502,7 +504,7 @@ export async function learnAsync(
             appendHistory(deps.rootPath, {
               event: 'dedup_near_duplicate',
               engram_id: top.id,
-              timestamp: new Date().toISOString(),
+              timestamp: (deps.now?.() ?? new Date()).toISOString(),
               data: {
                 statement: statement.slice(0, 200),
                 top_score: Number(top.score.toFixed(4)),

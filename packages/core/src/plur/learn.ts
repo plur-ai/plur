@@ -237,15 +237,15 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       }
 
       const id = canDelegate
-        ? await ps.nextEngramId!(engramIdDatePrefix())
+        ? await ps.nextEngramId!(engramIdDatePrefix(this._now()))
         // remote-only: `allEngrams` leaves out most of the primary store, whose
         // ids a queued (outbox) row must still not collide with.
-        : generateEngramId([...engrams, ...allEngrams], await this._idsInUse())
+        : generateEngramId([...engrams, ...allEngrams], await this._idsInUse(), this._now())
       // Claim it in-process immediately. The history record is written
       // later and best-effort; without this, two writes in the same tick — or
       // one whose history append fails — could both take the same suffix.
       this._rememberMintedId(id)
-      const now = new Date().toISOString()
+      const now = this._now().toISOString()
       // One constructor for every write path: `_buildEngramShape` is what the
       // remote route posts, so a field added there is a field added here.
       const engram: Engram = {
@@ -558,7 +558,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           this._appendHistory({
             event: 'dedup_near_duplicate',
             engram_id: top.id,
-            timestamp: new Date().toISOString(),
+            timestamp: this._now().toISOString(),
             data: {
               statement: statement.slice(0, 200),
               top_score: Number(top.score.toFixed(4)),
@@ -681,7 +681,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // cross-scope hit for a remote write scope (see above).
       if (!teamValidation && this._crossScopeRecurrenceApplies(scope)) return credited
     }
-    const now = new Date().toISOString()
+    const now = this._now().toISOString()
     const localPlaceholder = this._buildEngramShape(statement, scope, context, now, undefined, undefined, guarded.scopeSource)
     // Stamp the auto-route marker on the remote-routed shape so
     // the decision survives onto the server engram and into the MCP response.
@@ -744,7 +744,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       const storeEntry = this._remoteWriteEntry(scope)
       const saveFallback = async () => {
         const engrams = await this._primaryStore.load()
-        localPlaceholder.id = generateEngramId([...engrams, ...allEngrams], await this._idsInUse())
+        localPlaceholder.id = generateEngramId([...engrams, ...allEngrams], await this._idsInUse(), this._now())
         this._rememberMintedId(localPlaceholder.id)
         if (storeEntry) {
           ;(localPlaceholder as any).structured_data = {
@@ -1075,7 +1075,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // Agent pinning (overhaul D2): stored unpinned, the request kept for the owner.
       ...(pinRequested ? {
         pin_request: buildPinRequest(context?.actor ?? this._defaultActor, 'learn', {
-          tier: context?.pin_tier, priority: context?.pinned_priority,
+          tier: context?.pin_tier, priority: context?.pinned_priority, requested_at: now,
         }),
       } : {}),
     }
@@ -1095,6 +1095,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
 
   async _learnAsyncDepsAll(): Promise<LearnAsyncDeps> {
     return {
+      now: () => this._now(),
       // Only a hit the writer can persist is a NOOP; a pack /
       // readonly / other-remote match falls through to learn(), which stores
       // the write and notes the match in history.

@@ -144,7 +144,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           await this._syncIndex()
         })
         this._appendHistory({
-          event: 'engram_retired', engram_id: id, timestamp: new Date().toISOString(),
+          event: 'engram_retired', engram_id: id, timestamp: this._now().toISOString(),
           // No reason text: it can quote the save.
           data: { deleted_queued_remote_only: true },
         })
@@ -191,7 +191,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         this._appendHistory({
           event: 'engram_retired',
           engram_id: id,
-          timestamp: new Date().toISOString(),
+          timestamp: this._now().toISOString(),
           data: { reason: reason ?? null, routed_to: 'remote', scope: targetScope },
         })
         return { warnings }
@@ -273,7 +273,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
 
       if (newCount === 0) {
         engram.status = 'retired'
-        engram.updated_at = new Date().toISOString()
+        engram.updated_at = this._now().toISOString()
         if (reason && !engram.rationale) {
           engram.rationale = `Retired: ${reason}`
         }
@@ -295,7 +295,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       this._appendHistory({
         event: newCount === 0 ? 'engram_retired' : 'engram_decremented',
         engram_id: id,
-        timestamp: new Date().toISOString(),
+        timestamp: this._now().toISOString(),
         data: {
           reason: reason ?? null,
           write_count_before: currentCount,
@@ -337,7 +337,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
 
         if (newCount === 0) {
           engram.status = 'retired'
-          engram.updated_at = new Date().toISOString()
+          engram.updated_at = this._now().toISOString()
           if (reason && !engram.rationale) {
             engram.rationale = `Retired: ${reason}`
           }
@@ -348,7 +348,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         this._appendHistory({
           event: newCount === 0 ? 'engram_retired' : 'engram_decremented',
           engram_id: id,
-          timestamp: new Date().toISOString(),
+          timestamp: this._now().toISOString(),
           data: {
             reason: reason ?? null,
             write_count_before: currentCount,
@@ -456,7 +456,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           this._appendHistory({
             event: 'engram_retired',
             engram_id: id,
-            timestamp: new Date().toISOString(),
+            timestamp: this._now().toISOString(),
             data: { reason: reason ?? null, routed_to: 'remote' },
           })
           return { warnings }
@@ -703,7 +703,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       }
     }
 
-    const now = new Date().toISOString()
+    const now = this._now().toISOString()
     if (route === 'remote') {
       // Build the pushed copy: scope rewritten, provenance in `source` (rides
       // the wire; see appendAndGetServerId) and in structured_data, with
@@ -824,7 +824,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
   },
 
   async _retireRescopedSource(id: string, toScope: string, newId: string): Promise<boolean> {
-    const now = new Date().toISOString()
+    const now = this._now().toISOString()
     const retired = await this._withStoreLock(this.paths.engrams, async () => {
       // Targeted read: resolving one engram by id.
       const fresh = await this._loadTargeted([id])
@@ -834,7 +834,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       // record a retirement that did not happen.
       if (!t || t.status === 'retired') return false
       t.status = 'retired'
-      t.updated_at = new Date().toISOString()
+      t.updated_at = this._now().toISOString()
       if (!t.rationale) t.rationale = `Retired: rescoped to ${toScope} as ${newId}`
       const rel = t.relations ?? { broader: [], narrower: [], related: [], conflicts: [], supersedes: [], superseded_by: [] }
       rel.superseded_by = rel.superseded_by ?? []
@@ -936,7 +936,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     return {
       version: 1,
       kind: 'plur.rescope-plan',
-      created_at: new Date().toISOString(),
+      created_at: this._now().toISOString(),
       considered,
       items,
       unmapped: { count: unmapped.length, ids: unmapped },
@@ -974,7 +974,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       else local.push(item)
     }
 
-    const now = new Date().toISOString()
+    const now = this._now().toISOString()
     // Decide per row against a corpus; run once outside the lock (to skip an
     // empty change) and again inside it (authoritative).
     const decide = (get: (id: string) => Engram | undefined, all: () => Engram[]) => {

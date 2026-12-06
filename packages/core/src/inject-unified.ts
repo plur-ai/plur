@@ -89,6 +89,8 @@ export interface UnifiedConfig {
   min_relevance?: number | null
   /** Rewrite the lexical query as recall does (`rewriteLexicalQuery`). Default true. */
   query_rewrite?: boolean
+  /** The instant validity windows and fading are evaluated at; the present moment when absent. */
+  now?: Date
 }
 
 /** Default task-list length (`injection.recall_limit`). */
@@ -161,9 +163,9 @@ export function buildUnifiedPool(
   ctx: Pick<InjectionContext, 'prompt' | 'scope' | 'grantedScopes' | 'intentPrompt'>,
   personalEngrams: Engram[],
   packs: LoadedPack[],
-  config: Pick<UnifiedConfig, 'expiry' | 'include_pinned'> = {},
+  config: Pick<UnifiedConfig, 'expiry' | 'include_pinned' | 'now'> = {},
 ): UnifiedPool {
-  const nowMs = Date.now()
+  const nowMs = config.now ? config.now.getTime() : Date.now()
   const expiryMode = config.expiry?.mode ?? 'hard'
   const graceDays = config.expiry?.grace_days ?? DEFAULT_GRACE_DAYS
   const includePinned = config.include_pinned !== false
@@ -231,7 +233,7 @@ export function rankForInjection(
   pool: Pick<UnifiedPool, 'candidates' | 'penalised'>,
   query: string,
   meaning?: ReadonlyMap<string, number>,
-  opts: { query_rewrite?: boolean; depth?: number } = {},
+  opts: { query_rewrite?: boolean; depth?: number; now?: Date } = {},
 ): RankedCandidate[] {
   const candidates = pool.candidates
   if (candidates.length === 0) return []
@@ -246,7 +248,7 @@ export function rankForInjection(
       .slice(0, Math.min(candidates.length, depth * 2))
     : []
   // The same fusion recall uses (hybrid-search `fuseLegs`).
-  const out = fuseLegs(kw, meaningRanked.map(([id]) => byId.get(id)!))
+  const out = fuseLegs(kw, meaningRanked.map(([id]) => byId.get(id)!), undefined, opts.now)
     .map((f): RankedCandidate => ({ engram: f.engram, fused: f.score, cosine: meaning?.get(f.engram.id) ?? null, keyword: f.keyword, coverage: f.coverage }))
   const ranked = out
   for (const c of ranked) if (pool.penalised.has(c.engram.id)) c.fused *= SUPERSEDED_PENALTY
@@ -507,7 +509,7 @@ export function rankAndPack(
   const limit = Math.max(0, config.recall_limit ?? UNIFIED_RECALL_LIMIT)
   let depth = Math.max(PROHIBITION_DEPTH, limit * 5)
   for (;;) {
-    let ranked = rankForInjection(pool, ctx.prompt, meaning, { query_rewrite: config.query_rewrite, depth })
+    let ranked = rankForInjection(pool, ctx.prompt, meaning, { query_rewrite: config.query_rewrite, depth, now: config.now })
     let scores: ReadonlyMap<string, number> | undefined
     if (rerank) ({ ranked, scores } = rerank(ranked))
     const res = packUnified(ctx, pool, ranked, config, scores)

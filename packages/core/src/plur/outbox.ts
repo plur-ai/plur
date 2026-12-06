@@ -884,7 +884,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         this._appendHistory({
           event: 'engram_retired',
           engram_id: row.id,
-          timestamp: now.toISOString(),
+          timestamp: this._now().toISOString(),
           data: { reason: 'delivery cancelled locally during the push', routed_to: 'remote', scope: entry.target_scope, server_id: entry.server_id, outbox_flush: true },
         })
       } catch (err) {
@@ -1112,7 +1112,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         this._appendHistory({
           event: 'engram_created',
           engram_id: engram.id,
-          timestamp: now.toISOString(),
+          timestamp: this._now().toISOString(),
           data: { routed_to: 'remote', outbox_flush: true, scope: engram.scope },
         })
         this._maybeWriteProvenance(engram.id, engram)

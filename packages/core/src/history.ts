@@ -1238,8 +1238,8 @@ export function isRecentDuplicateInjection(
   windowMs = 5_000,
   source?: string,
   sessionId?: string,
+  now: number = Date.now(),
 ): boolean {
-  const now = Date.now()
 
   /**
    * Read the tail of one month file.
@@ -1331,11 +1331,11 @@ export function findLatestInjectionFor(
   root: string,
   engramId: string,
   maxMonths = 2,
+  now: Date = new Date(),
 ): { injection_id: string; timestamp: string } | null {
   // Time-based window: the maxMonths calendar months ending at the current
   // month. A sparse store's newest files can be arbitrarily old — linking
   // feedback to an injection from years ago would be a false label.
-  const now = new Date()
   const allowed = new Set<string>()
   for (let i = 0; i < maxMonths; i++) {
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1))

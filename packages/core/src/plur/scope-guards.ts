@@ -726,7 +726,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
       this._appendHistory({
         event: 'recurrence_detected',
         engram_id: hit.id,
-        timestamp: new Date().toISOString(),
+        timestamp: this._now().toISOString(),
         data: {
           previous_scope: hit.scope,
           new_scope: hit.scope,

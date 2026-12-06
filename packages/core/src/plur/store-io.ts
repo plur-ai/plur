@@ -299,7 +299,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     return this._appendHistory({
       event: 'recall_returned',
       engram_id: '',
-      timestamp: new Date().toISOString(),
+      timestamp: this._now().toISOString(),
       data: {
         ids: [...input.ids],
         query_hash: computeQueryHash(input.query),
@@ -747,7 +747,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
   },
 
   _mintedTodayIds(): string[] {
-    const day = new Date().toISOString().slice(0, 10)
+    const day = this._now().toISOString().slice(0, 10)
     // Cached per process, keyed on the DAY (allocation is per-day), so learn() does not
     // re-parse history.jsonl on every write. Missing other processes' ids is safe: the
     // always-fresh corpus scan still sees their engrams. Ids minted here are added below.
@@ -764,7 +764,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
   },
 
   _rememberMintedId(id: string): void {
-    const day = new Date().toISOString().slice(0, 10)
+    const day = this._now().toISOString().slice(0, 10)
     if (this._mintedCache?.day === day) this._mintedCache.ids.add(id)
   },
 

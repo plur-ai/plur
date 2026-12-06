@@ -155,7 +155,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     // and not waiting in an outbox. Otherwise the write is absorbed as before.
     const reinforce = this._reinforceExactEnabled(context) && this._reinforceEligible(target, scope)
     let reinforced = false
-    const today = new Date().toISOString().slice(0, 10)
+    const today = this._now().toISOString().slice(0, 10)
     if (reinforce && idx !== -1) {
       applyFeedbackSignal(target, 'positive', today, { source: 'auto' })
       reinforced = true
@@ -167,7 +167,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       this._appendHistory({
         event: 'engram_duplicate_absorbed',
         engram_id: target.id,
-        timestamp: new Date().toISOString(),
+        timestamp: this._now().toISOString(),
         data: {
           matched_on: 'content_hash',
           write_count_after: target.write_count,
@@ -289,7 +289,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
 
   async _promoteTeamCopy(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined, twin: Engram | null): Promise<Engram> {
     const source = this._buildSourceEntry(scope, context)
-    const lockedAt = new Date().toISOString()
+    const lockedAt = this._now().toISOString()
     const step = (e: any, lockBlocked: boolean, count: number): void => {
       e.commitment = this._stepCommitment(e.commitment, lockBlocked)
       if (e.commitment === 'locked' && !e.locked_at) {
@@ -329,11 +329,11 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       return twin
     }
 
-    const now = new Date().toISOString()
+    const now = this._now().toISOString()
     const ps = this._primaryStore
     const id = this._canDelegateLearn()
-      ? await ps.nextEngramId!(engramIdDatePrefix())
-      : generateEngramId(engrams, this._mintedTodayIds())
+      ? await ps.nextEngramId!(engramIdDatePrefix(this._now()))
+      : generateEngramId(engrams, this._mintedTodayIds(), this._now())
     this._rememberMintedId(id)
     const copy: Engram = {
       ...this._buildEngramShape(hit.statement, 'global', {
@@ -418,7 +418,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     const sourceEntry: { scope: string; session_id: string | null; stored_at: string; validated_by?: string } =
       this._buildSourceEntry(scope, context)
     if (teamValidation) sourceEntry.validated_by = scope
-    const lockTimestamp = new Date().toISOString()
+    const lockTimestamp = this._now().toISOString()
     // An engram in an unresolved persisted tension must not escalate INTO
     // 'locked': contradicted knowledge must not freeze at the top of the
     // commitment ladder. Escalation caps at 'decided' until the tension is

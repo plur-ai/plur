@@ -82,7 +82,7 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
     this._appendHistory({
       event: 'engram_promoted',
       engram_id: engram.id,
-      timestamp: new Date().toISOString(),
+      timestamp: this._now().toISOString(),
       data: { from_episode: episodeId },
     })
 
@@ -125,7 +125,7 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
 
     // Rate limiting: max 3 revisions per procedure per 24h
     const history = readHistoryForEngram(this.paths.root, engramId)
-    const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+    const dayAgo = new Date(this._now().getTime() - 24 * 60 * 60 * 1000).toISOString()
     const recentEvolutions = history.filter(
       e => e.event === 'procedure_evolved' && e.timestamp > dayAgo
     )
@@ -143,7 +143,7 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
     this._appendHistory({
       event: 'failure_reported',
       engram_id: engramId,
-      timestamp: new Date().toISOString(),
+      timestamp: this._now().toISOString(),
       data: { failure_context: failureContext, episode_id: episode.id, event_id: failureEventId },
     })
 
@@ -162,7 +162,7 @@ Generate an improved version of the procedure that prevents this failure. Return
         const improved = await llm(prompt)
         if (improved && improved.trim().length > 0) {
           const eventId = generateEventId()
-          const now = new Date().toISOString()
+          const now = this._now().toISOString()
 
           // Try local primary first.
           const localResult = await this._withStoreLock(this.paths.engrams, async () => {

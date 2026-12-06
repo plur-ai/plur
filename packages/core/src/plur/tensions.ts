@@ -159,7 +159,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       const out: TensionRecord[] = []
       let newCount = 0
       let existingCount = 0
-      const nowIso = new Date().toISOString()
+      const nowIso = this._now().toISOString()
       for (const pair of pairs) {
         const key = tensionPairKey(pair.id_a, pair.id_b)
         const prior = byKey.get(key)
@@ -169,7 +169,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
           continue
         }
         const record: TensionRecord = {
-          id: generateTensionId(all),
+          id: generateTensionId(all, this._now()),
           engram_a: pair.id_a,
           engram_b: pair.id_b,
           statement_a: pair.statement_a,
@@ -273,7 +273,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       previous = { status: r.status, resolved_by: r.resolved_by, resolved_at: r.resolved_at }
       r.status = 'resolved'
       r.resolved_by = winnerId
-      r.resolved_at = new Date().toISOString()
+      r.resolved_at = this._now().toISOString()
       saveTensions(this.paths.tensions, valid, quarantined)
       return { ...r }
     })
@@ -325,7 +325,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     id = await this._resolveNamespacedId(id, 'retire')
     const stamp = (engram: Engram): void => {
       engram.status = 'retired'
-      engram.updated_at = new Date().toISOString()
+      engram.updated_at = this._now().toISOString()
       if (!engram.rationale) engram.rationale = `Retired: ${reason}`
     }
     const foundInPrimary = await this._withStoreLock(this.paths.engrams, async () => {
@@ -341,7 +341,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       this._appendHistory({
         event: 'engram_retired',
         engram_id: id,
-        timestamp: new Date().toISOString(),
+        timestamp: this._now().toISOString(),
         data: { reason },
       })
       return true
@@ -367,7 +367,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
         this._appendHistory({
           event: 'engram_retired',
           engram_id: id,
-          timestamp: new Date().toISOString(),
+          timestamp: this._now().toISOString(),
           data: { reason },
         })
         return true

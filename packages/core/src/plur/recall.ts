@@ -533,7 +533,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       results = await embeddingSearch(filtered, query, fetchLimit, this.paths.root)
     }
     if (intent) {
-      results = applyIntentRouting(results, intent.profile).slice(0, fetchLimit)
+      results = applyIntentRouting(results, intent.profile, this._now()).slice(0, fetchLimit)
     }
     if (rerank) {
       const reranked = await applyReranker(results, query, rerank)
@@ -623,12 +623,12 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
         const filtered = await loadCandidates()
         return pglite
           ? await this._pgliteHybridRecall(query, n, filtered, rr, options)
-          : await hybridSearchWithMeta(filtered, query, n, this.paths.root, rr, searchOpts)
+          : await hybridSearchWithMeta(filtered, query, n, this.paths.root, rr, { ...searchOpts, now: this._now() })
       }
       let result: HybridSearchResult
       if (intent) {
         result = await hybrid(intentLimit, undefined)
-        let routed = applyIntentRouting(result.engrams, intent.profile)
+        let routed = applyIntentRouting(result.engrams, intent.profile, this._now())
         let rerankedCount = result.reranked
         if (rerank) {
           const reranked = await applyReranker(routed, query, rerank)
@@ -812,7 +812,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
 
   async _pgliteHybridRecall(query: string, limit: number, filtered: Engram[], rerank?: RerankOptions, restrict?: Pick<RecallOptions, 'scope' | 'scopes'>): Promise<HybridSearchResult> {
     if (!this.pgliteAdapter) {
-      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank)
+      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { now: this._now() })
     }
     if (filtered.length === 0) {
       return { engrams: [], mode: 'hybrid', embedderError: null, topScore: null, reranked: 0 }
@@ -821,7 +821,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     const queryVec = await embed(query, 'query')
     const status = embedderStatus()
     if (!queryVec) {
-      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank)
+      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { now: this._now() })
     }
     const wantReranker = rerank?.reranker && !isRerankerOff(rerank.reranker)
     const embLimit = Math.min(filtered.length, wantReranker ? Math.max(limit * 3, 50) : limit * 2)
@@ -841,10 +841,10 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       pgHits = hits.map(h => allowed.get(h.engram.id)).filter((e): e is Engram => !!e)
     } catch (err) {
       logger.warning(`[plur] PGLite searchVector failed in hybrid: ${(err as Error).message}.`)
-      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank)
+      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { now: this._now() })
     }
     if (pgHits.length === 0) {
-      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank)
+      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { now: this._now() })
     }
     const bm25Limit = Math.min(filtered.length, wantReranker ? Math.max(limit * 3, 50) : limit * 3)
     // The lexical leg gets the deterministic rewrite, same
@@ -1226,7 +1226,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       // Instants compared as instants, not lexically: a lexical compare would
       // read `valid_until: 2026-09-07T01:00:00Z` as still valid at noon that
       // day.
-      const nowMs = Date.now()
+      const nowMs = this._now().getTime()
       out = out.filter(e => isCurrentlyValid(e.temporal, nowMs))
     }
     if (options?.min_strength !== undefined) {
@@ -1337,7 +1337,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     // e.g. the migration import engine) must see the full active set.
     if (!options?.include_expired) {
       // One evaluator, shared with _applyResidualFilters and injection.
-      const nowMs = Date.now()
+      const nowMs = this._now().getTime()
       engrams = engrams.filter(e => isCurrentlyValid(e.temporal, nowMs))
     }
     if (options?.min_strength !== undefined) {
@@ -1443,7 +1443,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       const allEngrams = canTarget
         ? await store.loadByIds!([...resultIds])
         : await this._primaryStore.load()
-      const today = new Date().toISOString().slice(0, 10)
+      const today = this._now().toISOString().slice(0, 10)
       // WHICH engrams changed, not merely whether any did. A recall touches a
       // handful of rows; tracking them lets a store that supports targeted
       // updates write only those instead of the whole corpus, under the global
@@ -1562,8 +1562,8 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     if (intent) {
       result = pglite
         ? await this._pgliteHybridRecall(query, intentLimit, filtered, undefined, opts.restrict)
-        : await hybridSearchWithMeta(filtered, query, intentLimit, this.paths.root, undefined, searchOpts)
-      let routed = applyIntentRouting(result.engrams, intent.profile)
+        : await hybridSearchWithMeta(filtered, query, intentLimit, this.paths.root, undefined, { ...searchOpts, now: this._now() })
+      let routed = applyIntentRouting(result.engrams, intent.profile, this._now())
       let rerankedCount = result.reranked
       if (rerank) {
         const reranked = await applyReranker(routed, query, rerank)
@@ -1574,7 +1574,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     } else if (pglite) {
       result = await this._pgliteHybridRecall(query, limit, filtered, rerank, opts.restrict)
     } else {
-      result = await hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, searchOpts)
+      result = await hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { ...searchOpts, now: this._now() })
     }
     // Feedback is part of recall's ranking (owner decision 2026-11-22): it
     // nudges the finished order, so recall and unified injection — which
