@@ -13,7 +13,7 @@ import { expandedSearch } from '../query-expansion.js'
 import { escapeRegExp } from '../redact-token.js'
 import { withoutRemoteOnlyQueued } from '../remote-only-rows.js'
 import {
-    RECALL_BOOKKEEPING_LOCK_WAIT_MS, settleBy,
+    admitServerRow, RECALL_BOOKKEEPING_LOCK_WAIT_MS, settleBy,
     type RecallRemoteReport
 } from '../remote-recall.js'
 import { isRerankerEvalStale, loadRerankerEvalCache, logRerankerEvalAdvisory, runRerankerSelfEval, saveRerankerEvalResult, type RerankerEvalResult } from '../reranker-eval.js'
@@ -1349,15 +1349,12 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       }))
       for (const hit of rows) {
         if (!hit) continue
+        // The id names this store's scope; a row from outside it is not the one asked for.
+        if (hit.row.scope !== 'global' && !isScopeWithin(hit.row.scope, entry.scope)) continue
         // remote-only: a personal row on the team host is not this folder's.
         if (this._remoteOnly && hit.row.scope !== 'global' && !(this._isDeliverableTeamScope(hit.row.scope) && isScopeWithin(hit.row.scope, entry.scope))) continue
         taken.add(hit.id)
-        const cloned = { ...hit.row } as Engram & { _originalId?: string; _storeScope?: string }
-        cloned._originalId = hit.row.id
-        cloned._storeScope = entry.scope
-        if (cloned.scope === 'global') cloned.scope = entry.scope
-        cloned.id = hit.id
-        out.push(cloned)
+        out.push({ ...admitServerRow(hit.row, entry.scope), id: hit.id })
       }
     }
     return out

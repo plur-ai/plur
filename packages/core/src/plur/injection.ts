@@ -16,7 +16,7 @@ import {
 } from '../remote-only.js'
 import {
     isRemoteRecallDisabled,
-    settleBy,
+    settleBy, withoutShadowingRows,
     type RemoteRecallResult
 } from '../remote-recall.js'
 import type { Engram } from '../schemas/engram.js'
@@ -525,6 +525,13 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     let storeOrder = storePool?.order
 
     if (remote && remote.engrams.length > 0) {
+      // A row with the id of a memory on this machine does not take its place, or lend it a boost.
+      const rows = withoutShadowingRows(await this._withoutPrimaryShadows(remote.engrams), allEngrams)
+      const kept = new Set(rows.map(e => e.id))
+      remote = { engrams: rows, boosts: new Map([...remote.boosts].filter(([id]) => kept.has(id))) }
+    }
+    if (remote && remote.engrams.length > 0) {
+      const { boosts: serverBoosts } = remote
       // Candidate-pool dedup by namespaced id — the SERVER copy wins (fresher
       // than any peek-cache copy of the same remote row that
       // _loadSecondaryAndPacks may have merged in).
@@ -544,7 +551,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       // Store path: the server's rows are fused into the store's order (RRF),
       // highest server score first.
       if (storeOrder) {
-        const serverOrder = [...remote.engrams].sort((a, b) => (remote.boosts.get(b.id) ?? 0) - (remote.boosts.get(a.id) ?? 0)).map(e => e.id)
+        const serverOrder = [...remote.engrams].sort((a, b) => (serverBoosts.get(b.id) ?? 0) - (serverBoosts.get(a.id) ?? 0)).map(e => e.id)
         storeOrder = rrfOrder([storeOrder, serverOrder])
       }
     }

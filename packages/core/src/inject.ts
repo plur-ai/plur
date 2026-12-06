@@ -1317,6 +1317,17 @@ const entrySafe = (value: string): string => collapseLineTerminators(String(valu
 const metaSafe = (value: string): string => entrySafe(value).replace(/\s*\|\s*/g, ' ')
 
 /**
+ * Says that a memory is a team server's or a pack's, so the agent does not
+ * read it as the owner's own rule. From the loader's markers, not the row.
+ */
+function sourceNote(engram: WireEngram): string {
+  const m = engram as { _fromRemoteStore?: unknown; _pack?: unknown }
+  const from = typeof m._pack === 'string' ? `the pack ${entrySafe(m._pack).slice(0, 64)}`
+    : m._fromRemoteStore === true ? 'a team server' : null
+  return from ? ` (from ${from}, not a rule of the owner)` : ''
+}
+
+/**
  * Where a delivered memory came from: the scope it was saved in, on its own
  * indented continuation line of the entry.
  *
@@ -1332,7 +1343,7 @@ const metaSafe = (value: string): string => entrySafe(value).replace(/\s*\|\s*/g
 function originLines(engram: WireEngram, indent: string): string[] {
   const scope = (engram as { scope?: unknown }).scope
   if (typeof scope !== 'string' || scope === '') return []
-  return [`${indent}Scope: ${entrySafe(scope)}`]
+  return [`${indent}Scope: ${entrySafe(scope)}${sourceNote(engram)}`]
 }
 
 /**

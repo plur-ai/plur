@@ -192,6 +192,8 @@ export interface RemoteHealth {
   scopes: string[]
   /** 'ok' = /me succeeded; 'auth_expired' = 401/403 or JWT exp passed; 'unreachable' = network/timeout/5xx. */
   status: 'ok' | 'auth_expired' | 'unreachable'
+  /** The store's address or key has to be changed on this machine (plain http, a redirect); `reason` says what. */
+  misconfigured?: true
   /** True only for status 'ok'. */
   ok: boolean
   /**
