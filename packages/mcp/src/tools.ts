@@ -3468,7 +3468,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           : undefined
         const session_id = _resolveInjectionSession(args)
         const receipt = await plur.receipt({ ...(days ? { days } : {}), ...(session_id ? { session_id } : {}) })
-        const said = await plur.extensionReceiptSections()
+        const said = await plur.extensionReceiptSections(session_id ? { session_id } : {})
         return { summary: receiptSummary(receipt), ...receipt, ...(Object.keys(said).length ? { extension_notes: said } : {}) }
       },
     },

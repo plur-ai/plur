@@ -142,11 +142,13 @@ class Extensions:
     def doctor(self) -> dict:
         return self._client._run(["extensions", "doctor"], timeout=max(self._client.timeout, 30)) or {}
 
-    def call(self, name: str, operation: str, args: "dict[str, Any] | None" = None) -> Any:
+    def call(self, name: str, operation: str, args: "dict[str, Any] | None" = None,
+             timeout: float = 30) -> Any:
         """Ask an extension to do something it offers; returns its answer."""
         if name.startswith("-") or operation.startswith("-"):
             raise ValueError("an extension or operation name does not begin with '-'")
-        return (self._client._run(["ext", name, operation, "--args", json.dumps(args or {})], timeout=max(self._client.timeout, 30)) or {}).get("answer")
+        return (self._client._run(["ext", name, operation, "--args", json.dumps(args or {})],
+                                 timeout=max(self._client.timeout, timeout)) or {}).get("answer")
 
 
 def _hints(hints: dict[str, Any] | None) -> list[str]:

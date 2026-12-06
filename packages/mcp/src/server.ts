@@ -1,3 +1,4 @@
+import { LLM_CMD_ENV, makeCommandLlm } from '@plur-ai/gateway/harness'
 import { Server, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
@@ -225,7 +226,9 @@ export async function createServer(plur?: Plur, options?: {
   /** Where the user acts on next steps (`claude-desktop` from `plur-mcp desktop`); worded for it (#1977). */
   host?: RemedyHost
 }): Promise<Server> {
-  const instance = plur ?? new Plur({ configExtensions: true, ...(options?.host ? { remedyHost: options.host } : {}) })
+  // The model extensions may ask, as in the CLI: the command the user named.
+  const llmCommand = process.env[LLM_CMD_ENV]?.trim()
+  const instance = plur ?? new Plur({ configExtensions: true, ...(llmCommand ? { extensionLlm: makeCommandLlm(llmCommand) } : {}), ...(options?.host ? { remedyHost: options.host } : {}) })
   // Overhaul D2: every write through the MCP server is an agent's, so the
   // pinning policy (`pinning.agents`) applies to it. An embedder that set an
   // actor on the instance it passes keeps its choice.

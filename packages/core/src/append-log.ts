@@ -15,6 +15,8 @@ export interface LogRecord {
 
 export interface AppendLog {
   append(stream: readonly string[], record: LogRecord): Promise<void>
+  /** The folder names directly under these, sorted. */
+  folders(under: readonly string[]): Promise<string[]>
   /** Every record of the stream, oldest first. */
   read(stream: readonly string[]): Promise<LogRecord[]>
   /**
@@ -54,6 +56,11 @@ export class MemoryAppendLog implements AppendLog {
       const key = JSON.stringify(stream)
       this.streams.set(key, [...(this.streams.get(key) ?? []), encode(record)])
     })
+  }
+
+  async folders(under: readonly string[]): Promise<string[]> {
+    const streams = [...this.streams.keys()].map(k => JSON.parse(k) as string[])
+    return [...new Set(streams.filter(s => s.length > under.length && under.every((name, i) => s[i] === name)).map(s => s[under.length]))].sort()
   }
 
   async read(stream: readonly string[]): Promise<LogRecord[]> {
@@ -115,6 +122,11 @@ export class FileAppendLog implements AppendLog {
         closeSync(fd)
       }
     }, LOCK)
+  }
+
+  async folders(under: readonly string[]): Promise<string[]> {
+    const dir = this.folder(under, false)
+    return dir === null ? [] : readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort()
   }
 
   private readFolder(dir: string): LogRecord[] {

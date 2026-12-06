@@ -52,6 +52,9 @@ export function extensionRecords(log: AppendLog, extension: string, options: Rec
       if (partition !== undefined) throw new Error('[plur] a records partition has no partitions of its own')
       return extensionRecords(log, extension, options, key)
     },
+    async partitions() {
+      return partition !== undefined ? [] : (await log.folders([extension])).flatMap(name => partitionKey(name) ?? [])
+    },
   }
 }
 
@@ -62,6 +65,7 @@ export function unwritable(records: ExtensionRecords): ExtensionRecords {
     list: (kind, options) => records.list(kind, options),
     update: async (kind, fn) => { await fn(await records.list(kind)) },
     partition: key => unwritable(records.partition(key)),
+    partitions: () => records.partitions(),
   }
 }
 

@@ -58,6 +58,7 @@ export const WORK_LIMITS = {
   jobMs: 10 * 60_000,
   jobMaxMs: 60 * 60_000,
   operationMs: 10_000,
+  operationMaxMs: 5 * 60_000,
   /** The most JSON an operation may answer with, or a job may report. */
   answerBytes: 64 * 1024,
 }
@@ -107,6 +108,7 @@ export interface OperationInput {
   operation: ExtensionOperation
   scopes?: readonly string[]
   actor?: string
+  claimedClient?: HookContext['claimedClient']
   hints?: Record<string, unknown>
   remoteOnly?: boolean
   session?: string
@@ -159,7 +161,7 @@ export const DEFAULT_LLM_CALLS_PER_DAY = 50
 const EMPTY_HINTS: Readonly<Record<string, unknown>> = Object.freeze({})
 
 /** Records that keep nothing: what an extension gets until a records sink is attached. */
-const NO_RECORDS: ExtensionRecords = { append: async () => {}, list: async () => [], update: async (_kind, fn) => { await fn([]) }, partition: () => NO_RECORDS }
+const NO_RECORDS: ExtensionRecords = { append: async () => {}, list: async () => [], update: async (_kind, fn) => { await fn([]) }, partition: () => NO_RECORDS, partitions: async () => [] }
 
 export interface Registered {
   extension: PlurExtension
@@ -540,10 +542,12 @@ export class HookOperation {
       operation: input.operation,
       scopes: this.scopes,
       actor: input.actor,
+      ...(input.claimedClient ? { claimedClient: input.claimedClient } : {}),
       hints: this.hints,
       remoteOnly: input.remoteOnly === true,
       ...(input.session !== undefined ? { session: input.session } : {}),
-      prior: Object.freeze(Object.fromEntries(Object.entries(this.prior).filter(([name]) => name !== reg.name).map(([name, work]) => [name, structuredClone(work)]))),
+      // It can carry the question, which only an extension approved to read text is shown.
+      prior: Object.freeze(Object.fromEntries(Object.entries(this.prior).filter(([name]) => name !== reg.name && (reg.permissions?.includes('memory-text') ?? true)).map(([name, work]) => [name, structuredClone(work)]))),
       records: input.remoteOnly === true ? unwritable(reg.records) : reg.records,
       // Made when a hook asks for it.
       get memory() { return runner._memory.reads(runner._memoryCaller(reg, input.scopes)) },

@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { approveFake, installFake } from '../../core/test/extensions/installed-fixture.js'
@@ -14,6 +15,7 @@ import { builtCliPath } from './helpers/built-cli.js'
 const CLI = builtCliPath(join(__dirname, '..'))
 const MCP = join(__dirname, '../../mcp/dist/index.js')
 const DEPLOY = 'Deploys run after the database migrations finish'
+const SESSION = `e2e-${randomUUID()}`
 let home: string, root: string, work: string, log: string
 let env: NodeJS.ProcessEnv
 
@@ -34,13 +36,13 @@ ran('load')
 export default { apiVersion: 1, name: 'router', version: '1.0.0',
   hooks: {
     beforeWrite(e) { return e.engram.statement.includes('refuseme') ? { allow: false, reason: 'eval says no' } : { allow: true } },
-    beforeServe() { return { context: 'route with care' } },
+    beforeServe(_r, ctx) { ran('client ' + ctx.claimedClient?.name + ', actor ' + ctx.actor); return { context: 'route with care' } },
     afterServe(e, ctx) { return { data: { tier: ctx.hints.shape === 'lookup' ? 'fast' : 'thorough' } } },
     async outcome(e, ctx) { await ctx.records.append('outcome', { signal: e.signal, payload: e.payload }) },
   },
-  operations: { stats: { description: 'How it went', async run(args, ctx) { return { asked: args.day, outcomes: (await ctx.records.list('outcome')).length } } } },
+  operations: { judge: { timeout_ms: 60000, run: async (args, ctx) => await ctx.llm('merge?') }, stats: { description: 'How it went', async run(args, ctx) { return { asked: args.day, outcomes: (await ctx.records.list('outcome')).length } } } },
   checks: [{ name: 'source', run: () => ({ status: 'warn', detail: 'source is slow' }) }],
-  receipt: () => 'advice taken 3 of 4',
+  receipt: ctx => 'advice taken 3 of 4' + (ctx.session ? ' in ' + ctx.session : ''),
   jobs: [{ name: 'nightly', schedule: '0 3 * * *', async run(ctx) { const m = await ctx.memory.learn('Saved by the nightly job about herons', { scope: 'global' }); return { saved: m.id, model: await ctx.llm('merge?') } } }],
 }\n`,
   })
@@ -99,16 +101,20 @@ describe('an approved extension from config.yaml', () => {
       expect(injected.extensions.router).toEqual({ tier: 'thorough' })
       expect(injected.consider).toContain('Note from the extension "router" (not a memory):\n> route with care')
       await call('plur_feedback', { id: learned.id, signal: 'positive', injection_id: injected.injection_id, payload: { value: 1 } })
-      expect((await call('plur_extension', {})).extensions[0]).toMatchObject({ name: 'router', operations: [{ name: 'stats', description: 'How it went' }], jobs: [{ name: 'nightly', schedule: '0 3 * * *' }] })
+      expect((await call('plur_extension', {})).extensions[0]).toMatchObject({ name: 'router', operations: [{ name: 'judge' }, { name: 'stats', description: 'How it went' }], jobs: [{ name: 'nightly', schedule: '0 3 * * *' }] })
       expect(await call('plur_extension', { name: 'router', operation: 'stats', args: { day: 1 } })).toMatchObject({ answer: { asked: 1, outcomes: 1 } })
-      expect((await call('plur_receipt', {})).extensions.router).toMatchObject({ refused: 1, ran: 1 })
-    })
+      expect(await call('plur_extension', { name: 'router', operation: 'judge' })).toMatchObject({ answer: 'yes' })
+      const receipt = await call('plur_receipt', { session_id: 's9' })
+      expect(receipt.extension_notes).toEqual({ router: 'advice taken 3 of 4 in s9' })
+      expect((await call('plur_receipt', {})).extensions.router).toMatchObject({ refused: 1, ran: 2 })
+    }, { PLUR_LLM_CMD: `${JSON.stringify(process.execPath)} -e "process.stdout.write('yes')"` })
+    expect(readFileSync(log, 'utf8')).toContain('client test, actor agent')
   }, 60_000)
 
   it('runs in a real prompt hook, and its text reaches the agent labelled', async () => {
     approveFake(root, 'router')
     await json('learn', DEPLOY, '--scope', 'global')
-    const r = await run(['hook-inject'], JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'e2e', prompt: 'how do database migrations and deploys go', cwd: work }))
+    const r = await run(['hook-inject'], JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: SESSION, prompt: 'how do database migrations and deploys go', cwd: work }))
     expect(r.out, r.err).toContain(DEPLOY)
     expect(JSON.parse(r.out).hookSpecificOutput.additionalContext).toContain('Note from the extension "router" (not a memory):\n> route with care')
   }, 60_000)
@@ -150,7 +156,7 @@ describe('what the owner sees', () => {
 describe('its code is not loaded at all', () => {
   const everywhere = async (extra: NodeJS.ProcessEnv = {}) => {
     await run(['learn', DEPLOY, '--scope', 'global'], '', extra)
-    await run(['hook-inject'], JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'e2e', prompt: 'database migrations', cwd: work }), extra)
+    await run(['hook-inject'], JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: SESSION, prompt: 'database migrations', cwd: work }), extra)
     await run(['extensions', 'run-jobs'], '', extra)
     await run(['ext', 'router', 'stats'], '', extra)
     await run(['extensions', 'doctor'], '', extra)

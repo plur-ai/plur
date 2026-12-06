@@ -59,6 +59,7 @@ export class WritePass {
     return this.runner.begin({
       operation,
       actor: writer ? extensionActor(writer) : actor ?? this.plur._defaultActor,
+      ...this.plur._claimedClient(),
       remoteOnly: this.plur._remoteOnly !== null,
       ...(hints ? { hints } : {}),
       ...(session_id ? { session: session_id } : {}),

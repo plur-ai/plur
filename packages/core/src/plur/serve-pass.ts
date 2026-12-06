@@ -7,6 +7,7 @@
  */
 import type { Plur } from '../index.js'
 import type { RankingInfo } from '../hybrid-search.js'
+import { embedderStatus } from '../embeddings.js'
 import { scoresInOrder } from '../feedback-order.js'
 import { generateInjectionId } from '../history.js'
 import { getPackMetadata, isInjectVisible, primaryReplacements } from '../inject.js'
@@ -139,8 +140,14 @@ export class ServePass {
     for (const name of extensions) this.op.noteContextDropped(name, 'its text did not fit the share of the injection budget extensions have, and was left out')
   }
 
-  async afterServe(items: readonly ServedItem[]): Promise<ExtensionContextBlock[]> {
-    return await this.op.afterServe({ operation: this.operation, task: this.task, items, injectionId: this.injectionId })
+  /** `mode` is the search's own report; an empty map counts only while the model works. */
+  private embedderRan(closeness: ReadonlyMap<string, number> | undefined, mode?: string): boolean {
+    if (closeness?.size) return true
+    return (mode === undefined ? closeness !== undefined : mode === 'hybrid') && embedderStatus().available
+  }
+
+  async afterServe(items: readonly ServedItem[], closeness: ReadonlyMap<string, number> | undefined, mode?: string): Promise<ExtensionContextBlock[]> {
+    return await this.op.afterServe({ operation: this.operation, task: this.task, items, injectionId: this.injectionId, embedder: this.embedderRan(closeness, mode) })
   }
 
   /** The labels extensions gave to what is served, by memory id. */
@@ -153,7 +160,7 @@ export class ServePass {
   }
 
   /** The steps between a ranked list and what a search answers. */
-  async finishRecall(ranked: readonly Engram[], info: RankingInfo | undefined, options: RecallOptions | undefined, limit: number): Promise<Engram[]> {
+  async finishRecall(ranked: readonly Engram[], info: RankingInfo | undefined, options: RecallOptions | undefined, limit: number, mode?: string): Promise<Engram[]> {
     const cap = Math.max(0, Math.min(limit, this.plan.limit ?? limit))
     const item = (engram: Engram, score: number): Candidate => {
       const closeness = info?.closeness?.get(engram.id)
@@ -179,7 +186,7 @@ export class ServePass {
     const allowed = new Set(this.plur._filterRemoteRows(list.map(c => c.engram), this.narrowed(options)).map(e => e.id))
     list = list.filter(c => kept.has(c.id) && allowed.has(c.id))
     this.noteIncluded(new Set(list.filter(c => asked.has(c.id)).map(c => c.id)))
-    const context = await this.afterServe(list.map(({ engram: _engram, ...shown }) => shown))
+    const context = await this.afterServe(list.map(({ engram: _engram, ...shown }) => shown), info?.closeness, mode)
     this.op.returnContext([...this.plan.context, ...context])
     return list.map(c => c.engram)
   }
