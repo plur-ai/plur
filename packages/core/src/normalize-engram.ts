@@ -21,6 +21,23 @@ export interface NormalizeRule {
   apply: (raw: Record<string, unknown>) => Record<string, unknown>
 }
 
+const dayOf = (value: unknown): string | null =>
+  typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString().slice(0, 10) : null
+
+/** The day a memory was made, from its own fields or its id. A record that says nothing counts as the oldest. */
+export function creationDay(raw: { id?: unknown; created_at?: unknown; temporal?: unknown }): string {
+  const inId = typeof raw.id === 'string' ? /(\d{4})-(\d{2})-?(\d{2})(?=-|$)/.exec(raw.id) : null
+  return dayOf(raw.created_at) ?? dayOf((raw.temporal as { learned_at?: unknown } | null | undefined)?.learned_at)
+    ?? (inId ? dayOf(`${inId[1]}-${inId[2]}-${inId[3]}`) : null) ?? '1970-01-01'
+}
+
+/** True when a memory has an activation record whose last use is not a date. */
+export function lacksLastUse(raw: { activation?: unknown }): boolean {
+  const a = raw.activation as { last_accessed?: unknown } | null | undefined
+  return a != null && typeof a === 'object' && 'last_accessed' in a 
+    && (typeof a.last_accessed !== 'string' || Number.isNaN(Date.parse(a.last_accessed)))
+}
+
 export const RULES: readonly NormalizeRule[] = [
   {
     id: '#866',
@@ -29,6 +46,12 @@ export const RULES: readonly NormalizeRule[] = [
     // name keeps its value even if a stale reference_count rides alongside it.
     applies: raw => !('write_count' in raw) && 'reference_count' in raw,
     apply: ({ reference_count, ...rest }) => ({ ...rest, write_count: reference_count }),
+  },
+  {
+    id: '#1928',
+    description: 'activation.last_accessed that is not a date → the day the memory was made',
+    applies: lacksLastUse,
+    apply: raw => ({ ...raw, activation: { ...(raw.activation as object), last_accessed: creationDay(raw) } }),
   },
 ]
 

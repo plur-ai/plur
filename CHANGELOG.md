@@ -4,6 +4,9 @@
 
 ### What your agent is given
 
+- **A memory's last-used date is never empty.** One that was never used, or
+  only rated neutral, reads as the day it was made, so it fades like any
+  other. (#1928)
 - **A pin loads only where it belongs, with or without a session scope.** A
   pinned memory loads in every session when its scope is `global` or `local`,
   when it belongs to the session's scope, a scope above it (so a rule pinned
