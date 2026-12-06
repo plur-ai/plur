@@ -15,7 +15,7 @@ import type { MeResponse } from '../store/remote-store.js'
 import { classifyRemoteFailure, isAuthFailure } from '../remote-failure.js'
 import { normalizeEndpointUrl, RemoteHttpError, RemoteStore, tokenEnvUnsetMessage } from '../store/remote-store.js'
 import { checkOwnerTerminal } from '../owner-gate.js'
-import { acceptedClaims, heldClaims, withAccepted, type HeldServerClaims } from '../server-claims.js'
+import { acceptedClaims, heldClaims, mountWaiting, splitGranted, withAccepted, type HeldServerClaims } from '../server-claims.js'
 import { RemoteConfigurationError, RemoteRequestError } from '../store/authenticated-fetch.js'
 import { checkStoreWrite, StoreWriteConflictError, type StoreWriteAuthority } from '../store-additions.js'
 import { type PinActor, PinDeniedError } from '../pin-policy.js'
@@ -452,6 +452,8 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         // uppercase, so a case-variant re-advertisement of a dismissed scope
         // must not resurrect the offer. Stored values keep their original case.
         const dismissedSet = this._dismissedScopeKeys()
+        // Accepted through `plur scopes accept`, not registered one by one.
+        const waiting = new Set(heldClaims(this._readRawStores()).filter(h => normalizeEndpointUrl(h.url) === normalizeEndpointUrl(url)).flatMap(h => h.not_mounted ?? []))
         return {
           url,
           ok: true,
@@ -460,7 +462,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
           role: me.role,
           authorized: me.scopes,
           registered,
-          unregistered: me.scopes.filter(s => !registeredSet.has(s) && !dismissedSet.has(s.toLowerCase())),
+          unregistered: me.scopes.filter(s => !registeredSet.has(s) && !dismissedSet.has(s.toLowerCase()) && !waiting.has(s)),
           // Server-authoritative metadata for the authorized scopes, already
           // validated in RemoteStore.me(). Empty for older servers.
           metadata: me.scope_metadata ?? [],
@@ -587,6 +589,18 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         if (decision.orgChanged) {
           logger.warning(`[plur:discovery] ${safeOrigin(url)} now reports org "${me?.org_id}" but was discovered as org "${cachedOrgId}"; its scopes were not changed. If the org really changed, remove the server entry and sign in again.`)
         }
+        // Taken at sign-in: the first answer, or a later one with the owner at a terminal.
+        const had = acceptedClaims(entry)
+        const take = signedIn.has(key) && decision.status === 'ok' && !!me
+          && (had.at === undefined || checkOwnerTerminal({ what: 'Signing in' }).ok)
+        // Under pinning.agents request or deny any other newly granted scope
+        // waits for `plur scopes accept` (#1940).
+        let waiting: string[] = []
+        if (decision.replaceCache && !take && this._pinDecisionFor('agent') !== 'allow') {
+          const split = splitGranted(entry, decision.scopes)
+          decision.scopes = split.mounted
+          waiting = split.waiting
+        }
         let next: Record<string, unknown>
         if (decision.replaceCache && me) {
           const personal = decision.scopes.find(sc => sc.toLowerCase() === `user:${me.org_id}:${me.username}`.toLowerCase())
@@ -610,18 +624,15 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
               ...(me.key_expires_at !== undefined ? { key_expires_at: me.key_expires_at } : {}),
               status: decision.status,
               checked_at: now,
+              ...(waiting.length ? { not_mounted: waiting } : {}),
             },
           }
         } else {
           next = { ...entry, discovery: { ...oldDiscovery, status: decision.status, checked_at: now } }
         }
         if (decision.replaceCache) {
-          // The record comes from the entry as it was before this answer. The
-          // sign-in's own answer is added to it: the first one, or a later
-          // sign-in with the owner at a terminal.
-          const had = acceptedClaims(entry)
-          const take = signedIn.has(key) && decision.status === 'ok' && me
-            && (had.at === undefined || checkOwnerTerminal({ what: 'Signing in' }).ok)
+          // The record comes from the entry as it was before this answer, with
+          // the sign-in's own answer added.
           next = withAccepted(next, had, take ? { host: me!.gitlab_host, paths: me!.project_paths, scopes: decision.scopes, at: now } : undefined)
         }
         if (discoveryChanged(entry, next, decision.replaceCache ? 'discovered_at' : 'checked_at', Date.now())) {
@@ -672,7 +683,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     const auto = this.config.auto_route_scope !== false && this.config.scope_routing?.allow_shared_auto_route === true
     return heldClaims(this._readRawStores())
       .map(({ url: _url, ...h }) => (auto ? h : { ...h, scopes: [] }))
-      .filter(h => h.scopes.length > 0 || Object.keys(h.paths).length > 0)
+      .filter(h => h.scopes.length > 0 || !!h.not_mounted?.length || Object.keys(h.paths).length > 0)
   },
 
   acceptServerClaims(shown: readonly HeldServerClaims[]): void {
@@ -686,14 +697,16 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         const paths = s.git_host === now.git_host
           ? Object.fromEntries(Object.entries(now.paths).filter(([scope, p]) => s.paths[scope] === p)) : {}
         const scopes = now.scopes.filter(x => s.scopes.includes(x))
-        if (Object.keys(paths).length === 0 && scopes.length === 0) continue
+        const mount = (now.not_mounted ?? []).filter(x => s.not_mounted?.includes(x))
+        if (Object.keys(paths).length === 0 && scopes.length === 0 && mount.length === 0) continue
         const i = rawStores.findIndex(r => isPlainObject(r) && r.url === now.url && isPlainObject(r.enterprise))
         const entry = rawStores[i] as Record<string, unknown>
-        rawStores[i] = withAccepted(entry, acceptedClaims(entry), { ...(Object.keys(paths).length ? { host: now.git_host } : {}), paths, scopes, at })
+        rawStores[i] = mountWaiting(withAccepted(entry, acceptedClaims(entry), { ...(Object.keys(paths).length ? { host: now.git_host } : {}), paths, scopes: [...scopes, ...mount], at }), mount)
         changed = true
       }
       return changed
-    }, { kind: 'metadata' })
+    // The owner's act: the command asks them first (confirmOwner).
+    }, { kind: 'caller', actor: 'owner' })
   },
 
   _readRawStores(strict = false): unknown[] {
@@ -1002,6 +1015,9 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     if (!match) {
       const failed = discoveries.filter(d => !d.ok).map(d => d.url)
       throw new Error(`scope "${scope}" is not authorized on any configured remote${failed.length ? ` (could not reach: ${failed.join(', ')})` : ''}`)
+    }
+    if (heldClaims(this._readRawStores()).some(h => normalizeEndpointUrl(h.url) === normalizeEndpointUrl(match.url) && h.not_mounted?.includes(scope))) {
+      throw new Error(`scope "${scope}" was granted after sign-in and waits for the owner: run \`plur scopes accept\` in a terminal. Nothing was registered.`)
     }
     const sibling = this._storesForEndpoint(match.url)[0]
     const token = sibling?.token

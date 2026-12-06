@@ -76,10 +76,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const asked = held.flatMap(h => [
       ...Object.entries(h.paths).map(([scope, path]) => `  ${h.git_host}/${path}: saves without a scope go to ${scope} on ${h.server}`),
       ...(h.git_host ? [`  Other repositories in ${[...new Set(Object.values(h.paths).map(p => `${h.git_host}/${p.split('/')[0]}/`))].join(', ')} are then accepted too.`] : []),
+      ...(h.not_mounted ?? []).map(s => `  ${s} on ${h.server}: its memories, pinned ones included, are then read here, and saves can go there`),
       ...h.scopes.map(s => `  ${s}: saves without a scope may be routed there, on ${h.server}`),
     ])
     const r = await confirmOwner({
-      what: 'plur scopes accept', because: 'it decides where saves without a scope are sent',
+      what: 'plur scopes accept', because: 'it decides which team scopes are used, and where saves without a scope are sent',
       question: `${asked.join('\n')}\nAccept this? Type "yes": `,
     })
     if (!r.confirmed) {

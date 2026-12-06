@@ -31,6 +31,8 @@ export interface HeldServerClaims {
   paths: Record<string, string>
   /** Scopes an unscoped save is not routed to. */
   scopes: string[]
+  /** Scopes granted later under pinning.agents request or deny: nothing is read from or saved to them (#1940). */
+  not_mounted?: string[]
 }
 
 type Raw = Record<string, unknown>
@@ -92,19 +94,41 @@ export function withAccepted<T extends Raw>(entry: T, had: AcceptedClaims, more?
   return { ...entry, enterprise: { ...obj(entry.enterprise), accepted } }
 }
 
+const notMounted = (entry: Raw): string[] => strings(obj(entry.discovery)?.not_mounted)
+
+/**
+ * The scopes of a refresh under pinning.agents request or deny: those already
+ * served or accepted are mounted, a new one waits for the owner. One the
+ * server no longer lists is in neither.
+ */
+export function splitGranted(entry: Raw, granted: readonly string[]): { mounted: string[]; waiting: string[] } {
+  const known = new Set([...acceptedClaims(entry).scopes, ...strings(entry.scopes), ...strings(entry.pinned_scopes), entry.scope]
+    .filter((x): x is string => typeof x === 'string').map(x => x.toLowerCase()))
+  return { mounted: granted.filter(g => known.has(g.toLowerCase())), waiting: granted.filter(g => !known.has(g.toLowerCase())) }
+}
+
+/** `entry` with these waiting scopes mounted. */
+export function mountWaiting<T extends Raw>(entry: T, scopes: readonly string[]): T {
+  if (scopes.length === 0) return entry
+  const { not_mounted: _was, ...discovery } = obj(entry.discovery) ?? {}
+  const left = notMounted(entry).filter(x => !scopes.includes(x))
+  return { ...entry, scopes: union(strings(entry.scopes), [...scopes]), discovery: { ...discovery, ...(left.length ? { not_mounted: left } : {}) } }
+}
+
 /** What each company server in a raw `stores` list claims beyond its record. */
 export function heldClaims(rawStores: readonly unknown[]): Array<HeldServerClaims & { url: string }> {
   return rawStores.flatMap(r => {
     const entry = obj(r)
     if (!entry || typeof entry.url !== 'string' || !obj(entry.enterprise)) return []
     const listed = strings(entry.scopes)
+    const waiting = notMounted(entry)
     const { host, paths } = claimed(entry)
     const taken = acceptedGitClaims(entry).project_paths
     const accepted = new Set([...acceptedClaims(entry).scopes, ...strings(entry.pinned_scopes), ...Object.keys(taken)])
-    const held = host === null ? {} : Object.fromEntries(Object.entries(paths).filter(([s]) => listed.includes(s) && !(s in taken)))
+    const held = host === null ? {} : Object.fromEntries(Object.entries(paths).filter(([s]) => (listed.includes(s) || waiting.includes(s)) && !(s in taken)))
     const scopes = listed.filter(s => !accepted.has(s))
-    if (Object.keys(held).length === 0 && scopes.length === 0) return []
-    return [{ url: entry.url, server: safeOrigin(entry.url), ...(Object.keys(held).length ? { git_host: host! } : {}), paths: held, scopes }]
+    if (Object.keys(held).length === 0 && scopes.length === 0 && waiting.length === 0) return []
+    return [{ url: entry.url, server: safeOrigin(entry.url), ...(Object.keys(held).length ? { git_host: host! } : {}), paths: held, scopes, ...(waiting.length ? { not_mounted: waiting } : {}) }]
   })
 }
 
@@ -113,6 +137,7 @@ export function describeHeldClaims(held: readonly HeldServerClaims[]): string[] 
   return held.flatMap(h => [
     ...(h.git_host ? [`${h.server} wants saves from these repositories on ${h.git_host}: ${Object.values(h.paths).join(', ')}. `
       + 'You have not accepted that, so they stay on this machine. To accept, run `plur scopes accept` in a terminal.'] : []),
+    ...(h.not_mounted?.length ? [`${h.server} now grants you ${h.not_mounted.join(', ')}. Not used here until you accept: run \`plur scopes accept\` in a terminal.`] : []),
     ...(h.scopes.length ? [`${h.server} added ${h.scopes.join(', ')} after you signed in. A save without a scope is not sent there. To accept, run \`plur scopes accept\` in a terminal.`] : []),
   ])
 }

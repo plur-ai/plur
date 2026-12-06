@@ -143,7 +143,7 @@ export function hasStoreAdditions(a: StoreAdditions): boolean {
  *   default actor). An addition by a caller the pin policy restricts is
  *   refused with PinDeniedError (its text from `refusal`), and nothing is written.
  * - `server-refresh`: a server's own scope refresh. It may add scopes to a
- *   server already listed (#1940); a new source is an internal error.
+ *   server already listed (under request/deny only those accepted, #1940); a new source is an internal error.
  * - `metadata`: covers, descriptions, sensitivity and similar; any addition
  *   is an internal error.
  */
