@@ -915,7 +915,7 @@ function withWithheldServers(dir: string, opts: FolderPolicyOptions, policy: Fol
   if (policy.reason === 'untrusted-plur-yaml') return { ...policy, withheld: { servers: 'all', certain: true } }
   if (policy.mode !== 'on' || !opts.gitScopes?.length) return policy
   const home = opts.home ?? homedir()
-  const gitRoot = findGitRoot(dir)
+  const gitRoot = findGitRoot(canonicalize(dir))
   if (gitRoot === null || coversHomeOrRoot(gitRoot, home)) return policy
   const git = gitDefaultScope(dir, opts.gitScopes, { read: opts.readOrigin })
   if (git.kind === 'not-git') return policy
@@ -935,10 +935,11 @@ function withGitDefault(dir: string, opts: FolderPolicyOptions, policy: FolderPo
   // everything under it, nor make its origin's project the default there.
   // The origin lookup walks up to the nearest `.git`, so a folder under home
   // with no repository of its own would inherit the home repository's origin:
-  // check the enclosing repository's root as well as the folder.
+  // check the enclosing repository's root as well as the folder. On the real
+  // path, as the git reader goes: a link from outside home into it is in home.
   const home = opts.home ?? homedir()
   if (coversHomeOrRoot(dir, home)) return policy
-  const gitRoot = findGitRoot(dir)
+  const gitRoot = findGitRoot(canonicalize(dir))
   if (gitRoot !== null && coversHomeOrRoot(gitRoot, home)) return policy
   const git = gitDefaultScope(dir, opts.gitScopes, { read: opts.readOrigin })
   if (git.kind === 'not-git') return policy

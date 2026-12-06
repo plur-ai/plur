@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { spawnSync } from 'child_process'
 import yaml from 'js-yaml'
+import { canonicalize } from './project-config.js'
 import { isSafeHost, normalizeEndpointUrl } from './store/remote-store.js'
 import { acceptedGitClaims } from './server-claims.js'
 import type { DiscoveryStatus } from './server-discovery.js'
@@ -129,13 +130,17 @@ const REPO_LOCATION_VARS = new Set([
   'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX',
 ])
 
+/** Git in `cwd`, a repository root. The ceiling keeps git from walking on to a repository above when the `.git` there is not a valid one. */
 function defaultRunner(args: string[], cwd: string) {
   return spawnSync('git', args, {
     cwd,
     // GIT_DIR and friends belong to the launching process, not the folder
     // being inspected; inherited, they report another repository's origin.
     // Config settings (GIT_CONFIG_*) are the user's and stay.
-    env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !REPO_LOCATION_VARS.has(key.toUpperCase()))),
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !REPO_LOCATION_VARS.has(key.toUpperCase()))),
+      GIT_CEILING_DIRECTORIES: dirname(cwd),
+    },
     encoding: 'utf8',
     timeout: 2000,
     windowsHide: true,
@@ -143,7 +148,7 @@ function defaultRunner(args: string[], cwd: string) {
 }
 
 export function readGitOrigin(dir: string, run?: GitRunner): OriginRead {
-  const gitRoot = findGitRoot(dir)
+  const gitRoot = findGitRoot(canonicalize(dir))
   if (!gitRoot) return { kind: 'not-git' }
 
   const runner = run ?? defaultRunner
