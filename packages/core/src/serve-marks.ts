@@ -7,6 +7,7 @@
  * a replacement link, whether or not the replacement can be found.
  * @module
  */
+import { readersText } from './readers.js'
 import type { ServableEngram, ServeMark } from './serve-rule.js'
 import { isExpired, isNotYetValid } from './validity.js'
 
@@ -16,8 +17,11 @@ export interface ServeMarks {
   replaced_by?: string[]
 }
 
+/** Who a memory is for, on a result whose memory names its readers. */
+export interface ReaderFields { author?: string; readers?: string }
+
 /** The fields read here; loose, because a plugin may hold a partial row. */
-type MarkedRow = Partial<Pick<ServableEngram, 'status' | 'commitment' | 'temporal'>> & { relations?: { superseded_by?: unknown } | null }
+type MarkedRow = Partial<Pick<ServableEngram, 'status' | 'commitment' | 'temporal'>> & { relations?: { superseded_by?: unknown } | null; readers?: unknown; attribution?: { asserted_by?: string } | null }
 
 const ENGRAM_ID = /^(ENG|ABS|META)-[A-Za-z0-9-]+$/
 
@@ -51,11 +55,13 @@ export function serveMarkText(engram: MarkedRow, nowMs?: number): string {
       case 'forgotten': return ' [forgotten]'
       default: return ''
     }
-  }).join('')
+  }).join('') + (readersText(engram) ? ` [only for ${readersText(engram)}]` : '')
 }
 
 /** The same marks as fields of a JSON result; no field at all when there is nothing to say. */
-export function serveMarkFields(engram: MarkedRow, nowMs?: number): Partial<ServeMarks> {
+export function serveMarkFields(engram: MarkedRow, nowMs?: number): Partial<ServeMarks> & ReaderFields {
   const found = serveMarks(engram, nowMs)
-  return found.marks.length > 0 ? found : {}
+  const readers = readersText(engram)
+  const author = engram.attribution?.asserted_by
+  return { ...(found.marks.length > 0 ? found : {}), ...(readers ? { readers, ...(author ? { author } : {}) } : {}) }
 }

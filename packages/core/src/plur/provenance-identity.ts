@@ -122,7 +122,7 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
       // and not knowing can only withhold more.
       remoteBacked: this._isRemoteWriteScope(engram.scope),
       ...options,
-      ...(engram.status === 'active' ? {} : { includeStatement: false }),
+      ...(engram.status === 'active' && this.mayRead(engram) ? {} : { includeStatement: false }),
     })
   },
 
