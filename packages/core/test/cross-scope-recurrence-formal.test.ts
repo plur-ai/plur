@@ -103,8 +103,9 @@ describe('#1268 formal replays', () => {
       expect(rows().find(e => e.id === queued.id).structured_data?._outbox, 'fixture: row is queued').toBeDefined()
       patchRow(queued.id, { commitment: 'decided' })
       writeFileSync(join(dir, 'tensions.yaml'), yaml.dump([tension(queued.id, 'ENG-2026-09-29-999')]))
-      await plur.learn(STMT, { scope: 'local' })
-      await plur.learn(STMT, { scope: 'user:alice' })
+      // Driven by shared saves since 0.25: a personal save leaves a team's memory alone (#1287).
+      await plur.learn(STMT, { scope: 'project:a' })
+      await plur.learn(STMT, { scope: 'project:b' })
       const copies = rows().filter(e => e.scope === 'global' && e.derived_from === queued.id)
       expect(copies).toHaveLength(1)
       expect(copies[0].commitment).toBe('decided')
@@ -121,8 +122,9 @@ describe('#1268 formal replays', () => {
         es.push({ ...structuredClone(src), id: 'ENG-2026-09-29-777', created_at: new Date(Date.parse(src.created_at) + 1).toISOString(), scope: 'global', commitment: 'decided', structured_data: undefined })
       })
       writeFileSync(join(dir, 'tensions.yaml'), yaml.dump([tension(queued.id, 'ENG-2026-09-29-999')]))
-      await plur.learn(STMT, { scope: 'local' })
-      await plur.learn(STMT, { scope: 'user:alice' })
+      // Driven by shared saves since 0.25: a personal save leaves a team's memory alone (#1287).
+      await plur.learn(STMT, { scope: 'project:a' })
+      await plur.learn(STMT, { scope: 'project:b' })
       const twin = rows().find(e => e.id === 'ENG-2026-09-29-777')
       expect(twin.recurrence_count ?? 0).toBeGreaterThan(0)   // fixture: the twin was credited
       expect(twin.commitment).toBe('decided')

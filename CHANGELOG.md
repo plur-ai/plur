@@ -91,6 +91,21 @@
 - **A team save that waits for review is never sent as anything but a draft**, and
   only to a server that says it takes drafts. Otherwise it stays here until you
   approve it. The save's answer says it is waiting for review.
+- **Under `pinning.agents: request` or `deny`, your own key decides.** A trusted
+  project's `.plur.yaml` can no longer replace the key `config.yaml` has for a
+  server, and a server you remove from `config.yaml` is no longer reached by a
+  session that is still open (#1948).
+- **A server key is not shown in an error.** A failed key check names the status,
+  not the server's reply, and a key over 8 KiB is refused before it is sent
+  (#1288, #1500).
+- **A team save is not taken as already delivered because this process remembers
+  the memory.** The copy it remembers may be gone from the server, so the save is
+  sent and the server says whether it already had it (#1534).
+- **A personal save leaves a team's memory alone.** Saving text a team store (or a
+  save waiting for one) already has used to write your session into the team's
+  memory and, the second time, make a global copy. It is now kept as your own
+  memory. Automatic captures no longer raise or widen a memory, and a draft is
+  counted but not moved or copied to `global` (#1287, #1460, #1496).
 - **The private mark counts at the moment of sending.** A memory marked private
   while the queue is being sent is not sent. If its text was already on its way,
   the memory stays here and the server's copy is retired. Updating or evolving a

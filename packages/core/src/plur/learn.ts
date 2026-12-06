@@ -223,8 +223,10 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // `findActiveByContentHash` is scope-bound so scopes stay a permission boundary (see
       // `PrimaryStore.findActiveByContentHash`). Only a hit the writer can persist graduates; pack, readonly or
       // remote-cache hits fall through to a new row, noted in history.
+      const inferred = context?.claim_class === 'inferred'
       // A memory with named readers neither credits nor is credited by anyone else's.
-      const cross = readers ? { hit: null, foreign: null } : await this._crossScopeMatch(statement, allEngrams, scope)
+      const cross = readers ? { hit: null, foreign: null } : await this._crossScopeMatch(statement, allEngrams, scope, { inferred })
+      if (cross.hit && inferred) return cross.hit
       // `engrams` is empty under delegation, so `_recordCrossScopeRecurrence`
       // takes its secondary-store branch — which is where every match it can
       // still see actually lives.
@@ -766,8 +768,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // route, and an explicit write to a team store must reach it
     // (`_crossScopeRecurrenceApplies`). Only the same-scope match above
     // absorbs a write. A cross-scope hit is still CREDITED.
-    const { hit: crossMatch } = await this._crossScopeMatch(statement, allEngrams, scope, { creditOnly: true })
-    if (crossMatch) {
+    const inferred = context?.claim_class === 'inferred'
+    const { hit: crossMatch } = await this._crossScopeMatch(statement, allEngrams, scope, { creditOnly: true, inferred })
+    if (crossMatch && !inferred) {
       // Decided BEFORE the recurrence is recorded, exactly as learn() does —
       // recording can broaden `crossMatch` to global, and reading the flag
       // afterwards would turn an absorbed save into a second team write.

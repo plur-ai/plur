@@ -906,9 +906,10 @@ export class RemoteStore {
   async me(signal?: AbortSignal): Promise<MeResponse> {
     const r = await this.fetchBounded(`${this.apiBase}/me`, { headers: this.headers() }, this.readBounded, signal)
     if (!r.ok) {
+      // The status only: a body can repeat part of the key, which no redaction finds (#1288).
       // Only a 503 with this code is evidence that the key was accepted.
       const code = r.code === 'scope_lookup_failed' && r.status !== 503 ? undefined : r.code
-      throw new RemoteHttpError(r.status, `Remote /me failed: ${r.status} ${r.text}`, code)
+      throw new RemoteHttpError(r.status, `Remote /me failed: ${r.status}`, code)
     }
     // A 200 whose JSON body is not an object (a string, number, array or null) is
     // read as an older server that sent no fields — never a TypeError from `in`.
