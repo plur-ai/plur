@@ -1708,3 +1708,26 @@ anchors:
       - "packages/core/test/inject-unified-scoped-pins.test.ts::in a session within its scope, a scoped pin is always loaded"
       - "packages/core/test/inject-unified-scoped-pins.test.ts::in a session with no scope, only global pins are always loaded; a scoped pin competes like any memory"
       - "packages/core/test/inject-unified-scoped-pins.test.ts::in a session of another scope, a scoped pin is not visible at all"
+  packages/core/src/write-gate.ts#(module):
+    kind: guarantee
+    rule: >-
+      Every way of saving passes one gate in one fixed order (normalise, empty, size, credentials, sensitivity), so the
+      same input gives the same stored bytes, the same refusal and the same reported repairs on every path; a statement
+      over 4,096 UTF-8 bytes and a credential in any field are refused.
+    tests:
+      - packages/core/test/write-gate-entry-points.test.ts
+      - "packages/core/test/write-gate.test.ts::size is judged before credentials, and a credential before the scope policy"
+      - "packages/core/test/write-gate.test.ts::the size limit counts UTF-8 bytes after normalising: 4,096 is stored, 4,097 is refused"
+      - "packages/core/test/write-gate.test.ts::a record too large to scan to the end is refused, not waved through"
+  packages/core/src/write-gate.ts#WriteChange:
+    kind: guarantee
+    rule: A repair the gate reports is never a reason to refuse the write.
+    tests:
+      - "packages/core/test/write-gate.test.ts::normalises the statement: composed form, NUL written out, one line, controls removed, trimmed"
+      - "packages/mcp/test/write-gate-warnings.test.ts::a repaired statement is saved and the repair is a warning"
+  packages/core/src/write-gate.ts#WriteRefused:
+    kind: guarantee
+    rule: The reason of a refusal never contains the text that was refused.
+    tests:
+      - "packages/core/test/write-gate.test.ts::refuses a credential in the statement or in any other field, and names the field"
+      - "packages/core/test/write-gate.test.ts::the size limit counts UTF-8 bytes after normalising: 4,096 is stored, 4,097 is refused"

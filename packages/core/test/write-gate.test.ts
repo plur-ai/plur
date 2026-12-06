@@ -372,3 +372,49 @@ describe('the write gate: timeline summaries and failure text', () => {
     ])
   })
 })
+
+describe('the write gate: updating a row that lives on a team server', () => {
+  const REMOTE_SCOPE = 'group:acme/eng'
+  let dir: string
+  let plur: Plur
+  let patched: Array<Record<string, unknown>>
+  let held: Record<string, unknown> | null
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'plur-write-gate-remote-'))
+    writeFileSync(join(dir, 'engrams.yaml'), 'engrams: []\n')
+    writeFileSync(join(dir, 'config.yaml'), `backend: yaml\nstores:\n  - scope: "${REMOTE_SCOPE}"\n    url: "https://example.invalid"\n    token: "t"\n`)
+    plur = new Plur({ path: dir, autoDiscover: false })
+    await plur.ready()
+    patched = []
+    held = null
+    ;(plur as unknown as { _getRemoteDriver: () => unknown })._getRemoteDriver = () => ({
+      patch: async (id: string, body: Record<string, unknown>) => { patched.push(body); return { id, ...body } },
+      getById: async () => held,
+    })
+  })
+  afterEach(() => { try { plur.close() } catch { /* closed */ } rmSync(dir, { recursive: true, force: true }) })
+
+  const row = (statement: string, extra: Record<string, unknown> = {}) =>
+    ({ id: 'ENG-2026-09-03-004', scope: REMOTE_SCOPE, statement, status: 'active', ...extra }) as unknown as Engram
+
+  it('the statement sent to the server is the normalised one', async () => {
+    expect(await plur.updateEngram(row(` Deploys${NUL} go out\non a Tuesday `))).toBe(true)
+    expect(patched.map(p => p.statement)).toEqual(['Deploys\\0 go out on a Tuesday'])
+  })
+
+  it('an empty or over-long new statement is refused before the server is asked to change anything', async () => {
+    await expect(plur.updateEngram(row('\n'))).rejects.toThrow(/empty after normalising/)
+    await expect(plur.updateEngram(row('a'.repeat(4097)))).rejects.toThrow(/over the limit of 4096 bytes/)
+    held = { id: 'ENG-2026-09-03-004', statement: 'a shorter text the server holds' }
+    await expect(plur.updateEngram(row('a'.repeat(4097)))).rejects.toThrow(/over the limit of 4096 bytes/)
+    expect(patched).toEqual([])
+  })
+
+  it('a row whose long statement the server already holds can still be pinned: that is not a change of text', async () => {
+    const long = 'b'.repeat(10_000)
+    held = { id: 'ENG-2026-09-03-004', statement: long, pinned: true }
+    expect(await plur.updateEngram(row(long, { pinned: true }))).toBe(true)
+    expect(patched).toEqual([{ pinned: true, status: 'active', statement: long }])
+  })
+})

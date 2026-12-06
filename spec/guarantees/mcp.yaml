@@ -392,6 +392,22 @@ anchors:
       refused.
     promises:
       - FGT-2
+  packages/mcp/src/tools.ts#admission:
+    kind: guarantee
+    rule: >-
+      plur_learn and plur_session_end ask the write gate before anything is written: a suggestion the gate refuses is
+      reported under engrams_failed with the real cause and is not written, the others are, and what the gate repaired
+      is reported under warnings.
+    tests:
+      - "packages/mcp/test/write-gate-warnings.test.ts::runs the gate before anything is written: repairs are warnings, a refused suggestion fails with the real cause"
+      - "packages/mcp/test/write-gate-warnings.test.ts::a statement that is only repeated markup fails with the real cause"
+  packages/mcp/src/tools.ts#gateWarnings:
+    kind: guarantee
+    rule: >-
+      plur_learn_batch reports the write gate's repairs per item under warnings; an item the gate refuses is a per-item
+      failure with the real cause, and the rest of the batch is still written.
+    tests:
+      - "packages/mcp/test/write-gate-warnings.test.ts::plur_learn_batch: repairs are warnings per item; a refused item is a failure with the real cause, the rest are written"
   packages/mcp/src/tools.ts#anchor:
     kind: guarantee
     rule: >-
