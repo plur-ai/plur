@@ -373,6 +373,9 @@
 - **A long pasted line no longer stalls learning from your messages.** A 1 MiB
   sentence took minutes in the "X, not Y" check; sentences over 2,000
   characters are now skipped (#1619).
+- **An import no longer marks the same text in another scope as a conflict**
+  (#1459). The preview already reports a record that would be moved to local
+  scope and skipped; a test now holds that (#1458).
 
 ### Changes
 
