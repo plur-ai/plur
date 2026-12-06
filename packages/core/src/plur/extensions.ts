@@ -299,6 +299,8 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     if (!found) throw new Error(`Extension "${name}" has no operation "${operation}". It has: ${operationsOf(reg.extension).map(([o]) => o).join(', ') || 'none'}`)
     requirePermission(reg, 'operations', 'offer operations')
     if (!isRecord(args)) throw new TypeError('The arguments of an operation are an object.')
+    // So it sees the saves and ratings made just before it.
+    await this.extensionsSettled()
     this._countExtensionWork(name, 'ran', options.session_id)
     try {
       const asked = found[1].timeout_ms

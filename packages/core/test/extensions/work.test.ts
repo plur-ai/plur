@@ -216,6 +216,15 @@ describe('what the plugins asked for', () => {
     await expect(plur.callExtension('loop', 'short')).rejects.toThrow(/20 ms/)
   })
 
+  it('an operation sees a rating given just before it', async () => {
+    let rated = 0
+    const plur = engine([ext({ hooks: { outcome: async () => { await new Promise(r => setTimeout(r, 100)); rated++ } }, operations: { count: { run: () => rated } } })])
+    const row = await plur.learn(DEPLOY, { scope: 'global' })
+    const { injection_id } = await plur.inject('database migrations deploys')
+    await plur.feedback(row.id, 'neutral', undefined, { injectionId: injection_id })
+    expect(await plur.callExtension('loop', 'count')).toBe(1)
+  })
+
   it('an extension lists its own partitions', async () => {
     const { value } = await as(async (_m, ctx) => {
       await ctx.records.append('k', 1)
