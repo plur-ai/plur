@@ -98,7 +98,8 @@ const SYNC_PATHS = ['engrams.yaml', 'episodes.yaml', 'candidates.yaml', 'tension
  * Secret-bearing files that must never be tracked. Untracked on every sync, so a
  * repo where an older client already committed one stops carrying it forward.
  * Includes `agent-keystore.json` (an encrypted agent key), `outbox.yaml`
- * (this machine's queue of waiting team saves), and extensions: their code, records and approvals stay on this machine. (Rotating an exposed
+ * (this machine's queue of waiting team saves), and extensions: their code,
+ * records and approvals stay on this machine. (Rotating an exposed
  * token/key and purging git history remain manual, operational steps — code
  * can only stop the bleeding.)
  */
@@ -196,11 +197,12 @@ function stageStoreFiles(root: string): number {
   for (const secret of SECRET_PATHS) {
     gitSafe(['rm', '-r', '--cached', '--ignore-unmatch', '--quiet', '--', secret], root)
   }
-  // A repository set up before outbox.yaml existed does not ignore it.
+  // A repository set up by an older version ignores neither outbox.yaml nor
+  // the lock databases.
   if (gitSafe(['check-ignore', '--quiet', '--no-index', 'outbox.yaml'], root) === null) {
     try {
       mkdirSync(join(root, '.git', 'info'), { recursive: true })
-      appendFileSync(join(root, '.git', 'info', 'exclude'), '\noutbox.yaml\noutbox.yaml.*\n')
+      appendFileSync(join(root, '.git', 'info', 'exclude'), '\noutbox.yaml\noutbox.yaml.*\n*.lockdb\n')
     } catch { /* it is outside the allowlist below either way */ }
   }
   // Root store files (allowlist), EXCEPT `packs` which is staged by its own
