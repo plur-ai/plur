@@ -225,7 +225,7 @@ export async function createServer(plur?: Plur, options?: {
   /** Where the user acts on next steps (`claude-desktop` from `plur-mcp desktop`); worded for it (#1977). */
   host?: RemedyHost
 }): Promise<Server> {
-  const instance = plur ?? new Plur(options?.host ? { remedyHost: options.host } : undefined)
+  const instance = plur ?? new Plur({ configExtensions: true, ...(options?.host ? { remedyHost: options.host } : {}) })
   // Overhaul D2: every write through the MCP server is an agent's, so the
   // pinning policy (`pinning.agents`) applies to it. An embedder that set an
   // actor on the instance it passes keeps its choice.

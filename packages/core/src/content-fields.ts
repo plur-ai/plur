@@ -6,6 +6,7 @@
  *    separately) and PLUR's `_`-prefixed `structured_data` keys.
  * `test/leak-surface.test.ts` checks both engram constructors with a canary per content field.
  */
+import { EXTENSION_SLOT_KEY } from './extensions/slots.js'
 import type { LearnContext } from './types.js'
 import type { Engram } from './schemas/engram.js'
 
@@ -105,6 +106,8 @@ export const PLUR_BOOKKEEPING_KEYS: ReadonlySet<string> = new Set([
   '_outbox', '_routed', '_demoted', '_rescoped_from', '_expiry_extracted',
   // The queued "retire on remote" entry (server id + target url/scope).
   '_retireRemote',
+  // The names of the memory's extension slots (extensions/slots.ts).
+  EXTENSION_SLOT_KEY,
 ])
 
 /** `structured_data` with PLUR's own bookkeeping removed, or undefined if nothing else is in it. */

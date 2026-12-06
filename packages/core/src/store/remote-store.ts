@@ -1294,8 +1294,11 @@ export class RemoteStore {
    *
    * RemoteStore-specific — no file-backed counterpart; requires server support.
    * Used by setPinned, promote, reportFailure for remote routing.
+   * `structured_data` is left out, as in append: it holds PLUR's bookkeeping
+   * and extension slots, which stay on this machine.
    */
-  async patch(id: string, updates: Partial<Engram>): Promise<Engram | null> {
+  async patch(id: string, changes: Partial<Engram>): Promise<Engram | null> {
+    const { structured_data: _local, ...updates } = changes
     const r = await this.fetchBounded(`${this.apiBase}/engrams/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: this.headers({ 'Content-Type': 'application/json' }),

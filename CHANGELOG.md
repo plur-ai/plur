@@ -127,6 +127,20 @@
 
 ### Changes
 
+- **Extensions can be installed and approved (experimental).** `plur extensions
+  add <package>` installs one without running any of its code or scripts.
+  `plur extensions approve <name>` shows its version, its source and what it
+  says it uses, and records your yes for exactly those files, dependencies
+  included: any change to them asks again. PLUR does not enforce what an
+  extension declares; an approved one is a program that runs as you. Also
+  `list`, `disable`, `enable`, `remove`, `purge` and `records`.
+  `PLUR_EXTENSIONS=off` starts PLUR without any. None is loaded in a folder
+  where memory is off or undecided. An extension's records and its data on a
+  memory stay out of packs, shared git remotes, project memory files and team
+  servers. Needs Node.js 22.15 or later. Saving and reading do not call
+  extensions yet.
+- **An approved extension that decides about saves or searches and cannot run
+  refuses them**, with a message naming it and the command to switch it off.
 - **`plur-langchain` works with LangChain 1.x.** New: `PlurMiddleware` (memory in
   an agent, and the model the `plur-router` extension advises, when you map its
   tiers), `PlurStore` (a LangGraph store), `PlurRetriever` and

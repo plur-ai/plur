@@ -122,6 +122,7 @@ describe('every public Plur method in a remote-only folder', () => {
     // `null` = deliberately not called here, with the reason.
     const CALLS: Record<string, unknown[] | null> = {
       close: null, // called last, below
+      extensionProblems: [], countExtensionSlots: ['router'], purgeExtensionSlots: ['router'],
       bindFolder: null, bindFolderPolicy: null, bindFolderUnresolved: null, // change the binding under test
       // Session memory manifest (#1657): ids and hashes only, history metadata only.
       recordRecall: [{ session_id: 'ro-session', ids: [pid], query: 'dentist' }], sessionManifest: ['ro-session'], receiptsConfig: [], injectionBudget: [],
@@ -228,6 +229,8 @@ describe('every public Plur method in a remote-only folder', () => {
       'planRescope', 'applyRescopePlan', 'planEnrichment', 'applyEnrichmentPlan',
       // Pin requests, the pin audit and its apply act on the personal store (overhaul D2, W3).
       'approvePinRequest', 'rejectPinRequest', 'auditPins', 'applyPinAudit',
+      // Extension slots sit on personal rows.
+      'countExtensionSlots', 'purgeExtensionSlots',
     ])
     const unexpected: string[] = []
     const leaks: string[] = []

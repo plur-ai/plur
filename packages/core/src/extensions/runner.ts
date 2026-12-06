@@ -15,6 +15,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { DEADLINE_MISSED, withDeadline } from '../deadline.js'
 import { logger } from '../logger.js'
+import { extensionNameProblem } from './names.js'
+import { policesOf, policyStandIn, registeredHooks } from './policy-fallback.js'
+import { unwritable } from './records.js'
 import { boundedReason, OperationReport } from './report.js'
 import type {
   AfterServeEvent, AfterServeResult, AfterWriteEvent, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent, BeforeWriteResult,
@@ -40,9 +43,6 @@ export const DEFAULT_RANK_CAP = 0.5
 /** The longest context block one extension may add for the model, in characters. */
 export const CONTEXT_MAX_CHARS = 1000
 
-/** Names are a path segment (records) and a result key, and `report` is taken. */
-const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-
 export interface RunnerLog { warning(msg: string): void; info(msg: string): void; debug(msg: string): void }
 
 export interface HookRunnerOptions {
@@ -50,6 +50,8 @@ export interface HookRunnerOptions {
   detachFrom?: ReadonlyArray<AsyncLocalStorage<any>> // eslint-disable-line @typescript-eslint/no-explicit-any
   /** The records an extension gets as `ctx.records`. Absent: records that keep nothing. */
   records?: (extension: string) => ExtensionRecords
+  /** Runs before an extension's `setup`, for example its migration. A failure counts as a failed `setup`. */
+  prepare?: (extension: PlurExtension, options: Record<string, unknown>, log: HookContext['log']) => void | Promise<void>
   log?: RunnerLog
   /** Overrides of `HOOK_LIMITS`, for tests. */
   limits?: Partial<typeof HOOK_LIMITS>
@@ -98,7 +100,7 @@ export function extensionActor(name: string): `extension:${string}` {
 const EMPTY_HINTS: Readonly<Record<string, unknown>> = Object.freeze({})
 
 /** Records that keep nothing: what an extension gets until a records sink is attached. */
-const NO_RECORDS: ExtensionRecords = { append: async () => {}, list: async () => [] }
+const NO_RECORDS: ExtensionRecords = { append: async () => {}, list: async () => [], update: async (_kind, fn) => { await fn([]) }, partition: () => NO_RECORDS }
 
 interface Registered {
   extension: PlurExtension
@@ -147,26 +149,28 @@ export class HookRunner {
   private readonly writing = new AsyncLocalStorage<readonly string[]>()
   /** Extensions whose `setup` failed: none of their hooks run. */
   private readonly failed = new Set<string>()
+  private readonly prepare: HookRunnerOptions['prepare']
+  /** What stands in for an extension that needs local records, in a remote-only folder. */
+  private readonly withoutRecords = new Map<string, PlurExtension | null>()
   private setups: Promise<void> | null = null
 
   /**
    * Refuses a registration core could not run safely: an unknown
-   * `apiVersion`, a name that is not a plain path segment, the reserved name
-   * `report`, a name listed twice, or a `rank_cap` outside 0 to 1.
+   * `apiVersion`, a name that is not a plain path segment or that PLUR uses
+   * itself, a name listed twice, or a `rank_cap` outside 0 to 1.
    */
   constructor(extensions: ReadonlyArray<PlurExtension | ExtensionRegistration>, options?: HookRunnerOptions) {
     this._log = options?.log ?? logger
     this._limits = { ...HOOK_LIMITS, ...options?.limits }
     this.detachFrom = options?.detachFrom ?? []
+    this.prepare = options?.prepare
     const names = new Set<string>()
     for (const entry of extensions) {
       const reg: ExtensionRegistration = isObject(entry) && 'extension' in entry ? entry as ExtensionRegistration : { extension: entry as PlurExtension }
       const extension = reg.extension
       const name = extension?.name
-      if (typeof name !== 'string' || !NAME_PATTERN.test(name)) {
-        throw new Error(`[plur] extension name ${JSON.stringify(name)} is not usable: a name is 1 to 64 letters, digits, ".", "_" or "-", starting with a letter or digit`)
-      }
-      if (name === 'report') throw new Error('[plur] an extension cannot be named "report": that key of result.extensions holds the report')
+      const problem = extensionNameProblem(name)
+      if (problem) throw new Error(`[plur] ${problem}`)
       if (names.has(name)) throw new Error(`[plur] extension "${name}" is listed twice; names are unique`)
       if (extension.apiVersion !== 1) throw new Error(`[plur] extension "${name}" declares apiVersion ${JSON.stringify(extension.apiVersion)}; this core runs apiVersion 1`)
       const cap = reg.rank_cap ?? DEFAULT_RANK_CAP
@@ -226,31 +230,68 @@ export class HookRunner {
   /**
    * Run each extension's `setup` once, in order, before any of its hooks. An
    * extension whose `setup` throws or takes longer than the observer limit is
-   * not loaded: it is logged by name and none of its hooks run.
+   * not loaded: it is logged by name and none of its hooks run. What a policy
+   * extension would have decided is left to its stand-in ({@link policyStandIn}).
    * @internal
    */
   _ready(): Promise<void> {
     return (this.setups ??= (async () => {
       for (const reg of this._registered) {
+        const log = this._hookLog(reg.name)
+        try {
+          const prepared = this.detached(() => this.prepare?.(reg.extension, reg.options, log))
+          if (prepared) await prepared
+        } catch (err) {
+          this.drop(reg, err)
+          continue
+        }
         const setup = reg.extension.setup
         if (typeof setup !== 'function') continue
-        const log = this._hookLog(reg.name)
         const started = this.detached(() => new Promise<void>(resolve => resolve(setup.call(reg.extension, { extension: { name: reg.name, version: reg.extension.version, options: reg.options }, log }))))
         started.catch(() => {})
         try {
           if (await withDeadline(started, this._limits.observerMs) === DEADLINE_MISSED) throw new Error(`setup missed its ${this._limits.observerMs} ms time limit`)
         } catch (err) {
-          this.failed.add(reg.name)
-          this._log.warning(`[plur] extension "${reg.name}" was not loaded: ${errorText(err)}`)
+          this.drop(reg, err)
         }
       }
     })())
   }
 
+  /** An extension that could not start: out, or replaced by its policy stand-in. */
+  private drop(reg: Registered, err: unknown): void {
+    this._log.warning(`[plur] extension "${reg.name}" was not loaded: ${errorText(err)}`)
+    const standIn = this.standIn(reg, `it failed to start: ${errorText(err)}`)
+    if (standIn) reg.extension = standIn
+    else this.failed.add(reg.name)
+  }
+
+  private standIn(reg: Registered, why: string): PlurExtension | null {
+    const { name, version, beforeServeMode } = reg.extension
+    return policyStandIn({ name, version, polices: policesOf(registeredHooks(reg.extension), beforeServeMode) }, why)
+  }
+
+  /**
+   * The extensions as they count for one operation. In a folder that keeps
+   * nothing on this machine, one that needs its records is not loaded.
+   */
+  private present(remoteOnly: boolean): Registered[] {
+    if (!remoteOnly) return this._registered
+    return this._registered.flatMap(reg => {
+      if (reg.extension.needsLocalRecords !== true) return [reg]
+      if (!this.withoutRecords.has(reg.name)) {
+        this._log.warning(`[plur] extension "${reg.name}" is not running here: it needs records on this machine, and this folder keeps nothing here`)
+        this.withoutRecords.set(reg.name, this.standIn(reg, 'it needs records on this machine, and this folder keeps nothing here'))
+      }
+      const extension = this.withoutRecords.get(reg.name)
+      return extension ? [{ ...reg, extension }] : []
+    })
+  }
+
   /** The extensions that have this hook and may run now, in registration order. @internal */
-  _eligible(hook: HookName): Registered[] {
+  _eligible(hook: HookName, remoteOnly: boolean): Registered[] {
     const writing = this.inFlight()
-    return this._registered.filter(r => typeof r.extension.hooks?.[hook] === 'function' && !this.failed.has(r.name) && !writing.includes(r.name))
+    return this.present(remoteOnly).filter(r => typeof r.extension.hooks?.[hook] === 'function' && !this.failed.has(r.name) && !writing.includes(r.name))
   }
 
   /** @internal */
@@ -304,7 +345,7 @@ export class HookOperation {
       actor: input.actor,
       hints: this.hints,
       remoteOnly: input.remoteOnly === true,
-      records: reg.records,
+      records: input.remoteOnly === true ? unwritable(reg.records) : reg.records,
       deadline: { at: limitAt, remainingMs: () => Math.max(0, limitAt - Date.now()) },
       log: this.runner._hookLog(reg.name),
     }
@@ -337,7 +378,7 @@ export class HookOperation {
   async beforeWrite(event: BeforeWriteEvent): Promise<WriteDecision> {
     await this.runner._ready()
     let held: WriteDecision | undefined
-    for (const reg of this.runner._eligible('beforeWrite')) {
+    for (const reg of this.runner._eligible('beforeWrite', this.input.remoteOnly === true)) {
       const out = await this.call<BeforeWriteResult>(reg, 'beforeWrite', event, reg.beforeWriteMs)
       const refuse = (reason: string): WriteDecision => {
         this.report.add('refused', { extension: reg.name, hook: 'beforeWrite', reason })
@@ -364,7 +405,7 @@ export class HookOperation {
   /** Run the observers of one kind, in order. An observer that throws or is late is logged by name and changes nothing. */
   private async observe<R>(hook: 'afterWrite' | 'afterServe' | 'outcome', event: unknown, limit: number | { at: number }, onValue?: (reg: Registered, value: R) => void): Promise<void> {
     await this.runner._ready()
-    for (const reg of this.runner._eligible(hook)) {
+    for (const reg of this.runner._eligible(hook, this.input.remoteOnly === true)) {
       const out = await this.call<R>(reg, hook, event, limit)
       if (out.ok) {
         if (onValue && isObject(out.value)) onValue(reg, out.value as R)
@@ -427,7 +468,7 @@ export class HookOperation {
     if (request.scopes !== undefined) plan.scopes = [...request.scopes]
     if (request.limit !== undefined) plan.limit = request.limit
     if (request.budget !== undefined) plan.budget = request.budget
-    for (const reg of this.runner._eligible('beforeServe')) {
+    for (const reg of this.runner._eligible('beforeServe', this.input.remoteOnly === true)) {
       const narrowed: BeforeServeRequest = { operation: request.operation, task: request.task }
       if (plan.scopes !== undefined) narrowed.scopes = plan.scopes
       if (plan.limit !== undefined) narrowed.limit = plan.limit
@@ -499,7 +540,7 @@ export class HookOperation {
     const total = new Array<number>(pool.length).fill(0)
     let highestCap = 0
     let moved = false
-    for (const reg of this.runner._eligible('rank')) {
+    for (const reg of this.runner._eligible('rank', this.input.remoteOnly === true)) {
       const out = await this.call<RankResult | void>(reg, 'rank', handed, limit)
       if (!out.ok) {
         this.report.add('skipped', { extension: reg.name, hook: 'rank', reason: out.reason })
@@ -560,7 +601,7 @@ export class HookOperation {
     await this.runner._ready()
     const limit = this.serveLimit()
     let kept = [...items]
-    for (const reg of this.runner._eligible('filterServed')) {
+    for (const reg of this.runner._eligible('filterServed', this.input.remoteOnly === true)) {
       const out = await this.call<FilterServedResult | void>(reg, 'filterServed', kept.map(servedView), limit)
       const answer = out.ok ? out.value : undefined
       const remove = isObject(answer) && answer.remove !== undefined ? stringsOf(answer.remove) : []

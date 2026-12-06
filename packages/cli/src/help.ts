@@ -68,6 +68,9 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
     ["init --keep-codex-mcp", "Keep an intentionally older Codex MCP launch entry"],
     ["doctor --codex", "Check Codex MCP version and token forwarding in this environment"],
     ["doctor", "Diagnose Claude Code / Claude Desktop / Cursor / Codex / Antigravity / opencode integration"],
+    ["extensions", "List extensions and whether each runs (PLUR_EXTENSIONS=off runs none)"],
+    ["extensions add <package>", "Install one without running it; then: extensions approve <name>"],
+    ["extensions disable <name>", "Switch one off; also: enable, remove, purge, records"],
     ["rerank-eval", "Per-store reranker self-eval gate (advisory)", "[--reranker <name>] [--sample N] [--seed N] [--force]"],
   ]],
   ["Provenance and integrity", [

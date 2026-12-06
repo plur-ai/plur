@@ -26,6 +26,10 @@ const OTHER_WRITERS = new Set([
   'migrations/runner.ts#setSchemaVersion',
   'plur/provenance-identity.ts#setIdentity',
   'plur/discovery.ts#_updateDismissedScopes',
+  // The extensions list, for `plur extensions`.
+  'extensions/manage.ts#configureExtension',
+  'extensions/manage.ts#setExtensionEnabled',
+  'extensions/manage.ts#removeExtension',
 ])
 
 function sources(dir: string): string[] {

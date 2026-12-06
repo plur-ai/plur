@@ -1,3 +1,4 @@
+import { reattachExtensionSlots } from './extensions/slots.js'
 import * as fs from 'fs'
 import * as path from 'path'
 import * as yaml from 'js-yaml'
@@ -265,6 +266,8 @@ export interface HeldFile {
   staged: string
   /** Records present in the working tree but never committed. */
   held: unknown[]
+  /** Extension slots of records that are committed without them (a `shared` remote), by engram id. */
+  slots?: Record<string, Record<string, unknown>>
 }
 
 /** Recovery file for held records, inside `.git` so no `git add` can ever stage it. */
@@ -406,17 +409,16 @@ export function mergeHeldRecords(current: readonly unknown[], held: readonly unk
 }
 
 /** Held engrams.yaml records for the store at `filePath`, or null (not a synced root / nothing held / unreadable). */
-function heldEngramsFor(filePath: string): unknown[] | null {
+function heldEngramsFor(filePath: string): { held: unknown[]; slots: NonNullable<HeldFile['slots']>; renames: ReadonlyMap<string, string> } | null {
   if (path.basename(filePath) !== 'engrams.yaml') return null
   const root = path.dirname(path.resolve(filePath))
   if (!fs.existsSync(heldRecoveryPath(root))) return null
   try {
-    const held = readHeldRecovery(root)?.find(f => f.file === 'engrams.yaml')?.held ?? null
-    const merged = held ? readHeldMergeRenames(root) : []
-    if (!held || merged.length === 0) return held
+    const file = readHeldRecovery(root)?.find(f => f.file === 'engrams.yaml')
+    if (!file) return null
     // A concluded merge renamed committed engrams: held references follow.
-    const map = new Map(merged.map(r => [r.from, r.to] as const))
-    return held.map(r => renameEngramIdRefs(r, map))
+    const renames = new Map(readHeldMergeRenames(root).map(r => [r.from, r.to] as const))
+    return { held: renames.size > 0 ? file.held.map(r => renameEngramIdRefs(r, renames)) : file.held, slots: file.slots ?? {}, renames }
   } catch (err) {
     logger.warning(`${(err as Error).message}`)
     return null
@@ -579,7 +581,8 @@ export function loadEngrams(filePath: string): Engram[] {
   let heldRenames: IdRename[] = []
   heldMergedPaths.delete(key)
   if (held) {
-    const merged = mergeHeldRecords(entries, held)
+    entries = reattachExtensionSlots(entries, held.slots, held.renames) as typeof entries
+    const merged = mergeHeldRecords(entries, held.held)
     if (merged.held.length > 0) entries = [...entries, ...merged.held]
     heldRenames = merged.renames
     heldMergedPaths.add(key)
