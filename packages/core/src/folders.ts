@@ -8,6 +8,7 @@ import { logger } from './logger.js'
 import { withLock } from './file-lock.js'
 import { atomicWrite } from './atomic-write.js'
 import { ensurePrivateDir, isOwnDir, isPrivateDir } from './private-dir.js'
+import { safeSessionKey } from './session-files.js'
 import { canonicalize, canonicalSpellings, findProjectConfigPath, readProjectConfigFromPath } from './project-config.js'
 import { resolveProjectRemoteFromConfig } from './project-remote.js'
 import { isSharedScope } from './scope-util.js'
@@ -1699,16 +1700,6 @@ function removeLegacyTrustEntryUnlocked(root: string, folder: string, home: stri
 
 /** How long an unconsumed nonce lives if its session never reports its end. */
 export const FOLDER_NONCE_TTL_MS = 24 * 60 * 60 * 1000
-
-/**
- * Same mapping as packages/cli/src/lib/session-key.ts `safeSessionKey`
- * (copied, not imported: the CLI's hooks load that file without core). A
- * parity test holds the two together.
- */
-export function safeSessionKey(sessionId: string): string {
-  const safe = sessionId.replace(/[^A-Za-z0-9_-]/g, '_')
-  return safe || 'unknown'
-}
 
 /**
  * `session_bound`: the nonce works only from the session it was issued in,

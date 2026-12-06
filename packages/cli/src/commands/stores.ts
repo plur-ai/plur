@@ -3,6 +3,7 @@ import { AddRemoteStoreError, redactToken, redactTokenDeep, folderSetOnCommand, 
 import { plurRoot } from '../lib/folder-gate.js'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
+import { readStdin } from '../lib/stdin.js'
 
 const REMOTE_USAGE =
   'Usage: plur stores add --url <url> --scope <scope> (--token <token> | --token-env <VAR> | --token -) [--overwrite-scope]'
@@ -14,12 +15,6 @@ function flagValue(args: string[], name: string): string | undefined {
   if (i === -1) return undefined
   const v = args[i + 1]
   return v === undefined || (v.startsWith('--') && v !== '-') ? '' : v
-}
-
-async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = []
-  for await (const chunk of process.stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-  return Buffer.concat(chunks).toString('utf8')
 }
 
 /**

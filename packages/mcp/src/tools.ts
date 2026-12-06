@@ -1,7 +1,7 @@
-import { existsSync, unlinkSync } from 'fs'
+import { unlinkSync } from 'fs'
 import { join, dirname, resolve } from 'path'
 import { homedir } from 'os'
-import { Plur, semanticSearchNotice, semanticSearchProblem, describeHeldClaims, PLUR_PACKAGE, UPDATE_COMMAND, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, serveMarkFields, serveMarkText, plurRoot, describeLeftovers, PACK_TRUST_NOTE, parseReaders, serveMarks, perSaveRecordsProblem } from '@plur-ai/core'
+import { Plur, semanticSearchNotice, semanticSearchProblem, describeHeldClaims, PLUR_PACKAGE, UPDATE_COMMAND, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, parseReaders, serveMarkFields, serveMarks, serveMarkText, plurRoot, findCheckpoint, linkedSessionKeys, describeLeftovers, PACK_TRUST_NOTE, perSaveRecordsProblem } from '@plur-ai/core'
 import { folderMapAdvice } from './folder-map-advice.js'
 import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from './session-start-budget.js'
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
@@ -4812,22 +4812,9 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
         // Clean up session checkpoint — session ended cleanly
         try {
-          const sessionsDir = join(plurRoot(), 'sessions')
-          // Try session_id first, then CLAUDE_SESSION_ID, then ppid. The
-          // Stop hook writes the checkpoint under safeSessionKey(id), which
-          // REPLACES unsafe characters with '_'; try that form first, then the
-          // stripped form older writers used.
-          const keys = [session_id, process.env.CLAUDE_SESSION_ID, String(process.ppid)]
-            .filter(Boolean)
-            .flatMap(k => [
-              (k!.replace(/[^A-Za-z0-9_-]/g, '_') || 'unknown').slice(0, 64),
-              k!.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
-            ])
-            .filter(Boolean)
-          for (const key of keys) {
-            const cp = join(sessionsDir, `${key}.checkpoint.json`)
-            if (existsSync(cp)) { unlinkSync(cp); break }
-          }
+          // The Stop hook keyed it on the editor's session id; `session_id` is PLUR's.
+          const checkpoint = findCheckpoint(plurRoot(), linkedSessionKeys(plurRoot(), session_id))
+          if (checkpoint) unlinkSync(checkpoint)
         } catch { /* cleanup is best-effort */ }
 
         const status = await plur.status()

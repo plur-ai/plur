@@ -307,10 +307,8 @@ describe('editor hooks where memory is not on', { timeout: 180_000 }, () => {
       for (const extra of hook === 'hook-observe' ? [[], ['--post']] : [[]]) {
         const r = await run([hook, ...extra], { env: { TMPDIR, PLUR_HOOK_HYBRID: 'off' }, input: JSON.stringify(payload(work)) })
         expect(r.status, `${hook}: ${r.stderr}`).toBe(0)
-        if (hook !== 'hook-observe') {
-          expect(r.stdout, hook).not.toContain('slow linker')
-          expect(r.stdout, hook).not.toContain('plur_learn')
-        }
+        expect(r.stdout, hook).not.toContain('slow linker')
+        expect(r.stdout, hook).not.toContain('plur_learn')
         if (state === 'broken map' && /^hook-(inject|codex-inject|cursor-session-start|agy-pre-invocation)$/.test(hook)) {
           // One session id for every editor here, and the notice is said once per session.
           shown += r.stdout

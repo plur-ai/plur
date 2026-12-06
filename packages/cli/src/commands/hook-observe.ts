@@ -1,13 +1,14 @@
-import { mkdirSync, appendFileSync, readSync } from 'fs'
+import { mkdirSync, appendFileSync } from 'fs'
 import { join } from 'path'
 import { plurRoot, detectSecrets } from '@plur-ai/core'
 import { type GlobalFlags } from '../plur.js'
-import { hookFolderPolicy, payloadDir, parsePayload } from '../lib/folder-gate.js'
+import { hookFolderPolicy, payloadDir } from '../lib/folder-gate.js'
+import { readHookPayload } from '../lib/stdin.js'
 
 /**
  * plur hook-observe — log tool calls (Pre/PostToolUse) to ~/.plur/observations/YYYY-MM-DD.jsonl
  * for offline pattern extraction, without relying on the LLM calling plur_learn.
- * Input: hook JSON on stdin. Output: stdin passed through unchanged.
+ * Input: hook JSON on stdin. Output: none.
  * Usage: `hook-observe` (PreToolUse), `--post` (PostToolUse), `--failure` (PostToolUseFailure).
  */
 
@@ -17,25 +18,6 @@ const SKIP_TOOLS = new Set([
   'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop',
   'ToolSearch',
 ])
-
-function readStdinRaw(): string {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    while (true) {
-      try {
-        const n = readSync(0, buf, 0, buf.length, null)
-        if (n === 0) break
-        chunks.push(Buffer.from(buf.subarray(0, n)))
-      } catch {
-        break
-      }
-    }
-    return Buffer.concat(chunks).toString('utf8')
-  } catch {
-    return ''
-  }
-}
 
 /** What is scanned past the kept length, so a token the trim would cut is still whole when scanned. */
 const SCAN_MARGIN = 1024
@@ -66,23 +48,14 @@ function observeValue(v: unknown, maxLen = 200): unknown {
   return v
 }
 
+/** Never prints: an editor reads a hook's stdout as its answer. */
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  const raw = readStdinRaw()
-
-  // Always passthrough stdin to stdout (hook contract)
-  process.stdout.write(raw)
+  const data = readHookPayload()
 
   // No capture unless the folder map says on. Not in a remote-only folder
   // either: an observation keeps tool input (commands, edits) in this
   // machine's store, which such a folder forbids.
-  if (hookFolderPolicy(payloadDir(parsePayload(raw)), flags).mode !== 'on') return
-
-  let data: Record<string, unknown>
-  try {
-    data = raw.trim() ? JSON.parse(raw) : {}
-  } catch {
-    return
-  }
+  if (hookFolderPolicy(payloadDir(data), flags).mode !== 'on') return
 
   const toolName = String(data.tool_name ?? data.name ?? '')
   if (!toolName || SKIP_TOOLS.has(toolName)) return
@@ -95,7 +68,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     ts: new Date().toISOString(),
     event,
     tool: toolName,
-    session: process.env.CLAUDE_SESSION_ID ?? 'unknown',
+    session: data.session_id || process.env.CLAUDE_SESSION_ID || 'unknown',
     cwd: process.cwd(),
   }
 

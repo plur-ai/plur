@@ -116,7 +116,7 @@ describe('sentinel + counters', () => {
 describe('cleanupStaleSessionFiles', () => {
   it('deletes markers past the age limit and keeps fresh ones', () => {
     markSessionStarted(SID)
-    const stale = counterPath(SID, 'a')
+    const stale = counterPath(SID, 'guard-count')
     writeFileSync(stale, '1')
     const old = Date.now() / 1000 - 8 * 24 * 60 * 60
     utimesSync(stale, old, old)

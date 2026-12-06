@@ -654,6 +654,24 @@
   - `@plur-ai/core/shell` exports the functions (`shellArg`, `plurCommand`,
     `escapedText`). `folderQuoted` is removed from `@plur-ai/core`; use
     `shellArg`, which returns null instead of a best-effort string.
+- **Hooks read and answer the editor cleanly.** The tool-call recording hook no
+  longer prints the tool call back as its answer (#1438). A hook that fails after
+  it has answered still delivers the whole answer (#1437), and a malformed
+  message from the editor counts as an empty one instead of stopping the hook
+  (#1448, #1490).
+- **One rule for what a hook session is.** The id the editor sends names it, and
+  nothing else does.
+  - A leftover file of another session no longer stops the first memories of a
+    new one (#1446), and ending a session no longer closes another session's
+    record (#1490).
+  - `plur_session_end` finds and closes the editor session it belongs to, so the
+    next session no longer reports it as ended without a wrap-up (#1345, #1449).
+  - When Claude Code or Codex ends a session, all its temporary files go,
+    including the copy of your latest prompt; the first prompt is kept to 1,000
+    characters and readable only by you (#1444, #1486). A resumed session
+    therefore gets its memories again.
+  - Two prompts sent at once no longer load the memories twice (#1486), and tool
+    calls sent at once get one session reminder, not one each.
 - **A long pasted line no longer stalls learning from your messages.** A 1 MiB
   sentence took minutes in the "X, not Y" check; sentences over 2,000
   characters are now skipped (#1619).

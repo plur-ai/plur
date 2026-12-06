@@ -30,7 +30,7 @@ export function isOwnDir(dir: string): boolean {
 
 /**
  * May the contents of `dir` be believed: {@link isOwnDir}, and no other user
- * can write there. Creates and changes nothing. Windows has no mode bits, so
+ * can write there. What others could plant is never read. Creates and changes nothing. Windows has no mode bits, so
  * only the first half is checked there.
  */
 export function isPrivateDir(dir: string): boolean {

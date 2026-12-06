@@ -255,6 +255,7 @@ try {
   // later writer. Bounded, and immediate when the store is idle.
   if (command.startsWith('hook-')) {
     process.stderr.write(`[plur] ${command} failed: ${err?.message ?? 'unknown error'}\n`)
+    await stdoutFlushed()
     await exitWhenStoreIdle()
   }
   if (shouldOutputJson(flags)) {
