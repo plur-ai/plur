@@ -17,6 +17,7 @@ import { admitWrite, refusalError, type WriteAdmission, type WriteAdmitted, type
 import type {
     LearnContext
 } from '../types.js'
+import { carriedTexts } from '../suppression-store.js'
 import { VALID_ENGRAM_TYPES } from './helpers.js'
 
 import { PinDeniedError } from '../pin-policy.js'
@@ -592,6 +593,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     return admitWrite(request, {
       allowSecrets: this.config.allow_secrets === true,
       offendingForScope: (text, scope) => this._offendingHitsForScope(text, scope),
+      suppressed: (statement, fields) => this._suppressionMatcher()?.find(statement, carriedTexts(fields)) ?? null,
     })
   },
 

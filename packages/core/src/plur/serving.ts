@@ -110,9 +110,11 @@ export function contradictionWinner(a: Engram, b: Engram, scope?: string): Engra
 
 export const servingMethods: ServingMethods & ThisType<Plur> = {
   _serveRequest(purpose: ServePurpose, options?: ServingOptions): ServeRequest {
+    const hidden = this._suppressedRow()
     return {
       purpose,
       nowMs: this._now().getTime(),
+      ...(hidden ? { context: { suppressed: (_scope, _hash, e) => hidden(e) } } : {}),
       ...(options?.scopes !== undefined ? { permittedScopes: options.scopes } : {}),
       options: { includeReplaced: options?.include_replaced === true, includeExpired: options?.include_expired === true },
     }

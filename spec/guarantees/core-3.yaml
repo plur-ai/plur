@@ -1,4 +1,11 @@
 anchors:
+  packages/core/src/write-gate.ts#WritePolicy:
+    kind: guarantee
+    rule: >-
+      A save, in any field, that carries a value the owner forgot by content is refused until the owner lifts it; a
+      close match is saved and reported.
+    tests:
+      - packages/core/test/forget-matching.test.ts
   packages/core/src/reranker-eval.ts#(module):
     kind: guarantee
     rule: a harmful reranker verdict is advisory only and never turns reranking off by itself

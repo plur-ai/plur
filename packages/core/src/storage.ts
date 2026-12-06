@@ -8,6 +8,8 @@ export interface PlurPaths {
   episodes: string
   /** Persisted tension records. */
   tensions: string
+  /** What was forgotten by content, as fingerprints. Not synced. */
+  suppressions: string
   candidates: string
   packs: string
   exchange: string
@@ -31,6 +33,7 @@ export function detectPlurStorage(explicitPath?: string): PlurPaths {
     engrams: join(root, 'engrams.yaml'),
     episodes: join(root, 'episodes.yaml'),
     tensions: join(root, 'tensions.yaml'),
+    suppressions: join(root, 'suppressions.yaml'),
     candidates: join(root, 'candidates.yaml'),
     packs: packsDir,
     exchange: join(root, 'exchange'),

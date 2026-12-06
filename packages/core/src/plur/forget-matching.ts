@@ -1,0 +1,168 @@
+/**
+ * Forget by content (#2021): every memory that carries a value, after a dry
+ * run, and the value is not stored again until the owner lifts that.
+ */
+import { randomBytes } from 'crypto'
+import { activeEmbedderIsRemote, semanticModelState } from '../embeddings.js'
+import type { Plur } from '../index.js'
+import { isOwnerLocked, lockedForgetError, type OwnerConfirmedOption } from '../locked.js'
+import { logger } from '../logger.js'
+import type { Engram } from '../schemas/engram.js'
+import {
+  carriedTexts, comparableWords, loadSuppressions, marksFor, matchValue, MIN_VALUE_LENGTH, sameNumbers, saveSuppressions,
+  suppressionKey, suppressionMatcher, type Suppression, type SuppressionMatcher,
+} from '../suppression-store.js'
+import { withLock } from '../file-lock.js'
+import { cachedFile } from './serving.js'
+
+/** How close in meaning a memory must be to be listed on that alone. */
+const NEAR_MEANING = 0.8
+
+export interface ForgetMatch {
+  id: string
+  statement: string
+  scope: string
+  /** `exact`: it carries the value. `near`: it says something close, and may be another fact. */
+  match: 'exact' | 'near'
+  /** Only the owner can forget it. */
+  locked?: true
+}
+
+export interface ForgetMatchingResult {
+  /** What carries the value now (dry run), or carried it before this call. */
+  matches: ForgetMatch[]
+  /** Ids retired by this call; empty for a dry run. */
+  forgotten: string[]
+  /** Confirmed ids that could not be retired where they are stored, and why. They are no longer given here. */
+  failed: Array<{ id: string; error: string }>
+  /** The id to lift this with. Absent for a dry run. */
+  suppression?: string
+}
+
+/** A suppression as it is shown: what it did, without its fingerprints. */
+export type SuppressionInfo = Omit<Suppression, 'marks'>
+
+export interface ForgetMatchingMethods {
+  /**
+   * Find every memory that carries `value`. Without `ids` this is a dry run
+   * and changes nothing. With `ids` it retires those of the matches (none, for
+   * an empty list) and refuses the value from then on, wherever it appears in
+   * a save. Only a fingerprint of it is kept.
+   */
+  forgetMatching(value: string, options?: OwnerConfirmedOption & { ids?: readonly string[] }): Promise<ForgetMatchingResult>
+
+  /** What was forgotten by content, newest last, lifted ones included. */
+  suppressions(): SuppressionInfo[]
+
+  /** Allow a value forgotten by content to be saved again. What was retired stays retired. Offered at a terminal only. */
+  liftSuppression(id: string): SuppressionInfo
+
+  /** Null when nothing is suppressed. Throws when the list cannot be read. */
+  /** @internal */ _suppressionMatcher(): SuppressionMatcher | null
+
+  /** The read side: true for a row that carries something suppressed. Undefined when nothing is. */
+  /** @internal */ _suppressedRow(): ((e: object) => boolean) | undefined
+}
+
+const matcherAt = cachedFile(suppressionMatcher)
+/** Answers per row, for as long as the same list is in force. */
+const answers = new WeakMap<SuppressionMatcher, WeakMap<object, boolean>>()
+
+export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
+  async forgetMatching(value: string, options?: OwnerConfirmedOption & { ids?: readonly string[] }): Promise<ForgetMatchingResult> {
+    this._remoteOnlyRefuseLocalStore('Forgetting by content')
+    const run = comparableWords(value).join('')
+    if (run.length < MIN_VALUE_LENGTH) {
+      throw new Error(`plur.forgetMatching: name a value of at least ${MIN_VALUE_LENGTH} letters or digits; a shorter one is part of too many other memories`)
+    }
+    // A pack's row is not mine to retire; once the value is suppressed it is not given either.
+    const rows = (await this._loadAllEngrams()).filter(e => e.status !== 'retired' && (e as { _pack?: unknown })._pack === undefined)
+    const close = new Set<string>()
+    if (!(await activeEmbedderIsRemote()) && await semanticModelState() !== 'missing') {
+      for (const hit of await this.similaritySearch(value, { limit: 20, include_replaced: true })) if (hit.score >= NEAR_MEANING) close.add(hit.engram.id)
+    }
+    const found: Array<{ row: Engram; match: 'exact' | 'near' }> = []
+    for (const row of rows) {
+      const texts = [row.statement, ...carriedTexts(row)]
+      const by = texts.map(t => matchValue(value, t))
+      const match = by.includes('exact') ? 'exact' : by.includes('near') || (close.has(row.id) && sameNumbers(value, texts.join('\n'))) ? 'near' : null
+      if (match) found.push({ row, match })
+    }
+    found.sort((a, b) => a.match.localeCompare(b.match))
+    const matches = found.map(({ row, match }): ForgetMatch => ({
+      id: row.id, statement: row.statement, scope: row.scope, match, ...(isOwnerLocked(row) ? { locked: true } : {}),
+    }))
+    if (options?.ids === undefined) return { matches, forgotten: [], failed: [] }
+
+    this._assertWritable()
+    const ids = [...new Set(options.ids)]
+    const unknown = ids.filter(id => !matches.some(m => m.id === id))
+    if (unknown.length > 0) throw new Error(`plur.forgetMatching: ${unknown.join(', ')} not among the matches. Nothing was changed; run it without ids to see them.`)
+    const locked = matches.find(m => m.locked && ids.includes(m.id))
+    if (locked && options.ownerConfirmed !== true) throw lockedForgetError(locked.id, 'forgetting it', this.paths.root)
+
+    const now = this._now().toISOString()
+    const id = `SUP-${now.slice(0, 10)}-${randomBytes(3).toString('hex')}`
+    // First the list, so nothing can save the value again while its memories are being retired.
+    withLock(this.paths.suppressions, () => {
+      const list = loadSuppressions(this.paths.suppressions)
+      const chosen = found.filter(f => ids.includes(f.row.id))
+      saveSuppressions(this.paths.suppressions, [...list, {
+        id, created_at: now, status: 'active', forgotten: ids,
+        kept: matches.filter(m => !ids.includes(m.id)).map(m => m.id),
+        marks: marksFor(suppressionKey(this.paths.suppressions, list.length === 0), value, chosen.map(f => f.row.statement)),
+      }])
+    })
+    const forgotten: string[] = []
+    const failed: ForgetMatchingResult['failed'] = []
+    for (const each of ids) {
+      try {
+        await this.forget(each, `forgotten by content (${id})`, { force: true, ownerConfirmed: options.ownerConfirmed })
+        forgotten.push(each)
+      } catch (err) { failed.push({ id: each, error: (err as Error).message }) }
+    }
+    return { matches, forgotten, failed, suppression: id }
+  },
+
+  suppressions(): SuppressionInfo[] {
+    return loadSuppressions(this.paths.suppressions).map(({ marks: _marks, ...info }) => info)
+  },
+
+  liftSuppression(id: string): SuppressionInfo {
+    this._assertWritable()
+    return withLock(this.paths.suppressions, () => {
+      const list = loadSuppressions(this.paths.suppressions)
+      const found = list.find(s => s.id === id && s.status === 'active')
+      if (!found) throw new Error(`No active suppression ${id}`)
+      Object.assign(found, { status: 'lifted', lifted_at: this._now().toISOString(), marks: [] })
+      saveSuppressions(this.paths.suppressions, list)
+      const { marks: _marks, ...info } = found
+      return info
+    })
+  },
+
+  _suppressionMatcher(): SuppressionMatcher | null {
+    return matcherAt(this.paths.suppressions)
+  },
+
+  _suppressedRow(): ((e: object) => boolean) | undefined {
+    let matcher: SuppressionMatcher | null
+    try { matcher = this._suppressionMatcher() } catch (err) {
+      logger.warning(`[plur] what was forgotten by content is not filtered out of this read: ${(err as Error).message}`)
+      return undefined
+    }
+    if (!matcher) return undefined
+    const list = matcher
+    const known = answers.get(list) ?? new WeakMap<object, boolean>()
+    answers.set(list, known)
+    return e => {
+      let hidden = known.get(e)
+      if (hidden === undefined) {
+        const row = e as { id?: string; statement?: string }
+        hidden = list.hides(row.id ?? '', row.statement ?? '', carriedTexts(e))
+        known.set(e, hidden)
+      }
+      return hidden
+    }
+  },
+}

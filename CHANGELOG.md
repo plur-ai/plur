@@ -26,6 +26,19 @@
 
 ### Privacy
 
+- **Forget a thing, not a memory.** `plur forget --matching "555-0123"` (and
+  `plur_forget` with `matching`) lists every memory that carries a value,
+  however it is punctuated or spelled out, and changes nothing. Confirm the
+  ones to forget with `--ids`, or `--all` for the exact matches
+  (`confirm_ids` in the tool). From then on a save that contains the value is
+  refused, whoever makes it, and a copy that arrives from another device, a
+  pack or a server is not given to your agent. A long number from the value,
+  or a forgotten sentence in another word order, is saved with a warning;
+  other rewordings are not recognised later. PLUR keeps a fingerprint of the
+  value, not the value. `plur forget --suppressions` shows the list;
+  `plur forget --lift <id>`, in a terminal, allows the value again. The list
+  belongs to this machine and is not synced. An ordinary forget blocks
+  nothing. (#2021)
 - **A memory marked private stays on this machine, whichever way it could leave.**
   `plur upload`, a move to a team scope and the queue of waiting team saves
   now skip a memory whose row says `private`, and the team-store client

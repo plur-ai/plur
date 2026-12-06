@@ -49,8 +49,8 @@ export interface SuppressedHash { scope: string; hash: string }
 
 /** Facts about other rows, gathered once per request by the caller. */
 export interface ServeContext {
-  /** True when this stored hash is suppressed in this scope. Matching is the caller's exact hash comparison. */
-  suppressed?: (scope: string, contentHash: string | undefined) => boolean
+  /** True when this memory is suppressed in this scope, by its stored hash or by its text. Matching is the caller's. */
+  suppressed?: (scope: string, contentHash: string | undefined, engram: ServableEngram) => boolean
   /** The same fact as data (exact scope, exact hash), which a storage backend can put in a query. */
   suppressedHashes?: readonly SuppressedHash[]
   /**
@@ -341,12 +341,12 @@ export function compileServe(req: ServeRequest): (e: ServableEngram) => ServeDec
       }
     }
 
-    // 3. Suppressed content, by its stored hash.
+    // 3. Suppressed content.
     const hash: unknown = e.content_hash
     if (!absent(hash) && !isString(hash)) return UNREADABLE
     if (act.suppressed !== 'allow') {
       const h = isString(hash) ? hash : undefined
-      if (suppressedFn !== null && suppressedFn(scope, h)) return REFUSED.suppressed
+      if (suppressedFn !== null && suppressedFn(scope, h, e)) return REFUSED.suppressed
       if (suppressedIn !== null && h !== undefined && suppressedIn.get(scope)?.has(h)) return REFUSED.suppressed
     }
 

@@ -2486,13 +2486,15 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
     {
       name: 'plur_forget',
-      description: 'Use this to retire one engram you name by id or search term — not plur_tensions, which retires the losing side of a recorded contradiction, and not plur_tensions_purge, which only clears conflict markers. The engram is marked no longer active; its history is kept.',
+      description: 'Use this to retire one engram you name by id or search term — not plur_tensions, which retires the losing side of a recorded contradiction, and not plur_tensions_purge, which only clears conflict markers. The engram is marked no longer active; its history is kept. To delete a THING the user names (a phone number, a code) wherever it was saved, pass `matching`: the first call only lists what carries it. Show the user that list, then call again with `confirm_ids`. From then on a save that contains the value is refused; only a fingerprint of it is kept, and only the user can lift that, in a terminal.',
       annotations: { title: 'Forget', destructiveHint: true, idempotentHint: true },
       inputSchema: {
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Exact engram ID to retire' },
           search: { type: 'string', description: 'Search term to find engram to retire' },
+          matching: { type: 'string', description: 'A value to forget wherever it appears, e.g. "555-0123". Give the value itself, not a description of it. Without confirm_ids nothing is changed.' },
+          confirm_ids: { type: 'array', items: { type: 'string' }, description: 'With `matching`: the listed ids the user confirmed.' },
           reason: {
             type: 'string',
             description: 'Why this is being retired. Recorded in the history log and on the engram. Say what changed, not just that something did.',
@@ -2501,6 +2503,17 @@ function getAllToolDefinitions(): ToolDefinition[] {
         },
       },
       handler: async (args, plur) => {
+        if (args.matching !== undefined) {
+          const ids = args.confirm_ids as string[] | undefined
+          const result = await plur.forgetMatching(args.matching as string, ids ? { ids } : undefined)
+          if (!ids) {
+            return {
+              dry_run: true, matches: result.matches, count: result.matches.length,
+              message: 'Nothing was changed. Show the user these memories ("near" ones may be other facts) and call again with confirm_ids. After that a save that contains the value is refused.',
+            }
+          }
+          return { success: result.failed.length === 0, forgotten: result.forgotten, ...(result.failed.length > 0 ? { failed: result.failed } : {}), suppression: result.suppression }
+        }
         if (args.id) {
           const scope = args.scope as string | undefined
           // rowForChange resolves first-match-wins across stores, so on a colliding
@@ -2539,7 +2552,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             error: `${matches.length} matches. Specify exact ID.`,
           }
         }
-        throw new Error('Provide either id or search parameter')
+        throw new Error('Provide either id, search or matching parameter')
       },
     },
 

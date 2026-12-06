@@ -1,3 +1,4 @@
+import { confirmOwner, plurCommand } from '@plur-ai/core'
 import { withLockedConfirmation } from '../lib/locked-confirm.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
@@ -7,18 +8,66 @@ import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../o
  * `exit(1)`s on any unlisted flag rather than going ahead with a silent
  * misunderstanding. Every flag the parser below handles must be listed here.
  */
-export const FLAGS_WITH_VALUES = ['--reason', '--scope']
+export const FLAGS_WITH_VALUES = ['--reason', '--scope', '--matching', '--ids', '--lift']
 
-export const FLAGS = ['--search', '--reason', '--force', '--scope']
+export const FLAGS = ['--search', '--reason', '--force', '--scope', '--matching', '--ids', '--all', '--suppressions', '--lift']
 
 /** `warnings` only when there are any, so an ordinary retire prints what it always did. */
 const withWarnings = (w: string[]): { warnings?: string[] } => w.length > 0 ? { warnings: w } : {}
 /** A warning changes what the reader should do next — never suppressed by --quiet. */
 const printWarnings = (w: string[]): void => { for (const line of w) outputText(`  Warning: ${line}`) }
 
-const USAGE = 'Usage: plur forget <id-or-search> [--search] [--reason <reason>] [--scope <scope>]'
+const USAGE = `Usage: plur forget <id-or-search> [--search] [--reason <reason>] [--scope <scope>]
+       plur forget --matching <value>                          list every memory that carries a value; changes nothing
+       plur forget --matching <value> --ids <id,id> | --all    forget those (--all: the exact matches), and refuse the value from now on
+       plur forget --suppressions | --lift <id>                show, or lift, what is refused`
+
+/** Forget by content, and the list it leaves. */
+async function runByContent(args: string[], flags: GlobalFlags): Promise<void> {
+  const value = (flag: string): string | undefined => { const i = args.indexOf(flag); return i === -1 ? undefined : args[i + 1] }
+  const json = shouldOutputJson(flags)
+  if (args.includes('--suppressions')) {
+    const list = createPlur(flags, { readonly: true }).suppressions()
+    if (json) return outputJson({ suppressions: list, count: list.length })
+    if (list.length === 0) return outputText('Nothing was forgotten by content.')
+    for (const s of list) outputText(`${s.id}  ${s.status}  ${s.created_at.slice(0, 10)}  ${s.forgotten.length} forgotten, ${s.kept.length} kept`)
+    return
+  }
+  const lift = value('--lift')
+  if (lift !== undefined) {
+    const plur = createPlur(flags)
+    const answer = await confirmOwner({
+      what: `Lifting ${lift}`,
+      because: 'the owner asked for that value to stay forgotten',
+      byHand: `Nothing was changed. Run this yourself in a terminal: ${plurCommand(['forget', '--lift', lift], { store: plur.getStorageRoot() }) ?? 'plur forget --lift <id>'}`,
+      question: `Allow what ${lift} keeps out to be saved again? Type yes to continue: `,
+    })
+    if (!answer.confirmed) exit(1, answer.reason === 'refused' ? answer.refusal.message : `${lift} was not lifted: not confirmed.`)
+    const lifted = plur.liftSuppression(lift)
+    return json ? outputJson({ success: true, lifted }) : outputInfo(`Lifted ${lift}. What was forgotten stays forgotten; it can be saved again.`, flags)
+  }
+  const matching = value('--matching')
+  if (!matching) exit(1, USAGE)
+  const plur = createPlur(flags)
+  const listed = value('--ids')?.split(',').map(s => s.trim()).filter(Boolean)
+  const preview = await plur.forgetMatching(matching)
+  const ids = args.includes('--all') ? preview.matches.filter(m => m.match === 'exact').map(m => m.id) : listed
+  if (ids === undefined) {
+    if (json) return outputJson({ dry_run: true, matches: preview.matches, count: preview.matches.length })
+    for (const m of preview.matches) outputText(`${m.match.padEnd(5)}  ${m.id}  ${m.statement}${m.locked ? ' [locked]' : ''}`)
+    outputText(preview.matches.length === 0 ? 'No memory carries it.' : 'Nothing was changed. Choose with --ids <id,id>, or --all for the exact matches.')
+    outputText('Once confirmed, a save that contains the value is refused until you lift that. Only a fingerprint of it is kept.')
+    return
+  }
+  const result = await withLockedConfirmation(ownerConfirmed => plur.forgetMatching(matching, { ids, ownerConfirmed }))
+  if (result.failed.length > 0) process.exitCode = 1
+  if (json) return outputJson({ success: result.failed.length === 0, forgotten: result.forgotten, failed: result.failed, suppression: result.suppression })
+  outputInfo(`Forgotten: ${result.forgotten.length}. The value is refused from now on (${result.suppression}).`, flags)
+  for (const f of result.failed) outputText(`  Not retired where it is stored: ${f.id}: ${f.error}`)
+}
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
+  if (args.some(a => ['--matching', '--suppressions', '--lift'].includes(a))) return await runByContent(args, flags)
   const plur = createPlur(flags)
 
   let target = ''
