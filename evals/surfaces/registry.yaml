@@ -1,0 +1,1432 @@
+# Every way to write a memory, read one back, or send data off this machine,
+# and which "never / every / whichever way" promises are proven for it.
+#
+# The LIST of items is not written here by choice: it is enumerated from the
+# code by evals/helpers/surfaces.ts. This file CLASSIFIES each item, by hand.
+# evals/surfaces/surfaces.unit.test.ts fails, naming the item, when the code
+# has an item this file lacks (unclassified), or this file names one the code
+# no longer has (stale). Add or remove the entry; do not edit the enumerator
+# to make the test pass.
+#
+# Per item:
+#   kind     write   creates or changes a memory (or an episode, a pack, a contradiction record)
+#            read    hands stored memories back to a person or an agent
+#            egress  sends data off this machine, or serves it to another process
+#            other   none of these (settings, status, folder decisions); needs no statuses
+#   what     one plain line
+#   adapter  write and read items only: "yes" = evals/helpers/surface-paths.ts can drive it in
+#            forEachWritePath / forEachReadPath; "todo" = not yet
+#   promises one status per promise group below that is about this kind of path:
+#            "covered-by: <eval file>"   that eval drives THIS path and asserts the promise on it
+#            "not-covered"               no eval does. An honest gap, allowed, and counted.
+#            "out-of-scope: <reason>"    the promise cannot be about this path, and why
+#
+# Rules for whoever edits this:
+#   * "covered-by" names an eval that calls this very path. An eval that proves the
+#     promise through another path does not cover this one. The self-test checks the
+#     file exists and names the method, tool or command.
+#   * When unsure between not-covered and out-of-scope, write not-covered. Out of scope
+#     is a decision about what the promise means; that is the owner's.
+#   * An item with one name that is several kinds (session start reads, and also sends
+#     queued saves) takes the kind of its main job; say the rest in "what".
+#   * Egress sites are places in the code, not user actions: one site serves many
+#     paths. "covered-by" on a site means an eval would see any traffic through it,
+#     for the paths that eval drives; which paths those are is on the write and read items.
+#
+# Not in this list, because nothing enumerates them yet: the plugin packages that call
+# the engine in process (claw, opencode, dsh), the Python packages (hermes, the SDK,
+# langchain), which shell out to the CLI, and the subcommands inside one CLI command
+# (plur packs install / export / remove are one item, cli.packs). Their own network
+# use IS scanned (egress.* covers every TypeScript package under packages/).
+version: 1
+
+groups:
+  PRV-1:
+    promises: [PRV-1]
+    sentence: A memory I mark private is never sent to a team server, whichever way it is saved.
+    applies_to: [write, egress]
+    not_applicable:
+      read: a read saves nothing; what it may send to a team server is the search question, not a stored memory
+  FGT-1/REC-4:
+    promises: [FGT-1, REC-4]
+    sentence: A memory I forgot never comes back when I search, whichever search I use, and no longer reaches my agent in search or at session start.
+    applies_to: [read]
+    not_applicable:
+      write: a save hands no stored memory back (the ways to forget, and the saves that do answer with stored memories, carry a status of their own)
+      egress: the promise is about what comes back to me and my agent, not about what is sent out
+  INJ-4:
+    promises: [INJ-4]
+    sentence: A memory waiting for my approval is never given to my agent, but I can still find it by searching.
+    applies_to: [read]
+    not_applicable:
+      write: a save gives the agent nothing (the ways to save a memory as waiting for approval carry a status of their own)
+      egress: the promise is about what my agent is given, not about what is sent out
+  OFF-1:
+    promises: [OFF-1]
+    sentence: In a folder where I turned memory off, nothing is read from or written to memory, including team servers.
+    applies_to: [write, read, egress]
+  TEAM-5:
+    promises: [TEAM-5]
+    sentence: With no internet at all, I can still save and find memories; PLUR tries the network at most once (the update check), and when that cannot connect it assumes it is offline and makes no further call.
+    applies_to: [write, read, egress]
+
+# Reasons used many times below, written once.
+reasons:
+  engine_off: &engine_off "out-of-scope: the engine has no folder switch of its own; the MCP server, the hooks and the CLI decide before they call it, so OFF-1 is proven or not on those paths"
+  episodes: &episodes "out-of-scope: returns episodes, not memories; forgetting and drafts apply to memories"
+
+items:
+
+  # ---- The Plur class (packages/core/src): public methods and getters: write ----
+  plur.primaryStore:
+    kind: write
+    what: "Getter that hands out the raw primary store; its save and remove run with none of the checks of learn."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.learn:
+    kind: write
+    what: "Save one memory to the local store, or queue it for the team store its scope names."
+    adapter: yes
+    note: "FGT-1/REC-4: the answer of a save carries previews of the nearest stored memories; no eval checks a forgotten one is not among them."
+    promises:
+      PRV-1: "covered-by: evals/privacy/test_promise_PRV1_private_never_sent.test.ts"
+      FGT-1/REC-4: not-covered
+      INJ-4: "covered-by: evals/inject/test_promise_INJ4_draft_not_given_but_searchable.test.ts"
+      OFF-1: *engine_off
+      TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
+  plur.learnRouted:
+    kind: write
+    what: "Save one memory and wait for the team store, so the answer carries the server id (the path the MCP server and the CLI use)."
+    adapter: yes
+    promises:
+      PRV-1: "covered-by: evals/privacy/test_promise_PRV1_private_never_sent.test.ts"
+      FGT-1/REC-4: not-covered
+      INJ-4: not-covered
+      OFF-1: *engine_off
+      TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
+  plur.learnAsync:
+    kind: write
+    what: "Save one memory after asking a model whether it duplicates an existing one; the prompt contains stored statements."
+    adapter: yes
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.learnBatch:
+    kind: write
+    what: "Save many memories in one call, with the same duplicate check as learnAsync."
+    adapter: yes
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.feedback:
+    kind: write
+    what: "Rate a memory; changes its strength and, for a team memory, posts the rating to the team server."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.saveMetaEngrams:
+    kind: write
+    what: "Save extracted meta-memories (patterns found across memories)."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.updateEngram:
+    kind: write
+    what: "Overwrite an existing memory by id, locally or on the team server that holds it."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.updateEngramAsync:
+    kind: write
+    what: "Overwrite an existing memory by id and wait for the team server."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.setPinned:
+    kind: write
+    what: "Pin or unpin a memory (pinned memories are always given to the agent)."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.setPinnedAsync:
+    kind: write
+    what: "Pin or unpin a memory and wait for the team server."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.repairContentHashes:
+    kind: write
+    what: "Recompute stored content hashes that no longer match their statement (changes rows when apply is set)."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.forget:
+    kind: write
+    what: "Retire a memory, locally or on the team server that holds it."
+    adapter: todo
+    promises:
+      PRV-1: not-covered
+      FGT-1/REC-4: "covered-by: evals/forget/test_promise_FGT1_forgotten_never_reaches_agent.test.ts"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.rescope:
+    kind: write
+    what: "Move a memory to another scope; moving it into a team scope sends it to that team server."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.applyRescopePlan:
+    kind: write
+    what: "Apply a reviewed plan that moves many global memories into scopes."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.compact:
+    kind: write
+    what: "Delete retired memories from storage for good."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.capture:
+    kind: write
+    what: "Save an episode (what happened in a session) to the timeline."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.ingest:
+    kind: write
+    what: "Extract memory candidates from a text by rules and, when asked, save them."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.installPack:
+    kind: write
+    what: "Install a pack of memories from a folder or an https archive."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.uninstallPack:
+    kind: write
+    what: "Remove an installed pack and its memories."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.episodeToEngram:
+    kind: write
+    what: "Turn a captured episode into a lasting memory."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.reportFailure:
+    kind: write
+    what: "Record that a how-to memory failed; with a model, rewrite the memory (the model is sent its text)."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.recordTensions:
+    kind: write
+    what: "Store contradiction records found between pairs of memories."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.confirmTension:
+    kind: write
+    what: "Mark a contradiction record as real."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.dismissTension:
+    kind: write
+    what: "Mark a contradiction record as a false alarm."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.resolveTension:
+    kind: write
+    what: "Settle a contradiction by retiring the losing memory."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.purgeTensions:
+    kind: write
+    what: "Strip old conflict markers from every local memory."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.beginChange:
+    kind: write
+    what: "Start an undoable bulk change: the caller is handed the whole store to rewrite."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.undoChange:
+    kind: write
+    what: "Undo a journalled bulk change, putting back rows it removed or changed."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.redactChangeJournal:
+    kind: write
+    what: "Erase the copies of given memories that the undo journal keeps."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.consolidateApply:
+    kind: write
+    what: "Apply a reviewed plan that merges near-copies and retires the rest."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.approvePinRequest:
+    kind: write
+    what: "Approve a pin an agent asked for."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.rejectPinRequest:
+    kind: write
+    what: "Reject a pin an agent asked for."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.setPinPriority:
+    kind: write
+    what: "Set how early a pinned memory is loaded."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.applyPinAudit:
+    kind: write
+    what: "Apply a reviewed pin audit: unpin some pins and store short forms."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.applyEnrichmentPlan:
+    kind: write
+    what: "Apply labels a model proposed for memories."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+
+  # ---- The Plur class (packages/core/src): public methods and getters: read ----
+  plur.sessionManifest:
+    kind: read
+    what: "Which memories were in one session's context, with hashes."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.wouldDeduplicate:
+    kind: read
+    what: "Say which stored memory a save would resolve to, without saving."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.nearDuplicates:
+    kind: read
+    what: "The stored memories closest to one just saved, with a preview of each."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.recall:
+    kind: read
+    what: "Keyword search over memories."
+    adapter: yes
+    promises:
+      FGT-1/REC-4: "covered-by: evals/recall/test_promise_REC4_forgotten_never_returns.test.ts"
+      INJ-4: "covered-by: evals/inject/test_promise_INJ4_draft_not_given_but_searchable.test.ts"
+      OFF-1: *engine_off
+      TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
+  plur.recallWithMeta:
+    kind: read
+    what: "Keyword search that also reports what the team servers answered."
+    adapter: yes
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.recallAsync:
+    kind: read
+    what: "Search filtered by a model the caller supplies; the model is sent the query and candidate memories."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.recallSemantic:
+    kind: read
+    what: "Meaning search with the local embedding model."
+    adapter: yes
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.recallHybrid:
+    kind: read
+    what: "Keyword and meaning search merged (the default search)."
+    adapter: yes
+    promises:
+      FGT-1/REC-4: "covered-by: evals/recall/test_promise_REC4_forgotten_never_returns.test.ts"
+      INJ-4: "covered-by: evals/inject/test_promise_INJ4_draft_not_given_but_searchable.test.ts"
+      OFF-1: *engine_off
+      TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
+  plur.recallHybridWithMeta:
+    kind: read
+    what: "The default search, plus whether the meaning model took part."
+    adapter: yes
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.similaritySearch:
+    kind: read
+    what: "Embedding-only search that returns similarity scores."
+    adapter: yes
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.recallExpanded:
+    kind: read
+    what: "Search with the query first expanded by a model the caller supplies."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.recallAutoSearch:
+    kind: read
+    what: "Search that picks a strategy by itself and reports which."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.getById:
+    kind: read
+    what: "Fetch one memory by id whatever its status (retired ones included)."
+    adapter: todo
+    note: "Answers whatever the status, retired included, by design. Whether FGT-1 is meant to reach a fetch by id is the owner's decision; until then it is a gap, not out of scope."
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.getByIds:
+    kind: read
+    what: "Fetch several memories by id, from the local store, other stores and packs."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.list:
+    kind: read
+    what: "List every active memory, optionally by scope or domain."
+    adapter: yes
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.listOutbox:
+    kind: read
+    what: "The memories queued for a team server."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.inject:
+    kind: read
+    what: "Choose the memories an agent is given for a task, by keywords, within a size budget."
+    adapter: yes
+    promises:
+      FGT-1/REC-4: "covered-by: evals/forget/test_promise_FGT1_forgotten_never_reaches_agent.test.ts"
+      INJ-4: "covered-by: evals/inject/test_promise_INJ4_draft_not_given_but_searchable.test.ts"
+      OFF-1: *engine_off
+      TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
+  plur.injectHybrid:
+    kind: read
+    what: "Choose the memories an agent is given for a task, by keywords and meaning."
+    adapter: yes
+    promises:
+      FGT-1/REC-4: "covered-by: evals/forget/test_promise_FGT1_forgotten_never_reaches_agent.test.ts"
+      INJ-4: "covered-by: evals/inject/test_promise_INJ4_draft_not_given_but_searchable.test.ts"
+      OFF-1: *engine_off
+      TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
+  plur.listPinned:
+    kind: read
+    what: "List the pinned memories."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.listUploadCandidates:
+    kind: read
+    what: "Local memories that could be offered for upload to a team scope."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.planRescope:
+    kind: read
+    what: "Propose a scope for every global memory (changes nothing)."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.timeline:
+    kind: read
+    what: "Read captured episodes."
+    adapter: todo
+    promises: {FGT-1/REC-4: *episodes, INJ-4: *episodes, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.getEngramHistory:
+    kind: read
+    what: "Every recorded event for one memory (created, changed, forgotten)."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.receipt:
+    kind: read
+    what: "Counted report of what memory retrieved over time."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.listTensions:
+    kind: read
+    what: "Stored contradiction records."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.listChanges:
+    kind: read
+    what: "Every journalled bulk change; the journal keeps full copies of the rows it touched."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.getChange:
+    kind: read
+    what: "One journalled bulk change with its row copies."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.consolidatePlan:
+    kind: read
+    what: "Find clusters of near-copies and propose merges (changes nothing)."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.pendingPinRequests:
+    kind: read
+    what: "Memories waiting for the owner to approve a pin."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.pinFitReport:
+    kind: read
+    what: "The pinned memories against their share of the budget."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+
+  # ---- The Plur class (packages/core/src): public methods and getters: egress ----
+  plur.writeProvenance:
+    kind: egress
+    what: "Build a where-it-came-from record for a memory and hand it to a store, which may be remote."
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.sync:
+    kind: egress
+    what: "Git sync of the store folder: commit, pull and push to the configured repository."
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.flushOutbox:
+    kind: egress
+    what: "Send the memories queued for team servers."
+    promises:
+      PRV-1: "covered-by: evals/privacy/test_promise_PRV1_private_never_sent.test.ts"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.uploadLocal:
+    kind: egress
+    what: "Queue chosen local memories for a team server."
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.exportPack:
+    kind: egress
+    what: "Write chosen memories to a pack folder for sharing."
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.registerEnterpriseServer:
+    kind: egress
+    what: "Register a company server as one store entry."
+    promises:
+      PRV-1: "out-of-scope: writes config; any request is the identity check; no memory is in the request"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.addRemoteStore:
+    kind: egress
+    what: "Register a team store after asking the server who the token is."
+    promises:
+      PRV-1: "out-of-scope: asks the server who the token is (GET /api/v1/me); no memory is in the request"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.verifyRemoteStore:
+    kind: egress
+    what: "Check a team store URL, token and scope against the server without registering."
+    promises:
+      PRV-1: "out-of-scope: asks the server who the token is; no memory is in the request"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.listStoresAsync:
+    kind: egress
+    what: "List stores with counts, loading each team store to count it."
+    promises:
+      PRV-1: "out-of-scope: downloads team memories to count them; no memory is in the request"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.warmRemoteCaches:
+    kind: egress
+    what: "Load every team store's memories into memory ahead of use."
+    promises:
+      PRV-1: "out-of-scope: downloads team memories; no memory is in the request"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.discoverRemoteScopes:
+    kind: egress
+    what: "Ask each team server which scopes the token may use."
+    promises:
+      PRV-1: "out-of-scope: asks each server who the token is; no memory is in the request"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.refreshServerScopes:
+    kind: egress
+    what: "Refresh the cached scope list of each company server."
+    promises:
+      PRV-1: "out-of-scope: asks each server who the token is; no memory is in the request"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.checkServerStores:
+    kind: egress
+    what: "Diagnose each company server: reachability and write permission per scope."
+    promises:
+      PRV-1: "out-of-scope: asks the server about scopes and write permission; no memory is in the request"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.checkRemoteHealth:
+    kind: egress
+    what: "Probe each team server credential."
+    promises:
+      PRV-1: "out-of-scope: asks each server who the token is; no memory is in the request"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.registerDiscoveredScopes:
+    kind: egress
+    what: "Register every scope the server says the token may use."
+    promises:
+      PRV-1: "out-of-scope: asks each server who the token is; no memory is in the request"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.offerableScopes:
+    kind: egress
+    what: "Scopes the token may use that are not registered yet (asks the server)."
+    promises:
+      PRV-1: "out-of-scope: asks each server who the token is; no memory is in the request"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.registerScope:
+    kind: egress
+    what: "Register one scope the server says the token may use."
+    promises:
+      PRV-1: "out-of-scope: asks the server who the token is; no memory is in the request"
+      OFF-1: *engine_off
+      TEAM-5: not-covered
+  plur.auditPins:
+    kind: egress
+    what: "Send the pinned memories to a model the caller supplies and collect a proposal."
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.planEnrichment:
+    kind: egress
+    what: "Send every active, unlabelled local memory to a model the caller supplies and collect labels."
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+
+  # ---- The Plur class (packages/core/src): public methods and getters: other ----
+  plur.close: {kind: other, what: "Detach from a shared store this instance does not own."}
+  plur.storageRoot: {kind: other, what: "Getter: the store folder."}
+  plur.defaultActor: {kind: other, what: "Getter: who this instance writes for by default."}
+  plur.remedyHost: {kind: other, what: "Getter: where the user acts on next steps (terminal or desktop app)."}
+  plur.recordRecall: {kind: other, what: "Note what a search returned to a session, for the session manifest."}
+  plur.receiptsConfig: {kind: other, what: "Where session manifests are anchored (off unless turned on)."}
+  plur.verifyManifest: {kind: other, what: "Re-hash the memories a manifest lists against this store."}
+  plur.backendSelection: {kind: other, what: "Which storage backend was chosen and why."}
+  plur.injectionBudget: {kind: other, what: "The configured size budget for what an agent is given."}
+  plur.provenanceFor: {kind: other, what: "Build the source entry appended to a memory on write."}
+  plur.identity: {kind: other, what: "Who new memories are attributed to."}
+  plur.setIdentity: {kind: other, what: "Set or clear who new memories are attributed to."}
+  plur.getScopeMetadata: {kind: other, what: "Description of one scope from config."}
+  plur.listScopeMetadata: {kind: other, what: "Descriptions of all scopes from config."}
+  plur.previewAutoRoute: {kind: other, what: "Say where an unscoped save would be filed, without saving."}
+  plur.suggestScope: {kind: other, what: "Rank registered scopes for a statement (no network)."}
+  plur.getScopeRoutingConfig: {kind: other, what: "The scope routing settings."}
+  plur.dedupScopeFor: {kind: other, what: "The scope a save would land in and whether it would match an existing row."}
+  plur.deliveryOf: {kind: other, what: "Where a finished save went (local, queued, delivered)."}
+  plur.readIdFor: {kind: other, what: "The id to use to read back a memory a save returned."}
+  plur.rerankerSelfEval: {kind: other, what: "Test the reranking model on probes built from this store (local model)."}
+  plur.rerankerEvalStatus: {kind: other, what: "The cached verdict of the reranker self-test."}
+  plur.checkRerankerFit: {kind: other, what: "Probe whether the reranking model separates this store's memories."}
+  plur.embedderStatus: {kind: other, what: "Whether the embedding model is available."}
+  plur.resetEmbedder: {kind: other, what: "Forget a cached embedding model failure."}
+  plur.rerankerStatus: {kind: other, what: "Reranking model counters and last failure."}
+  plur.resetReranker: {kind: other, what: "Forget cached reranking model state."}
+  plur.ready: {kind: other, what: "Wait for work the constructor started."}
+  plur.remoteHealthStatePath: {kind: other, what: "Path of the file that remembers which team servers are down."}
+  plur.outboxIdMapPath: {kind: other, what: "Path of the file mapping local ids to server ids."}
+  plur.outboxClaimsDir: {kind: other, what: "Folder of the per-memory send claims."}
+  plur.syncStatus: {kind: other, what: "Git status of the store folder (no changes)."}
+  plur.outboxCount: {kind: other, what: "How many memories wait for a team server."}
+  plur.outboxClaimsProblem: {kind: other, what: "Why the send-claims folder cannot be written, if it cannot."}
+  plur.outboxSummary: {kind: other, what: "Counts of queued memories by state."}
+  plur.remoteStoreStatus: {kind: other, what: "Which team servers this process saw failing."}
+  plur.noteRemoteHostReachable: {kind: other, what: "Record that a team server just answered."}
+  plur.remoteEndpointTokenConflicts: {kind: other, what: "Team server URLs configured with more than one token."}
+  plur.injectionSettings: {kind: other, what: "The injection settings with defaults applied."}
+  plur.hardTierCap: {kind: other, what: "Size cap of the hard pinned tier."}
+  plur.pinnedQuota: {kind: other, what: "How the pinned share of the budget is used."}
+  plur.reindex: {kind: other, what: "Rebuild the search index from the YAML file."}
+  plur.reindexAsync: {kind: other, what: "Rebuild the search index and wait."}
+  plur.lastIndexError: {kind: other, what: "The last background index failure."}
+  plur.waitForIndex: {kind: other, what: "Wait for background index work."}
+  plur.previewPack: {kind: other, what: "Show a pack's manifest, memories and security scan before installing."}
+  plur.listPacks: {kind: other, what: "List installed packs."}
+  plur.migratePackIntegrity: {kind: other, what: "Re-baseline installed packs' integrity hashes."}
+  plur.getStorageRoot: {kind: other, what: "The store folder."}
+  plur.status: {kind: other, what: "Counts and health of the store."}
+  plur.suppressedTensionPairKeys: {kind: other, what: "Pairs a contradiction scan must skip."}
+  plur.hasUnresolvedTension: {kind: other, what: "Whether a memory is part of an open contradiction."}
+  plur.getTensionsConfig: {kind: other, what: "Contradiction scan settings."}
+  plur.statConfigMtime: {kind: other, what: "When config.yaml last changed."}
+  plur.ignoredDuplicateStores: {kind: other, what: "Store entries in config that are ignored as duplicates."}
+  plur.removeDuplicatePrimaryStores: {kind: other, what: "Remove config entries that name the primary file."}
+  plur.reloadConfigIfChanged: {kind: other, what: "Reload config.yaml if it changed."}
+  plur.persistStores: {kind: other, what: "Write a new stores list to config.yaml."}
+  plur.mergeStoresForWriteback: {kind: other, what: "Merge store entries onto the raw config so unknown fields survive."}
+  plur.addStore: {kind: other, what: "Register a store in config: a local file, or a team server by URL and token."}
+  plur.autoDiscoveryEnabled: {kind: other, what: "Whether this instance looks for project stores from the working folder."}
+  plur.isDirectoryTrusted: {kind: other, what: "Whether a folder was explicitly trusted."}
+  plur.trustDirectory: {kind: other, what: "Trust a folder."}
+  plur.untrustDirectory: {kind: other, what: "Stop trusting a folder."}
+  plur.listTrustedDirectories: {kind: other, what: "Folders explicitly trusted."}
+  plur.coveringTrustedAncestor: {kind: other, what: "The trusted folder that covers a given one."}
+  plur.resolveFolderPolicy: {kind: other, what: "What PLUR does in a folder: on, off, ask, remote-only."}
+  plur.gitScopeSources: {kind: other, what: "Scopes derived from the folder's git remote."}
+  plur.folderDefaultScope: {kind: other, what: "The scope a folder saves to by default."}
+  plur.serverSessionLines: {kind: other, what: "Cached one-line status of each company server."}
+  plur.bindFolder: {kind: other, what: "Bind this instance to a folder's decision."}
+  plur.bindFolderPolicy: {kind: other, what: "Bind this instance to an already resolved folder decision."}
+  plur.bindFolderUnresolved: {kind: other, what: "Bind to a folder whose decision could not be read: nothing is read or written."}
+  plur.remoteOnlyFolder: {kind: other, what: "The remote-only folder this instance is bound to."}
+  plur.listFolders: {kind: other, what: "The folder map entries."}
+  plur.setFolder: {kind: other, what: "Record a decision for a folder."}
+  plur.removeFolder: {kind: other, what: "Remove a folder's entry."}
+  plur.issueFolderNonce: {kind: other, what: "Issue a one-use code for answering the folder question."}
+  plur.endFolderNonceSession: {kind: other, what: "Expire a session's folder codes."}
+  plur.notNowFolder: {kind: other, what: "Answer \"not now\" to the folder question."}
+  plur.autoDiscoverStores: {kind: other, what: "Register project stores found on the way up from the working folder."}
+  plur.pendingProjectStores: {kind: other, what: "Project stores that would be registered."}
+  plur.skippedProjectStores: {kind: other, what: "Project stores found but not registered."}
+  plur.listStores: {kind: other, what: "List configured stores with counts from what is already loaded."}
+  plur.getWritableRemoteScopes: {kind: other, what: "Team scopes this install can write to, from config."}
+  plur.remoteEndpointTokenGroups: {kind: other, what: "Distinct URL and token pairs among team stores."}
+  plur.remoteTokenExpiries: {kind: other, what: "When each team token expires, read locally from the token."}
+  plur.dismissScope: {kind: other, what: "Stop offering a scope for registration."}
+  plur.reofferScopes: {kind: other, what: "Offer dismissed scopes again."}
+  plur.getDismissedScopes: {kind: other, what: "Scopes dismissed from the offer."}
+  plur.persistDismissedScopes: {kind: other, what: "Write the dismissed scopes to config."}
+  plur.persistScopeMetadata: {kind: other, what: "Copy scope descriptions from the server answer into config."}
+  plur.setSessionScope: {kind: other, what: "Set the default scope for saves in a session."}
+  plur.adjustSessionScope: {kind: other, what: "Change the session default scope and record it in history."}
+  plur.getSessionScope: {kind: other, what: "The session default scope."}
+  plur.clearSessionScope: {kind: other, what: "Forget a session's default scope."}
+  plur.trackedSessionScopes: {kind: other, what: "Sessions with their own default scope."}
+  plur.storeHealth: {kind: other, what: "Store size, share of near-copies and pin load."}
+  plur.reinforcementOf: {kind: other, what: "Whether a save was an exact repeat that reinforced an existing memory."}
+  plur.setDefaultActor: {kind: other, what: "Set who this instance writes for by default."}
+  plur.pinPolicyFor: {kind: other, what: "Whether a caller may pin."}
+
+  # ---- MCP tools (packages/mcp/src/tools.ts), every profile: write ----
+  mcp.plur_learn:
+    kind: write
+    what: "Save one memory (calls learnRouted)."
+    adapter: yes
+    promises:
+      PRV-1: not-covered
+      FGT-1/REC-4: not-covered
+      INJ-4: not-covered
+      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
+      TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
+  mcp.plur_learn_batch:
+    kind: write
+    what: "Save many memories in one call."
+    adapter: yes
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_feedback:
+    kind: write
+    what: "Rate one or many memories."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_pin:
+    kind: write
+    what: "Pin or unpin a memory."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_forget:
+    kind: write
+    what: "Retire a memory named by id or by a search term."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_capture:
+    kind: write
+    what: "Save an episode to the timeline."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_ingest:
+    kind: write
+    what: "Extract memory candidates from a text and optionally save them."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_packs_install:
+    kind: write
+    what: "Install a pack from a folder or an https archive (downloads it)."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_packs_uninstall:
+    kind: write
+    what: "Remove an installed pack and its memories."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_extract_meta:
+    kind: write
+    what: "Find patterns across memories with a model and save them as meta-memories."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_validate_meta:
+    kind: write
+    what: "Test a meta-memory against another domain with a model and update it."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_session_end:
+    kind: write
+    what: "End a session: saves each suggested learning as a memory, captures an episode and sends queued team saves."
+    adapter: yes
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_promote:
+    kind: write
+    what: "Activate candidate memories so they can be given to the agent."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_rescope:
+    kind: write
+    what: "Move memories to another scope, a team scope included."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_tensions:
+    kind: write
+    what: "List, scan for (with a model), confirm, dismiss or resolve contradictions; resolving retires a memory."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_tensions_purge:
+    kind: write
+    what: "Strip old conflict markers from every local memory."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_episode_to_engram:
+    kind: write
+    what: "Turn an episode into a lasting memory."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_report_failure:
+    kind: write
+    what: "Record that a how-to memory failed; with a model, rewrite it."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_admin:
+    kind: write
+    what: "Lean and cursor profiles only: runs any hidden tool by name, so it is one more way to do each of them."
+    adapter: todo
+    note: "Exists only in the lean and cursor profiles; every hidden tool is reachable through it, write and read alike."
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+
+  # ---- MCP tools (packages/mcp/src/tools.ts), every profile: read ----
+  mcp.plur_recall:
+    kind: read
+    what: "Search memories (hybrid by default, keyword on request); asks team servers when configured."
+    adapter: yes
+    promises:
+      FGT-1/REC-4: not-covered
+      INJ-4: not-covered
+      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
+      TEAM-5: not-covered
+  mcp.plur_recall_hybrid:
+    kind: read
+    what: "Deprecated alias of plur_recall."
+    adapter: yes
+    promises:
+      FGT-1/REC-4: not-covered
+      INJ-4: not-covered
+      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
+      TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
+  mcp.plur_inject:
+    kind: read
+    what: "Choose the memories an agent is given for a task."
+    adapter: yes
+    promises:
+      FGT-1/REC-4: not-covered
+      INJ-4: not-covered
+      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
+      TEAM-5: not-covered
+  mcp.plur_inject_hybrid:
+    kind: read
+    what: "Deprecated alias of plur_inject with mode hybrid."
+    adapter: yes
+    promises:
+      FGT-1/REC-4: not-covered
+      INJ-4: not-covered
+      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
+      TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
+  mcp.plur_timeline:
+    kind: read
+    what: "Read captured episodes."
+    adapter: todo
+    promises: {FGT-1/REC-4: *episodes, INJ-4: *episodes, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_meta_engrams:
+    kind: read
+    what: "List meta-memories."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_get:
+    kind: read
+    what: "Fetch memories by id."
+    adapter: todo
+    note: "See plur.getById."
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_provenance:
+    kind: read
+    what: "Where a memory came from: who asserted it, when, from what."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_receipt:
+    kind: read
+    what: "Counted report of what memory retrieved over time."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_session_start:
+    kind: read
+    what: "Start a session: gives the agent the memories for its task, and sends queued team saves."
+    adapter: yes
+    promises:
+      FGT-1/REC-4: not-covered
+      INJ-4: not-covered
+      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
+      TEAM-5: not-covered
+  mcp.plur_history:
+    kind: read
+    what: "Recorded events of one memory or of all recent ones."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_similarity_search:
+    kind: read
+    what: "Embedding-only search with similarity scores."
+    adapter: yes
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+
+  # ---- MCP tools (packages/mcp/src/tools.ts), every profile: egress ----
+  mcp.plur_packs_discover:
+    kind: egress
+    what: "Browse the pack registry."
+    promises:
+      PRV-1: "out-of-scope: downloads a pack list; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  mcp.plur_sync:
+    kind: egress
+    what: "Git sync of the store folder and sending of queued team saves."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_outbox:
+    kind: egress
+    what: "Inspect the queue of team saves, and retry sending it."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_status:
+    kind: egress
+    what: "Store counts and health; with check_updates it asks the npm registry for the latest version."
+    note: "TEAM-5's eval calls this with check_updates, but the update check itself runs in a child process its network blocks cannot see (see egress.core/src/npm-latest.ts)."
+    promises:
+      PRV-1: "out-of-scope: asks the npm registry for a version number; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  mcp.plur_doctor:
+    kind: egress
+    what: "Diagnose the install; probes team servers and the embedding model."
+    promises:
+      PRV-1: "out-of-scope: probes servers with the identity and write-check requests; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  mcp.plur_stores_add:
+    kind: egress
+    what: "Register a store; a team server is asked who the token is first."
+    promises:
+      PRV-1: "out-of-scope: asks the server who the token is; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  mcp.plur_scopes_discover:
+    kind: egress
+    what: "Ask team servers which scopes the token may use, and register them."
+    promises:
+      PRV-1: "out-of-scope: asks each server who the token is; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  mcp.plur_packs_export:
+    kind: egress
+    what: "Write chosen memories to a pack for sharing."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_profile:
+    kind: egress
+    what: "Write a narrative profile from stored memories with a model; the model is sent their text."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+
+  # ---- MCP tools (packages/mcp/src/tools.ts), every profile: other ----
+  mcp.plur_packs_preview: {kind: other, what: "Show a pack before installing."}
+  mcp.plur_packs_list: {kind: other, what: "List installed packs."}
+  mcp.plur_sync_status: {kind: other, what: "Git status of the store folder."}
+  mcp.plur_session_scope: {kind: other, what: "Read or change the session default scope."}
+  mcp.plur_stores_list: {kind: other, what: "List configured stores."}
+  mcp.plur_suggest_scope: {kind: other, what: "Rank scopes for a statement (no network)."}
+
+  # ---- CLI commands (packages/cli/src/index.ts): write ----
+  cli.learn:
+    kind: write
+    what: "plur learn: save one memory."
+    adapter: yes
+    note: "Observed 2026-12-06: plur learn saves in a folder that is switched off."
+    promises:
+      PRV-1: not-covered
+      FGT-1/REC-4: not-covered
+      INJ-4: "out-of-scope: the command has no flag that marks a memory as waiting for approval"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  cli.forget:
+    kind: write
+    what: "plur forget: retire a memory."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.feedback:
+    kind: write
+    what: "plur feedback: rate a memory."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.capture:
+    kind: write
+    what: "plur capture: save an episode."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.restore:
+    kind: write
+    what: "plur restore: put a saved snapshot of the whole store back."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.packs:
+    kind: write
+    what: "plur packs: install, remove, list and export packs."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.ingest:
+    kind: write
+    what: "plur ingest: extract memory candidates from a file and optionally save them."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.import:
+    kind: write
+    what: "plur import: save memories read from another tool's export file."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.promote:
+    kind: write
+    what: "plur promote: activate candidate memories."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.rescope:
+    kind: write
+    what: "plur rescope: move memories to another scope, a team scope included."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.consolidate:
+    kind: write
+    what: "plur consolidate: plan (with a model) and apply merges of near-copies."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.enrich:
+    kind: write
+    what: "plur enrich: label memories with a model and store the labels."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.reindex-hashes:
+    kind: write
+    what: "plur reindex-hashes: repair stored content hashes."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.migrate:
+    kind: write
+    what: "plur migrate: upgrade a store written by an older release."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.tensions:
+    kind: write
+    what: "plur tensions: scan for contradictions with a model and settle them."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.pin:
+    kind: write
+    what: "plur pin: pin a memory; also the pin report and pin audit."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.unpin:
+    kind: write
+    what: "plur unpin: unpin a memory."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.pins:
+    kind: write
+    what: "plur pins: the pinned set, audit and undo."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.hook-observe:
+    kind: write
+    what: "Tool-call hook: appends every tool call to a daily observations file in the store folder."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.hook-learn-check:
+    kind: write
+    what: "Stop hook: nudges the agent to save, and writes crash-recovery checkpoints."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.hook-session-end:
+    kind: write
+    what: "Session-end hook: captures a closing episode and retries queued team saves."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.hook-auto-rate:
+    kind: write
+    what: "End-of-turn hook: rates the memories given this session against the reply, in a background worker."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+
+  # ---- CLI commands (packages/cli/src/index.ts): read ----
+  cli.recall:
+    kind: read
+    what: "plur recall: search memories."
+    adapter: yes
+    note: "Observed 2026-12-06: plur recall finds memories in a folder that is switched off."
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.inject:
+    kind: read
+    what: "plur inject: print what an agent would be given for a task."
+    adapter: yes
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.list:
+    kind: read
+    what: "plur list: list memories."
+    adapter: yes
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.timeline:
+    kind: read
+    what: "plur timeline: read captured episodes."
+    adapter: todo
+    promises: {FGT-1/REC-4: *episodes, INJ-4: *episodes, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.ui:
+    kind: read
+    what: "plur ui: serve the memory viewer on a local port."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.dashboard:
+    kind: read
+    what: "plur dashboard: the same viewer as plur ui."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.provenance:
+    kind: read
+    what: "plur provenance: where a memory came from."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.receipt:
+    kind: read
+    what: "plur receipt: counted report of what memory retrieved."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.similarity-search:
+    kind: read
+    what: "plur similarity-search: embedding-only search with scores."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.audit:
+    kind: read
+    what: "plur audit: health check of another tool's memory files against the store (reads Claude Code's memory folder)."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.hook-inject:
+    kind: read
+    what: "Prompt hook (Claude Code): adds relevant memories to the prompt with no tool call."
+    adapter: yes
+    note: "Observed 2026-12-06: in a folder that is switched off this hook prints nothing. No eval asserts it."
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.hook-cursor-session-start:
+    kind: read
+    what: "Cursor session hook: writes recalled memories into .cursor/rules/plur-context.mdc inside the project."
+    adapter: todo
+    note: "The memories are written to a file inside the project folder, where the project's own git can carry them further."
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.hook-codex-session-start:
+    kind: read
+    what: "Codex session hook: gives the session its starting memories."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.hook-codex-inject:
+    kind: read
+    what: "Codex prompt hook: adds relevant memories to the prompt."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.hook-agy-pre-invocation:
+    kind: read
+    what: "Antigravity hook: gives memories before every invocation."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+
+  # ---- CLI commands (packages/cli/src/index.ts): egress ----
+  cli.sync:
+    kind: egress
+    what: "plur sync: git sync of the store folder and sending of queued team saves."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.upload:
+    kind: egress
+    what: "plur upload: send chosen local memories to a team scope."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.stores:
+    kind: egress
+    what: "plur stores: list, add and prune stores; adding a team server asks who the token is."
+    promises:
+      PRV-1: "out-of-scope: asks the server who the token is; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  cli.remote:
+    kind: egress
+    what: "plur remote: connect to a company server and check it."
+    promises:
+      PRV-1: "out-of-scope: signs in and asks who the token is; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  cli.scopes:
+    kind: egress
+    what: "plur scopes: ask team servers which scopes the token may use."
+    promises:
+      PRV-1: "out-of-scope: asks each server who the token is; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  cli.outbox:
+    kind: egress
+    what: "plur outbox: inspect and send the queue of team saves."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.verify:
+    kind: egress
+    what: "plur verify: check the history chain and, when asked, signatures."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.manifest:
+    kind: egress
+    what: "plur manifest: print a session's manifest and optionally store it on Swarm."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.init:
+    kind: egress
+    what: "plur init: write editor settings and hooks; runs the codex command and can upload local memories."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.init-remote:
+    kind: egress
+    what: "Hidden alias of plur remote."
+    promises:
+      PRV-1: "out-of-scope: signs in and asks who the token is; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  cli.login:
+    kind: egress
+    what: "plur login: device sign-in to a company server."
+    promises:
+      PRV-1: "out-of-scope: signs in; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  cli.doctor:
+    kind: egress
+    what: "plur doctor: diagnose the install; probes team servers, the MCP server and the embedding model."
+    promises:
+      PRV-1: "out-of-scope: probes servers with the identity and write-check requests; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  cli.hook-cursor-stop:
+    kind: egress
+    what: "Cursor stop hook: nudges, and retries queued team saves."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.hook-codex-session-end:
+    kind: egress
+    what: "Codex session-end hook: cleans up and retries queued team saves."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli._embedder-probe:
+    kind: egress
+    what: "Hidden: loads the embedding model in a child process for plur doctor (a first load downloads it)."
+    promises:
+      PRV-1: "out-of-scope: downloads model files; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+
+  # ---- CLI commands (packages/cli/src/index.ts): other ----
+  cli.status: {kind: other, what: "plur status: store counts and health."}
+  cli.identity: {kind: other, what: "plur identity: who memories are attributed to."}
+  cli.trust: {kind: other, what: "plur trust: trust a folder."}
+  cli.untrust: {kind: other, what: "plur untrust: stop trusting a folder."}
+  cli.folders: {kind: other, what: "plur folders: decide per folder whether memory is on."}
+  cli.checkpoint: {kind: other, what: "plur checkpoint: write a tamper-evidence checkpoint into the history."}
+  cli.keys: {kind: other, what: "plur keys: manage signing keys."}
+  cli.reindex-tokens: {kind: other, what: "plur reindex-tokens: re-derive search tokens on a Postgres store."}
+  cli.rerank-eval: {kind: other, what: "plur rerank-eval: test the reranking model on this store."}
+  cli.hook-session-guard: {kind: other, what: "Tool hook: blocks tools until the session was started."}
+  cli.hook-session-mark: {kind: other, what: "Tool hook: notes that the session was started."}
+  cli.hook-session-remind: {kind: other, what: "Session hook: tells the agent to start a session."}
+  cli.hook-session-resume: {kind: other, what: "Resume hook: clears the ask-once record."}
+  cli.hook-correction-detect: {kind: other, what: "Prompt hook: reminds the agent to save a correction."}
+  cli.hook-revert-detect: {kind: other, what: "Tool hook: reminds the agent to reflect after a revert."}
+  cli.hook-cursor-guard: {kind: other, what: "Cursor tool hook: blocks tools until the session was started."}
+  cli.hook-cursor-post-tool: {kind: other, what: "Cursor tool hook: marks the session started, reminds about saving."}
+  cli.hook-codex-guard: {kind: other, what: "Codex tool hook: blocks tools until the session was started."}
+  cli.hook-codex-post-tool: {kind: other, what: "Codex tool hook: marks the session started, reminds about saving."}
+  cli.hook-agy-guard: {kind: other, what: "Antigravity tool hook: blocks tools until the session was started."}
+
+  # ---- Egress sites: network and process primitives in package source: egress ----
+  "egress.core/src/device-sign-in.ts#requestDeviceCode:fetch":
+    kind: egress
+    what: "Device sign-in: asks a company server for a code."
+    promises:
+      PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/device-sign-in.ts#pollForToken:fetch":
+    kind: egress
+    what: "Device sign-in: polls the server for the token."
+    promises:
+      PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/device-sign-in.ts#openUrl:import(child_process)":
+    kind: egress
+    what: "Device sign-in: opens the browser on the server's approval page."
+    promises:
+      PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/embedders/openai.ts#makeOpenAI3LargeAdapter:fetch":
+    kind: egress
+    what: "The optional OpenAI embedder: sends the text of memories and questions to the OpenAI API."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  "egress.core/src/embedders/transformers-base.ts#importTransformers:import(@huggingface/transformers)":
+    kind: egress
+    what: "Loads the embedding library; a first use downloads the model from Hugging Face."
+    promises:
+      PRV-1: "out-of-scope: downloads model files; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/embeddings.ts#modelDownloadDisabled:import(@huggingface/transformers)":
+    kind: egress
+    what: "Loads the embedding library to read whether downloads are allowed."
+    promises:
+      PRV-1: "out-of-scope: reads a setting; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/npm-latest.ts#npmLatest:execFile(?)":
+    kind: egress
+    what: "The update check: runs npm view in a child process to ask the registry for the latest version."
+    note: "TEAM-5's eval blocks fetch, sockets and DNS inside the test process. This site is a child process (node npm-cli.js view), which those blocks cannot see or stop. Observed 2026-12-06: starting the MCP server in an eval runs it."
+    promises:
+      PRV-1: "out-of-scope: asks the npm registry for a version number; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/packs/download.ts#downloadAndExtractPack:fetch":
+    kind: egress
+    what: "Downloads a pack archive from an https URL."
+    promises:
+      PRV-1: "out-of-scope: a download; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/remote-recall.ts#remoteRecall:fetch":
+    kind: egress
+    what: "Sends a search question to a team server (POST /api/v1/recall)."
+    promises:
+      PRV-1: "out-of-scope: sends the search question, not a stored memory"
+      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
+      TEAM-5: not-covered
+  "egress.core/src/store/remote-store.ts#RemoteStore.fetchBounded:fetch":
+    kind: egress
+    what: "Every write to a team server (POST, PATCH, DELETE, feedback) and the identity and write-check requests."
+    note: "PRV-1's eval counts the bodies of POST /api/v1/engrams only. A private memory leaving through PATCH, feedback, a URL or a header would not be seen. The hostile server's recorder (helpers/hostile-server.ts) sees all of it."
+    promises:
+      PRV-1: not-covered
+      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
+      TEAM-5: not-covered
+  "egress.core/src/store/remote-store.ts#RemoteStore.load:fetch":
+    kind: egress
+    what: "Downloads a team scope's memories page by page (GET)."
+    promises:
+      PRV-1: "out-of-scope: a download; the request carries the scope name; no memory is in the request"
+      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
+      TEAM-5: not-covered
+  "egress.core/src/sync.ts#git:execFileSync(git)":
+    kind: egress
+    what: "Every git command of sync: add, commit, pull, push of the store folder."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  "egress.core/src/sync.ts#stageBlob:execFileSync(git)":
+    kind: egress
+    what: "Replaces a staged file with a filtered copy so excluded memories are not committed."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  "egress.core/src/telemetry-flush.ts#sendHeartbeat:fetch":
+    kind: egress
+    what: "Opt-in telemetry: daily counts of saves, searches and sessions."
+    promises:
+      PRV-1: "out-of-scope: sends counts and an install id; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
+  "egress.core/src/telemetry-miss-signal.ts#postMissSignal:fetch":
+    kind: egress
+    what: "Opt-in telemetry: a keyed hash of a search that found nothing."
+    promises:
+      PRV-1: "out-of-scope: sends a keyed hash of the question; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
+  "egress.mcp/src/desktop.ts#prepareDesktop:fetch":
+    kind: egress
+    what: "Claude Desktop extension: asks the company server who the key is."
+    promises:
+      PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.mcp/src/index.ts#runInit:import(?)":
+    kind: egress
+    what: "plur-mcp init: loads the embedding library under a name built at run time."
+    promises:
+      PRV-1: "out-of-scope: loads a library; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/commands/doctor.ts#mcpHandshake:spawn(?)":
+    kind: egress
+    what: "plur doctor: starts the MCP server as a child to test the handshake."
+    promises:
+      PRV-1: "out-of-scope: a local child process; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/commands/doctor.ts#checkEmbedder:spawn(?)":
+    kind: egress
+    what: "plur doctor: loads the embedding model in a child process (a first load downloads it)."
+    promises:
+      PRV-1: "out-of-scope: downloads model files; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/commands/hook-inject.ts#startEmbeddingWarmup:spawn(?)":
+    kind: egress
+    what: "Prompt hook: starts a background process that loads the embedding model (a first load downloads it)."
+    promises:
+      PRV-1: "out-of-scope: downloads model files; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/commands/init.ts#runCodex:execFileSync(?)":
+    kind: egress
+    what: "plur init: runs the codex command to register the MCP server."
+    promises:
+      PRV-1: "out-of-scope: a local command; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/commands/login.ts#runSignIn:fetch":
+    kind: egress
+    what: "plur login: the device sign-in requests."
+    promises:
+      PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/commands/remote.ts#probeLegacy:fetch":
+    kind: egress
+    what: "plur remote: asks an older server who the token is."
+    promises:
+      PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/commands/ui.ts#openBrowser:spawn(?)":
+    kind: egress
+    what: "plur ui: opens the browser on the local viewer."
+    promises:
+      PRV-1: "out-of-scope: opens a local address; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/commands/ui.ts#run:listen":
+    kind: egress
+    what: "plur ui: the viewer listens on a port and serves memories to whoever can reach it."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  "egress.cli/src/enterprise/sign-in-shared.ts#fetchMe:fetch":
+    kind: egress
+    what: "Sign-in: asks the server who the token is."
+    promises:
+      PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/lib/auto-rate.ts#spawnWorker:spawn(?)":
+    kind: egress
+    what: "End-of-turn hook: starts the background rating worker."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  "egress.cli/src/lib/llm-bridge.ts#makeCommandLlm:spawn(?)":
+    kind: egress
+    what: "Runs the model command the user configured and writes the prompt, which contains memories, to it."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  "egress.gateway/src/client.ts#ProvenanceGateway.request:fetch":
+    kind: egress
+    what: "Uploads a session manifest to the provenance gateway (Swarm)."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  "egress.gateway/src/llm.ts#makeHttpLlm:fetch":
+    kind: egress
+    what: "Sends a prompt, which contains memories, to an OpenAI-compatible model endpoint."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  "egress.ui/src/server.ts#(module):import(http)":
+    kind: egress
+    what: "The memory viewer's HTTP server."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  "egress.ui/src/server.ts#revealFolder:spawn(?)":
+    kind: egress
+    what: "The viewer opens the store folder in the file manager."
+    promises:
+      PRV-1: "out-of-scope: opens a local folder; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.ui/src/server.ts#startViewer:listen":
+    kind: egress
+    what: "The memory viewer listens on a port and serves memories."
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+
+  # ---- Egress sites: network and process primitives in package source: other ----
+  "egress.core/src/git-origin.ts#defaultRunner:spawnSync(git)": {kind: other, what: "Reads the folder's git remote URL with a local git command; contacts nothing."}
+  "egress.core/src/owner-only.ts#defaultOwnerOnlyExec:execFileSync(?)": {kind: other, what: "Windows only: runs icacls and whoami to restrict a file to its owner."}
+  "egress.core/src/sync.ts#hasGitCli:execFileSync(git)": {kind: other, what: "Runs git --version to see whether git is installed."}
+  "egress.mcp/src/folder-gate.ts#ancestorHosts:execFileSync(ps)": {kind: other, what: "Runs ps to find which editor started the server."}
+  "egress.cli/src/commands/ui-server.ts#(module):import(net)": {kind: other, what: "Imports isIPv6 only, to format an address."}
+  "egress.cli/src/index.ts#(module):import(?)": {kind: other, what: "Loads the module of the command being run, from the fixed COMMANDS table."}
+  "egress.cli/src/lib/git-tracked.ts#git:spawnSync(git)": {kind: other, what: "Asks local git whether a file is tracked; contacts nothing."}
+  "egress.cli/src/lib/hook-command.ts#resolveShortPath:spawnSync(?)": {kind: other, what: "Windows only: resolves a short path with a local command."}
+  "egress.cli/src/lib/hook-command.ts#claudeVersionOutput:spawnSync(?)": {kind: other, what: "Runs claude --version to pick the hook format."}
+  "egress.ui/src/server.ts#(module):import(net)": {kind: other, what: "Imports isIPv6 only, to format an address."}
