@@ -1,18 +1,18 @@
 import * as fs from 'fs'
 import yaml from 'js-yaml'
 import * as path from 'path'
-import { isTransientPackDir, loadEngrams, loadPack } from './engrams.js'
+import { isTransientPackDir, loadEngrams, loadPack, parseEngramEntry } from './engrams.js'
 import { logger } from './logger.js'
 import { FLAT_ARCHIVE_DIRNAME, MAX_PACK_ENTRIES, MAX_PACK_FILE_BYTES, cleanupDownloadedPack, downloadAndExtractPack, isPackUrl } from './packs/download.js'
 import { INTEGRITY_V2_RE, type IntegrityCheck, computePackIntegrity, packIntegrityMatches, verifyPackIntegrity } from './packs/integrity.js'
-import { type PrivacyIssue, type PrivacyScanResult, scanPrivacy } from './packs/privacy.js'
+import { type PrivacyIssue, type PrivacyScanResult, privacyIssueFor, scanPrivacy } from './packs/privacy.js'
 import { type RegistryEntry, addToRegistry, findRegistryRowIndex, isAmbiguousLegacyRow, isDirNow, loadRegistry, onDiskEntryName, removeFromRegistry, setRegistrySource } from './packs/registry.js'
 import { fsyncTree, normalizeStagedPack } from './packs/staging.js'
 import type { LicenseSource } from './provenance.js'
 import { LICENSE_SOURCES } from './provenance.js'
 import type { Engram } from './schemas/engram.js'
 import type { PackManifest } from './schemas/pack.js'
-import { detectPromptInjection, detectSecrets, detectSensitive, truncateToScanLimit } from './secrets.js'
+import { detectPromptInjection, detectSecrets, detectSensitive, scanRecord, truncateToScanLimit } from './secrets.js'
 import { fsyncDir } from './atomic-write.js'
 export { FLAT_ARCHIVE_DIRNAME, MAX_PACK_ARCHIVE_BYTES, MAX_PACK_DOWNLOAD_BYTES, PACK_DOWNLOAD_TIMEOUT_MS, cleanupDownloadedPack, downloadAndExtractPack, isPackUrl } from './packs/download.js'
 export { type ExportOptions, type ExportResult, exportPack } from './packs/export.js'
@@ -149,6 +149,49 @@ function refuseSymlinks(packDir: string, op: string): void {
 }
 
 /**
+ * The parts of a pack's engrams.yaml that are not memories: an entry that did
+ * not load as one, and any top-level key beside the list. The file is copied
+ * into the store whole, so they are read with the same key-and-value walk as
+ * a memory (`scanRecord`) and reported against the file.
+ *
+ * "Did not load" is the loader's own rule (`parseEngramEntry`), applied again
+ * here, so this does not depend on what was loaded before it.
+ */
+function scanEngramsFileRemainder(text: string): PrivacyIssue[] {
+  const issues: PrivacyIssue[] = []
+  const report = (record: object, prefix: string): void => {
+    for (const finding of scanRecord(record)) {
+      const issue = privacyIssueFor('engrams.yaml', { ...finding, path: prefix + finding.path })
+      // What the file scan reports for every other file: credentials,
+      // sensitive content and instruction-override text. Personal data is the
+      // memory scan's business.
+      if (!issue || (issue.type !== 'secret' && issue.type !== 'prompt_injection')) continue
+      issues.push({ ...issue, detail: `in engrams.yaml — ${issue.detail}` })
+    }
+  }
+  let raw: unknown
+  try {
+    raw = yaml.load(text)
+  } catch (err) {
+    // `loadPack` throws on such a file before this runs. Reported all the
+    // same, so that this scan on its own does not pass what it could not read.
+    return [{ engram_id: 'engrams.yaml', type: 'unscannable', unscannable_reason: 'read_error', detail: `engrams.yaml could not be read: ${(err as Error).message}` }]
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return issues
+  const list = (raw as { engrams?: unknown }).engrams
+  if (Array.isArray(list)) {
+    list.forEach((entry, i) => {
+      if (parseEngramEntry(entry) !== null) return
+      const record = entry !== null && typeof entry === 'object' ? entry : { value: entry }
+      report(record as object, `entry ${i + 1} (did not load as a memory): `)
+    })
+  }
+  const { engrams: _memories, ...beside } = raw as Record<string, unknown>
+  if (Object.keys(beside).length > 0) report(beside, '')
+  return issues
+}
+
+/**
  * Scan every text file the pack ships for secrets and instruction-override text.
  *
  * `SKILL.md` and other files are not inert: they are loaded and covered by the
@@ -165,8 +208,8 @@ function scanPackFiles(packDir: string): PrivacyIssue[] {
   // store unread. A pack is an archive from a stranger, and the recipient's
   // assistant may read any of it.
   //
-  // engrams.yaml is skipped here because scanPrivacy already reads it as
-  // structured data, which catches more than scanning its raw text would.
+  // The memories in engrams.yaml are read by scanPrivacy, as records. What is
+  // left of that file is read here, the same way (`scanEngramsFileRemainder`).
   const walked = walkPack(packDir)
   // Anything the scan could not read is REPORTED, never silently skipped. A
   // skipped file is a place to hide things; a flagged one blocks the install
@@ -187,7 +230,6 @@ function scanPackFiles(packDir: string): PrivacyIssue[] {
 
   for (const file of walked.files.sort()) {
     const label = path.relative(packDir, file)
-    if (label === 'engrams.yaml') continue
     let text: string
     try {
       const stat = fs.lstatSync(file)
@@ -198,6 +240,10 @@ function scanPackFiles(packDir: string): PrivacyIssue[] {
       text = fs.readFileSync(file, 'utf8')
     } catch (err) {
       issues.push({ engram_id: label, type: 'unscannable', unscannable_reason: 'read_error', detail: `${label} could not be read: ${(err as Error).message}` })
+      continue
+    }
+    if (label === 'engrams.yaml') {
+      issues.push(...scanEngramsFileRemainder(text))
       continue
     }
     // Binary-ish content: the infra heuristics (dotted numbers, host-like

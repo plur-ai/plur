@@ -5,7 +5,7 @@ import { userStructuredData } from '../content-fields.js'
 import { buildPackProvenanceRecord, buildProvenanceRecord, serializeProvenanceRecord } from '../provenance.js'
 import type { Engram } from '../schemas/engram.js'
 import { computePackIntegrity } from './integrity.js'
-import { type PrivacyScanResult, scanPrivacy } from './privacy.js'
+import { isBlockingPrivacyIssue, type PrivacyScanResult, scanPrivacy } from './privacy.js'
 
 
 // --- Export ---
@@ -150,11 +150,12 @@ export function exportPack(
 
   // A pack is a SHARED artifact, so exclude EVERY engram scanPrivacy flagged:
   // not only secrets and private-tagged ones, but also PII (personal paths,
-  // emails, private IPs) and prompt-injection. scanPrivacy only flags
-  // content that has no place in a shared pack, so ANY issue is disqualifying.
+  // emails, private IPs) and prompt-injection. The one issue that holds
+  // nothing back is `names_people`: an address in an identity field says who
+  // asserted the memory, which is what the field is for.
   // The full scan is still returned in `privacy`, so the caller sees exactly
   // which engrams were held back and why.
-  const blockedIds = new Set(allPrivacy.issues.map(i => i.engram_id))
+  const blockedIds = new Set(allPrivacy.issues.filter(isBlockingPrivacyIssue).map(i => i.engram_id))
   const safeEngrams = engrams.filter(e => !blockedIds.has(e.id))
 
   // Derive match_terms from engram tags and domains
