@@ -43,7 +43,7 @@ import { fuseLegs } from './hybrid-search.js'
 import { rewriteLexicalQuery } from './intent/rewrite.js'
 import {
   type InjectionContext, type InternalInjectionResult, type ScoredEngram, type WireEngram, type ExpiryConfig, type OmittedPinned,
-  isInjectVisible, automaticGate, isReplacedByDeliverable, primaryReplacements, diversityCaps, hasHistoricalIntent,
+  isInjectVisible, automaticGate, currentGate, diversityCaps, type LoadContext,
   isSupersededEngram, getPackMetadata, stripAssociations, stripScoring, splitWireSections, estimateTokens,
   fillTokenBudget, hardPinnedReserve, pinnedHardCap, DEFAULT_PINNED_HARD_RATIO, PINNED_TOKEN_BUDGET_RATIO,
   DEFAULT_MAX_TOKENS, DEFAULT_GRACE_DAYS, EMBEDDING_RELEVANCE_FLOOR,
@@ -79,6 +79,7 @@ export interface UnifiedConfig {
   pinned_ratio?: number
   /** Default true. False: no always-on slot, and pins stay out of the task list. */
   include_pinned?: boolean
+  load?: LoadContext
   /** Task list length after the gates. Default 20 (`UNIFIED_RECALL_LIMIT`). */
   recall_limit?: number
   /** Share of the budget prohibitions in the ranked top 50 may take first. Default 0.2. */
@@ -160,31 +161,26 @@ export interface UnifiedPool {
  * in the same order, as the legacy loops in `selectAndSpread`.
  */
 export function buildUnifiedPool(
-  ctx: Pick<InjectionContext, 'prompt' | 'scope' | 'grantedScopes' | 'intentPrompt'>,
+  ctx: Pick<InjectionContext, 'prompt' | 'scope' | 'grantedScopes'>,
   personalEngrams: Engram[],
   packs: LoadedPack[],
-  config: Pick<UnifiedConfig, 'expiry' | 'include_pinned' | 'now'> = {},
+  config: Pick<UnifiedConfig, 'expiry' | 'include_pinned' | 'now' | 'load'> = {},
 ): UnifiedPool {
   const nowMs = config.now ? config.now.getTime() : Date.now()
   const expiryMode = config.expiry?.mode ?? 'hard'
   const graceDays = config.expiry?.grace_days ?? DEFAULT_GRACE_DAYS
-  const mayLoad = automaticGate(nowMs, expiryMode, graceDays)
+  const mayLoad = automaticGate(nowMs, expiryMode, graceDays, config.load)
   const includePinned = config.include_pinned !== false
-  const historical = hasHistoricalIntent(ctx.intentPrompt ?? ctx.prompt)
 
-  const deliverableIds = new Set<string>()
-  const supersededBy = new Map<string, readonly string[]>()
-  const replacedFromPrimary = primaryReplacements(personalEngrams)
-
+  const deliverable = new Map<string, Engram>()
   const visible: Engram[] = []
   const admit = (engram: Engram, packName?: string) => {
-    if (engram.relations?.superseded_by?.length) supersededBy.set(engram.id, engram.relations.superseded_by)
     if (engram.status !== 'active') return
     // Visibility FIRST and once: an engram this injection cannot see is not a
     // candidate for any slot, and no later step can revive it (R4).
     if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return
     if (!mayLoad(engram)) return
-    deliverableIds.add(engram.id)
+    deliverable.set(engram.id, engram)
     visible.push(packName ? ({ ...engram, _pack: packName } as Engram) : engram)
   }
   for (const e of personalEngrams) admit(e)
@@ -197,12 +193,14 @@ export function buildUnifiedPool(
   const pins: Engram[] = []
   const penalised = new Set<string>()
   const replacedBy = new Map<string, string[]>()
+  const decide = currentGate(nowMs, expiryMode, graceDays, deliverable, personalEngrams, config.load)
   for (const e of visible) {
-    // Replaced by an engram this session can deliver: not current (outside a
-    // historical prompt), so not a candidate for any slot. Its replacements
-    // are kept so the ranking can put them in its place.
-    if (!historical && isReplacedByDeliverable(e, deliverableIds, supersededBy, replacedFromPrimary)) {
-      replacedBy.set(e.id, [...(e.relations?.superseded_by ?? []), ...(replacedFromPrimary.get(e.id) ?? [])].filter(id => deliverableIds.has(id)))
+    // Replaced by an engram this session can deliver: not current, so not a
+    // candidate for any slot. Its replacements are kept so the ranking can put
+    // them in its place.
+    const decision = decide(e)
+    if (!decision.serve) {
+      replacedBy.set(e.id, [...(decision.replacedBy ?? [])])
       continue
     }
     // A pin loads unconditionally only where it belongs: a global pin always,
@@ -214,7 +212,7 @@ export function buildUnifiedPool(
       if (includePinned) pins.push(e)
       continue
     }
-    if (!historical && isSupersededEngram(e)) penalised.add(e.id)
+    if (isSupersededEngram(e)) penalised.add(e.id)
     candidates.push(e)
   }
   return { candidates, pins, penalised, replacedBy }

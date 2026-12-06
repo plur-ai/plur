@@ -385,7 +385,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     this._noteSeenRows(local)
     const { result: remote, report } = await this._awaitRemote(remotePromise, deadlineAt)
     if (!remote) return { engrams: local, remote: report }
-    const rows = withoutShadowingRows(await this._withoutPrimaryShadows(this._filterRemoteRows(remote.engrams, options)), local)
+    const rows = withoutShadowingRows(await this._withoutPrimaryShadows(await this._withoutReplaced(this._filterRemoteRows(remote.engrams, options), options)), local)
     if (rows.length === 0) return { engrams: local, remote: report }
     const merged = pgliteRrfMerge([rows, local]).slice(0, limit)
     // Every live remote row returned, by the server id it carries.

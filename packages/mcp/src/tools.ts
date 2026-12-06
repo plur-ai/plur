@@ -1,7 +1,7 @@
 import { existsSync, unlinkSync } from 'fs'
 import { join, dirname, resolve } from 'path'
 import { homedir } from 'os'
-import { Plur, describeHeldClaims, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, serveMarkFields, serveMarkText } from '@plur-ai/core'
+import { Plur, describeHeldClaims, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, serveMarkFields, serveMarks, serveMarkText } from '@plur-ai/core'
 import { folderMapAdvice } from './folder-map-advice.js'
 import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from './session-start-budget.js'
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
@@ -180,6 +180,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
       scope: args.scope as string | undefined,
       domain: args.domain as string | undefined,
       limit: args.limit as number | undefined,
+      include_replaced: args.include_replaced === true,
       remote_timeout_ms: 2000, // MCP recall remote budget
       deadline_at,
       // The session default scope (including mid-session plur_session_scope
@@ -247,6 +248,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
     scope: args.scope as string | undefined,
     domain: args.domain as string | undefined,
     limit: fetchLimit,
+    include_replaced: args.include_replaced === true,
     remote_timeout_ms: 2000, // MCP recall remote budget
     deadline_at,
     // The session default scope (including mid-session plur_session_scope
@@ -2274,6 +2276,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           limit: { type: 'number', description: 'Max results to return (default 20)' },
           budget: { type: 'object', description: 'Budget constraints for sub-agents. Hybrid mode only — ignored when mode:"keyword".', properties: { max_tokens: { type: 'number' }, max_results: { type: 'number' } } },
           caller_session_id: { type: 'string', description: 'Session ID of calling agent for budget enforcement. Hybrid mode only — ignored when mode:"keyword".' },
+          include_replaced: { type: 'boolean', description: 'Also return memories a correction replaced (marked) or that lost a confirmed contradiction. Default false: only the current one.' },
           include_episodes: { type: 'boolean', description: 'If true, include linked episode summaries for each engram (SP2 episodic anchoring). Hybrid mode only — ignored when mode:"keyword".' },
           session_id: { type: 'string', description: 'Session this recall belongs to (from plur_session_start). Its default scope (incl. mid-session plur_session_scope changes) sets the remote dialing context when no explicit scope filter is passed. Optional when one session is open; with none or several open and no session_id, no session default applies.' },
         },
@@ -2523,7 +2526,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         if (args.search) {
           // remote:false — forget-by-search resolves local retirement
           // targets; it must not fan the search phrase out to remote hosts.
-          const matches = await plur.recall(args.search as string, { limit: 100, remote: false })
+          const matches = await plur.recall(args.search as string, { limit: 100, remote: false, include_replaced: true })
           if (matches.length === 0) return { success: false, error: `No active engrams matching "${args.search}"` }
           if (matches.length === 1) {
             const { warnings } = await plur.forget(matches[0].id, args.reason as string | undefined, { force: true })
@@ -3190,6 +3193,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         'Fetch engrams by id. Use this when you already hold an id (from a receipt, a tension, a feedback prompt, a log or an earlier reply) and want the whole engram; use plur_recall when you have a topic and no id. ' +
         'Read-only. Returns every field: statement, scope, status, provenance, relations and activation. ' +
         'An id that matches nothing, or names a forgotten engram, comes back in `not_found`; that is a normal answer, not an error. ' +
+        'An id whose engram was replaced by a correction comes back in `replaced` with the id to read instead; include_replaced: true returns its text too. ' +
         `Up to ${GET_MAX_IDS} ids per call. ` +
         "Team (remote) store ids: found when that store's rows are in this machine's cached copy of the store (the same rows plur_recall searches locally); no live per-id request is sent to the team server, so an id the cache does not hold is reported in `not_found`.",
       annotations: { title: 'Get engrams by id', readOnlyHint: true, idempotentHint: true },
@@ -3203,6 +3207,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             maxItems: GET_MAX_IDS,
             description: 'Engram ids exactly as PLUR returned them, e.g. ["ENG-2026-08-21-086"]. A team row keeps its store prefix.',
           },
+          include_replaced: { type: 'boolean', description: 'Also return engrams that a correction replaced.' },
         },
         required: ['ids'],
       },
@@ -3218,13 +3223,16 @@ function getAllToolDefinitions(): ToolDefinition[] {
         if (ids.length > GET_MAX_IDS) {
           return { error: `plur_get: at most ${GET_MAX_IDS} ids per call (got ${ids.length}).`, success: false, _isError: true }
         }
-        const rows = await plur.getByIds(ids)
+        const rows = await plur.getByIds(ids, { include_replaced: args.include_replaced === true })
         const byId = new Map(rows.map(e => [e.id, e] as const))
+        const unseen = ids.filter(id => !byId.has(id))
+        const replaced = (unseen.length > 0 ? await plur.getByIds(unseen, { include_replaced: true }) : [])
+          .map(e => ({ id: e.id, replaced_by: serveMarks(e).replaced_by ?? [] }))
         const engrams: Record<string, unknown>[] = []
         const not_found: string[] = []
         for (const id of ids) {
           const e = byId.get(id)
-          if (!e) { not_found.push(id); continue }
+          if (!e) { if (!replaced.some(r => r.id === id)) not_found.push(id); continue }
           const raw = e as unknown as Record<string, unknown>
           // Loader markers (`_pack`, `_storeScope`, …) are internal; say where the row came from in plain fields instead.
           const out: Record<string, unknown> = Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_')))
@@ -3239,6 +3247,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           engrams,
           count: engrams.length,
           not_found,
+          ...(replaced.length > 0 ? { replaced } : {}),
           ...(not_found.length > 0
             ? { message: `${not_found.length} of ${ids.length} id(s) not found: ${not_found.join(', ')}.` }
             : {}),
@@ -3297,7 +3306,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           // whose provenance WE hold. Dialling every configured host with the
           // phrase leaks the query, and a remote top hit would then fail
           // `provenanceFor`, which reads the local store.
-          const matches = await plur.recall(args.search, { limit: 25, remote: false })
+          const matches = await plur.recall(args.search, { limit: 25, remote: false, include_replaced: true })
           if (!matches.length) {
             return {
               found: false,
@@ -5439,6 +5448,8 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         let engrams = await plur.list({
           domain: args.filter_domain as string | undefined,
           scope: args.filter_scope as string | undefined,
+          // Left out by the export itself, which says so.
+          include_replaced: true,
         })
 
         // Additional thematic filters
@@ -5513,6 +5524,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Search query to find similar engrams' },
+          include_replaced: { type: 'boolean', description: 'Also return engrams a correction replaced, marked.' },
           limit: { type: 'number', description: 'Max results to return (default 20)' },
           scope: { type: 'string', description: 'Filter by scope (also includes global)' },
         },
@@ -5522,6 +5534,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         const results = await plur.similaritySearch(args.query as string, {
           limit: args.limit as number | undefined,
           scope: args.scope as string | undefined,
+          include_replaced: args.include_replaced === true,
         })
         return {
           results: results.map(r => ({

@@ -567,6 +567,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         pinned_hard_ratio: this.config.injection?.pinned_hard_ratio,
         pinned_ratio: this.config.injection?.pinned_ratio,
         include_pinned: includePinned,
+        load: this._loadContext(engrams, options),
         now: this._now(),
       },
       embeddingBoosts,
@@ -821,10 +822,11 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       min_relevance_signal: s.min_relevance_signal,
       min_relevance: s.min_relevance,
       query_rewrite: queryRewrite,
+      load: this._loadContext(engrams, options),
       now: this._now(),
     }
-    // Session context (W5) widens the search, not the intent: historical
-    // intent and the INJ-1 asked-word check read the user's own task.
+    // Session context (W5) widens the search, not the intent: the INJ-1
+    // asked-word check reads the user's own task.
     const ctx = { prompt: task, ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}), scope: options?.scope, grantedScopes: this._grantedScopes(), maxTokens: budget }
     const pool: UnifiedPool = buildUnifiedPool(ctx, engrams, packs, config)
     const limit = Math.max(0, config.recall_limit ?? UNIFIED_RECALL_LIMIT)
@@ -844,7 +846,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // Recall's candidate set, so BM25's statistics and the meaning leg's
     // centring are recall's; pool candidates recall would not load (rows the
     // injection's remote leg brought) are ranked with them.
-    const recallCorpus = await this._hybridCandidates(task, { scope: options?.scope, scopes: options?.scopes })
+    const recallCorpus = await this._hybridCandidates(task, { scope: options?.scope, scopes: options?.scopes, include_replaced: true })
     const inCorpus = new Set(recallCorpus.map(e => e.id))
     const corpus = [...recallCorpus, ...pool.candidates.filter(e => !inCorpus.has(e.id))]
 
@@ -907,9 +909,10 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const size = injectionPoolSize(budget, Math.max(0, s.recall_limit ?? UNIFIED_RECALL_LIMIT))
     const lexical = injectionQueryRewrite(options) ? rewriteLexicalQuery(query) : query
     // Scope and the allow-list go into the store's queries. Temporal validity
-    // is left to the injection's own gates (soft expiry has a grace period
-    // recall does not have).
-    const restrict: RecallOptions & { include_expired: boolean } = { scope: options?.scope, scopes: options?.scopes, include_expired: true }
+    // and replacement are left to the injection's own gates (soft expiry has a
+    // grace period recall does not have; a replacement takes the place of the
+    // memory it replaced).
+    const restrict: RecallOptions & { include_expired: boolean } = { scope: options?.scope, scopes: options?.scopes, include_expired: true, include_replaced: true }
     let keyword: Engram[] = []
     let meaningHits: SimilarityResult[] = []
     let ranked: Engram[] | undefined
@@ -973,12 +976,13 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       })
       for (const e of withoutRemoteOnlyQueued(pinned)) add(e)
     }
-    // The rows that replace a found row, so a deliverable replacement takes
+    // The rows that replace a found row or contradict it, so a deliverable replacement takes
     // its place as on the whole-store path. Bounded: a few hops cover the
     // supersede loops the gates look for.
     const asked = new Set<string>()
+    const partners = this._tensionPartners()
     for (let hop = 0; hop < 3; hop++) {
-      const missing = [...new Set([...byId.values()].flatMap(e => e.relations?.superseded_by ?? []))]
+      const missing = [...new Set([...byId.values()].flatMap(e => [...(e.relations?.superseded_by ?? []), ...(partners.get(e.id) ?? [])]))]
         .filter(id => !byId.has(id) && !asked.has(id) && parseNamespacedId(id) === null)
       if (missing.length === 0) break
       for (const id of missing) asked.add(id)

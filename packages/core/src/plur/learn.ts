@@ -547,7 +547,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     try {
       let candidates: Engram[] = []
       try {
-        candidates = await this.recall(statement, { limit: 6 })
+        candidates = await this.recall(statement, { limit: 6, include_replaced: true })
       } catch { candidates = [] }
       candidates = candidates.filter(c => c.status === 'active' && c.id !== excludeId)
       // Mirror the batch path's scope-awareness.
@@ -1158,9 +1158,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // learnAsync keeps only candidates in the requested scope, so each row
       // is judged against its own scope (== the writer's when one is given).
       recallHybrid: async (query: string, options?: { limit?: number }) =>
-        this._persistableCandidates(await this.recallHybrid(query, { ...options, remote: false })),
+        this._persistableCandidates(await this.recallHybrid(query, { ...options, remote: false, include_replaced: true })),
       recall: async (query: string, options?: { limit?: number }) =>
-        this._persistableCandidates(await this.recall(query, { ...options, remote: false })),
+        this._persistableCandidates(await this.recall(query, { ...options, remote: false, include_replaced: true })),
       learn: (statement: string, context?: LearnContext) => this.learn(statement, context),
       // learnBatch uses this instead of `learn` so remote-scope writes
       // await the server push and return the server-assigned id. See LearnAsyncDeps.learnRouted.

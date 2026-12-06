@@ -30,13 +30,14 @@ describe('reading a memory by id goes through the serving rule', () => {
     expect((await plur.rowForChange(gone.id))?.status).toBe('retired')
   })
 
-  it('a draft, a replaced and an expired memory are still found by id', async () => {
+  it('a draft and an expired memory are still found by id, a replaced one when asked for', async () => {
     const draft = await plur.learn('Draft: lunch is at noon', { scope: 'global', commitment: 'draft' })
     const old = await plur.learn('Lunch is at one', { scope: 'global' })
     await plur.learn('Lunch is at two, not one', { scope: 'global', supersedes: [old.id] })
     const expired = await plur.learn('The fair runs this week', { scope: 'global', valid_until: '2020-01-01' } as never)
     const ids = [draft.id, old.id, expired.id]
-    expect((await plur.getByIds(ids)).map(e => e.id).sort()).toEqual([...ids].sort())
+    expect((await plur.getByIds(ids, { include_replaced: true })).map(e => e.id).sort()).toEqual([...ids].sort())
+    expect((await plur.getByIds(ids)).map(e => e.id).sort()).toEqual([draft.id, expired.id].sort())
     for (const id of ids) expect((await plur.getById(id))?.id).toBe(id)
   })
 

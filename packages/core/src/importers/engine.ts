@@ -44,7 +44,7 @@ export async function runImport(plur: Plur, records: ImportRecord[], opts: RunIm
   // validity — a plain list() would drop already-expired engrams and make the
   // engine misreport their duplicates as fresh imports (re-patching temporal
   // metadata on the existing engram along the way).
-  const preExisting = await plur.list({ include_expired: true })
+  const preExisting = await plur.list({ include_expired: true, include_replaced: true })
   const knownIds = new Set(preExisting.map(e => e.id))
   // Dry run only: earlier records of this file, keyed both by hash and by
   // (hash, scope). The store half of the dedup question goes to

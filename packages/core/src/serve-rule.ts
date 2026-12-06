@@ -442,6 +442,22 @@ export function decideServe(e: ServableEngram, req: ServeRequest): ServeDecision
   return compileServe(req)(e)
 }
 
+/** A request that also knows the rows around a memory: what replaced it, and what it lost to. */
+export function withReplacements(
+  request: ServeRequest,
+  resolve: (id: string) => Engram | undefined,
+  told: ReadonlyMap<string, readonly string[]>,
+  lost: ReadonlyMap<string, readonly string[]> | undefined,
+): ServeRequest {
+  const replacedBy: ServeContext['replacedBy'] = id => {
+    const ids = told.get(id)
+    if (ids) return { ids, why: 'superseded' }
+    const winners = lost?.get(id)
+    return winners && { ids: winners, why: 'tension' }
+  }
+  return { ...request, context: { ...request.context, resolve: id => resolve(id) as ServableEngram | undefined, replacedBy } }
+}
+
 /**
  * A request as a plain struct a storage backend can compile into its query.
  * A backend honours a key by keeping exactly the rows described; core still

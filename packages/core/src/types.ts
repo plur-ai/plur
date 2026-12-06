@@ -312,6 +312,12 @@ export interface RecallOptions {
   domain?: string
   limit?: number
   min_strength?: number
+  /**
+   * Also return memories that were replaced by a correction or lost a
+   * confirmed contradiction. Default false: they are left out whenever the
+   * memory that took their place can be given to this caller.
+   */
+  include_replaced?: boolean
   /** Search mode: 'fast' (BM25, default) or 'agentic' (LLM-assisted semantic search) */
   mode?: 'fast' | 'agentic'
   /** LLM function for agentic mode. Required when mode='agentic'. */

@@ -219,7 +219,7 @@ Options:
     }
 
     // Filter engrams thematically
-    let engrams = await plur.list({ domain, scope })
+    let engrams = await plur.list({ domain, scope, include_replaced: true })
 
     // Additional filters not supported by list()
     if (tags) {

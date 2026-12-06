@@ -452,6 +452,9 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       // under the old form still warns.
       const injected = new Set(injectedIds.flatMap(i => [...this._idWithOldForms(i)]))
       const clip = (t: string) => (t.length > 80 ? `${t.slice(0, 77)}...` : t)
+      // Only what was given is quoted. The other side may be the one the
+      // contradiction went against; its id is enough to look it up.
+      const side = (id: string, statement: string) => injected.has(id) ? `"${clip(statement)}" [${id}]` : `[${id}]`
       const firing = unresolved.filter(r => {
         const aIn = injected.has(r.engram_a)
         const bIn = injected.has(r.engram_b)
@@ -465,7 +468,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       return firing
         .filter(r => !forgotten.has(r.engram_a) && !forgotten.has(r.engram_b))
         .map(r =>
-          `Tension ${r.id} (${r.status}, ${r.category}): "${clip(r.statement_a)}" [${r.engram_a}] contradicts "${clip(r.statement_b)}" [${r.engram_b}]. Consider resolving before relying on either.`)
+          `Tension ${r.id} (${r.status}, ${r.category}): ${side(r.engram_a, r.statement_a)} contradicts ${side(r.engram_b, r.statement_b)}. Consider resolving before relying on either.`)
     } catch {
       return [] // best-effort — a tension-store problem must never break injection
     }

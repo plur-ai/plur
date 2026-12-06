@@ -391,7 +391,7 @@ export async function autoRateTurn(opts: {
       // Remote ids are fetched by id (the remote cache is empty in a fresh
       // process), and only from servers that advertise feedback.source —
       // a server that would not receive the verdict is never asked.
-      const engrams = await plur.getByIds(pending, { remoteCapability: FEEDBACK_SOURCE_CAPABILITY })
+      const engrams = await plur.getByIds(pending, { remoteCapability: FEEDBACK_SOURCE_CAPABILITY, include_replaced: true })
       // One record can be injected under two ids — its own and a store-
       // namespaced alias (ENG-XYZ-…) when the same file is also mounted as a
       // secondary store. Rate each record once: same bare id and statement

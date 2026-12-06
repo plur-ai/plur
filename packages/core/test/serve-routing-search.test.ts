@@ -87,18 +87,19 @@ describe('search goes through the serving rule', () => {
   }
 
   for (const kind of ['in-memory', 'sqlite index', 'query store', 'query store, exhaustive', 'query store, meaning']) {
-    it(`${kind}: a draft and a replaced memory come back marked, an expired or forgotten one does not come back`, async () => {
+    it(`${kind}: a draft comes back marked, a replaced memory only when asked for, an expired or forgotten one not at all`, async () => {
       const { plur } = await open(kind)
-      const ways: Record<string, () => Promise<Engram[]>> = {
-        recall: () => plur.recall(Q, { remote: false }),
-        recallHybrid: () => plur.recallHybrid(Q, { remote: false }),
-        recallSemantic: () => plur.recallSemantic(Q),
-        list: () => plur.list(),
-        similaritySearch: async () => (await plur.similaritySearch(Q)).map(r => r.engram),
-        recallAutoSearch: async () => (await plur.recallAutoSearch(Q)).results,
+      const ways: Record<string, (o?: { include_replaced?: boolean }) => Promise<Engram[]>> = {
+        recall: o => plur.recall(Q, { remote: false, ...o }),
+        recallHybrid: o => plur.recallHybrid(Q, { remote: false, ...o }),
+        recallSemantic: o => plur.recallSemantic(Q, o),
+        list: o => plur.list(o),
+        similaritySearch: async o => (await plur.similaritySearch(Q, o)).map(r => r.engram),
+        recallAutoSearch: async o => (await plur.recallAutoSearch(Q, o)).results,
       }
       for (const [name, read] of Object.entries(ways)) {
-        const got = await read()
+        expect((await read()).map(e => e.id).sort(), name).toEqual(SERVED.filter(id => id !== OLD.id))
+        const got = await read({ include_replaced: true })
         expect(got.map(e => e.id).sort(), name).toEqual(SERVED)
         expect(serveMarks(got.find(e => e.id === DRAFT.id)!), name).toEqual({ marks: ['awaiting_review'] })
         expect(serveMarks(got.find(e => e.id === OLD.id)!), name).toEqual({ marks: ['replaced'], replaced_by: [NEW.id] })

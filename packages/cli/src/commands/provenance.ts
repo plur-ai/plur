@@ -57,7 +57,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     // remote:false: the engram whose provenance we can show is one in our own
     // store, so the phrase is not sent to every configured host — and a remote
     // top hit would only fail `provenanceFor` below.
-    const matches = await plur.recall(query, { limit: 25, remote: false })
+    const matches = await plur.recall(query, { limit: 25, remote: false, include_replaced: true })
     if (!matches.length) {
       fail(`Nothing matched "${query}". Try different words, or pass an exact id.`, { query })
     }

@@ -79,21 +79,19 @@ describe('supersedes chain — inject scoring (#481)', () => {
     expect(ids).not.toContain(older.id)
   })
 
-  it('with a historical keyword the penalty is suppressed, so the superseded engram is retained (older-first)', () => {
+  it('a historical keyword in the prompt does not bring the superseded engram back (#203)', () => {
     const { tip, older } = makePair()
 
-    // Same tight one-engram budget and same [older, tip] order. "previously" is
-    // a clean historical keyword (no substring collision, cf. #481) that
-    // suppresses the penalty, so the stable sort keeps `older` first and it
-    // survives while `tip` is dropped — the inverse of the test above.
+    // The wording of a prompt used to lift the rule; a search with
+    // `include_replaced` is now the way to see what was replaced.
     const result = selectAndSpread(
       { prompt: 'deploy canary strategy previously', maxTokens: 40 },
       [older, tip], []
     )
 
     const ids = dirIdsOf(result)
-    expect(ids).toContain(older.id)
-    expect(ids).not.toContain(tip.id)
+    expect(ids).toContain(tip.id)
+    expect(ids).not.toContain(older.id)
   })
 
   it('engram with empty superseded_by is treated as tip — no penalty', () => {
@@ -120,20 +118,9 @@ describe('supersedes chain — inject scoring (#481)', () => {
     expect(ids).toContain(tip.id)
   })
 
-  // --- Word-boundary matching for historical intent (#481) ---
-  // hasHistoricalIntent used SUBSTRING matching, so common words false-positived
-  // as "historical" and suppressed the ×0.3 penalty, injecting the STALE
-  // superseded engram instead of the current tip. 'prior' ⊂ "priority",
-  // 'old' ⊂ "threshold", 'was' ⊂ "wasm". These must NOT count as historical.
-
   it('a prompt containing "priority" (substring "prior") is NOT historical — penalty applies, tip wins (#481)', () => {
     const { tip, older } = makePair()
 
-    // "priority" contains the substring "prior" but is not a historical keyword.
-    // Pre-fix: substring match treats this as historical, suppresses the penalty,
-    // and the stable [older, tip] sort keeps the STALE `older` — the bug.
-    // Post-fix: word-boundary match => non-historical => penalty demotes `tip`
-    // above `older`, so the current `tip` survives and `older` is dropped.
     const result = selectAndSpread(
       { prompt: 'deploy canary strategy priority', maxTokens: 40 },
       [older, tip], []
@@ -144,38 +131,17 @@ describe('supersedes chain — inject scoring (#481)', () => {
     expect(ids).not.toContain(older.id)
   })
 
-  it('a genuinely historical prompt ("used to") IS historical — penalty suppressed, superseded retained (#481)', () => {
+  it('nor does "used to" (#203)', () => {
     const { tip, older } = makePair()
 
-    // Multi-word keyword "used to" still matches as a phrase under word-boundary
-    // logic. Historical intent suppresses the penalty, so the stable [older, tip]
-    // sort keeps `older` and it survives while `tip` is dropped.
     const result = selectAndSpread(
       { prompt: 'the canary deploy strategy we used to prefer', maxTokens: 40 },
       [older, tip], []
     )
 
     const ids = dirIdsOf(result)
-    expect(ids).toContain(older.id)
-    expect(ids).not.toContain(tip.id)
-  })
-
-  it('"used to" split by a newline is STILL historical — inter-word gap is \\s+, not a literal space (#481)', () => {
-    const { tip, older } = makePair()
-
-    // A pasted / wrapped multi-line prompt can put a newline (or tab, or doubled
-    // space) between the words of a multi-word keyword. Matching the gap as a
-    // literal U+0020 was a false-negative: "used\nto" failed hasHistoricalIntent,
-    // the penalty was NOT suppressed, and the stale `older` was silently dropped.
-    // Post-fix the gap is \s+, so this reads as historical exactly like "used to".
-    const result = selectAndSpread(
-      { prompt: 'the canary deploy strategy we used\nto prefer', maxTokens: 40 },
-      [older, tip], []
-    )
-
-    const ids = dirIdsOf(result)
-    expect(ids).toContain(older.id)
-    expect(ids).not.toContain(tip.id)
+    expect(ids).toContain(tip.id)
+    expect(ids).not.toContain(older.id)
   })
 })
 
@@ -183,7 +149,7 @@ describe('supersedes chain — inject scoring (#481)', () => {
 // re-ranks, so with room in the budget the corrected advice was still injected
 // beside the correction — in directives, or in the consider pool. Once the
 // replacing engram is active, the superseded one is not current and is not
-// injected at all; a historical prompt still reaches it (tests above).
+// injected at all, however the prompt is worded.
 describe('supersedes chain — a replaced engram is not injected as current', () => {
   const rel = (supersedes: string[], superseded_by: string[]) => ({
     broader: [], narrower: [], related: [], conflicts: [], supersedes, superseded_by,
@@ -431,11 +397,12 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
     expect(ids).toContain('ENG-2026-0102-002')
   })
 
-  it('a historical prompt still reaches the superseded engram', () => {
+  it('a historical prompt does not reach the superseded engram (#203)', () => {
     const result = selectAndSpread(
       { prompt: 'how did we previously deploy the website', maxTokens: 5000 },
       [older(), tip()], [],
     )
-    expect(allIds(result)).toContain('ENG-2026-0102-001')
+    expect(allIds(result)).toContain('ENG-2026-0102-002')
+    expect(allIds(result)).not.toContain('ENG-2026-0102-001')
   })
 })

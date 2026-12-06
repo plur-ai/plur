@@ -5,7 +5,7 @@ import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.
 /** Flags this command accepts; the argv check refuses any other. */
 export const FLAGS_WITH_VALUES = ['--scope', '--domain', '--type', '--limit']
 
-export const FLAGS = ['--scope', '--domain', '--type', '--limit', '--meta']
+export const FLAGS = ['--scope', '--domain', '--type', '--limit', '--meta', '--include-replaced']
 
 /**
  * Shorten a statement to a display WIDTH, never splitting a character.
@@ -48,6 +48,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let scope: string | undefined
   let limit: number | undefined
   let meta = false
+  let include_replaced = false
 
   let i = 0
   while (i < args.length) {
@@ -56,11 +57,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     else if (arg === '--type' && i + 1 < args.length) { type = args[++i]; i++ }
     else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
     else if (arg === '--limit' && i + 1 < args.length) { limit = parseInt(args[++i], 10); i++ }
+    else if (arg === '--include-replaced') { include_replaced = true; i++ }
     else if (arg === '--meta') { meta = true; i++ }
     else { i++ }
   }
 
-  let engrams = await plur.list({ scope, domain })
+  let engrams = await plur.list({ scope, domain, include_replaced })
 
   if (type) {
     engrams = engrams.filter(e => e.type === type)

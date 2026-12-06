@@ -77,23 +77,24 @@ class Plur:
             args += ["--claim-class", claim_class]
         return self._run(args, input=statement if on_stdin else None) or {}
 
-    def recall(self, query: str, *, limit: int | None = None) -> list[dict]:
+    def recall(self, query: str, *, limit: int | None = None, include_replaced: bool = False) -> list[dict]:
         """Fast lexical-only search. Returns engrams most relevant first.
 
         Use :meth:`recall_hybrid` for better quality at the cost of a slightly
-        longer first call while the embedder model loads.
+        longer first call while the embedder model loads. ``include_replaced`` also
+        returns memories a correction replaced, marked as such.
         """
-        args = _with_query(["recall", "--fast"], query, limit)
+        args = _with_query(["recall", "--fast", *_replaced(include_replaced)], query, limit)
         res = self._run(args) or {}
         return res.get("results", [])
 
-    def recall_hybrid(self, query: str, *, limit: int | None = None) -> list[dict]:
+    def recall_hybrid(self, query: str, *, limit: int | None = None, include_replaced: bool = False) -> list[dict]:
         """Hybrid search (BM25 + embeddings + RRF). Returns engrams most relevant first.
 
         Requires ``@plur-ai/cli`` >= 0.10.0. The first call may be slower while the
         BGE embedder model loads; subsequent calls are fast.
         """
-        args = _with_query(["recall"], query, limit)
+        args = _with_query(["recall", *_replaced(include_replaced)], query, limit)
         res = self._run(args, timeout=max(self.timeout, 30)) or {}
         return res.get("results", [])
 
@@ -118,6 +119,10 @@ class Plur:
     def status(self) -> dict:
         """System health — engram/episode/pack counts and storage path."""
         return self._run(["status"]) or {}
+
+
+def _replaced(include: bool) -> list[str]:
+    return ["--include-replaced"] if include else []
 
 
 def _with_query(head: list[str], query: str, limit: int | None) -> list[str]:

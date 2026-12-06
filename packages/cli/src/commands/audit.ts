@@ -268,7 +268,7 @@ function printText(report: AuditReport, flags?: GlobalFlags): void {
  */
 async function runEngramInversionScan(flags: GlobalFlags, scope?: string, domain?: string): Promise<void> {
   const plur = createPlur(flags, { readonly: true })
-  const engrams = await plur.list({ scope, domain })
+  const engrams = await plur.list({ scope, domain, include_replaced: true })
   const suspects = scanForInversions(engrams.map(e => ({ id: e.id, statement: e.statement })))
 
   if (shouldOutputJson(flags)) {

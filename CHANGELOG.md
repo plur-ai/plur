@@ -2,6 +2,28 @@
 
 ## 0.25.0
 
+### What your agent is given
+
+- **A replaced memory is no longer returned.** Search, lists, similarity
+  search and lookup by id now leave out a memory a correction replaced, as
+  automatic loading already did. It is left out only when the correction can
+  be given to the same caller; otherwise you still get the old one. To see
+  replaced memories, marked: `--include-replaced` on `plur recall`,
+  `plur list` and `plur similarity-search`, `include_replaced: true` on
+  `plur_recall`, `plur_similarity_search` and `plur_get`, and
+  `include_replaced=True` in Python. `plur_get` on a replaced id names the
+  memory to read instead. (#203)
+- **Words like "previously" or "was" in a prompt no longer load replaced
+  memories.** Use the option above.
+- **A confirmed contradiction gives your agent one side.** Between two of your
+  own memories the locked one wins, then the pinned one, then the one that
+  belongs to the project you asked in, then the newer one, then the better
+  rated one. Both are given when both are locked, when they are rules of two
+  different projects, and while a contradiction is only detected and nobody
+  confirmed it. `plur tensions` shows both sides; dismissing it brings the
+  other one back. The warning beside an injection no longer quotes a memory
+  that was not given.
+
 ### Privacy
 
 - **A memory marked private stays on this machine, whichever way it could leave.**
