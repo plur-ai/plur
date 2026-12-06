@@ -19,6 +19,7 @@ import {
     tokenHealthKey
 } from '../remote-recall.js'
 import { formatSaveDestination } from '../save-destination.js'
+import { hasRestrictedReaders, READERS_STAY_REASON, readersKey } from '../readers.js'
 import type { Engram } from '../schemas/engram.js'
 import { type ScopeSource } from '../scope-routing.js'
 import { isSharedScope } from '../scope-util.js'
@@ -85,7 +86,7 @@ export interface LearnMethods {
    * `requestedScope`: if the save landed in a DIFFERENT scope (a recurrence on another engram), the result is `local`
    * for the requested scope and the warning names it. Sensitive-content demotions carry their own warning instead.
    */
-  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; explained?: true; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; }
+  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; explained?: true; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; server_id?: string; held_for_review?: true }
 
   /** @internal */
   _deliveryDetails(engram: Engram, requestedScope?: string): {
@@ -98,6 +99,11 @@ export interface LearnMethods {
      *  (no userinfo), as recall's `remote.hosts[].host` names it. Absent when
      *  this process cannot tell. */
     host?: string
+    /** Only for a write this process sent: the id of the server's row, as its
+     *  dashboard shows it. Recall uses the namespaced form of it. */
+    server_id?: string
+    /** Only for `remote`: the server holds it for an admin's approval. */
+    held_for_review?: true
   }
 
   /**
@@ -111,7 +117,7 @@ export interface LearnMethods {
   /** @internal */
   _outboxReason(engram: Engram): { reason: string; reason_code: OutboxReasonCode }
 
-  readIdFor(engram: { id: string; scope: string }): string
+  readIdFor(engram: { id: string; scope: string; readers?: unknown }): string
 
   /**
    * THE engram constructor — the one place the shape of a new engram is written down. Builds without persisting,
@@ -203,8 +209,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // Unhashable statements skip the store lookup entirely — the
       // delegated query has the same collapse the in-memory scan does, and
       // this is the branch a Postgres/PGLite install takes.
+      const readers = this._readersKeyOf(context)
       const { primaryHashMatch, hashMatch, foreign: sameScopeForeign } =
-        await this._learnHashMatch(statement, scope, canDelegate, allEngrams)
+        await this._learnHashMatch(statement, scope, canDelegate, allEngrams, readers)
       if (hashMatch && !this._incomingCarriesNewContent(hashMatch, context)) {
         // `hashMatch` is a row the writer can persist (primary, a
         // writable secondary store, or the writable remote of this very
@@ -221,7 +228,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // `PrimaryStore.findActiveByContentHash`). Only a hit the writer can persist graduates; pack, readonly or
       // remote-cache hits fall through to a new row, noted in history.
       const inferred = context?.claim_class === 'inferred'
-      const cross = await this._crossScopeMatch(statement, allEngrams, scope, { inferred })
+      // A memory with named readers neither credits nor is credited by anyone else's.
+      const cross = readers ? { hit: null, foreign: null } : await this._crossScopeMatch(statement, allEngrams, scope, { inferred })
       if (cross.hit && inferred) return cross.hit
       // `engrams` is empty under delegation, so `_recordCrossScopeRecurrence`
       // takes its secondary-store branch — which is where every match it can
@@ -356,10 +364,10 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // on failure it stays in the outbox for retry at next session start
       // or plur_sync.
       const remoteDriver = this._resolveRemoteStoreForScope(scope)
-      if (remoteDriver && context?.visibility === 'private') {
+      if (remoteDriver && (context?.visibility === 'private' || readers)) {
         // Private engrams stay local — sending to a shared remote contradicts
         // the "only I see this" semantics.
-        logger.warning(`[plur:learn] private engram not routed to remote (scope=${scope}), writing locally`)
+        logger.warning(`[plur:learn] ${readers ? `engram not sent to the team server: ${READERS_STAY_REASON}` : 'private engram not routed to remote'} (scope=${scope}), writing locally`)
       } else if (remoteDriver && engram.commitment === 'draft' && !remoteDriver.knownCapability(DRAFT_CAPABILITY)) {
         // A team save that waits for review stays here, unqueued, until it is
         // approved. Where nothing may stay here, it cannot be held.
@@ -609,7 +617,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     let candidates: Engram[] = []
     try {
       try {
-        candidates = await this.withoutWithheld(await this.recall(statement, { limit: 6, [OWN_READ]: true } as RecallOptions))
+        candidates = await this.withoutWithheld(await this.recall(statement, { limit: 6, include_replaced: true, [OWN_READ]: true } as RecallOptions))
       } catch { candidates = [] }
       candidates = candidates.filter(c => c.status === 'active' && c.id !== excludeId)
       // Mirror the batch path's scope-awareness.
@@ -669,7 +677,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // the next consolidation plan. Only after a write (`excludeId` names it).
       if (excludeId && this._reinforceExactEnabled(context)) {
         try {
-          const own = context?.scope ?? (await this.getById(excludeId))?.scope
+          const own = context?.scope ?? (await this.rowForChange(excludeId))?.scope
           if (own) {
             this._queueParaphrases(excludeId, own, scored
               .filter(s => s.engram.scope === own)
@@ -718,7 +726,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // An engram the caller explicitly marked private does not go to a remote
     // store, whichever method was called. Take the local route and let
     // learn() apply its private-engram branch.
-    if (!remoteDriver || context?.visibility === 'private') {
+    if (!remoteDriver || context?.visibility === 'private' || hasRestrictedReaders(context)) {
       // Local route — sync learn() owns dedup, build, write, history. learn()'s
       // own guard sees the already-demoted (local) context and no-ops, so the
       // demotion marker is stamped here for the learnRouted-demoted case.
@@ -871,8 +879,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // AbortSignal.timeout is unref'd: it never keeps a one-shot CLI alive.
       const signal = remoteTimeoutMs !== undefined ? AbortSignal.timeout(remoteTimeoutMs) : undefined
       try {
-        const { id: serverId } = await remoteDriver.appendAndGetServerId(localPlaceholder, { idempotencyKey: writeKey, body: write.body, signal })
+        const { id: serverId, review_required } = await remoteDriver.appendAndGetServerId(localPlaceholder, { idempotencyKey: writeKey, body: write.body, signal })
         serverEngram = { ...localPlaceholder, id: serverId }
+        if (review_required) this._heldForReview.add(serverEngram)
         if (edges.dropped.length > 0) logger.warning(`[plur:learnRouted] ${serverId}: it supersedes ${edges.dropped.join(', ')}, which live only on this machine; the server's copy leaves those edges out`)
         this._noteSeenOnServer([{ id: serverId, scope }])
         this._noteRemoteWriteSucceeded(remoteDriver.endpointUrl)
@@ -955,7 +964,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     return serverEngram
   },
 
-  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; explained?: true; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; } {
+  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; explained?: true; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; server_id?: string; held_for_review?: true } {
     const delivered = this._deliveryDetails(engram, requestedScope)
     const target = resolveScopeTarget(engram.scope, this.config.stores ?? [])
     const ctx = Plur._lockBinding.getStore()
@@ -978,7 +987,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       delivery: delivered.delivery, scope: engram.scope, server: delivered.host,
       shared: isSharedScope(engram.scope), folder: git,
       unauthorizedOn: target.kind === 'unauthorized' ? target.server : undefined,
-      queuedReason: delivered.reason, localReason,
+      queuedReason: delivered.reason, localReason, heldForReview: delivered.held_for_review,
       waitsForReview: engram.commitment === 'draft' && delivered.delivery !== 'local',
     })
     return { ...delivered, destination, ...(delivered.delivery === 'local' && destination.includes(' — ') ? { explained: true as const } : {}) }
@@ -994,6 +1003,11 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
      *  (no userinfo), as recall's `remote.hosts[].host` names it. Absent when
      *  this process cannot tell. */
     host?: string
+    /** Only for a write this process sent: the id of the server's row, as its
+     *  dashboard shows it. Recall uses the namespaced form of it. */
+    server_id?: string
+    /** Only for `remote`: the server holds it for an admin's approval. */
+    held_for_review?: true
   } {
     const e = engram as any
     const stores = this.config.stores ?? []
@@ -1019,9 +1033,15 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     if (delivery === 'outbox') return { delivery, ...this._outboxReason(engram) }
     if (delivery === 'remote') {
       const held = this._heldBy.get(engram)
-      return held ? { delivery, host: normalizeEndpointUrl(held) } : { delivery }
+      return {
+        delivery,
+        ...(held ? { host: normalizeEndpointUrl(held) } : {}),
+        ...(this._remoteDelivered.has(engram) ? { server_id: engram.id } : {}),
+        ...(this._heldForReview.has(engram) ? { held_for_review: true as const } : {}),
+      }
     }
     if (!isSharedScope(engram.scope)) return { delivery }
+    if (hasRestrictedReaders(engram)) return { delivery, warning: `Saved on this machine only: ${READERS_STAY_REASON}. Here the readers are a filter, not a lock: whoever can open the store files can read it.` }
 
     const scope = engram.scope
     const target = resolveScopeTarget(scope, stores)
@@ -1081,7 +1101,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     if (unsetVar) {
       return {
         reason_code: 'token_env_unset',
-        reason: `${queued}: ${tokenEnvUnsetMessage(unsetVar, scope)}; then run \`plur outbox --flush\`.`,
+        reason: desktop
+          ? `${queued}: ${v.reason}. Next: ${v.next_step}.`
+          : `${queued}: ${tokenEnvUnsetMessage(unsetVar, scope)}; then run \`plur outbox --flush\`.`,
       }
     }
     if (v.state === 'needs_action' && v.reason?.startsWith('no writable store')) {
@@ -1092,7 +1114,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         reason_code: 'auth_rejected',
         reason: desktop
           ? `${queued}: the server rejected the key${status ? ` (HTTP ${status})` : ''} — it is expired or revoked. ` +
-            `Put a working key in the PLUR extension's settings, then restart Claude Desktop; the next session start sends it.`
+            `Next: ${v.next_step}.`
           : `${queued}: the store rejected the token${status ? ` (HTTP ${status})` : ''} — it is expired or revoked. ` +
             `Check it with \`plur login --status\`, refresh the token for ${scope} in config.yaml, then run \`plur outbox --flush\`.`,
       }
@@ -1110,7 +1132,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     }
   },
 
-  readIdFor(engram: { id: string; scope: string }): string {
+  readIdFor(engram: { id: string; scope: string; readers?: unknown }): string {
+    // Kept on this machine whatever its scope.
+    if (hasRestrictedReaders(engram)) return engram.id
     // Only a scope a server actually holds: a conflict or an ungranted scope
     // keeps its engram on this machine, under its local id.
     if (resolveScopeTarget(engram.scope, this.config.stores ?? []).kind !== 'remote') return engram.id
@@ -1128,6 +1152,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       ?? (structured?.kind ? KIND_TO_MEMORY_CLASS[structured.kind] : undefined)
       ?? TYPE_TO_MEMORY_CLASS[type] ?? 'semantic'
     const commitment = context?.commitment ?? 'leaning'
+    const readers = this._readersOf(context)
     // Agent pinning (overhaul D2): `request` stores the row unpinned with a
     // pin request; `deny` was refused in _validateLearnInput.
     const pinRequested = context?.pinned === true && this._pinDecisionFor(context.actor) === 'request'
@@ -1147,6 +1172,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // default here would make it impossible to tell a memory the user
       // marked private from one nobody said anything about.
       ...(context?.visibility !== undefined ? { visibility: context.visibility } : {}),
+      ...(readers ? { readers } : {}),
       statement,
       rationale: context?.rationale,
       source: context?.source,
@@ -1257,8 +1283,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // Only a hit the writer can persist is a NOOP; a pack /
       // readonly / other-remote match falls through to learn(), which stores
       // the write and notes the match in history.
-      hashDedup: async (statement: string, scope?: string) => (await this._firstPersistableHit(
-        await this._writeDedupCorpus(scope ?? ''), this._hashDedupPredicate(statement, scope), scope,
+      sameReaders: (row: Engram, context?: LearnContext) => readersKey(row) === this._readersKeyOf(context),
+      hashDedup: async (statement: string, scope?: string, context?: LearnContext) => (await this._firstPersistableHit(
+        await this._writeDedupCorpus(scope ?? ''), this._hashDedupPredicate(statement, scope, this._readersKeyOf(context)), scope,
       )).hit,
       // remote:false — dedup queries are DERIVED FROM STATEMENTS. With the
       // remote leg on, every plur_learn would fire statement-derived POSTs to
@@ -1272,9 +1299,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // learnAsync keeps only candidates in the requested scope, so each row
       // is judged against its own scope (== the writer's when one is given).
       recallHybrid: async (query: string, options?: { limit?: number }) =>
-        this._persistableCandidates(await this.withoutWithheld(await this.recallHybrid(query, { ...options, remote: false, [OWN_READ]: true } as RecallOptions))),
+        this._persistableCandidates(await this.withoutWithheld(await this.recallHybrid(query, { ...options, remote: false, include_replaced: true, [OWN_READ]: true } as RecallOptions))),
       recall: async (query: string, options?: { limit?: number }) =>
-        this._persistableCandidates(await this.withoutWithheld(await this.recall(query, { ...options, remote: false, [OWN_READ]: true } as RecallOptions))),
+        this._persistableCandidates(await this.withoutWithheld(await this.recall(query, { ...options, remote: false, include_replaced: true, [OWN_READ]: true } as RecallOptions))),
       learn: (statement: string, context?: LearnContext) => this.learn(statement, context),
       // learnBatch uses this instead of `learn` so remote-scope writes
       // await the server push and return the server-assigned id. See LearnAsyncDeps.learnRouted.
@@ -1321,7 +1348,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // user already resolves (tension records, plur_tensions).
       openReview: async (pair: TensionPair) => (await this.recordTensions([pair])).records[0]?.id,
       holdAsDraft: async (id: string) => {
-        const e = await this.getById(id)
+        const e = await this.rowForChange(id)
         if (e && e.commitment !== 'draft') await this.updateEngram({ ...e, commitment: 'draft' })
       },
       // Overhaul D8: an exact restatement goes through the routed write, whose

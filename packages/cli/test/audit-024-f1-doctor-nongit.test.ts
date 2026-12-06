@@ -23,7 +23,8 @@ let base: string
 let home: string
 
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), 'plur-audit024-f1-')))
+  // native: PLUR records the long form of a Windows 8.3 path (C:\Users\RUNNER~1).
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), 'plur-audit024-f1-')))
   home = join(base, 'home')
   mkdirSync(join(home, '.plur'), { recursive: true })
   writeFileSync(join(home, '.claude.json'), '{}')
@@ -32,6 +33,8 @@ beforeEach(() => {
   // dependency, and a process still writing while the cleanup deletes (#1937).
   mkdirSync(join(base, 'bin'))
   writeFileSync(join(base, 'bin', 'npx'), '#!/bin/sh\nexec /bin/sleep 1\n', { mode: 0o755 })
+  // What Windows finds for `npx`.
+  writeFileSync(join(base, 'bin', 'npx.cmd'), '@exit /b 1\r\n')
 })
 afterEach(() => { rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) })
 

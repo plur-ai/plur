@@ -2,8 +2,77 @@
 
 ## 0.25.0
 
+### What your agent is given
+
+- **Facts about you from a conversation, if you turn it on.** With
+  `user_facts: true` in `config.yaml`, an app that embeds PLUR can call
+  `plur.learnUserFacts(turns, { llm, session_id })` with its own model: your
+  messages, not the assistant's, are read for lasting facts ("The user
+  commutes 40 minutes"), and each saved fact names its conversation. Hybrid
+  recall then also searches those facts when a question asks for advice.
+  From the command line: `plur ingest --session <id> < conversation`, with
+  the model named by `--llm-cmd` or `PLUR_LLM_CMD`. Off by default; PLUR
+  itself contacts no model. (#2022)
+- **A replaced memory is no longer returned.** Search, lists, similarity
+  search and lookup by id now leave out a memory a correction replaced, as
+  automatic loading already did. It is left out only when the correction can
+  be given to the same caller; otherwise you still get the old one. To see
+  replaced memories, marked: `--include-replaced` on `plur recall`,
+  `plur list` and `plur similarity-search`, `include_replaced: true` on
+  `plur_recall`, `plur_similarity_search` and `plur_get`, and
+  `include_replaced=True` in Python. `plur_get` on a replaced id names the
+  memory to read instead. In code, `plur.list()` still returns everything the
+  store holds; pass `include_replaced: false`. (#203)
+- **Words like "previously" or "was" in a prompt no longer load replaced
+  memories.** Use the option above.
+- **A confirmed contradiction gives your agent one side.** Between two of your
+  own memories the locked one wins, then the pinned one, then the one that
+  belongs to the project you asked in, then the newer one, then the better
+  rated one. Both are given when both are locked, when they are rules of two
+  different projects, and while a contradiction is only detected and nobody
+  confirmed it. `plur tensions` shows both sides; dismissing it brings the
+  other one back. The warning beside an injection no longer quotes a memory
+  that was not given.
+
 ### Privacy
 
+- **A memory can name who may read it.** `plur learn --readers` (and
+  `readers` on `plur_learn` and in Python) takes `author`, or names separated
+  by commas with a role as `role:driver`. Search, automatic loading, lists and
+  lookup by id then give it only to those people and its author, and results
+  show who it is for. Say who is asking with `--as` and `--roles` on
+  `plur recall`, `plur list` and `plur inject`, with `requester` and `roles`
+  in Python, or with `PLUR_AS` and `PLUR_ROLES`; otherwise it is your
+  configured identity. The MCP server takes it from its own settings, not
+  from a tool argument. A read by nobody in particular gets only memories
+  without readers. **On your machine this is a filter, not a lock:** whoever
+  can open the store files can read everything. Such a memory is not sent to
+  a team server, a shared repository or a pack, because none of them can keep
+  others out; you are told when that applies. (#2020)
+- **An agent is not given another agent's own memories.** Once a request
+  names an agent, the `agent:` memories of other agents are left out of
+  search, automatic loading, lists and lookup by id. An agent is named by an
+  `agent:<name>` scope in the request or as its session's default scope, by
+  `PLUR_AGENT`, by the subagent a Claude Code hook runs in, or by an OpenClaw
+  session key. With an identity set (`plur identity`), other people's `user:`
+  memories are left out as well. A request that names no agent reads as
+  before. `shared_agents: [name]` in `config.yaml` opens one agent's memories
+  to all. (PRV-12)
+- **Forget a thing, not a memory.** `plur forget --matching "555-0123"` (and
+  `plur_forget` with `matching`) lists every memory that carries a value,
+  however it is punctuated or spelled out, and changes nothing. Confirm the
+  ones to forget with `--ids`, or `--all` for the exact matches
+  (`confirm_ids` in the tool). An agent may confirm only a specific value
+  (two distinct words that are not common ones, or a number of five or more
+  digits) that at most 10 memories carry; the rest asks you in a terminal. From then on a save that contains the value is
+  refused, whoever makes it, and a copy that arrives from another device, a
+  pack or a server is not given to your agent. A long number from the value,
+  or a forgotten sentence in another word order, is saved with a warning;
+  other rewordings are not recognised later. PLUR keeps a fingerprint of the
+  value, not the value. `plur forget --suppressions` shows the list;
+  `plur forget --lift <id>`, in a terminal, allows the value again. The list
+  belongs to this machine and is not synced. An ordinary forget blocks
+  nothing. (#2021)
 - **A memory marked private stays on this machine, whichever way it could leave.**
   `plur upload`, a move to a team scope and the queue of waiting team saves
   now skip a memory whose row says `private`, and the team-store client
@@ -102,6 +171,8 @@
   thread; it is there to try against the "mutex lock failed" line some macOS
   processes print at exit (#904, #1014).
 - **A save that is queued prints one line about it, not two** (#1703).
+- **On Windows, `plur doctor` no longer leaves the server it tested running**
+  when that server was started through `npx` or a `.cmd` file (#1911).
 - **A project folder cannot bring its own git.** When PLUR asks git about the
   folder it is opened in, it starts git by absolute path from a `PATH`
   directory outside that folder, and the folder's settings start no program
@@ -123,7 +194,9 @@
   without blocking. `plur migrate` and the server now cover the store, the
   queued team saves in `outbox.yaml` and every local store in `config.yaml`,
   each after a backup (for a project store the backup is in the PLUR home). A
-  read-only store is reported and left as it is (#1171).
+  read-only store is reported and left as it is (#1171). The server does not
+  rewrite a project's `.plur/engrams.yaml` in a git folder: it works as it is,
+  `plur doctor` says it is waiting, and `plur migrate` migrates it.
 - **"Roll back above 1%" no longer swallows "roll back below 1%".** The
   duplicate check ignored `>`, `<`, `=`, `%`, signs and decimal points, so the
   second of two opposite rules was dropped as a repeat. It now keeps them, and
@@ -530,6 +603,79 @@
   what to call instead (`replacement: "plur_recall"`), never a bare unknown-tool
   error. The `plur_admin` description's example call now uses a current action
   (`plur_packs_list`).
+
+### Installing
+
+- **Hooks run whatever your home folder is called.** A home path with a quote,
+  `&`, parentheses or another character the shell reads specially gave hook
+  commands that did not start, and on Windows each `plur init` added another
+  copy. Such paths are now quoted for the shell that runs them (#1483, #1465).
+- **`plur init` no longer claims a hook whose quoted path runs a command**
+  (`"$(…)/.plur/bin/plur-hook"`). Such a hook is yours and is left alone (#1480).
+- **`plur init` sets up only what is there.** Without a `claude` program or a
+  `~/.claude` folder it no longer writes Claude Code's files; `--claude` forces
+  it and `--no-claude` skips it (#1796).
+- **`plur init` writes nothing into the repository you run it in.** The memory
+  instructions go to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`; `--project`
+  puts them in the folder. A section an earlier version put in `~/CLAUDE.md` is
+  kept current there. Antigravity reads `AGENTS.md` from the project only, so it
+  needs `--project` once per project (#1501).
+- **`~/.claude/settings.json` is replaced whole or not at all,** through a
+  symlink to its target, with the previous version kept beside it. A second
+  `plur init` writes nothing and says "already up to date" for every editor
+  (#1501, #1527). A symlinked home folder no longer loses the session hooks
+  (#1442).
+- Clearer failures: an unreadable repository settings file, and a `.plur.yaml`
+  that cannot be written, which now stops before anything else is installed
+  (#1503).
+- **One package: `@plur-ai/plur`,** with the commands `plur` and `plur-mcp`
+  (`plur mcp` starts the same server). `npm install -g @plur-ai/plur` and
+  `plur init` are the whole install. `@plur-ai/cli` and `@plur-ai/mcp` still
+  work in this release: they run the new package, so existing installs, pinned
+  client configs and imports keep working. To switch:
+  `npm rm -g @plur-ai/cli @plur-ai/mcp && npm i -g @plur-ai/plur@latest && plur init`.
+  The old two go first, because npm lets only one package own the `plur`
+  command (#1194).
+- **The embedding library is installed by `plur init`, not with the package.**
+  A global install went from 1.6 GB to about 80 MB; the library adds about
+  85 MB in `~/.plur/embedder`. Its versions are exact and checked against their
+  hashes, and no package script runs. Without it PLUR searches by keyword and
+  says so; `--no-embedder` skips it. Hooks and the server do not install it.
+  Intel Macs get a runtime that has a build for them, so semantic search works
+  there again (#1194, #1227).
+- **Upgrade note: run `plur init` once after upgrading, or
+  `npx @plur-ai/plur init` if you use PLUR only through OpenClaw, opencode or
+  DeepSeek Harness.** Until then memory works, but search is by keyword only.
+  One conversation per machine tells you, and `plur status`, `plur doctor`,
+  `plur_status`, `openclaw plur`, `claw doctor` and dsh's `/plur` say it too.
+- **`plur-mcp init` is `plur init`.** It upgrades hooks an older version wrote
+  (#1332, #1351, #1485) and no longer reinstalls the bundled pack on every run
+  (#1618).
+- **`claw setup` pins the PLUR server it registers** (the installed one, or npx
+  with an exact version) and moves an older entry of its own (#1848). The
+  install page for agents does the same and names `PLUR_PATH` (#1847).
+- **`plur import` reads `--file`.** The help named `--path`, which is the store
+  everywhere else and was taken as that. `--path <input>` now stops with a
+  message that says so (#1929). The README says how to install without root.
+- **`plur uninstall`.** Takes PLUR out of Claude Code, Claude Desktop, Cursor,
+  Codex, Antigravity and opencode: its hooks, MCP entries, instruction sections,
+  skills and launchers, and nothing else. Your other settings keep their exact
+  text. Something you changed inside a PLUR entry is listed, not deleted.
+  Memories stay; `--purge-data` deletes them too, after listing them and asking
+  you at the terminal. `--dry-run` shows the plan.
+- **`plur doctor` no longer calls broken hooks healthy.** It names hooks that
+  start a file that is gone (#1404), Antigravity hooks that cannot run on Windows
+  (#1481) and hooks installed twice (#1501), each with the command that fixes
+  it. An unfinished or unrecorded install now says to run `plur init` (#1719),
+  and a bad version no longer crashes the command (#1816). It also says where
+  the embedding library comes from.
+- **Claude Desktop with a team server.** A save the server holds for review says
+  so, and the reply carries the server's own id (`server_id`). A team scope the
+  key does not grant is named with the ones it does. A remote-only session is no
+  longer told about `global` or editor hooks, and every failed save has one
+  remedy, without terminal commands (#1978, #1990).
+- opencode names a project store it does not use without suggesting a command
+  that would change nothing there (#1594).
 
 ## 0.24.1
 

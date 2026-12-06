@@ -34,7 +34,7 @@ const DERIVED_SCOPE = 'derived per workspace (.plur.yaml, else project:<dir>)'
  */
 export function registerCommands(
   ctx: Context,
-  deps: { config: Config; counters: Counters; viewer?: ViewerController; sources?: SettingSources; firstTurn?: () => string },
+  deps: { config: Config; counters: Counters; viewer?: ViewerController; sources?: SettingSources; firstTurn?: () => string; semanticSearchProblem?: () => Promise<string | null> },
 ): () => void {
   const commands = (ctx as { commands?: CommandRegistryLike }).commands
   if (typeof commands?.register !== 'function') return () => {}
@@ -44,7 +44,8 @@ export function registerCommands(
     {
       name: 'plur',
       description: 'PLUR memory status and diagnostics.',
-      handler: (): CommandResult => {
+      handler: async (): Promise<CommandResult> => {
+        const semantic = await deps.semanticSearchProblem?.()
         const snapshot = deps.counters.snapshot()
         return {
           kind: 'success',
@@ -57,6 +58,7 @@ export function registerCommands(
             `injection: ${deps.config.injectionMode}`,
             ...(deps.firstTurn ? [`first-turn: ${deps.firstTurn()}`] : []),
             `auto-learn: ${deps.config.autoLearn}`,
+            ...(semantic ? [`search: ${semantic}`] : []),
             ...Object.entries(snapshot).map(([key, value]) => `${key}: ${value}`),
           ].join('\n'),
         }

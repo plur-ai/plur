@@ -1,3 +1,5 @@
+import type { Readers } from './readers.js'
+import type { Requester } from './serve-rule.js'
 import type { RemoteOnlyStatus } from './remote-only.js'
 import type { Engram, MeasuredUnder } from './schemas/engram.js'
 import type { InjectionSource } from './history.js'
@@ -32,6 +34,11 @@ export interface LearnContext {
   tags?: string[]
   rationale?: string
   visibility?: 'private' | 'public' | 'template'
+  /**
+   * Who may read it inside its scope; absent means everyone. The author always
+   * can. A filter on this machine, not a lock, and it keeps the memory here.
+   */
+  readers?: Readers
   knowledge_anchors?: Array<{ path: string; relevance?: string; snippet?: string }>
   dual_coding?: { example?: string; analogy?: string }
   abstract?: string | null
@@ -319,6 +326,20 @@ export interface RecallOptions {
   domain?: string
   limit?: number
   min_strength?: number
+  /**
+   * Also return memories that were replaced by a correction or lost a
+   * confirmed contradiction. Default false: they are left out whenever the
+   * memory that took their place can be given to this caller.
+   */
+  include_replaced?: boolean
+  /**
+   * Who is asking, for memories that name their readers and for agents' own
+   * memories. Absent: the instance's `requester`, then the configured
+   * identity. An `agent:` scope in the request also names an agent.
+   */
+  requester?: Requester
+  /** Hybrid recall: for a question that asks for advice, also search the saved facts about the user. Default: `user_facts` in config.yaml (off). */
+  user_facts?: boolean
   /** Search mode: 'fast' (BM25, default) or 'agentic' (LLM-assisted semantic search) */
   mode?: 'fast' | 'agentic'
   /** LLM function for agentic mode. Required when mode='agentic'. */
@@ -408,6 +429,8 @@ export interface InjectOptions {
    * do not land in another principal's context.
    */
   scopes?: string[]
+  /** See {@link RecallOptions.requester}. */
+  requester?: Requester
   boost_recent?: boolean
   /** Force a query intent for routing; omitted → classifier decides. */
   intentOverride?: 'entity' | 'temporal' | 'event' | 'general'

@@ -10,6 +10,7 @@ import { atomicWrite, fsyncDir } from '../atomic-write.js'
 import { storeFileMode } from '../sync.js'
 import { ConfigUnreadableError, readConfig, readConfigDocument, updateConfigFile } from '../config.js'
 import { recordStoreSync, storeRecordMap } from '../history.js'
+import { findGitRoot, within } from '../git-probe.js'
 import { logger } from '../logger.js'
 import type { Migration } from './types.js'
 import type { Engram } from '../schemas/engram.js'
@@ -62,7 +63,14 @@ const primaryTarget = (engrams: string, config: string): Target => ({ engrams, c
 const realOr = (path: string): string => { try { return fs.realpathSync(path) } catch { return resolve(path) } }
 
 /** `path`: the real file. `lock`: the spelling in config.yaml, which the engine locks. */
-export interface LocalStore { path: string; lock: string; scope: string; readonly: boolean }
+export interface LocalStore {
+  path: string
+  lock: string
+  scope: string
+  readonly: boolean
+  /** In a git work tree other than the PLUR home: a project's file, which only `plur migrate` or a save rewrites. */
+  committed: boolean
+}
 
 /**
  * The local stores config.yaml names besides the primary one: files that
@@ -70,13 +78,14 @@ export interface LocalStore { path: string; lock: string; scope: string; readonl
  */
 export function otherLocalStores(engramsPath: string, configPath: string): LocalStore[] {
   const seen = new Set([realOr(engramsPath)])
+  const home = realOr(dirname(configPath))
   const out: LocalStore[] = []
   for (const s of readConfig(configPath).config.stores ?? []) {
     if (!s.path || s.url || !fs.existsSync(s.path)) continue
     const path = realOr(s.path)
     if (seen.has(path)) continue
     seen.add(path)
-    out.push({ path, lock: s.path, scope: s.scope, readonly: s.readonly === true })
+    out.push({ path, lock: s.path, scope: s.scope, readonly: s.readonly === true, committed: !within(home, path) && findGitRoot(dirname(path)) !== null })
   }
   return out
 }
@@ -394,7 +403,11 @@ export function runMigrations(
   return { ...primary, stores }
 }
 
-/** {@link runMigrations} for a process that serves requests: waiting for a lock does not block it. */
+/**
+ * {@link runMigrations} for a process that serves requests and migrates by
+ * itself: waiting for a lock does not block it, and a project's store in a git
+ * work tree is left for `plur migrate`.
+ */
 export async function runMigrationsAsync(engramsPath: string, configPath: string): Promise<MigrationResult> {
   const latest = () => CURRENT_SCHEMA_VERSION
   const t = primaryTarget(engramsPath, configPath)
@@ -406,7 +419,7 @@ export async function runMigrationsAsync(engramsPath: string, configPath: string
   const stores: StoreMigration[] = []
   for (const s of otherLocalStores(engramsPath, configPath)) {
     try {
-      if (pendingOf(s, configPath) === 0) continue
+      if (s.committed || pendingOf(s, configPath) === 0) continue
       if (s.readonly) { stores.push({ path: s.path, scope: s.scope, status: 'readonly', applied: [] }); continue }
       const { applied } = await withAsyncLock(s.lock, async () => migrateStore(otherTarget(s, configPath), latest))
       if (applied.length > 0) stores.push({ path: s.path, scope: s.scope, status: 'migrated', applied })

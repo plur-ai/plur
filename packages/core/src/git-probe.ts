@@ -9,7 +9,7 @@
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'fs'
 import { spawnSync } from 'child_process'
 import { homedir } from 'os'
-import { delimiter, dirname, isAbsolute, join, parse, relative, sep } from 'path'
+import { delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'path'
 
 export interface GitProbeResult {
   status: number | null
@@ -17,11 +17,24 @@ export interface GitProbeResult {
   error?: NodeJS.ErrnoException
 }
 
+/** The nearest folder at or above `dir` that holds a `.git`, or null. */
+export function findGitRoot(dir: string): string | null {
+  // Resolve first: a lexical walk up a relative path stops at '.', which would
+  // report the caller's cwd repo for a folder that is in no repo at all.
+  let current = resolve(dir)
+  while (true) {
+    if (existsSync(join(current, '.git'))) return current
+    const parent = dirname(current)
+    if (parent === current) return null
+    current = parent
+  }
+}
+
 function real(path: string): string {
   try { return realpathSync.native(path) } catch { return path }
 }
 
-function within(parent: string, child: string): boolean {
+export function within(parent: string, child: string): boolean {
   const rel = relative(parent, child)
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
 }

@@ -102,7 +102,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     return
   }
 
-  const engrams = await plur.list({ scope, domain })
+  const engrams = await plur.list({ scope, domain, include_replaced: false })
 
   if (scan) {
     const refused = remoteOnlyCommandRefusal(flags, 'A tension scan sends memories to a model, which is not the team server')

@@ -8,12 +8,14 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let query = ''
   let limit = 10
   let scope: string | undefined
+  let include_replaced = false
 
   let i = 0
   while (i < args.length) {
     const arg = args[i]
     if (arg === '--limit' && i + 1 < args.length) { limit = parseInt(args[++i], 10); i++ }
     else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
+    else if (arg === '--include-replaced') { include_replaced = true; i++ }
     // `--` ends flag parsing: the next token is the query, verbatim, even when
     // it starts with `-`.
     else if (arg === '--') { if (!query && i + 1 < args.length) query = args[i + 1]; break }
@@ -22,10 +24,10 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (!query) {
-    exit(1, 'Usage: plur similarity-search <query> [--limit <n>] [--scope <scope>]')
+    exit(1, 'Usage: plur similarity-search <query> [--limit <n>] [--scope <scope>] [--include-replaced]')
   }
 
-  const results = await plur.similaritySearch(query, { limit, scope })
+  const results = await plur.similaritySearch(query, { limit, scope, include_replaced })
 
   if (results.length === 0) {
     if (shouldOutputJson(flags)) {

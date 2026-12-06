@@ -22,7 +22,7 @@ describe('MCP server (wire protocol)', () => {
   let mirror: Mirror
   let box: NpmSandbox
   let restoreEnv: () => void
-  const serve = (version: string) => { versions['@plur-ai/mcp'] = version; mirror.setMode('ok') }
+  const serve = (version: string) => { versions['@plur-ai/plur'] = version; mirror.setMode('ok') }
 
   beforeAll(async () => {
     mirror = await startMirror(versions, '500')
@@ -619,7 +619,7 @@ describe('MCP server (wire protocol)', () => {
 
     it('session_start includes version_warning when update available', async () => {
       serve('99.0.0')
-      await checkForUpdate('@plur-ai/mcp', '0.9.8')
+      await checkForUpdate('@plur-ai/plur', '0.9.8')
 
       const result = await client.callTool({
         name: 'plur_session_start',
@@ -629,14 +629,14 @@ describe('MCP server (wire protocol)', () => {
       expect(data.version_warning).toBeDefined()
       expect(data.version_warning).toContain('99.0.0')
       // #1832: install latest globally, then plur init moves the tool configs.
-      expect(data.version_warning).toContain('npm i -g @plur-ai/cli@latest @plur-ai/mcp@latest && plur init')
+      expect(data.version_warning).toContain('npm rm -g @plur-ai/cli @plur-ai/mcp && npm i -g @plur-ai/plur@latest && plur init')
       expect(data.version_warning).toContain('tool configs record the exact version')
       expect(data.version).toBeDefined()
     })
 
     it('session_start prepends hard warning to guide when critically stale', async () => {
       serve('1.5.0')
-      await checkForUpdate('@plur-ai/mcp', '0.9.8')
+      await checkForUpdate('@plur-ai/plur', '0.9.8')
 
       const result = await client.callTool({
         name: 'plur_session_start',
@@ -661,7 +661,7 @@ describe('MCP server (wire protocol)', () => {
 
     it('session_start omits version_warning when version is current', async () => {
       serve('0.9.8')
-      await checkForUpdate('@plur-ai/mcp', '0.9.8')
+      await checkForUpdate('@plur-ai/plur', '0.9.8')
 
       const result = await client.callTool({
         name: 'plur_session_start',
@@ -673,7 +673,7 @@ describe('MCP server (wire protocol)', () => {
 
     it('plur_status includes update_available when newer version exists', async () => {
       serve('99.0.0')
-      await checkForUpdate('@plur-ai/mcp', '0.9.8')
+      await checkForUpdate('@plur-ai/plur', '0.9.8')
 
       const result = await client.callTool({ name: 'plur_status', arguments: {} })
       const data = JSON.parse((result.content as any)[0].text)
@@ -684,7 +684,7 @@ describe('MCP server (wire protocol)', () => {
 
     it('plur_status omits update_available when version is current', async () => {
       serve('0.9.8')
-      await checkForUpdate('@plur-ai/mcp', '0.9.8')
+      await checkForUpdate('@plur-ai/plur', '0.9.8')
 
       const result = await client.callTool({ name: 'plur_status', arguments: {} })
       const data = JSON.parse((result.content as any)[0].text)
@@ -698,7 +698,7 @@ describe('MCP server (wire protocol)', () => {
     it('surfaces a release published after a long-lived process started (#760)', async () => {
       // Startup: current version IS the latest — check caches "no update"
       serve('0.9.8')
-      await checkForUpdate('@plur-ai/mcp', '0.9.8')
+      await checkForUpdate('@plur-ai/plur', '0.9.8')
 
       let result = await client.callTool({ name: 'plur_status', arguments: {} })
       let data = JSON.parse((result.content as any)[0].text)

@@ -16,7 +16,7 @@
  * temp directory, so the real ~/.plur and ~/.claude are never touched.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, realpathSync, chmodSync } from 'fs'
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, realpathSync, chmodSync, symlinkSync } from 'fs'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { tmpdir } from 'os'
@@ -53,7 +53,7 @@ const mapEntries = (): Array<Record<string, unknown>> =>
 const policy = () => resolveFolderPolicy(repo, { root: join(home, '.plur'), home })
 
 function init(...args: string[]): string {
-  const r = runCli('node', [...nodeArgs, CLI, 'init', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', ...args], {
+  const r = runCli('node', [...nodeArgs, CLI, 'init', '--claude', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', ...args], {
     encoding: 'utf-8', env, cwd: repo, input: '',
   })
   expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
@@ -128,7 +128,7 @@ describe('plur init writes the prompt hooks and the MCP entry to user settings (
     try {
       const e = { ...env, HOME: linked, USERPROFILE: linked, PLUR_PATH: join(linked, '.plur') }
       for (let i = 0; i < 2; i++) {
-        const r = runCli('node', [CLI, 'init', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity'], {
+        const r = runCli('node', [CLI, 'init', '--claude', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity'], {
           encoding: 'utf-8', env: e, cwd: linked, input: '',
         })
         expect(r.status, r.stderr).toBe(0)
@@ -318,7 +318,16 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
 
   for (const plat of ['posix', 'win32 stub'] as const) {
     describe(`plur init with a new --scope in a repo an older init set up (${plat}, #1469 review)`, () => {
-      beforeEach(() => { nodeArgs = plat === 'win32 stub' ? ['--import', WIN32_PRELOAD] : [] })
+      beforeEach(() => {
+        nodeArgs = plat === 'win32 stub' ? ['--import', WIN32_PRELOAD] : []
+        // PLUR looks for git.exe there, which only a real Windows has.
+        if (plat === 'win32 stub' && process.platform !== 'win32') {
+          const bin = join(home, 'git-for-windows')
+          mkdirSync(bin, { recursive: true })
+          symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(bin, 'git.exe'))
+          env = { ...env, PATH: `${bin}:${env.PATH ?? ''}` }
+        }
+      })
 
       // D1, revised (owner, 2026-11-14): "asked about" now means on without
       // its settings, with the trust question.
@@ -336,7 +345,7 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
         // the same command in a fresh repo gives the same policy
         const fresh = join(home, 'code', 'fresh')
         mkdirSync(join(fresh, '.git'), { recursive: true })
-        const r = runCli('node', [...nodeArgs, CLI, 'init', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--scope', 'project:newscope'], {
+        const r = runCli('node', [...nodeArgs, CLI, 'init', '--claude', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--scope', 'project:newscope'], {
           encoding: 'utf-8', env, cwd: fresh, input: '',
         })
         expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
@@ -365,7 +374,7 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
     const r = runCli('node', [MCP, 'init'], { encoding: 'utf-8', env, cwd: repo, input: '' })
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
     expect(plurCommands(read(repoFile()))).toEqual([])
-    expect(r.stdout).toContain(`already installed in ${userFile()}`)
+    expect(r.stdout).toContain('Injection hooks (9): already up to date')
     expect(raw(userFile())).toBe(user)
   })
 })

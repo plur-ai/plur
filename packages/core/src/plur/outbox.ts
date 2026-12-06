@@ -15,6 +15,7 @@ import {
 } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY, mayHaveStored, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
+import { hasRestrictedReaders, READERS_STAY_REASON } from '../readers.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import {
     isHostInCooldown, recordWriteOutcome,
@@ -967,6 +968,9 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       // opt-ins (`flushOutbox({ includePrivate: true })`, `uploadLocal`'s
       // `includePrivate`) remove the mark BEFORE the flush, so a row that
       // still carries it here was never opted in.
+      if (hasRestrictedReaders(engram)) {
+        return { skip: 'failed', warning: `${engram.id}: NOT pushed — ${READERS_STAY_REASON}. It stays on this machine; \`plur forget ${engram.id}\` drops it.` }
+      }
       if (isStoredPrivate(engram)) {
         return {
           skip: 'failed',

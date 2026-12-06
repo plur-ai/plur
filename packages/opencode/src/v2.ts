@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import {
   Plur, allowBackgroundModelLoad, renderMemoryBlock, folderAskOnce,
   findProjectConfigPath, readProjectConfigFromPath, resolveProjectRemoteFromConfig, projectRemoteWithheldNotice,
-  sessionSettings, skippedStoreNotice, loadConfig, withDeadline, DEADLINE_MISSED,
+  sessionSettings, skippedStoreNotice, semanticSearchNotice, loadConfig, withDeadline, DEADLINE_MISSED,
 } from '@plur-ai/core'
 import { folderPolicy, resolveTrustedScope, projectRemoteRefusalNotice } from './scope.js'
 import { learnFromTurn, learnFromUserText } from './learn.js'
@@ -130,8 +130,8 @@ export const setupV2: Plugin.Plugin['setup'] = async ctx => {
     void pending.finally(() => pendingRecall.delete(pending)).catch(debug)
     const raced = await withDeadline(pending, INJECT_TIMEOUT_MS)
     const result = raced === DEADLINE_MISSED ? undefined : raced
-    const hint = skippedStoreNotice(s.plur, s.id, s.folder)
-    if (!result) { warn(`recall exceeded ${INJECT_TIMEOUT_MS} ms; continuing without memory`); return hint ?? '' }
+    const hint = [skippedStoreNotice(s.plur, s.id, s.folder, 'opencode'), semanticSearchNotice(s.id)].filter(Boolean).join('\n\n')
+    if (!result) { warn(`recall exceeded ${INJECT_TIMEOUT_MS} ms; continuing without memory`); return hint }
     const block = renderMemoryBlock({ injection: result })
     return [hint, block].filter(Boolean).join('\n\n')
   }

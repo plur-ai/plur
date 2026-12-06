@@ -8,6 +8,8 @@
 # `npm publish` get 403 E_STAGE_REQUIRED. A staged version reaches the registry
 # only when the owner approves it with the passkey. So this step:
 #
+#   0. builds the folders of @plur-ai/plur and of the two packages that forward to
+#      it, @plur-ai/cli and @plur-ai/mcp (scripts/assemble-packages.mjs);
 #   1. packs each package from inside its own folder (`pnpm pack` rewrites the
 #      `workspace:` references to real versions; `pnpm --filter ... pack` failed
 #      for 0.23.1), in dependency order, core first;
@@ -58,18 +60,27 @@ if [ -z "$VERSION" ]; then
   exit 1
 fi
 
-# Dependency order: core first, everything else depends on it. dsh's viewer is
+# Dependency order: core first, everything else depends on it; plur before cli
+# and mcp, which forward to it. dsh's viewer is
 # bundled into its own dist, so there is no @plur-ai/ui to stage before it.
-PKGS=(core cli mcp migrate)
-VERS=("$VERSION" "$VERSION" "$VERSION" "$VERSION")
+PKGS=(core plur cli mcp migrate)
+VERS=("$VERSION" "$VERSION" "$VERSION" "$VERSION" "$VERSION")
 if [ -n "$CLAW_VERSION" ]; then PKGS+=(claw); VERS+=("$CLAW_VERSION"); fi
 if [ -n "$DSH_VERSION" ]; then PKGS+=(dsh); VERS+=("$DSH_VERSION"); fi
 if [ -n "$OPENCODE_VERSION" ]; then PKGS+=(opencode); VERS+=("$OPENCODE_VERSION"); fi
 PKGS+=(langchain); VERS+=("$VERSION")
 COUNT=${#PKGS[@]}
 
-# Where a package is packed from. packages/langchain is the Python package.
-pkg_dir() { case "$1" in langchain) echo "packages/langchain-js" ;; *) echo "packages/$1" ;; esac; }
+# Where a package is packed from. packages/cli and packages/mcp hold the source
+# of @plur-ai/plur and are not published from there; packages/langchain is the
+# Python package.
+pkg_dir() {
+  case "$1" in
+    plur|cli|mcp) echo "packages/plur/dist/$1" ;;
+    langchain) echo "packages/langchain-js" ;;
+    *) echo "packages/$1" ;;
+  esac
+}
 
 # pnpm names a scoped package's tarball <scope>-<name>-<version>.tgz.
 tarball() { echo "plur-ai-$1-$2.tgz"; }
@@ -78,6 +89,7 @@ if [ "$DRY_RUN" = true ]; then
   echo "--- Step 5a (dry run): stage npm packages for passkey approval ---"
   echo "  Nothing is packed, staged or published. The real run executes, in order:"
   echo ""
+  echo "  node scripts/assemble-packages.mjs"
   i=0
   while [ "$i" -lt "$COUNT" ]; do
     p="${PKGS[$i]}"; v="${VERS[$i]}"
@@ -130,6 +142,7 @@ stage_failed() {
   exit 1
 }
 
+node scripts/assemble-packages.mjs || stage_failed "could not assemble @plur-ai/plur."
 i=0
 while [ "$i" -lt "$COUNT" ]; do
   p="${PKGS[$i]}"; v="${VERS[$i]}"

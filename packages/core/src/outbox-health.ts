@@ -121,7 +121,8 @@ function forClaudeDesktop(input: OutboxFailureInput, v: OutboxVerdict): OutboxVe
   const sends = 'then restart Claude Desktop; the next session start sends it'
   let next: string | undefined
   if (input.has_store === false || kind === 'not_found') next = `check the server address in ${settings}, ${sends}`
-  else if (TOKEN_ENV_UNSET.test(input.last_error ?? '')) next = v.next_step?.replace(/,? then `plur outbox --flush`/g, `, ${sends}`)
+  // The extension keeps the key itself, so a key in the settings replaces the variable.
+  else if (TOKEN_ENV_UNSET.test(input.last_error ?? '')) next = `put a working key in ${settings}, ${sends}`
   else if (kind === 'auth') next = `put a working key in ${settings}, ${sends}`
   else if (kind === 'local') next = `check the key and the server address in ${settings}, ${sends}`
   else if (kind === 'forbidden') next = `ask the server's admin for write access to ${scope}, ${sends}`

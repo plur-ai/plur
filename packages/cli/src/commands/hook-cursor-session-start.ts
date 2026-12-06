@@ -1,4 +1,4 @@
-import { skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
+import { skippedStoreNotice, semanticSearchNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { existsSync, readFileSync, unlinkSync } from 'fs'
 import { cursorHookFolder, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, isFolderAskText, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
@@ -110,7 +110,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
 
     // A store in the workspace that was found but not added: once per
     // conversation and workspace folder (the payload's root, not this process's).
-    const hint = skippedStoreNotice(plur, conversationId, dir)
+    const hint = [skippedStoreNotice(plur, conversationId, dir), semanticSearchNotice(conversationId)].filter(Boolean).join('\n')
     const header = [
       `[PLUR Memory — session started, ${count} engrams injected]` +
         (projectConfig.scope && !plur.remoteOnlyFolder() ? `\nProject scope: ${projectConfig.scope} — use this scope for plur_learn calls` : '') +
