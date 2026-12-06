@@ -368,7 +368,7 @@ export {
     getImportSource, IMPORT_SOURCES, importFrom, listImportSources, normalizeConfidence, normalizeImportType, normalizeTags, normalizeTimestamp, parseCsv, parseGenericContent, parseGpEngramDb, parseMem0Content, runImport, type FieldMapping, type ImportEngramType, type ImportFromOptions, type ImportInput, type ImportRecord, type ImportRecordResult, type ImportSource, type MappableField, type MigrationReport,
     type RunImportOptions
 } from './importers/index.js'
-export { isTransientPackDir, shortPackIntegrity } from './packs.js'
+export { isTransientPackDir, PACK_TRUST_NOTE, shortPackIntegrity } from './packs.js'
 export type { InstallResult, NeutralizedCounts, PackIntegrityMigrationReport, PackProvenanceView, PreviewResult, PrivacyIssue, PrivacyScanResult, RegistryEntry } from './packs.js'
 export {
     CAPSULE_FLAG_RESERVED_MASK, CAPSULE_FLAGS, CAPSULE_MAGIC,

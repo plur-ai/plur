@@ -343,6 +343,12 @@
   Queued saves wait for another folder. Naming the team scope still works.
 - **A cloned repository's untrusted `.plur.yaml` gets no team server dialled.**
 - `plur import --path <file>` works without `--store` again.
+- **`plur ui` needs a token when it can be reached from the network.** With
+  `--host` beyond this machine, or an `--allow-host` network name, the printed
+  address holds a new random token at every start; a request without it gets
+  401. Plain `plur ui` works as before (#1016).
+- **OpenClaw: `/learn` and `/sync-status` are for the owner only**, like
+  `/forget`, `/sync` and `/packs` (#1874).
 
 ### Team servers
 
@@ -503,6 +509,14 @@
 - **A push to a shared repository leaves forgotten memories out**, so teammates
   lose them on their next pull. Text already in that repository's git history
   stays there. A personal repository is your backup and keeps the row.
+- **Deprecated: `selectModel`, `resolveOperationTier` and
+  `selectModelForOperation` in `@plur-ai/core`**, with their types. Their
+  model names are out of date. They are removed in 0.26.
+- **`plur packs install` and `plur packs list` say that packs are not signed**,
+  and that the scans catch accidents, not a determined sender. The listing shows
+  the licence the contents state (or `mixed`, or `not stated`) instead of a
+  default nobody chose. In JSON: `license` and `authenticity: "unsigned"`
+  (#993, #996).
 
 ### Fixed
 
@@ -632,6 +646,20 @@
   - `@plur-ai/core/shell` exports the functions (`shellArg`, `plurCommand`,
     `escapedText`). `folderQuoted` is removed from `@plur-ai/core`; use
     `shellArg`, which returns null instead of a best-effort string.
+- **A long pasted line no longer stalls learning from your messages.** A 1 MiB
+  sentence took minutes in the "X, not Y" check; sentences over 2,000
+  characters are now skipped (#1619).
+- **An import no longer marks the same text in another scope as a conflict**
+  (#1459). The preview already reports a record that would be moved to local
+  scope and skipped; a test now holds that (#1458).
+- **`plur audit --source hermes` checks Hermes's own memory.** It compares each
+  note in Hermes's `MEMORY.md` and `USER.md` with your engrams; it used to read
+  PLUR's temporary files. The Python adapter adds what the agent said it learned
+  in recent sessions (#1143).
+- **`@plur-ai/dsh` says why it has no memory.** A core without the expected
+  export is reported, with the store path, through the host's logger. `/plur`
+  counts blocks whose constraints did not fit and recalls without the embedding
+  model (#1011, #1821).
 
 ### Changes
 

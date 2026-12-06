@@ -9,6 +9,7 @@
  * @module @plur-ai/ui/server
  */
 import { spawn } from 'node:child_process'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { isIPv6 } from 'node:net'
 import { resolveLang, strings } from './i18n.js'
@@ -47,6 +48,12 @@ export interface UiServerOptions {
    * {@link UiServerOptions.openPath} when any entry is not loopback.
    */
   allowedHosts?: string[]
+  /**
+   * The access token (#1016). Given, every route answers 401 unless the
+   * request carries it, as `?token=` or in the cookie the first such request
+   * sets. Omitted, there is no check: for a viewer only this machine reaches.
+   */
+  token?: string
 }
 
 /** Reveal a directory in the platform's file manager. Best-effort. */
@@ -195,15 +202,29 @@ function hostIsAllowed(
   return allowed.some(a => normaliseHostName(a) === name)
 }
 
+/** The cookie that holds the token after the first request. */
+const TOKEN_COOKIE = 'plur_viewer'
+
+function tokenMatches(given: string | null | undefined, token: string): boolean {
+  if (!given) return false
+  const digest = (text: string) => createHash('sha256').update(text).digest()
+  return timingSafeEqual(digest(given), digest(token))
+}
+
+function cookieValue(header: string | undefined): string | undefined {
+  const pair = (header ?? '').split(';').map(c => c.trim()).find(c => c.startsWith(`${TOKEN_COOKIE}=`))
+  return pair?.slice(TOKEN_COOKIE.length + 1)
+}
+
 /** Minimal HTML error page. Escaped: a store path is not trusted markup. */
-function errorPage(message: string): string {
+function errorPage(message: string, reason = 'PLUR could not read the store.'): string {
   const safe = message
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
   return renderPage({
     title: 'PLUR Memory — error',
     body: `<header class="hero"><h1 class="hero-title">Memory unavailable</h1>
-<p class="hero-sub">PLUR could not read the store.</p></header>
+<p class="hero-sub">${reason}</p></header>
 <div class="records"><div class="empty">${safe}</div></div>`,
   })
 }
@@ -229,9 +250,12 @@ export function createUiServer(opts: UiServerOptions): Server {
       + 'revealing a folder must never be reachable from the network.',
     )
   }
+  const { token } = opts
+  // An empty token is a caller's mistake that would otherwise read as "no check".
+  if (token === '') throw new Error('the viewer token is empty')
   return createServer((req, res) => {
     void (async () => {
-      const headers = {
+      const headers: Record<string, string> = {
         'content-type': 'text/html; charset=utf-8',
         // Never let a page listing someone's whole memory land in a disk cache.
         'cache-control': 'no-store',
@@ -260,6 +284,16 @@ export function createUiServer(opts: UiServerOptions): Server {
         res.writeHead(403, headers)
         res.end(errorPage(`Refused: this viewer does not answer to the name "${refused}".`))
         return
+      }
+
+      if (token !== undefined) {
+        const inUrl = tokenMatches(url.searchParams.get('token'), token)
+        if (!inUrl && !tokenMatches(cookieValue(req.headers.cookie), token)) {
+          res.writeHead(401, headers)
+          res.end(errorPage('Open the full address that plur ui printed, with its token.', 'This viewer needs its access token.'))
+          return
+        }
+        if (inUrl) headers['set-cookie'] = `${TOKEN_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict`
       }
 
       // The one write-shaped route, and it writes nothing: it reveals a folder.
