@@ -324,6 +324,7 @@ describe('one owner check (#1932): no second terminal check in cli or core', () 
     'packages/cli/src/lib/style.ts': 'colour only in a terminal',
     'packages/cli/src/commands/capture.ts': 'reads the summary from a piped stdin',
     'packages/cli/src/commands/learn.ts': 'reads the statement from a piped stdin',
+    'packages/cli/src/commands/sync.ts': 'progress lines of plur sync --join only in a terminal',
     'packages/cli/src/commands/init.ts': 'whether to ask the telemetry and visibility questions during init',
     'packages/cli/src/commands/folders.ts': 'plur folders repair shows a dry run unless it can ask; --yes is the agent path',
   }
