@@ -1,3 +1,6 @@
+import { dropForgottenQuotes } from '../forgotten-quotes.js'
+import { redactPlanFiles } from '../plan-files.js'
+import { dropProfileOf } from '../profile.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import { updateOperation } from './write-pass.js'
 import { isLockedMemoryError, isOwnerLocked, lockedForgetError, meaningChange, type OwnerConfirmedOption } from '../locked.js'
@@ -6,7 +9,7 @@ import { Plur } from '../index.js'
 
 
 import { CONSOLIDATE_CHANGE_KIND, CONSOLIDATE_QUEUE_FILE, CONSOLIDATE_QUEUE_KEEP_ENTRIES, CONSOLIDATE_QUEUE_MAX_BYTES, CONSOLIDATE_STATE_FILE, CONSOLIDATION_PLAN_KIND, ConsolidateApplyDisabledError, type ConsolidateApplyOptions, type ConsolidateApplyResult, type ConsolidatePlanOptions, ConsolidateTrialRequiredError, type ConsolidationItem, type ConsolidationPlan, PARAPHRASE_QUEUE_THRESHOLD, type PlanCluster, type StoreHealth, approvalCovers, assertConsolidationPlan, blockKeyFor, buildConsolidationPrompt, candidatePairs, clusterProtectedReasons, completeLinkageClusters, groupBy, mergeEngrams, mixedPolarity, newPlanId, nightlySeed, parseConsolidationResponse, polarityOf, referencesTo, refreshProgress, remapReferences, retireInto, seededSample, structuredBodyOf } from '../consolidate.js'
-import { ChangeAlreadyUndoneError, ChangeConflictError, ChangeJournalError, ChangeJournalUnsupportedError, ChangeNotFoundError, type ChangeRecord, ChangeRedactedError, type ChangeRowSnapshot, type ChangeTx, type PendingChange, UNDO_BOOKKEEPING_FIELDS, type UndoChangeOptions, canonicalRow, carryIgnoredFields, findUndoConflicts, isRedactedRow, journalBegin, journalCommit, newChangeId, readChangeJournal, redactChangeJournal } from '../change-journal.js'
+import { CHANGE_JOURNAL_FILE, ChangeAlreadyUndoneError, ChangeConflictError, ChangeJournalError, ChangeJournalUnsupportedError, ChangeNotFoundError, type ChangeRecord, ChangeRedactedError, type ChangeRowSnapshot, type ChangeTx, type PendingChange, UNDO_BOOKKEEPING_FIELDS, type UndoChangeOptions, canonicalRow, carryIgnoredFields, findUndoConflicts, isRedactedRow, journalBegin, journalCommit, newChangeId, readChangeJournal, redactChangeJournal } from '../change-journal.js'
 import { type Engram } from '../schemas/engram.js'
 import { type LlmFunction } from '../types.js'
 import { PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied } from '../pin-policy.js'
@@ -45,6 +48,19 @@ export interface ConsolidationMethods {
    * and `compact` call this themselves. Returns how many snapshots changed.
    */
   redactChangeJournal(ids: readonly string[]): Promise<number>
+
+  /**
+   * A memory of the primary store was forgotten, whichever way: take its text
+   * out of the cached profile, the change journal and the plan files PLUR
+   * wrote. Call outside the store lock. Never throws; returns what could not
+   * be cleaned, for the caller to report.
+   */
+  /** @internal */
+  _dropForgottenText(row: Pick<Engram, 'id' | 'statement'>): Promise<string[]>
+
+  /** Take the words of these memories out of the contradiction records. Returns what could not be cleaned. */
+  /** @internal */
+  _dropQuotes(ids: readonly string[]): string[]
 
   /** Every journalled change, oldest first. */
   listChanges(): ChangeRecord[]
@@ -209,6 +225,30 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
         tx.put(restored as Engram, row.index ?? undefined)
       }
     }, options)
+  },
+
+  async _dropForgottenText(row: Pick<Engram, 'id' | 'statement'>): Promise<string[]> {
+    const left: string[] = []
+    try {
+      dropProfileOf(this.paths.root, new Set([row.id]))
+      await this.redactChangeJournal([row.id])
+    } catch (err) {
+      left.push(`the change journal could not be redacted for ${row.id}: ${(err as Error).message}. Its earlier content may still be in ${CHANGE_JOURNAL_FILE}; run forget again once the cause is fixed.`)
+    }
+    left.push(...this._dropQuotes([row.id]))
+    for (const file of redactPlanFiles(this.paths.root, [row.id], [row.statement])) left.push(`${file} still quotes ${row.id} and could not be rewritten; delete it.`)
+    return left
+  },
+
+  _dropQuotes(ids: readonly string[]): string[] {
+    // A remote-only folder leaves the personal files alone.
+    if (ids.length === 0 || this._remoteOnly || this._readonly) return []
+    try {
+      dropForgottenQuotes(this.paths.root, new Set(ids.flatMap(id => [...this._idWithOldForms(id)])))
+      return []
+    } catch (err) {
+      return [`the contradiction records may still quote ${ids.join(', ')}: ${(err as Error).message}. Run \`plur migrate\` once the cause is fixed.`]
+    }
   },
 
   async redactChangeJournal(ids: readonly string[]): Promise<number> {
@@ -527,7 +567,10 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       if (this._isRemoteBackedScope(cluster.scope)) { skip('not_local', cluster.scope); continue }
       const outcome = await this._applyConsolidationCluster(plan, cluster, statement, options.now ?? this._now(), options)
       if ('skip' in outcome) skip(outcome.skip, outcome.detail)
-      else result.applied.push(outcome)
+      else {
+        result.applied.push(outcome)
+        for (const m of this._dropQuotes(outcome.retired)) logger.warning(`[plur] consolidate: ${m}`)
+      }
     }
     return result
   },

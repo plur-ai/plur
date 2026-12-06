@@ -100,6 +100,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   if (!shouldOutputJson(flags)) for (const line of extensionLines(meta.extensions)) process.stderr.write(`${line}\n`)
 
   if (engrams.length === 0) {
+    const held = /^(ENG|ABS|META)-/.test(query) ? (await plur.quarantinedEngrams()).find(q => q.id === query) : undefined
+    if (held) process.stderr.write(`${query} is quarantined: its record in ${held.file} is not valid (${held.reason}).\n`)
     if (shouldOutputJson(flags)) {
       outputJson({ results: [], count: 0, ...report, ...fromExtensions })
     } else {

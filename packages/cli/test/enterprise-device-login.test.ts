@@ -479,6 +479,14 @@ describe('plur login <host> (process, contract server)', () => {
     expect(readFileSync(cfg(), 'utf8')).not.toContain('plur_sk_old')
   }, 60_000)
 
+  it('older entries for the server\'s other scopes keep their own key, and the sign-in says so (#1730)', async () => {
+    writeFileSync(cfg(), `stores:\n  - url: ${stub.url}\n    token: plur_sk_old_0123456789abcdef\n    scope: group:acme/team\n`)
+    const r = await runCli(['login', stub.url, '--no-open'], home)
+    expect(r.status, r.out).toBe(0)
+    expect(r.out).toMatch(/with another key, and keep using it: group:acme\/team/)
+    expect(r.out).not.toContain('plur_sk_old')
+  }, 40_000)
+
   it('a local store that keeps the personal scope: said, exit 1', async () => {
     const local = join(home, 'local-store')
     mkdirSync(local)

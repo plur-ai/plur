@@ -9,7 +9,7 @@ import { storeRows, writeStoreRows } from './queued-rows.js'
 
 const TEAM = 'project:example/team/app'
 let root: string, plur: Plur, server: Server, url: string
-let requests: Array<Record<string, unknown>>, reply: 'sent' | 'dedup' | 'held' | '503' | '403'
+let requests: Array<Record<string, unknown>>, reply: 'sent' | 'dedup' | 'held' | 'held-dedup' | '503' | '403'
 let onAppend: (() => Promise<void>) | undefined
 beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'plur-upload-local-')))
@@ -23,7 +23,7 @@ beforeEach(async () => {
       await onAppend?.()
       if (reply === '503' || reply === '403') { res.statusCode = Number(reply); res.end(JSON.stringify({ error: 'fixture refusal' })); return }
       res.statusCode = 201
-      res.end(JSON.stringify({ id: 'ENG-SERVER-001', deduplicated: reply === 'dedup', review_required: reply === 'held' })); return
+      res.end(JSON.stringify({ id: 'ENG-SERVER-001', deduplicated: reply.endsWith('dedup'), review_required: reply.startsWith('held') })); return
     }
     if (req.url === '/api/v1/me') { res.end(JSON.stringify({ username: 'fixture', scopes: [TEAM] })); return }
     res.end(JSON.stringify({ engrams: [] }))
@@ -51,7 +51,7 @@ it('proposes only authorized existing scopes and excludes retired or secondary-s
   ])
   expect(requests).toEqual([])
 })
-it.each([['sent', 'sent'], ['dedup', 'already_on_server'], ['held', 'held_for_review']] as const)('reports the server %s receipt accurately', async (answer, outcome) => {
+it.each([['sent', 'sent'], ['dedup', 'already_on_server'], ['held', 'held_for_review'], ['held-dedup', 'already_waiting_for_review']] as const)('reports the server %s receipt accurately', async (answer, outcome) => {
   const row = await local(); register(); reply = answer
   const result = await plur.uploadLocal([row.id])
   expect(result.results).toEqual([{ id: row.id, outcome, new_id: 'ENG-SERVER-001' }])

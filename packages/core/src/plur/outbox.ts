@@ -1,3 +1,4 @@
+import { dropForgottenQuotesLocked } from '../forgotten-quotes.js'
 import type { OwnerConfirmedOption } from '../locked.js'
 import { randomUUID } from 'crypto'
 import * as fs from 'fs'
@@ -556,7 +557,12 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         withLock(this.paths.episodes, () =>
           withLock(this.paths.candidates, () => {
             if (history) adoptHistory(this.paths.root, remote!, history)
-            return gitSync(this.paths.root, history ? undefined : remote, { remoteType, freshHistory: options?.freshHistory })
+            const synced = gitSync(this.paths.root, history ? undefined : remote, { remoteType, freshHistory: options?.freshHistory })
+            // Another machine's records can quote what was forgotten here.
+            if (this._primaryStore.kind === 'yaml') {
+              try { dropForgottenQuotesLocked(this.paths.root) } catch (err) { logger.warning(`[plur] sync: the contradiction records may still quote forgotten memories: ${(err as Error).message}`) }
+            }
+            return synced
           })))
     })
     let result: SyncResult
@@ -749,6 +755,20 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
           reason: `${maybe.join(', ')} on the server has the text that was withdrawn here, and the server does not say who sent it`,
           next_step: 'if it is yours, retire it on the server, then `plur outbox --flush`; if it is not, `plur outbox --dismiss <id>` in a terminal',
         } : {}) })
+      }
+    }
+    // A correction goes after the write it corrects, so it waits for whatever
+    // that one waits for (#1722). Repeated for a correction of a correction.
+    const pushes = new Map(out.filter(e => e.kind === 'push').map(e => [e.id, e]))
+    for (let found = true; found;) {
+      found = false
+      for (const e of engrams) {
+        const entry = pushes.get(e.id)
+        const waits = ((e as any).structured_data?._outbox as Partial<QueuedWrite> | undefined)?.waits_for
+        const target = waits === undefined ? undefined : pushes.get(waits)
+        if (entry?.state !== 'retrying' || target?.state !== 'needs_action') continue
+        Object.assign(entry, { state: 'needs_action', reason: `it waits for ${waits}: ${target.reason}`, next_step: target.next_step })
+        found = true
       }
     }
     return out
@@ -1460,7 +1480,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
             `${engram.id}: NOT pushed — it supersedes ${edges.waits_for}, which could not be resolved in `
             + `"${outbox.target_scope}". Pushing it would create two live, equally-authoritative records `
             + `for the same fact, and tension scans skip supersedes-linked pairs so nothing would flag it. `
-            + `Still queued; flush again once ${edges.waits_for} has been pushed.`,
+            + `Still queued: it goes once ${edges.waits_for} has been pushed. \`plur outbox\` says if that one needs action first.`,
           )
           if (outbox.waits_for !== edges.waits_for) change(engram, w => { w.waits_for = edges.waits_for })
           failed++
@@ -1505,7 +1525,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
           url: outbox.target_url, scope: outbox.target_scope, key: outbox.idempotency_key!,
         })
         const pushed = await driver.appendAndGetServerId(cleanEngram, { signal: budget, idempotencyKey: outbox.idempotency_key, body })
-        upload?.results.set(engram.id, { id: engram.id, outcome: pushed.review_required ? 'held_for_review' : pushed.deduplicated ? 'already_on_server' : 'sent', new_id: pushed.id })
+        upload?.results.set(engram.id, { id: engram.id, outcome: pushed.deduplicated ? (pushed.review_required ? 'already_waiting_for_review' : 'already_on_server') : pushed.review_required ? 'held_for_review' : 'sent', new_id: pushed.id })
         // Remember the mapping so a later engram in this same flush can
         // point at the server id rather than the local one.
         pushedTo.set(engram.id, { url: storeEntry.url!, scope: outbox.target_scope })

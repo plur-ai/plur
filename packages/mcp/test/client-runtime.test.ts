@@ -59,7 +59,7 @@ describe('MCP client runtime attribution', () => {
     expect(stored?.attribution).toEqual({
       asserted_by: 'local:maintainer',
       runtime: { name: 'codex', version: '1.2.3' },
-      tool: { name: 'plur-core' },
+      tool: { name: 'plur-core', version: expect.any(String) },
       model: { name: 'test-model' },
       on_behalf_of: 'local:team',
     })
@@ -73,7 +73,7 @@ describe('MCP client runtime attribution', () => {
     })
     const stored = await plur.getById(result.id)
     expect(stored?.attribution?.runtime).toEqual({ name: 'release-bot', version: '4.0' })
-    expect(stored?.attribution?.tool).toEqual({ name: 'plur-core' })
+    expect(stored?.attribution?.tool).toEqual({ name: 'plur-core', version: expect.any(String) })
   })
 
   it('bounds and cleans a hostile clientInfo before it is stored', async () => {
@@ -99,7 +99,7 @@ describe('MCP client runtime attribution', () => {
     const result = await call(client, 'plur_learn', { statement: 'Blank client names record nothing' })
     const stored = await plur.getById(result.id)
     expect(stored?.attribution).not.toHaveProperty('runtime')
-    expect(stored?.attribution?.tool).toEqual({ name: 'plur-core' })
+    expect(stored?.attribution?.tool).toEqual({ name: 'plur-core', version: expect.any(String) })
   })
 
   it('attributes batch writes through admin and session-end suggestions', async () => {
@@ -121,7 +121,7 @@ describe('MCP client runtime attribution', () => {
     expect(stored).toHaveLength(3)
     for (const engram of stored) {
       expect(engram.attribution?.runtime).toEqual({ name: 'codex', version: '1.2.3' })
-      expect(engram.attribution?.tool).toEqual({ name: 'plur-core' })
+      expect(engram.attribution?.tool).toEqual({ name: 'plur-core', version: expect.any(String) })
     }
   })
 
@@ -138,7 +138,7 @@ describe('MCP client runtime attribution', () => {
     // The request context must not become a default for later non-MCP writes.
     const direct = await plur.learn('Use semantic HTML elements for navigation')
     expect(direct.attribution?.runtime).toBeUndefined()
-    expect(direct.attribution?.tool).toEqual({ name: 'plur-core' })
+    expect(direct.attribution?.tool).toEqual({ name: 'plur-core', version: expect.any(String) })
   })
 
   it('allows a write with no initialize clientInfo and leaves runtime absent', async () => {
@@ -163,7 +163,7 @@ describe('MCP client runtime attribution', () => {
     expect(message.result.isError).toBeFalsy()
     const result = JSON.parse(message.result.content[0].text)
     const stored = await plur.getById(result.id)
-    expect(stored?.attribution?.tool).toEqual({ name: 'plur-core' })
+    expect(stored?.attribution?.tool).toEqual({ name: 'plur-core', version: expect.any(String) })
     expect(stored?.attribution).not.toHaveProperty('runtime')
     await transport.close()
   })

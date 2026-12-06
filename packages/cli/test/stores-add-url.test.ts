@@ -229,6 +229,8 @@ describe('plur stores add --url (#1265)', () => {
     const r = await cli(['stores', 'add', '--url', baseUrl, '--token', TOKEN, '--scope', SCOPE])
     expect(r.status).toBe(1)
     expect(r.stdout + r.stderr).toContain('--overwrite-scope')
+    expect(r.stdout + r.stderr).not.toContain('..')
+    expect((r.stdout + r.stderr).match(/Nothing was/g)).toHaveLength(1)
     expect(r.stdout + r.stderr).not.toContain('overwriteScope: true')
     expect(configText()).toBe(before)
   }, TEST_TIMEOUT_MS)

@@ -28,7 +28,7 @@ it('a conflicting Cursor window never binds the first root as its Git destinatio
   const result = cursorHookFolder({ workspace_roots: folders }, { path: root })
   expect(result.policy.mode).toBe('on')
   expect(result.policy.scope).toBeUndefined()
-  expect(result.policy.git).toEqual({ kind: 'unknown', reason: 'ambiguous-mapping' })
+  expect(result.policy.git).toMatchObject({ kind: 'unknown', reason: 'disagreeing-roots' })
 })
 it('a single mapped root retains its Git destination', () => {
   const result = cursorHookFolder({ workspace_roots: [folders[0]] }, { path: root })

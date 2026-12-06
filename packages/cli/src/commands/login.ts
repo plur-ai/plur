@@ -458,6 +458,12 @@ async function runSignIn(origin: string, parsed: ParsedArgs, flags: GlobalFlags)
     for (const h of result!.removed) say(holderLine(h))
     if (backup) say(`The previous config.yaml was saved to ${backup}`)
   }
+  // Older entries of this server for other scopes keep their own key (#1730).
+  const oldKey = result!.fold.kept_separate.filter(k => k.why === 'different-token' && k.scope.toLowerCase() !== personalScope.toLowerCase()).map(k => k.scope)
+  if (oldKey.length) {
+    say(`These scopes have their own entries for ${origin} in ${configPath}, with another key, and keep using it: ${oldKey.join(', ')}.`)
+    say('To use this sign-in for them, remove those entries.')
+  }
   // Registration refuses only a takeover. An entry that keeps serving the
   // personal scope ahead of the new one (an older entry for this server with
   // another key, say) still gets the personal writes: say so, and exit 1.

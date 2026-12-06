@@ -538,3 +538,19 @@ export function searchEngramsScored(
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
 }
+
+/** How much two texts say the same, by shared words: 1 the same words, 0 none in common (shared / all distinct words). */
+export function lexicalSimilarity(a: string, b: string): number {
+  const x = new Set(ftsTokenize(a)), y = new Set(ftsTokenize(b))
+  const shared = [...x].filter(w => y.has(w)).length
+  return x.size + y.size > 0 ? shared / (x.size + y.size - shared) : 0
+}
+
+/** Below this, shared words say little about a duplicate. */
+const LEXICAL_REPORT_FLOOR = 0.3
+
+/** The three closest of `rows` by {@link lexicalSimilarity}, with their text; none that shares little. */
+export function closestByWords<T extends { id: string; statement: string }>(statement: string, rows: readonly T[]): Array<{ id: string; score: number; statement: string }> {
+  return rows.map(r => ({ id: r.id, score: lexicalSimilarity(statement, r.statement), statement: r.statement.length > 240 ? `${r.statement.slice(0, 240)}…` : r.statement }))
+    .filter(r => r.score >= LEXICAL_REPORT_FLOOR).sort((a, b) => b.score - a.score).slice(0, 3)
+}
