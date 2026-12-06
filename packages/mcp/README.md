@@ -57,7 +57,7 @@ By default (lean profile), your agent gets 15 tools. Everything else is reachabl
 | `plur_report_failure` | Report a failed procedure — procedure evolution rewrites the procedure's text, so it is marked destructive and is a direct tool |
 | `plur_admin` | Dispatch to any other tool: `{ action: "plur_packs_install", args: {...} }` |
 
-Less commonly needed tools (`plur_inject_hybrid`, `plur_learn_batch` (never overwrites an existing memory: an item the duplicate checker would merge is saved as its own memory, linked to the existing one), `plur_ingest`, `plur_sync`, `plur_packs_install`, `plur_packs_list`, `plur_capture`, `plur_timeline`, `plur_provenance`, `plur_get` (fetch engrams by id), and more) are all reachable via `plur_admin`. Set `PLUR_TOOL_PROFILE=full` to expose all 44 tools directly.
+Less commonly needed tools (`plur_inject_hybrid`, `plur_learn_batch` (never overwrites an existing memory: an item the duplicate checker would merge is saved as its own memory, linked to the existing one), `plur_ingest`, `plur_sync`, `plur_packs_install`, `plur_packs_list`, `plur_capture`, `plur_timeline`, `plur_provenance`, `plur_get` (fetch engrams by id), `plur_extension` (ask an installed extension), and more) are all reachable via `plur_admin`. Set `PLUR_TOOL_PROFILE=full` to expose all 45 tools directly.
 
 A `plur_*` name missing from `tools/list` means it moved behind the gateway, not that the server is down. `plur_admin { action: "help" }` returns every action with a one-line description and its argument schema; `plur_doctor` reports the same inventory as `tool_surface`.
 

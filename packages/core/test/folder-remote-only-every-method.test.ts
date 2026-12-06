@@ -195,6 +195,7 @@ describe('every public Plur method in a remote-only folder', () => {
       admitWrite: [{ operation: 'learn', statement: 'x' }],
       // Extensions: none is installed here; the lookup reads what recall reads.
       withoutWithheld: [[]], findForChange: ['dentist PERSONALZEBRA'], extensionsOf: [{}], extensionsSettled: [],
+      runExtensionJobs: [], callExtension: ['none', 'none'], describeExtensions: [],
     }
     const names = Object.getOwnPropertyNames(Plur.prototype).filter(n => n !== 'constructor' && !n.startsWith('_'))
     const getters = names.filter(n => Object.getOwnPropertyDescriptor(Plur.prototype, n)!.get)

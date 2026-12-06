@@ -268,3 +268,19 @@ anchors:
     rule: Every memory served comes from core's own list, and the serving rule is asked about it after the last extension answered.
     tests:
       - "packages/core/test/extensions/wiring.test.ts::a hostile extension adds no forgotten, held, out-of-scope, expired or replaced memory, and no object of its own"
+  packages/core/src/extensions/memory.ts#(module):
+    kind: guarantee
+    rule: An extension's update changes only listed fields, so it cannot retire, reword, move, release, lock or share a memory.
+    tests:
+      - "packages/core/test/extensions/work.test.ts::cannot release a draft, nor change a locked memory beyond its slot"
+      - "packages/core/test/extensions/work.test.ts::tags, domain, links, firmness and its own slot"
+  packages/core/src/extensions/memory.ts#requirePermission:
+    kind: guarantee
+    rule: Through PLUR an extension reads, saves and asks a model only with the permission its approval shows.
+    tests:
+      - "packages/core/test/extensions/work.test.ts::an extension approved for outcomes and records only can neither read, save nor change memories, nor call a model"
+  packages/core/src/extensions/runner.ts#HookRunner.work:
+    kind: guarantee
+    rule: A job or operation past its time limit is abandoned, and an answer over 64 KB is an error.
+    tests:
+      - "packages/core/test/extensions/work.test.ts::run once when asked, in order; one that fails or is slow is reported and the next still runs"

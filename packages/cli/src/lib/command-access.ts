@@ -30,6 +30,7 @@ export const COMMAND_ACCESS: Readonly<Record<string, CommandAccess>> = {
   // read
   recall: 'gated', inject: 'gated', list: 'gated', 'similarity-search': 'gated', timeline: 'gated',
   provenance: 'gated', receipt: 'gated', ui: 'gated', dashboard: 'gated', audit: 'gated', manifest: 'gated',
+  ext: 'gated',
   // move memories, or rewrite the store
   sync: 'gated', outbox: 'gated', upload: 'gated', restore: 'gated', checkpoint: 'gated',
   'reindex-tokens': 'gated', 'reindex-hashes': 'gated', 'rerank-eval': 'gated',
@@ -37,7 +38,9 @@ export const COMMAND_ACCESS: Readonly<Record<string, CommandAccess>> = {
   migrate: ['status'],
   // settings and diagnostics
   status: 'admin', doctor: 'admin', verify: 'admin', init: 'admin', folders: 'admin', trust: 'admin', untrust: 'admin',
-  stores: 'admin', scopes: 'admin', remote: 'admin', 'init-remote': 'admin', login: 'admin', extensions: 'admin',
+  stores: 'admin', scopes: 'admin', remote: 'admin', 'init-remote': 'admin', login: 'admin',
+  // run-jobs runs extension code that may read and save memories
+  extensions: ['', 'list', 'add', 'approve', 'disable', 'enable', 'remove', 'purge', 'records'],
   identity: 'admin', keys: 'admin', '_embedder-probe': 'admin',
   // editor hooks
   'hook-inject': 'hook', 'hook-observe': 'hook', 'hook-learn-check': 'hook', 'hook-session-guard': 'hook',

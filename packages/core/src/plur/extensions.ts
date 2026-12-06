@@ -116,6 +116,9 @@ export interface ExtensionMethods {
   /** @internal */ _prepareExtension(extension: PlurExtension, options: Record<string, unknown>, log: SetupContext['log']): void | Promise<void>
 }
 
+/** The jobs this process is running, by their lock. */
+const jobsRunning = new Set<string>()
+
 export interface ExtensionJobResult {
   extension: string
   job: string
@@ -232,8 +235,12 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
         results.push({ extension: reg.name, job: job.name, status, ms: Math.round(performance.now() - started), ...more })
       }
       let entered = false
+      const lock = join(extensionsDir(this.paths.root), `.job-${reg.name}-${job.name}`)
+      // The lock turns another process away; within this one it would queue.
+      if (jobsRunning.has(lock)) { result('running'); continue }
+      jobsRunning.add(lock)
       try {
-        const answer = await withAsyncLock(join(extensionsDir(this.paths.root), `.job-${reg.name}-${job.name}`), async () => {
+        const answer = await withAsyncLock(lock, async () => {
           entered = true
           this._countExtensionWork(reg.name, 'ran')
           return await runner!.work(reg, `job ${job.name}`, limitMs, this._workContext(runner!, reg, options), ctx => job.run(ctx))
@@ -243,6 +250,8 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
         if (!entered) { result('running'); continue }
         this._countExtensionWork(reg.name, 'failed')
         result('failed', { error: boundedReason((err as Error)?.message ?? String(err)) })
+      } finally {
+        jobsRunning.delete(lock)
       }
     }
     return results
