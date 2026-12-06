@@ -43,7 +43,7 @@ function shippedFolder(dir: string): string {
 }
 
 const init = (cwd: string, extraEnv: NodeJS.ProcessEnv = {}) =>
-  cli(['init', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--no-opencode'], cwd, extraEnv)
+  cli(['init', '--claude', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--no-opencode'], cwd, extraEnv)
 
 function expectNoDecision(dir: string, out: string) {
   expect(text(join(plurRoot, 'folders.yaml'))).not.toContain(dir)

@@ -64,6 +64,8 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
     ["reindex-tokens", "Re-derive BM25 tokens after a tokenizer change (Postgres only)"],
     ["reindex-hashes", "Repair engrams whose content_hash is stale or missing"],
     ["init", "Wire PLUR into detected harnesses (Claude Code, Cursor, Codex, Antigravity)"],
+    ["init --project", "Put hooks, CLAUDE.md and AGENTS.md in this folder instead of your user settings"],
+    ["init --no-claude", "Skip Claude Code (default: set up when it is found; --claude forces it)"],
     ["init --keep-opencode-plugin", "Keep an intentionally older OpenCode plugin pin"],
     ["init --keep-codex-mcp", "Keep an intentionally older Codex MCP launch entry"],
     ["doctor --codex", "Check Codex MCP version and token forwarding in this environment"],

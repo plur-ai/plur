@@ -42,7 +42,7 @@ function repoWithHook(name: string, command: string): string {
 }
 
 const init = (cwd: string) =>
-  cli(['init', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--no-opencode'], cwd)
+  cli(['init', '--claude', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--no-opencode'], cwd)
 
 beforeEach(() => {
   base = realpathSync(mkdtempSync(join(tmpdir(), 'plur-repo-hook-')))

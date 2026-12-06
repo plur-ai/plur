@@ -35,8 +35,9 @@ export function recordHookInstall(tool: Tool, root = defaultRoot(), changed = tr
       write()
       if (renew) atomicWrite(path, JSON.stringify({ ...times, [tool]: new Date().toISOString() }) + '\n', { mode: 0o600 })
     }, { maxRetries: 1 })
-  } catch {
-    throw new Error('Hook installation could not be recorded safely; hook trust is not verified. Resolve the installation-record or hook-file write failure, then run plur init again.')
+  } catch (err) {
+    throw new Error('Hook installation could not be recorded safely; hook trust is not verified. Resolve the installation-record or hook-file write failure, then run plur init again.' +
+      ` (${(err as Error)?.message ?? 'unknown error'})`)
   }
 }
 

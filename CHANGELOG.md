@@ -262,6 +262,22 @@
   copy. Such paths are now quoted for the shell that runs them (#1483, #1465).
 - **`plur init` no longer claims a hook whose quoted path runs a command**
   (`"$(…)/.plur/bin/plur-hook"`). Such a hook is yours and is left alone (#1480).
+- **`plur init` sets up only what is there.** Without a `claude` program or a
+  `~/.claude` folder it no longer writes Claude Code's files; `--claude` forces
+  it and `--no-claude` skips it (#1796).
+- **`plur init` writes nothing into the repository you run it in.** The memory
+  instructions go to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`; `--project`
+  puts them in the folder. A section an earlier version put in `~/CLAUDE.md` is
+  kept current there. Antigravity reads `AGENTS.md` from the project only, so it
+  needs `--project` once per project (#1501).
+- **`~/.claude/settings.json` is replaced whole or not at all,** through a
+  symlink to its target, with the previous version kept beside it. A second
+  `plur init` writes nothing and says "already up to date" for every editor
+  (#1501, #1527). A symlinked home folder no longer loses the session hooks
+  (#1442).
+- Clearer failures: an unreadable repository settings file, and a `.plur.yaml`
+  that cannot be written, which now stops before anything else is installed
+  (#1503).
 
 ## 0.24.1
 

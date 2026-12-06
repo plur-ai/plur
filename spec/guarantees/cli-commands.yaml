@@ -798,7 +798,7 @@ anchors:
       - >-
         packages/cli/test/init-telemetry.test.ts::promptTelemetryOptIn: explicit PLUR_TELEMETRY skips the prompt and
         writes nothing
-  packages/cli/src/commands/init.ts#refusal:
+  packages/cli/src/commands/init.ts#installClaudeHooks:
     kind: guarantee
     rule: >-
       A Claude Code settings file that does not parse is left byte-identical and the refusal is reported, never replaced
@@ -829,10 +829,14 @@ anchors:
       - >-
         packages/cli/test/init-windows-1267.test.ts::removes only PLUR hooks from an entry and keeps hooks PLUR did not
         write
-  packages/cli/src/commands/init.ts#target:
+  packages/cli/src/commands/init.ts#installAgentsMd:
     kind: guarantee
-    rule: Antigravity setup only writes the project AGENTS.md, never the Codex global one it would not read.
-    none: no test runs init --antigravity with a Codex AGENTS.md present
+    rule: >-
+      The AGENTS.md section goes to the tool's own user file, and into the current folder only with --project;
+      Antigravity setup never writes the Codex file it would not read.
+    tests:
+      - "packages/cli/test/init-placement-1796.test.ts::run in a repository, it writes nothing into the repository"
+      - "packages/cli/test/init-placement-1796.test.ts::--project writes both into the repository"
   packages/cli/src/commands/init.ts#telemetryConfigPath:
     kind: note
     why: Summarises the telemetry prompt rules; the rules are backed on the prompt function.

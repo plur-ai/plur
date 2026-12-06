@@ -53,7 +53,7 @@ it('exposes six checks in JSON and fails without a healthy text conclusion when 
   expect(text).toContain('could not check'); expect(text).not.toContain('Healthy')
 }, 30000)
 it.each(['claude', 'codex', 'cursor'])('init records %s installation and doctor requires a later real hook run', async tool => {
-  const initialized = await cli(['init', '--no-prompt', ...(tool === 'claude' ? [] : [`--${tool}`])])
+  const initialized = await cli(['init', '--no-prompt', ...(tool === 'claude' ? ['--claude'] : [`--${tool}`])])
   expect(initialized.status, initialized.stderr).toBe(0)
   const installed = JSON.parse(readFileSync(join(root, 'hook-installs.json'), 'utf8'))[tool]
   expect(Number.isFinite(Date.parse(installed))).toBe(true)
@@ -76,7 +76,7 @@ it.each(['claude', 'codex', 'cursor'])('init records %s installation and doctor 
 // only `plur init` writes one. A hook run recorded since the upgrade must
 // clear the check, as the fix it suggests says, without a re-init.
 it('an install from before install records counts once a hook has run', async () => {
-  const initialized = await cli(['init', '--no-prompt'])
+  const initialized = await cli(['init', '--claude', '--no-prompt'])
   expect(initialized.status, initialized.stderr).toBe(0)
   rmSync(join(root, 'hook-installs.json'), { force: true })
   let report = JSON.parse((await cli(['doctor', '--no-handshake', '--json'])).stdout)

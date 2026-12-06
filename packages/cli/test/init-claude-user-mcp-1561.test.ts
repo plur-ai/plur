@@ -46,7 +46,7 @@ const read = (p: string): Json => JSON.parse(readFileSync(p, 'utf8'))
 const backups = (dir: string, base: string) => readdirSync(dir).filter(n => n.startsWith(`${base}.plur-backup-`))
 
 function initRaw(...args: string[]): { status: number; out: string } {
-  const r = runCli('node', [CLI, 'init', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--no-opencode', ...args], {
+  const r = runCli('node', [CLI, 'init', '--claude', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--no-opencode', ...args], {
     encoding: 'utf-8', env, cwd: work, input: '',
   })
   return { status: r.status ?? 1, out: `${r.stdout ?? ''}${r.stderr ?? ''}` }

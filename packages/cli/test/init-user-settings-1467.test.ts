@@ -53,7 +53,7 @@ const mapEntries = (): Array<Record<string, unknown>> =>
 const policy = () => resolveFolderPolicy(repo, { root: join(home, '.plur'), home })
 
 function init(...args: string[]): string {
-  const r = runCli('node', [...nodeArgs, CLI, 'init', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', ...args], {
+  const r = runCli('node', [...nodeArgs, CLI, 'init', '--claude', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', ...args], {
     encoding: 'utf-8', env, cwd: repo, input: '',
   })
   expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
@@ -128,7 +128,7 @@ describe('plur init writes the prompt hooks and the MCP entry to user settings (
     try {
       const e = { ...env, HOME: linked, USERPROFILE: linked, PLUR_PATH: join(linked, '.plur') }
       for (let i = 0; i < 2; i++) {
-        const r = runCli('node', [CLI, 'init', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity'], {
+        const r = runCli('node', [CLI, 'init', '--claude', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity'], {
           encoding: 'utf-8', env: e, cwd: linked, input: '',
         })
         expect(r.status, r.stderr).toBe(0)
@@ -336,7 +336,7 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
         // the same command in a fresh repo gives the same policy
         const fresh = join(home, 'code', 'fresh')
         mkdirSync(join(fresh, '.git'), { recursive: true })
-        const r = runCli('node', [...nodeArgs, CLI, 'init', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--scope', 'project:newscope'], {
+        const r = runCli('node', [...nodeArgs, CLI, 'init', '--claude', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--scope', 'project:newscope'], {
           encoding: 'utf-8', env, cwd: fresh, input: '',
         })
         expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
