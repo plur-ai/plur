@@ -1072,7 +1072,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     for (;;) {
       const { rows } = await pool.query(
         `SELECT data FROM "${this.schema}".engrams
-         WHERE tokens_version IS DISTINCT FROM $1 LIMIT $2`,
+         WHERE tokens_version IS DISTINCT FROM $1 AND ${olderIndex()} LIMIT $2`,
         [SEARCH_INDEX_VERSION, batchSize],
       )
       if (rows.length === 0) break
@@ -1083,7 +1083,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
              content_hash = t.content_hash
          FROM jsonb_to_recordset($1::jsonb)
            AS t(id text, tokens text[], search_text text, tokens_version int, content_hash text)
-         WHERE e.id = t.id`,
+         WHERE e.id = t.id AND ${olderIndex('e.')}`,
         [JSON.stringify(engrams.map((e: Engram) => {
           const r = toRow(e)
           // content_hash too (D9): a search-text change alters the text the
@@ -1602,6 +1602,14 @@ export function buildFilterClause(filter: StorageFilter): { where: string; param
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
   return { where, params }
 }
+
+/**
+ * Rows an older version derived for search. A newer version's rows are left
+ * as they are: two versions that each took the other's rows for stale would
+ * rewrite them back and forth. The stale check still sees both, and scores
+ * in core meanwhile.
+ */
+const olderIndex = (col = ''): string => `(${col}tokens_version IS NULL OR ${col}tokens_version < ${SEARCH_INDEX_VERSION})`
 
 /**
  * Turn a stored row into an `Engram` via `EngramSchemaPassthrough.safeParse`, so rows

@@ -4,6 +4,9 @@
 
 ### What your agent is given
 
+- **A shared Postgres store: the search index only moves forward.** A client
+  no longer re-derives rows a newer version wrote. Clients of 0.23 and 0.24
+  still do, so upgrade every client of one store. (#1936)
 - **`plur recall --tags a,b`** finds only memories with one of the tags.
 - **A memory's last-used date is never empty.** One that was never used, or
   only rated neutral, reads as the day it was made, so it fades like any
