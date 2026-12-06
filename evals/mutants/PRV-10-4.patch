@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/secrets.ts b/packages/core/src/secrets.ts
+index dd8cf2cd..feed5e66 100644
+--- a/packages/core/src/secrets.ts
++++ b/packages/core/src/secrets.ts
+@@ -24,7 +24,7 @@ const SECRET_PATTERNS: { name: string; regex?: RegExp; find?: (text: string) =>
+   // GitHub: `ghp_` classic PAT, `gho_` OAuth, `ghu_` user-to-server,
+   // `ghs_` server-to-server, `ghr_` refresh — 36 base62 characters today;
+   // GitHub reserves the right to grow them, so longer bodies still match.
+-  { name: 'github_token', regex: /(?<![A-Za-z])gh[pousr]_[A-Za-z0-9]{36,}/ },
++  { name: 'github_token', regex: /(?<![A-Za-z])gh[pousr]_[A-Za-z0-9]{40,}/ },
+   // GitHub fine-grained PAT: `github_pat_`, 22 base62, `_`, 59 base62.
+   { name: 'github_pat', regex: /(?<![A-Za-z])github_pat_[A-Za-z0-9]{22,}_[A-Za-z0-9]{40,}/ },
+   // GitLab's documented token prefixes (docs.gitlab.com, "Token prefixes").

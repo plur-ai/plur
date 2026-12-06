@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/plur/scope-guards.ts b/packages/core/src/plur/scope-guards.ts
+index 90a5d04a..8e2d40a6 100644
+--- a/packages/core/src/plur/scope-guards.ts
++++ b/packages/core/src/plur/scope-guards.ts
+@@ -601,7 +601,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
+     if (context?.pinned === true && this._pinDecisionFor(context.actor) === 'deny') {
+       throw new PinDeniedError(null, 'learn')
+     }
+-    if (!this.config.allow_secrets) {
++    if (true) {
+       // Scan the statement AND every caller-supplied content field. The field
+       // set comes from ONE table, `LEARN_CONTEXT_FIELD_ROLES`, checked against
+       // `LearnContext` by the compiler, so no field goes unscanned.
