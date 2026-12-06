@@ -17,7 +17,7 @@
  * that fell back to `npx @plur-ai/...@<version>` cannot resolve and fails
  * loudly, and a server that answers with the stamped version is this build.
  *
- * The plugins (opencode, claw, dsh) declare core as `workspace:<range>` (#1831).
+ * The plugins (opencode, claw, dsh, langchain-js) declare core as `workspace:<range>` (#1831).
  * pnpm matches that range without prereleases (semver loose, no
  * includePrerelease), so it does not match the stamped `<version>-<suffix>`:
  * pnpm then leaves the plugin→core edge out of the build graph and builds the
@@ -63,7 +63,7 @@ stampConst('packages/mcp/src/version.ts', 'VERSION', version)
 stampConst('packages/cli/src/version.ts', 'CLI_VERSION', version)
 // pnpm's resolveWorkspaceRange: `*`, `^` and `~` match with includePrerelease,
 // any other range only with { loose: true }; a stamped core is a prerelease.
-for (const p of ['opencode', 'claw', 'dsh']) {
+for (const p of ['opencode', 'claw', 'dsh', 'langchain-js']) {
   const file = join(repo, 'packages', p, 'package.json')
   const pkg = JSON.parse(readFileSync(file, 'utf8'))
   for (const field of ['dependencies', 'peerDependencies']) {

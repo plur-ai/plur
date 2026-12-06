@@ -83,11 +83,11 @@ describe('instruction sections go to the user folder, a repository only with --p
     expect(existsSync(join(home, '.claude', 'CLAUDE.md'))).toBe(false)
   })
 
-  it.skipIf(process.platform === 'win32')('--project does not write through a CLAUDE.md that links out of the repository', () => {
+  it.skipIf(process.platform === 'win32').each([['CLAUDE.md'], ['AGENTS.md']])('--project does not write through a %s that links out of the repository', (name) => {
     const outside = join(home, '.gitconfig')
     writeFileSync(outside, '[user]\n\tname = Dummy\n')
-    symlinkSync(outside, join(repo, 'CLAUDE.md'))
-    expect(init(repo, ['--project']).out).toContain(`not written to ${join(repo, 'CLAUDE.md')}`)
+    symlinkSync(outside, join(repo, name))
+    expect(init(repo, ['--project']).out).toContain(`not written to ${join(repo, name)}`)
     expect(readFileSync(outside, 'utf8')).toBe('[user]\n\tname = Dummy\n')
   })
 

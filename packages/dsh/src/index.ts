@@ -275,7 +275,10 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
   }
 
   ctx.inject(['skills'], scoped => { registerSkills(scoped) })
-  ctx.inject(['commands'], scoped => { registerCommands(scoped, { config, counters, viewer, sources, firstTurn }) })
+  ctx.inject(['commands'], scoped => { registerCommands(scoped, {
+    config, counters, viewer, sources, firstTurn,
+    semanticSearchProblem: async () => (plur as PlurClient & { semanticSearchProblem?: () => Promise<string | null> }).semanticSearchProblem?.() ?? null,
+  }) })
 
   if (config.injectionMode !== 'off') {
     ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next): Promise<PreStepDecision> => {
@@ -373,6 +376,11 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
     return typeof budget === 'number' && budget > 0 ? budget : FALLBACK_INJECTION_BUDGET
   }
 
+  /** Core's one-per-machine line that semantic search is off, when it is this agent's to carry. */
+  async function semanticNotice(agentId: string): Promise<string | null> {
+    return (plur as PlurClient & { semanticSearchNotice?: (id: string) => Promise<string | null> }).semanticSearchNotice?.(agentId) ?? null
+  }
+
   /** True when core says the embedding model is on disk or missing but not loaded in this process. */
   async function modelNotLoaded(): Promise<boolean> {
     const p = plur as PlurClient & { semanticModelState?: () => Promise<string> }
@@ -451,8 +459,9 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
       // even when every recall returned nothing.
       const rendered = injection?.count ?? 0
       for (let i = 0; i < rendered; i++) counters.bump('engrams_rendered')
+      const semantic = await semanticNotice(agentId)
       // Rendering is INSIDE the guard: a malformed engram must not escape either.
-      return renderBlock(injection, await budgetFor())
+      return [semantic, renderBlock(injection, await budgetFor())].filter(Boolean).join('\n\n')
     }, { timeoutMs: config.timeoutMs, onError })
 
     const state = live.get(agentId)

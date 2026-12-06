@@ -111,6 +111,12 @@ export const FeedbackSignalsSchema = z.object({
   positive: z.number().int().default(0),
   negative: z.number().int().default(0),
   neutral: z.number().int().default(0),
+  /** How many of the ratings above a hook worked out from a reply. Ranking counts those at half weight; confidence and fading leave them out. */
+  auto: z.object({
+    positive: z.number().int().default(0),
+    negative: z.number().int().default(0),
+    neutral: z.number().int().default(0),
+  }).optional(),
 })
 
 // === Structured entity extraction ===

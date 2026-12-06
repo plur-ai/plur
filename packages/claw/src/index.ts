@@ -1,7 +1,7 @@
 import { PlurContextEngine, type PlurContextEngineOptions } from './context-engine.js'
 import { ensureSystemPrompt, PLUR_SYSTEM_SECTION } from './system-prompt.js'
 import { join } from 'path'
-import { checkForUpdate, formatUpdateCheckFailure, CapabilityCanary, recordEvent, flushIfNeeded, registerFlushOnExit, shortPackIntegrity, renderMemoryBlock, serveMarkText } from '@plur-ai/core'
+import { semanticSearchProblem, checkForUpdate, formatUpdateCheckFailure, CapabilityCanary, recordEvent, flushIfNeeded, registerFlushOnExit, shortPackIntegrity, renderMemoryBlock, serveMarkText } from '@plur-ai/core'
 import { CLAW_VERSION } from './version.js'
 
 // Telemetry is core's module, not a copy, so the heartbeat endpoint cannot
@@ -272,6 +272,8 @@ const plugin = {
             console.log(`  Episodes: ${s.episode_count}`)
             console.log(`  Packs: ${s.pack_count}`)
             console.log(`  Storage: ${s.storage_root}`)
+            const semantic = semanticSearchProblem()
+            if (semantic) console.log(`  Search: ${semantic}`)
           })
         cmd
           .command('sync [remote]')
@@ -295,6 +297,8 @@ const plugin = {
     // counters to the heartbeat endpoint when day-rollover left a snapshot behind.
     registerFlushOnExit(TELEMETRY)
 
+    const semantic = semanticSearchProblem(path)
+    if (semantic) api.logger.warn(`PLUR: ${semantic}`)
     api.logger.info(`PLUR registered: context engine + hooks + slash commands + CLI`)
 
     // Non-blocking version check, once at register. When it cannot connect the

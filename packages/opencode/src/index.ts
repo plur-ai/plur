@@ -9,6 +9,7 @@ import {
   folderAskOnce,
   sessionSettings,
   skippedStoreNotice,
+  semanticSearchNotice,
   withDeadline,
   DEADLINE_MISSED,
   type FolderPolicy,
@@ -275,7 +276,7 @@ export const PlurPlugin: Plugin = async (ctx) => {
           // A store in this folder that was found but not added: one
           // line, once per session and folder, like the CLI prompt hooks.
           const storeHint = skippedStoreNotice(plur, input.sessionID, folderDir, 'opencode')
-          const hint = [trustAsk, storeHint].filter(Boolean).join('\n\n') || null
+          const hint = [trustAsk, storeHint, semanticSearchNotice(input.sessionID)].filter(Boolean).join('\n\n') || null
           if (injection === DEADLINE_MISSED) {
             // No memory this turn rather than the previous turn's block, which
             // answered a different query.

@@ -91,6 +91,8 @@ export interface UnifiedConfig {
   query_rewrite?: boolean
   /** The instant validity windows and fading are evaluated at; the present moment when absent. */
   now?: Date
+  /** Extensions' criteria: a memory this refuses is no candidate. It still counts as the replacement of what it replaces. */
+  admit?: (engram: Engram) => boolean
 }
 
 /** Default task-list length (`injection.recall_limit`). */
@@ -163,7 +165,7 @@ export function buildUnifiedPool(
   ctx: Pick<InjectionContext, 'prompt' | 'scope' | 'grantedScopes' | 'intentPrompt'>,
   personalEngrams: Engram[],
   packs: LoadedPack[],
-  config: Pick<UnifiedConfig, 'expiry' | 'include_pinned' | 'now'> = {},
+  config: Pick<UnifiedConfig, 'expiry' | 'include_pinned' | 'now' | 'admit'> = {},
 ): UnifiedPool {
   const nowMs = config.now ? config.now.getTime() : Date.now()
   const expiryMode = config.expiry?.mode ?? 'hard'
@@ -205,6 +207,7 @@ export function buildUnifiedPool(
       replacedBy.set(e.id, [...(e.relations?.superseded_by ?? []), ...(replacedFromPrimary.get(e.id) ?? [])].filter(id => deliverableIds.has(id)))
       continue
     }
+    if (config.admit && !config.admit(e)) continue
     // A pin loads unconditionally only where it belongs: a global pin always,
     // a scoped pin in a session with a scope (visibility above already limits
     // it to that scope's family). In a session with no scope, a scoped pin

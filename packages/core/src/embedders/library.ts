@@ -7,7 +7,7 @@
  * Layout: `~/.plur/embedder/<version>/node_modules`, `current.json` naming the
  * version in use, and `models/`, the model cache, which outlives an upgrade.
  */
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { createRequire } from 'module'
 import { homedir } from 'os'
 import { dirname, join } from 'path'
@@ -57,3 +57,14 @@ export function embeddingLibrary(): { source: 'package' | 'embedder'; path: stri
 }
 
 export const EMBEDDER_MISSING = 'the embedding library is not installed, so search is keyword only; run `npx @plur-ai/plur init` to install it'
+
+const noticeFile = (): string => join(homedir(), '.plur', 'cache', 'semantic-search-notice')
+
+/** Record that this machine's user was told semantic search is off. True when this call recorded it. */
+export function claimSemanticSearchNotice(): boolean {
+  try {
+    mkdirSync(dirname(noticeFile()), { recursive: true })
+    writeFileSync(noticeFile(), new Date().toISOString() + '\n', { flag: 'wx' })
+    return true
+  } catch { return false }
+}

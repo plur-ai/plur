@@ -1,5 +1,6 @@
 import type { Engram, Association } from './schemas/engram.js'
-import { feedbackFactor } from './feedback-order.js'
+import { feedbackShare } from './feedback-order.js'
+import { givenRatings } from './feedback.js'
 import type { PackManifest } from './schemas/pack.js'
 import { parseNamespacedId, legacyPackEngramId, type LoadedPack } from './engrams.js'
 import { decayedStrength, decayedCoAccessStrength, daysSince, confidenceDecay } from './decay.js'
@@ -607,14 +608,13 @@ export function scoreEngram(
     : decayedStrength(engram.activation.retrieval_strength, daysSince(engram.activation.last_accessed, now))
   // Additional confidence decay for engrams without recent feedback
   if (!isPack) {
-    const fb = engram.feedback_signals
-    const lastPositive = fb && fb.positive > 0 ? engram.activation.last_accessed : null
+    const lastPositive = givenRatings(engram.feedback_signals).positive > 0 ? engram.activation.last_accessed : null
     rs = confidenceDecay(rs, lastPositive, (engram as any).commitment, undefined, now)
   }
   let score = termHits * rs
 
-  // Feedback signal boost: positive feedback increases score, negative decreases
-  score *= feedbackFactor(engram)
+  // Ratings move the score by a share of itself, the same shares every ranking uses.
+  score *= 1 + feedbackShare(engram)
 
   // Consolidated engrams get a slight boost (survived reconsolidation)
   if (engram.consolidated) score *= 1.1
@@ -860,6 +860,12 @@ export function selectAndSpread(
     include_pinned?: boolean
     /** The instant validity windows, fading and the fresh boost are evaluated at; the present moment when absent. */
     now?: Date
+    /** Extensions' criteria: a memory this refuses is not offered. It still counts as the replacement of what it replaces. */
+    admit?: (engram: Engram) => boolean
+    /** Called with the scored candidates, best first, before the budget is filled. */
+    onScored?: (scored: ReadonlyArray<{ id: string; score: number }>) => void
+    /** New scores for candidates, from extensions' rank hooks. */
+    rescored?: ReadonlyMap<string, number>
   },
   embeddingBoosts?: Map<string, number>,
 ): InternalInjectionResult {
@@ -920,6 +926,7 @@ export function selectAndSpread(
     // Pins already in the context (include_pinned: false): not offered, and not
     // reachable by spreading either.
     if (!includePinned && (engram as { pinned?: boolean }).pinned === true) { scopeExcludedIds.add(engram.id); continue }
+    if (config?.admit && !config.admit(engram)) { scopeExcludedIds.add(engram.id); continue }
     engramMap.set(engram.id, engram)
     let raw = scoreEngram(engram, promptLower, promptWords, [], ctx.scope, false, ctx.grantedScopes, now)
     relevance.set(engram.id, raw + (embeddingBoosts?.get(engram.id) ?? 0))
@@ -961,6 +968,7 @@ export function selectAndSpread(
       if (deliverable) deliverableIds.add(engram.id)
       if (!deliverable) continue
       if (!includePinned && (engram as { pinned?: boolean }).pinned === true) { scopeExcludedIds.add(engram.id); continue }
+      if (config?.admit && !config.admit(engram)) { scopeExcludedIds.add(engram.id); continue }
       engramMap.set(engram.id, engram)
       let raw = scoreEngram(engram, promptLower, promptWords, matchTerms, ctx.scope, true, ctx.grantedScopes, now)
       relevance.set(engram.id, raw + (embeddingBoosts?.get(engram.id) ?? 0))
@@ -1071,6 +1079,12 @@ export function selectAndSpread(
     }
     filtered.sort((a, b) => b.score - a.score)
   }
+
+  if (config?.rescored) {
+    for (const e of filtered) e.score = config.rescored.get(e.id) ?? e.score
+    filtered.sort((a, b) => b.score - a.score)
+  }
+  config?.onScored?.(filtered.map(e => ({ id: e.id, score: e.score })))
 
   // Step 6: Fill section budgets — CONSTRAINTS FIRST, from a reserved floor.
   // - `isConstraintCandidate` must stay in step with the wire-time routing

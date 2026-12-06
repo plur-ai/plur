@@ -1,9 +1,10 @@
 /**
- * #1310 — automatic feedback adjusts ranking only, never commitment.
+ * #1310, #1363 — automatic feedback adjusts ranking only.
  *
  * Editor hooks rate injected engrams from the reply text with a heuristic.
- * A heuristic may move `retrieval_strength` (ranking), but it must never
- * advance `commitment`: that ladder records how settled a person considers the
+ * Those ratings are counted (`feedback_signals.auto` says how many) and ranking
+ * reads them at half weight. They change no strength, no recency and no
+ * confidence, and must never advance `commitment`: that ladder records how settled a person considers the
  * knowledge, and a string match in a reply is not a person deciding anything.
  * Explicit `plur_feedback` keeps promoting exactly as before.
  */
@@ -13,9 +14,8 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
-import {
-  applyFeedbackSignal, nextCommitment, POSITIVE_STRENGTH_DELTA, NEGATIVE_STRENGTH_DELTA,
-} from '../src/feedback.js'
+import { applyFeedbackSignal, nextCommitment } from '../src/feedback.js'
+import { computeConfidence } from '../src/confidence.js'
 import { storePrefix } from '../src/engrams.js'
 import type { Engram } from '../src/schemas/engram.js'
 
@@ -31,21 +31,22 @@ const mk = (over: Partial<Engram> = {}): Engram => ({
 } as never)
 
 describe('applyFeedbackSignal with source: "auto"', () => {
-  it('a positive auto signal raises strength but leaves commitment untouched', () => {
+  it('a positive auto signal is counted as automatic and changes nothing else', () => {
     for (const start of [undefined, 'exploring', 'leaning'] as const) {
       const e = mk(start === undefined ? {} : { commitment: start } as never)
       applyFeedbackSignal(e, 'positive', '2026-09-29', { source: 'auto' })
-      expect(e.activation.retrieval_strength).toBeCloseTo(0.5 + POSITIVE_STRENGTH_DELTA)
+      expect(e.activation.retrieval_strength).toBe(0.5)
       expect((e as { commitment?: string }).commitment, `from ${start}`).toBe(start)
-      expect(e.feedback_signals).toEqual({ positive: 1, negative: 0, neutral: 0 })
-      expect(e.activation.last_accessed).toBe('2026-09-29')
+      expect(e.feedback_signals).toEqual({ positive: 1, negative: 0, neutral: 0, auto: { positive: 1, negative: 0, neutral: 0 } })
+      expect(e.activation.last_accessed).toBe('2026-01-01')
+      expect(computeConfidence(e)).toBe(0.5)
     }
   })
 
-  it('a negative auto signal lowers strength and leaves commitment untouched', () => {
+  it('a negative auto signal lowers no strength and leaves commitment untouched', () => {
     const e = mk({ commitment: 'decided' } as never)
     applyFeedbackSignal(e, 'negative', '2026-09-29', { source: 'auto' })
-    expect(e.activation.retrieval_strength).toBeCloseTo(0.5 - NEGATIVE_STRENGTH_DELTA)
+    expect(e.activation.retrieval_strength).toBe(0.5)
     expect((e as { commitment?: string }).commitment).toBe('decided')
   })
 
@@ -72,7 +73,7 @@ describe('Plur.feedback with source: "auto"', () => {
       .flatMap(f => readFileSync(join(hdir, f), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)))
   }
 
-  it('moves retrieval_strength and never commitment, however many times it fires', async () => {
+  it('moves neither retrieval_strength nor commitment, however many times it fires', async () => {
     const plur = new Plur({ path: dir })
     const e = await plur.learn('run the migration script before deploying billing', { scope: 'global', type: 'behavioral' })
     const before = (await plur.getById(e.id))!
@@ -81,7 +82,7 @@ describe('Plur.feedback with source: "auto"', () => {
     for (let i = 0; i < 5; i++) await plur.feedback(e.id, 'positive', undefined, { source: 'auto' })
 
     const after = (await plur.getById(e.id))!
-    expect(after.activation.retrieval_strength).toBeGreaterThan(before.activation.retrieval_strength)
+    expect(after.activation.retrieval_strength).toBe(before.activation.retrieval_strength)
     expect((after as { commitment?: string }).commitment).toBe(startCommitment)
     expect(after.feedback_signals?.positive).toBe(5)
   })
@@ -125,7 +126,7 @@ describe('Plur.feedback with source: "auto"', () => {
       await plur.feedback(nsId, 'positive', undefined, { source: 'auto' })
       const stored = (yaml.load(readFileSync(storePath, 'utf8')) as { engrams: Array<Record<string, any>> }).engrams[0]
       expect(stored.feedback_signals.positive).toBe(1)
-      expect(stored.activation.retrieval_strength).toBeGreaterThan(0.5)
+      expect(stored.activation.retrieval_strength).toBe(0.5)
       expect(stored.commitment).toBe('exploring')
     } finally {
       rmSync(storeDir, { recursive: true, force: true })
@@ -151,7 +152,7 @@ describe('Plur.feedback with source: "auto"', () => {
     const stored = (yaml.load(readFileSync(packFile, 'utf8')) as { engrams: Array<Record<string, any>> }).engrams[0]
     // The signal did reach the pack engram, so the unchanged commitment is the rule, not a miss.
     expect(stored.feedback_signals.positive).toBe(1)
-    expect(stored.activation.retrieval_strength).toBeGreaterThan(0.5)
+    expect(stored.activation.retrieval_strength).toBe(0.5)
     expect(stored.commitment).toBe('exploring')
   })
 

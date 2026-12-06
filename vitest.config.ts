@@ -32,6 +32,7 @@ export default defineConfig({
       'packages/claw',
       'packages/dsh',
       'packages/opencode',
+      'packages/langchain-js',
       'packages/ui',
       'packages/gateway',
       'packages/migrate',

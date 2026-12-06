@@ -68,11 +68,19 @@ VERS=("$VERSION" "$VERSION" "$VERSION" "$VERSION" "$VERSION")
 if [ -n "$CLAW_VERSION" ]; then PKGS+=(claw); VERS+=("$CLAW_VERSION"); fi
 if [ -n "$DSH_VERSION" ]; then PKGS+=(dsh); VERS+=("$DSH_VERSION"); fi
 if [ -n "$OPENCODE_VERSION" ]; then PKGS+=(opencode); VERS+=("$OPENCODE_VERSION"); fi
+PKGS+=(langchain); VERS+=("$VERSION")
 COUNT=${#PKGS[@]}
 
 # Where a package is packed from. packages/cli and packages/mcp hold the source
-# of @plur-ai/plur and are not published from there.
-pkg_dir() { case "$1" in plur|cli|mcp) echo "packages/plur/dist/$1" ;; *) echo "packages/$1" ;; esac; }
+# of @plur-ai/plur and are not published from there; packages/langchain is the
+# Python package.
+pkg_dir() {
+  case "$1" in
+    plur|cli|mcp) echo "packages/plur/dist/$1" ;;
+    langchain) echo "packages/langchain-js" ;;
+    *) echo "packages/$1" ;;
+  esac
+}
 
 # pnpm names a scoped package's tarball <scope>-<name>-<version>.tgz.
 tarball() { echo "plur-ai-$1-$2.tgz"; }

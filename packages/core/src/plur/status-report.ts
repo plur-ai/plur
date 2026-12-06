@@ -1,3 +1,4 @@
+import { ExtensionRefusedError } from '../extensions/refused.js'
 import { isOwnerLocked } from '../locked.js'
 import { computeContentHash } from '../content-hash.js'
 import { legacyStorePrefix, parseNamespacedId, storePrefix } from '../engrams.js'
@@ -63,7 +64,7 @@ export interface StatusReportMethods {
    * from the cold CLI or the warm MCP server; retrievals of team engrams are
    * reported separately as `external_retrieved` rather than counted as deleted.
    */
-  receipt(options?: { days?: number; now?: Date }): Promise<Receipt>
+  receipt(options?: { days?: number; now?: Date; session_id?: string }): Promise<Receipt>
 }
 
 export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
@@ -196,6 +197,7 @@ Generate an improved version of the procedure that prevents this failure. Return
         if (admission && !admission.ok) refusal = refusalError(admission)
         const improved = admission?.ok ? admission.statement! : ''
         if (improved.length > 0) {
+          const pass = await this._writePass()
           const eventId = generateEventId()
           const now = this._now().toISOString()
 
@@ -243,9 +245,13 @@ Generate an improved version of the procedure that prevents this failure. Return
             raw.previous_version_ref = { event_id: eventId, changed_at: now }
             if (!raw.episode_ids) raw.episode_ids = []
             raw.episode_ids.push(episode.id)
+            // PLUR rewrites the procedure here, so a hold has nothing to hold
+            // back but the version in use: it counts as a no.
+            if (pass) await pass.ask('update', raw as Engram, { hold: false })
 
             await this._writeEngrams(this.paths.engrams, engrams)
             await this._syncIndex()
+            pass?.committed('update', raw as Engram)
 
             this._appendHistory({
               event: 'procedure_evolved',
@@ -296,8 +302,10 @@ Generate an improved version of the procedure that prevents this failure. Return
             // The team store's host may also hold personal rows under the same token:
             // act on a bare id only when its row there is in a team scope.
             if (this._remoteOnly && !(await this._remoteRowOwnedByTeam(driver, this._stripRemotePrefix(engramId, entry.scope)))) continue
+            if (pass) await pass.ask('update', { ...engram, statement: improved }, { hold: false })
             const patched = await driver.patch(serverId, { statement: improved })
             if (patched) {
+              pass?.committed('update', patched)
               this._appendHistory({
                 event: 'procedure_evolved',
                 engram_id: engramId,
@@ -346,7 +354,9 @@ Generate an improved version of the procedure that prevents this failure. Return
         // declined.
         //
         // Not rethrown: this path's contract is best-effort evolution, and the
-        // fallback below still links the failure episode.
+        // fallback below still links the failure episode. An extension's
+        // refusal is told to the caller after that, like the write gate's.
+        if (err instanceof ExtensionRefusedError) refusal = err
         logger.warning(
           `[plur] reportFailure: could not evolve ${engramId} — ${(err as Error).message}. `
           + `Falling back to linking the failure episode without rewriting.`,
@@ -482,7 +492,7 @@ Generate an improved version of the procedure that prevents this failure. Return
     }
   },
 
-  async receipt(options?: { days?: number; now?: Date }): Promise<Receipt> {
+  async receipt(options?: { days?: number; now?: Date; session_id?: string }): Promise<Receipt> {
     const primary = (await this._loadCached(this.paths.engrams)).filter(e => e.status === 'active')
     const ownIds = primary.map(e => e.id)
 

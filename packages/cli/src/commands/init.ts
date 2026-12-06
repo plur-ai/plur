@@ -27,7 +27,7 @@ import { installBundledPacks } from '../lib/bundled-packs.js'
 import { inNpxCache, resolveCliEntrypoint, resolveMcpEntrypoint } from '../lib/entrypoints.js'
 import { unsafeComponentUnder } from '../lib/no-follow-write.js'
 import {
-  readConfig, resolveFolderPolicy, loadFolderMap, setFolderEntry, folderMapPath, canonicalize,
+  claimSemanticSearchNotice, semanticSearchProblem, readConfig, resolveFolderPolicy, loadFolderMap, setFolderEntry, folderMapPath, canonicalize,
   upsertInstructionSection, isShippedText, hasStandaloneMarker, writeWithBackup, pruneBackups, backupFile, registerClaudeUserMcp,
   SHIPPED_PLUR_SECTIONS, SHIPPED_CURSOR_RULES,
 } from '@plur-ai/core'
@@ -1693,6 +1693,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
   const embedderStatus = await installEmbedder({ skip: embedderSkip(args, flags), say: line => outputInfo(line, flags) })
   outputInfo(`Embedding library: ${embedderStatus}`, flags)
+  // Said here, so no conversation needs to say it.
+  if (semanticSearchProblem()) claimSemanticSearchNotice()
   // A fresh install has no embedding model, and no recall or hook downloads
   // it. Say once how to get it; init itself does not download.
   try {

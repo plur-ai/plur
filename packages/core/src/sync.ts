@@ -72,6 +72,8 @@ embeddings/
 *.sqlite
 store.pglite/
 exchange/
+embedder/
+cache/
 
 # PLUR — lock databases (always empty; they only carry a kernel lock)
 *.lockdb

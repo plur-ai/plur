@@ -215,6 +215,7 @@ export class PlurContextEngine implements ContextEngine {
         messages: params.messages,
         injection,
         tokenBudget: params.tokenBudget,
+        session: params.sessionKey || params.sessionId,
       })
     } catch (err) {
       console.error('[plur-claw] assemble error:', err)

@@ -112,7 +112,13 @@ is "plur-mcp --version" "$(on plur-mcp --version)" "$NEW"
 is "without init: the server Claude Code starts" "$(ask_entry claude_entry)" "$NEW"
 is "without init: the server opencode starts" "$(ask_entry opencode_entry)" "$NEW"
 is "without init: the hook launcher" "$(hook)" "$NEW"
+is "without init: plur status names the command for semantic search" "$(on plur status | grep -c 'npx @plur-ai/plur init')" 1
+printf 'version: 1\nfolders:\n  - path: %s\n    plur: "on"\n' "$M/home" > .plur/folders.yaml
+first_message() { echo "{\"session_id\":\"$1\",\"cwd\":\"$M/home\",\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"how do we deploy\"}" | on sh -c '"$HOME/.plur/bin/plur-hook" hook-inject' | grep -c 'npx @plur-ai/plur init' || true; }
+is "without init: the first conversation says so" "$(first_message s1)" 1
+is "and the next one does not" "$(first_message s2)" 0
 on plur init --no-prompt >/dev/null 2>&1 && ok "plur init" || bad "plur init"
+is "after init: plur status has nothing to say" "$(on plur status | grep -c 'npx @plur-ai/plur init' || true)" 0
 is "after init: the server Claude Code starts" "$(ask_entry claude_entry)" "$NEW"
 
 say "3. Switch to @plur-ai/plur"

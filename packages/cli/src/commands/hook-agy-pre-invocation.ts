@@ -1,4 +1,4 @@
-import { skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
+import { semanticSearchNotice, skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { agyHookFolder, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
 import type { FolderPolicy } from '@plur-ai/core'
@@ -163,7 +163,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       message = refusal + (body ? `${header}\n\n${body}` : (isFirst ? header : ''))
       // A store in the workspace that was found but not added: once
       // per conversation and workspace folder.
-      const hint = workspace ? skippedStoreNotice(plur, conversationId, workspace) : null
+      const hint = [workspace ? skippedStoreNotice(plur, conversationId, workspace) : null, semanticSearchNotice(conversationId)].filter(Boolean).join('\n')
       if (hint) message = message ? `${hint}\n${message}` : hint
       // An untrusted .plur.yaml: memories load without its settings, and the
       // trust question rides along once per conversation (owner, 2026-11-14).

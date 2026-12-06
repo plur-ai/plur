@@ -1,3 +1,4 @@
+import { extensionFields, extensionLines } from '../lib/extension-output.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { folderReadContext } from '../lib/folder-gate.js'
@@ -79,6 +80,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       consider: result.consider,
       count: result.count,
       tokens_used: result.tokens_used,
+      // The memories in this block; a rating names one of them, and this
+      // block by its injection_id (plur feedback ... --injection-id).
+      injected_ids: result.injected_ids,
+      ...extensionFields(result),
+      ...(result.count === 0 && result.warnings ? { warnings: result.warnings } : {}),
       // Whether this block holds at least one pinned engram (#2001): an
       // adapter that sends pins once per context records a delivery only then.
       pins_delivered: includePinned && await resultHasPins(plur, result),
@@ -109,6 +115,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       outputText('## ALSO CONSIDER')
       outputText(result.consider)
     }
+    if (result.count === 0) for (const line of result.warnings ?? []) outputInfo(line, flags)
+    for (const line of extensionLines(result.extensions)) outputInfo(line, flags)
     outputInfo(`\nInjected ${result.count} engrams (${result.tokens_used} tokens)`, flags)
     // Say what was pinned and did not fit. A pin the user set and the budget
     // dropped is the case where silence costs most — they believe a standing

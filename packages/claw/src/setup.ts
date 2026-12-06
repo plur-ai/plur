@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from '
 import { homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { olderOrEqual, plurNpxPin, resolveTelemetry } from '@plur-ai/core'
+import { olderOrEqual, plurNpxPin, resolveTelemetry, semanticSearchProblem } from '@plur-ai/core'
 import { CLAW_VERSION } from './version.js'
 
 type OpenclawConfig = {
@@ -243,6 +243,7 @@ export type SetupStep =
   | 'reload_required'
   | 'runtime_registered'
   | 'telemetry_optin'
+  | 'semantic_search'
 export type SetupStatus = 'ok' | 'skip' | 'fail' | 'pending' | 'warn'
 export type SetupReport = {
   path: string
@@ -449,6 +450,8 @@ export function runDoctor(
     })
     report.steps.push(runtimeRegistrationStep(opts.openclawHome))
     report.steps.push(telemetryStep(opts))
+    const semantic = semanticSearchProblem(process.env.PLUR_PATH || join(homedir(), '.plur'))
+    if (semantic) report.steps.push({ step: 'semantic_search', status: 'warn', detail: semantic })
   }
 
   if (!existsSync(path)) {

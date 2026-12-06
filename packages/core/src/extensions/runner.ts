@@ -20,7 +20,7 @@ import { policesOf, policyStandIn, registeredHooks } from './policy-fallback.js'
 import { unwritable } from './records.js'
 import { boundedReason, OperationReport } from './report.js'
 import type {
-  AfterServeEvent, AfterServeResult, AfterWriteEvent, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent, BeforeWriteResult,
+  ExtensionActivity, AfterServeEvent, AfterServeResult, AfterWriteEvent, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent, BeforeWriteResult,
   ExtensionOperation, ExtensionRecords, ExtensionRegistration, ExtensionsResult, FilterServedResult, HookContext, HookName,
   ObserverResult, OutcomeEvent, PlurExtension, RankItem, RankResult, ServeCriteria, ServedItem,
 } from './types.js'
@@ -36,6 +36,23 @@ export const HOOK_LIMITS = {
   /** `afterWrite`, `outcome`, and `setup`. */
   observerMs: 5000,
 }
+
+/**
+ * What all extensions together may take of one operation, in milliseconds,
+ * whatever their own limits add up to. The engine passes these as
+ * `OperationInput.totalMs`.
+ */
+export const HOOK_TOTALS = {
+  /** The `beforeWrite` hooks of one save. */
+  writeMs: 5000,
+  /** The `beforeServe`, `rank`, `filterServed` and `afterServe` hooks of one search or injection. */
+  serveMs: 1000,
+  /** How long an operation waits for extensions that are still starting. */
+  startMs: 5000,
+}
+
+/** The most memories extensions may ask to have served in one call. */
+export const INCLUDE_MAX = 10
 
 /** How far a `rank` hook may move an item when its registration names no cap. */
 export const DEFAULT_RANK_CAP = 0.5
@@ -66,6 +83,8 @@ export interface OperationInput {
   remoteOnly?: boolean
   /** The operation's own deadline (epoch milliseconds), when it has one. */
   deadlineAt?: number
+  /** What the awaited hooks of this operation may take together. Absent: only each hook's own limit. */
+  totalMs?: number
 }
 
 /** What the `beforeWrite` hooks decided together. */
@@ -85,6 +104,8 @@ export interface ServePlan {
   query?: string
   expansions: string[]
   criteria: ServeCriteria
+  /** Memories to serve as well, by id, with the extension that asked. Core decides whether each may be. */
+  include?: Array<{ extension: string; id: string }>
   /** The scopes the call may read now. An empty list means none, not all. */
   scopes?: readonly string[]
   limit?: number
@@ -288,6 +309,18 @@ export class HookRunner {
     })
   }
 
+  /** Does any extension have one of these hooks, counting one that cannot run but decides something? */
+  has(hooks: readonly HookName[], remoteOnly = false): boolean {
+    return hooks.some(hook => this._eligible(hook, remoteOnly).length > 0)
+  }
+
+  /** The first extension that decides saves, or what is served. @internal */
+  _policing(what: 'write' | 'serve', remoteOnly: boolean): Registered | undefined {
+    const writing = this.inFlight()
+    return this.present(remoteOnly).find(r => !this.failed.has(r.name) && !writing.includes(r.name)
+      && policesOf(registeredHooks(r.extension), r.extension.beforeServeMode)[what])
+  }
+
   /** The extensions that have this hook and may run now, in registration order. @internal */
   _eligible(hook: HookName, remoteOnly: boolean): Registered[] {
     const writing = this.inFlight()
@@ -308,6 +341,10 @@ export class HookOperation {
   private readonly report = new OperationReport()
   private readonly hints: Readonly<Record<string, unknown>>
   private readonly scopes: readonly string[] | undefined
+  /** Milliseconds the awaited hooks have used. */
+  spentMs = 0
+  private started: Promise<boolean> | undefined
+  private readonly activity = new Map<string, ExtensionActivity>()
 
   constructor(private readonly runner: HookRunner, private readonly input: OperationInput) {
     this.hints = input.hints ? Object.freeze({ ...input.hints }) : EMPTY_HINTS
@@ -319,6 +356,50 @@ export class HookOperation {
     return this.report.result()
   }
 
+  /** What each extension did so far, as counts; counting starts again from here. */
+  takeActivity(): Map<string, ExtensionActivity> {
+    const taken = new Map(this.activity)
+    this.activity.clear()
+    return taken
+  }
+
+  private count(extension: string, what: keyof ExtensionActivity, by = 1): void {
+    let a = this.activity.get(extension)
+    if (!a) this.activity.set(extension, a = { refused: 0, held: 0, withheld: 0, added: 0, reordered: 0, failed: 0 })
+    a[what] += by
+  }
+
+  /** Note memories core served, or did not serve, because extensions asked for them by id. */
+  noteIncluded(asked: NonNullable<ServePlan['include']>, served: ReadonlySet<string>): void {
+    for (const name of new Set(asked.map(a => a.extension))) {
+      const ids = new Set(asked.filter(a => a.extension === name).map(a => a.id))
+      const added = [...ids].filter(id => served.has(id)).length
+      if (added) {
+        this.count(name, 'added', added)
+        this.report.add('added', { extension: name, hook: 'beforeServe', reason: 'asked for by id', count: added })
+      }
+      if (added < ids.size) this.report.add('warnings', { extension: name, hook: 'beforeServe', reason: 'ids it asked to include were not served: unknown, already served, over the budget, or not a memory this call may be given', count: ids.size - added })
+    }
+  }
+
+  /** Hand text for the model to the caller, under the extension's name (recall has no block to put it in). */
+  returnContext(blocks: readonly ExtensionContextBlock[]): void {
+    this.report.context.push(...blocks.map(b => ({ ...b })))
+  }
+
+  /** Note text for the model that did not fit. */
+  noteContextDropped(extension: string, reason: string): void {
+    this.report.add('warnings', { extension, hook: 'beforeServe', reason })
+  }
+
+  /** Wait for the extensions to start, at most {@link HOOK_TOTALS}.startMs and never past the operation's deadline. */
+  private ready(): Promise<boolean> {
+    return (this.started ??= (async () => {
+      const left = Math.min(HOOK_TOTALS.startMs, (this.input.deadlineAt ?? Infinity) - Date.now())
+      return left > 0 && await withDeadline(this.runner._ready(), left) !== DEADLINE_MISSED
+    })())
+  }
+
   /**
    * Call one hook of one extension under a time limit. The hook gets its own
    * copy of the event, so changing it changes nothing core holds. A hook still
@@ -326,17 +407,34 @@ export class HookOperation {
    * ignored.
    */
   private async call<R>(reg: Registered, hook: HookName, event: unknown, limit: number | { at: number }): Promise<Outcome<R>> {
+    const out = await this.callOnce<R>(reg, hook, event, limit)
+    if (!out.ok) this.count(reg.name, 'failed')
+    return out
+  }
+
+  private async callOnce<R>(reg: Registered, hook: HookName, event: unknown, limit: number | { at: number }): Promise<Outcome<R>> {
     const now = Date.now()
-    const limitAt = typeof limit === 'number' ? now + limit : limit.at
+    const ownLimitAt = typeof limit === 'number' ? now + limit : limit.at
+    // The hooks the caller waits for share one allowance per operation.
+    const awaited = hook !== 'afterWrite' && hook !== 'outcome'
+    const totalMs = awaited ? this.input.totalMs : undefined
+    const sharedLimitAt = totalMs === undefined ? Infinity : now + totalMs - this.spentMs
+    const limitAt = Math.min(ownLimitAt, sharedLimitAt)
     const limitMs = limitAt - now
     const late: Outcome<R> = {
       ok: false,
       late: true,
-      reason: typeof limit === 'number'
+      reason: sharedLimitAt < ownLimitAt
+        ? `extension "${reg.name}": ${hook} ran past the ${totalMs} ms all extensions share for one operation`
+        : typeof limit === 'number'
         ? `extension "${reg.name}": ${hook} missed its ${limit} ms time limit`
         : `extension "${reg.name}": ${hook} missed the operation's time limit`,
     }
-    if (limitMs <= 0) return { ...late, reason: `extension "${reg.name}": ${hook} was not run, the operation's time limit had passed` }
+    if (limitMs <= 0) {
+      return { ...late, reason: sharedLimitAt < ownLimitAt
+        ? `extension "${reg.name}": ${hook} was not run, the ${totalMs} ms all extensions share for one operation were used up`
+        : `extension "${reg.name}": ${hook} was not run, the operation's time limit had passed` }
+    }
     const { input } = this
     const ctx: HookContext = {
       extension: { name: reg.name, version: reg.extension.version, options: reg.options },
@@ -350,7 +448,9 @@ export class HookOperation {
       log: this.runner._hookLog(reg.name),
     }
     const hooks = reg.extension.hooks as Record<HookName, (event: unknown, ctx: HookContext) => unknown>
-    const started = this.runner.detached(() => new Promise<R>(resolve => resolve(hooks[hook](structuredClone(event), ctx) as R)))
+    // What a hook does through the engine does not run the same extension's
+    // hooks again, so a hook that searches or saves cannot call itself.
+    const started = this.runner.asExtension(reg.name, () => this.runner.detached(() => new Promise<R>(resolve => resolve(hooks[hook](structuredClone(event), ctx) as R))))
     started.catch(() => {})
     try {
       const value = await withDeadline(started, limitMs)
@@ -358,6 +458,8 @@ export class HookOperation {
       return { ok: true, value }
     } catch (err) {
       return { ok: false, late: false, reason: `extension "${reg.name}": ${hook} threw: ${errorText(err)}` }
+    } finally {
+      if (awaited) this.spentMs += Date.now() - now
     }
   }
 
@@ -376,35 +478,47 @@ export class HookOperation {
    * refuses.
    */
   async beforeWrite(event: BeforeWriteEvent): Promise<WriteDecision> {
-    await this.runner._ready()
+    const remoteOnly = this.input.remoteOnly === true
+    if (!await this.ready()) {
+      const policing = this.runner._policing('write', remoteOnly)
+      if (!policing) return { decision: 'allow' }
+      const reason = `extension "${policing.name}" decides saves and has not finished starting`
+      this.count(policing.name, 'refused')
+      this.count(policing.name, 'failed')
+      this.report.add('refused', { extension: policing.name, hook: 'beforeWrite', reason })
+      return { decision: 'refuse', extension: policing.name, reason }
+    }
     let held: WriteDecision | undefined
     for (const reg of this.runner._eligible('beforeWrite', this.input.remoteOnly === true)) {
       const out = await this.call<BeforeWriteResult>(reg, 'beforeWrite', event, reg.beforeWriteMs)
       const refuse = (reason: string): WriteDecision => {
+        this.count(reg.name, 'refused')
         this.report.add('refused', { extension: reg.name, hook: 'beforeWrite', reason })
         return { decision: 'refuse', extension: reg.name, reason: boundedReason(reason) }
       }
       if (!out.ok) return refuse(out.reason)
       const answer = out.value as Record<string, unknown> | undefined
-      if (!isObject(answer)) return refuse(`extension "${reg.name}": beforeWrite gave no decision`)
+      const unusable = (): WriteDecision => { this.count(reg.name, 'failed'); return refuse(`extension "${reg.name}": beforeWrite gave no decision`) }
+      if (!isObject(answer)) return unusable()
       this.report.addData(reg.name, answer.data)
       if (answer.allow === true) continue
       if (answer.allow === false) return refuse(boundedReason(answer.reason))
       if (answer.hold === true) {
         const reason = boundedReason(answer.reason)
         if (event.operation !== 'learn' && event.operation !== 'update') return refuse(`extension "${reg.name}" asked to hold a ${event.operation}, which cannot be held: ${reason}`)
+        this.count(reg.name, 'held')
         this.report.add('held', { extension: reg.name, hook: 'beforeWrite', reason })
         held ??= { decision: 'hold', extension: reg.name, reason }
         continue
       }
-      return refuse(`extension "${reg.name}": beforeWrite gave no decision`)
+      return unusable()
     }
     return held ?? { decision: 'allow' }
   }
 
   /** Run the observers of one kind, in order. An observer that throws or is late is logged by name and changes nothing. */
   private async observe<R>(hook: 'afterWrite' | 'afterServe' | 'outcome', event: unknown, limit: number | { at: number }, onValue?: (reg: Registered, value: R) => void): Promise<void> {
-    await this.runner._ready()
+    if (!await this.ready()) return
     for (const reg of this.runner._eligible(hook, this.input.remoteOnly === true)) {
       const out = await this.call<R>(reg, hook, event, limit)
       if (out.ok) {
@@ -462,7 +576,15 @@ export class HookOperation {
    * query and refuses the call when the extension registered it as policy.
    */
   async beforeServe(request: BeforeServeRequest): Promise<ServePlan> {
-    await this.runner._ready()
+    const refused = (extension: string, reason: string): ServePlan => {
+      this.count(extension, 'refused')
+      this.report.add('refused', { extension, hook: 'beforeServe', reason })
+      return { expansions: [], criteria: {}, context: [], refused: { extension, reason: boundedReason(reason) } }
+    }
+    if (!await this.ready()) {
+      const policing = this.runner._policing('serve', this.input.remoteOnly === true)
+      if (policing) return refused(policing.name, `extension "${policing.name}" decides what is served and has not finished starting`)
+    }
     const limit = this.serveLimit()
     const plan: ServePlan = { expansions: [], criteria: {}, context: [] }
     if (request.scopes !== undefined) plan.scopes = [...request.scopes]
@@ -476,8 +598,7 @@ export class HookOperation {
       const out = await this.call<BeforeServeResult | void>(reg, 'beforeServe', narrowed, limit)
       if (!out.ok) {
         if (reg.extension.beforeServeMode === 'policy') {
-          this.report.add('refused', { extension: reg.name, hook: 'beforeServe', reason: out.reason })
-          return { expansions: [], criteria: {}, context: [], refused: { extension: reg.name, reason: boundedReason(out.reason) } }
+          return refused(reg.name, out.reason)
         }
         this.report.add('skipped', { extension: reg.name, hook: 'beforeServe', reason: out.reason })
         continue
@@ -505,6 +626,10 @@ export class HookOperation {
         else plan.limit = Math.min(plan.limit ?? limit, limit)
       }
       if (isObject(answer.criteria)) this.narrowCriteria(plan.criteria, answer.criteria)
+      const have = plan.include ?? []
+      const include = [...new Set(stringsOf(answer.include) ?? [])].filter(id => id && !have.some(i => i.id === id))
+      if (include.length > INCLUDE_MAX - have.length) warn(`only ${INCLUDE_MAX} memories may be asked for in one call; the rest were ignored`)
+      if (include.length) plan.include = [...have, ...include.map(id => ({ extension: reg.name, id }))].slice(0, INCLUDE_MAX)
       this.addContext(plan.context, reg.name, 'beforeServe', answer.context)
     }
     return plan
@@ -533,7 +658,7 @@ export class HookOperation {
    * throws or is late is skipped and reported.
    */
   async rank<T extends RankItem>(pool: readonly T[]): Promise<T[]> {
-    await this.runner._ready()
+    if (!await this.ready()) return [...pool]
     const handed: RankItem[] = pool.map(item => ({ id: item.id, score: item.score }))
     const limit = this.serveLimit()
     const index = new Map(pool.map((item, i) => [item.id, i]))
@@ -564,6 +689,7 @@ export class HookOperation {
       if (ignored) this.report.add('warnings', { extension: reg.name, hook: 'rank', reason: 'adjustments for ids not in the list, or that are not numbers, were ignored', count: ignored })
       if (applied) {
         moved = true
+        this.count(reg.name, 'reordered', applied)
         this.report.add('adjusted', { extension: reg.name, hook: 'rank', reason: `adjusted ${applied} item(s) within a cap of ${reg.rankCap}`, count: applied })
       }
     }
@@ -575,7 +701,8 @@ export class HookOperation {
       low = Math.min(low, item.score)
       high = Math.max(high, item.score)
     }
-    const range = high > low ? high - low : 0
+    // All matched equally: the nudges alone order them.
+    const range = high > low ? high - low : high === low ? 1 : 0
     const applied: string[] = []
     // A new score is worked out from the item's place in the range (0 for the
     // weakest, 1 for the strongest), so the weakest lifted by a share and the
@@ -598,14 +725,23 @@ export class HookOperation {
    * every item for this call.
    */
   async filterServed<T extends ServedItem>(items: readonly T[]): Promise<T[]> {
-    await this.runner._ready()
-    const limit = this.serveLimit()
     let kept = [...items]
+    if (!await this.ready()) {
+      const policing = this.runner._policing('serve', this.input.remoteOnly === true)
+      if (!policing) return kept
+      this.count(policing.name, 'failed')
+      this.count(policing.name, 'withheld', kept.length)
+      this.report.add('refused', { extension: policing.name, hook: 'filterServed', reason: `extension "${policing.name}" has not finished starting; every item was withheld`, count: kept.length })
+      return []
+    }
+    const limit = this.serveLimit()
     for (const reg of this.runner._eligible('filterServed', this.input.remoteOnly === true)) {
       const out = await this.call<FilterServedResult | void>(reg, 'filterServed', kept.map(servedView), limit)
       const answer = out.ok ? out.value : undefined
       const remove = isObject(answer) && answer.remove !== undefined ? stringsOf(answer.remove) : []
       if (!out.ok || remove === undefined) {
+        if (out.ok) this.count(reg.name, 'failed')
+        this.count(reg.name, 'withheld', kept.length)
         const reason = out.ok ? `extension "${reg.name}": filterServed gave no usable list of ids` : out.reason
         this.report.add('refused', { extension: reg.name, hook: 'filterServed', reason: `${reason}; every item was withheld`, count: kept.length })
         return []
@@ -618,6 +754,7 @@ export class HookOperation {
       if (unknown.size) this.report.add('warnings', { extension: reg.name, hook: 'filterServed', reason: 'ids not in the list it was given were ignored', count: unknown.size })
       if (!known.size) continue
       kept = kept.filter(item => !known.has(item.id))
+      this.count(reg.name, 'withheld', known.size)
       this.report.add('removed', { extension: reg.name, hook: 'filterServed', reason: boundedReason(isObject(answer) ? answer.reason : undefined), count: known.size })
     }
     return kept
