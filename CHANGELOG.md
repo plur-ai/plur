@@ -30,6 +30,15 @@
 
 ### Store
 
+- **Git sync no longer empties a store larger than 1 MB.** When two machines
+  had both saved memories before syncing, the merge read the store files
+  through a 1 MB limit, took a file over it for an empty one, and committed and
+  pushed a store with no memories. Versions 0.22.0 to 0.24.1 are affected.
+  Now a store file git cannot read stops the sync, with nothing written and
+  nothing pushed. A sync that would remove more than a tenth of your memories,
+  with no record that they were forgotten, is refused
+  (`PLUR_SYNC_ACCEPT_REMOVALS=1` accepts it once). If a store was emptied, the
+  earlier versions are in its git history and in `backups/` on each machine.
 - **A project folder cannot bring its own git.** When PLUR asks git about the
   folder it is opened in, it starts git by absolute path from a `PATH`
   directory outside that folder, and the folder's settings start no program

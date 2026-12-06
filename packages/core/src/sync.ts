@@ -123,7 +123,8 @@ function git(args: string[], cwd: string): string {
   // held around sync (Plur.sync holds the store lock) cannot heartbeat from a
   // timer. Touch it here, before each command.
   heartbeatHeldLocks()
-  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS }).trim()
+  // Node's default output limit is 1 MB, and `git show` prints whole store files.
+  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS, maxBuffer: 1 << 30 }).trim()
 }
 
 function gitSafe(args: string[], cwd: string): string | null {
@@ -131,6 +132,22 @@ function gitSafe(args: string[], cwd: string): string | null {
     return git(args, cwd)
   } catch {
     return null
+  }
+}
+
+/**
+ * The content of a file in a commit (`rev`), or in the index (`rev` ''), trimmed
+ * like every `git` result. Null only when git says the file is not there. A
+ * read that failed for any other reason throws: taken for an absent file it
+ * would become an empty store in the next commit.
+ */
+function committedFile(root: string, rev: string, file: string): string | null {
+  try {
+    return git(['show', `${rev}:${file}`], root)
+  } catch (err) {
+    const listed = git(rev === '' ? ['ls-files', '--cached', '--', file] : ['ls-tree', rev, '--', file], root)
+    if (listed === '') return null
+    throw new Error(`[plur] sync stopped: git could not read ${file} from ${rev === '' ? 'the index' : rev} (${(err as NodeJS.ErrnoException).code ?? 'git error'}). Your memories are as they were, and nothing was pushed.`)
   }
 }
 
@@ -223,7 +240,7 @@ function stageStoreFiles(root: string): number {
  * the conflict markers. Checks only the store allowlist; unrelated conflicted files are not sync's business.
  */
 function assertNoUnmergedStoreFiles(root: string): void {
-  const unmerged = gitSafe(['diff', '--name-only', '--diff-filter=U'], root)
+  const unmerged = git(['diff', '--name-only', '--diff-filter=U'], root)
   if (!unmerged) return
   const conflicted = unmerged
     .split('\n')
@@ -601,7 +618,7 @@ function holdWithheld(root: string, remoteType: SyncRemoteType): WithheldFile[] 
   }
   for (const { file, held, slots } of candidates) {
     if (held.length === 0 && !slots) continue
-    const staged = gitSafe(['show', `:${file}`], root)
+    const staged = committedFile(root, '', file)
     if (staged === null) continue // untracked: pull cannot be blocked by it
     const saved = readFileSync(join(root, file), 'utf8')
     // gitSafe trims; compare on trimmed content.
@@ -618,7 +635,7 @@ function holdWithheld(root: string, remoteType: SyncRemoteType): WithheldFile[] 
 
 /** The committed blob of `file` at HEAD (trimmed, like `gitSafe`), or null when HEAD does not carry it. */
 function headBlob(root: string, file: string): string | null {
-  return gitSafe(['show', `HEAD:${file}`], root)
+  return committedFile(root, 'HEAD', file)
 }
 
 /** Replace engram-id tokens in a record by `map` (old id -> new id), everywhere in it. */
@@ -938,6 +955,67 @@ function pullRebaseClean(root: string, remoteType: SyncRemoteType, mergeRenames:
   return countDiff(root, 'behind') === 0
 }
 
+/** Set to 1 to let one sync take over a removal of many memories that nothing records. */
+const ACCEPT_REMOVALS_ENV = 'PLUR_SYNC_ACCEPT_REMOVALS'
+
+/**
+ * Refuse a sync that would drop more than a tenth of `side`'s memories without
+ * a record of their removal. Recorded: the memory was forgotten (its row says
+ * so, or this machine compacted it away), or it was a team write waiting to be
+ * delivered. Anything else is how a store looks that another machine emptied
+ * by mistake.
+ */
+function assertNoUnrecordedLoss(root: string, side: readonly unknown[], kept: readonly unknown[], what: string): void {
+  if (process.env[ACCEPT_REMOVALS_ENV] === '1') return
+  const idOf = (r: unknown) => (r as { id?: unknown } | null)?.id
+  const ids = new Set(kept.map(idOf))
+  let gone = side.filter(r => {
+    const e = r as { status?: unknown; structured_data?: { _outbox?: unknown } } | null
+    return !ids.has(idOf(r)) && e?.status !== 'retired' && !e?.structured_data?._outbox
+  })
+  const tooMany = () => gone.length > Math.max(2, side.length / 10)
+  if (!tooMany()) return
+  const compacted = compactedIds(root)
+  gone = gone.filter(r => !compacted.has(String(idOf(r))))
+  if (!tooMany()) return
+  throw new Error(
+    `[plur] sync stopped: ${what} would remove ${gone.length} of ${side.length} memories, and nothing records that they were forgotten. ` +
+    `PLUR 0.22.0 to 0.24.1 could empty a store larger than 1 MB this way. Your memories here are as they were, and nothing was pushed.\n` +
+    `The earlier versions are in the git history of the store and in its backups/ folder on each machine. ` +
+    `If the removal is intended, run the sync once with ${ACCEPT_REMOVALS_ENV}=1.`,
+  )
+}
+
+function compactedIds(root: string): Set<string> {
+  const ids = new Set<string>()
+  const dir = join(root, 'history')
+  for (const name of existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.jsonl')) : []) {
+    for (const line of readFileSync(join(dir, name), 'utf8').split('\n')) {
+      if (!line.includes('"store_compacted"')) continue
+      try { for (const id of (JSON.parse(line) as { data: { engram_ids: string[] } }).data.engram_ids) ids.add(id) } catch { /* a torn line */ }
+    }
+  }
+  return ids
+}
+
+/** {@link assertNoUnrecordedLoss} for what a pull is about to bring, before it touches a file: a pull without a merge takes it over as it is. */
+function assertIncomingKeepsStore(root: string): void {
+  const file = 'engrams.yaml'
+  const ours = committedFile(root, 'HEAD', file)
+  const theirs = committedFile(root, '@{u}', file)
+  if (ours === null || ours === theirs) return
+  // Counting records is cheap; the files are parsed only when there are fewer.
+  const count = (text: string) => text.match(/^\s*- id:/gm)?.length ?? 0
+  if (theirs !== null && count(theirs) >= count(ours) * 0.9) return
+  const list = (text: string | null): unknown[] => text === null ? [] : engramStoreEntries(join(root, file), text, Buffer.byteLength(text))
+  const base = gitSafe(['merge-base', 'HEAD', '@{u}'], root)
+  const inBase = new Set((base ? list(committedFile(root, base, file)) : []).map(r => (r as { id?: unknown } | null)?.id))
+  let theirList: unknown[]
+  // Unreadable there: refused by the merge and the readers, as before.
+  try { theirList = list(theirs) } catch { return }
+  assertNoUnrecordedLoss(root, list(ours).filter(r => inBase.has((r as { id?: unknown } | null)?.id)), theirList, 'the pull')
+}
+
 const SYNC_MERGE_RENAME_REASON =
   'sync: both devices saved a different engram under the same id while offline; the one not yet pushed was given a fresh id'
 
@@ -1159,14 +1237,14 @@ function onePerReviewPair(list: unknown[], base: unknown[], theirs: unknown[]): 
  * the caller's restore step, exactly as after any pull.
  */
 function mergeStoreRecords(root: string): IdRename[] {
-  const unmerged = (gitSafe(['diff', '--name-only', '--diff-filter=U'], root) ?? '').split('\n').filter(Boolean)
+  const unmerged = git(['diff', '--name-only', '--diff-filter=U'], root).split('\n').filter(Boolean)
   const mergeable = new Set<string>(['engrams.yaml', ...SIBLING_STRIP_FILES])
   if (unmerged.some(f => !mergeable.has(f))) throw new Error(UNMERGEABLE)
   const baseRev = gitSafe(['merge-base', 'HEAD', 'MERGE_HEAD'], root)
   if (!baseRev) throw new Error(UNMERGEABLE)
 
   const load = (rev: string, file: string): { text: string | null; raw: unknown } => {
-    const text = gitSafe(['show', `${rev}:${file}`], root)
+    const text = committedFile(root, rev, file)
     if (text === null) return { text, raw: undefined }
     try { return { text, raw: yaml.load(text) } } catch { return { text, raw: null } }
   }
@@ -1197,7 +1275,11 @@ function mergeStoreRecords(root: string): IdRename[] {
         renames = clash.renames
         for (const r of renames) map.set(r.from, r.to)
         const engrams = mergeRecordLists(b, clash.ours, t)
-        const top = (v: unknown) => (isPlainObject(v) ? v : {})
+        assertNoUnrecordedLoss(root, clash.ours, engrams, 'the merge')
+        assertNoUnrecordedLoss(root, t, engrams, 'the merge')
+        // Without the engrams themselves: they are merged by id above, and the
+        // field merge compares every pair of list entries.
+        const top = (v: unknown) => { const { engrams: _list, ...rest } = isPlainObject(v) ? v : {}; return rest }
         const merged = mergeValue(top(s.base.raw), top(s.ours.raw), top(s.theirs.raw)) as Record<string, unknown>
         write(file, yaml.dump({ ...merged, engrams }, YAML_DUMP_OPTS))
       }
@@ -1310,6 +1392,7 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
   let pullFailed = false
   if (behind > 0) {
     assertIncomingAllowlisted(root)
+    assertIncomingKeepsStore(root)
     const storePath = join(root, 'engrams.yaml')
     const before = existsSync(storePath) ? readFileSync(storePath, 'utf8') : null
     const pulledResult = pullRebase(root, remoteType)

@@ -46,11 +46,11 @@ describe('formal-r2-persist: a pulled shrink re-baselines the backup gate', () =
     mkdirSync(A)
     mkdirSync(join(A, 'backups'))
     const store = join(A, 'engrams.yaml')
-    saveEngrams(store, Array.from({ length: 20 }, (_, i) => e(i + 1)) as any)
+    saveEngrams(store, Array.from({ length: 20 }, (_, i) => ({ ...e(i + 1), ...(i < 10 ? {} : { status: 'retired' }) })) as any)
     expect(maybeDailyBackup(A, store, day(1)).taken).toBe(true)
     sync(A, remote)
 
-    // Another machine legitimately forgets half the corpus and pushes.
+    // Another machine compacts the forgotten half of the corpus away and pushes.
     const B = join(base, 'B')
     execSync(`git clone -q ${remote} ${B}`)
     writeFileSync(join(B, 'engrams.yaml'), yaml.dump({ engrams: Array.from({ length: 10 }, (_, i) => e(i + 1)) }, { lineWidth: 120, noRefs: true, quotingType: '"' }))

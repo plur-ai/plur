@@ -1831,3 +1831,11 @@ anchors:
     tests:
       - "packages/core/test/write-gate.test.ts::refuses a credential in the statement or in any other field, and names the field"
       - "packages/core/test/write-gate.test.ts::the size limit counts UTF-8 bytes after normalising: 4,096 is stored, 4,097 is refused"
+  packages/core/src/sync.ts#assertNoUnrecordedLoss:
+    kind: guarantee
+    rule: >-
+      A sync that would remove more than a tenth of a side's memories without a record that they were forgotten is
+      refused, with nothing written and nothing pushed.
+    tests:
+      - packages/core/test/sync-large-store.test.ts::a store another machine emptied is not taken over, with or without changes of one's own
+      - packages/core/test/sync-large-store.test.ts::forgotten memories compacted away on another machine are still removed here
