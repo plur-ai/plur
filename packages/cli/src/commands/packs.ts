@@ -2,7 +2,7 @@ import { join } from 'path'
 import { homedir } from 'os'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
-import { shortPackIntegrity, type LicenseSource } from '@plur-ai/core'
+import { PACK_TRUST_NOTE, shortPackIntegrity, type LicenseSource } from '@plur-ai/core'
 
 /**
  * The four ways a licence can be arrived at (provenance profile §8.4), worded
@@ -62,6 +62,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
             ? ' ⚠️  UNVERIFIED — no registry entry, integrity cannot be checked'
             : ''
         outputText(`${p.name} v${version}${creator} (${p.engram_count} engrams)${hash}${integrityFlag}`)
+        if (p.license) outputText(`  Licence: ${p.license}`)
         if (p.installed_at) {
           const date = p.installed_at.slice(0, 10)
           const source = p.source ? ` from ${p.source}` : ''
@@ -74,6 +75,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
             + 'not edits v1 could not see before it. Reinstall from a trusted source to verify.')
         }
       }
+      outputText(`\n${PACK_TRUST_NOTE}`)
     }
     return
   }
@@ -341,6 +343,8 @@ Options:
       } else if (result.registry) {
         outputInfo(`  Integrity (computed): ${result.registry.integrity}`, flags)
       }
+      // Not a confirmation, so --quiet keeps it.
+      outputText(PACK_TRUST_NOTE)
 
       // What the install changed on the way in (ENGRAM-STANDARD-v1 §5.6.5).
       // Loud, like the security warnings: a pack that was altered silently is

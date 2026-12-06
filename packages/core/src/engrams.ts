@@ -995,6 +995,8 @@ export interface LoadedPack {
   engrams: Engram[]
   /** The directory's name under the packs directory, when the pack was loaded from there. */
   dir?: string
+  /** The licence the manifest itself names; `manifest.license` falls back to a default nobody chose. */
+  statedLicense?: string
 }
 
 function parseSkillMdFrontmatter(filePath: string): Record<string, any> {
@@ -1035,7 +1037,7 @@ export function loadPack(packDir: string): LoadedPack {
 
   const manifest = result.data
   const engrams = loadEngrams(engramsPath)
-  return { manifest, engrams }
+  return { manifest, engrams, ...(typeof rawManifest.license === 'string' ? { statedLicense: rawManifest.license } : {}) }
 }
 
 /**
