@@ -1866,3 +1866,37 @@ anchors:
     tests:
       - "packages/core/test/recall-common-words-and-strength.test.ts::every memory with the shared word is found, the one with a rarer word first"
       - "packages/core/test/fts.test.ts::gives a universal term a small positive IDF (no negative weights)"
+  packages/core/src/content-hash.ts#sameContent:
+    kind: guarantee
+    rule: >-
+      A memory stored with the hash of an older version is still recognised as a duplicate, and one whose text says
+      something else is not, whatever hash it carries.
+    tests:
+      - packages/core/test/content-hash-v3.test.ts::a memory stored with the older hash is still recognised, so no duplicate appears
+      - packages/core/test/content-hash-v3.test.ts::the opposite rule is saved, not absorbed
+  packages/core/src/outbox-store.ts#rewriteQueuedRows:
+    kind: guarantee
+    rule: >-
+      A migration of the queued team writes keeps their delivery keys, backs the queue up first, and puts it back when
+      the store itself cannot be migrated; a queue that cannot be read is left alone.
+    tests:
+      - packages/core/test/migrations-every-store.test.ts::rewrites the primary store, the queue and a project store, each after a backup
+      - packages/core/test/migrations-every-store.test.ts::the queue is put back when the store itself cannot be committed
+      - packages/core/test/migrations-every-store.test.ts::an unreadable queue is left exactly as it is
+  packages/core/src/outbox-store.ts#mergeQueueSnapshot:
+    kind: guarantee
+    rule: Putting queued team writes back from a backup adds to the current queue; a queue file that cannot be read is moved aside, not overwritten.
+    tests:
+      - packages/core/test/restore.test.ts::an unreadable queue file is moved aside, not overwritten
+  packages/core/src/store-upkeep.ts#tidyStoreFiles:
+    kind: guarantee
+    rule: >-
+      Opening a store removes only files PLUR named, whose process is gone; the clean-up never fails the opening, and it
+      does nothing read-only or from a folder where memory is off.
+    tests:
+      - packages/core/test/store-upkeep.test.ts::removes a dead process's unfinished write and keeps a live one's
+      - packages/core/test/store-upkeep.test.ts::removes nothing PLUR did not name, and no folder or link
+      - packages/core/test/store-upkeep.test.ts::does nothing from a folder where memory is off
+  packages/core/src/store-upkeep.ts#migrationsWouldChange:
+    kind: note
+    why: Explains why a store this version created counts as up to date although nobody ran a migration.

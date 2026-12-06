@@ -1,5 +1,5 @@
 import { engramContentFields, learnContextContent } from '../content-fields.js'
-import { computeContentHash, isHashable } from '../content-hash.js'
+import { findSameContent, sameContent } from '../content-hash.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
@@ -659,8 +659,9 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
   },
 
   async _learnHashMatch(statement: string, scope: string, canDelegate: boolean, allEngrams: Engram[]): Promise<{ primaryHashMatch: Engram | null; hashMatch: Engram | null; foreign: Engram | null }> {
-    const primaryHashMatch = canDelegate && isHashable(statement)
-      ? await this._primaryStore.findActiveByContentHash!(computeContentHash(statement), scope)
+    const ps = this._primaryStore
+    const primaryHashMatch = canDelegate
+      ? await findSameContent((hash, at) => ps.findActiveByContentHash!(hash, at), statement, scope)
       : null
     // A queued remote-only save never absorbs a write.
     if (primaryHashMatch && !isRemoteOnlyQueued(primaryHashMatch)) return { primaryHashMatch, hashMatch: primaryHashMatch, foreign: null }
@@ -671,17 +672,17 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
   },
 
   _hashDedupPredicate(statement: string, scope?: string): ((e: Engram) => boolean) | null {
-    if (!isHashable(statement)) return null
-    const hash = computeContentHash(statement)
+    const same = sameContent(statement)
+    if (!same) return null
     // A row waiting in another machine's queue does not stand in for a save made here.
-    return e => e.status === 'active' && (e as any).content_hash === hash
+    return e => e.status === 'active' && same(e)
       && (scope === undefined || e.scope === scope) && !(e as any).structured_data?._queuedElsewhere
   },
 
   _crossScopePredicate(statement: string, scope: string): ((e: Engram) => boolean) | null {
-    if (!isHashable(statement)) return null
-    const hash = computeContentHash(statement)
-    return e => e.status === 'active' && (e as any).content_hash === hash && e.scope !== scope
+    const same = sameContent(statement)
+    if (!same) return null
+    return e => e.status === 'active' && same(e) && e.scope !== scope
   },
 
   async _hitHolder(hit: Engram, scope: string): Promise<'primary' | 'secondary' | 'own-remote' | 'pack' | 'readonly' | 'remote-cache'> {

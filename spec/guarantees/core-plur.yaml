@@ -565,7 +565,7 @@ anchors:
         not erased
     promises:
       - FGT-1
-  packages/core/src/plur/forget-rescope.ts#hash:
+  packages/core/src/plur/forget-rescope.ts#same:
     kind: guarantee
     rule: >-
       Rescoping a memory whose identical content already exists at the target scope succeeds without creating a

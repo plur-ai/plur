@@ -1,6 +1,6 @@
 import { dropProfileOf } from '../profile.js'
 import { randomUUID } from 'crypto'
-import { computeContentHash } from '../content-hash.js'
+import { computeContentHash, legacyContentHash, sameContent } from '../content-hash.js'
 import { Plur } from '../index.js'
 import type { RescopeApplyResult, RescopePlan, RescopePlanItem } from './types.js'
 import { logger } from '../logger.js'
@@ -703,14 +703,14 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // target scope is idempotent success — never a duplicate. _loadAllEngrams
     // sees the primary store plus the cached remote view; for a cold remote
     // cache the server's own content-hash dedup is the backstop.
-    const hash = (source as any).content_hash ?? computeContentHash(source.statement)
+    const same = sameContent(source.statement)
     const all = await this._loadAllEngrams()
     // A url store's cached row counts only when a write to `target` goes to
     // that url store. When the choice for a personal scope is local, the
     // local copy is kept, as in learn's duplicate check.
     const remoteCounts = this._isRemoteWriteScope(target)
     const existing = all.find(e =>
-      e.id !== id && e.status === 'active' && (e as any).content_hash === hash && e.scope === target
+      e.id !== id && e.status === 'active' && same?.(e) === true && e.scope === target
       && ((e as any)._fromRemoteStore !== true || remoteCounts))
     if (existing) {
       const targetId = ((existing as any)._originalId as string | undefined) ?? existing.id
@@ -1069,8 +1069,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
             if (h) byHash.set(h, [...(byHash.get(h) ?? []), e])
           }
         }
-        const hash = (row as any).content_hash ?? computeContentHash(row.statement)
-        const twin = (byHash.get(hash) ?? []).find(e => e.id !== row.id && e.scope === item.to_scope)
+        const same = sameContent(row.statement)
+        const alike = same ? [computeContentHash(row.statement), legacyContentHash(row.statement)].flatMap(h => byHash!.get(h) ?? []) : []
+        const twin = alike.find(e => e.id !== row.id && e.scope === item.to_scope && same!(e))
         if (twin) { no(`an identical engram is already in ${item.to_scope} (${twin.id}); use plur rescope ${item.id} --to ${item.to_scope} to retire this copy`); continue }
         moves.push({ item, row })
       }

@@ -2,13 +2,17 @@ import * as fs from 'fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, join, resolve } from 'path'
 import { loadEngrams, saveEngrams, engramStoreEntries } from '../engrams.js'
-import { recordLastWritten } from '../backup.js'
+import { BACKUP_DIR, recordLastWritten } from '../backup.js'
 import { withLock } from '../file-lock.js'
+import { withAsyncLock } from '../store/async-lock.js'
+import { rewriteQueuedRows } from '../outbox-store.js'
 import { atomicWrite, fsyncDir } from '../atomic-write.js'
 import { storeFileMode } from '../sync.js'
-import { ConfigUnreadableError, readConfigDocument, updateConfigFile } from '../config.js'
+import { ConfigUnreadableError, readConfig, readConfigDocument, updateConfigFile } from '../config.js'
+import { recordStoreSync, storeRecordMap } from '../history.js'
 import { logger } from '../logger.js'
 import type { Migration } from './types.js'
+import type { Engram } from '../schemas/engram.js'
 
 // Import all migrations in order
 import { migration as m001 } from './20260406-001-add-commitment.js'
@@ -17,9 +21,10 @@ import { migration as m003 } from './20260406-003-populate-memory-class.js'
 import { migration as m004 } from './20260406-004-populate-cognitive-level.js'
 import { migration as m005 } from './20260406-005-add-version-field.js'
 import { migration as m006 } from './20260813-006-recompute-content-hashes.js'
+import { migration as m007 } from './20261206-007-recompute-content-hashes-v3.js'
 
 /** All registered migrations, ordered by ID. */
-export const ALL_MIGRATIONS: Migration[] = [m001, m002, m003, m004, m005, m006]
+export const ALL_MIGRATIONS: Migration[] = [m001, m002, m003, m004, m005, m006, m007]
 
 /** Current schema version after all migrations have run. */
 export const CURRENT_SCHEMA_VERSION = ALL_MIGRATIONS.length
@@ -28,6 +33,84 @@ export interface MigrationResult {
   applied: string[]
   schema_version: number
   backup_path: string | null
+  /** The other local stores config.yaml names, one entry each that was changed, or could not be. */
+  stores: StoreMigration[]
+}
+
+/** What happened to one local store besides the primary one. */
+export interface StoreMigration {
+  path: string
+  scope: string
+  /** `readonly`: config.yaml or the file system says so; it is left as it is. `failed`: left as it was, see `error`. */
+  status: 'migrated' | 'readonly' | 'failed'
+  applied: string[]
+  error?: string
+}
+
+/** One store file and the place its schema version is recorded. */
+interface Target {
+  engrams: string
+  config: string
+  /** Key in `schema_versions`; absent for the primary store, which uses `schema_version`. */
+  key?: string
+  /** Where the backup of schema version `v` goes. */
+  backup: (v: number) => string
+}
+
+const primaryTarget = (engrams: string, config: string): Target => ({ engrams, config, backup: v => `${engrams}.bak.${v}` })
+
+const realOr = (path: string): string => { try { return fs.realpathSync(path) } catch { return resolve(path) } }
+
+/** `path`: the real file. `lock`: the spelling in config.yaml, which the engine locks. */
+export interface LocalStore { path: string; lock: string; scope: string; readonly: boolean }
+
+/**
+ * The local stores config.yaml names besides the primary one: files that
+ * exist, each once. A remote store has no file here and is not migrated.
+ */
+export function otherLocalStores(engramsPath: string, configPath: string): LocalStore[] {
+  const seen = new Set([realOr(engramsPath)])
+  const out: LocalStore[] = []
+  for (const s of readConfig(configPath).config.stores ?? []) {
+    if (!s.path || s.url || !fs.existsSync(s.path)) continue
+    const path = realOr(s.path)
+    if (seen.has(path)) continue
+    seen.add(path)
+    out.push({ path, lock: s.path, scope: s.scope, readonly: s.readonly === true })
+  }
+  return out
+}
+
+/** Its backup goes to the PLUR home: beside the store it would sit in somebody's project, ready to be committed. */
+function otherTarget(store: LocalStore, configPath: string): Target {
+  const dir = join(dirname(resolve(configPath)), BACKUP_DIR, 'migrations', createHash('sha256').update(store.path).digest('hex').slice(0, 16))
+  return { engrams: store.path, config: configPath, key: store.path, backup: v => join(dir, `${basename(store.path)}.bak.${v}`) }
+}
+
+/** The schema version recorded for a store other than the primary one; undefined when none is. */
+export function recordedStoreVersion(configPath: string, storePath: string): number | undefined {
+  const d = readConfigDocument(configPath)
+  if (d.status !== 'ok') return undefined
+  const map = d.doc.schema_versions
+  if (map === null || typeof map !== 'object' || !Object.hasOwn(map, storePath)) return undefined
+  const version = (map as Record<string, unknown>)[storePath]
+  assertVersion(version)
+  return version
+}
+
+function readVersion(t: Target): number {
+  // Reads the scalar too, so an unreadable config stops every store.
+  const primary = getSchemaVersion(t.config)
+  return t.key === undefined ? primary : recordedStoreVersion(t.config, t.key) ?? 0
+}
+
+function stampVersion(t: Target, version: number): void {
+  if (t.key === undefined) return setSchemaVersion(t.config, version)
+  assertVersion(version)
+  updateConfigFile(t.config, doc => {
+    const map = doc.schema_versions
+    doc.schema_versions = { ...(map !== null && typeof map === 'object' && !Array.isArray(map) ? map : {}), [t.key!]: version }
+  })
 }
 
 /**
@@ -74,10 +157,11 @@ export function setSchemaVersion(configPath: string, version: number): void {
   }
 }
 
-/** Create a backup of engrams.yaml before migration. Returns backup path. */
-function createBackup(engramsPath: string, version: number): string | null {
+/** Create a backup of the store before migration. Returns backup path. */
+function createBackup(t: Target, version: number): string | null {
+  const engramsPath = t.engrams
   if (!fs.existsSync(engramsPath)) return null
-  const backupPath = `${engramsPath}.bak.${version}`
+  const backupPath = t.backup(version)
   // Do not clobber an existing backup for this version. It is from an earlier,
   // better state; overwriting it before the live store is validated could
   // replace a known-good backup with a corrupt copy.
@@ -104,7 +188,8 @@ function realConfigPath(configPath: string): string {
 /** Resolve an interrupted two-file commit without replaying transformations
  * or restoring stale bytes. Unrelated intervening edits require reconciliation.
  * Caller holds the corpus lock. */
-function recoverMigration(engramsPath: string, configPath: string): void {
+function recoverMigration(t: Target): void {
+  const { engrams: engramsPath, config: configPath } = t
   const journalPath = `${engramsPath}.migration.json`
   let text: string
   try { text = fs.readFileSync(journalPath, 'utf8') } catch (err) {
@@ -116,7 +201,7 @@ function recoverMigration(engramsPath: string, configPath: string): void {
       !(journal.before === null || typeof journal.before === 'string')) throw new Error('Invalid migration recovery journal')
   assertVersion(journal.version)
   const current = corpusHash(engramsPath)
-  if (current === journal.after) setSchemaVersion(configPath, journal.version)
+  if (current === journal.after) stampVersion(t, journal.version)
   else if (current !== journal.before) {
     throw new Error(
       `An interrupted migration to schema version ${journal.version} was followed by other writes, so it cannot be completed automatically. `
@@ -146,12 +231,12 @@ function recoverMigration(engramsPath: string, configPath: string): void {
  * other failure of a run. Only a crash between the two writes splits them, and
  * the journal recovers that. */
 function commitMigration(
-  engramsPath: string,
-  configPath: string,
+  t: Target,
   engrams: ReturnType<typeof loadEngrams>,
   fromVersion: number,
   version: number,
 ): void {
+  const { engrams: engramsPath, config: configPath } = t
   const staged = `${engramsPath}.${randomUUID()}.migration-stage`
   let bytes: Buffer
   try {
@@ -172,7 +257,7 @@ function commitMigration(
   // The staged save above recorded the staging file's name.
   recordLastWritten(engramsPath, countEntries(engramsPath, bytes))
   try {
-    setSchemaVersion(configPath, version)
+    stampVersion(t, version)
   } catch (stampErr) {
     try {
       if (before === null) fs.rmSync(engramsPath, { force: true })
@@ -210,71 +295,130 @@ function countEntries(engramsPath: string, bytes: Buffer): number {
 }
 
 /**
- * Run pending migrations on engrams.yaml.
- * - Checks schema_version in config
- * - Creates backup before running
- * - Applies each pending migration in order
- * - If any migration fails, writes nothing (the live file is left as it was)
- * - Updates schema_version after success
+ * Bring one store from its recorded version to `to`, up or down. Caller holds
+ * its corpus lock across the version read, the backup, the rewrite and the
+ * stamp, so concurrent runs cannot leave a version that mismatches the contents.
+ * LOCK ORDER is corpus -> queue and corpus -> config (both nest here); nothing takes them the other way round
+ * (`addStore` takes them one after the other, never nested), and new code must keep that order.
+ */
+function migrateStore(t: Target, to: (current: number) => number, dryRun = false): Omit<MigrationResult, 'stores'> {
+  if (dryRun && fs.existsSync(`${t.engrams}.migration.json`)) throw new Error('Interrupted migration needs recovery before a dry run')
+  if (!dryRun) recoverMigration(t)
+  const from = readVersion(t)
+  const target = to(from)
+  const up = target > from
+  const steps = up ? ALL_MIGRATIONS.slice(from, target) : ALL_MIGRATIONS.slice(target, from).reverse()
+  if (steps.length === 0) return { applied: [], schema_version: from, backup_path: null }
+
+  const loaded = loadEngrams(t.engrams)
+  const before = JSON.stringify(loaded)
+  const run = (rows: Engram[]): Engram[] => {
+    for (const m of steps) {
+      try {
+        rows = up ? m.up(rows) : m.down(rows)
+      } catch (err) {
+        logger.error(up ? `Migration ${m.id} failed: ${err}` : `Rollback of ${m.id} failed: ${err}`)
+        // Nothing has been written yet: the live file is untouched. Do NOT copy
+        // the (possibly older) backup over it; see the note above commitMigration.
+        throw new Error(`${up ? `Migration ${m.id}` : `Rollback of ${m.id}`} failed: ${err}. engrams.yaml was not modified.`)
+      }
+    }
+    return rows
+  }
+  for (const m of steps) logger.info(up ? `Running migration: ${m.id} — ${m.description}` : `Rolling back migration: ${m.id}`)
+  let rows: Engram[]
+  try { rows = run(loaded) } catch (err) {
+    if (!dryRun) createBackup(t, from)
+    throw err
+  }
+  const applied = steps.map(m => m.id)
+  if (dryRun) return { applied, schema_version: target, backup_path: null }
+  // Nothing to change (a store this version created, or one another machine
+  // already migrated): the file, which may be shared through git, keeps its bytes.
+  const changed = JSON.stringify(rows) !== before
+  const backupPath = changed ? createBackup(t, from) : null
+
+  const commit = (): void => {
+    if (!changed) stampVersion(t, target)
+    // Migrations rewrite the corpus by design, and may drop records: the shrink guard does not apply.
+    else commitMigration(t, rows, from, target)
+  }
+  // The queued team writes go with the primary store: first the queue, then
+  // the corpus and its version. Interrupted in between, the next run repeats
+  // the steps; they leave a row alone that already has their shape.
+  if (t.key !== undefined) commit()
+  else {
+    const root = dirname(t.engrams)
+    const records = basename(t.engrams) === 'engrams.yaml' && fs.existsSync(join(root, 'history')) ? storeRecordMap(t.engrams) : null
+    rewriteQueuedRows(t.engrams, t.backup(from).slice(t.engrams.length), run, commit)
+    // A filled-in commitment is part of what a checkpoint attests: say PLUR did it.
+    recordStoreSync(root, records, 'schema migration')
+  }
+  return { applied, schema_version: target, backup_path: backupPath }
+}
+
+const UNWRITABLE = new Set(['EACCES', 'EPERM', 'EROFS'])
+
+function failedStore(s: LocalStore, err: unknown): StoreMigration {
+  const readonly = UNWRITABLE.has((err as NodeJS.ErrnoException)?.code ?? '')
+  logger.warning(`[plur] the store ${s.path} ("${s.scope}") was not migrated: ${(err as Error).message}`)
+  return { path: s.path, scope: s.scope, status: readonly ? 'readonly' : 'failed', applied: [], error: (err as Error).message }
+}
+
+const pendingOf = (s: LocalStore, configPath: string): number => CURRENT_SCHEMA_VERSION - (recordedStoreVersion(configPath, s.path) ?? 0)
+
+/**
+ * Run pending migrations on engrams.yaml, this machine's queued team writes
+ * (outbox.yaml), and every other local store config.yaml names.
+ * - Each store: under its lock, backup first, all steps or nothing.
+ * - The primary store failing throws, and no other store is tried.
+ * - Another store failing, or being read-only, is reported in `stores` and left as it was.
  */
 export function runMigrations(
   engramsPath: string,
   configPath: string,
   options?: { dryRun?: boolean },
 ): MigrationResult {
-  const applied: string[] = []
-  let currentVersion = 0
-  let backupPath: string | null = null
-
-  /**
-   * EVERYTHING (read version, plan, back up, migrate, save, stamp) runs under the corpus lock, so concurrent run and
-   * rollback cannot leave a version that mismatches the contents.
-   * LOCK ORDER is corpus -> config (`setSchemaVersion` nests the config lock); nothing takes them the other way
-   * round (`addStore` takes them one after the other, never nested), and new code must keep that order. `withLock` is NOT reentrant and load/saveEngrams do not lock.
-   */
-  withLock(engramsPath, () => {
-    if (options?.dryRun && fs.existsSync(`${engramsPath}.migration.json`)) throw new Error('Interrupted migration needs recovery before a dry run')
-    if (!options?.dryRun) recoverMigration(engramsPath, configPath)
-    currentVersion = getSchemaVersion(configPath)
-    const pending = ALL_MIGRATIONS.slice(currentVersion)
-    if (pending.length === 0) return
-
-    // Load engrams as raw objects (passthrough schema)
-    let engrams = loadEngrams(engramsPath)
-    backupPath = options?.dryRun ? null : createBackup(engramsPath, currentVersion)
-
-    for (const migration of pending) {
-      logger.info(`Running migration: ${migration.id} — ${migration.description}`)
-      try {
-        engrams = migration.up(engrams)
-        applied.push(migration.id)
-      } catch (err) {
-        logger.error(`Migration ${migration.id} failed: ${err}`)
-        // Nothing has been written yet: the live file is untouched. Do NOT copy
-        // the (possibly older) backup over it; see the note above commitMigration.
-        throw new Error(`Migration ${migration.id} failed: ${err}. engrams.yaml was not modified.`)
-      }
-    }
-
-    if (!options?.dryRun) {
-      // Migrations rewrite the entire corpus by design, and a migration that
-      // legitimately drops records would otherwise trip the save-side shrink
-      // guard. Inside the corpus lock: the corpus and the version it claims to
-      // be at must become visible together, or they can disagree.
-      commitMigration(engramsPath, configPath, engrams, currentVersion, currentVersion + applied.length)
-    }
-  })
-
-  return {
-    applied,
-    schema_version: currentVersion + applied.length,
-    backup_path: backupPath,
+  const latest = () => CURRENT_SCHEMA_VERSION
+  const t = primaryTarget(engramsPath, configPath)
+  const primary = withLock(engramsPath, () => migrateStore(t, latest, options?.dryRun))
+  const stores: StoreMigration[] = []
+  for (const s of otherLocalStores(engramsPath, configPath)) {
+    try {
+      if (pendingOf(s, configPath) === 0) continue
+      if (s.readonly) { stores.push({ path: s.path, scope: s.scope, status: 'readonly', applied: [] }); continue }
+      const { applied } = withLock(s.lock, () => migrateStore(otherTarget(s, configPath), latest, options?.dryRun))
+      if (applied.length > 0) stores.push({ path: s.path, scope: s.scope, status: 'migrated', applied })
+    } catch (err) { stores.push(failedStore(s, err)) }
   }
+  return { ...primary, stores }
+}
+
+/** {@link runMigrations} for a process that serves requests: waiting for a lock does not block it. */
+export async function runMigrationsAsync(engramsPath: string, configPath: string): Promise<MigrationResult> {
+  const latest = () => CURRENT_SCHEMA_VERSION
+  const t = primaryTarget(engramsPath, configPath)
+  let primary: Omit<MigrationResult, 'stores'> = { applied: [], schema_version: getSchemaVersion(configPath), backup_path: null }
+  // Up to date and no interrupted run: no lock, no write.
+  if (primary.schema_version < CURRENT_SCHEMA_VERSION || fs.existsSync(`${engramsPath}.migration.json`)) {
+    primary = await withAsyncLock(engramsPath, async () => migrateStore(t, latest))
+  }
+  const stores: StoreMigration[] = []
+  for (const s of otherLocalStores(engramsPath, configPath)) {
+    try {
+      if (pendingOf(s, configPath) === 0) continue
+      if (s.readonly) { stores.push({ path: s.path, scope: s.scope, status: 'readonly', applied: [] }); continue }
+      const { applied } = await withAsyncLock(s.lock, async () => migrateStore(otherTarget(s, configPath), latest))
+      if (applied.length > 0) stores.push({ path: s.path, scope: s.scope, status: 'migrated', applied })
+    } catch (err) { stores.push(failedStore(s, err)) }
+  }
+  return { ...primary, stores }
 }
 
 /**
  * Roll back migrations to a target version.
- * Applies down() for each migration in reverse from current to target.
+ * Applies down() for each migration in reverse from current to target, on
+ * the primary store and then on every other local store recorded above it.
  */
 export function rollbackMigrations(
   engramsPath: string,
@@ -285,49 +429,15 @@ export function rollbackMigrations(
     throw new Error('Target version cannot be negative')
   }
   assertVersion(targetVersion)
-
-  const rolledBack: string[] = []
-  let currentVersion = 0
-  let noop = false
-
-  // Same corpus lock as runMigrations, held across the version read, the
-  // rewrite and the version stamp, in the same order (corpus -> config) and for
-  // the same reasons; see the comment there.
-  let backupPath: string | null = null
-  withLock(engramsPath, () => {
-    recoverMigration(engramsPath, configPath)
-    currentVersion = getSchemaVersion(configPath)
-    if (targetVersion >= currentVersion) { noop = true; return }
-
-    // Apply down() in reverse order
-    const toRollback = ALL_MIGRATIONS.slice(targetVersion, currentVersion).reverse()
-
-    let engrams = loadEngrams(engramsPath)
-    backupPath = createBackup(engramsPath, currentVersion)
-
-    for (const migration of toRollback) {
-      logger.info(`Rolling back migration: ${migration.id}`)
-      try {
-        engrams = migration.down(engrams)
-        rolledBack.push(migration.id)
-      } catch (err) {
-        logger.error(`Rollback of ${migration.id} failed: ${err}`)
-        throw new Error(`Rollback of ${migration.id} failed: ${err}. engrams.yaml was not modified.`)
-      }
-    }
-
-    // A down() migration legitimately removes fields and can remove records;
-    // the shrink guard must not veto a deliberate rollback.
-    commitMigration(engramsPath, configPath, engrams, currentVersion, targetVersion)
-  })
-
-  if (noop) {
-    return { applied: [], schema_version: currentVersion, backup_path: null }
+  const down = (current: number) => Math.min(current, targetVersion)
+  const primary = withLock(engramsPath, () => migrateStore(primaryTarget(engramsPath, configPath), down))
+  const stores: StoreMigration[] = []
+  for (const s of otherLocalStores(engramsPath, configPath)) {
+    try {
+      if (s.readonly || (recordedStoreVersion(configPath, s.path) ?? 0) <= targetVersion) continue
+      const { applied } = withLock(s.lock, () => migrateStore(otherTarget(s, configPath), down))
+      stores.push({ path: s.path, scope: s.scope, status: 'migrated', applied })
+    } catch (err) { stores.push(failedStore(s, err)) }
   }
-
-  return {
-    applied: rolledBack,
-    schema_version: targetVersion,
-    backup_path: backupPath,
-  }
+  return { ...primary, stores }
 }

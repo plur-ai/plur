@@ -1,6 +1,6 @@
 # The Open Engram Standard
 
-**Version:** 1.8 (draft)
+**Version:** 1.9 (draft)
 **Status:** Working Draft
 **Date:** 2026-09-26
 **Editors:** PLUR.ai (plur-ai)
@@ -404,9 +404,19 @@ in tension — see the note at the end of §5.7.2.
 Anything else is in place.**
 
 `content_hash` is `sha256` over the normalized `statement` (§4.3). Normalization
-lowercases, strips non-word characters and collapses whitespace, so the hash is
-already invariant under capitalisation, punctuation and spacing — the changes
-that genuinely alter nothing.
+(version 3) composes the text (Unicode NFC), lowercases, strips punctuation and
+collapses whitespace, so the hash is already invariant under capitalisation,
+punctuation and spacing — the changes that genuinely alter nothing. It keeps the
+marks that change what a statement says: comparisons (`<`, `>`, `=`, `≠`, `≤`,
+`≥`, with `!=`, `<=` and `>=` as their ASCII spellings), `%`, a plus or a minus
+attached to a number, a plus attached to a word (`C++`), and `.`, `:`, `/` and
+`-` between digits. Arrows, list and quote marks and the separators of an ISO
+date are punctuation. "roll back if error rate > 1%" and "… < 1%" therefore have
+different hashes. Version 2 gave them one, and a stored hash carries no version,
+so a match on `content_hash` alone MUST be confirmed on the statements.
+
+`content_hash` MUST NOT be used as what an approval is bound to, or as a leaf of
+an integrity tree: it covers the statement only, up to normalization.
 
 `content_hash` is the right authority for the question this section asks, because
 the producer computing `content_hash` is the party being asked. `content_hash` is
@@ -428,7 +438,7 @@ disagree — which defeats the purpose of specifying it at all. `content_hash` i
 mechanical, already computed on every write, and needs no interpretation.
 
 **"An edit that moves the hash" — not "a hash that moved".** The normalization
-itself is versioned, and the reference is already on its second version. When a
+itself is versioned, and the reference is on its third version. When a
 normalizer changes, every stored hash in every store moves at once, with nobody
 having edited anything. **Renormalizing or backfilling hashes is not an edit and
 MUST NOT mint supersessions.** Read literally, the alternative would turn a
@@ -1630,6 +1640,7 @@ they are holding and what changed. Version numbers follow §10.2.
 
 | Version | Date | Change class | What changed |
 |---|---|---|---|
+| 1.9 | 2026-12-06 | Minor | **§4.7.1: normalizer version 3.** Comparisons, signs, percent and separators inside numbers are kept, and the text is composed (NFC) first, so opposite statements no longer share a `content_hash`. Stored hashes are recomputed; that is not an edit. A hash match is confirmed on the statements. `content_hash` is not an approval binding or an integrity leaf (plur-ai/plur#1102). |
 | 1.8 | 2026-09-26 | **Minor, but one behaviour break for consumers** | **§5.5 gains a v2 integrity value**, `sha256:v2:<hex>`: SHA-256 over `SKILL.md`, `manifest.yaml` and `engrams.yaml`, each framed as name, decimal byte length and bytes, with an absent part spelled `-`. The v1 value (`sha256:` over `SKILL.md` ‖ `engrams.yaml`) is not injective — bytes moved across the file boundary keep it, a missing `SKILL.md` equals an empty one, and a deprecated `manifest.yaml` was outside it — as the formal verification of the reference showed (plur-ai/plur#1228). Producers SHOULD record v2; receivers MUST accept both, recomputing in the recorded form. The break: a consumer that accepts only v1 now refuses packs from producers that follow the SHOULD, so a released consumer needs to add v2 before its producers switch. A consumer MAY re-baseline its own installed-content value (`integrity_installed`) from v1 to v2 — never `integrity_shipped` — and only for a pack that still verifies under v1; because a v1 match cannot see the v1 weaknesses, a value re-baselined on that match alone carries v1's trust and certifies nothing, so it MUST be recorded as carried and not presented as verified, and a consumer SHOULD re-verify against an independent reference such as the recorded source instead. §5.1 and §8 follow. **§5.6.4**'s `integrity_shipped` row names both §5.5 forms. The [provenance profile](./ENGRAM-PROVENANCE-PROFILE.md) follows: §5.3.3 says the hash covers the manifest (`SKILL.md`, or a deprecated `manifest.yaml` under v2) and `engrams.yaml`, and the pack record's `engram:packIntegrity` names both forms. §5.9 says the reference's registry `integrity` field is the installed-content value. Conformance vectors `with-integrity-v2`, `boundary-shift-v2`, `manifest-yaml-only-v2` (absent `SKILL.md`) and `no-engrams-v2` (absent `engrams.yaml`) added; every vector now declares `computed_integrity_v2`. **§5.6.4: a registry entry a consumer writes MUST identify exactly one installed pack** and removing one pack MUST NOT touch another's entry — `name` is no longer assumed unique (the reference keys rows by install directory, with a legacy fallback to `name`), and re-baselining follows the same key. |
 | 1.7 | 2026-09-08 | **Minor, but one behaviour break for consumers** | Review of plur-ai/plur#1044. **§5.6.1 step 2 is no longer overridable**: a pack that trips a secret scan, or ships an engram declaring `visibility: private`, MUST be refused with no per-install override — the 1.5 text had required an override the reference never offered, and fail-closed is the specified posture; an engram with no `visibility` at all is held as private and reported, not refused, because the default is the consumer's assignment rather than the producer's declaration. **§5.4** now says MUST where it said SHOULD for enforcing neutralization on import, matching §5.6.1 step 3 (plur-ai/plur#1092). **§5.6.5** requires the neutralization count *per field* and restates the four provenance counts in this document rather than importing them from an OPTIONAL profile. §5.6.1's ordering rationale now says what it governs — which verdict a consumer acts on, not the order it reads bytes in. §5.7.3 no longer calls §5.4's SHOULD a requirement. **§5.9** gains a row for the bundled hand-authored pack, which ships `pinned` and `locked` engrams. **§6.7 step 7** states the `SIGNED`/`header.signer` agreement a reader checks, mirroring §6.8 step 4. **Second review round.** The change class above was *Minor (additive)* and is corrected here: making the declared-private refusal unconditional refuses packs that installed before, which is a break for a consumer even though no field, constraint or default on engram *data* changed — a released consumer needs a migration note. **§5.6.3** no longer restates §5.6.5's reporting obligation with a weaker keyword; it said SHOULD where §5.6.5 says MUST, which is the same contradiction class as plur-ai/plur#1092 and left a consumer conformant by one section and not the other. **§5.6.1 step 2** now says what a recipient does when the producer cannot be reached: correcting the pack yourself moves its hash, so it installs by overriding step 1, and a consumer offering no such path has made this paragraph's remedy unreachable. **§5.9** gains the row it was missing for §5.6.5. |
 | 1.6 | 2026-08-28 | Minor (additive) | **§4.12.1 added**: `content_hash` detects corruption, not tampering. `content_hash` is stored in the same file as the statement `content_hash` covers, so anybody who edits the statement recomputes `content_hash` in the same write. The distinction was easy to lose because §4.7.1 makes `content_hash` the authority on whether an edit changed a claim — a reliable authority when the producer is the party being asked, and no defence at all against a party who does not want the change seen. §4.3's and §4.12's descriptions of `content_hash` now point at §4.12.1. Raised in the provenance-ladder design note. |

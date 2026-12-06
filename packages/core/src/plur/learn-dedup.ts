@@ -1,4 +1,4 @@
-import { computeContentHash, isHashable } from '../content-hash.js'
+import { findSameContent, sameContent } from '../content-hash.js'
 import { engramIdDatePrefix, generateEngramId } from '../engrams.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
@@ -235,8 +235,8 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     // every other unhashable statement as the same fact recurring, and this
     // path ESCALATES on a hit — broadening scope to global and hardening
     // commitment. A false positive here is louder than a missed one.
-    if (!isHashable(statement)) return null
-    const hash = computeContentHash(statement)
+    const same = sameContent(statement)
+    if (!same) return null
     // For a SHARED write, a shared hit is preferred. Either way the hit is
     // only CREDITED — a team save is never absorbed, not even into another
     // team's engram. See `_isTeamValidation`.
@@ -244,7 +244,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     let fallback: Engram | null = null
     for (const e of engrams) {
       if (e.status === 'active'
-          && (e as any).content_hash === hash
+          && same(e)
           && e.scope !== currentScope) {
         if (!sharedWrite || isSharedScope(e.scope)) return e
         fallback ??= e
@@ -377,13 +377,14 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
   },
 
   async _findGlobalTwin(hit: Engram, engrams: Engram[]): Promise<Engram | null> {
-    if (!isHashable(hit.statement)) return null
-    const hash = (hit as any).content_hash ?? computeContentHash(hit.statement)
+    const same = sameContent(hit.statement)
+    if (!same) return null
     if (this._canDelegateLearn()) {
-      return await this._primaryStore.findActiveByContentHash!(hash, 'global')
+      const ps = this._primaryStore
+      return await findSameContent((hash, at) => ps.findActiveByContentHash!(hash, at), hit.statement, 'global')
     }
     return engrams.find(e => e.status === 'active' && e.scope === 'global'
-      && e.id !== hit.id && (e as any).content_hash === hash) ?? null
+      && e.id !== hit.id && same(e)) ?? null
   },
 
   async _recordCrossScopeRecurrence(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined): Promise<Engram> {

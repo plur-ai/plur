@@ -23,7 +23,7 @@ const GUARDED = new Set(['persistStores', '_updateRawStores'])
 /** Writers of config.yaml that do not write the stores list, by file and function. */
 const OTHER_WRITERS = new Set([
   'store-duplicates.ts#removePrimaryStoreEntries',
-  'migrations/runner.ts#setSchemaVersion',
+  'migrations/runner.ts#setSchemaVersion', 'migrations/runner.ts#stampVersion',
   'plur/provenance-identity.ts#setIdentity',
   'plur/discovery.ts#_updateDismissedScopes',
   // The extensions list, for `plur extensions`.

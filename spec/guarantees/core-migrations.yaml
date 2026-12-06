@@ -17,17 +17,16 @@ anchors:
       stale .bak.0'
     promises:
     - DUR-5
-  packages/core/src/migrations/runner.ts#rollbackMigrations:
+  packages/core/src/migrations/runner.ts#migrateStore:
     kind: guarantee
-    rule: A deliberate rollback is never vetoed by the shrink guard.
-    none: no test rolls back a migration that removes records
-  packages/core/src/migrations/runner.ts#runMigrations:
-    kind: guarantee
-    rule: Migration and rollback run wholly under the corpus lock, so the stored schema version always matches the contents.
+    rule: >-
+      Migration and rollback of a store run wholly under its corpus lock, so the stored schema version always matches
+      the contents; a failed run leaves the store, the queue and the version as they were.
     lean:
     - PlurSpec/R2Persist.lean:fixed_consistent
     tests:
     - packages/core/test/formal-r2-persist-schema-stamp.test.ts::a failed run leaves corpus and version as they were
+    - packages/core/test/migrations-every-store.test.ts::a failing step leaves every file as it was
   packages/core/src/migrations/runner.ts#setSchemaVersion:
     kind: guarantee
     rule: The schema version is written to config atomically and fsynced.

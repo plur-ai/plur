@@ -1,4 +1,4 @@
-import { computeContentHash, isHashable } from '../content-hash.js'
+import { sameContent } from '../content-hash.js'
 import { legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
 import { Plur } from '../index.js'
 import type { StoreEntry } from '../schemas/config.js'
@@ -488,10 +488,10 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
   },
 
   _hashDedup(statement: string, engrams: Engram[], scope?: string): Engram | null {
-    if (!isHashable(statement)) return null
-    const hash = computeContentHash(statement)
+    const same = sameContent(statement)
+    if (!same) return null
     for (const e of engrams) {
-      if (e.status === 'active' && (e as any).content_hash === hash) {
+      if (e.status === 'active' && same(e)) {
         if (scope === undefined || e.scope === scope) return e
       }
     }

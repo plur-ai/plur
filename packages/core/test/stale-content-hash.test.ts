@@ -63,7 +63,7 @@ describe('content_hash follows the statement (#852)', () => {
     expect((after as any).content_hash).toBe(computeContentHash(after.statement))
   })
 
-  it('a STALE hash absorbs an unrelated write — the failure this prevents', async () => {
+  it('a STALE hash no longer absorbs an unrelated write: a match is judged by the text too', async () => {
     const plur = new Plur({ path: dir })
     const victim = await plur.learn('the original procedure text', { scope: 'global', type: 'procedural' })
 
@@ -77,13 +77,10 @@ describe('content_hash follows the statement (#852)', () => {
     // A new, genuinely different write whose text matches the OLD statement.
     const written = await plur.learn('the original procedure text', { scope: 'global', type: 'procedural' })
 
-    // It is absorbed into the unrelated engram — no new engram exists.
-    expect(written.id, 'the write was absorbed into an unrelated engram').toBe(victim.id)
-    // …and that absorption is now RECORDED, which it was not before.
-    const absorbed = historyEvents(dir, 'engram_duplicate_absorbed')
-    expect(absorbed.length, 'an absorbed write must leave a trace').toBeGreaterThan(0)
-    expect(absorbed[0].engram_id).toBe(victim.id)
-    expect(absorbed[0].data.incoming_preview).toContain('the original procedure text')
+    // Up to 0.24 it was absorbed into the unrelated engram, and lost.
+    expect(written.id, 'the write was absorbed into an unrelated engram').not.toBe(victim.id)
+    expect((await plur.getById(written.id))!.statement).toContain('the original procedure text')
+    expect(historyEvents(dir, 'engram_duplicate_absorbed')).toEqual([])
   })
 
   it('a genuine duplicate is still absorbed, and still counted', async () => {

@@ -14,7 +14,7 @@ import { BACKUP_DIR } from './backup.js'
 import { readConfig, readConfigDocument, type ConfigIssue } from './config.js'
 import { loadEngrams } from './engrams.js'
 import { logger } from './logger.js'
-import { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion } from './migrations/runner.js'
+import { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, otherLocalStores, recordedStoreVersion } from './migrations/runner.js'
 import { withAsyncLock } from './store/async-lock.js'
 
 const HOUR = 3_600_000
@@ -46,6 +46,8 @@ export interface SchemaHealth {
   version: number | null
   latest: number
   pending: number
+  /** Other local stores with pending migrations. A `readonly` one stays as it is and does not make `ok` false. */
+  stores?: Array<{ path: string; scope: string; version: number; pending: number; readonly: boolean }>
   /** One line for a person, naming the command that fixes it. */
   detail: string
 }
@@ -127,12 +129,16 @@ export function formatBytes(n: number): string {
 }
 
 /** Would the pending migrations change any row? A store this version created was never stamped, and has nothing to migrate. */
-function migrationsWouldChange(storePath: string, from: number): boolean {
+export function migrationsWouldChange(storePath: string, from: number): boolean {
   if (!fs.existsSync(storePath)) return false
   const rows = loadEngrams(storePath)
   let after = rows
   for (const m of ALL_MIGRATIONS.slice(from)) after = m.up(after)
   return JSON.stringify(after) !== JSON.stringify(rows)
+}
+
+function writable(path: string): boolean {
+  try { fs.accessSync(path, fs.constants.W_OK); fs.accessSync(dirname(path), fs.constants.W_OK); return true } catch { return false }
 }
 
 function recorded(configPath: string): boolean {
@@ -146,9 +152,22 @@ function schemaHealth(storePath: string, configPath: string): SchemaHealth {
     const version = getSchemaVersion(configPath)
     let pending = latest - version
     if (version === 0 && !recorded(configPath) && !migrationsWouldChange(storePath, 0)) pending = 0
-    return pending === 0
-      ? { ok: true, version, latest, pending, detail: 'up to date' }
-      : { ok: false, version, latest, pending, detail: `schema ${version} of ${latest} — ${pending} migration(s) pending. Run: plur migrate up` }
+    const stores: NonNullable<SchemaHealth['stores']> = []
+    for (const s of otherLocalStores(storePath, configPath)) {
+      const at = recordedStoreVersion(configPath, s.path)
+      if (at === latest || (at === undefined && !migrationsWouldChange(s.path, 0))) continue
+      stores.push({ path: s.path, scope: s.scope, version: at ?? 0, pending: latest - (at ?? 0), readonly: s.readonly || !writable(s.path) })
+    }
+    const behind = stores.filter(s => !s.readonly)
+    const parts = [
+      ...(pending > 0 ? [`schema ${version} of ${latest} — ${pending} migration(s) pending`] : []),
+      ...behind.map(s => `store ${s.path}: schema ${s.version} of ${latest}`),
+    ]
+    const kept = stores.filter(s => s.readonly).map(s => ` Read-only, left at schema ${s.version}: ${s.path}.`).join('')
+    return {
+      ok: parts.length === 0, version, latest, pending, ...(stores.length > 0 ? { stores } : {}),
+      detail: (parts.length === 0 ? 'up to date' : `${parts.join('; ')}. Run: plur migrate up`) + (kept && `${parts.length === 0 ? '.' : ''}${kept}`),
+    }
   } catch (err) {
     return { ok: false, version: null, latest, pending: 0, detail: `the schema version cannot be read: ${(err as Error).message}` }
   }

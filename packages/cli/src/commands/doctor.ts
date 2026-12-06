@@ -2410,11 +2410,9 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   if (report.staleContentHashes > 0) {
     outputText('')
     outputText(`⚠  ${report.staleContentHashes} engram${report.staleContentHashes === 1 ? '' : 's'} have a stale content_hash.`)
-    outputText('   This happens after upgrading from a version where normalizeStatement used ASCII \\w')
-    outputText('   — any statement containing non-ASCII letters hashes differently under the new')
-    outputText('   normalizer. Stale hashes act as dedup attractors: re-learns that hash-match the')
-    outputText('   old value are absorbed into the wrong engram. Pure-ASCII stores are unaffected.')
-    outputText('   Fix: run `plur migrate` (migration 006 recomputes them, with backup and rollback)')
+    outputText('   An older PLUR version wrote them, or the text was edited by hand. Saved again, such a')
+    outputText('   memory may be stored a second time.')
+    outputText('   Fix: run `plur migrate` (it recomputes them after a backup)')
     outputText('   or `plur reindex-hashes --apply` for the repair alone.')
   }
 

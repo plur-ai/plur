@@ -46,6 +46,19 @@
 - **`plur doctor`, `plur_doctor` and `plur_status` say when migrations are
   pending** ("schema 0 of 6 … Run: plur migrate up"), and doctor is then not
   ok (#1170).
+- **Store migrations run by themselves and reach every local store.** The MCP
+  server applies pending ones when it starts, waiting for the store lock
+  without blocking. `plur migrate` and the server now cover the store, the
+  queued team saves in `outbox.yaml` and every local store in `config.yaml`,
+  each after a backup (for a project store the backup is in the PLUR home). A
+  read-only store is reported and left as it is (#1171).
+- **"Roll back above 1%" no longer swallows "roll back below 1%".** The
+  duplicate check ignored `>`, `<`, `=`, `%`, signs and decimal points, so the
+  second of two opposite rules was dropped as a repeat. It now keeps them, and
+  treats composed and decomposed accents as the same text (#1102, #995). A
+  migration recomputes the stored hashes; memories and their texts do not
+  change. A PLUR 0.24 process on the same store keeps working. Until it is
+  upgraded it may save a rule with such a sign a second time.
 - **`engram_count` is the number of memories on this machine**, in
   `plur_status`, `plur status` and `status()`. Rows cached from team servers
   are in `remote_cached_engram_count` (#1827).

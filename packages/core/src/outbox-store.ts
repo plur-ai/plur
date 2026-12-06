@@ -338,6 +338,66 @@ function readStores(root: string): ReadonlyArray<{ url?: string; scope?: string;
   try { return readConfig(join(root, 'config.yaml')).config.stores ?? [] } catch { return [] }
 }
 
+/**
+ * Rewrite the memories waiting in this machine's queue, then run `commit`,
+ * all under the queue lock. The queue is backed up first, and put back when
+ * `commit` throws. Keys, targets and bookkeeping stay as they are, so
+ * nothing is sent twice. A queue that cannot be read is left alone.
+ */
+export function rewriteQueuedRows(engramsPath: string, backupSuffix: string, rewrite: (rows: Engram[]) => Engram[], commit: () => void): void {
+  const path = outboxPathFor(engramsPath)
+  if (!fs.existsSync(path)) return commit()
+  withLock(path, () => {
+    const queue = readQueue(path)
+    const entries = queue.entries.map(entry => {
+      const row = parseEngramEntry(entry?.engram)
+      return row ? { ...entry, engram: rewrite([entry.engram as Engram])[0] ?? entry.engram } : entry
+    })
+    if (queue.problem || JSON.stringify(entries) === JSON.stringify(queue.entries)) return commit()
+    const before = fs.readFileSync(path)
+    if (!fs.existsSync(path + backupSuffix)) atomicWrite(path + backupSuffix, before, { mode: 0o600 })
+    writeQueue(path, { ...queue, entries })
+    try {
+      commit()
+    } catch (err) {
+      atomicWrite(path, before, { mode: 0o600 })
+      throw err
+    }
+  })
+}
+
+/** A waiting operation as a queue snapshot holds it. */
+export type QueueSnapshotEntry = QueueEntry
+
+/** The entries of a queue file kept with a backup; none when there is no readable one. */
+export function readQueueSnapshot(path: string): QueueSnapshotEntry[] {
+  return readQueue(path).entries.filter(e => (e?.op === 'push' || e?.op === 'retire') && typeof e.id === 'string' && parseEngramEntry(e.engram) !== null)
+}
+
+/** What this machine's queue knows: the operations waiting (`op:id`), and the keys it has delivered. */
+export function queueKeys(engramsPath: string): { queued: Set<string>; delivered: Set<string> } {
+  const { entries, delivered } = readQueue(outboxPathFor(engramsPath))
+  return { queued: new Set(entries.map(e => `${e?.op}:${e?.id}`)), delivered: new Set(delivered.map(d => d.key)) }
+}
+
+/**
+ * Add the given operations to this machine's queue, with the idempotency keys
+ * they had. What the queue holds now stays. A queue file that cannot be read
+ * is moved aside, not overwritten. Returns how many were added.
+ */
+export function mergeQueueSnapshot(engramsPath: string, entries: readonly QueueSnapshotEntry[]): number {
+  if (entries.length === 0) return 0
+  const path = outboxPathFor(engramsPath)
+  return withLock(path, () => {
+    const queue = readQueue(path)
+    if (queue.problem) fs.renameSync(path, `${path}.unreadable-${Date.now()}`)
+    const waiting = new Set(queue.entries.map(e => `${e?.op}:${e?.id}`))
+    const added = entries.filter(e => !waiting.has(`${e.op}:${e.id}`))
+    if (added.length > 0) writeQueue(path, { entries: [...queue.entries, ...added], delivered: queue.delivered })
+    return added.length
+  })
+}
+
 /** This machine's corpus: the rows of engrams.yaml and its queued team writes. For the derived indexes. */
 export function loadPrimaryRows(engramsPath: string): Engram[] {
   return compose(engramsPath).rows
