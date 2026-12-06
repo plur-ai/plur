@@ -2,6 +2,16 @@
 
 ## 0.25.0
 
+### Changes
+
+- **A test kit for your own store (`@plur-ai/core/testing`).**
+  `runPrimaryStoreContract` checks a primary store and its query adapter
+  against the rules core relies on: writes, reads by id, locking, and that
+  keyword and vector search return only rows in the permitted scopes (an empty
+  list returns nothing). Each broken rule is named, and the report lists the
+  optional methods the store lacks with what core does instead. Core's
+  in-memory, YAML, PGLite and Postgres stores run it in CI (#1916).
+
 ### Removed
 
 - **`plur_recall_hybrid` is gone (#1891).** It was deprecated in 0.16 with
