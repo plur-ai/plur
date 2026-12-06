@@ -34,7 +34,7 @@ import { opencodeConfigDir, opencodeConfigPath, readOpencodeConfig, PLUR_OPENCOD
 import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
 import { spawnSync } from 'child_process'
-import { inspectExtensions } from '@plur-ai/core'
+import { inspectExtensions, perSaveRecordsProblem } from '@plur-ai/core'
 import yaml from 'js-yaml'
 import { doubleHookWarnings, execHookWarnings, type InstallWarning } from '../lib/install-checks.js'
 import { UPDATE_COMMAND, embedderHome, embeddingLibrary, describeHeldClaims, type HeldServerClaims, computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest, describeLeftovers, inspectStoreUpkeep, type StoreUpkeep } from '@plur-ai/core'
@@ -98,6 +98,8 @@ export interface ClaudeCodeMcpReport {
 interface DoctorReport {
   /** Configured extensions, from their files. Their own checks run in a separate process, stopped after 15 seconds. One that does not run is a warning, not a failure. */
   extensions?: Array<{ name: string; state: string; version?: string; note?: string; hooks?: string[]; jobs?: Array<{ name: string; schedule?: string }>; checks?: Array<{ check: string; status: string; detail?: string }>; held?: number; receipt?: string }>
+  /** Set when config.yaml asks for a provenance record per save and nothing writes it. A warning, not a failure. */
+  perSaveRecords?: string
   serverStores?: ServerStoreCheck[]
   /** Findings about the installed hooks, each with its fix (lib/install-checks.ts). */
   installWarnings?: InstallWarning[]
@@ -664,6 +666,10 @@ function checkExtensions(flags: GlobalFlags): DoctorReport['extensions'] {
   } catch {
     return undefined
   }
+}
+
+function checkPerSaveRecords(flags: GlobalFlags): string | null {
+  try { return perSaveRecordsProblem(plurRoot(flags)) } catch { return null }
 }
 
 /** Classify the outbox. Local read only; never throws. */
@@ -2001,6 +2007,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // recall is disabled until the model loads.
     const outbox = await checkOutbox(flags)
     const extensions = checkExtensions(flags)
+    const perSaveRecords = checkPerSaveRecords(flags)
     const rawStores = readRawStores(flags)
     const [serverStores, remoteStores] = await Promise.all([checkServers(flags), checkScopeStores(flags, rawStores, skipHandshake)])
     const installs = readHookInstalls(plurRoot(flags)), runs = readHookRuns(plurRoot(flags))
@@ -2108,7 +2115,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
-      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), folderMap, overall, serverStores, hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
+      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), ...(perSaveRecords ? { perSaveRecords } : {}), folderMap, overall, serverStores, hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
     }
   })
 }
@@ -2248,6 +2255,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     for (const c of e.checks ?? []) if (c.status !== 'ok') outputText(`  ${c.status}: ${c.check}${c.detail ? `, ${JSON.stringify(c.detail)}` : ''}`)
     if (e.held) outputText(`  ${e.held} held for your review: plur extensions pending`)
   }
+  if (report.perSaveRecords) outputText(`! Provenance records: ${report.perSaveRecords}`)
   // Queued team writes.
   if (report.outbox?.file_problem) {
     outputText(`${tick(false)} Outbox: outbox.yaml cannot be read (${report.outbox.file_problem}), so its queued team writes are not sent. The file is left as it is; repair it, or restore a copy from backups/.`)

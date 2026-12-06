@@ -159,6 +159,18 @@
 - **On a team server** PLUR loads no extension from `config.yaml`: a server
   runs only the ones its own code passes in, and its admin decides which.
 
+### Provenance records
+
+- **A provenance record on every save now needs an extension.** PLUR no
+  longer writes one itself when `config.yaml` says
+  `provenance.generate: always`; the plur-provenance extension does, to the
+  same folder, and it also records changes and forgets.
+  **After upgrading:** if you use `always`, no new records are written until
+  you run `plur extensions add plur-provenance` and
+  `plur extensions approve plur-provenance`. `plur doctor` warns until then.
+  Records you already have are kept, `plur provenance <id> --write` still
+  writes one by hand, and packs still carry theirs.
+
 ### Ratings
 
 - **Ratings order results in every search.** Keyword and meaning search now
