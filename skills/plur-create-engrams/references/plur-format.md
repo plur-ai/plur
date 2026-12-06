@@ -34,7 +34,7 @@ Use a YAML mapping whose top-level `engrams` value is a sequence of records.
 | `visibility` | `private`, `public`, or `template`; private is the baseline default. A generic-looking statement is not sufficient reason to make private knowledge public. |
 | `rationale`, `contraindications` | Optional explanation and exception list. Their presence does not prove they reach the model. |
 | `knowledge_type` | When present, provide both `memory_class` and `cognitive_level`. |
-| `commitment` | Optional decision state: `exploring`, `leaning`, `decided`, `locked`, or `draft`. Not epistemic confidence. `draft` IS enforced in core as of #1141 — stored and recalled, never injected. |
+| `commitment` | Optional decision state: `exploring`, `leaning`, `decided`, `locked`, or `draft`. Not epistemic confidence. `draft` IS enforced in core — stored and recalled, never injected. |
 | `created_at`, `updated_at` | Optional RFC 3339 provenance timestamps. Never defaulted — absent means genuinely unknown, and synthesising one destroys the provenance it records. `updated_at` tracks content/lifecycle change only, never reads or feedback. |
 | `structured_data` | Optional metadata. On a write (`plur_learn`, `plur learn`) exactly three keys are accepted: `body` (the structured form — When / Asks / Do / Why / Pitfalls / Anchors, at most ~300 tokens; indexed for recall, not rendered), `kind` (`rule`, `tool`, `fact`, `preference`, `experience`, `failure_lesson`; sets `memory_class` when none is given) and `outcome` (`success`, `failure`, or a short stated result). `enrichment` is written by PLUR's own labelling pass, and `_`-prefixed keys are PLUR's own bookkeeping; neither is set by hand. In a hand-built store file, namespace other extensions and explain who interprets them. |
 
@@ -87,11 +87,11 @@ These were open questions when this reference was pinned. Four were confirmed as
 
 | Contract | State |
 | --- | --- |
-| Does a review state prevent unapproved guidance reaching an agent? | **Yes.** `commitment: draft` is never injected (plur-ai/plur#1141). Recall still returns it, so review is possible. Feedback cannot advance commitment. |
-| Does the rendered form preserve critical conditions? | **Partly.** `contraindications` render at layers 2 and 3 (#1140). Layer 1 still emits `summary` alone, so a qualified rule must not be summarised as unconditional. |
-| Can the pinned set fit its budget, and are omissions reported? | **Yes, and it is now prevented.** The budget is a quota enforced at pin time: an over-quota `plur_pin` is refused with usage and unpin candidates (#1142). `omitted_pinned` reports any injection-time shortfall for stores that went over before this landed. |
-| Are freshness labels based on evidence rather than retrieval? | **Yes.** The field renders as `Last active`, not `Last verified` (#1139) — it is `activation.last_accessed`, which feedback re-anchors. Verification still needs its own evidence. |
+| Does a review state prevent unapproved guidance reaching an agent? | **Yes.** `commitment: draft` is never injected. Recall still returns it, so review is possible. Feedback cannot advance commitment. |
+| Does the rendered form preserve critical conditions? | **Partly.** `contraindications` render at layers 2 and 3. Layer 1 still emits `summary` alone, so a qualified rule must not be summarised as unconditional. |
+| Can the pinned set fit its budget, and are omissions reported? | **Yes, and it is now prevented.** The budget is a quota enforced at pin time: an over-quota `plur_pin` is refused with usage and unpin candidates. `omitted_pinned` reports any injection-time shortfall for stores that went over before this landed. |
+| Are freshness labels based on evidence rather than retrieval? | **Yes.** The field renders as `Last active`, not `Last verified` — it is `activation.last_accessed`, which feedback re-anchors. Verification still needs its own evidence. |
 
-One contract remains open: **constraints render at layer 2 and therefore without `rationale`** (#1144). `rationale` is indexed for retrieval but not shown to the model for a prohibition. Keep a mechanism the model must weigh in the `statement` of a constraint.
+Constraints render at the same depth as directives, so a prohibition arrives with its `rationale`. Layer 1 (the one-line form) still shows the `summary` alone.
 
 Keep authoring quality, delivery correctness, and observed model benefit separate when reporting results. Do not recast an implementation failure as a stronger memory instruction.
