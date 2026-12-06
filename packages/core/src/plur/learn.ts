@@ -26,7 +26,7 @@ import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
 import type { RowsSeen } from './outbox.js'
 import { correctsDelivered, freezeBody, holdsMarkedRow, markSend, recordAttempt, textHash, unmarkSend, type QueuedWrite } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY } from '../remote-failure.js'
-import { normalizeEndpointUrl, RemoteAbortedError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
+import { DRAFT_CAPABILITY, DraftNotAcceptedError, normalizeEndpointUrl, RemoteAbortedError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
 import { autoSummary } from '../summary.js'
 import type { TensionPair } from '../tensions.js'
 import type {
@@ -117,6 +117,10 @@ export interface LearnMethods {
   /** @internal */
   _buildEngramShape(statement: string, scope: string, context: LearnContext | undefined, now: string, validity?: ResolvedValidity, ancestorsOf?: (id: string) => string[], scopeSource?: ScopeSource): Engram
 
+  /** Does this server say it takes drafts? One that cannot be asked in time does not. */
+  /** @internal */
+  _takesDrafts(driver: RemoteStore | null, timeoutMs?: number): Promise<boolean>
+
   /** A held save in a folder that keeps nothing on this machine: there is nowhere to hold it. */
   /** @internal */
   _heldNeedsLocalStore(extension: string): ExtensionRefusedError
@@ -158,6 +162,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // into an existing engram below.
     const validity = resolveValidity(statement, context)
     const pass = await this._writePass(context)
+    // A draft goes only to a server that takes drafts. Asked before the lock.
+    if (context?.commitment === 'draft' && context.visibility !== 'private') await this._takesDrafts(this._resolveRemoteStoreForScope(guarded.scope))
 
     return await this._withStoreLock(this.paths.engrams, async () => {
       const scope = guarded.scope
@@ -348,10 +354,11 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         // Private engrams stay local — sending to a shared remote contradicts
         // the "only I see this" semantics.
         logger.warning(`[plur:learn] private engram not routed to remote (scope=${scope}), writing locally`)
-      } else if (remoteDriver && held) {
-        // A held team save stays here, unqueued, until it is approved. Where
-        // nothing may stay here, it cannot be held.
-        if (this._remoteOnly) throw this._heldNeedsLocalStore(held)
+      } else if (remoteDriver && engram.commitment === 'draft' && !remoteDriver.knownCapability(DRAFT_CAPABILITY)) {
+        // A team save that waits for review stays here, unqueued, until it is
+        // approved. Where nothing may stay here, it cannot be held.
+        if (this._remoteOnly) throw held ? this._heldNeedsLocalStore(held) : new DraftNotAcceptedError(engram.id, remoteDriver.endpointUrl)
+        ;(engram as any).structured_data = { ...((engram as any).structured_data ?? {}), _awaitsReview: { scope } }
       } else if (remoteDriver) {
         // Defensive lookup, for config drift between resolver-time and
         // outbox-time. The target is the resolver's own writable entry, so it
@@ -569,6 +576,13 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     }, { retryIfLost: true })
   },
 
+  async _takesDrafts(driver: RemoteStore | null, timeoutMs = 3_000): Promise<boolean> {
+    if (!driver) return false
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), timeoutMs); timer.unref?.() })
+    try { return await Promise.race([driver.hasCapability(DRAFT_CAPABILITY), late]) } catch { return false } finally { clearTimeout(timer) }
+  },
+
   _heldNeedsLocalStore(extension: string): ExtensionRefusedError {
     return new ExtensionRefusedError(extension, 'save', `extension "${extension}" holds it for review, and this folder keeps nothing on this machine to review`)
   },
@@ -784,8 +798,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // the row its id, so they see the placeholder id.
     if (pass) localPlaceholder = await pass.ask('learn', localPlaceholder)
     const held = heldBy(localPlaceholder)
-    if (held) {
-      if (this._remoteOnly) throw this._heldNeedsLocalStore(held)
+    if (localPlaceholder.commitment === 'draft' && !(await this._takesDrafts(remoteDriver, remoteTimeoutMs))) {
+      if (this._remoteOnly) throw held ? this._heldNeedsLocalStore(held) : new DraftNotAcceptedError('this save', remoteDriver.endpointUrl)
+      ;(localPlaceholder as any).structured_data = { ...((localPlaceholder as any).structured_data ?? {}), _awaitsReview: { scope } }
       return await this._withStoreLock(this.paths.engrams, async () => {
         const engrams = await this._primaryStore.load()
         const engram = { ...localPlaceholder, id: generateEngramId([...engrams, ...allEngrams], await this._idsInUse(), this._now()) }
@@ -800,9 +815,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           data: { type: engram.type, scope, source: engram.source, held: true },
         })
         this._maybeWriteProvenance(engram.id)
-        pass!.committed('learn', engram)
+        pass?.committed('learn', engram)
         return engram
-      })
+      }, { retryIfLost: true })
     }
     const sent = async (commit: Promise<Engram>): Promise<Engram> => {
       const engram = await commit
@@ -932,7 +947,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     const mismatch = requestedScope && requestedScope !== engram.scope && isSharedScope(requestedScope)
       && !(engram as any).structured_data?._demoted
     const held = heldBy(engram)
-    const localReason = held ? `the extension "${held}" holds it for review; it is kept on this machine as a draft` : demoted
+    const awaits = (engram as any).structured_data?._awaitsReview !== undefined
+    const localReason = held ? `the extension "${held}" holds it for review; it is kept on this machine as a draft, waiting for review`
+      : awaits ? `it is a draft waiting for review, and the server for ${engram.scope} does not take drafts; it is sent after you approve it` : demoted
       ? `sensitive content was kept private instead of being sent to ${demoted.from}`
       : mismatch ? `recorded on an existing memory in ${engram.scope}; nothing was sent to ${requestedScope}`
       : isSharedScope(engram.scope) && urlGroupsForScope(engram.scope, this.config.stores ?? []).length > 0
@@ -942,6 +959,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       shared: isSharedScope(engram.scope), folder: git,
       unauthorizedOn: target.kind === 'unauthorized' ? target.server : undefined,
       queuedReason: delivered.reason, localReason,
+      waitsForReview: engram.commitment === 'draft' && delivered.delivery !== 'local',
     }) }
   },
 
@@ -993,6 +1011,10 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       }
     }
     const urlStores = urlGroupsForScope(scope, stores).flat()
+    if (e.structured_data?._awaitsReview) {
+      return { delivery, warning: `This is a draft waiting for review. The server for "${scope}" does not take drafts, so it stays on this machine. ` +
+        `Approve it (give it another commitment) and it is sent.` }
+    }
     let why: string
     // A stored `private` does not say why the row stayed here: rows written
     // before visibility stopped being defaulted all carry it, and a duplicate

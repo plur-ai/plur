@@ -1,3 +1,4 @@
+import type { OwnerConfirmedOption } from '../locked.js'
 import { randomUUID } from 'crypto'
 import * as fs from 'fs'
 import { hostname } from 'os'
@@ -22,7 +23,7 @@ import {
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
-import { normalizeEndpointUrl, safeOrigin } from '../store/remote-store.js'
+import { DRAFT_CAPABILITY, normalizeEndpointUrl, safeOrigin } from '../store/remote-store.js'
 import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import { withLock } from '../file-lock.js'
 import { getSyncStatus, sync as gitSync, type SyncRemoteType, type SyncResult, type SyncStatus } from '../sync.js'
@@ -223,6 +224,22 @@ export interface OutboxMethods {
   /** A url store accepting writes for exactly this scope — the flush's own lookup. */
   /** @internal */
   _hasWritableStoreFor(scope: string): boolean
+
+  /** Is the scope's server known, without asking it, to take drafts? */
+  /** @internal */
+  _draftsKnownTaken(scope: string): boolean
+
+  /**
+   * A removal that waits for the owner: the server has rows with the withdrawn
+   * text and does not say whose they are. With their text as the server has it. Reads only.
+   */
+  pendingRemoval(id: string): Promise<{ scope: string; server: string; rows: Array<{ id: string; statement?: string }> } | null>
+
+  /**
+   * The owner says those rows are not theirs: the removal is dropped here and
+   * recorded in history. Nothing is sent. Only with `ownerConfirmed`, which the CLI sets after asking.
+   */
+  dismissRemoval(id: string, options?: OwnerConfirmedOption): Promise<string[]>
 
   /** The store entry the flush would push this scope's writes to. */
   /** @internal */
@@ -705,6 +722,12 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
             // The same words for every such row, so summaries group them.
             next_step: 'in a terminal, send them with `plur outbox --flush --include-private`, or drop one with `plur forget <id>`',
           })
+        } else if (e.commitment === 'draft' && !this._draftsKnownTaken(entry.target_scope)) {
+          out.push({
+            ...entry, ...leased, state: 'needs_action' as const,
+            reason: 'it is a draft waiting for review, and its server does not take drafts',
+            next_step: 'approve it by giving it another commitment, then `plur outbox --flush`; or drop it with `plur forget <id>`',
+          })
         } else out.push({ ...entry, ...leased })
       }
       // Selected exactly as flushOutbox selects them (any status).
@@ -713,7 +736,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         out.push({ ...toEntry(e.id, 'retire', sd._retireRemote), ...leased, ...(maybe?.length ? {
           state: 'needs_action' as const,
           reason: `${maybe.join(', ')} on the server has the text that was withdrawn here, and the server does not say who sent it`,
-          next_step: 'if it is yours, retire it on the server, then `plur outbox --flush`',
+          next_step: 'if it is yours, retire it on the server, then `plur outbox --flush`; if it is not, `plur outbox --dismiss <id>` in a terminal',
         } : {}) })
       }
     }
@@ -740,6 +763,44 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
 
   _writableStoreFor(scope: string): StoreEntry | undefined {
     return (this.config.stores ?? []).find(s => s.url && s.scope === scope && !s.readonly)
+  },
+
+  _draftsKnownTaken(scope: string): boolean {
+    const s = this._writableStoreFor(scope)
+    return !!s?.url && this._getRemoteDriver({ url: s.url, token: s.token, scope: s.scope }).knownCapability(DRAFT_CAPABILITY)
+  },
+
+  async pendingRemoval(id: string): Promise<{ scope: string; server: string; rows: Array<{ id: string; statement?: string }> } | null> {
+    const row = (await this._loadCached(this.paths.engrams)).find(e => e.id === id)
+    const entry = (row as any)?.structured_data?._retireRemote as Removal | undefined
+    if (!entry?.maybe_ids?.length) return null
+    const s = (this.config.stores ?? []).find(x => x.url && x.scope === entry.target_scope && sameServerCorrected(entry.target_url, x.url))
+    const driver = s && this._getRemoteDriver({ url: s.url!, token: s.token, scope: s.scope })
+    const rows = []
+    for (const rid of entry.maybe_ids) rows.push({ id: rid, statement: (await driver?.getById(rid).catch(() => null))?.statement })
+    return { scope: entry.target_scope, server: safeOrigin(entry.target_url), rows }
+  },
+
+  async dismissRemoval(id: string, options?: OwnerConfirmedOption): Promise<string[]> {
+    this._assertWritable()
+    if (options?.ownerConfirmed !== true) throw new Error('Dismissing a pending removal is the owner\'s decision: run `plur outbox --dismiss <id>` in a terminal.')
+    const dismissed = await this._withStoreLock(this.paths.engrams, async () => {
+      const corpus = await this._primaryStore.load()
+      const row = corpus.find(e => e.id === id) as any
+      const entry = row?.structured_data?._retireRemote as Removal | undefined
+      if (!entry?.maybe_ids?.length) throw new Error(`${id} has no removal that waits for a decision.`)
+      const { maybe_ids, ...rest } = entry
+      const { _retireRemote: _was, ...sd } = row.structured_data
+      const left = settleRemoval(rest, { ids: [], keys: (entry.sends ?? []).map(x => x.key) })
+      row.structured_data = { ...sd, ...(left ? { _retireRemote: left } : {}) }
+      await this._updateEngrams(corpus, [row])
+      return { ids: maybe_ids, scope: entry.target_scope }
+    })
+    this._appendHistory({
+      event: 'removal_dismissed', engram_id: id, timestamp: this._now().toISOString(),
+      data: { server_ids: dismissed.ids, scope: dismissed.scope },
+    })
+    return dismissed.ids
   },
 
   _needsActionRetryAt(ob: { last_attempt?: string }): number | undefined {
@@ -1260,6 +1321,11 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       const attemptedTokenFp = storeEntry.token ? tokenHealthKey(storeEntry.token) : undefined
 
       const driver = this._getRemoteDriver({ url: storeEntry.url!, token: storeEntry.token, scope: storeEntry.scope })
+      if (engram.commitment === 'draft' && !(await this._takesDrafts(driver))) {
+        expired_warnings.push(`${engram.id}: NOT pushed — it is a draft waiting for review, and ${safeOrigin(storeEntry.url!)} does not take drafts. Approve it and it is sent.`)
+        held++
+        continue
+      }
 
       // Clean copy without outbox metadata for the remote.
       const cleanEngram = { ...engram } as any

@@ -188,6 +188,14 @@ export class FileStoreEngramNotSentError extends Error {
   }
 }
 
+/** A draft was about to go to a server that does not say it takes drafts. Nothing was sent. */
+export class DraftNotAcceptedError extends Error {
+  constructor(id: string, url: string) {
+    super(`Engram ${id} was not sent: it is a draft waiting for review, and ${safeOrigin(url)} does not take drafts. Approve it first.`)
+    this.name = 'DraftNotAcceptedError'
+  }
+}
+
 /**
  * A row the loader read from a `stores[].path` file: stamped with a store, and
  * not as a server's. With `stores`, the stamp must name a configured file store.
@@ -508,6 +516,12 @@ export function salvageRemoteRow(
  */
 export const FEEDBACK_SOURCE_CAPABILITY = 'feedback.source'
 
+/**
+ * Capability a server advertises when it takes a save with `commitment: draft`
+ * into its review queue, and gives it to nobody else before it is approved.
+ */
+export const DRAFT_CAPABILITY = 'commitment.draft'
+
 /** Host grammar for server-supplied strings. */
 const HOST_RE = /^[a-z0-9.-]+(:\d{1,5})?$/
 /** A bracketed IPv6 literal with an optional port, e.g. `[2001:db8::1]:8443`. */
@@ -573,9 +587,13 @@ export interface MeResponse {
  */
 const CAPABILITY_CACHE = new Map<string, Promise<string[]>>()
 
+/** The sets in {@link CAPABILITY_CACHE} that have arrived, for callers that cannot wait. */
+const KNOWN_CAPABILITIES = new Map<string, string[]>()
+
 /** Test seam — forget every cached capability set. */
 export function _resetRemoteCapabilityCache(): void {
   CAPABILITY_CACHE.clear()
+  KNOWN_CAPABILITIES.clear()
 }
 
 /**
@@ -902,6 +920,7 @@ export class RemoteStore {
       ? (body['capabilities'] as unknown[]).filter((c): c is string => typeof c === 'string' && /^[\w.:-]{1,64}$/.test(c))
       : []
     CAPABILITY_CACHE.set(this.capabilityKey(), Promise.resolve(capabilities))
+    KNOWN_CAPABILITIES.set(this.capabilityKey(), capabilities)
     const rawScopes = body['scopes']
     const scopes = Array.isArray(rawScopes)
       // Validate every /me scope to a safe grammar at the trust boundary:
@@ -1216,6 +1235,8 @@ export class RemoteStore {
     // explicit say-so; this holds if one of them is changed or a new caller
     // forgets. Thrown before any request is built.
     assertMaySend(engram, this.scope)
+    const draft = (engram as { commitment?: unknown }).commitment === 'draft' || (opts?.body !== undefined && JSON.parse(opts.body).commitment === 'draft')
+    if (draft && !(await this.hasCapability(DRAFT_CAPABILITY))) throw new DraftNotAcceptedError(engram.id, this.url)
     const idempotencyKey = opts?.idempotencyKey
     const body = opts?.body ?? buildWireBody(engram, idempotencyKey)
     const r = await this.fetchBounded(`${this.apiBase}/engrams`, {
@@ -1423,6 +1444,11 @@ export class RemoteStore {
       CAPABILITY_CACHE.set(key, pending)
     }
     return (await pending).includes(name)
+  }
+
+  /** {@link hasCapability} from what is already known; no request. */
+  knownCapability(name: string): boolean {
+    return KNOWN_CAPABILITIES.get(this.capabilityKey())?.includes(name) === true
   }
 
   async count(filter?: { status?: string }): Promise<number> {

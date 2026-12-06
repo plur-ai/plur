@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { Plur } from '../src/index.js'
+import { MemoryPrimaryStore, Plur } from '../src/index.js'
 import { mayHaveLanded } from '../src/outbox-write.js'
 import { storeRows } from './queued-rows.js'
 import { recordingStubServer, type RecordingStubServer } from './recording-stub-server.js'
@@ -112,6 +112,30 @@ it('a server that keeps no keys: an identical memory is not deleted, and the rem
   ;(stub as any).engrams.get('ENG-SRV-001').status = 'retired'
   await plur.flushOutbox({ force: true })
   expect(await removals()).toEqual([])
+})
+
+it('the owner can dismiss a removal that cannot be settled; nothing is sent, and nobody else can', async () => {
+  const id = await landedUnheard()
+  delete (stub.getEngram('ENG-SRV-001')!.data as any).idempotency_key
+  await WITHDRAW['a forget'](id)
+  await expect(plur.dismissRemoval(id, { ownerConfirmed: true })).rejects.toThrow(/no removal that waits/)
+  await plur.flushOutbox({ force: true })
+  expect(await plur.pendingRemoval(id)).toMatchObject({ scope: SCOPE, rows: [{ id: 'ENG-SRV-001', statement: 'A fact to withdraw' }] })
+  await expect(plur.dismissRemoval(id)).rejects.toThrow(/owner/)
+  stub.requestLog = []
+  expect(await plur.dismissRemoval(id, { ownerConfirmed: true })).toEqual(['ENG-SRV-001'])
+  expect(stub.requestLog).toEqual([])
+  expect(await plur.listOutbox()).toEqual([])
+  expect(stub.getEngram('ENG-SRV-001')?.status).toBe('active')
+  expect((await plur.getEngramHistory(id)).map(e => e.event)).toContain('removal_dismissed')
+})
+
+it.each(['a move to a local scope', 'a status update to retired'])('a store passed in: %s queues the removal too', async how => {
+  plur.close()
+  plur = new Plur({ path: root, autoDiscover: false, store: new MemoryPrimaryStore() })
+  const id = await landedUnheard()
+  await WITHDRAW[how](id)
+  expect(await removals()).toHaveLength(1)
 })
 
 describe('two flushes at once', () => {
