@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { FileAppendLog, MemoryAppendLog, Plur, extensionRecords, extensionsDir, recordStreams, type AppendLog, type ExtensionRecords, type PlurExtension } from '../../src/index.js'
 import { partitionFolder, partitionKey } from '../../src/extensions/names.js'
 import type { HookRunner } from '../../src/extensions/runner.js'
+import { writeOf } from './events.js'
 
 let home: string
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'plur-ext-records-')) })
@@ -126,17 +127,17 @@ describe('in a remote-only folder', () => {
     const seen: boolean[] = []
     const plur = new Plur({ path: home, autoDiscover: false, extensions: [observer(seen)] })
     const hooks = (plur as unknown as { _hooks: HookRunner })._hooks
-    await hooks.begin({ operation: 'learn', remoteOnly: true }).afterWrite({ operation: 'learn', engram })
+    await hooks.begin({ operation: 'learn', remoteOnly: true }).afterWrite(writeOf(engram))
     expect(seen).toEqual([true])
     expect(existsSync(join(home, 'extensions', 'observer'))).toBe(false)
-    await hooks.begin({ operation: 'learn' }).afterWrite({ operation: 'learn', engram })
+    await hooks.begin({ operation: 'learn' }).afterWrite(writeOf(engram))
     expect(existsSync(join(home, 'extensions', 'observer', 'seen'))).toBe(true)
   })
 
   it('the engine\'s own folder binding is enough, when the operation did not say so', async () => {
     const plur = new Plur({ path: home, autoDiscover: false, extensions: [observer([])] })
     ;(plur as unknown as { _boundFolder: unknown })._boundFolder = { scope: 'group:team/x' }
-    await (plur as unknown as { _hooks: HookRunner })._hooks.begin({ operation: 'learn' }).afterWrite({ operation: 'learn', engram })
+    await (plur as unknown as { _hooks: HookRunner })._hooks.begin({ operation: 'learn' }).afterWrite(writeOf(engram))
     expect(existsSync(join(home, 'extensions', 'observer'))).toBe(false)
   })
 
@@ -149,8 +150,8 @@ describe('in a remote-only folder', () => {
       ],
     })
     const op = (plur as unknown as { _hooks: HookRunner })._hooks.begin({ operation: 'learn', remoteOnly: true })
-    await op.afterWrite({ operation: 'learn', engram })
-    expect(await op.beforeWrite({ operation: 'learn', engram })).toMatchObject({ decision: 'refuse', extension: 'guard', reason: expect.stringContaining('plur extensions disable guard') })
+    await op.afterWrite(writeOf(engram))
+    expect(await op.beforeWrite(writeOf(engram))).toMatchObject({ decision: 'refuse', extension: 'guard', reason: expect.stringContaining('plur extensions disable guard') })
     expect(calls).toEqual([])
   })
 })
@@ -161,7 +162,7 @@ it('a host can pass its own sink, and then nothing is written under the PLUR hom
     path: home, autoDiscover: false, extensionRecords: log,
     extensions: [{ apiVersion: 1, name: 'observer', version: '1.0.0', hooks: { afterWrite: (_e, ctx) => ctx.records.append('seen', 1).then(() => undefined) } }],
   })
-  await (plur as unknown as { _hooks: HookRunner })._hooks.begin({ operation: 'learn' }).afterWrite({ operation: 'learn', engram: { id: 'ENG-1' } as never })
+  await (plur as unknown as { _hooks: HookRunner })._hooks.begin({ operation: 'learn' }).afterWrite(writeOf({ id: 'ENG-1' } as never))
   expect((await log.read(['observer', 'seen'])).map(r => r.data)).toEqual([1])
   expect(existsSync(join(home, 'extensions', 'observer'))).toBe(false)
 })
