@@ -56,6 +56,19 @@ export interface ChainFork {
   claimed_by: Array<{ month: string; index: number; event_id: string; hash: string }>
 }
 
+/** Records removed on purpose, as the history tells it. Not a break: the record itself is gone, the removal is not hidden. */
+export interface RecordedRemoval {
+  /** `compacted`: forgotten memories deleted from the store. `conflicts`: conflict links cleared. */
+  kind: 'compacted' | 'conflicts'
+  engram_ids: string[]
+  at: string
+  /** The identity the event names, or null. */
+  by: string | null
+  reason: string | null
+  month: string
+  index: number
+}
+
 export interface ChainVerifyResult {
   ok:                 boolean
   chain_head:         string | null
@@ -68,6 +81,8 @@ export interface ChainVerifyResult {
    */
   unprotected_legacy: { from: number; to: number; count: number } | null
   breaks:             ChainBreak[]
+  /** Every recorded removal, oldest first. Content questions about these records cannot be answered from the store. */
+  removals:           RecordedRemoval[]
   forks:              ChainFork[]
   checkpoints_checked: number
   /**
@@ -143,6 +158,8 @@ const CONTENT_EVENTS: ReadonlySet<string> = new Set([
   'engram_rescoped', 'engram_rekeyed', 'engram_duplicate_absorbed', 'procedure_evolved',
   'scope_promoted', 'buffer_pruned', 'engram_decremented',
 ])
+
+const REMOVALS: Partial<Record<string, RecordedRemoval['kind']>> = { store_compacted: 'compacted', conflicts_purged: 'conflicts' }
 
 /**
  * Claims key for an event with no predecessor.
@@ -234,6 +251,11 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
     verified_events: 0,
     unprotected_legacy: null,
     breaks: [],
+    removals: scanned.filter(s => REMOVALS[s.event.event] !== undefined).map(({ month, index, event }) => ({
+      kind: REMOVALS[event.event]!,
+      engram_ids: Array.isArray(event.data?.engram_ids) ? event.data.engram_ids.filter((x): x is string => typeof x === 'string') : [],
+      at: event.timestamp, by: event.actor?.asserted_by ?? null, reason: event.reason ?? null, month, index,
+    })),
     forks: [],
     checkpoints_checked: 0,
     torn_tail: null,

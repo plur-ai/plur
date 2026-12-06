@@ -1011,19 +1011,25 @@ records must write them automatically. It must sign them. It must not let anythi
 delete or change them.
 
 Measured against that bar, an engram store has two ways to make records vanish.
+The reference writes an event for each, so the removal itself is on record.
 
-| What | Effect |
-|---|---|
-| compacting | permanently deletes retired engrams from the engram file |
-| purging conflicts | clears conflict links from every local store, with no log entry and no backup |
+| What | Effect | What the history log keeps |
+|---|---|---|
+| compacting | permanently deletes retired engrams from the engram file | `store_compacted`: every removed id with the record hash it had, who, when and why |
+| purging conflicts | clears conflict links from every local store, with no backup | `conflicts_purged`: the ids that had links, how many, who, when and why |
 
 Both are deliberate features. The first keeps files from growing forever. The
 second clears a list of conflicts already dealt with.
 
-Both also mean this. **Do not present this view as evidence nobody can suppress.**
-It is a description. It is exactly as trustworthy as the log beneath it. A good
-implementation writes a log entry for each of these actions, so that even
-suppression leaves a trace.
+**How these events are protected.** An event is not signed by itself. It is one
+link of the history chain, and the next signed checkpoint covers the chain up to
+it. Until then it is as strong as the chain alone.
+
+**What they do not do.** The event stands for the removal, not for the record. A
+store with removals inside an anchored period can show that an engram was removed,
+by whom and when, and can match a copy somebody kept against the record hash. It
+cannot say what the engram said. So **do not present this view as evidence nobody
+can suppress.** It is exactly as trustworthy as the log beneath it.
 
 ---
 

@@ -67,6 +67,13 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     outputText(`  store changed since the newest checkpoint (${changed.month} #${changed.index}); ${changed.events_since} recorded change(s) explain it. Run \`plur checkpoint\` to attest the current state.`)
   }
 
+  for (const x of r.removals) {
+    outputText('')
+    outputText(`  removed on purpose (${x.month} #${x.index}, ${x.at}, by ${x.by ?? 'unknown'}): ${x.kind === 'compacted'
+      ? `${x.engram_ids.length} forgotten memor${x.engram_ids.length === 1 ? 'y' : 'ies'} deleted` : `conflict links of ${x.engram_ids.length} memor${x.engram_ids.length === 1 ? 'y' : 'ies'} cleared`}`)
+    outputText(`    ${x.engram_ids.slice(0, 10).join(', ')}${x.engram_ids.length > 10 ? `, … (${x.engram_ids.length}; all with --json)` : ''}`)
+  }
+
   if (r.torn_tail) {
     outputText('')
     outputText(`  in-flight write: ${r.torn_tail.month} line ${r.torn_tail.line} is incomplete.`)

@@ -567,6 +567,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     let purgedCount = 0
     let modified = 0
     let storesCleaned = 0
+    const ids: string[] = []
     for (const storePath of storePaths) {
       try {
         // Check WITHOUT the lock, then do the work under it: this runs on every
@@ -578,18 +579,21 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
 
         const cleaned = await this._withStoreLock(storePath, async () => {
           const engrams = await this._storeAt(storePath).load()
-          let storeModified = 0
+          const cleared: string[] = []
+          let links = 0
           for (const e of engrams) {
             const len = e.relations?.conflicts?.length ?? 0
             if (len > 0) {
               e.relations!.conflicts = []
-              purgedCount += len
-              modified++
-              storeModified++
+              links += len
+              cleared.push(e.id)
             }
           }
-          if (storeModified > 0) {
+          if (cleared.length > 0) {
             await this._writeEngrams(storePath, engrams)
+            purgedCount += links
+            modified += cleared.length
+            ids.push(...cleared)
             return true
           }
           return false
@@ -598,6 +602,13 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       } catch {
         // Store file missing or unreadable — skip
       }
+    }
+    if (ids.length > 0) {
+      this._appendHistory({
+        event: 'conflicts_purged', engram_id: '', timestamp: this._now().toISOString(),
+        data: { engram_ids: ids, links: purgedCount },
+        reason: 'old conflict links were cleared',
+      })
     }
     return { purged_count: purgedCount, engrams_modified: modified, stores_cleaned: storesCleaned }
   },

@@ -242,6 +242,12 @@
   old form: those waiting commits are replaced by one clean commit, and the
   result says where the old ones are kept.
 
+### History and provenance
+
+- **A removal is on record.** `plur compact` and the clean-up of old conflict
+  links write an event with the ids, who, when and why. `plur verify` lists
+  them as removed on purpose (#1103).
+
 ### Owner-only commands
 
 - **One owner check for every command only you may run.** Pinning under
