@@ -1,6 +1,5 @@
-import { userStructuredData } from '../content-fields.js'
 import type { Engram } from '../schemas/engram.js'
-import { detectPromptInjection, detectSensitive, truncateToScanLimit } from '../secrets.js'
+import { EMAIL_RE, scanRecord, type RecordFinding } from '../secrets.js'
 import { effectiveVisibility } from '../visibility.js'
 
 
@@ -15,7 +14,11 @@ export interface PrivacyIssue {
   type: 'secret' | 'private_visibility' | 'personal_path' | 'email' | 'ip_address' | 'prompt_injection'
     /** A file the scan could not read as a plain file: a link, a special file, one past the size or count limit. Blocks install. */
     | 'unscannable'
+    /** An email address in an identity field (`attribution.asserted_by`, `on_behalf_of`). Informational: blocks nothing. */
+    | 'names_people'
   detail: string
+  /** The field the finding came from (`rationale`, `structured_data.note`, `tags[2]`), when the scan read a record. */
+  path?: string
   /**
    * Why an `unscannable` file could not be scanned (only on that type); the
    * install gate reads this, not `detail`. Links, special files or a truncated
@@ -79,59 +82,62 @@ export function sanitizePackEngrams(engrams: Engram[]): {
 }
 
 
-export const PERSONAL_PATH_RE = /(?:\/Users\/\w+|\/home\/\w+|~\/|C:\\Users\\\w+)/
-
-// Bounded quantifiers ({1,64}/{1,255}/{2,24}, within RFC limits) so the domain
-// part can't backtrack catastrophically: an unbounded `+` is quadratic on a
-// long dotted run after `@`. The cap in scanPrivacy bounds the input length
-// and these bounds bound the per-start work.
-export const EMAIL_RE = /[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,255}\.[a-zA-Z]{2,24}/
-
-export const IP_RE = /\b(?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b/
-
 
 /**
- * Does the export privacy scan read this text as containing an email address?
- * Exposed so a surface can warn BEFORE a value is committed to: an identity
- * like `you@example.org` would make every export empty, and the place to say
- * so is the moment the identity is set, not the first empty pack.
+ * Does the pack privacy scan read this text as containing an email address?
+ * Exposed so a surface can say so at the moment a value is chosen.
  */
 export function containsEmail(text: string): boolean {
   return EMAIL_RE.test(text)
 }
 
 
-// Fields excluded from the serialized secret/PII scan: exportPack strips these
-// (relations/associations/knowledge_anchors never reach a pack), or they are
-// internal/numeric bookkeeping that can't carry a meaningful credential and
-// would only cause false rejections (local paths inside knowledge_anchors, the
-// activation numbers, the id). EVERY other field, including future additions,
-// is scanned, so the export gap can't silently reopen the way an enumerated
-// field list would.
+// Top-level fields whose PERSONAL-DATA and INFRASTRUCTURE findings are not
+// reported: exportPack strips these (relations/associations/knowledge_anchors
+// never reach an exported pack), or they are internal bookkeeping that would
+// only cause false rejections (local paths inside knowledge_anchors, the id).
+// A credential is reported in every field, these included, and so is a walk
+// that stopped at the size cap.
 export const SECRET_SCAN_EXCLUDE = new Set<string>([
   'relations', 'associations', 'knowledge_anchors', 'activation',
   'embedding', 'id', 'created', 'updated', 'last_accessed',
 ])
 
 
+/** An informational issue: it is reported, and it holds nothing back. */
+export function isBlockingPrivacyIssue(issue: PrivacyIssue): boolean {
+  return issue.type !== 'names_people'
+}
+
+
+const where = (f: RecordFinding): string => (f.in === 'key' ? `the key name at ${f.path}` : f.path)
+
 /**
- * Serialize the secret/PII-bearing content of an engram for scanning. Scans the
- * SERIALIZED payload (not a hand-maintained field list) so a future caller-
- * settable field (tags, structured_data, contraindications, …) can't silently
- * reopen the export leak. PLUR-internal `_`-prefixed structured_data keys
- * (_outbox/_demoted) are dropped: they carry system host topology, never user
- * content, and would false-trip the scan.
+ * One scan finding as a pack privacy issue, or null when the pack scan does
+ * not report it. `label` is what the issue is filed against: an engram id, or
+ * a file name for the entries of engrams.yaml that did not load as engrams.
  */
-export function serializeForSecretScan(e: Engram): string {
-  const scan: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(e as Record<string, unknown>)) {
-    if (SECRET_SCAN_EXCLUDE.has(k)) continue
-    // The same exemption the write guard applies, from the same list: PLUR's
-    // own bookkeeping keys and nothing else, never any `_`-prefixed key a
-    // caller cares to name.
-    scan[k] = k === 'structured_data' ? (userStructuredData(v) ?? {}) : v
+export function privacyIssueFor(label: string, f: RecordFinding): PrivacyIssue | null {
+  const base = { engram_id: label, path: f.path }
+  const excluded = SECRET_SCAN_EXCLUDE.has(f.field)
+  switch (f.kind) {
+    // Never exempt: a token is a token wherever it sits, and a record that
+    // was not read to the end cannot be certified clean.
+    case 'credential':
+    case 'scan_truncated':
+      return { ...base, type: 'secret', detail: `${f.pattern}: ${f.match} (in ${where(f)})` }
+    case 'sensitive':
+      return excluded ? null : { ...base, type: 'secret', detail: `${f.pattern}: ${f.match} (in ${where(f)})` }
+    case 'injection':
+      return excluded ? null : { ...base, type: 'prompt_injection', detail: `${f.pattern}: "${f.match}" (in ${where(f)})` }
+    case 'names_people':
+      return { ...base, type: 'names_people', detail: `Names a person: ${f.match} (in ${where(f)})` }
+    case 'pii':
+      if (excluded) return null
+      if (f.pattern === 'personal_path') return { ...base, type: 'personal_path', detail: `Contains personal path: ${f.match} (in ${where(f)})` }
+      if (f.pattern === 'email') return { ...base, type: 'email', detail: `Contains email: ${f.match} (in ${where(f)})` }
+      return { ...base, type: 'ip_address', detail: `Contains private IP: ${f.match} (in ${where(f)})` }
   }
-  return JSON.stringify(scan)
 }
 
 
@@ -153,83 +159,20 @@ export function scanPrivacy(engrams: Engram[]): PrivacyScanResult {
       })
     }
 
-    // SECRET / PII scan covers the SERIALIZED engram payload (every caller-
-    // settable, exported field), not a hand-picked list. exportPack serializes
-    // the whole engram, so `tags`, `structured_data`, `contraindications` are
-    // all exported verbatim, and a future field can't silently reopen the gap.
-    // Cap the scan input BEFORE any regex touches it: the serialized JSON is
-    // unbounded, and EMAIL_RE / IP_RE / PERSONAL_PATH_RE below run on
-    // secretText directly, so a crafted pack could otherwise hang
-    // preview/install/export on backtracking.
-    const fullText = serializeForSecretScan(e)
-    const secretText = truncateToScanLimit(fullText)
-
-    // Secret AND infrastructure-sensitive patterns. detectSensitive is a superset
-    // of detectSecrets that also catches public IPv4/IPv6, internal hosts,
-    // basic-auth URLs and host:port, so an infra leak in summary/tags/source is
-    // not exported clean.
-    //
-    // Pass the FULL serialized text, NOT the pre-truncated `secretText`.
-    // detectSensitive caps its own regex work internally (ReDoS-safe) AND emits
-    // the `scan_truncated` fail-closed hit when the input exceeds 1 MiB.
-    // Pre-truncating would hide the over-cap, so a >1 MiB engram with sensitive
-    // content past byte 1 MiB would pass CLEAN. The raw PII regexes below still
-    // run on the bounded `secretText`.
-    const secrets = detectSensitive(fullText)
-    for (const s of secrets) {
-      issues.push({
-        engram_id: e.id,
-        type: 'secret',
-        detail: `${s.pattern}: ${s.match}`,
-      })
-    }
-
-    // Prompt-injection / instruction-override is FIELD-based: only fields
-    // rendered into agent context can carry an effective injection — statement +
-    // rationale + source (formatLayer3), summary (formatLayer1), domain
-    // (formatLayer3). Scanning arbitrary serialized metadata for injection would
-    // add false positives without a real attack surface.
-    const injectionText = truncateToScanLimit(
-      [e.statement, e.rationale, e.source, e.summary, e.domain].filter(Boolean).join(' '),
-    )
-    const injections = detectPromptInjection(injectionText)
-    for (const inj of injections) {
-      issues.push({
-        engram_id: e.id,
-        type: 'prompt_injection',
-        detail: `${inj.pattern}: "${inj.match}"`,
-      })
-    }
-
-    // Personal paths
-    if (PERSONAL_PATH_RE.test(secretText)) {
-      issues.push({
-        engram_id: e.id,
-        type: 'personal_path',
-        detail: `Contains personal path: ${secretText.match(PERSONAL_PATH_RE)?.[0]}`,
-      })
-    }
-
-    // Email addresses
-    const emailMatch = secretText.match(EMAIL_RE)
-    if (emailMatch) {
-      issues.push({
-        engram_id: e.id,
-        type: 'email',
-        detail: `Contains email: ${emailMatch[0]}`,
-      })
-    }
-
-    // Private IP addresses
-    const ipMatch = secretText.match(IP_RE)
-    if (ipMatch) {
-      issues.push({
-        engram_id: e.id,
-        type: 'ip_address',
-        detail: `Contains private IP: ${ipMatch[0]}`,
-      })
+    // One walk over the whole engram: every value and every key name, each
+    // read on its own, for credentials, infrastructure, instruction-override
+    // text and personal data alike. Nothing is enumerated, so `tags`,
+    // `structured_data`, `contraindications` and any field added later are
+    // covered; nothing is glued together, so no finding is made of two
+    // neighbouring fields. The walk carries the size cap and reports a record
+    // it could not read to the end as `scan_truncated`.
+    for (const finding of scanRecord(e)) {
+      const issue = privacyIssueFor(e.id, finding)
+      if (issue) issues.push(issue)
     }
   }
 
-  return { clean: issues.length === 0, issues }
+  // A pack that names its authors is an ordinary pack: `names_people` is
+  // listed, and does not make the scan unclean.
+  return { clean: !issues.some(isBlockingPrivacyIssue), issues }
 }

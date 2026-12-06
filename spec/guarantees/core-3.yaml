@@ -204,6 +204,14 @@ anchors:
       - "packages/core/test/formal-r2-retrieval-labels.test.ts::(a) embeddings disabled by the user: also not hybrid"
     promises:
       - REC-3
+  packages/core/src/secrets.ts#cutToBytes:
+    kind: guarantee
+    rule: cutting text to a byte limit never throws and always yields valid text
+    tests:
+      - >-
+        packages/core/test/formal-secrets-install-truncate.test.ts::splitting %s at the limit yields valid text, never
+        throwing (offset %i)
+      - packages/core/test/formal-secrets-install-truncate.test.ts::returns text at or under the limit unchanged
   packages/core/src/secrets.ts#detectSensitive:
     kind: guarantee
     rule: >-
@@ -219,12 +227,11 @@ anchors:
       - >-
         packages/core/test/formal-secrets-install-truncate.test.ts::detectSensitive scans the cut text and still reports
         the input as truncated
-  packages/core/src/secrets.ts#found:
+  packages/core/src/secrets.ts#FINDING_PREFIX.prose_password:
     kind: guarantee
-    rule: an invisible character inside a host name or address does not hide it from the sensitive-content scan
+    rule: a finding for a password written in prose shows the words before the password and never the password
     tests:
-      - "packages/core/test/secrets.test.ts::detectSensitive: a zero-width space inside an internal host"
-      - "packages/core/test/secrets.test.ts::detectSensitive: a zero-width joiner inside a public IP"
+      - packages/core/test/secrets-scan-record.test.ts::does not put the password in the finding
   packages/core/src/secrets.ts#host:
     kind: guarantee
     rule: every internal-host match carries the host token, and a match without one is skipped rather than thrown on
@@ -246,6 +253,17 @@ anchors:
     rule: a MAC address or other colon string that is not a valid IPv6 address is never flagged as one
     tests:
       - packages/core/test/secrets.test.ts::does NOT flag a MAC address (six 2-hex groups)
+  packages/core/src/secrets.ts#maskBasicAuth:
+    kind: guarantee
+    rule: >-
+      a finding for a web address that carries a password shows the scheme and the host, and never the user name or
+      the password
+    tests:
+      - packages/core/test/secrets-scan-record.test.ts::a password in a web address is not in the finding
+      - >-
+        packages/core/test/secrets-scan-record.test.ts::shows the scheme and the host of a web address with a password,
+        and nothing between them
+      - packages/core/test/secrets-scan-record.test.ts::a password that itself contains an @ does not leak its tail as the host
   packages/core/src/secrets.ts#maskFinding:
     kind: guarantee
     rule: >-
@@ -267,6 +285,29 @@ anchors:
     tests:
       - packages/core/test/secrets.test.ts::tolerates malformed percent sequences
       - packages/core/test/secrets.test.ts::flags a GitHub token after a percent-encoded =
+  packages/core/src/secrets.ts#RecordFinding:
+    kind: guarantee
+    rule: the path of a finding never spells out a key that is itself a finding; such a key is named by its position
+    tests:
+      - packages/core/test/secrets-scan-record.test.ts::finds a credential used as a KEY name, and does not repeat it in the path
+      - >-
+        packages/core/test/secrets-scan-record.test.ts::a value under a credential-shaped key is still scanned, and its
+        path does not repeat the key
+  packages/core/src/secrets.ts#scanRecord:
+    kind: guarantee
+    rule: >-
+      a record is scanned in every value and key name under one total size cap; a record over the cap or nested too
+      deep is reported as not fully scanned and never as clean; only PLUR's own bookkeeping keys are exempt
+    tests:
+      - packages/core/test/secrets-scan-record.test.ts::a record over the cap is reported as not fully scanned, never as clean
+      - packages/core/test/secrets-scan-record.test.ts::a record of many small fields cannot stay under the cap by being many
+      - >-
+        packages/core/test/secrets-scan-record.test.ts::a record nested deeper than any real memory is not walked to the
+        bottom, and says so
+      - >-
+        packages/core/test/secrets-scan-record.test.ts::skips the bookkeeping PLUR writes for itself, and nothing else
+        that starts with an underscore
+      - packages/core/test/secrets-scan-record.test.ts::does not manufacture a finding from two neighbouring fields (#999)
   packages/core/src/secrets.ts#SECRET_PATTERNS:
     kind: guarantee
     rule: >-
@@ -275,14 +316,12 @@ anchors:
     tests:
       - packages/core/test/secrets.test.ts::does not flag a GitHub prefix glued onto a longer identifier
       - packages/core/test/secrets.test.ts::does not flag ASIA glued onto a longer word
-  packages/core/src/secrets.ts#truncateToScanLimit:
+  packages/core/src/secrets.ts#sensitiveHits:
     kind: guarantee
-    rule: cutting text to the scan limit never throws and always yields valid text
+    rule: an invisible character inside a host name or address does not hide it from the sensitive-content scan
     tests:
-      - >-
-        packages/core/test/formal-secrets-install-truncate.test.ts::splitting %s at the limit yields valid text, never
-        throwing (offset %i)
-      - packages/core/test/formal-secrets-install-truncate.test.ts::returns text at or under the limit unchanged
+      - "packages/core/test/secrets.test.ts::detectSensitive: a zero-width space inside an internal host"
+      - "packages/core/test/secrets.test.ts::detectSensitive: a zero-width joiner inside a public IP"
   packages/core/src/seen-on-server.ts#(module):
     kind: guarantee
     rule: >-

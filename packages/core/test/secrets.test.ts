@@ -897,6 +897,46 @@ describe('context-field credential demotion at shared scope (#353 #21)', () => {
   })
 })
 
+// A password written out in a sentence is a heuristic match, so it is handled
+// by scope and not refused: a personal save keeps it, a shared scope does not
+// get it. A Google API key is a credential and is refused everywhere.
+describe('a password in prose is held back from a shared scope, and saved in a personal one', () => {
+  const PROSE = 'the staging wiki password is ' + 'hunter2'
+
+  it('saves in a personal scope, unchanged', async () => {
+    const { plur } = await plurWithSharedStore('plur-prose-pw-local-')
+    const engram = await plur.learn(PROSE, { scope: 'global' })
+    expect(engram.statement).toBe(PROSE)
+    expect(engram.scope).toBe('global')
+    expect((engram as { structured_data?: { _demoted?: unknown } }).structured_data?._demoted).toBeUndefined()
+  })
+
+  it('is kept off a shared scope, and the save says why', async () => {
+    const { plur } = await plurWithSharedStore('plur-prose-pw-shared-')
+    const engram = await plur.learn(PROSE, { scope: 'group:eng' })
+    expect(engram.scope).toBe('local')
+    expect((engram as { visibility?: string }).visibility).toBe('private')
+    const demoted = (engram as { structured_data?: { _demoted?: { patterns?: string } } }).structured_data?._demoted
+    expect(demoted?.patterns).toBe('prose_password')
+    expect(isSharedScope(engram.scope), 'still in the shared push set').toBe(false)
+  })
+
+  it('control: the same sentence without a password reaches the shared scope', async () => {
+    const { plur } = await plurWithSharedStore('plur-prose-pw-control-')
+    const engram = await plur.learn('the staging wiki password is stored in the vault', { scope: 'group:eng' })
+    expect(engram.scope).toBe('group:eng')
+  })
+
+  it('a Google API key is refused in a personal scope too, and the refusal does not repeat it', async () => {
+    const { plur } = await plurWithSharedStore('plur-google-key-')
+    const key = 'AI' + 'za' + 'A1b2C3d4E5'.repeat(4).slice(0, 35)
+    let message = ''
+    try { await plur.learn('maps key ' + key, { scope: 'global' }) } catch (err) { message = (err as Error).message }
+    expect(message).toContain('google_api_key')
+    expect(message).not.toContain(key.slice(4, 12))
+  })
+})
+
 // #386 end-to-end: infra content PAST the old 64KB cap must now be demoted on a
 // shared-scope write and excluded from a publishable set. Before the ceiling was
 // raised it was silently passed — the exact 2026-06-leak class.
