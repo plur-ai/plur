@@ -637,7 +637,7 @@ anchors:
       - packages/core/test/attribution.test.ts::never takes the identity from the operating system account
       - packages/core/test/attribution.test.ts::records the two things it knows, and invents nothing else
       - packages/core/test/attribution.test.ts::always records what software wrote the memory
-  packages/core/src/plur/helpers.ts#cut:
+  packages/core/src/plur/helpers.ts#cappedText:
     kind: guarantee
     rule: A client name or version is capped on code points, never inside a surrogate pair.
     tests:
