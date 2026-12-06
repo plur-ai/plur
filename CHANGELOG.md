@@ -92,6 +92,14 @@
 - **A hook stopped while preparing the folder question no longer counts as
   having asked**, and a code that was merely cleaned up is no longer read as
   "not now".
+- **A revoked folder trust stays revoked when a write fails.** The old
+  `trust.yaml` is cleared before `folders.yaml`, so running the command again
+  finishes the job; before, the second run found nothing to do and the old
+  file still granted the folder. `plur folders rm` also clears a line left
+  behind that way.
+- **A hand edit of `folders.yaml` made while PLUR writes it is kept**, and so
+  are keys of your own (`note:`) in an entry. Where a folder and a pattern
+  match equally well, the folder's entry wins, whatever their order.
 - **Where memory is off, the `plur` command does nothing either.** Every
   command that reads, writes or moves memories refuses in an off folder and
   prints the command that turns memory on. It used to keep printing what is on

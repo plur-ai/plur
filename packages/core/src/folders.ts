@@ -265,14 +265,16 @@ function entryIsGlob(e: FolderEntry): boolean {
 }
 
 function mostSpecific(entries: Array<{ e: FolderEntry; i: number }>, home: string): FolderEntry | undefined {
-  let best: { e: FolderEntry; i: number; s: [number, number] } | undefined
+  let best: { e: FolderEntry; i: number; s: number[] } | undefined
   for (const c of entries) {
     const lit = c.e.literal === true
-    const s = folderPatternSpecificity(entryForms(c.e.path, home, false, lit)[0], process.platform, lit)
-    if (!best || s[0] > best.s[0] || (s[0] === best.s[0] && s[1] > best.s[1]) ||
-        (s[0] === best.s[0] && s[1] === best.s[1] && c.i > best.i)) {
-      best = { ...c, s }
-    }
+    // The last form: a `~` entry is measured on the real home, as the folder
+    // it is compared with is. On a tie a folder beats a pattern, then the
+    // later entry wins.
+    const [len, depth] = folderPatternSpecificity(entryForms(c.e.path, home, false, lit).at(-1)!, process.platform, lit)
+    const s = [len, depth, entryIsGlob(c.e) ? 0 : 1, c.i]
+    const d = best ? s.map((v, k) => v - best!.s[k]).find(v => v !== 0) ?? 0 : 1
+    if (d > 0) best = { ...c, s }
   }
   return best?.e
 }
@@ -288,7 +290,10 @@ function warnOnce(key: string, msg: string): void {
   logger.warning(msg)
 }
 
-interface LoadResult { map: FolderMap; malformed: boolean; error?: Omit<FolderMapFault, 'file'> }
+/** folders.yaml as it was read: its text, or null when there is no file. */
+type MapSource = { text: string; utf8: boolean } | null
+
+interface LoadResult { map: FolderMap; malformed: boolean; error?: Omit<FolderMapFault, 'file'>; source?: MapSource }
 
 /** The problem with a folders.yaml's text, or its map (strict, pinpointed). */
 function parseMapText(text: string): { map: FolderMap } | { issues: FolderMapIssue[] } {
@@ -385,7 +390,7 @@ function readMapFile(root: string): LoadResult | null {
     return { map: { version: 1, folders: [] }, malformed: true, error: { problem: r.unreadable, fixable: false } }
   }
   const parsed = parseMapText(r.text)
-  if ('map' in parsed) return { map: parsed.map, malformed: false }
+  if ('map' in parsed) return { map: parsed.map, malformed: false, source: r }
   // The same cases the MCP gate refuses: an empty file and an unknown
   // top-level key count too, so the hooks and plugins agree with it.
   const error = mapErrorOf(file, r.text, parsed.issues, r.utf8)
@@ -473,13 +478,13 @@ function load(root: string, readOnly = false): LoadResult {
         const now = readMapFile(root)
         if (now) return now
         saveFolderMap(root, map)
-        return { map, malformed: false }
+        return readMapFile(root) ?? { map, malformed: false, source: null }
       })
     } catch (err) {
       warnOnce(`import:${root}`, `[plur:folders] could not write ${folderMapPath(root)} while importing trust.yaml: ${(err as Error).message} — using the imported entries in memory`)
     }
   }
-  return { map, malformed: false }
+  return { map, malformed: false, source: null }
 }
 
 /**
@@ -510,14 +515,13 @@ function sortedJson(v: unknown): string {
 }
 
 /**
- * The current file with only `edit`'s entries rewritten, or null when
+ * The text as read with only `edit`'s entries rewritten, or null when
  * that cannot be done safely: no file, a file that is not valid UTF-8 or not
  * a map this edit matches, or a result that does not read back as exactly
  * `map`. Then the whole map is written.
  */
-function editedMapText(root: string, map: FolderMap, edit: FolderMapEdit): string | null {
-  const r = readMapText(folderMapPath(root))
-  if (r === null || 'unreadable' in r || !r.utf8) return null
+function editedMapText(r: MapSource, map: FolderMap, edit: FolderMapEdit): string | null {
+  if (r === null || !r.utf8) return null
   const replace = new Map<number, Record<string, unknown> | null>()
   for (const [i, e] of edit.replace) replace.set(i, e ? { ...cleanEntry(e) } : null)
   const text = editFolderMapText(r.text, { count: edit.count, replace, append: edit.append.map(e => ({ ...cleanEntry(e) })) })
@@ -537,15 +541,14 @@ function templateMapText(map: FolderMap): string | null {
 }
 
 /**
- * The current file with only the changed bytes rewritten: a changed
+ * The text as read with only the changed bytes rewritten: a changed
  * value is replaced in place, so a comment after it stays, and the template's
  * `folders: []` takes its first entry. Null when that cannot be done safely —
  * no file, not valid UTF-8, or a result that does not read back (strictly, as
  * the loader reads) as exactly `map`. Then {@link editedMapText} is tried.
  */
-function surgicalMapText(root: string, map: FolderMap): string | null {
-  const r = readMapText(folderMapPath(root))
-  if (r === null || 'unreadable' in r || !r.utf8) return null
+function surgicalMapText(r: MapSource, map: FolderMap): string | null {
+  if (r === null || !r.utf8) return null
   const bom = r.text.startsWith('\uFEFF')
   const text = surgicalFolderMapText(bom ? r.text.slice(1) : r.text, map.folders.map(cleanEntry) as unknown as Record<string, unknown>[])
   if (text === null) return null
@@ -561,17 +564,44 @@ function surgicalMapText(root: string, map: FolderMap): string | null {
  * With `edit` (the entries this write changed), the file's other lines —
  * comments, blank lines, untouched entries — are kept as written;
  * without it, or when that is not safe, the whole map is written.
+ * `source` is the file as `map` was read from it: the new text is made from
+ * that, and a file edited by hand since is not overwritten
+ * ({@link FolderMapChanged}). Without it the file is read here.
  */
-export function saveFolderMap(root: string, map: FolderMap, edit?: FolderMapEdit): void {
+export function saveFolderMap(root: string, map: FolderMap, edit?: FolderMapEdit, source?: MapSource): void {
   const file = folderMapPath(root)
+  const now = readMapText(file)
+  const current = now !== null && 'unreadable' in now ? null : now
+  if (source === undefined) source = current
+  else if (source?.text !== current?.text) throw new FolderMapChanged()
   // A new file starts from the commented template: an example of every
   // setting, one explanation line each.
   const body = !existsSync(file)
     ? templateMapText(map) ?? yaml.dump({ version: 1, folders: map.folders.map(cleanEntry) }, { lineWidth: 120, noRefs: true })
-    : surgicalMapText(root, map)
-      ?? (edit ? editedMapText(root, map, edit) : null)
+    : surgicalMapText(source, map)
+      ?? (edit ? editedMapText(source, map, edit) : null)
       ?? yaml.dump({ version: 1, folders: map.folders.map(cleanEntry) }, { lineWidth: 120, noRefs: true })
   atomicWrite(file, body, { mode: 0o600 })
+}
+
+/** folders.yaml was edited by hand between the read and the write of a change. */
+class FolderMapChanged extends Error {
+  constructor() { super('folders.yaml is being edited by something else; nothing was changed. Run the command again.') }
+}
+
+/**
+ * Run one change of the map under the lock. The lock keeps PLUR's own writers
+ * out, not an editor: when the file changed under the change, it starts over
+ * from the new text.
+ */
+function changeMap<T>(root: string, change: () => T): T {
+  return locked(root, () => {
+    for (let attempt = 1; ; attempt++) {
+      try { return change() } catch (err) {
+        if (!(err instanceof FolderMapChanged) || attempt === 3) throw err
+      }
+    }
+  })
 }
 
 /** What {@link repairFolderMap} found or did. */
@@ -1230,12 +1260,14 @@ function sameFolderIgnoringCase(form: string, target: string): boolean {
  * Compared as written apart from letter case — never resolved on disk.
  */
 function findEntryIndex(
-  entries: FolderEntry[], folder: string, home: string, literal = false,
+  entries: FolderEntry[], folder: string, key: string, home: string, literal = false,
 ): { applied: number[]; nameOnly: number[] } {
   // A glob edit (not a literal one) names only the glob entry as typed.
   if (!literal && hasGlob(folder)) return { applied: entries.flatMap((e, i) => (e.path === folder ? [i] : [])), nameOnly: [] }
   const raw = resolve(expandHome(folder, home))
-  const target = canonicalize(raw)
+  // The folder as this write resolved it, once: a link in the typed path may
+  // be swapped at any moment, and the nonce was checked against this one.
+  const target = key
   // EVERY entry for this folder, not just the first: a second entry would
   // keep a decision the user just changed (a revoked grant, a replaced `off`).
   //
@@ -1263,14 +1295,17 @@ function mostRestrictive(modes: Array<FolderMode | undefined>): FolderMode | und
   return undefined
 }
 
-function loadForWrite(root: string): FolderMap {
+/** The keys of an entry PLUR decides; any other is the user's. */
+const OWN_KEYS: ReadonlySet<string> = new Set(['path', 'plur', 'scope', 'trusted', 'literal'])
+
+function loadForWrite(root: string): { map: FolderMap; source: MapSource } {
   const r = load(root)
   if (r.malformed) {
     const why = r.error?.problem ? ` — ${r.error.problem}` : ''
     const how = r.error?.fixable ? 'run `plur folders repair` to fix it' : 'fix it by hand (`plur folders repair` re-checks it)'
     throw new FolderMapError('malformed', `${folderMapPath(root)} cannot be used${why}; ${how} before writing (nothing was changed).`)
   }
-  return r.map
+  return { map: r.map, source: r.source ?? null }
 }
 
 /**
@@ -1278,7 +1313,7 @@ function loadForWrite(root: string): FolderMap {
  * setFolderEntryUnlocked for the rules.
  */
 export function setFolderEntry(root: string, folder: string, change: FolderChange, opts: SetFolderOptions): FolderEntry {
-  return locked(root, () => setFolderEntryUnlocked(root, folder, change, opts))
+  return changeMap(root, () => setFolderEntryUnlocked(root, folder, change, opts))
 }
 
 /**
@@ -1324,21 +1359,24 @@ function setFolderEntryUnlocked(root: string, folder: string, change: FolderChan
   }
   // Refuse a malformed map and check the nonce first, but CONSUME the nonce
   // only after the map is saved: a refused or failed write never burns it.
-  const map = loadForWrite(root)
+  const { map, source } = loadForWrite(root)
   const literal = opts.literal === true
-  const consume = opts.nonce !== undefined ? verifyFolderNonce(root, opts.nonce, folder, change, opts.now, home, literal, opts.session) : null
-  if (consume) refuseIfDecided(root, folder, home, opts.gitScopes)
   const key = folderEntryKey(folder, home, literal)
-  const { applied, nameOnly } = findEntryIndex(map.folders, folder, home, literal)
+  const consume = opts.nonce !== undefined ? verifyNonceForKey(root, opts.nonce, key, change, opts.now, opts.session) : null
+  if (consume) refuseIfDecided(root, folder, key, home, opts.gitScopes)
+  const { applied, nameOnly } = findEntryIndex(map.folders, folder, key, home, literal)
   // Every entry for this folder merges into ONE, keeping what is in effect except
   // what this change sets:
-  //  - path, `trusted`, `scope` come ONLY from entries that applied (scope via
-  //    `mostSpecific`, so a merge never reroutes writes); none → canonical key only.
+  //  - path, `trusted`, `scope` and the user's own keys come ONLY from entries
+  //    that applied (scope via `mostSpecific`, so a merge never reroutes writes;
+  //    which of their spellings and places is kept changes nothing, because
+  //    `mostSpecific` ranks them alike); none → canonical key only.
   //  - name-only matches (spelling, symlink, case) contribute their mode at most.
   //  - mode = most restrictive of applied modes and name-only `off`/`ask`; a mode this
   //    change sets wins, and `--scope` without a mode means `on`.
   const appliedEntries = applied.map(i => ({ e: map.folders[i], i }))
   const grantedPaths = [...applied, ...nameOnly].filter(i => map.folders[i].trusted === true).map(i => map.folders[i].path)
+  const nameOnlyGrants = nameOnly.filter(i => map.folders[i].trusted === true).map(i => map.folders[i].path)
   const entry: FolderEntry = { path: appliedEntries[0]?.e.path ?? key }
   // The merged path stays a literal folder when it has `*`/`?` and
   // either this edit is literal or the applied entry it came from was.
@@ -1370,7 +1408,7 @@ function setFolderEntryUnlocked(root: string, folder: string, change: FolderChan
   // it back into local memory. The decision in effect is read from the map as it is now.
   if (change.scope !== undefined && change.mode === undefined && entry.plur !== 'remote-only' && entry.plur !== 'off') {
     let inherited: FolderPolicy | null = null
-    try { inherited = resolveFolderPolicy(folder, { root, home, readOnly: true }) } catch { inherited = null }
+    try { inherited = resolveFolderPolicy(key, { root, home, readOnly: true }) } catch { inherited = null }
     if (inherited?.mode === 'remote-only') entry.plur = 'remote-only'
   }
   if (change.scope !== undefined) {
@@ -1403,6 +1441,7 @@ function setFolderEntryUnlocked(root: string, folder: string, change: FolderChan
   for (const k of ['plur', 'scope', 'trusted', 'literal'] as const) {
     if (k in entry) { const v = entry[k]; delete entry[k]; (entry as unknown as Record<string, unknown>)[k] = v }
   }
+  for (const { e } of appliedEntries) for (const [k, v] of Object.entries(e)) if (!(k in entry) && !OWN_KEYS.has(k)) (entry as unknown as Record<string, unknown>)[k] = v
   const matched = [...applied, ...nameOnly]
   // What changed, so the file's other lines stay as the user wrote them.
   const edit: FolderMapEdit = { count: map.folders.length, replace: new Map(), append: [] }
@@ -1414,21 +1453,28 @@ function setFolderEntryUnlocked(root: string, folder: string, change: FolderChan
     map.folders.push(entry)
     edit.append.push(entry)
   }
-  saveFolderMap(root, map, edit)
+  // trust.yaml, for adapters on the previous core (see addLegacyTrustEntry). A
+  // revocation goes there BEFORE the map: if the second write fails, the
+  // map still shows the grant and the same command, run again, finishes it.
+  if (change.trusted === false) {
+    // The folder's own line, and the line of every matched entry that held a
+    // grant (applied or name-only), as `rm` does.
+    for (const p of [folder, key, ...grantedPaths]) removeLegacyTrustEntryUnlocked(root, p, home)
+  } else {
+    // A grant that matched only by name never applied and is merged away
+    // here, so its line goes too: the whole folder's, or, when another entry
+    // does trust the folder, only the line with exactly that spelling.
+    for (const p of nameOnlyGrants) removeLegacyTrustEntryUnlocked(root, p, home, entry.trusted === true)
+  }
+  saveFolderMap(root, map, edit, source)
   // The nonce is used up as soon as the map is saved — the
-  // decision it authorised is now recorded — and BEFORE the trust.yaml write.
+  // decision it authorised is now recorded — and BEFORE a grant's trust.yaml write.
   // If that write then fails, the caller sees the error and a retry needs a
   // fresh ask; the nonce is never left valid for a second use.
   consume?.()
   // Dual-write (see addLegacyTrustEntry): keep trust.yaml in step for
   // adapters on the previous core.
   if (change.trusted === true && !entryIsGlob(entry)) addLegacyTrustEntryUnlocked(root, entry.path)
-  if (change.trusted === false) {
-    // A revocation: the folder's own line, and the line of every matched
-    // entry that held a grant (applied or name-only), as `rm` does.
-    removeLegacyTrustEntryUnlocked(root, folder, home)
-    for (const p of grantedPaths) removeLegacyTrustEntryUnlocked(root, p, home)
-  }
   return cleanEntry(entry)
 }
 
@@ -1441,43 +1487,50 @@ function setFolderEntryUnlocked(root: string, folder: string, change: FolderChan
  * written and the nonce is not consumed. "Not now" writes nothing and is not
  * checked here.
  */
-function refuseIfDecided(root: string, folder: string, home: string, gitScopes?: readonly GitScopeSource[]): void {
-  const policy = resolveFolderPolicy(folder, { root, home, readOnly: true, ...(gitScopes ? { gitScopes } : {}) })
-  if (policy.mode === 'ask' || policy.reason === 'untrusted-plur-yaml') return
+function refuseIfDecided(root: string, folder: string, key: string, home: string, gitScopes?: readonly GitScopeSource[]): void {
+  // By the path as typed too: an `off` can cover only that spelling.
+  const policy = [key, expandHome(folder, home)].map(f => resolveFolderPolicy(f, { root, home, readOnly: true, ...(gitScopes ? { gitScopes } : {}) }))
+    .find(p => p.mode !== 'ask' && p.reason !== 'untrusted-plur-yaml')
+  if (!policy) return
   throw new FolderMapError('nonce-stale',
     `${escapedPath(folder)} was decided another way after this question was shown (memory there is now ${policy.mode}), ` +
     'so this answer no longer applies; nothing was changed. See plur folders list, or change it by hand with plur folders set.')
 }
 
 /**
- * Remove the entry for `folder` (exact entry, not a covering one). Returns
- * whether one was removed. A `nonce` (from the ask flow) is checked like
+ * Remove the entry for `folder` (exact entry, not a covering one), and the
+ * folder's line in the legacy trust.yaml. Returns whether either was there. A `nonce` (from the ask flow) is checked like
  * `setFolderEntry`'s and consumed only when an entry was removed and saved.
  */
 export function removeFolderEntry(
   root: string, folder: string, home: string = homedir(), opts?: { nonce?: string; now?: number; session?: string; gitScopes?: readonly GitScopeSource[] },
 ): boolean {
-  return locked(root, () => removeFolderEntryUnlocked(root, folder, home, opts))
+  return changeMap(root, () => removeFolderEntryUnlocked(root, folder, home, opts))
 }
 
 function removeFolderEntryUnlocked(
   root: string, folder: string, home: string, opts?: { nonce?: string; now?: number; session?: string; gitScopes?: readonly GitScopeSource[] },
 ): boolean {
-  const map = loadForWrite(root)
-  const consume = opts?.nonce !== undefined ? verifyFolderNonce(root, opts.nonce, folder, { remove: true }, opts.now, home, false, opts.session) : null
-  if (consume) refuseIfDecided(root, folder, home, opts?.gitScopes)
-  const { applied, nameOnly } = findEntryIndex(map.folders, folder, home)
+  const { map, source } = loadForWrite(root)
+  const key = folderEntryKey(folder, home)
+  const consume = opts?.nonce !== undefined ? verifyNonceForKey(root, opts.nonce, key, { remove: true }, opts.now, opts.session) : null
+  if (consume) refuseIfDecided(root, folder, key, home, opts?.gitScopes)
+  const { applied, nameOnly } = findEntryIndex(map.folders, folder, key, home)
   const matched = [...applied, ...nameOnly]
-  if (matched.length === 0) return false
   const removed = map.folders.filter((_, i) => matched.includes(i))
+  // Removing a trusted entry is a revocation: trust.yaml first, as in a set,
+  // for EVERY removed entry that held a grant, applied or name-only, and for
+  // the folder itself, whose line an interrupted removal may have left.
+  // Only ever a removal, never an addition.
+  let line = false
+  for (const p of [folder, key, ...removed.filter(e => e.trusted === true).map(e => e.path)]) {
+    if (removeLegacyTrustEntryUnlocked(root, p, home)) line = true
+  }
+  if (matched.length === 0) return line
   const edit: FolderMapEdit = { count: map.folders.length, replace: new Map(matched.map(i => [i, null])), append: [] }
   map.folders = map.folders.filter((_, i) => !matched.includes(i))
-  saveFolderMap(root, map, edit)
-  consume?.()   // consumed once the map is saved, before trust.yaml
-  // Removing a trusted entry is a revocation, so it is completed
-  // in trust.yaml too (never an addition) — for EVERY removed entry that held
-  // a grant, applied or name-only, so no spelling of it survives there.
-  for (const e of removed) if (e.trusted === true) removeLegacyTrustEntryUnlocked(root, e.path, home)
+  saveFolderMap(root, map, edit, source)
+  consume?.()   // consumed once the map is saved
   return true
 }
 
@@ -1486,11 +1539,11 @@ function removeFolderEntryUnlocked(
  * decision is removed. Returns whether a grant was removed.
  */
 export function clearFolderTrust(root: string, folder: string, home: string = homedir()): boolean {
-  return locked(root, () => clearFolderTrustUnlocked(root, folder, home))
+  return changeMap(root, () => clearFolderTrustUnlocked(root, folder, home))
 }
 
 function clearFolderTrustUnlocked(root: string, folder: string, home: string): boolean {
-  const map = loadForWrite(root)
+  const { map, source } = loadForWrite(root)
   let changed = false
   const cleared: string[] = []
   const raw = resolve(expandHome(folder, home))
@@ -1512,11 +1565,10 @@ function clearFolderTrustUnlocked(root: string, folder: string, home: string): b
     return kept
   })
   if (changed) {
-    saveFolderMap(root, map, edit)
-    // Dual-write: the revocation is completed in trust.yaml for EVERY
-    // cleared entry, applied or name-only (untrustDirectory also removes the
-    // line for the folder as given).
+    // trust.yaml first, as in a set: for EVERY cleared entry, applied or
+    // name-only (untrustDirectory also removes the line for the folder as given).
     for (const p of cleared) removeLegacyTrustEntryUnlocked(root, p, home)
+    saveFolderMap(root, map, edit, source)
   }
   return changed
 }
@@ -1578,11 +1630,12 @@ export function removeLegacyTrustEntry(root: string, folder: string, home: strin
   return locked(root, () => removeLegacyTrustEntryUnlocked(root, folder, home))
 }
 
-function removeLegacyTrustEntryUnlocked(root: string, folder: string, home: string): boolean {
+/** `exact`: only the line with exactly this text. */
+function removeLegacyTrustEntryUnlocked(root: string, folder: string, home: string, exact = false): boolean {
   const file = legacyTrustPath(root)
   if (!existsSync(file)) return false
   const entries = readLegacyTrustEntries(root)
-  const kept = entries.filter(t => !namesSameFolder(t, folder, home))
+  const kept = entries.filter(t => exact ? t !== folder : !namesSameFolder(t, folder, home))
   if (kept.length === entries.length) return false
   atomicWrite(file, yaml.dump({ version: 1, trusted: kept }))
   return true
@@ -1878,7 +1931,11 @@ export function verifyFolderNonce(
   // `$HOME/x`, so a nonce for one folder could write another.
   // `literal` is the write's own: a literal write of `sub?`
   // records the canonical folder, so it is checked against that, not `sub?`.
-  const key = folderEntryKey(folder, home, literal)
+  return verifyNonceForKey(root, nonce, folderEntryKey(folder, home, literal), answer, now, session)
+}
+
+/** {@link verifyFolderNonce} for a writer that has already resolved its folder: it checks and writes the same one. */
+function verifyNonceForKey(root: string, nonce: string, key: string, answer: FolderAnswer, now: number = Date.now(), session?: string): () => void {
   const dir = nonceDir(root)
   if (existsSync(dir) && !isPrivateDir(dir)) throw unusableNonceDir(root)
   for (const f of nonceFileNames(root)) {
