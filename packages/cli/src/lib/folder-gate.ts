@@ -17,6 +17,7 @@ import {
   type Plur,
   type RemoteOnlyStatus,
   folderEscapedPath,
+  plurCommand,
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 
@@ -27,7 +28,7 @@ import { createPlur, type GlobalFlags } from '../plur.js'
 export {
   sessionSettings,
   clearFolderAsk,
-  folderQuoted as quoted,
+  shellArg as quoted,
   folderEscapedPath as escapedPath,
   isFolderAskText,
 } from '@plur-ai/core'
@@ -388,8 +389,7 @@ export function folderReadContext(plur: Plur, explicitScope: string | undefined,
 
 /** The stderr note for a broken map on a CLI read, and no remote leg. */
 function brokenMap(problem: Pick<FolderMapProblem, 'file' | 'problem' | 'fixable' | 'line'>, root: string): FolderReadContext {
-  const store = resolve(root)
-  const cmd = store === resolve(join(homedir(), '.plur')) ? 'plur folders repair' : `plur --path ${JSON.stringify(store)} folders repair`
+  const cmd = plurCommand(['folders', 'repair'], { store: root }) ?? 'plur folders repair (with --path naming your store)'
   const fix = problem.fixable
     ? `Run \`${cmd}\` to see the problem and repair it (it asks first).`
     : `\`${cmd}\` cannot fix it automatically: fix ${problem.line !== undefined ? `line ${problem.line}` : 'the file'} by hand (\`${cmd}\` re-checks it).`

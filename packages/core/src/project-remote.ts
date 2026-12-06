@@ -11,6 +11,7 @@ import { dirname } from 'path'
 import { findProjectConfigPath, readProjectConfigFromPath, type ProjectConfig } from './project-config.js'
 import type { RemoteProjectConfig } from './types.js'
 import { storeSourceOf } from './store-additions.js'
+import { escapedText, plurCommand } from './shell.js'
 
 /** Just the bit of Plur this needs — keeps the helper testable without a store. */
 export interface TrustChecker {
@@ -128,14 +129,35 @@ export function projectRemoteWithheldNotice(url: string): string {
 }
 
 /**
- * The line an adapter shows when remote settings were refused. One wording
- * everywhere, and it always names the directory and the command — a user must
- * never have to guess why recall went quiet.
+ * The trust command a notice tells the user to run, or null when the
+ * directory or the store path has no safe form as a shell argument.
+ * `dir` null prints the `<dir>` placeholder.
+ *
+ * `plur trust <dir>` writes `trust.yaml` in the store the CLI resolves:
+ * `--path`, else `PLUR_PATH`, else `~/.plur`. A hook, plugin or server running
+ * on a different store checks THAT store's file, and the user's shell usually
+ * has none of those set, so the bare command would write a grant the adapter
+ * does not read. So a store that is not the default one is always named.
  */
-export function projectRemoteRefusalNotice(refusedFrom: string): string {
+export function trustCommand(dir: string | null, storageRoot?: string, platform: NodeJS.Platform = process.platform): string | null {
+  return plurCommand(['trust', dir === null ? { placeholder: '<dir>' } : dir], { platform, ...(storageRoot ? { store: storageRoot } : {}) })
+}
+
+/**
+ * The line an adapter shows when remote settings were refused. One wording
+ * everywhere, and it names the directory and what to run — a user must not
+ * have to guess why recall went quiet. The directory is a name a repository
+ * chose, and this line goes into the model's context: outside the command it
+ * is printed only as escaped data (one line, nothing a shell would run), and
+ * the command is {@link trustCommand} for the store the adapter checks, or
+ * words when that directory has no safe command.
+ */
+export function projectRemoteRefusalNotice(refusedFrom: string, storageRoot?: string, platform: NodeJS.Platform = process.platform): string {
+  const cmd = trustCommand(refusedFrom, storageRoot, platform)
   return (
     `[PLUR] Ignored remote memory settings in this project's .plur.yaml — ` +
-    `${refusedFrom} is not a trusted directory, and those settings would send ` +
-    `prompt text to the host they name. If this project is yours, run: plur trust ${refusedFrom}`
+    `${escapedText(refusedFrom)} is not a trusted directory, and those settings would send ` +
+    `prompt text to the host they name. If this project is yours, run: ` +
+    (cmd ?? 'plur trust for that directory, from a terminal (its path cannot be printed as a safe command)')
   )
 }

@@ -1,3 +1,4 @@
+import { scopeArg } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 
@@ -341,7 +342,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       outputText(
         `  Warning: No scope was given. This content matched the shared scope ${routeRefused.scope} ` +
         `(confidence ${routeRefused.confidence}), which unscoped writes are never auto-routed into — ` +
-        `it was stored at ${engram.scope} instead. Pass --scope ${routeRefused.scope} if it belongs to ` +
+        `it was stored at ${engram.scope} instead. Pass --scope ${scopeArg(routeRefused.scope) ?? '<that scope>'} if it belongs to ` +
         `the team, or move it with plur rescope.`,
       )
     }

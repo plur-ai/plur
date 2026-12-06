@@ -344,28 +344,6 @@ anchors:
       - >-
         packages/cli/test/formal-apply-surface-argv.test.ts::leaves every token after `--` verbatim, including
         global-flag lookalikes
-  packages/cli/src/plur.ts#shellWord:
-    kind: guarantee
-    rule: >-
-      A path holding a line break, bidi or zero-width character, or a character a Windows shell would expand, gets no
-      printed command.
-    tests:
-      - >-
-        packages/cli/test/formal-audit-1228c.test.ts::a line-breaking, bidi or zero-width character never gets a
-        command, on any platform
-      - packages/cli/test/formal-audit-1228c.test.ts::a path a Windows shell would expand gets no command
-  packages/cli/src/plur.ts#trustCommand:
-    kind: guarantee
-    rule: >-
-      The trust command a notice prints names the store when it is not the default, so the grant lands where the hook or
-      server checks it.
-    lean:
-      - PlurSpec/Adapters.lean:notice_reaches_checked_store
-    tests:
-      - packages/cli/test/formal-audit-1228c.test.ts::any other store is named with --path, quoted when it needs it
-      - >-
-        packages/cli/test/formal-audit-1228c.test.ts::the offered command, run from a shell without PLUR_PATH, makes the
-        hook honour the directory
   packages/cli/src/plur.ts#value:
     kind: guarantee
     rule: "--path with a missing value, or followed by another flag, is refused instead of falling back to the default store."

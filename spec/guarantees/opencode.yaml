@@ -75,10 +75,6 @@ anchors:
     kind: guarantee
     rule: "A project scope with no file to attribute it to is ignored, not adopted."
     tests: ["packages/opencode/test/scope.test.ts::returns {} and warns when configPath is trusted but null"]
-  packages/opencode/src/scope.ts#shellWord:
-    kind: guarantee
-    rule: "A printed command is never offered for a path holding characters the shell would expand, or a line-break, bidi or zero-width character."
-    none: "no test exercises this copy of the quoting rule"
   packages/opencode/src/scope.ts#trustCommand:
     kind: guarantee
     rule: "The offered trust command names a non-default store with --path, so the grant lands in the store this plugin reads."

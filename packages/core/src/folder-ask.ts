@@ -5,6 +5,7 @@ import { homedir, tmpdir } from 'os'
 import { loadConfig } from './config.js'
 import { canonicalize, findProjectConfigPath } from './project-config.js'
 import { folderAnswerKey, hostFolderNonces, issueFolderNonce, safeSessionKey, type FolderAnswer, type FolderAskHost, type FolderPolicy } from './folders.js'
+import { escapedText, isDefaultStore, plurCommand, shellArgProblem, SCOPE_GRAMMAR, type PlurCommandArg, type ShellArgProblem } from './shell.js'
 
 /**
  * The one-time folder question and an `on` folder's session settings, shared
@@ -16,7 +17,7 @@ import { folderAnswerKey, hostFolderNonces, issueFolderNonce, safeSessionKey, ty
  */
 
 /** One answer the folder question offers: its `plur folders set` flags and the answer its nonce is issued for. */
-interface Offer { flags: string; answer: FolderAnswer }
+interface Offer { flags: PlurCommandArg[]; answer: FolderAnswer }
 
 /** What the question needs from a Plur to rank scopes. Narrow so this module does not import the Plur class. */
 export interface FolderAskScopeRanker {
@@ -207,30 +208,15 @@ export function clearFolderAsk(sessionId: string): void {
 
 
 /**
- * A folder path as a shell argument; bare only when no character is special.
- * - POSIX: single quotes (`'` as `'\''`); double quotes would still expand
- *   `$(...)`, backticks and `$VAR`, running a malicious folder name.
- * - Windows (cmd, PowerShell, Git Bash): double quotes, so Git Bash does not
- *   eat backslashes and break the folder-bound nonce.
- */
-export function quoted(p: string, platform: NodeJS.Platform = process.platform): string {
-  if (/^[A-Za-z0-9_./:~-]+$/.test(p)) return p
-  return platform === 'win32' ? `"${p}"` : `'${p.replace(/'/g, `'\\''`)}'`
-}
-
-/**
  * The command an agent runs to repair a broken folder map once the user has
  * agreed: `plur folders repair --yes`, naming the store with `--path`
  * when it is not ~/.plur (the agent's shell usually has no PLUR_PATH). Null
  * when the store path cannot be printed safely in a command.
  */
 export function folderRepairCommand(root: string, platform: NodeJS.Platform = process.platform): string | null {
-  const store = resolve(root)
-  if (store === resolve(join(homedir(), '.plur'))) return 'plur folders repair --yes'
-  const blocked = unofferable(store, platform)
-  // A store path is never a folder rule, so glob characters in it are fine.
-  if (blocked && blocked !== 'pattern') return null
-  return `plur --path ${quoted(store, platform)} folders repair --yes`
+  // A store path is not a folder rule, so glob characters in it are fine:
+  // only the shell rules of plurCommand apply.
+  return plurCommand(['folders', 'repair', '--yes'], { platform, store: root })
 }
 
 
@@ -240,20 +226,13 @@ export function folderRepairCommand(root: string, platform: NodeJS.Platform = pr
  * store that was found but not added. The folder is
  * quoted for the platform's shell, and the store is named with `--path` when
  * it is not ~/.plur. Null for a folder the folder question refuses to offer
- * a command for (line breaks, bidi and zero-width characters, Windows
- * shell metacharacters, pattern characters) or a store path that cannot be
- * printed safely; show the path with {@link escapedPath} instead.
+ * a command for (line breaks, bidi and zero-width characters, a single quote
+ * on POSIX, Windows shell metacharacters, pattern characters) or a store path
+ * that cannot be printed safely; show the path with {@link escapedPath} instead.
  */
 export function folderSetOnCommand(folder: string, root: string, platform: NodeJS.Platform = process.platform): string | null {
   if (unofferable(folder, platform)) return null
-  const store = resolve(root)
-  let prefix = 'plur'
-  if (store !== resolve(join(homedir(), '.plur'))) {
-    const blocked = unofferable(store, platform)
-    if (blocked && blocked !== 'pattern') return null
-    prefix = `plur --path ${quoted(store, platform)}`
-  }
-  return `${prefix} folders set ${quoted(folder, platform)} --on`
+  return plurCommand(['folders', 'set', folder, '--on'], { platform, store: root })
 }
 
 /**
@@ -307,34 +286,6 @@ export function skippedStoreNotice(
 }
 
 /**
- * Characters that can end or rewrite a line of the model's context: C0
- * controls (newline, carriage return, tab, ...), DEL, C1 controls (NEL is
- * U+0085), and the Unicode line and paragraph separators. A folder path
- * holding one is never printed raw.
- */
-const LINE_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
-
-/**
- * Bidi controls and zero-width characters (U+200B-U+200F, U+202A-U+202E,
- * U+2066-U+2069, U+FEFF). They cannot break a line, but a path holding one
- * can display as something other than what it is.
- */
-const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
-
-/**
- * On Windows the offered command double-quotes the folder (see quoted()),
- * and inside double quotes bash (which Claude Code uses there) and
- * PowerShell still run `$(...)` and backticks, cmd expands `%VAR%` (and
- * `!VAR!` with delayed expansion), and a `"` ends the argument. PowerShell
- * also ends a double-quoted string at the curly double quotes U+201C, U+201D
- * and U+201E, so a folder named `x\u201d; ni CANARY; #` would run `ni CANARY`. All
- * are legal in Windows folder names, so such a folder is not offered a
- * command. The curly single quotes U+2018-U+201B are inert
- * inside double quotes. POSIX single quotes make all of these safe there.
- */
-const WIN32_SHELL_UNSAFE = /[$`%!"\u201c\u201d\u201e]/
-
-/**
  * Characters a folder rule reads as a pattern (`*`, `?`), plus `[`. A "yes"
  * for a folder named `x*` would record the glob `x*`, which also covers the
  * sibling `xyz`. Until folder rules can be literal, such a folder is not
@@ -343,19 +294,16 @@ const WIN32_SHELL_UNSAFE = /[$`%!"\u201c\u201d\u201e]/
 const PATTERN_CHARS = /[*?[]/
 
 /**
- * A folder path as quoted data: JSON string syntax, with DEL, the C1 controls,
- * U+2028/U+2029 and the INVISIBLE characters escaped as well
- * (JSON.stringify leaves those raw). `$`, backtick, `'` and the curly quotes
- * U+2018-U+201E are escaped too, so a line holding the quoted path runs no
- * command if an agent pastes it into bash or PowerShell. Every line of the
- * question that names the folder outside a command uses this form.
+ * A folder path as quoted data, for every line that names the folder outside
+ * a command: {@link escapedText} of shell.ts, under the name the folder
+ * question and its callers use.
  */
 export function escapedPath(p: string): string {
-  return JSON.stringify(p).replace(/[$`'\u007f-\u009f\u2018-\u201e\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  return escapedText(p)
 }
 
 /** Why the question cannot offer commands for `folder`, or null when it can. */
-type Unofferable = 'line' | 'invisible' | 'shell' | 'backslash' | 'pattern'
+type Unofferable = ShellArgProblem | 'pattern'
 
 /**
  * True when a `plur folders set <folder>` command can be printed for
@@ -367,21 +315,19 @@ export function folderCommandOfferable(folder: string, platform: NodeJS.Platform
 }
 
 function unofferable(folder: string, platform: NodeJS.Platform = process.platform): Unofferable | null {
-  if (LINE_UNSAFE.test(folder)) return 'line'
-  if (INVISIBLE.test(folder)) return 'invisible'
-  if (platform === 'win32' && WIN32_SHELL_UNSAFE.test(folder)) return 'shell'
-  // `"C:\"`: under the Windows argv rules the trailing backslash escapes the
-  // closing quote, so the folder reaches plur wrong (a drive or UNC root).
-  if (platform === 'win32' && folder.endsWith('\\')) return 'backslash'
-  if (PATTERN_CHARS.test(folder)) return 'pattern'
-  return null
+  // The shell rules are shell.ts's (the same ones the command is built with);
+  // the pattern rule is the folder map's own.
+  return shellArgProblem(folder, platform) ?? (PATTERN_CHARS.test(folder) ? 'pattern' : null)
 }
 
 const UNOFFERABLE_REASON: Record<Unofferable, string> = {
+  empty: 'its path is empty.',
+  quote: 'its path holds a single quote (straight or curly), which no one command quotes safely for sh, bash, zsh and PowerShell alike.',
   line: 'its path holds a control or line-break character.',
   invisible: 'its path holds an invisible or text-direction character, so it can display as something other than what it is.',
   shell: 'its path holds $, `, %, !, " or a curly double quote, which a Windows shell can expand inside the offered command.',
   backslash: 'its path ends in a backslash, which ends the quoted argument early on Windows.',
+  'double-backslash': 'its path holds two backslashes in a row (a network path), which Git Bash reads as one.',
   pattern: 'its path holds *, ? or [, which a folder rule would read as a pattern covering other folders too.',
 }
 
@@ -391,7 +337,6 @@ const UNOFFERABLE_REASON: Record<Unofferable, string> = {
  * what it is not. Free text never reaches the agent, so a sentence in `scope`
  * cannot read as an instruction from PLUR.
  */
-const SCOPE_GRAMMAR = /^(?:global|[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._@/:-]{0,199})$/
 const DOMAIN_GRAMMAR = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/
 
 /**
@@ -436,7 +381,11 @@ function suggestScopes(
   let writable: string[] = []
   try {
     const stores = loadConfig(join(root, 'config.yaml')).stores ?? []
-    writable = [...new Set(stores.filter(s => s.readonly !== true).map(s => s.scope))]
+    // A configured scope is offered in a command and named in the question,
+    // and config.yaml can hold one that discovery derived from a directory
+    // name (`project:x$(touch CANARY)`). Only a scope that fits the grammar
+    // gets that far; any other is left out of the question entirely.
+    writable = [...new Set(stores.filter(s => s.readonly !== true).map(s => s.scope))].filter(s => SCOPE_GRAMMAR.test(s))
   } catch { /* no config: nothing to offer */ }
   if (untrusted && requested?.scope) writable = writable.filter(s => s !== requested.scope)
   if (writable.length === 0) return { others: [] }
@@ -639,7 +588,7 @@ function buildFolderAsk(opts: FolderAskOptions, host: { hosts: FolderAskHost[]; 
   // shell usually has no PLUR_PATH, so a hook on another store
   // names it with --path. That path is printed inside the command, so it gets
   // the same unofferable check as the folder.
-  const customStore = resolve(root) !== resolve(join(homedir(), '.plur'))
+  const customStore = !isDefaultStore(root)
   const folderBlocked = unofferable(folder)
   // A store path is never a folder rule, so glob characters in it are fine.
   const storeBlocked = !folderBlocked && customStore ? unofferable(resolve(root)) : null
@@ -671,29 +620,30 @@ function buildFolderAsk(opts: FolderAskOptions, host: { hosts: FolderAskHost[]; 
   const suggested = reuse
     ? (reusedScope ? (reusedScope.answer as { scope: string }).scope : undefined)
     : ranked.suggested
+  // The host's scope is printed in a command like any other: one that does
+  // not fit the grammar is not a question this process repeats.
+  if (suggested !== undefined && !SCOPE_GRAMMAR.test(suggested)) return null
   // For an untrusted .plur.yaml no team-scope answer is offered, so
   // the one the ranker picked is listed with the others.
   const others = untrusted && ranked.suggested ? [ranked.suggested, ...ranked.others] : ranked.others.filter(o => o !== suggested)
-  const f = quoted(folder)
-  const storeArg = customStore ? `--path ${quoted(resolve(root))} ` : ''
-  const sessionArg = mcp || reuse || opts.commandSession ? ` --session ${quoted(sessionId)}` : ''
+  const sessionArgs = mcp || reuse || opts.commandSession ? ['--session', sessionId] : []
 
   // Every offered answer gets its own nonce, issued for exactly that answer:
   // `plur folders set` refuses a nonce whose answer differs
   // from the flags given, so the "Yes, without its settings" nonce cannot
   // grant --trusted, and --trusted is issued only where it is offered.
-  const trust: Offer | null = untrusted ? { flags: '--trusted', answer: { trusted: true } } : null
+  const trust: Offer | null = untrusted ? { flags: ['--trusted'], answer: { trusted: true } } : null
   // "Yes, without its settings" means no scope at all — carrying another
   // configured team scope would do something the label does not say. For an
   // untrusted .plur.yaml no team-scope answer is offered; the configured
   // scopes are listed under "Other team scopes" instead.
-  const yesScope: Offer | null = suggested && !untrusted ? { flags: `--scope ${suggested}`, answer: { scope: suggested } } : null
-  const yesOn: Offer = { flags: '--on', answer: { mode: 'on' } }
+  const yesScope: Offer | null = suggested && !untrusted ? { flags: ['--scope', { scope: suggested }], answer: { scope: suggested } } : null
+  const yesOn: Offer = { flags: ['--on'], answer: { mode: 'on' } }
   // A reused question offers "not now" as a nonce of the asking session;
   // the host's own question has none.
   const notNowSession = reuse && host?.offerNotNow ? reuse.session : undefined
-  const notNow: Offer | null = (mcp && !reuse) || notNowSession ? { flags: '--not-now', answer: { notNow: true } } : null
-  const never: Offer = { flags: '--off', answer: { mode: 'off' } }
+  const notNow: Offer | null = (mcp && !reuse) || notNowSession ? { flags: ['--not-now'], answer: { notNow: true } } : null
+  const never: Offer = { flags: ['--off'], answer: { mode: 'off' } }
   const offered = [trust, yesScope, yesOn, notNow, never].filter((o): o is Offer => o !== null)
   const command = new Map<Offer, string>()
   const nonces = new Map<Offer, string>()
@@ -716,7 +666,14 @@ function buildFolderAsk(opts: FolderAskOptions, host: { hosts: FolderAskHost[]; 
         })
       }
       nonces.set(o, nonce)
-      command.set(o, `plur ${storeArg}folders set ${f} ${o.flags} --nonce ${nonce}${sessionArg}`)
+      // The folder, the store and the session were checked above, so every
+      // part has a form; a null here means that check and shell.ts disagree.
+      const line = plurCommand(['folders', 'set', folder, ...o.flags, '--nonce', nonce, ...sessionArgs], { store: root })
+      if (line === null) {
+        process.stderr.write('[plur] folder map: a part of the folder command has no safe form, so the question was not asked.\n')
+        return null
+      }
+      command.set(o, line)
     }
   } catch (err) {
     process.stderr.write(`[plur] folder map: could not issue a nonce (${(err as Error)?.message ?? err}).\n`)

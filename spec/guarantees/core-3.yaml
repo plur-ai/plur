@@ -564,6 +564,41 @@ anchors:
       - >-
         packages/core/test/formal-apply-core-no-session.test.ts::refuses to register a scope under NO_SESSION (it can
         never be read back)
+  packages/core/src/shell.ts#escapedText:
+    kind: guarantee
+    rule: >-
+      Untrusted text named outside a command (a folder path, a file name, a repository value) is never printed raw:
+      line-breaking, invisible and shell-active characters are escaped, so it cannot start a line of its own or run
+      when pasted.
+    tests:
+      - packages/core/test/shell.test.ts::escapes what JSON leaves raw and what a shell would run
+      - >-
+        packages/cli/test/folder-safety-1588.test.ts::a folder name with a line break gets its path escaped and no
+        command
+      - packages/core/test/shell-callers.test.ts::names the folder as escaped data, on one line
+  packages/core/src/shell.ts#plurCommand:
+    kind: guarantee
+    rule: >-
+      A printed plur command is whole or absent: when the store or any argument has no exact form, or a scope does not
+      fit the scope grammar, there is no command at all, never one with a part left out or guessed.
+    tests:
+      - packages/core/test/shell.test.ts::is null when any argument cannot be quoted, never a partial line
+      - packages/core/test/shell.test.ts::a scope argument must fit the scope grammar and is quoted like any other
+      - packages/core/test/shell.test.ts::a store that cannot be quoted gives no command
+  packages/core/src/shell.ts#shellArg:
+    kind: guarantee
+    rule: >-
+      A value becomes a shell argument only in a form that reaches the program byte for byte in every shell it may be
+      pasted into; a value with no such form gets null, never a best-effort string.
+    tests:
+      - "packages/core/test/shell.test.ts::shellArg: the exact form, or null, for every hostile value"
+      - "packages/core/test/shell.test.ts::POSIX: every offered form reaches the program byte for byte in sh and bash"
+  packages/core/src/shell.ts#shellArgProblem:
+    kind: guarantee
+    rule: shellArg returns null for exactly the values shellArgProblem names a problem for, on every platform.
+    tests:
+      - packages/core/test/shell.test.ts::shellArg is null exactly when there is a problem
+      - packages/core/test/shell.test.ts::names why a value has no safe form
   packages/core/src/storage-adapter.ts#(module):
     kind: guarantee
     rule: >-

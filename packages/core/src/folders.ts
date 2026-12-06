@@ -12,7 +12,8 @@ import { resolveProjectRemoteFromConfig } from './project-remote.js'
 import { isSharedScope } from './scope-util.js'
 import { isLocalOnlyScope } from './scope-target.js'
 import { renderFolderMapText, surgicalFolderMapText } from './folder-map-text.js'
-import { escapedPath, folderCommandOfferable, quoted } from './folder-ask.js'
+import { escapedPath, folderCommandOfferable } from './folder-ask.js'
+import { plurCommand, scopeArg } from './shell.js'
 import { resolveScopeTarget } from './store-resolver.js'
 import { loadConfig } from './config.js'
 import { resolvePinningConfig, type StoreEntry } from './schemas/config.js'
@@ -341,8 +342,9 @@ function readMapText(file: string): null | { text: string; utf8: boolean } | { u
  * folder as undecided and touch no memory), and the command that fixes it.
  */
 function pausedUntilFixed(root: string, fault: { fixable?: boolean; line?: number }): string {
-  const store = resolve(root)
-  const cmd = store === resolve(join(homedir(), '.plur')) ? 'plur folders repair' : `plur --path ${JSON.stringify(store)} folders repair`
+  // Null for a store path with no safe form: the command is then named
+  // without it, and the reader supplies their own --path.
+  const cmd = plurCommand(['folders', 'repair'], { store: root }) ?? 'plur folders repair (with --path naming your store)'
   const paused = 'PLUR memory is paused in every folder until the map is fixed.'
   if (fault.fixable === true) return `${paused} Run \`${cmd}\` to see the problem and repair it (it asks first).`
   // Repair cannot fix this file: say what to do instead of sending the
@@ -1021,7 +1023,9 @@ function describeAnswer(a: FolderAnswer | undefined | null): string {
   if ('notNow' in a) return '--not-now'
   const parts: string[] = []
   if (a.mode === 'remote-only') parts.push('--remote-only')
-  if (a.scope !== undefined) parts.push(`--scope ${a.scope}`)
+  // A scope that does not fit the grammar is not echoed: it came from a
+  // command line or a nonce file, and this text is shown to an agent.
+  if (a.scope !== undefined) parts.push(`--scope ${scopeArg(a.scope) ?? '<scope>'}`)
   else if (a.mode !== undefined && a.mode !== 'remote-only') parts.push(`--${a.mode}`)
   if (a.trusted === true) parts.push('--trusted')
   if (a.trusted === false) parts.push('--no-trusted')
@@ -1337,7 +1341,7 @@ function setFolderEntryUnlocked(root: string, folder: string, change: FolderChan
           `${escapedPath(change.scope)} is not served by a remote store (a url store in config.yaml), and ` +
           `${escapedPath(folder)} is remote-only, so its memory would have nowhere to go; nothing was changed. ` +
           (folderCommandOfferable(folder)
-            ? `To keep memory on this machine there instead, say so: plur folders set ${quoted(folder)} --on.`
+            ? `To keep memory on this machine there instead, say so: ${plurCommand(['folders', 'set', folder, '--on'])}.`
             : 'To keep memory on this machine there instead, change its entry to plur: on (plur folders list).'))
       }
     // `--scope` alone means on, written as a literal `plur: on`: the

@@ -1,3 +1,4 @@
+import { plurCommand } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { parseTrustArgs } from './trust.js'
@@ -50,7 +51,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   if (coveringAncestor !== null) {
     outputText(
       `${dir} has no trust grant of its own, but is STILL TRUSTED — covered by ${coveringAncestor}. ` +
-      `To actually revoke it, run: plur untrust ${coveringAncestor}`,
+      `To actually revoke it, run: ${plurCommand(['untrust', coveringAncestor]) ?? 'plur untrust for that folder'}`,
     )
   } else {
     outputText(`${dir} was not trusted.`)

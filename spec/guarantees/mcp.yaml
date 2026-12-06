@@ -350,12 +350,6 @@ anchors:
       - >-
         packages/mcp/test/formal-apply-surface-session.test.ts::two sessions open, id-less inject: core receives
         NO_SESSION
-  packages/mcp/src/tools.ts#_shellWord:
-    kind: guarantee
-    rule: >-
-      A printed command is never offered for a path holding characters the shell would expand, or a line-break, bidi or
-      zero-width character.
-    none: no test exercises this copy of the quoting rule
   packages/mcp/src/tools.ts#_warnedUntrustedConfigs:
     kind: guarantee
     rule: >-
@@ -584,7 +578,8 @@ anchors:
   packages/mcp/src/tools.ts#folderOnCommand:
     kind: guarantee
     rule: The command to turn memory back on names a non-default store with --path, so it changes the map this server reads.
-    none: no test checks --path in the turn-on command
+    tests:
+      - "packages/mcp/test/shell-callers.test.ts::trustCommand and folderOnCommand are the module's lines"
   packages/mcp/src/tools.ts#FolderScopeContext:
     kind: guarantee
     rule: Cached server status is for the policy the gate admitted, never derived from the process folder.

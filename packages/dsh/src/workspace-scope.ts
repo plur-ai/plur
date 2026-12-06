@@ -124,20 +124,30 @@ export function trustedWorkspaceScope(
 }
 
 /**
- * One argument of a printed command, or null when it cannot be quoted safely:
- * POSIX single quotes;
- * Windows double quotes, refused for $, backtick, %, ! and the curly double
- * quotes, which PowerShell and cmd expand; never a line-breaking, bidi or
- * zero-width character.
+ * One argument of a printed command, or null when no form of it is exact:
+ * a command is never offered for a value a shell would expand or change.
+ * The rule is core's (`@plur-ai/core` shell.ts `shellArg`); this is a copy,
+ * because this file must name a remedy when the engine did not load or is too
+ * old to have one. `test/trust-command-parity.test.ts` holds the copy to
+ * core's answer for every value.
+ * - no line-breaking, control, bidi or zero-width character, and not empty;
+ * - bare only for characters no shell reads specially (on Windows also a `~`
+ *   inside a word);
+ * - POSIX: single quotes, and no command for a straight or curly single
+ *   quote, which sh and PowerShell read differently;
+ * - Windows: double quotes, and no command for $, backtick, %, !, a double
+ *   quote (straight or curly), a trailing backslash or two backslashes in a
+ *   row, which cmd, PowerShell or Git Bash would expand or change.
  */
 function shellWord(s: string, platform: NodeJS.Platform = process.platform): string | null {
+  if (s === '') return null
   if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(s)) return null
-  if (/^[A-Za-z0-9_@+=:,./~-]+$/.test(s)) return s
   if (platform === 'win32') {
-    if (/[$`%!"\u201c\u201d\u201e]/.test(s) || s.endsWith('\\')) return null
-    return `"${s}"`
+    if (/[$`%!"\u201c\u201d\u201e]/.test(s) || s.endsWith('\\') || s.includes('\\\\')) return null
+    return /^[A-Za-z0-9_./:-][A-Za-z0-9_./:~-]*$/.test(s) ? s : `"${s}"`
   }
-  return `'${s.replace(/'/g, `'\\''`)}'`
+  if (/['\u2018-\u201b]/.test(s)) return null
+  return /^[A-Za-z0-9_./:-]+$/.test(s) ? s : `'${s}'`
 }
 
 /**

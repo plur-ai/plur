@@ -2,7 +2,7 @@ import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { createInterface } from 'readline'
 import {
-  FolderMapError, folderMapProblem, repairFolderMap, folderRepairCommand, folderQuoted,
+  FolderMapError, folderMapProblem, repairFolderMap, plurCommand, isDefaultStore,
   type FolderChange, type FolderEntry, type FolderMapIssue, type FolderMapProblem,
 } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
@@ -170,9 +170,9 @@ export async function connectRepository(
   try { policy = plur.pinPolicyFor('agent') } catch { /* fail-safe wording */ }
   const notes = [
     ...stores.withheld.map(s => `This folder's store was not connected: ${s.path}. Under pinning.agents ${policy} only the owner adds a store; `
-      + `the owner can connect it in a terminal with: plur stores add ${s.path} ${s.scope}`),
+      + `the owner can connect it in a terminal with: ${plurCommand(['stores', 'add', s.path, { scope: s.scope }]) ?? 'plur stores add <path> <scope>'}`),
     ...(remote.withheld ? [`The server this folder's .plur.yaml names was not connected: ${remote.withheld}. Under pinning.agents ${policy} only the owner adds a server; `
-      + `the owner can connect it in a terminal with: plur trust ${folder}, or plur login ${remote.withheld}`] : []),
+      + `the owner can connect it in a terminal with: ${plurCommand(['trust', folder]) ?? 'plur trust <this folder>'}, or ${plurCommand(['login', remote.withheld]) ?? 'plur login <server>'}`] : []),
   ]
   const lines = [
     ...stores.connected.map(s => `Connected this folder's store: ${s.path} (${s.scope})`),
@@ -294,9 +294,12 @@ export function fail(err: unknown, json: boolean): never {
  */
 export function repairCommandFor(flags: GlobalFlags): string {
   if (!flags.path) return 'plur folders repair'
-  const agent = folderRepairCommand(flags.path)
-  if (agent === null) return 'plur folders repair (with --path naming your store)'
-  return agent.startsWith('plur --path ') ? agent.replace(/ --yes$/, '') : `plur --path ${folderQuoted(flags.path)} folders repair`
+  // The user gave --path, so the command names it even when it is ~/.plur
+  // (which plurCommand's own store rule would leave out).
+  const named = isDefaultStore(flags.path)
+    ? plurCommand(['--path', flags.path, 'folders', 'repair'])
+    : plurCommand(['folders', 'repair'], { store: flags.path })
+  return named ?? 'plur folders repair (with --path naming your store)'
 }
 
 /** What to do about a broken map, in one sentence (the CLI form of the offer). */

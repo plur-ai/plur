@@ -82,7 +82,7 @@ export { pendingStoreLockOps, publishLockFileSync, takeOverLockSync, EMPTY_LOCK_
 // out-of-package adapters (@plur-ai/opencode) take the capability and the gate
 // together rather than copying one without the other. See project-remote.ts.
 export {
-    projectRemoteRefusalNotice, projectRemoteWithheldNotice, resolveProjectRemote,
+    projectRemoteRefusalNotice, projectRemoteWithheldNotice, resolveProjectRemote, trustCommand,
     resolveProjectRemoteFromConfig, type ProjectRemote,
     type TrustChecker
 } from './project-remote.js'
@@ -117,12 +117,18 @@ export {
 // The one-time folder question and an `on` folder's session settings,
 // shared by the CLI's editor hooks and the opencode plugin. See folder-ask.ts.
 export {
-    claimSkippedStoreHint, clearFolderAsk, folderAsk, folderAskOnce, escapedPath as folderEscapedPath, folderMarkerDir, quoted as folderQuoted, folderRepairCommand,
+    claimSkippedStoreHint, clearFolderAsk, folderAsk, folderAskOnce, escapedPath as folderEscapedPath, folderMarkerDir, folderRepairCommand,
     folderSetOnCommand, hostFolderAsk, isFolderAskText, sessionSettings, skippedStoreHintClaimed, skippedStoreHintLine,
     skippedStoreNotice, type FolderAsk,
     type FolderAskAnswer, type FolderAskOptions,
     type FolderAskScopeRanker
 } from './folder-ask.js'
+// Shell arguments and `plur …` command lines: the one implementation. Also
+// published on its own as `@plur-ai/core/shell`. See shell.ts.
+export {
+    escapedText, isBareShellWord, isDefaultStore, isDisplaySafeText, plurCommand, scopeArg, shellArg, shellArgProblem, SCOPE_GRAMMAR,
+    type PlurCommandArg, type PlurCommandOptions, type ShellArgProblem, type ShellOptions
+} from './shell.js'
 export { generateGuardrails } from './guardrails.js'
 // Shared memory system-prompt renderer: one
 // implementation so @plur-ai/claw and @plur-ai/opencode render the PLUR

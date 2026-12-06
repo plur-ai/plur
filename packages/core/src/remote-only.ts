@@ -6,7 +6,8 @@
  * private write, content the sensitivity guard would demote) is refused, with
  * nothing written or sent.
  */
-import { escapedPath, quoted, folderCommandOfferable } from './folder-ask.js'
+import { escapedPath, folderCommandOfferable } from './folder-ask.js'
+import { plurCommand } from './shell.js'
 
 /** A Plur instance's binding to a remote-only folder. */
 export interface RemoteOnlyBinding {
@@ -105,8 +106,8 @@ export function remoteOnlyRefusalMessage(
     ? scope ? ` Save it without a scope (it goes to ${name(scope)}) or to another team scope.` : ''
     : ''
   const change = folderCommandOfferable(folder)
-    ? ` To keep memory on this machine here instead, change the folder: plur folders set ${quoted(folder)} --on ` +
-      `(or plur folders rm ${quoted(folder)}).`
+    ? ` To keep memory on this machine here instead, change the folder: ${plurCommand(['folders', 'set', folder, '--on'])} ` +
+      `(or ${plurCommand(['folders', 'rm', folder])}).`
     : ' To keep memory on this machine here instead, the user changes this folder\'s entry by hand (plur folders list); ' +
       'its path cannot be printed safely in a command.'
   return `${where} ${why[refusal]}${fix}${change}`

@@ -51,8 +51,13 @@ const POSIX_ONLY = [
   '/home/x/"quoted" \\ back',
 ]
 
+// 0.25.0 (#1498): a POSIX path holding a single quote gets no command at all.
+// The sh form of it ('\'') runs something else in PowerShell, which a macOS
+// or Linux agent may use, and PLUR cannot tell which shell will run the line.
+const POSIX_NO_COMMAND = ["/home/x/it's here", "/home/x/it's $(touch pwned)"]
+
 describe('quoted(): the folder in the printed "yes" command reaches plur unchanged', () => {
-  it.skipIf(!posix).each([...PATHS, ...POSIX_ONLY])('POSIX sh: %s', (path) => {
+  it.skipIf(!posix).each([...PATHS, ...POSIX_ONLY].filter(p => !POSIX_NO_COMMAND.includes(p)))('POSIX sh: %s', (path) => {
     const cwd = mkdtempSync(join(tmpdir(), 'plur-quote-'))
     try {
       const argv = argvThroughSh(`plur folders set ${quoted(path, 'darwin')} --on --nonce 0123`, cwd)
@@ -66,7 +71,8 @@ describe('quoted(): the folder in the printed "yes" command reaches plur unchang
 
   it('POSIX: anything but a safe bare token goes in single quotes', () => {
     expect(quoted('/home/x/$(touch pwned)', 'linux')).toBe("'/home/x/$(touch pwned)'")
-    expect(quoted("/home/x/it's", 'darwin')).toBe("'/home/x/it'\\''s'")
+    expect(quoted("/home/x/it's", 'darwin')).toBeNull()
+    for (const path of POSIX_NO_COMMAND) expect(quoted(path, 'darwin')).toBeNull()
     expect(quoted('/home/x/proj', 'darwin')).toBe('/home/x/proj')
   })
 

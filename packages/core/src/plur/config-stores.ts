@@ -12,6 +12,7 @@ import { PersonalScopeTakenError, registerServerEntry, SignInHeldError, withoutR
 import { IndexedStorage } from '../storage-indexed.js'
 import { classifyStoreDuplicates, removePrimaryStoreEntries } from '../store-duplicates.js'
 import { collapseExpandedStores, identityBaseOf, isSafeScopeName, isServerStoreEntry, safeOrigin, serverEntryIdentities } from '../store-expand.js'
+import { scopeArg } from '../shell.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
 import { isLoopback } from '../device-sign-in.js'
 import { withLock } from '../file-lock.js'
@@ -598,7 +599,9 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     if (!isRemote && options?.requireConfiguredPath === true) {
       throw new AddRemoteStoreError('owner_required',
         `registering a new path store is reserved for the owner. Nothing was changed. ` +
-        `The owner runs \`plur stores add ${/^[A-Za-z0-9._~/-]{1,500}$/.test(storePath) ? storePath : '<path>'} ${scope}\` in a terminal; ` +
+        // The path keeps its own bare-or-placeholder rule (a `~/` path must
+        // stay unquoted for the shell to expand it); the scope is the module's.
+        `The owner runs \`plur stores add ${/^[A-Za-z0-9._~/-]{1,500}$/.test(storePath) ? storePath : '<path>'} ${scopeArg(scope) ?? '<scope>'}\` in a terminal; ` +
         `after that, this store can be used here.`)
     }
 
@@ -798,7 +801,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
         if (decision !== 'allow') throw new PinDeniedError(null, 'stores.add', storeRegistrationRefusal(decision))
         throw new AddRemoteStoreError('owner_required',
           `registering a new server is reserved for the owner. Nothing was changed. ` +
-          `The owner runs \`plur stores add --url ${safeOrigin(opts.url)} --scope ${/^[A-Za-z0-9][A-Za-z0-9:._@/-]{0,199}$/.test(opts.scope) ? opts.scope : '<scope>'}\` in a terminal; ` +
+          `The owner runs \`plur stores add --url ${safeOrigin(opts.url)} --scope ${scopeArg(opts.scope) ?? '<scope>'}\` in a terminal; ` +
           `after that, scopes and keys for that server can be added here.`)
       }
     }

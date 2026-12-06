@@ -882,14 +882,7 @@ anchors:
       - >-
         packages/cli/test/folder-ask-unsafe-paths.test.ts::repo/x* with an untrusted .plur.yaml: no command, no nonce,
         nothing written, sibling repo/xyz unaffected
-  packages/core/src/folder-ask.ts#LINE_UNSAFE:
-    kind: guarantee
-    rule: A folder path containing a line-ending or line-rewriting character is never printed raw into the agent's context.
-    tests:
-      - >-
-        packages/cli/test/folder-safety-1588.test.ts::a folder name with a line break gets its path escaped and no
-        command
-  packages/core/src/folder-ask.ts#SCOPE_GRAMMAR:
+  packages/core/src/folder-ask.ts#DOMAIN_GRAMMAR:
     kind: guarantee
     rule: >-
       Free text from an untrusted repository settings file never reaches the agent through the folder question; only
