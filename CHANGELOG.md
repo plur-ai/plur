@@ -19,8 +19,30 @@
   and team saves that were already waiting in the queue are held and shown as
   needing action. Send them with the `--include-private` forms above.
 
+- **A forgotten memory's text is no longer returned by any read.** `plur_get`
+  and core's `getById` / `getByIds` report it as not found. Contradiction
+  listings and warnings, `plur_history` and the cached profile no longer quote
+  it, and a provenance record of it carries no statement. Core code that needs
+  the stored row to change it uses `rowForChange`.
+- **A push to a shared repository leaves forgotten memories out**, so teammates
+  lose them on their next pull. Text already in that repository's git history
+  stays there. A personal repository is your backup and keeps the row.
+
 ### Fixed
 
+- **A search result says when a memory is waiting for review or was replaced.**
+  `plur_recall`, `plur_similarity_search`, `plur recall`, `plur list`,
+  `plur similarity-search`, Claw's recall and the dsh `plur_recall` tool show
+  `[waiting for review]` and `[replaced by <id>]`; JSON results carry `marks`
+  and `replaced_by`.
+- **A pack no longer ships drafts or replaced memories.** The export result
+  lists what was left out under `not_served`.
+- **An expired memory no longer comes back from hybrid search on a store that
+  searches for itself**, and expired rows no longer use up the result limit of
+  a meaning search. `similaritySearch` accepts the permitted-scopes list.
+- **A live result from a team server respects its expiry date**, and a team
+  memory whose review state or replacement link cannot be read is dropped
+  instead of shown as an ordinary one.
 - **`plur verify` no longer accepts an edited history whose hashes were
   removed.** An event with no hash after the chain began is a break
   (`unchained_after_chain`). If an older PLUR wrote to the store, accept those

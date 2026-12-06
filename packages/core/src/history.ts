@@ -1154,6 +1154,36 @@ export function readHistoryForEngram(root: string, engramId: string | ReadonlySe
   return events
 }
 
+/** Event fields that hold a memory's words (or a failure report about them). */
+const HISTORY_TEXT_FIELDS = ['statement', 'new_statement', 'old_statement', 'incoming_preview', 'failure_context'] as const
+
+/** Other memories an event's text can quote: the replacement, and the other side of a contradiction. */
+export function historyQuotes(event: HistoryEvent): string[] {
+  return [event.data?.superseded_by, event.data?.engram_b].filter((id): id is string => typeof id === 'string')
+}
+
+/**
+ * Events as they may be shown: the words of a forgotten memory are left out and
+ * the event says so (`text_withheld`). What happened, when and why stays. A
+ * near-duplicate event quotes a memory it does not name, so its text is left
+ * out in every case. The log on disk is unchanged; the hash on a shortened
+ * event is the stored event's.
+ */
+export function withoutForgottenText(events: readonly HistoryEvent[], forgotten: ReadonlySet<string>): HistoryEvent[] {
+  return events.map(event => {
+    const own = forgotten.has(event.engram_id)
+    const quoted = historyQuotes(event).some(id => forgotten.has(id))
+    const drop = new Set<string>(own ? HISTORY_TEXT_FIELDS : [])
+    if (quoted) drop.add('new_statement')
+    if (event.event === 'dedup_near_duplicate') drop.add('statement')
+    // The judge's reason can quote either side.
+    if (event.event === 'contradiction_detected' && (own || quoted)) drop.add('reason')
+    const kept = Object.entries(event.data ?? {}).filter(([k]) => !drop.has(k))
+    if (kept.length === Object.keys(event.data ?? {}).length) return event
+    return { ...event, data: { ...Object.fromEntries(kept), text_withheld: true } }
+  })
+}
+
 /**
  * Every `engram_rekeyed` rename already in the log, as `from\0to` keys — ONE
  * pass over all months, for any number of renames (a per-rename

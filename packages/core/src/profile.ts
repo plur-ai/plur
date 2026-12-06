@@ -8,6 +8,8 @@ export interface ProfileCache {
   generated_at: string
   engram_count: number
   dirty: boolean
+  /** The memories the profile was written from. Absent in a cache from before this was kept. */
+  engram_ids?: string[]
 }
 
 const PROFILE_PROMPT = `You are analyzing a user's memory engrams to create a brief cognitive profile.
@@ -35,6 +37,17 @@ export function loadProfileCache(storagePath: string): ProfileCache | null {
 
 export function saveProfileCache(storagePath: string, cache: ProfileCache): void {
   fs.writeFileSync(getCachePath(storagePath), JSON.stringify(cache, null, 2))
+}
+
+/**
+ * Delete the cached profile when a memory it was written from is in
+ * `forgotten`. A cache that does not say what it was written from goes too: the
+ * profile may repeat a memory that is gone.
+ */
+export function dropProfileOf(storagePath: string, forgotten: ReadonlySet<string>): void {
+  const cache = loadProfileCache(storagePath)
+  if (!cache || (Array.isArray(cache.engram_ids) && !cache.engram_ids.some(id => forgotten.has(id)))) return
+  fs.rmSync(getCachePath(storagePath), { force: true })
 }
 
 export function markProfileDirty(storagePath: string): void {
@@ -83,7 +96,7 @@ export async function generateProfile(
     if (!profile?.trim()) return cache?.profile ?? null
     saveProfileCache(storagePath, {
       profile: profile.trim(), generated_at: new Date().toISOString(),
-      engram_count: engrams.length, dirty: false,
+      engram_count: engrams.length, dirty: false, engram_ids: engrams.map(e => e.id),
     })
     return profile.trim()
   } catch { return cache?.profile ?? null }

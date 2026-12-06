@@ -252,6 +252,7 @@ Options:
         match_terms: result.match_terms,
         ...(result.provenance_files ? { provenance_files: result.provenance_files } : {}),
         privacy: result.privacy,
+        ...(result.not_served ? { not_served: result.not_served } : {}),
         name,
       })
     } else {
@@ -263,6 +264,12 @@ Options:
       outputInfo(`  Path:       ${result.path}`, flags)
       outputInfo(`  Integrity:  ${result.integrity}`, flags)
       outputInfo(`  Match terms: ${result.match_terms.join(', ') || '(none)'}`, flags)
+
+      if (result.not_served) {
+        outputText(``)
+        outputText(`  Left out (${result.not_served.length}; a pack carries no draft, replaced, forgotten or expired memory):`)
+        for (const left of result.not_served) outputText(`    ${left.engram_id}: ${left.reason}`)
+      }
 
       if (!result.privacy.clean) {
         const blocked = result.privacy.issues.filter(i => i.type === 'secret' || i.type === 'private_visibility')

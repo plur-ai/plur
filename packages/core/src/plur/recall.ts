@@ -287,6 +287,15 @@ export interface RecallMethods {
    */
   getByIds(ids: string[], options?: { remoteCapability?: string }): Promise<Engram[]>
 
+  /**
+   * Which of these ids name a memory the serving rule refuses by id: forgotten,
+   * or gone from the store it was in. For text kept beside a memory
+   * (contradictions, history, a profile), which must not outlive it. A
+   * team-server memory that is not in this machine's copy is not counted:
+   * nothing here says it was forgotten.
+   */
+  forgottenAmong(ids: readonly string[]): Promise<Set<string>>
+
   /** @internal */
   _rowsByIds(ids: string[], options?: { remoteCapability?: string }): Promise<Engram[]>
 
@@ -1028,7 +1037,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
           .map(e => e.id))
         return found.filter(h => surviving.has(h.engram.id))
       }
-      // Injection (`legsOpts`) asks once, as it always has.
+      // Injection (`legsOpts`) asks once, as before.
       const hits = await this._permittedVectorHits(n => adapter.searchVector(queryVec, n, {
         scopes: options?.scopes,
         scope: options?.scope,
@@ -1185,6 +1194,32 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     return (await this._rowsByIds(ids, options)).filter(e => decide(e as ServableEngram).serve)
   },
 
+  async forgottenAmong(ids: readonly string[]): Promise<Set<string>> {
+    const asked = [...new Set(ids.filter(Boolean))]
+    const out = new Set<string>()
+    if (asked.length === 0) return out
+    let rows: Engram[]
+    if (this._remoteOnly) {
+      rows = await this._remoteOnlyVisible()
+    } else {
+      const primary = this._primaryStore.loadByIds ? await this._primaryStore.loadByIds(asked) : await this._loadCached(this.paths.engrams)
+      const found = new Set(primary.map(e => e.id))
+      rows = asked.every(id => found.has(id)) ? primary : [...primary, ...await this._loadSecondaryAndPacks()]
+    }
+    const byId = new Map<string, Engram>()
+    // First match wins, as in a lookup by id.
+    for (const e of rows) if (!byId.has(e.id)) byId.set(e.id, e)
+    const teamPrefixes = new Set((this.config.stores ?? []).filter(s => !!s.url && typeof s.scope === 'string')
+      .flatMap(s => [storePrefix(s.scope), legacyStorePrefix(s.scope)]))
+    const decide = compileServe({ purpose: 'get', nowMs: this._now().getTime(), options: { includeReplaced: true, includeExpired: true } })
+    for (const id of asked) {
+      const ns = parseNamespacedId(id, true)
+      const row = byId.get(id) ?? this._matchPackOriginalId(rows, id) ?? this._matchLegacyPackId(rows, id) ?? this._matchOldFormId(rows, id)
+      if (row ? !decide(row as ServableEngram).serve : !(ns && teamPrefixes.has(ns.prefix))) out.add(id)
+    }
+    return out
+  },
+
   async _rowsByIds(ids: string[], options?: { remoteCapability?: string }): Promise<Engram[]> {
     const wanted = [...new Set(ids.filter(Boolean))]
     if (wanted.length === 0) return []
@@ -1284,13 +1319,15 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     // `include_expired` opts out of the dates: callers that need dedup-identity
     // parity with learn()'s content-hash gate (which ignores temporal validity,
     // e.g. the migration import engine) must see the full active set.
-    const decide = compileServe({
+    // The permitted-scope list is checked here for rows from every source: a
+    // read path must never ignore it, and an empty list matches nothing.
+    const mayServe = compileServe({
       purpose: 'search',
       nowMs: this._now().getTime(),
       permittedScopes: options?.scopes,
       options: { includeReplaced: true, includeExpired: options?.include_expired === true },
     })
-    out = out.filter(e => decide(e as ServableEngram).serve)
+    out = out.filter(e => mayServe(e as ServableEngram).serve)
     if (options?.min_strength !== undefined) {
       out = out.filter(e => e.activation.retrieval_strength >= options.min_strength!)
     }

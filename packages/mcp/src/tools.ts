@@ -1,7 +1,7 @@
 import { existsSync, unlinkSync } from 'fs'
 import { join, dirname, resolve } from 'path'
 import { homedir } from 'os'
-import { Plur, serveMarkFields, serveMarkText, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig } from '@plur-ai/core'
+import { Plur, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, serveMarkFields, serveMarkText, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig } from '@plur-ai/core'
 import { folderMapAdvice } from './folder-map-advice.js'
 import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from './session-start-budget.js'
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
@@ -5127,17 +5127,18 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           const id = args.id as string | undefined
           if (!id) throw new Error(`action:"${args.action}" requires id (tension record id, e.g. T-2026-0703-001)`)
           if (args.action === 'confirm') {
-            const record = plur.confirmTension(id)
+            const [record] = await plur.tensionsForDisplay([plur.confirmTension(id)])
             return { record, message: `Tension ${id} confirmed as a real conflict. Resolve it with action:"resolve" + winner:<engram_id>.` }
           }
           if (args.action === 'dismiss') {
-            const record = plur.dismissTension(id)
+            const [record] = await plur.tensionsForDisplay([plur.dismissTension(id)])
             return { record, message: `Tension ${id} dismissed — the pair is suppressed from future scans.` }
           }
           if (args.action === 'resolve') {
             const winner = args.winner as string | undefined
             if (!winner) throw new Error('action:"resolve" requires winner (the engram id to keep)')
-            const { record, retired_id } = await plur.resolveTension(id, winner)
+            const { record: resolved, retired_id } = await plur.resolveTension(id, winner)
+            const [record] = await plur.tensionsForDisplay([resolved])
             return { record, retired: retired_id, message: `Tension ${id} resolved: ${winner} wins, ${retired_id} retired.` }
           }
           throw new Error(`Unknown action: ${args.action}. Use confirm, dismiss, or resolve.`)
@@ -5206,9 +5207,9 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
         // --- List mode: persisted tension records ---
         const statusArg = args.status as TensionStatus | 'all' | undefined
-        const records = statusArg === 'all'
+        const records = await plur.tensionsForDisplay(statusArg === 'all'
           ? plur.listTensions()
-          : plur.listTensions({ status: statusArg ? [statusArg] : ['detected', 'confirmed'] })
+          : plur.listTensions({ status: statusArg ? [statusArg] : ['detected', 'confirmed'] }))
 
         // Legacy relations.conflicts pairs (unvalidated importer heuristics)
         // are surfaced separately with the purge hint.
@@ -5317,7 +5318,8 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         const limit = (args.limit as number | undefined) ?? 50
 
         if (engramId) {
-          const events = plur.getEngramHistory(engramId)
+          // Also by the memory's own state: one forgotten on another machine has no local forget event.
+          const events = withoutForgottenText(plur.getEngramHistory(engramId), await plur.forgottenAmong([engramId]))
           return {
             engram_id: engramId,
             events: events.slice(-limit),
@@ -5340,8 +5342,9 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           if (allEvents.length >= limit) break
         }
         // Return most recent events
+        const recent = allEvents.slice(-limit)
         return {
-          events: allEvents.slice(-limit),
+          events: withoutForgottenText(recent, await plur.forgottenAmong(recent.flatMap(e => [e.engram_id, ...historyQuotes(e)]))),
           total: allEvents.length,
         }
       },
@@ -5488,6 +5491,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           match_terms: result.match_terms,
           privacy_clean: result.privacy.clean,
           privacy_issues: result.privacy.issues.length,
+          ...(result.not_served ? { not_served: result.not_served } : {}),
           name,
         }
       },
@@ -5548,6 +5552,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         refuseLocalFileInRemoteOnly(plur, 'The cognitive profile (kept in this machine\'s store)')
         const status = await plur.status()
         const storagePath = status.storage_root
+        dropProfileOf(storagePath, await plur.forgottenAmong(loadProfileCache(storagePath)?.engram_ids ?? []))
         if (!args.force_regenerate) {
           const cached = getProfileForInjection(storagePath)
           if (cached) return { profile: cached, source: 'cache' }

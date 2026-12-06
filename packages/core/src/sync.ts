@@ -329,7 +329,7 @@ function readEngramList(root: string): { raw: unknown; list: EngramRecord[] } | 
  * Push-set predicate per remote type. `personal`: everything except
  * `scope:local` (private engrams follow the user across their own machines —
  * it is their backup). `shared`: ONLY shared-family scopes (`isSharedScope`)
- * with a non-private visibility — personal-family (`local`/`global`/`user:*`/
+ * with a non-private visibility that are not retired — personal-family (`local`/`global`/`user:*`/
  * `agent:*`) and private-visibility engrams are excluded by construction.
  * NOTE an engram with no visibility field counts as private
  * (`effectiveVisibility`), so a shared remote receives only engrams whose
@@ -340,7 +340,10 @@ function pushKeep(remoteType: SyncRemoteType): (e: EngramRecord) => boolean {
   // A queued remote-only save is never committed or pushed, whatever the remote:
   // history would keep it after delivery.
   if (remoteType === 'shared') {
-    return e => !isRemoteOnlyQueued(e) && isSharedScope(e?.scope ?? '') && effectiveVisibility(e) !== 'private'
+    // A retired row leaves the shared file: teammates lose the memory on their
+    // next pull (a record deleted on either side stays deleted). A personal
+    // remote below is a backup and keeps the row.
+    return e => !isRemoteOnlyQueued(e) && e?.status !== 'retired' && isSharedScope(e?.scope ?? '') && effectiveVisibility(e) !== 'private'
   }
   return e => !isRemoteOnlyQueued(e) && e?.scope !== 'local'
 }
@@ -423,7 +426,7 @@ function stripWarning(root: string, remoteType: SyncRemoteType): string | undefi
     const strippedSiblings = droppedSiblingCount(root, 'shared')
     if (strippedEngrams === 0 && strippedSiblings === 0) return undefined
     const parts: string[] = []
-    if (strippedEngrams > 0) parts.push(`${strippedEngrams} personal-scope or private-visibility engram(s)`)
+    if (strippedEngrams > 0) parts.push(`${strippedEngrams} personal-scope, private-visibility or forgotten engram(s)`)
     if (strippedSiblings > 0) parts.push(`${strippedSiblings} episode/candidate/tension record(s) derived from non-pushed engrams`)
     return `Shared remote: pushed only shared-scope, non-private engrams — ${parts.join(' and ')} stayed local.`
   }

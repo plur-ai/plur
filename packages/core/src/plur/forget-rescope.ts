@@ -1,3 +1,4 @@
+import { dropProfileOf } from '../profile.js'
 import { randomUUID } from 'crypto'
 import { computeContentHash } from '../content-hash.js'
 import { Plur } from '../index.js'
@@ -123,7 +124,10 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     if (!this._remoteOnly && !this._readonly && !parseNamespacedId(id)) {
       try {
         const row = (await this._loadTargeted([id])).find(e => e.id === id)
-        if (!row || row.status === 'retired') await this.redactChangeJournal([id])
+        if (!row || row.status === 'retired') {
+          dropProfileOf(this.paths.root, new Set([id]))
+          await this.redactChangeJournal([id])
+        }
       } catch (err) {
         // The row is forgotten, but its content may still sit in the journal:
         // the caller is told, not only the log (H2).

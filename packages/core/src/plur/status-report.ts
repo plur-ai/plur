@@ -2,7 +2,7 @@ import { computeContentHash } from '../content-hash.js'
 import { legacyStorePrefix, parseNamespacedId, storePrefix } from '../engrams.js'
 import { queryTimeline } from '../episodes.js'
 import { normalizeIsoDate } from '../expiry.js'
-import { countInjectionEvents, generateEventId, readHistoryForEngram } from '../history.js'
+import { countInjectionEvents, generateEventId, historyQuotes, readHistoryForEngram, withoutForgottenText } from '../history.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { type OutboxSummary } from '../outbox-health.js'
@@ -96,7 +96,16 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
     // form; a lookup by its current id returns them too. Not the reverse: an
     // old-form id was shared by every team store of an org, so it cannot say
     // which store's new-form events are its own.
-    return readHistoryForEngram(this.paths.root, this._idWithOldForms(engramId))
+    const ids = this._idWithOldForms(engramId)
+    const events = readHistoryForEngram(this.paths.root, ids)
+    // The text of a forgotten memory is not returned. Judged from the log
+    // itself, which this call can read without loading a store.
+    const retired = (evs: readonly { event: string; engram_id: string }[]): string[] =>
+      evs.filter(e => e.event === 'engram_retired').map(e => e.engram_id)
+    const forgotten = new Set(retired(events).length > 0 ? ids : [])
+    const quoted = new Set(events.flatMap(historyQuotes))
+    if (quoted.size > 0) for (const id of retired(readHistoryForEngram(this.paths.root, quoted))) forgotten.add(id)
+    return withoutForgottenText(events, forgotten)
   },
 
   _idWithOldForms(engramId: string): Set<string> {
