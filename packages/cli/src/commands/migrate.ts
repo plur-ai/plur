@@ -34,7 +34,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       } else {
         outputText('Up to date.')
       }
-      for (const s of stores) outputText(`Store ${s.path} ("${s.scope}"): ${s.version}/${CURRENT_SCHEMA_VERSION}${s.readonly ? ', read-only, left as it is' : ''}`)
+      for (const s of stores) outputText(`Store ${s.path} ("${s.scope}"): ${s.version}/${CURRENT_SCHEMA_VERSION}${s.readonly ? ', read-only, left as it is' : s.waiting ? ', in a project git folder: migrated only by this command' : ''}`)
     }
     return
   }

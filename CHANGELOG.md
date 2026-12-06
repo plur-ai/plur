@@ -88,7 +88,9 @@
   without blocking. `plur migrate` and the server now cover the store, the
   queued team saves in `outbox.yaml` and every local store in `config.yaml`,
   each after a backup (for a project store the backup is in the PLUR home). A
-  read-only store is reported and left as it is (#1171).
+  read-only store is reported and left as it is (#1171). The server does not
+  rewrite a project's `.plur/engrams.yaml` in a git folder: it works as it is,
+  `plur doctor` says it is waiting, and `plur migrate` migrates it.
 - **"Roll back above 1%" no longer swallows "roll back below 1%".** The
   duplicate check ignored `>`, `<`, `=`, `%`, signs and decimal points, so the
   second of two opposite rules was dropped as a repeat. It now keeps them, and
