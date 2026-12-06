@@ -109,7 +109,8 @@ export interface ProvenanceIdentityMethods {
 
 export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plur> = {
   async provenanceFor(engramId: string, options: ProvenanceOptions = {}): Promise<unknown | undefined> {
-    const engram = await this.getById(engramId)
+    // The record of a forgotten memory says what happened to it, not what it said.
+    const engram = await this.rowForChange(engramId)
     if (!engram) return undefined
     // A scope backed by a remote store on this install leaves the machine;
     // only this instance knows its stores, so read the current config.
@@ -121,6 +122,7 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
       // and not knowing can only withhold more.
       remoteBacked: this._isRemoteWriteScope(engram.scope),
       ...options,
+      ...(engram.status === 'active' ? {} : { includeStatement: false }),
     })
   },
 

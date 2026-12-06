@@ -2491,7 +2491,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         if (!updated) throw new Error(`Engram not found: ${args.id}`)
         return {
           id: updated.id,
-          statement: updated.statement,
+          // A forgotten engram can still be unpinned; its text is not echoed.
+          ...(updated.status === 'active' || updated.status === undefined ? { statement: updated.statement } : { status: updated.status }),
           pinned: (updated as any).pinned === true,
           ...(target === true ? pinRequestReply(updated) : {}),
         }
@@ -2517,11 +2518,11 @@ function getAllToolDefinitions(): ToolDefinition[] {
       handler: async (args, plur) => {
         if (args.id) {
           const scope = args.scope as string | undefined
-          // getById resolves first-match-wins across stores, so on a colliding
+          // rowForChange resolves first-match-wins across stores, so on a colliding
           // id it can return — and then report as retired — an engram that is
           // not the one forget() acts on. With an explicit scope, let
           // forget() do the resolving and report from its own result.
-          const engram = scope ? undefined : await plur.getById(args.id as string)
+          const engram = scope ? undefined : await plur.rowForChange(args.id as string)
           if (engram) {
             if (engram.status === 'retired') return { success: false, error: `Already retired: ${args.id}` }
             // force:true — explicit user forget always fully retires, ignoring
@@ -3201,8 +3202,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
       name: 'plur_get',
       description:
         'Fetch engrams by id. Use this when you already hold an id (from a receipt, a tension, a feedback prompt, a log or an earlier reply) and want the whole engram; use plur_recall when you have a topic and no id. ' +
-        'Read-only. Returns every field: statement, scope, status (retired and dormant engrams are returned too), provenance, relations and activation. ' +
-        'An id that matches nothing comes back in `not_found`; that is a normal answer, not an error. ' +
+        'Read-only. Returns every field: statement, scope, status, provenance, relations and activation. ' +
+        'An id that matches nothing, or names a forgotten engram, comes back in `not_found`; that is a normal answer, not an error. ' +
         `Up to ${GET_MAX_IDS} ids per call. ` +
         "Team (remote) store ids: found when that store's rows are in this machine's cached copy of the store (the same rows plur_recall searches locally); no live per-id request is sent to the team server, so an id the cache does not hold is reported in `not_found`.",
       annotations: { title: 'Get engrams by id', readOnlyHint: true, idempotentHint: true },
@@ -5024,7 +5025,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         const errors: Array<{ id: string; error: string }> = []
 
         for (const id of targetIds) {
-          const engram = await plur.getById(id)
+          const engram = await plur.rowForChange(id)
           if (!engram) { errors.push({ id, error: 'Not found' }); continue }
           if (engram.status === 'active') { errors.push({ id, error: 'Already active' }); continue }
           if (engram.status === 'retired') { errors.push({ id, error: 'Cannot promote retired' }); continue }

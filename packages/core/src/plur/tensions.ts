@@ -287,7 +287,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     // Retire the loser. If that fails, release the claim so the operation can
     // be retried rather than leaving a resolved tension whose loser is alive.
     try {
-      const winner = await this.getById(winnerId)
+      const winner = await this.rowForChange(winnerId)
       if (winner && winner.commitment === 'draft' && winner.status === 'active') {
         if (!(await this.updateEngram({ ...winner, commitment: 'decided' }))) {
           throw new Error(`Cannot make the chosen memory ${winnerId} a normal memory (not found in a writable store)`)
@@ -303,7 +303,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       if (promoted) {
         const p = promoted as Engram
         try {
-          const now = await this.getById(p.id)
+          const now = await this.rowForChange(p.id)
           if (now) await this.updateEngram({ ...now, commitment: 'draft' })
         } catch { /* best-effort, as the claim rollback below */ }
       }

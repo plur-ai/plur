@@ -649,7 +649,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const engrams = await this._loadCached(this.paths.engrams)
     const source = engrams.find(e => e.id === id)
     if (!source) {
-      const elsewhere = await this.getById(id)
+      const elsewhere = await this.rowForChange(id)
       return {
         id, status: 'error', action,
         error: elsewhere

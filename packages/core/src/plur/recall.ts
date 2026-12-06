@@ -26,6 +26,7 @@ import type { StorageAdapter } from '../storage-adapter.js'
 import { type AsyncLockOptions } from '../store/async-lock.js'
 import { emitMissSignal } from '../telemetry-miss-signal.js'
 import type { DegradedReason, LlmFunction, RecallOptions } from '../types.js'
+import { compileServe, type ServableEngram } from '../serve-rule.js'
 import { isCurrentlyValid } from '../validity.js'
 import { GET_BY_IDS_REMOTE_CAP, PUSHDOWN_MAX_ROUNDS, PUSHDOWN_OVERFETCH, rrfScoreOf } from './helpers.js'
 
@@ -224,6 +225,13 @@ export interface RecallMethods {
   getById(id: string): Promise<Engram | null>
 
   /**
+   * The stored row an id names, whatever its status, for code that is about to
+   * change it (forget, promote, pin, resolve). Not a way to read a memory: use
+   * {@link getById} for anything shown to a person or an agent.
+   */
+  rowForChange(id: string): Promise<Engram | null>
+
+  /**
    * The pack row an id of the EARLIER pack-id form names (before pack names
    * not in slug form got a digest: `ENG-X-pack-release-rules` for the pack
    * `Release Rules`, now `ENG-X-pack-release-rules--<digest>`). Such ids were
@@ -260,9 +268,13 @@ export interface RecallMethods {
    * With `remoteCapability`, ids still missing are fetched by id from url stores
    * that advertise that capability and whose namespace prefix the id carries:
    * one GET per id, in parallel, at most {@link GET_BY_IDS_REMOTE_CAP} per store.
-   * Without the option nothing is fetched remotely.
+   * Without the option nothing is fetched remotely. A forgotten memory is
+   * absent from the result, wherever the row came from.
    */
   getByIds(ids: string[], options?: { remoteCapability?: string }): Promise<Engram[]>
+
+  /** @internal */
+  _rowsByIds(ids: string[], options?: { remoteCapability?: string }): Promise<Engram[]>
 
   /** @internal */
   _fetchRemoteByIds(ids: string[], capability: string): Promise<Engram[]>
@@ -1072,6 +1084,10 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
   },
 
   async getById(id: string): Promise<Engram | null> {
+    return await this.rowForChange(id)
+  },
+
+  async rowForChange(id: string): Promise<Engram | null> {
     // remote-only: personal rows are not found.
     const engrams = this._remoteOnly ? await this._remoteOnlyVisible() : await this._loadAllEngrams()
     const exact = engrams.find(e => e.id === id)
@@ -1127,6 +1143,11 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
   },
 
   async getByIds(ids: string[], options?: { remoteCapability?: string }): Promise<Engram[]> {
+    const decide = compileServe({ purpose: 'get', nowMs: this._now().getTime(), options: { includeReplaced: true, includeExpired: true } })
+    return (await this._rowsByIds(ids, options)).filter(e => decide(e as ServableEngram).serve)
+  },
+
+  async _rowsByIds(ids: string[], options?: { remoteCapability?: string }): Promise<Engram[]> {
     const wanted = [...new Set(ids.filter(Boolean))]
     if (wanted.length === 0) return []
     if (this._remoteOnly) {

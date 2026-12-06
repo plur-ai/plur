@@ -77,7 +77,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const saved = write ? await plur.writeProvenance(id) : undefined
   // The story of this memory: the sessions that saved it, and what its
   // history records since. Ids and event names only.
-  const engram = await plur.getById(id)
+  const engram = await plur.rowForChange(id)
   const sessions = [...new Set(((engram as { sources?: Array<{ session_id?: unknown }> } | null)?.sources ?? [])
     .map(s => s?.session_id).filter((s): s is string => typeof s === 'string' && s.length > 0))]
   let history: Array<{ event: string; at: string }> = []
