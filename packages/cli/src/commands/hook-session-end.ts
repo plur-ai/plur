@@ -1,4 +1,4 @@
-import { readSync, readFileSync, existsSync, unlinkSync, mkdirSync } from 'fs'
+import { readFileSync, existsSync, unlinkSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import { type GlobalFlags } from '../plur.js'
 import { createPlur } from '../plur.js'
@@ -10,6 +10,7 @@ import { flushOutboxForHook, HOOK_OUTBOX_BUDGET_MS } from '../lib/hook-outbox-fl
 import { hookSessionKey, legacyHookSessionKeys } from '../lib/session-key.js'
 import { removeSessionTask } from '../lib/session-task.js'
 import { removePinMarker } from '../lib/pin-marker.js'
+import { readHookPayload } from '../lib/stdin.js'
 
 /**
  * plur hook-session-end — Claude Code SessionEnd hook: a conservative safety net
@@ -48,25 +49,6 @@ function plurPath(flags: GlobalFlags): string {
   return plurRoot(flags.path)
 }
 
-function readStdinRaw(): string {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    while (true) {
-      try {
-        const n = readSync(0, buf, 0, buf.length, null)
-        if (n === 0) break
-        chunks.push(Buffer.from(buf.subarray(0, n)))
-      } catch {
-        break
-      }
-    }
-    return Buffer.concat(chunks).toString('utf8')
-  } catch {
-    return ''
-  }
-}
-
 export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
   // The folder gate decides. An off folder gets nothing, the outbox flush
   // included.
@@ -83,11 +65,9 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
  * decision when the hooks work there (on or remote-only), else false.
  */
 async function closeSession(flags: GlobalFlags): Promise<{ dir: string; policy: FolderPolicy } | false> {
-  const raw = readStdinRaw()
-  let payload: { session_id?: string; cwd?: string; reason?: string } = {}
-  try {
-    payload = JSON.parse(raw)
-  } catch { /* fall back to env-derived keys */ }
+  const input = readHookPayload()
+  const text = (v: unknown) => typeof v === 'string' && v ? v : undefined
+  const payload = { session_id: text(input.session_id), cwd: text(input.cwd), reason: text(input.reason) }
 
   // The hook-inject rehydrate query is a copy of the user's latest prompt;
   // it has no use once the session is over.
@@ -99,7 +79,7 @@ async function closeSession(flags: GlobalFlags): Promise<{ dir: string; policy: 
   if (payload.session_id) try { endFolderNonceSession(plurPath(flags), payload.session_id) } catch { /* best-effort */ }
 
   // Nothing is captured unless the folder map says on.
-  const dir = payloadDir(payload as Record<string, unknown>)
+  const dir = payloadDir(input)
   const policy = hookFolderPolicy(dir, flags)
   if (!isWorkingMode(policy)) return false
   const folder = { dir, policy }

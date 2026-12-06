@@ -1,4 +1,4 @@
-import { readSync, mkdirSync, writeFileSync, existsSync, statSync, lstatSync, readFileSync, readdirSync, unlinkSync } from 'fs'
+import { mkdirSync, writeFileSync, existsSync, statSync, lstatSync, readFileSync, readdirSync, unlinkSync } from 'fs'
 import { join, dirname } from 'path'
 import { tmpdir } from 'os'
 import { cursorContextRulePath, cursorReminderRulePath } from '../mcp-config.js'
@@ -16,27 +16,7 @@ import { ensureSessionDir, sessionDirSafeToSweep, sessionDirTrusted, ticketCount
  * 4. Whether Cursor re-reads a rule file rewritten mid-conversation is not established.
  */
 
-export function readStdinJson(): Record<string, unknown> {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    while (true) {
-      try {
-        const n = readSync(0, buf, 0, buf.length, null)
-        if (n === 0) break
-        chunks.push(Buffer.from(buf.subarray(0, n)))
-      } catch {
-        break
-      }
-    }
-    const raw = Buffer.concat(chunks).toString('utf8').trim()
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed as Record<string, unknown> : {}
-  } catch {
-    return {}
-  }
-}
+export { readHookPayload as readStdinJson } from './stdin.js'
 
 /**
  * Cursor's hook payload envelope is not fully pinned down (the hooks API is

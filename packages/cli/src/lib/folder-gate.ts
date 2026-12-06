@@ -1,4 +1,4 @@
-import { existsSync, readSync, realpathSync } from 'fs'
+import { existsSync, realpathSync } from 'fs'
 import { join, resolve, posix, relative, sep, isAbsolute, win32 } from 'path'
 import { fileURLToPath } from 'url'
 import {
@@ -425,31 +425,4 @@ export function folderAskOnce(opts: FolderAskOptions): string | null {
 export function untrustedPlurYamlAsk(opts: FolderAskOptions): string | null {
   if (opts.policy.mode !== 'on' || opts.policy.reason !== 'untrusted-plur-yaml') return null
   return folderAskOnce(opts)
-}
-
-/** The raw hook payload on stdin ('' when there is none). */
-export function readStdinRaw(): string {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    for (;;) {
-      let n = 0
-      try { n = readSync(0, buf, 0, buf.length, null) } catch { break }
-      if (n === 0) break
-      chunks.push(Buffer.from(buf.subarray(0, n)))
-    }
-    return Buffer.concat(chunks).toString('utf8')
-  } catch {
-    return ''
-  }
-}
-
-/** The payload as an object; {} when it is missing or not JSON. */
-export function parsePayload(raw: string): Record<string, unknown> {
-  try {
-    const v = raw.trim() ? JSON.parse(raw) : {}
-    return v && typeof v === 'object' ? v as Record<string, unknown> : {}
-  } catch {
-    return {}
-  }
 }

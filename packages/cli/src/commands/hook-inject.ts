@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync, readFileSync, appendFileSync, mkdirSync, readSync, statSync, readdirSync, unlinkSync, renameSync, openSync, closeSync, linkSync, writeSync, fstatSync } from 'fs'
+import { existsSync, writeFileSync, readFileSync, appendFileSync, mkdirSync, statSync, readdirSync, unlinkSync, renameSync, openSync, closeSync, linkSync, writeSync, fstatSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { homedir, hostname, setPriority } from 'os'
 import { spawn } from 'child_process'
@@ -20,6 +20,7 @@ import { cleanupLegacyProjectAtSessionStart } from '../lib/legacy-plur-yaml.js'
 import { hookSessionDir, readSessionTask, writeSessionTask } from '../lib/session-task.js'
 import { readPinMarker, bumpPinEpoch, recordPinsDelivered, pinContext, isEpochBumpStart, resultHasPins } from '../lib/pin-marker.js'
 import { buildHookQueryContext, contentWordCount, isEventLabel, readGitBranch, readLastUserTurns } from '../lib/hook-query.js'
+import { readHookPayload } from '../lib/stdin.js'
 
 // Remote budget (ms) for the recall leg inside injectHybrid. The hook runs on
 // every prompt: long enough for healthy round trips, short enough to be
@@ -255,26 +256,6 @@ function readableMarkerPath(key: string, input: Record<string, unknown>): string
 
 function lastReminderPath(key: string): string | null {
   return sessionStatePath(key, 'reminded')
-}
-
-function readStdinSync(): Record<string, unknown> {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    while (true) {
-      try {
-        const n = readSync(0, buf, 0, buf.length, null)
-        if (n === 0) break
-        chunks.push(Buffer.from(buf.subarray(0, n)))
-      } catch {
-        break
-      }
-    }
-    const raw = Buffer.concat(chunks).toString('utf8').trim()
-    return raw ? JSON.parse(raw) : {}
-  } catch {
-    return {}
-  }
 }
 
 function isReminderDue(key: string): boolean {
@@ -860,7 +841,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // Every path needs the payload: the session key comes from its
   // `session_id`, and the folder decision from its `cwd`. Reading stdin is a
   // single synchronous read.
-  const input = readStdinSync()
+  const input = readHookPayload()
 
   // Folder map: off is silent; ask is silent except for the one question on
   // the first prompt of a session; on does the work below.

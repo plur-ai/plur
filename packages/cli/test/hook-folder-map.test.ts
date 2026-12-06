@@ -164,7 +164,7 @@ describe('Claude Code hooks read the folder map (#1347)', () => {
     expect(cli(['hook-session-remind'], cc).stdout).toBe('')
     expect(cli(['hook-session-guard'], { ...cc, tool_name: 'Bash' }).stdout).toBe('')
     const obs = { ...cc, tool_name: 'Bash', tool_input: { command: 'ls' } }
-    expect(cli(['hook-observe'], obs).stdout).toBe(JSON.stringify(obs)) // passthrough is the hook contract
+    expect(cli(['hook-observe'], obs).stdout).toBe('')
     expect(existsSync(join(dir, '.plur', 'observations'))).toBe(false)
     for (let i = 0; i < 3; i++) expect(cli(['hook-learn-check'], cc).stdout).toBe('')
     expect(existsSync(join(dir, 'tmp', 'plur-sessions', 'cc-off.stop-count'))).toBe(false)

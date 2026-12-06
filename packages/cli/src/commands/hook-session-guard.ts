@@ -1,10 +1,11 @@
-import { readSync, readFileSync, writeFileSync } from 'fs'
+import { readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { type GlobalFlags } from '../plur.js'
 import { hookFolderOn, payloadDir } from '../lib/folder-gate.js'
 import { safeSessionKey } from '../lib/session-key.js'
 import { ensureSessionDir, ownFileExists } from '../lib/codex-hook-io.js'
+import { readHookPayload } from '../lib/stdin.js'
 
 /**
  * plur hook-session-guard — PreToolUse hook that blocks all tools until
@@ -41,25 +42,6 @@ function isExempt(toolName: string): boolean {
 // UserPromptSubmit), never worth trapping or pressuring a session.
 const MAX_BLOCKS_BEFORE_FALLBACK = 1
 
-function readStdinRaw(): string {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    while (true) {
-      try {
-        const n = readSync(0, buf, 0, buf.length, null)
-        if (n === 0) break
-        chunks.push(Buffer.from(buf.subarray(0, n)))
-      } catch {
-        break
-      }
-    }
-    return Buffer.concat(chunks).toString('utf8')
-  } catch {
-    return ''
-  }
-}
-
 // Both path builders sanitize session_id via safeSessionKey (shared with the
 // Cursor port) before interpolating it. A hostile id like `../../PWNED` would
 // otherwise escape the state dir and write the sentinel/guard-count file
@@ -89,19 +71,13 @@ function incrementBlockCount(sessionId: string): number {
 }
 
 export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
-  const raw = readStdinRaw()
-  let data: { session_id?: string; tool_name?: string; cwd?: string }
-  try {
-    data = JSON.parse(raw)
-  } catch {
-    return // Can't parse — allow through
-  }
+  const data = readHookPayload()
   // Silent unless the folder map says on:
   // an off or ask folder never has its tools blocked.
-  if (!hookFolderOn(payloadDir(data as Record<string, unknown>), flags)) return
+  if (!hookFolderOn(payloadDir(data), flags)) return
 
-  const toolName = data.tool_name ?? ''
-  const sessionId = data.session_id ?? ''
+  const toolName = String(data.tool_name ?? '')
+  const sessionId = typeof data.session_id === 'string' ? data.session_id : ''
 
   if (isExempt(toolName)) return
 

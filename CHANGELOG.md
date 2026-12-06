@@ -439,6 +439,11 @@
   - `@plur-ai/core/shell` exports the functions (`shellArg`, `plurCommand`,
     `escapedText`). `folderQuoted` is removed from `@plur-ai/core`; use
     `shellArg`, which returns null instead of a best-effort string.
+- **Hooks read and answer the editor cleanly.** The tool-call recording hook no
+  longer prints the tool call back as its answer (#1438). A hook that fails after
+  it has answered still delivers the whole answer (#1437), and a malformed
+  message from the editor counts as an empty one instead of stopping the hook
+  (#1448, #1490).
 
 ### Changes
 

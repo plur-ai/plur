@@ -1,4 +1,4 @@
-import { readSync, readFileSync, mkdirSync, writeFileSync, existsSync, statSync, lstatSync, chmodSync, readdirSync, unlinkSync, openSync, writeSync, closeSync, constants as fsConstants } from 'fs'
+import { readFileSync, mkdirSync, writeFileSync, existsSync, statSync, lstatSync, chmodSync, readdirSync, unlinkSync, openSync, writeSync, closeSync, constants as fsConstants } from 'fs'
 import { randomBytes } from 'crypto'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -16,29 +16,7 @@ import { withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
  * each nudging once.
  */
 
-export function readStdinJson(): Record<string, unknown> {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    for (;;) {
-      try {
-        const n = readSync(0, buf, 0, buf.length, null)
-        if (n === 0) break
-        chunks.push(Buffer.from(buf.subarray(0, n)))
-      } catch {
-        break
-      }
-    }
-    const raw = Buffer.concat(chunks).toString('utf8').trim()
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
-      ? parsed as Record<string, unknown>
-      : {}
-  } catch {
-    return {}
-  }
-}
+export { readHookPayload as readStdinJson } from './stdin.js'
 
 /**
  * Codex sends `session_id` on every hook event. `conversation_id`

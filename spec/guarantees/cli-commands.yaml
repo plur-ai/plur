@@ -611,9 +611,9 @@ anchors:
     none: no test races a reader against a checkpoint write
   packages/cli/src/commands/hook-observe.ts#run:
     kind: guarantee
-    rule: The observe hook always passes its input through to stdout unchanged.
+    rule: The observe hook prints nothing.
     tests:
-      - packages/cli/test/hook-noop.test.ts::hook-observe passes stdin through and writes no observations
+      - packages/cli/test/hook-noop.test.ts::hook-observe prints nothing and writes no observations
   packages/cli/src/commands/hook-session-end.ts#closeSession:
     kind: guarantee
     rule: >-
