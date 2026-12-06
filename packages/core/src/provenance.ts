@@ -404,7 +404,7 @@ function licencePolicy(name: string | undefined, withheld = false): Node | undef
 
 /**
  * Turn a name for somebody into a valid identifier in the record. A value that
- * is already an address (`did:`, a web address, `urn:`) is kept as is; anything
+ * is already an address (`did:`, `ans:`, a web address, `urn:`) is kept as is; anything
  * else becomes a local name under our prefix with illegal characters escaped
  * (a raw space can make a strict reader reject the whole document).
  */
@@ -414,7 +414,7 @@ function agentId(name: string): string {
   // and a decomposed form — and without this one colleague becomes two separate
   // agents in the graph, indistinguishable in every readable view.
   const normal = name.normalize('NFC')
-  return /^(did:|https?:|urn:|ipns:|ipfs:)/i.test(normal) ? normal : `engram:agent/${escapeIri(normal)}`
+  return /^(did:|https?:|urn:|ipns:|ipfs:|ans:)/i.test(normal) ? normal : `engram:agent/${escapeIri(normal)}`
 }
 
 /**
@@ -459,6 +459,32 @@ function readableAgent(value: string): string {
   try { return decodeURIComponent(value) } catch { return value }
 }
 
+/** `escapeIri` for one path segment: the characters that would end it, or join two segments, are encoded too. */
+function segment(value: string): string {
+  return escapeIri(value.replace(/[%@/#?]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()))
+}
+
+/**
+ * One node per `@id`, where it first appeared. Two descriptions of one agent
+ * (the memory's and an event's) become one node with the types of both.
+ */
+function uniqueNodes(graph: Node[]): Node[] {
+  const byId = new Map<unknown, Node>()
+  const out: Node[] = []
+  for (const node of graph) {
+    const seen = node['@id'] === undefined ? undefined : byId.get(node['@id'])
+    if (!seen) {
+      const copy = { ...node }
+      byId.set(node['@id'], copy)
+      out.push(copy)
+      continue
+    }
+    const types = [...new Set([seen['@type'], node['@type']].flat().filter(t => t !== undefined))]
+    Object.assign(seen, { ...node, ...seen }, types.length > 1 || Array.isArray(seen['@type']) ? { '@type': types } : {})
+  }
+  return out
+}
+
 /** Build the agent nodes, and the relationships that point at them. */
 function agentNodes(engram: Engram): {
   nodes: Node[]; attributedTo?: string; associatedWith?: string
@@ -473,7 +499,7 @@ function agentNodes(engram: Engram): {
   // software exports the same way, as a tool, whichever slot it was stored in.
   // A record whose tool is already plur-core is a current one, so its runtime
   // is a client that happens to send that name, and it is exported as one.
-  const a = recorded.runtime?.name === 'plur-core' && recorded.tool?.name !== 'plur-core'
+  const readAttribution = recorded.runtime?.name === 'plur-core' && recorded.tool?.name !== 'plur-core'
     ? { ...recorded, runtime: undefined, tool: recorded.tool ?? recorded.runtime }
     : recorded
   const nodes: Node[] = []
@@ -482,11 +508,11 @@ function agentNodes(engram: Engram): {
   let usedModel: string | undefined
   let onBehalfOf: string | undefined
 
-  if (a.asserted_by) {
-    attributedTo = agentId(a.asserted_by)
+  if (readAttribution.asserted_by) {
+    attributedTo = agentId(readAttribution.asserted_by)
     const node: Node = { '@id': attributedTo, '@type': 'prov:Agent' }
     // Say plainly that nobody was identified, rather than leaving it ambiguous.
-    if (a.asserted_by === 'unidentified') {
+    if (readAttribution.asserted_by === 'unidentified') {
       node['engram:identityKnown'] = false
       node['engram:note'] = 'No identity was configured when this was written.'
     }
@@ -497,28 +523,29 @@ function agentNodes(engram: Engram): {
   // both are given. A tool alone is never written into the runtime slot or
   // typed as an AI agent.
   const softwareId = (name: string, version?: string) =>
-    `engram:agent/software/${escapeIri(name)}${version ? `@${escapeIri(version)}` : ''}`
+    `engram:agent/software/${segment(name)}${version ? `@${segment(version)}` : ''}`
 
-  if (a.runtime) {
-    associatedWith = softwareId(a.runtime.name, a.runtime.version)
+  if (readAttribution.runtime) {
+    associatedWith = softwareId(readAttribution.runtime.name, readAttribution.runtime.version)
     const node: Node = {
       '@id': associatedWith,
-      '@type': ['prov:SoftwareAgent', 'pa:AIAgent'],
-      'engram:runtimeName': a.runtime.name,
+      // The calling app, which may be an editor or a script: not typed as an AI agent.
+      '@type': ['prov:SoftwareAgent'],
+      'engram:runtimeName': readAttribution.runtime.name,
     }
-    if (a.runtime.version) node['engram:runtimeVersion'] = a.runtime.version
+    if (readAttribution.runtime.version) node['engram:runtimeVersion'] = readAttribution.runtime.version
     // ONLY when somebody said so. Falling back to `asserted_by` would invent
     // a delegation nobody recorded.
-    if (a.on_behalf_of) node['prov:actedOnBehalfOf'] = { '@id': agentId(a.on_behalf_of) }
+    if (readAttribution.on_behalf_of) node['prov:actedOnBehalfOf'] = { '@id': agentId(readAttribution.on_behalf_of) }
     nodes.push(node)
   }
 
-  if (a.tool) {
-    const id = softwareId(a.tool.name, a.tool.version)
+  if (readAttribution.tool) {
+    const id = softwareId(readAttribution.tool.name, readAttribution.tool.version)
     // A tool is not an AI agent. PROV-AGENT has a term for exactly this.
-    const node: Node = { '@id': id, '@type': ['prov:SoftwareAgent', 'pa:AgentTool'], 'engram:toolName': a.tool.name }
-    if (a.tool.version) node['engram:toolVersion'] = a.tool.version
-    if (a.on_behalf_of) node['prov:actedOnBehalfOf'] = { '@id': agentId(a.on_behalf_of) }
+    const node: Node = { '@id': id, '@type': ['prov:SoftwareAgent', 'pa:AgentTool'], 'engram:toolName': readAttribution.tool.name }
+    if (readAttribution.tool.version) node['engram:toolVersion'] = readAttribution.tool.version
+    if (readAttribution.on_behalf_of) node['prov:actedOnBehalfOf'] = { '@id': agentId(readAttribution.on_behalf_of) }
     nodes.push(node)
     // If there is no runtime, the tool is what the engram was produced with.
     if (!associatedWith) associatedWith = id
@@ -526,20 +553,20 @@ function agentNodes(engram: Engram): {
 
   // Somebody can act on another's behalf without any software being named,
   // so this is recorded outside the runtime branch.
-  if (a.on_behalf_of && !a.runtime && !a.tool) {
-    nodes.push({ '@id': agentId(a.on_behalf_of), '@type': 'prov:Agent' })
-    onBehalfOf = agentId(a.on_behalf_of)
-  } else if (a.on_behalf_of) {
-    onBehalfOf = agentId(a.on_behalf_of)
+  if (readAttribution.on_behalf_of && !readAttribution.runtime && !readAttribution.tool) {
+    nodes.push({ '@id': agentId(readAttribution.on_behalf_of), '@type': 'prov:Agent' })
+    onBehalfOf = agentId(readAttribution.on_behalf_of)
+  } else if (readAttribution.on_behalf_of) {
+    onBehalfOf = agentId(readAttribution.on_behalf_of)
   }
 
-  if (a.model) {
-    const id = `engram:model/${escapeIri(a.model.name)}`
-    const node: Node = { '@id': id, '@type': ['prov:SoftwareAgent', 'pa:AIModel'], 'engram:modelName': a.model.name }
+  if (readAttribution.model) {
+    const id = `engram:model/${escapeIri(readAttribution.model.name)}`
+    const node: Node = { '@id': id, '@type': ['prov:SoftwareAgent', 'pa:AIModel'], 'engram:modelName': readAttribution.model.name }
     // The prompt is identified by hash. Its text is never stored.
-    if (a.model.prompt_sha256) node['engram:promptHash'] = `sha256:${a.model.prompt_sha256}`
-    if (a.model.prompt_id) node['engram:promptId'] = a.model.prompt_id
-    if (a.model.prompt_version) node['engram:promptVersion'] = a.model.prompt_version
+    if (readAttribution.model.prompt_sha256) node['engram:promptHash'] = `sha256:${readAttribution.model.prompt_sha256}`
+    if (readAttribution.model.prompt_id) node['engram:promptId'] = readAttribution.model.prompt_id
+    if (readAttribution.model.prompt_version) node['engram:promptVersion'] = readAttribution.model.prompt_version
     nodes.push(node)
     usedModel = id
   }
@@ -651,8 +678,7 @@ export function buildProvenanceRecord(
     }
     const packStub: Node = {
       '@id': packNodeId,
-      '@type': ['prov:Entity', 'prov:Collection', 'engram:Pack'],
-      'prov:hadMember': { '@id': `engram:${id}` },
+      '@type': ['prov:Entity', 'engram:Pack'],
     }
     if (options.packLicense) {
       packStub['engram:license'] = options.packLicense
@@ -769,9 +795,7 @@ export function buildProvenanceRecord(
     }
     // Nodes for agents that appear only in the log, so nothing dangles.
     if (eventAgents?.nodes.length) {
-      for (const node of eventAgents.nodes) {
-        if (!graph.some(n => n['@id'] === node['@id'])) graph.push(node)
-      }
+      graph.push(...eventAgents.nodes)
     }
     graph.push(act)
   }
@@ -781,7 +805,7 @@ export function buildProvenanceRecord(
 
   graph.push(...agents.nodes)
   const context = domain ? { ...CONTEXT, ...domain.namespaces } : CONTEXT
-  return { '@context': context, '@graph': graph }
+  return { '@context': context, '@graph': uniqueNodes(graph) }
 }
 
 /** Serialize a record as JSON-LD text. */
@@ -944,7 +968,7 @@ export function buildPackProvenanceRecord(
   }
 
   const context = domain ? { ...CONTEXT, ...domain.namespaces } : CONTEXT
-  return { '@context': context, '@graph': graph }
+  return { '@context': context, '@graph': uniqueNodes(graph) }
 }
 
 
@@ -1337,12 +1361,19 @@ export function summariseProvenance(record: Node): ProvenanceSummary {
     engram_id: engramId,
     private: isPrivate,
     fields,
-    lines,
+    // Each is one line, whatever an older record holds.
+    lines: lines.map(oneLine),
     missing,
     // Never "nothing is missing" about a memory that has been withdrawn.
     // Whatever else is recorded, that is the thing a reader has to know.
     complete: missing.length === 0 && !fields.retired && !fields.superseded_by,
   }
+}
+
+/** Line breaks, control, direction and zero-width characters become a space. The isolates {@link bidiIsolate} adds stay. */
+function oneLine(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\p{Cc}\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066\u2067\ufeff]+/gu, ' ')
 }
 
 /** Render a summary as text, ready to print. */

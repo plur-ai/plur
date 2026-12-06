@@ -117,8 +117,7 @@
     {
       "@id": "engram:agent/software/plur-mcp@0.18.0",
       "@type": [
-        "prov:SoftwareAgent",
-        "pa:AIAgent"
+        "prov:SoftwareAgent"
       ],
       "engram:runtimeName": "plur-mcp",
       "engram:runtimeVersion": "0.18.0",
