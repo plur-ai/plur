@@ -594,7 +594,7 @@ anchors:
         packages/core/test/walk-cannot-tell.test.ts::forget records an unreachable store instead of claiming plain
         absence
       - packages/core/test/remote-routing.test.ts::forget(namespaced-id) with unreachable remote throws actionable error
-  packages/core/src/plur/forget-rescope.ts#retired:
+  packages/core/src/plur/forget-rescope.ts#forgetRescopeMethods.change:
     kind: guarantee
     rule: A rescope whose source vanished or was already retired during the push records no retirement in history.
     lean:

@@ -21,6 +21,18 @@ import { SCOPE_MATCH_THRESHOLD, decideAutoRoute, rankScopes } from '../scope-rou
 import { parseNamespacedId } from '../engrams.js'
 import { CHANGE_JOURNAL_FILE } from '../change-journal.js'
 import { isOwnerLocked, lockedForgetError, lockedMemoryError } from '../locked.js'
+/** The local half of one engram's rescope, made later with the others. */
+export interface RescopeStep {
+  id: string
+  /** Change the row as it is now, under the store lock. False: leave it. */
+  change(row: Engram): boolean
+  /** The result, once the write is done (`landed`) or has failed (`error`). */
+  done(landed: boolean, error?: Error): RescopeResult
+}
+
+/** An engram this batch already moved to the target. */
+export interface MovedInBatch { id: string; statement: string; newId: string }
+
 export interface ForgetRescopeMethods {
   /** Set engram status to 'retired'. Supports primary and store engrams.
    *
@@ -64,9 +76,17 @@ export interface ForgetRescopeMethods {
    */
   rescope(idOrIds: string | string[], targetScope: string, options?: RescopeOptions): Promise<{ results: RescopeResult[]; success: boolean }>
 
-  /** One engram's rescope; see {@link rescope} for the contract. */
+  /**
+   * One engram's rescope up to its local change, which {@link _finishRescope}
+   * makes; see {@link rescope} for the contract. `moved`: what this batch has
+   * moved so far, for the duplicate check.
+   */
   /** @internal */
-  _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean; ownerConfirmed: boolean }): Promise<RescopeResult>
+  _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean; ownerConfirmed: boolean }, moved: MovedInBatch[]): Promise<RescopeResult | RescopeStep>
+
+  /** Make the local changes of a rescope in one locked write, and say per engram how it went. */
+  /** @internal */
+  _finishRescope(pending: Array<RescopeResult | RescopeStep>): Promise<{ results: RescopeResult[]; success: boolean }>
 
   /**
    * Soft-retire the local source of a successful rescope, with a
@@ -78,7 +98,7 @@ export interface ForgetRescopeMethods {
    * injection/list surface (status filters).
    */
   /** @internal */
-  _retireRescopedSource(id: string, toScope: string, newId: string): Promise<boolean>
+  _retireRescopedSource(id: string, toScope: string, newId: string, result: (error?: Error) => RescopeResult): RescopeStep
 
   /**
    * Which route a rescope to `target` takes (#676 constraint 4): `remote` for
@@ -649,14 +669,43 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const { route, remoteDriver } = this._rescopeRoute(target)
 
     const opts = { dryRun: options?.dry_run === true, keepLocal: options?.keep_local === true, includePrivate: options?.include_private === true, ownerConfirmed: options?.ownerConfirmed === true }
-    const results: RescopeResult[] = []
+    // First everything that leaves the machine, one engram at a time; then one
+    // locked write for every local change (each write rewrites the whole store).
+    const results: Array<RescopeResult | RescopeStep> = []
+    const moved: MovedInBatch[] = []
     for (const id of ids) {
-      results.push(await this._rescopeOne(id, target, route, remoteDriver, opts))
+      results.push(await this._rescopeOne(id, target, route, remoteDriver, opts, moved))
     }
+    return await this._finishRescope(results)
+  },
+
+  async _finishRescope(pending: Array<RescopeResult | RescopeStep>): Promise<{ results: RescopeResult[]; success: boolean }> {
+    const steps = pending.filter((r): r is RescopeStep => 'change' in r)
+    const changed = new Set<RescopeStep>()
+    let failed: Error | undefined
+    if (steps.length > 0) {
+      try {
+        await this._withStoreLock(this.paths.engrams, async () => {
+          // Targeted read: only the rows being moved.
+          const fresh = await this._loadTargeted(steps.map(s => s.id))
+          for (const step of steps) {
+            const row = fresh.find(e => e.id === step.id)
+            if (row && step.change(row)) changed.add(step)
+          }
+          if (changed.size === 0) return
+          await this._updateEngrams(fresh, fresh.filter(e => [...changed].some(s => s.id === e.id)))
+          await this._syncIndex()
+        })
+      } catch (err) {
+        failed = err as Error
+        changed.clear()
+      }
+    }
+    const results = pending.map(r => 'change' in r ? r.done(changed.has(r), failed) : r)
     return { results, success: results.every(r => r.status !== 'error') }
   },
 
-  async _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean; ownerConfirmed: boolean }): Promise<RescopeResult> {
+  async _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean; ownerConfirmed: boolean }, moved: MovedInBatch[]): Promise<RescopeResult | RescopeStep> {
     const action = route === 'remote' ? ('remote_push' as const) : ('local_rewrite' as const)
     // The source must live in the local primary store: that is where stranded
     // The source must live in the local primary store: that is where stranded
@@ -677,7 +726,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     if (source.status === 'retired') {
       return { id, status: 'error', action, from_scope: source.scope, error: `Cannot rescope retired engram ${id}` }
     }
-    if (source.scope === target) {
+    if (source.scope === target || moved.some(m => m.id === id)) {
       return { id, status: 'noop', action, from_scope: source.scope, to_scope: target, new_id: id }
     }
     // A locked memory moves only with the owner's confirmation. A pushed copy
@@ -736,22 +785,24 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const existing = all.find(e =>
       e.id !== id && e.status === 'active' && same?.(e) === true && e.scope === target
       && ((e as any)._fromRemoteStore !== true || remoteCounts))
-    if (existing) {
-      const targetId = ((existing as any)._originalId as string | undefined) ?? existing.id
+    const twin = existing ? undefined : moved.find(m => same?.({ statement: m.statement, content_hash: computeContentHash(m.statement) }) === true)
+    if (existing || twin) {
+      const targetId = twin?.newId ?? ((existing as any)._originalId as string | undefined) ?? existing!.id
       // The server id handed back is now this machine's knowledge of a server
       // engram: record it, or a later 401 forget of an unrelated local engram
       // with that bare id would not be refused.
-      if ((existing as any)._fromRemoteStore === true) this._noteSeenOnServer([{ id: targetId, scope: target }])
+      if ((existing as any)?._fromRemoteStore === true) this._noteSeenOnServer([{ id: targetId, scope: target }])
       const retire = route === 'local' || !opts.keepLocal
-      if (!opts.dryRun && retire) {
-        await this._retireRescopedSource(id, target, targetId)
-      }
-      return {
+      const deduped: RescopeResult = {
         id, status: 'deduped', action, from_scope: source.scope, to_scope: target,
         new_id: targetId,
         ...(route === 'remote' ? { kept_local: opts.keepLocal } : {}),
         ...(opts.dryRun ? { dry_run: true } : {}),
       }
+      if (opts.dryRun || !retire) return deduped
+      return this._retireRescopedSource(id, target, targetId, error => error
+        ? { ...deduped, status: 'error', error: `The same text is already at "${target}" (${targetId}), but the local copy could not be retired: ${error.message}` }
+        : deduped)
     }
 
     if (opts.dryRun) {
@@ -812,145 +863,147 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           error: `Remote push failed — source engram left untouched: ${msg}.${authHint}`,
         }
       }
+      moved.push({ id, statement: source.statement, newId: serverId })
+      const pushed = (): RescopeResult => {
+        this._appendHistory({
+          event: 'engram_rescoped',
+          engram_id: id,
+          timestamp: now,
+          data: { from_scope: source.scope, to_scope: target, new_id: serverId, routed_to: 'remote', kept_local: opts.keepLocal },
+        })
+        return {
+          id, status: 'rescoped', action, from_scope: source.scope, to_scope: target,
+          new_id: serverId, kept_local: opts.keepLocal,
+        }
+      }
       if (!opts.keepLocal) {
         // The push LANDED: from here a failure must be reported per id with the
-        // server id, not thrown. Throwing would abort the rest of the batch and
-        // hide that a copy now exists at the target, so a retry would push it
-        // again.
-        try {
-          await this._retireRescopedSource(id, target, serverId)
-        } catch (err) {
-          return {
+        // server id, not thrown. Throwing would hide that a copy now exists at
+        // the target, so a retry would push it again.
+        return this._retireRescopedSource(id, target, serverId, error => error
+          ? {
             id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId,
             kept_local: opts.keepLocal,
             error: `Pushed to "${target}" as ${serverId}, but the local source could not be retired: `
-              + `${(err as Error).message}. Both copies are now active — retire ${id} (plur forget) `
+              + `${error.message}. Both copies are now active — retire ${id} (plur forget) `
               + `rather than re-running the rescope, which would push a second copy.`,
           }
-        }
+          : pushed())
       }
+      if (!isStoredPrivate(source)) return pushed()
       // A kept original the user just chose to share drops its private mark
       // too, so both copies say the same thing. Best effort: the push landed,
       // and a row still marked private only stays more guarded.
-      if (opts.keepLocal && isStoredPrivate(source)) {
-        try {
-          await this._withStoreLock(this.paths.engrams, async () => {
-            const fresh = await this._loadTargeted([id])
-            const kept = fresh.find(e => e.id === id)
-            if (!kept || !isStoredPrivate(kept)) return
-            delete (kept as { visibility?: unknown }).visibility
-            await this._updateEngrams(fresh, [kept])
-          })
-        } catch (err) {
-          logger.warning(`[plur] ${id} was sent to "${target}" but its local copy is still marked private: ${(err as Error).message}`)
-        }
-      }
-      this._appendHistory({
-        event: 'engram_rescoped',
-        engram_id: id,
-        timestamp: now,
-        data: { from_scope: source.scope, to_scope: target, new_id: serverId, routed_to: 'remote', kept_local: opts.keepLocal },
-      })
       return {
-        id, status: 'rescoped', action, from_scope: source.scope, to_scope: target,
-        new_id: serverId, kept_local: opts.keepLocal,
+        id,
+        change: row => {
+          if (!isStoredPrivate(row)) return false
+          delete (row as { visibility?: unknown }).visibility
+          return true
+        },
+        done: (_landed, error) => {
+          if (error) logger.warning(`[plur] ${id} was sent to "${target}" but its local copy is still marked private: ${error.message}`)
+          return pushed()
+        },
       }
     }
 
     // Local route: rewrite scope IN PLACE under the store lock, via the same
     // incremental update path as updateEngram's local branch. Id, activation,
     // feedback, relations and history all stay attached to the same row.
+    moved.push({ id, statement: source.statement, newId: id })
     let cancelledOutbox: { target_url: string; target_scope: string } | undefined
     let lockedMeanwhile: RescopeResult | null = null
-    const rewritten = await this._withStoreLock(this.paths.engrams, async () => {
-      // Targeted read: resolving one engram by id.
-      const fresh = await this._loadTargeted([id])
-      const t = fresh.find(e => e.id === id)
-      if (!t || t.status === 'retired') return false
-      lockedMeanwhile = lockedRefusal(t)
-      if (lockedMeanwhile) return false
-      const from = t.scope
-      const nextSd = Plur._rewriteScopeInPlace(t, target, now)
-      // CANCEL any pending delivery to the store we are moving away from: a
-      // queued `_outbox` entry would later deliver to the old store and silently
-      // revert the rescope. Dropping is right on this branch only — `route ===
-      // 'local'` means the target is not URL-backed; the `remote` branch builds
-      // a fresh copy and retires the source, which flushOutbox skips.
-      const ob = nextSd._outbox as { target_url?: string; target_scope?: string } | undefined
-      if (ob?.target_url) {
-        cancelledOutbox = { target_url: ob.target_url, target_scope: ob.target_scope ?? from }
-        delete nextSd._outbox
-      }
-      ;(t as any).structured_data = nextSd
-      // Incremental write: only the rescoped row changed.
-      await this._updateEngrams(fresh, [t])
-      await this._syncIndex()
-      return true
-    })
-    if (lockedMeanwhile) return lockedMeanwhile
-    if (!rewritten) {
-      return {
-        id, status: 'error', action, from_scope: source.scope, to_scope: target,
-        error: `Engram ${id} changed underneath the rescope (retired or removed concurrently) — nothing written`,
-      }
-    }
-    this._appendHistory({
-      event: 'engram_rescoped',
-      engram_id: id,
-      timestamp: now,
-      data: {
-        from_scope: source.scope, to_scope: target, new_id: id, routed_to: 'local',
-        ...(cancelledOutbox ? { cancelled_outbox: cancelledOutbox } : {}),
-      },
-    })
-    if (cancelledOutbox) {
-      logger.warning(
-        `[plur] rescope of ${id} cancelled a pending delivery to ${safeOrigin(cancelledOutbox.target_url)} ` +
-        `(scope "${cancelledOutbox.target_scope}"). That queued write would have re-delivered the engram to the ` +
-        `store it was moved away from once the host recovered.`,
-      )
-    }
     return {
-      id, status: 'rescoped', action, from_scope: source.scope, to_scope: target, new_id: id,
-      ...(cancelledOutbox ? { cancelled_outbox: cancelledOutbox } : {}),
+      id,
+      change: t => {
+        if (t.status === 'retired') return false
+        lockedMeanwhile = lockedRefusal(t)
+        if (lockedMeanwhile) return false
+        const from = t.scope
+        const nextSd = Plur._rewriteScopeInPlace(t, target, now)
+        // CANCEL any pending delivery to the store we are moving away from: a
+        // queued `_outbox` entry would later deliver to the old store and silently
+        // revert the rescope. Dropping is right on this branch only — `route ===
+        // 'local'` means the target is not URL-backed; the `remote` branch builds
+        // a fresh copy and retires the source, which flushOutbox skips.
+        const ob = nextSd._outbox as { target_url?: string; target_scope?: string } | undefined
+        if (ob?.target_url) {
+          cancelledOutbox = { target_url: ob.target_url, target_scope: ob.target_scope ?? from }
+          delete nextSd._outbox
+        }
+        ;(t as any).structured_data = nextSd
+        return true
+      },
+      done: (landed, error) => {
+        if (lockedMeanwhile) return lockedMeanwhile
+        if (!landed) {
+          return {
+            id, status: 'error', action, from_scope: source.scope, to_scope: target,
+            error: error
+              ? `The store could not be written, so ${id} was not moved: ${error.message}`
+              : `Engram ${id} changed underneath the rescope (retired or removed concurrently) — nothing written`,
+          }
+        }
+        this._appendHistory({
+          event: 'engram_rescoped',
+          engram_id: id,
+          timestamp: now,
+          data: {
+            from_scope: source.scope, to_scope: target, new_id: id, routed_to: 'local',
+            ...(cancelledOutbox ? { cancelled_outbox: cancelledOutbox } : {}),
+          },
+        })
+        if (cancelledOutbox) {
+          logger.warning(
+            `[plur] rescope of ${id} cancelled a pending delivery to ${safeOrigin(cancelledOutbox.target_url)} ` +
+            `(scope "${cancelledOutbox.target_scope}"). That queued write would have re-delivered the engram to the ` +
+            `store it was moved away from once the host recovered.`,
+          )
+        }
+        return {
+          id, status: 'rescoped', action, from_scope: source.scope, to_scope: target, new_id: id,
+          ...(cancelledOutbox ? { cancelled_outbox: cancelledOutbox } : {}),
+        }
+      },
     }
   },
 
-  async _retireRescopedSource(id: string, toScope: string, newId: string): Promise<boolean> {
+  _retireRescopedSource(id: string, toScope: string, newId: string, result: (error?: Error) => RescopeResult): RescopeStep {
     const now = this._now().toISOString()
-    const retired = await this._withStoreLock(this.paths.engrams, async () => {
-      // Targeted read: resolving one engram by id.
-      const fresh = await this._loadTargeted([id])
-      const t = fresh.find(e => e.id === id)
-      // Gone (compacted) or already retired by a concurrent forget while the
-      // push was in flight: nothing to retire here, and history must not
-      // record a retirement that did not happen.
-      if (!t || t.status === 'retired') return false
-      t.status = 'retired'
-      t.updated_at = this._now().toISOString()
-      if (!t.rationale) t.rationale = `Retired: rescoped to ${toScope} as ${newId}`
-      const rel = t.relations ?? { broader: [], narrower: [], related: [], conflicts: [], supersedes: [], superseded_by: [] }
-      rel.superseded_by = rel.superseded_by ?? []
-      if (!rel.superseded_by.includes(newId)) rel.superseded_by.push(newId)
-      t.relations = rel
-      const tsd = (t as any).structured_data
-      ;(t as any).structured_data = {
-        ...(tsd && typeof tsd === 'object' && !Array.isArray(tsd) ? tsd : {}),
-        _rescoped: { to_scope: toScope, to_id: newId, at: now },
-      }
-      // Incremental write: only the retired source row changed.
-      await this._updateEngrams(fresh, [t])
-      await this._syncIndex()
-      return true
-    })
-    if (!retired) return false
-    this._appendHistory({
-      event: 'engram_retired',
-      engram_id: id,
-      timestamp: now,
-      data: { reason: `rescoped to ${toScope}`, rescoped_to: newId, routed_to: 'rescope' },
-    })
-    return true
+    return {
+      id,
+      change: t => {
+        // Gone (compacted) or already retired by a concurrent forget while the
+        // push was in flight: nothing to retire here, and history must not
+        // record a retirement that did not happen.
+        if (t.status === 'retired') return false
+        t.status = 'retired'
+        t.updated_at = now
+        if (!t.rationale) t.rationale = `Retired: rescoped to ${toScope} as ${newId}`
+        const rel = t.relations ?? { broader: [], narrower: [], related: [], conflicts: [], supersedes: [], superseded_by: [] }
+        rel.superseded_by = rel.superseded_by ?? []
+        if (!rel.superseded_by.includes(newId)) rel.superseded_by.push(newId)
+        t.relations = rel
+        const tsd = (t as any).structured_data
+        ;(t as any).structured_data = {
+          ...(tsd && typeof tsd === 'object' && !Array.isArray(tsd) ? tsd : {}),
+          _rescoped: { to_scope: toScope, to_id: newId, at: now },
+        }
+        return true
+      },
+      done: (landed, error) => {
+        if (landed) {
+          this._appendHistory({
+            event: 'engram_retired',
+            engram_id: id,
+            timestamp: now,
+            data: { reason: `rescoped to ${toScope}`, rescoped_to: newId, routed_to: 'rescope' },
+          })
+        }
+        return result(error)
+      },
+    }
   },
 
   _rescopeRoute(target: string): { route: 'remote'; remoteDriver: RemoteStore } | { route: 'local'; remoteDriver: null } {

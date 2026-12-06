@@ -48,6 +48,13 @@
 - **A memory saved while a sync runs is no longer reported as a conflict**
   (#1794), and the store's git folder is packed when its loose files pass
   100 MB, instead of growing by the size of the store on every sync (#1626).
+- **`plur rescope` with several ids writes the store once**, after all the
+  pushes, instead of once per id (#1506).
+- **`shutdownModels()`** (core) releases the embedding and reranking models a
+  process loaded. `PLUR_MODEL_THREADS=1` makes the model runtime use one
+  thread; it is there to try against the "mutex lock failed" line some macOS
+  processes print at exit (#904, #1014).
+- **A save that is queued prints one line about it, not two** (#1703).
 - **A project folder cannot bring its own git.** When PLUR asks git about the
   folder it is opened in, it starts git by absolute path from a `PATH`
   directory outside that folder, and the folder's settings start no program
