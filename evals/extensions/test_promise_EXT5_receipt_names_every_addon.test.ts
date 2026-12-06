@@ -37,7 +37,7 @@ describe('EXT-5 the receipt names every add-on that acted and counts what it did
     let breakNow = false
     const policy = libraryAddOn({
       beforeWrite: ev => ev.engram.statement.includes('refuseme') ? { allow: false, reason: 'eval' } : ev.engram.statement.includes('holdme') ? { hold: true, reason: 'eval' } : { allow: true },
-      filterServed: items => ({ remove: items.filter((i: any) => i.statement.includes('withholdme')).map((i: any) => i.id), reason: 'eval' }),
+      filterServed: items => ({ remove: items.filter((i: any) => i.statement.includes('omitme')).map((i: any) => i.id), reason: 'eval' }),
     }, { name: 'eval-policy' })
     const ranker = libraryAddOn({
       rank: pool => { if (breakNow) throw new Error('eval: broke'); return pool.length < 2 ? {} : { adjustments: { [pool[pool.length - 1].id]: 0.5 } } },
@@ -45,7 +45,7 @@ describe('EXT-5 the receipt names every add-on that acted and counts what it did
     s.plur = await withLibraryExtension(s.dir, policy.extension, ranker.extension)
     h = await pathHarness(s)
     await h.mcp('plur_session_start', { task: 'nothing in particular' })
-    for (const t of ['refuseme one', 'refuseme two', 'holdme', 'withholdme osprey runbook', 'osprey runbook first', 'osprey runbook second edition']) {
+    for (const t of ['refuseme one', 'refuseme two', 'holdme', 'omitme osprey runbook', 'osprey runbook first', 'osprey runbook second edition']) {
       await s.plur.learn(`the ${t} note about failover`, { scope: 'global' }).catch(() => undefined)
     }
     await s.plur.recall('osprey runbook failover')
