@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Plur, type Engram, type PlurExtension } from '../../src/index.js'
 import type { HookRunner } from '../../src/extensions/runner.js'
+import { writeOf } from './events.js'
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plur-ext-isolation-')) })
@@ -34,7 +35,7 @@ describe('an observer runs outside the caller\'s client runtime', () => {
 
     const own = await Plur.withRuntime(plur, { name: 'claude-code', version: '2.1.0' }, async () => {
       const engram = await plur.learn('Written by the calling client', { type: 'procedural', scope: 'global' })
-      await hooks.begin({ operation: 'learn' }).afterWrite({ operation: 'learn', engram })
+      await hooks.begin({ operation: 'learn' }).afterWrite(writeOf(engram))
       return engram
     })
     const fromExtension = await later

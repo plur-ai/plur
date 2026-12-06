@@ -39,7 +39,8 @@ export interface ExtensionRecords {
    * Add a record. With a function, its result is added: it is given the newest
    * record while nothing else writes to this kind, for data that builds on it.
    */
-  append(kind: string, data: unknown | ((last: ExtensionRecord | undefined) => unknown)): Promise<void>
+  append(kind: string, build: (last: ExtensionRecord | undefined) => unknown): Promise<void>
+  append(kind: string, data: unknown): Promise<void>
   /** Oldest first. With `limit`, the newest that many. */
   list(kind: string, options?: { since?: string; limit?: number }): Promise<ExtensionRecord[]>
   /**
