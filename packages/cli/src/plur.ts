@@ -192,37 +192,6 @@ export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; a
 }
 
 
-/**
- * One argument of a command printed for the user or the agent to run, or null
- * when it cannot be quoted safely. POSIX: single quotes. Windows: double quotes, which
- * PowerShell and cmd still expand for $, backtick, %, ! and the curly double
- * quotes, so a path holding one gets no command. A line break, bidi or
- * zero-width character never gets one.
- */
-function shellWord(s: string, platform: NodeJS.Platform = process.platform): string | null {
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(s)) return null
-  if (/^[A-Za-z0-9_@+=:,./~-]+$/.test(s)) return s
-  if (platform === 'win32') {
-    if (/[$`%!"\u201c\u201d\u201e]/.test(s) || s.endsWith('\\')) return null
-    return `"${s}"`
-  }
-  return `'${s.replace(/'/g, `'\\''`)}'`
-}
-
-/**
- * The trust command a notice tells the user to run.
- *
- * `plur trust <dir>` writes `trust.yaml` in the store the CLI resolves —
- * `--path`, else `PLUR_PATH`, else `~/.plur`. A hook or server running on a
- * different store (its own `PLUR_PATH`, `--path`, an MCP config's env) checks
- * THAT store's file, and the user's shell usually has none of those set, so
- * the bare command would write a grant the adapter never reads. So when the
- * store is not the default one, the command names it.
- */
-export function trustCommand(dir: string | null, storageRoot?: string, platform: NodeJS.Platform = process.platform): string | null {
-  const target = dir === null ? '<dir>' : shellWord(dir, platform)
-  if (target === null) return null
-  if (!storageRoot || resolve(storageRoot) === resolve(join(homedir(), '.plur'))) return `plur trust ${target}`
-  const store = shellWord(resolve(storageRoot), platform)
-  return store === null ? null : `plur --path ${store} trust ${target}`
-}
+// The trust command a notice tells the user to run is core's (project-remote.ts),
+// built with core's one shell module; re-exported here for the CLI's callers.
+export { trustCommand } from '@plur-ai/core'
