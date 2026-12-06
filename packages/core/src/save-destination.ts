@@ -16,6 +16,8 @@ export interface SaveDestinationInput {
   queuedReason?: string
   /** A known local-write reason takes precedence over a folder default. */
   localReason?: string
+  /** It left, or will leave, as a draft: the server keeps it for review. */
+  waitsForReview?: boolean
 }
 
 const localReasons: Record<LocalReason, string> = {
@@ -33,9 +35,9 @@ const unknownReasons: Record<UnknownReason, string> = {
 
 /** Describe actual delivery; a configured server is never evidence of a save. */
 export function formatSaveDestination(i: SaveDestinationInput): string {
-  if (i.delivery === 'remote' && i.heldForReview) return `sent to ${i.scope} (server), held for review: recall finds it once an admin approves it`
-  if (i.delivery === 'remote') return `saved to ${i.scope} (server)`
-  if (i.delivery === 'outbox') return `queued for ${i.scope} — not on the server yet: ${i.queuedReason ?? 'waiting to be sent'}`
+  if (i.delivery === 'remote' && i.heldForReview && !i.waitsForReview) return `sent to ${i.scope} (server), held for review: recall finds it once an admin approves it`
+  if (i.delivery === 'remote') return `saved to ${i.scope} (server)${i.waitsForReview ? ', waiting for review there' : ''}`
+  if (i.delivery === 'outbox') return `queued for ${i.scope} — not on the server yet: ${i.queuedReason ?? 'waiting to be sent'}${i.waitsForReview ? ' It is a draft, waiting for review.' : ''}`
   const local = 'saved on this laptop only'
   if (i.unauthorizedOn) return `${local} — ${i.scope} is not granted to you on ${i.unauthorizedOn}`
   if (i.localReason) return `${local} — ${i.localReason}`

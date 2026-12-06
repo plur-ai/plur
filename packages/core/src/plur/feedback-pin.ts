@@ -29,7 +29,7 @@ function pushedContentSignature(engram: Engram): string {
   ])
 }
 
-import { reviseWrite, withdrawForPrivate, type QueuedWrite } from '../outbox-write.js'
+import { reviseWrite, withdrawForPrivate, withdrawSent, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import { heldBy, isRemoval, updateOperation } from './write-pass.js'
 import { type PinActor, PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied, withoutPinRequest } from '../pin-policy.js'
@@ -992,6 +992,22 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       sd._outbox = reviseWrite((moved ? sd._outbox : storedSd!._outbox) as QueuedWrite, moved)
       changed = true
     }
+    // A team save that waited here for review: approved, it is queued. The mark
+    // is read from the stored row, so a caller cannot queue a local memory with it.
+    const awaits = storedSd?._awaitsReview as { scope?: string } | undefined
+    if (awaits !== undefined || '_awaitsReview' in sd) {
+      delete sd._awaitsReview
+      changed = true
+      const stays = awaits && toWrite.status === 'active' && toWrite.scope === awaits.scope && !isStoredPrivate(toWrite)
+      if (stays && toWrite.commitment === 'draft') sd._awaitsReview = awaits
+      const entry = stays && toWrite.commitment !== 'draft' ? this._remoteWriteEntry(toWrite.scope) : undefined
+      if (entry) {
+        sd._outbox = { target_url: entry.url!, target_scope: toWrite.scope, queued_at: this._now().toISOString(), last_attempt: '', attempt_count: 0, last_error: '', idempotency_key: randomUUID() }
+      }
+    }
+    // Taken out of the queue or moved: what a server may hold of it goes. The
+    // default store sees to that for every writer; a store passed in does not.
+    if (pending && (toWrite.status === 'retired' || !sd._outbox || moved) && withdrawSent(sd, storedSd!._outbox as QueuedWrite, this._now().toISOString())) changed = true
     // Marked private: what was already sent of it, if anything landed, goes.
     if (pending && sd._outbox && isStoredPrivate(toWrite) && withdrawForPrivate(sd, this._now().toISOString())) changed = true
     if (changed) (toWrite as any).structured_data = Object.keys(sd).length > 0 ? sd : undefined
