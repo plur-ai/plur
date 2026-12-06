@@ -33,12 +33,14 @@ export interface ImportRecord {
   /** Validity window end / expiry (ISO date) → temporal.valid_until. */
   valid_until?: string
   pinned?: boolean
+  /** The source row says `private`. Nothing else a file says about sharing is taken over. */
+  visibility?: 'private'
 }
 
 /** Engram fields addressable from a generic field-mapping config. */
 export type MappableField =
   | 'statement' | 'type' | 'domain' | 'scope' | 'tags' | 'confidence'
-  | 'source' | 'created_at' | 'last_accessed' | 'valid_from' | 'valid_until' | 'pinned'
+  | 'source' | 'created_at' | 'last_accessed' | 'valid_from' | 'valid_until' | 'pinned' | 'visibility'
 
 /**
  * Field-mapping config for the generic importer. `fields` maps engram fields

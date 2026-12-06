@@ -14,7 +14,7 @@ import { hasRestrictedReaders } from './readers.js'
 import { effectiveVisibility } from './visibility.js'
 import {
     GIT_COMMAND_TIMEOUT_MS,
-    heartbeatHeldLocks
+    assertLocksHeld, LockLostError
 } from './store/async-lock.js'
 
 
@@ -127,14 +127,15 @@ function git(args: string[], cwd: string): string {
   // A git command blocks the event loop for up to its 30 s timeout, so a lock
   // held around sync (Plur.sync holds the store lock) cannot heartbeat from a
   // timer. Touch it here, before each command.
-  heartbeatHeldLocks()
+  assertLocksHeld()
   return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS }).trim()
 }
 
 function gitSafe(args: string[], cwd: string): string | null {
   try {
     return git(args, cwd)
-  } catch {
+  } catch (err) {
+    if (err instanceof LockLostError) throw err
     return null
   }
 }
@@ -1271,7 +1272,7 @@ export class SyncSharedHistoryError extends Error {
 
 /** A git object's content, whatever its size, untrimmed. */
 function gitRaw(args: string[], cwd: string): string {
-  heartbeatHeldLocks()
+  assertLocksHeld()
   return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS, maxBuffer: 1 << 30 })
 }
 

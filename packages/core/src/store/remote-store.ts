@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import { z } from 'zod'
 import { ActivationSchema, type Engram } from '../schemas/engram.js'
 import { logger } from '../logger.js'
@@ -176,6 +177,38 @@ export class PrivateEngramNotSentError extends Error {
     this.name = 'PrivateEngramNotSentError'
   }
 }
+
+/**
+ * Text from a local file store was about to go to a server. Nothing was sent:
+ * such a row belongs to that file, whatever id it shares with a server's.
+ */
+export class FileStoreEngramNotSentError extends Error {
+  constructor(id: string) {
+    super(`Engram ${id} was not sent: it belongs to a local file store, not to this server.`)
+    this.name = 'FileStoreEngramNotSentError'
+  }
+}
+
+/**
+ * A row the loader read from a `stores[].path` file: stamped with a store, and
+ * not as a server's. With `stores`, the stamp must name a configured file store.
+ */
+export function isFileStoreRow(row: unknown, stores?: ReadonlyArray<{ path?: string; scope?: string }>): boolean {
+  const r = row as { _storeScope?: unknown; _fromRemoteStore?: unknown } | null | undefined
+  return typeof r?._storeScope === 'string' && r._fromRemoteStore !== true
+    && (!stores || stores.some(s => !!s.path && s.scope === r._storeScope))
+}
+
+/** The last gate before the wire, for every request that carries a memory's text. */
+function assertMaySend(row: { id?: unknown; visibility?: unknown; readers?: unknown }, scope: string): void {
+  if (isStoredPrivate(row)) throw new PrivateEngramNotSentError(String(row.id))
+  if (hasRestrictedReaders(row)) throw new PrivateEngramNotSentError(String(row.id), READERS_STAY_REASON)
+  // A stamp naming this store's own scope is no evidence of a file; the engine, which knows the config, decides that one.
+  if (isFileStoreRow(row) && (row as { _storeScope?: unknown })._storeScope !== scope) throw new FileStoreEngramNotSentError(String(row.id))
+}
+
+/** PATCH fields that say nothing about a memory's content. */
+const PATCH_STATE_FIELDS: ReadonlySet<string> = new Set(['pinned', 'status'])
 
 /**
  * The remote answered a write with a non-2xx status.
@@ -673,7 +706,10 @@ export class RemoteStore {
    * body to read after the timer has been cleared. Callers branch on
    * `ok`/`status`; the payload is already here.
    */
-  private readBounded = async (res: Response): Promise<BoundedResponse> => {
+  private readBounded = (res: Response): Promise<BoundedResponse> => this.readBody(res, MAX_REMOTE_STORE_RESPONSE_BYTES)
+  private readBoundedPage = (res: Response): Promise<BoundedResponse> => this.readBody(res, MAX_REMOTE_PAGE_BYTES)
+
+  private async readBody(res: Response, cap: number): Promise<BoundedResponse> {
     // 2xx carries the payload; anything else carries an error body that gets
     // sanitised before it can reach a log line or an exception message.
     // security audit 2026-11-06: the caller's token is redacted from every error body, before truncation
@@ -681,8 +717,8 @@ export class RemoteStore {
       const text = await readBodyCapped(res, MAX_REMOTE_STORE_RESPONSE_BYTES).catch(() => '')
       return { ok: false, status: res.status, text: sanitiseResponseBody(redactToken(text ?? '(error body too large)', this.token)), ...errorBodyFields(text) }
     }
-    const body = await readJsonCapped(res, MAX_REMOTE_STORE_RESPONSE_BYTES).catch(() => ({ json: undefined }))
-    if (body === null) throw new Error(`remote response from ${safeOrigin(res.url || 'remote')} is too large (over ${MAX_REMOTE_STORE_RESPONSE_BYTES} bytes); refused`)
+    const body = await readJsonCapped(res, cap).catch(() => ({ json: undefined }))
+    if (body === null) throw new Error(`remote response from ${safeOrigin(res.url || 'remote')} is too large (over ${cap} bytes); refused`)
     return { ok: true, status: res.status, json: body.json }
   }
 
@@ -1120,6 +1156,35 @@ export class RemoteStore {
   }
 
   /**
+   * Which of these writes does the server hold? `ours` are the rows that carry
+   * one of the keys: only a key shows that a row is this client's. A row without
+   * any key but with the same text is `maybe`: it can be a teammate's. Throws
+   * when the whole scope could not be read: "could not look" is not "not there".
+   */
+  async findWrites(writes: ReadonlyArray<{ key: string; text: string }>): Promise<{ ours: string[]; maybe: string[] }> {
+    const keys = new Set(writes.map(w => w.key)), texts = new Set(writes.map(w => w.text))
+    const ours: string[] = [], maybe: string[] = []
+    const limit = 200
+    for (let offset = 0; ;) {
+      const r = await this.fetchBounded(`${this.apiBase}/engrams?scope=${encodeURIComponent(this.scope)}&limit=${limit}&offset=${offset}`, { headers: this.headers() }, this.readBoundedPage)
+      if (!r.ok) throw new RemoteHttpError(r.status, `Remote look-up failed: ${r.status} ${r.text}`, r.code)
+      const { rows, total_count } = (isPlainObject(r.json) ? r.json : {}) as { rows?: unknown; total_count?: unknown }
+      if (!Array.isArray(rows)) throw new RemoteProtocolError('Remote look-up: the server sent no list')
+      for (const row of rows) {
+        if (!isPlainObject(row) || !isServerId(row.id)) continue
+        const data = isPlainObject(row.data) ? row.data : {}
+        if (typeof data.idempotency_key === 'string') {
+          if (keys.has(data.idempotency_key)) ours.push(row.id)
+        } else if (row.status !== 'retired' && typeof data.statement === 'string'
+          && texts.has(createHash('sha256').update(data.statement).digest('hex'))) maybe.push(row.id)
+      }
+      offset += rows.length
+      if (typeof total_count === 'number' ? offset >= total_count : rows.length < limit) return { ours, maybe }
+      if (rows.length === 0) throw new RemoteProtocolError(`Remote look-up: the list ended after ${offset} of ${String(total_count)} rows`)
+    }
+  }
+
+  /**
    * Append a single engram to the remote store. POST /api/v1/engrams
    * carries the core four (statement + scope + domain + type) plus every
    * optional field that is set — pinned, rationale, tags, commitment,
@@ -1146,14 +1211,13 @@ export class RemoteStore {
     engram: Engram,
     /** `body`: the body already built for this key; sent as it is. */
     opts?: { signal?: AbortSignal; idempotencyKey?: string; body?: string },
-  ): Promise<{ id: string; review_required?: true; deduplicated?: true }> {
+  ): Promise<{ id: string; review_required?: true; deduplicated?: true; by_key?: true }> {
     // The last gate before the wire: an engram that says `private` is never
     // POSTed. Every caller already keeps such a row back (learn, learnRouted,
     // upload, rescope, the outbox flush) or removes the mark on the user's
     // explicit say-so; this holds if one of them is changed or a new caller
     // forgets. Thrown before any request is built.
-    if (isStoredPrivate(engram)) throw new PrivateEngramNotSentError(engram.id)
-    if (hasRestrictedReaders(engram)) throw new PrivateEngramNotSentError(engram.id, READERS_STAY_REASON)
+    assertMaySend(engram, this.scope)
     const idempotencyKey = opts?.idempotencyKey
     const body = opts?.body ?? buildWireBody(engram, idempotencyKey)
     const r = await this.fetchBounded(`${this.apiBase}/engrams`, {
@@ -1172,7 +1236,7 @@ export class RemoteStore {
     // The key was used before, and the server names what it stored under it.
     if (r.status === 409 && idempotencyKey && r.errorId) {
       this.cache = null
-      return { id: r.errorId, deduplicated: true }
+      return { id: r.errorId, deduplicated: true, by_key: true }
     }
     if (!r.ok) throw new RemoteHttpError(r.status, `Remote store append failed: ${r.status} ${r.text}`, r.code)
     const data = (r.json ?? {}) as { id?: unknown; review_required?: unknown; deduplicated?: unknown }
@@ -1379,9 +1443,16 @@ export class RemoteStore {
    * Used by setPinned, promote, reportFailure for remote routing.
    * `structured_data` is left out, as in append: it holds PLUR's bookkeeping
    * and extension slots, which stay on this machine.
+   *
+   * @param row the local row the text comes from. Text of a private row, or of
+   *   one read from a file store, is refused before any request.
    */
-  async patch(id: string, changes: Partial<Engram>): Promise<Engram | null> {
+  async patch(id: string, changes: Partial<Engram>, row?: Engram): Promise<Engram | null> {
     const { structured_data: _local, ...updates } = changes
+    if (Object.entries(updates).some(([k, v]) => v !== undefined && !PATCH_STATE_FIELDS.has(k))) {
+      assertMaySend({ ...updates, id }, this.scope)
+      if (row) assertMaySend(row, this.scope)
+    }
     const r = await this.fetchBounded(`${this.apiBase}/engrams/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: this.headers({ 'Content-Type': 'application/json' }),

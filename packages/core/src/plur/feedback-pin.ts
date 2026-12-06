@@ -1,4 +1,5 @@
 import { hasRestrictedReaders, READERS_STAY_REASON } from '../readers.js'
+import { isStoredPrivate } from '../visibility.js'
 import { isLockedMemoryError, isOwnerLocked, lockedForgetError, meaningChange } from '../locked.js'
 import { computeContentHash, isHashable } from '../content-hash.js'
 import { namespaceEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
@@ -14,7 +15,7 @@ import { applyRepairedFields, refusalError, WriteRefusedError, type WriteAdmissi
 import { randomUUID } from 'crypto'
 import { computeRecordHashV1 } from '../session-manifest.js'
 import { resolveScopeTarget, ScopeConflictError } from '../store-resolver.js'
-import { FEEDBACK_SOURCE_CAPABILITY, RemoteStore } from '../store/remote-store.js'
+import { FEEDBACK_SOURCE_CAPABILITY, isFileStoreRow, PrivateEngramNotSentError, RemoteStore } from '../store/remote-store.js'
 import { REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 import { type MutationOutcome } from './types.js'
 
@@ -29,7 +30,7 @@ function pushedContentSignature(engram: Engram): string {
   ])
 }
 
-import { reviseWrite, type QueuedWrite } from '../outbox-write.js'
+import { reviseWrite, withdrawForPrivate, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import { heldBy, isRemoval, updateOperation } from './write-pass.js'
 import { type PinActor, PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied, withoutPinRequest } from '../pin-policy.js'
@@ -826,6 +827,8 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       : null
     if (remoteGate && !remoteGate.ok && remoteGate.code !== 'too_long') throw refusalError(remoteGate)
     if (remoteGate?.ok && remoteGate.statement !== updated.statement) updated = { ...updated, statement: remoteGate.statement! }
+    // A row of a local file store is not a server's, whatever its bare id is.
+    if (isFileStoreRow(updated, this.config.stores ?? [])) return null
     let asked = false
     for (const entry of walk) {
       // Leak guard: remote-resident, explicit update → THROW on a
@@ -871,6 +874,15 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           && (updated.status === 'retired' || updated.statement !== (previous as { statement?: string }).statement)) {
           throw lockedForgetError(updated.id, updated.status === 'retired' ? 'retiring it' : 'changing its statement', this.paths.root, entry.scope)
         }
+        // The text of a private row is not sent. A pin or a status change is,
+        // when the server's own memory has that text already.
+        let sendsText = true
+        if (isStoredPrivate(updated)) {
+          const held = await driver.getById(serverId)
+          if (!held) continue
+          if (held.statement !== updated.statement) throw new PrivateEngramNotSentError(updated.id)
+          sendsText = false
+        }
         // Asked once, before the first request. A server's row is changed in
         // part, so the change cannot be held there.
         if (pass && !asked && updated.status !== 'retired') await pass.ask('update', updated, { hold: false })
@@ -878,8 +890,8 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         const patched = await driver.patch(serverId, {
           pinned: updated.pinned,
           status: updated.status,
-          statement: updated.statement,
-        })
+          ...(sendsText ? { statement: updated.statement } : {}),
+        }, updated)
         // `null` is a 404 — this remote does not hold it, so keep looking.
         if (patched) {
           if (updated.status === 'retired' && previous?.status !== 'retired') {
@@ -900,7 +912,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         }
       } catch (err) {
         // A pin refusal is the answer, never "try the next store" (S3).
-        if (serverId !== updated.id || err instanceof PinDeniedError || err instanceof WriteRefusedError || isLockedMemoryError(err) || err instanceof ExtensionRefusedError) throw err
+        if (serverId !== updated.id || err instanceof PinDeniedError || err instanceof WriteRefusedError || err instanceof PrivateEngramNotSentError || isLockedMemoryError(err) || err instanceof ExtensionRefusedError) throw err
         continue
       }
     }
@@ -982,6 +994,8 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       sd._outbox = reviseWrite((moved ? sd._outbox : storedSd!._outbox) as QueuedWrite, moved)
       changed = true
     }
+    // Marked private: what was already sent of it, if anything landed, goes.
+    if (pending && sd._outbox && isStoredPrivate(toWrite) && withdrawForPrivate(sd, this._now().toISOString())) changed = true
     if (changed) (toWrite as any).structured_data = Object.keys(sd).length > 0 ? sd : undefined
   },
 
