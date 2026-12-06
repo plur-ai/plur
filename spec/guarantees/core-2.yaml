@@ -983,6 +983,15 @@ anchors:
   packages/core/src/pglite-embeddings-export.ts#toNumberArray:
     kind: note
     why: Explains why the bytes are copied before being viewed as floats.
+  packages/core/src/private-dir.ts#ensurePrivateDir:
+    kind: guarantee
+    rule: >-
+      A folder whose files PLUR believes is a real directory of this user that nobody else can write to; a symlink,
+      another user's folder or a writable one is refused.
+    tests:
+      - "packages/core/test/folder-nonce-lifecycle.test.ts::the shared rule: our own readable folder is tightened, a writable one only when asked, a link never"
+      - packages/core/test/folder-nonce-lifecycle.test.ts::a folder others can write to is refused, for issuing and for redeeming
+      - packages/core/test/folder-nonce-lifecycle.test.ts::a symlinked folder is refused, and nothing is deleted through it
   packages/core/src/project-config.ts#atHome:
     kind: guarantee
     rule: A .plur.yaml directly in the home folder is never used, whichever spelling of the home folder is given.
@@ -1073,7 +1082,7 @@ anchors:
     rule: A provenance record never invents an agent; when the actor is unknown the relationship is left out.
     tests:
       - packages/core/test/provenance.test.ts::names nobody when the engram names nobody
-  packages/core/src/provenance.ts#a:
+  packages/core/src/provenance.ts#readAttribution:
     kind: guarantee
     rule: >-
       Core is never read as a calling client: a record whose runtime is plur-core (written before #1470) exports
@@ -1669,6 +1678,11 @@ anchors:
       - >-
         packages/mcp/test/desktop-device-signin.test.ts::ignores a verification_uri_complete off the server's origin,
         and falls back to the page
+  packages/core/src/index.ts#Plur._withRuntimeAttribution:
+    kind: guarantee
+    rule: A client name or version that looks like a credential is left out of the record; it is not stored and does not stop the save.
+    tests:
+      - packages/core/test/attribution-cleaner.test.ts::a client version that looks like a credential is left out, and the memory is saved
   packages/core/src/mcp-launch.ts#plurNpxPin:
     kind: guarantee
     rule: >-

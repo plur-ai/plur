@@ -1,3 +1,4 @@
+import { CLI_VERSION } from './version.js'
 import { plurRoot, Plur, commandFolderPolicy, commandFolders, folderMapProblem, resolveFolderPolicy, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type ProjectConfig } from '@plur-ai/core'
 import type { OutputOptions } from './output.js'
 
@@ -173,6 +174,7 @@ export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; a
     readonly: options?.readonly,
     actor: resolveCliActor(),
     configExtensions: true,
+    runtime: { name: 'plur-cli', version: CLI_VERSION },
     ...(autoDiscover !== undefined ? { autoDiscover } : {}),
   })
   try {

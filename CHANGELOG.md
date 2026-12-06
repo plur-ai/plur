@@ -255,6 +255,32 @@
   receipt and status counts can be lower than before.
 ### Folders
 
+- **One answer to the folder question closes the question.** After "yes,
+  without its settings", the same question's code for "yes, and trust" no
+  longer works; nor do the others. Codes are kept only in a folder that is
+  yours alone, and one dated in the future is refused.
+- **A hook stopped while preparing the folder question no longer counts as
+  having asked**, and a code that was merely cleaned up is no longer read as
+  "not now".
+- **A revoked folder trust stays revoked when a write fails.** The old
+  `trust.yaml` is cleared before `folders.yaml`, so running the command again
+  finishes the job; before, the second run found nothing to do and the old
+  file still granted the folder. `plur folders rm` also clears a line left
+  behind that way.
+- **A hand edit of `folders.yaml` made while PLUR writes it is kept**, and so
+  are keys of your own (`note:`) in an entry. Where a folder and a pattern
+  match equally well, the folder's entry wins, whatever their order.
+- **A relative path in `folders.yaml` grants nothing.** `proj/**` used to turn
+  memory on, or trust, whatever `proj` was next to the running program. A
+  relative `off` (or remote-only) keeps memory off in every folder whose path
+  ends that way, `plur folders list` marks such entries, and
+  `plur folders set 'proj/**'` now stores the full path.
+- **`plur untrust` says when a folder above still trusts the folder**, and
+  `plur init --scope` says when the `.plur.yaml` it wrote is not used yet.
+- **A team server named in a trusted `.plur.yaml` that is no longer searched
+  says so**, with the command that brings it back (#1735).
+- **A link into a home folder that is itself a repository** no longer gets that
+  repository's team scope.
 - **Where memory is off, the `plur` command does nothing either.** Every
   command that reads, writes or moves memories refuses in an off folder and
   prints the command that turns memory on. It used to keep printing what is on
@@ -344,6 +370,30 @@
   offline and then made private, forgotten or reworded is not pushed in its
   old form: those waiting commits are replaced by one clean commit, and the
   result says where the old ones are kept.
+
+### History and provenance
+
+- **A removal is on record.** `plur compact` and the clean-up of old conflict
+  links write an event with the ids, who, when and why. `plur verify` lists
+  them as removed on purpose (#1103).
+- **The text of a forgotten memory leaves more files.** Forgetting one,
+  retiring it through an update or through a resolved tension, and `compact`
+  now also take it out of the plan and proposal files PLUR wrote (`--plan`,
+  `--out`), and drop half-written lines of the change journal (#1942). A plan
+  you printed, moved or copied is not reached.
+- **Who wrote a memory is cleaned on every way in.** Names and addresses a
+  caller or a client sends are one line, without hidden characters, and
+  bounded; a summary cannot be given forged lines (#1597). A client that calls
+  itself `plur-core` is recorded as `plur-core-client` (#1925). A client whose
+  name or version looks like a credential no longer blocks every save: the
+  memory is saved without it (#1926). Records now name the PLUR version, and
+  `plur-cli` for saves made with the command line (#1599).
+- **Provenance exports are stricter.** No agent is described twice (#1900),
+  odd characters in a name cannot merge two agents (#1923), a calling app is
+  no longer labelled an AI agent (#1991), and records exported with a pack pass
+  the spec's own checker (#1186). A pack preview no longer says a licence was
+  "never chosen" when the pack's author chose it (#1187).
+- **The README says what signing needs and what an upload publishes** (#1808).
 
 ### Owner-only commands
 

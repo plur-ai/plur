@@ -27,7 +27,7 @@ import { installBundledPacks } from '../lib/bundled-packs.js'
 import { inNpxCache, resolveCliEntrypoint, resolveMcpEntrypoint } from '../lib/entrypoints.js'
 import { unsafeComponentUnder } from '../lib/no-follow-write.js'
 import {
-  claimSemanticSearchNotice, semanticSearchProblem, readConfig, resolveFolderPolicy, loadFolderMap, setFolderEntry, folderMapPath, canonicalize,
+  claimSemanticSearchNotice, semanticSearchProblem, readConfig, isDirectoryTrusted, trustCommand, resolveFolderPolicy, loadFolderMap, setFolderEntry, folderMapPath, canonicalize,
   upsertInstructionSection, isShippedText, hasStandaloneMarker, writeWithBackup, pruneBackups, backupFile, registerClaudeUserMcp,
   SHIPPED_PLUR_SECTIONS, SHIPPED_CURSOR_RULES,
 } from '@plur-ai/core'
@@ -1680,7 +1680,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
   outputInfo('', flags)
   if (claude) outputInfo('Enforcement hooks fire from any subdirectory; they silent-pass when plur is not configured.', flags)
-  if (projectConfigPath) {
+  if (projectConfigPath && !isDirectoryTrusted(process.cwd(), plurRoot(flags))) {
+    // Until then the file is ignored, also where the folder is already on.
+    outputInfo('The .plur.yaml settings are not used yet: this folder is not trusted. To use them, run', flags)
+    outputInfo(`  ${trustCommand(process.cwd(), plurRoot(flags)) ?? 'plur trust, in this folder'}`, flags)
+    outputInfo('', flags)
+  } else if (projectConfigPath) {
     outputInfo('Project scoping configured. Engrams learned in this project will', flags)
     outputInfo('be tagged automatically. Run `plur init --domain X --scope Y` in', flags)
     outputInfo('other projects to set their defaults.', flags)

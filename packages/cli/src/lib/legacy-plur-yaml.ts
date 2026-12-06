@@ -2,11 +2,11 @@ import { lstatSync, readFileSync, unlinkSync } from 'fs'
 import { basename, dirname, join } from 'path'
 import { isDeepStrictEqual } from 'util'
 import yaml from 'js-yaml'
-import { atomicWrite, currentWindowsAccount, findProjectConfigPath, ServerStoreEntrySchema } from '@plur-ai/core'
+import { atomicWrite, currentWindowsAccount, findProjectConfigPath, loadGitScopeSources, projectRemoteSuppressedNotice, resolveFolderPolicy, ServerStoreEntrySchema } from '@plur-ai/core'
 import { backupWriter } from '../enterprise/backup.js'
 import { gitFileTracked } from './git-tracked.js'
 
-type Outcome = 'none' | 'deleted' | 'stripped' | 'tracked-token' | 'symlink-skipped' | 'unknown-tracking'
+type Outcome = 'none' | 'other-server' | 'deleted' | 'stripped' | 'tracked-token' | 'symlink-skipped' | 'unknown-tracking'
 const fields = ['remote_url', 'remote_token', 'remote_scopes']
 const generatedComment = '# remote_token is sensitive — keep .plur.yaml in .gitignore.'
 
@@ -34,7 +34,7 @@ export function cleanupLegacyPlurYaml(dir: string, deps: {
   const tracked = deps.isTracked(path)
   if (tracked === null) return { path, outcome: 'unknown-tracking', ...(Object.hasOwn(record, 'remote_token') ? { holdsToken: true as const } : {}) }
   if (tracked) return { path, outcome: Object.hasOwn(record, 'remote_token') ? 'tracked-token' : 'none' }
-  if (deps.servedOrigins && !deps.servedOrigins.has(originOf(record.remote_url) ?? '')) return { path, outcome: 'none' }
+  if (deps.servedOrigins && !deps.servedOrigins.has(originOf(record.remote_url) ?? '')) return { path, outcome: 'other-server' }
   // Old installers wrote plain top-level keys. Preserve all other bytes;
   // verify the parsed result before touching unfamiliar YAML layouts.
   let dropping = false
@@ -87,6 +87,15 @@ export function cleanupLegacyProjectAtSessionStart(dir: string, storageRoot: str
       const unsure = 'A .plur.yaml here contains a server token and git cannot tell whether it is committed, so it was left in place — remove remote_token from it, and ask your PLUR admin to revoke the token if the file was shared.'
       process.stderr.write(`[plur] ${unsure}\n`)
       return [unsure]
+    }
+    if (result.outcome === 'other-server') {
+      // The link is this project's own. Said in the session only when git's
+      // default keeps it from being searched; else one line for the terminal.
+      const policy = resolveFolderPolicy(dir, { root: storageRoot, readOnly: true, gitScopes: loadGitScopeSources(storageRoot) })
+      const suppressed = projectRemoteSuppressedNotice(policy, dirname(result.path!), storageRoot)
+      process.stderr.write(suppressed ? `${suppressed}\n`
+        : '[plur] The .plur.yaml here names a team server that is not registered on this machine; it was left as it is.\n')
+      return suppressed ? [suppressed] : []
     }
     if (result.outcome !== 'tracked-token') return []
     const warning = 'A tracked .plur.yaml in this repo contains a server token — ask your PLUR admin to revoke it.'

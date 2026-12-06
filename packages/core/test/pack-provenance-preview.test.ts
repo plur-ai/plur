@@ -112,7 +112,9 @@ describe('previewing what a pack says about its origins', () => {
 
     expect(licences.find(l => l.name === 'cc-by-4.0')?.chosen).toBe(true)
     expect(licences.find(l => l.name === 'apache-2.0')?.chosen).toBe(false)
-    expect(notes.join(' ')).toContain('never chosen')
+    // The pack's author did choose it, for the pack (#1187).
+    expect(notes.join(' ')).toContain('"apache-2.0" was granted by whoever assembled the pack')
+    expect(notes.join(' ')).not.toContain('never chosen')
   })
 
   it('says so plainly when a pack carries no provenance at all', async () => {

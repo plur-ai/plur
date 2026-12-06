@@ -9,8 +9,8 @@ import { parseTrustArgs } from './trust.js'
  * does not need to walk anything, because a subdirectory was never its own
  * entry (trust checks are hierarchical, grants are not).
  *
- * When there was no exact grant to remove, the directory may still be trusted
- * through a covering ancestor grant. That ancestor is reported, with the
+ * With or without an exact grant removed, the directory may still be trusted
+ * through a covering grant (a folder above it, or a pattern). That ancestor is reported, with the
  * command that actually revokes it, rather than claiming "was not trusted".
  */
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
@@ -29,20 +29,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     return exit(1, (err as Error).message)
   }
 
-  if (removed) {
-    if (shouldOutputJson(flags)) {
-      outputJson({ success: true, removed: true })
-      return
-    }
-    outputText(`Untrusted: ${dir}`)
-    return
-  }
-
   const coveringAncestor = plur.coveringTrustedAncestor(dir)
   if (shouldOutputJson(flags)) {
     outputJson({
       success: true,
-      removed: false,
+      removed,
       still_trusted: coveringAncestor !== null,
       ...(coveringAncestor !== null ? { covering_ancestor: coveringAncestor } : {}),
     })
@@ -50,10 +41,10 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
   if (coveringAncestor !== null) {
     outputText(
-      `${dir} has no trust grant of its own, but is STILL TRUSTED — covered by ${coveringAncestor}. ` +
+      `${dir} ${removed ? 'lost its own trust grant' : 'has no trust grant of its own'}, but is STILL TRUSTED — covered by ${coveringAncestor}. ` +
       `To actually revoke it, run: ${plurCommand(['untrust', coveringAncestor]) ?? 'plur untrust for that folder'}`,
     )
   } else {
-    outputText(`${dir} was not trusted.`)
+    outputText(removed ? `Untrusted: ${dir}` : `${dir} was not trusted.`)
   }
 }

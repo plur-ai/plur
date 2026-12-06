@@ -1,7 +1,6 @@
 import { withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import type { WritePass } from './write-pass.js'
-import { dropProfileOf } from '../profile.js'
 import { randomUUID } from 'crypto'
 import { computeContentHash, legacyContentHash, sameContent } from '../content-hash.js'
 import { Plur } from '../index.js'
@@ -161,19 +160,16 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // A row forget retired or deleted in the local store is redacted from the
     // change journal (S5); one still active (write_count above zero) is not.
     if (!this._remoteOnly && !this._readonly && !parseNamespacedId(id)) {
+      let left: string[]
       try {
         const row = (await this._loadTargeted([id])).find(e => e.id === id)
-        if (!row || row.status === 'retired') {
-          dropProfileOf(this.paths.root, new Set([id]))
-          await this.redactChangeJournal([id])
-        }
-      } catch (err) {
-        // The row is forgotten, but its content may still sit in the journal:
-        // the caller is told, not only the log (H2).
-        const message = `the change journal could not be redacted for ${id}: ${(err as Error).message}. Its earlier content may still be in ${CHANGE_JOURNAL_FILE}; run forget again once the cause is fixed.`
-        logger.warning(`[plur] forget: ${message}`)
-        return { ...outcome, warnings: [...outcome.warnings, message] }
-      }
+        if (row && row.status !== 'retired') return outcome
+        left = await this._dropForgottenText(row ?? { id, statement: '' })
+      } catch (err) { left = [`the change journal was not checked for ${id}: ${(err as Error).message}`] }
+      // The row is forgotten, but its content may still sit in those files:
+      // the caller is told, not only the log (H2).
+      for (const message of left) logger.warning(`[plur] forget: ${message}`)
+      if (left.length > 0) return { ...outcome, warnings: [...outcome.warnings, ...left] }
     }
     return outcome
   },
