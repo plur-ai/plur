@@ -250,6 +250,9 @@ export interface DiscoveryMethods {
    */
   persistScopeMetadata(discoveries: RemoteScopeDiscovery[], onConfigWrite?: (before: string | null, after: string) => void): void
 
+  /** Registered shared scopes whose server sends `covers` and whose entry here has none: an unscoped save cannot be matched to them (#1173). */
+  scopesMissingCovers(discoveries: RemoteScopeDiscovery[]): string[]
+
   /**
    * Set the session default scope used by learn/learnRouted when none is given.
    * Without `session` it sets the process-wide slot (CLI, one-session MCP).
@@ -1059,6 +1062,13 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     })
     this.config = this._loadConfig()
     this.configStamp = configFileStamp(this.paths.config)
+  },
+
+  scopesMissingCovers(discoveries: RemoteScopeDiscovery[]): string[] {
+    const missing = discoveries.filter(d => d.ok).flatMap(d => this._storesForEndpoint(d.url)
+      .filter(s => isSharedScope(s.scope) && !s.covers?.length && d.metadata.some(m => m.scope === s.scope && m.covers?.length))
+      .map(s => s.scope))
+    return [...new Set(missing)]
   },
 
   persistScopeMetadata(discoveries: RemoteScopeDiscovery[], onConfigWrite?: (before: string | null, after: string) => void): void {

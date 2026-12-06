@@ -43,6 +43,10 @@
   session line names its own (#1706); folders that save to different places are
   named, and you are asked for a scope (#1714). Remote recall you turned off is no
   longer called unreachable (#1683).
+- **Held-back memories are visible.** A memory whose record is not valid is named,
+  with the field, by `plur doctor`, `plur provenance <id>` and `plur recall <id>`
+  (#990). Doctor also fails when a team scope has no `covers` here although its
+  server sends them; `plur scopes refresh` copies them (#1173).
 - **`plur stores add --url … --readonly` works on a store that is already
   registered** (#1289).
 - **The private mark counts at the moment of sending.** A memory marked private

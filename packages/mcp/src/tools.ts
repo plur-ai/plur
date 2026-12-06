@@ -3346,7 +3346,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           if (!matches.length) {
             return {
               found: false,
-              message: `Nothing matched "${args.search}". Try different words, or pass an exact id.`,
+              message: `Nothing matched "${ellipsise(args.search, 200)}". Try different words, or pass an exact id.`,
             }
           }
           id = matches[0].id
@@ -3365,7 +3365,10 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
         const record = await plur.provenanceFor(id, { mode: 'portable' })
         if (!record) {
-          return { found: false, message: `No engram with id ${id}.` }
+          const held = (await plur.quarantinedEngrams()).find(q => q.id === id)
+          return { found: false, message: held
+            ? `${id} is quarantined: its record in ${held.file} is not valid (${held.reason}). It is kept in the file and not read.`
+            : `No engram with id ${ellipsise(id, 200)}.` }
         }
 
         // An unrecognised format is refused rather than falling through to
@@ -3499,6 +3502,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
               : 'server scopes not loaded yet in this process (0 cached); the server may still hold engrams',
           })
         }
+        const held = await plur.quarantinedEngrams()
+        if (held.length) checks.push({ check: 'quarantined memories', ok: false, detail: `${held.length} not read because the record is not valid: ${held.slice(0, 5).map(q => `${q.id ?? '(no id)'} (${q.reason})`).join('; ')}. They are kept in ${[...new Set(held.map(q => q.file))].join(', ')}; correct them there.` })
         if (status.upkeep) {
           const { schema, config } = status.upkeep
           checks.push({ check: 'schema up to date', ok: schema.ok, detail: schema.detail })

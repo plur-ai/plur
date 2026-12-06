@@ -172,7 +172,7 @@ describe('every public Plur method in a remote-only folder', () => {
       reofferScopes: [], getDismissedScopes: [], persistScopeMetadata: [[]], setSessionScope: [null], adjustSessionScope: [null],
       getSessionScope: [], clearSessionScope: [], trackedSessionScopes: [],
       // Added on development after #1521 (merge of #1521 onto development):
-      recallWithMeta: ['dentist PERSONALZEBRA'], outboxClaimsProblem: [], outboxFileProblem: [], queuedElsewhere: [], pendingRemoval: [pid], dismissRemoval: null, /* the owner's CLI step; throws when no removal waits */ skippedProjectStores: [work], pendingProjectStores: [work],
+      recallWithMeta: ['dentist PERSONALZEBRA'], outboxClaimsProblem: [], outboxFileProblem: [], queuedElsewhere: [], quarantinedEngrams: [], scopesMissingCovers: [[]], pendingRemoval: [pid], dismissRemoval: null, /* the owner's CLI step; throws when no removal waits */ skippedProjectStores: [work], pendingProjectStores: [work],
       refreshServerScopes: [], heldServerClaims: [], acceptServerClaims: [[]], notNowFolder: [join(base, 'elsewhere'), { nonce: 'not-a-nonce' }],
       // Shared change journal (overhaul W0): beginChange only builds a handle; the rest touch the personal store.
       beginChange: ['test.kind'], undoChange: ['CHG-none'], listChanges: [], getChange: ['CHG-none'], redactChangeJournal: [[pid]],
