@@ -358,6 +358,69 @@ anchors:
       - >-
         packages/core/test/server-entry-writeback-identity.test.ts::an authoritative server update lands in forbid inside
         scope_settings, as a union
+  packages/core/src/serve-rule.ts#compileServe:
+    kind: guarantee
+    rule: >-
+      the serving gates run in table order and the first refusal wins; a gating field that is present but unreadable
+      refuses under every purpose; a replaced memory is hidden only when a replacement can be served to the same
+      asker; a locked memory is not hidden by a contradiction it lost; a request naming an agent is closed to other
+      agents' and other people's personal scopes
+    tests:
+      - packages/core/test/serve-rule.test.ts::an unreadable field is reported at its own gate, after the gates before it
+      - >-
+        packages/core/test/serve-rule.test.ts::waiting for review and outside its dates under search: refused for the dates, or
+        marked for both with includeExpired
+      - packages/core/test/serve-rule.test.ts::a commitment that is not one of the known values refuses
+      - packages/core/test/serve-rule.test.ts::a validity window that cannot be read refuses
+      - packages/core/test/serve-rule.test.ts::a malformed replacement link refuses
+      - >-
+        packages/core/test/serve-rule.test.ts::a replaced memory stays visible and unmarked when its replacement cannot be served
+        to this asker
+      - packages/core/test/serve-rule.test.ts::a locked memory named as the loser of a contradiction is allowed
+      - >-
+        packages/core/test/serve-rule.test.ts::a requester naming an agent is refused another agent's scope and another person's
+        scope
+      - packages/core/test/serve-rule.test.ts::does not call the date rules for a memory with no validity window
+  packages/core/src/serve-rule.ts#decideServe:
+    kind: guarantee
+    rule: the serving rule gives equal answers for equal inputs and never reads the system clock
+    tests:
+      - packages/core/test/serve-rule.test.ts::gives equal answers twice without reading the clock
+      - packages/core/test/serve-rule.test.ts::takes now from the request, not from the clock
+      - packages/core/test/serve-rule.test.ts::compileServe(req)(e) equals decideServe(e, req) over generated memories and a dozen requests
+  packages/core/src/serve-rule.ts#readReaders:
+    kind: guarantee
+    rule: a readers field that is present but malformed refuses the memory instead of opening it to the scope
+    tests:
+      - packages/core/test/serve-rule.test.ts::a malformed readers field refuses
+      - packages/core/test/serve-rule.test.ts::with no requester a restricted memory is refused under every purpose
+  packages/core/src/serve-rule.ts#SERVE_TABLE:
+    kind: guarantee
+    rule: >-
+      the decision table is the hand-checked one; a forgotten memory is never served to an agent, only to the owner
+      with the explicit option under the forensic purpose
+    tests:
+      - packages/core/test/serve-rule.test.ts::the decision table equals the hand-written table, in evaluation order
+      - packages/core/test/serve-rule.test.ts::a forgotten memory is refused for every purpose and requester
+      - packages/core/test/serve-rule.test.ts::only the owner, with the explicit option, under forensic gets a forgotten memory, marked
+      - packages/core/test/serve-rule.test.ts::the table cannot be changed at run time
+  packages/core/src/serve-rule.ts#serveColumns:
+    kind: guarantee
+    rule: >-
+      the unreadable column is true for every memory the rule refuses as unreadable, and the predicate built from
+      the columns drops no memory the rule allows
+    tests:
+      - packages/core/test/serve-rule.test.ts::flags a memory decideServe would call unreadable, and no other
+      - >-
+        packages/core/test/serve-rule.test.ts::servePredicate keeps every memory decideServe allows and no memory it refuses for a
+        reason the predicate covers
+      - packages/core/test/serve-rule.test.ts::its date columns agree with validity.ts on both sides of every bound
+  packages/core/src/serve-rule.ts#ServeRequest:
+    kind: guarantee
+    rule: an empty permitted-scopes list permits nothing and a permitted-scopes list is never widened
+    tests:
+      - packages/core/test/serve-rule.test.ts::an empty permitted-scopes list refuses every memory
+      - packages/core/test/serve-rule.test.ts::a permitted-scopes list is exact and never widens
   packages/core/src/store-additions.ts#checkStoreWrite:
     kind: guarantee
     rule: >-
