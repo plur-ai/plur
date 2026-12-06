@@ -1160,7 +1160,11 @@ export function readHistoryForEngram(root: string, engramId: string | ReadonlySe
   return events
 }
 
-/** Event fields that hold a memory's words (or a failure report about them). */
+/**
+ * Event fields that hold a memory's words (or a failure report about them).
+ * Since 0.25 only a failure report and an evolved procedure write any; the
+ * others are in older logs, which stay as they are.
+ */
 const HISTORY_TEXT_FIELDS = ['statement', 'new_statement', 'old_statement', 'incoming_preview', 'failure_context'] as const
 
 /** Other memories an event's text can quote: the replacement, and the other side of a contradiction. */

@@ -1,4 +1,4 @@
-import { findSameContent, sameContent } from '../content-hash.js'
+import { computeContentHash, findSameContent, sameContent } from '../content-hash.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import type { WritePass } from './write-pass.js'
 import { AUTO_LOCK_REASON_PREFIX, isOwnerLocked } from '../locked.js'
@@ -188,9 +188,8 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
           write_count_after: target.write_count,
           scope,
           ...(reinforce ? { reinforce: true } : {}),
-          // Enough to spot a misdirected absorption without storing the
-          // incoming statement verbatim.
-          incoming_preview: statement.slice(0, 120),
+          // Enough to spot a misdirected absorption, without the words.
+          content_hash: computeContentHash(statement),
         },
       })
     } catch { /* history is an audit trail, never a gate on the write */ }
