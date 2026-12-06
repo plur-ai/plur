@@ -1,6 +1,6 @@
 /**
  * A lock the operating system holds: an exclusive transaction on an empty
- * SQLite file (`<file>.lockdb`), through Node's built-in `node:sqlite`. SQLite
+ * SQLite file (`.<file>.lockdb`), through Node's built-in `node:sqlite`. SQLite
  * takes `fcntl` locks on POSIX and `LockFileEx` on Windows, so taking it is one
  * atomic step and the system drops it when the holder dies, however it dies.
  *

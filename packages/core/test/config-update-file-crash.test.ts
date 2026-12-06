@@ -83,7 +83,7 @@ describe('a config write that dies before the rename', () => {
       expect(config.unscoped_default).toBe('local')
       expect((config.stores ?? []).map(s => s.scope)).toEqual(['project:crash-a', 'project:crash-dup'])
       // No half-written copy is left next to it, and the lock is free.
-      expect(realFs.readdirSync(dir).filter(n => n.startsWith('config.yaml') && n !== 'config.yaml' && n !== 'config.yaml.lockdb')).toEqual([])
+      expect(realFs.readdirSync(dir).filter(n => n.startsWith('config.yaml') && n !== 'config.yaml')).toEqual([])
 
       crash.target = null
       w.write(dir, file)

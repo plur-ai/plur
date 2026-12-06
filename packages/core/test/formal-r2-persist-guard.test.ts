@@ -140,7 +140,7 @@ describe('formal-r2-persist: steal guard abandoned by a crashed stealer', () => 
     plantAbandonedGuard(lockPath, DEAD_HOLDER)
     const got = await withAsyncLock(file, async () => 'in', { baseDelay: 1, acquireTimeout: 5_000 })
     expect(got).toBe('in')
-    const left = readdirSync(dir).filter(f => f.startsWith('engrams.yaml.lock') && f !== 'engrams.yaml.lock.steal' && f !== 'engrams.yaml.lockdb')
+    const left = readdirSync(dir).filter(f => f.startsWith('engrams.yaml.lock') && f !== 'engrams.yaml.lock.steal')
     expect(left).toEqual([])
     expect(existsSync(lockPath)).toBe(false)
   })
@@ -152,7 +152,7 @@ describe('formal-r2-persist: steal guard abandoned by a crashed stealer', () => 
     plantAbandonedGuard(lockPath, DEAD_HOLDER)
     const got = withLock(file, () => 'in', { baseDelay: 1, maxRetries: 20 })
     expect(got).toBe('in')
-    const left = readdirSync(dir).filter(f => f.startsWith('episodes.yaml.lock') && f !== 'episodes.yaml.lock.steal' && f !== 'episodes.yaml.lockdb')
+    const left = readdirSync(dir).filter(f => f.startsWith('episodes.yaml.lock') && f !== 'episodes.yaml.lock.steal')
     expect(left).toEqual([])
   })
 

@@ -105,7 +105,7 @@ describe('a hook that throws while a store write is in flight (#1422, #1349)', (
   }
 
   // The lock and anything the lock protocol leaves beside it.
-  const locksLeft = () => readdirSync(store).filter(f => f.startsWith('engrams.yaml.lock') && f !== 'engrams.yaml.lockdb')
+  const locksLeft = () => readdirSync(store).filter(f => f.startsWith('engrams.yaml.lock'))
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'plur-hook-dispatch-lock-'))

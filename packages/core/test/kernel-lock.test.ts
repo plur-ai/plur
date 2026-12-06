@@ -1,6 +1,6 @@
 /**
  * The store lock is held by the kernel (#825): `withLock` / `withAsyncLock`
- * take a SQLite lock on `<file>.lockdb`, then publish the lock file a 0.24
+ * take a SQLite lock on `.<file>.lockdb`, then publish the lock file a 0.24
  * client respects. Real processes wherever two holders are involved.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -24,12 +24,14 @@ const TSX = pathToFileURL(createRequire(__filename).resolve('tsx')).href
 let dir: string
 let file: string
 let lock: string
+let db: string
 const children: ChildProcess[] = []
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'plur-kernel-lock-'))
   file = join(dir, 'engrams.yaml')
   lock = file + '.lock'
+  db = join(dir, '.engrams.yaml.lockdb')
 })
 afterEach(() => {
   for (const c of children.splice(0)) c.kill('SIGKILL')
@@ -193,7 +195,7 @@ describe('two holders never overlap', () => {
     const c = holder(1_500)
     await line(c, 'held')
     const gone = exited(c)
-    unlinkSync(file + '.lockdb')
+    unlinkSync(db)
     expect(() => withLock(file, () => {}, { maxRetries: 2, baseDelay: 10 })).toThrow(/Failed to acquire lock/)
     await gone
     expect(withLock(file, () => 'in')).toBe('in')
@@ -214,12 +216,12 @@ describe('two holders never overlap', () => {
 
 describe('where the kernel lock is not available', () => {
   it.each([
-    ['a lock database that is not one', (db: string) => writeFileSync(db, 'not a database, just text')],
+    ['a lock database that is not one', (p: string) => writeFileSync(p, 'not a database, just text')],
     // SQLite answers BEGIN EXCLUSIVE on a read-only file with a SHARED lock: no exclusion at all.
-    ['a lock database this user may not write', (db: string) => { writeFileSync(db, ''); chmodSync(db, 0o444) }],
+    ['a lock database this user may not write', (p: string) => { writeFileSync(p, ''); chmodSync(p, 0o444) }],
   ])('%s: the lock file alone is used, with one warning', (_name, plant) => {
     if (_name.includes('may not write') && process.getuid?.() === 0) return
-    plant(file + '.lockdb')
+    plant(db)
     const r = spawnSync(process.execPath, ['--import', TSX, '--input-type=module', '-e', `${imports}
       import { existsSync } from 'node:fs'
       for (let i = 0; i < 2; i++) console.log(withLock(${JSON.stringify(file)}, () => existsSync(${JSON.stringify(lock)})))
@@ -250,7 +252,7 @@ describe('where the kernel lock is not available', () => {
       console.log(withLock(${JSON.stringify(file)}, () => 'in'))`], { encoding: 'utf8' })
     expect(r.stdout.trim()).toBe('in')
     expect(r.stderr).toMatch(/no kernel lock/)
-    expect(readdirSync(dir)).toEqual(['engrams.yaml.lockdb']) // the probe cleans up
+    expect(readdirSync(dir)).toEqual(['.engrams.yaml.lockdb']) // the probe cleans up
   }, 30_000)
 
   it('a real holder whose lock FILE was removed is still waited for', async () => {
@@ -302,7 +304,7 @@ describe('side effects', () => {
     c.kill('SIGKILL')
     await gone
     withLock(file, () => {})
-    expect(readdirSync(dir)).toEqual(['engrams.yaml.lockdb'])
-    expect(statSync(file + '.lockdb').size).toBe(0)
+    expect(readdirSync(dir)).toEqual(['.engrams.yaml.lockdb'])
+    expect(statSync(db).size).toBe(0)
   }, 30_000)
 })

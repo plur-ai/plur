@@ -1,7 +1,7 @@
 /**
  * The store lock, for `withAsyncLock` here and `withLock` / `lockFile` in
  * file-lock.ts. Two layers, always taken in this order and released in reverse:
- *   1. the kernel lock on `<file>.lockdb` (kernel-lock.ts). Among processes of
+ *   1. the kernel lock on `.<file>.lockdb` (kernel-lock.ts). Among processes of
  *      this version it decides alone: a dead holder is replaced at once.
  *   2. the lock FILE `<file>.lock`, in the form a 0.24 client respects. It keeps
  *      old and new clients apart, and it is the whole lock where the kernel lock
@@ -572,7 +572,8 @@ export class LockAttempt {
   constructor(readonly lockPath: string, private readonly opts: LockAttemptOptions = {}) {
     this.key = path.resolve(lockPath)
     this.dir = path.dirname(this.key)
-    this.kernel = new KernelLock(this.key + 'db')
+    // `.engrams.yaml.lockdb` for `engrams.yaml.lock`: hidden, since it stays on disk.
+    this.kernel = new KernelLock(path.join(this.dir, `.${path.basename(this.key)}db`))
   }
 
   get elapsed(): number { return Date.now() - this.started }

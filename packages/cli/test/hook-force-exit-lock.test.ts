@@ -48,10 +48,10 @@ function baseEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
 
 // The lock, and anything else the lock protocol leaves beside it: a private
 // publish file (#1354), a takeover claim or a guard slot. None should survive
-// an exit that waited for the store to go idle. The empty lock database stays.
+// an exit that waited for the store to go idle.
 function locksLeft(): string[] {
   if (!existsSync(store)) return []
-  return readdirSync(store).filter(f => f.startsWith('engrams.yaml.lock') && f !== 'engrams.yaml.lockdb')
+  return readdirSync(store).filter(f => f.startsWith('engrams.yaml.lock'))
 }
 
 function runHook(hook: string, payload: Record<string, unknown>, extra: Record<string, string>) {

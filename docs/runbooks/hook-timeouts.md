@@ -111,7 +111,7 @@ Code hook force-exits past a missed hybrid deadline and on its 15s watchdog.
 `process.exit()` does not wait for in-flight work, and the abandoned hybrid
 search still records its injection under `engrams.yaml.lock`. Exiting inside
 that write leaves the lock file behind. Since 0.25 another PLUR 0.25 process
-replaces it at once: the kernel lock beside it (`engrams.yaml.lockdb`) ended
+replaces it at once: the kernel lock beside it (`.engrams.yaml.lockdb`) ended
 with the process. A 0.24 client on the same store still judges the file itself,
 and waits 10s for an empty one.
 
@@ -125,7 +125,7 @@ above. If one is there and no PLUR process is running, it is safe to delete.
 
 ## The lock files in a store
 
-- `<file>.lockdb` stays on disk and is always empty. It carries a lock held by
+- `.<file>.lockdb` stays on disk and is always empty. It carries a lock held by
   the operating system, which ends with the process. It is not synced.
 - `<file>.lock` exists while a process holds the lock. It keeps 0.24 clients out.
 
