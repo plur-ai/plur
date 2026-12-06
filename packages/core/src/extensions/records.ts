@@ -31,7 +31,8 @@ export function extensionRecords(log: AppendLog, extension: string, options: Rec
     async append(kind, data) {
       const to = stream(kind)
       if (keepNothing()) return
-      await log.append(to, { timestamp: (options.now?.() ?? new Date()).toISOString(), data })
+      const timestamp = (options.now?.() ?? new Date()).toISOString()
+      await log.append(to, typeof data === 'function' ? last => ({ timestamp, data: data(last) }) : { timestamp, data })
     },
     async list(kind, { since, limit } = {}) {
       let records = await log.read(stream(kind))
@@ -48,6 +49,7 @@ export function extensionRecords(log: AppendLog, extension: string, options: Rec
       if (keepNothing()) { await fn(await log.read(to)); return }
       await log.update(to, fn)
     },
+    stamp: async kind => await log.stamp(stream(kind)),
     partition(key) {
       if (partition !== undefined) throw new Error('[plur] a records partition has no partitions of its own')
       return extensionRecords(log, extension, options, key)
@@ -66,6 +68,7 @@ export function unwritable(records: ExtensionRecords): ExtensionRecords {
     update: async (kind, fn) => { await fn(await records.list(kind)) },
     partition: key => unwritable(records.partition(key)),
     partitions: () => records.partitions(),
+    stamp: kind => records.stamp(kind),
   }
 }
 

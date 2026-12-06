@@ -27,6 +27,7 @@ import { isStoredPrivate } from '../visibility.js'
 import type { UploadLocalResult } from '../types.js'
 import type { RankingInfo } from '../hybrid-search.js'
 import { generateInjectionId, readCoInjections } from '../history.js'
+import { resolveScopeTarget } from '../store-resolver.js'
 import { NO_SESSION } from '../session-scopes.js'
 
 /** How long one extension's `migrate` may take. */
@@ -117,6 +118,7 @@ export interface ExtensionMethods {
   /** @internal */ _pairwiseSimilarity(rows: Engram[]): Promise<{ mode: 'cosine' | 'lexical'; pairs: MemoryPair[] }>
   /** The context of a job or an operation. */
   /** @internal */ _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }, readOnly?: boolean): WorkContext
+  /** @internal The store a memory belongs to, as extensions see it. */ _storeName(row: Pick<Engram, 'scope'>): string
   /** @internal The app behind the current call, as it named itself. */ _claimedClient(): { claimedClient?: HookContext['claimedClient'] }
   /** @internal */ _extensionLlm(reg: Registered, prompt: string): Promise<string>
 
@@ -198,7 +200,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     const scopes = options?.scopes
     const session = options?.session_id === NO_SESSION ? undefined : options?.session_id
     const op = runner.begin({
-      operation, remoteOnly, totalMs: HOOK_TOTALS.serveMs, actor: this._defaultActor, ...this._claimedClient(),
+      operation, remoteOnly, totalMs: HOOK_TOTALS.serveMs, actor: this._defaultActor, ...this._claimedClient(), ...(options?.requester ? { requester: options.requester } : {}),
       ...(session ? { session } : {}),
       ...(scopes ? { scopes } : {}),
       ...(options?.hints ? { hints: options.hints } : {}),
@@ -244,7 +246,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     if (!pass) return rows
     const permitted = pass.plan.scopes
     const list = rows.filter(e => pass.matches(e) && (permitted === undefined || permitted.includes(e.scope)))
-    const kept = await pass.keep(list.map(e => ({ id: e.id, statement: e.statement, kind: e.type, score: 0 })))
+    const kept = await pass.keep(list.map(e => ({ id: e.id, statement: e.statement, kind: e.type, store: this._storeName(e), score: 0 })))
     pass.done()
     return list.filter(e => kept.has(e.id))
   },
@@ -332,7 +334,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
   async heldDrafts(): Promise<HeldDraft[]> {
     if (this._remoteOnly) return []
     return (await this._loadCached(this.paths.engrams))
-      .filter(e => e.status === 'active' && e.commitment === 'draft' && heldBy(e) !== undefined && !isRemoteOnlyQueued(e))
+      .filter(e => e.status === 'active' && e.commitment === 'draft' && heldBy(e) !== undefined && !isRemoteOnlyQueued(e) && this.mayRead(e))
       .map(e => ({ id: e.id, statement: e.statement, scope: e.scope, held_by: heldBy(e)!, ...(e.created_at ? { created_at: e.created_at } : {}) }))
   },
 
@@ -452,6 +454,14 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     }
   },
 
+  _storeName(row: Pick<Engram, 'scope'>): string {
+    const marks = row as { _pack?: unknown; _storeScope?: unknown }
+    if (typeof marks._pack === 'string') return `pack:${marks._pack}`
+    if (typeof marks._storeScope === 'string') return marks._storeScope
+    const target = resolveScopeTarget(row.scope, this.config.stores ?? [])
+    return (target.kind === 'remote' || target.kind === 'local') && target.entry ? target.entry.scope : 'primary'
+  },
+
   _claimedClient(): { claimedClient?: HookContext['claimedClient'] } {
     const client = (this.constructor as typeof Plur)._clientRuntime.getStore()
     return client?.plur === this ? { claimedClient: Object.freeze({ ...client.runtime }) } : {}
@@ -539,6 +549,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     return createHookRunner(extensions, {
       detachFrom: [Plur._clientRuntime, Plur._extensionWriter],
       memory: { reads: caller => memoryReads(this, caller), access: caller => memoryAccess(this, caller) },
+      home: this.paths.root,
       records: name => this._recordsOf(name),
       prepare: (extension, options, log) => this._prepareExtension(extension, options, log),
     })
@@ -563,7 +574,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
       // Another process may have migrated while this one waited.
       const from = readKnownExtensions(root)[name]?.version
       if (from === undefined || from === version) return
-      const ctx = { extension: { name, version, options }, log, records: this._recordsOf(name) }
+      const ctx = { extension: { name, version, options }, home: this.paths.root, log, records: this._recordsOf(name) }
       const run = (async () => { await extension.migrate!(from, ctx) })()
       run.catch(() => {})
       if (await withDeadline(run, MIGRATE_LIMIT_MS) === DEADLINE_MISSED) throw new Error(`migrate from ${from} missed its ${MIGRATE_LIMIT_MS} ms time limit`)

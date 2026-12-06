@@ -209,8 +209,13 @@
   PLUR's own rule decides last. It cannot stop you forgetting or rating a
   memory. Pack installs and sync do not ask extensions.
 - **A held save is a draft.** It is not loaded automatically, and the save's
-  answer names the extension (`held_by`). A held team save stays on this
-  machine, unsent.
+  answer names the extension (`held_by`). A held team save goes to the team
+  server as a draft when the server takes drafts; otherwise it waits here.
+- **You choose which of an extension's decisions count.** One that can refuse
+  saves or hide memories blocks them while it is not running, for example
+  after an update you have not approved yet. `policies: []` in its entry in
+  `config.yaml` switches its decisions off, or name the ones to keep
+  (`beforeWrite`, `beforeServe`, `filterServed`). Without the setting all count.
 - **Extensions cannot hang PLUR.** Together they get 5 seconds per save and 1
   second per search or injection, and an operation waits at most 5 seconds
   for them to start. Past that, one that decides something refuses; any other

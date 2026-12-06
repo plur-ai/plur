@@ -152,7 +152,7 @@ export class ServePass {
     const cap = Math.max(0, Math.min(limit, this.plan.limit ?? limit))
     const item = (engram: Engram, score: number): Candidate => {
       const closeness = info?.closeness?.get(engram.id)
-      return { id: engram.id, statement: engram.statement, kind: engram.type, score, ...(closeness !== undefined ? { closeness } : {}), engram }
+      return { id: engram.id, statement: engram.statement, kind: engram.type, store: this.plur._storeName(engram), score, ...(closeness !== undefined ? { closeness } : {}), engram }
     }
     const scores = scoresInOrder(ranked.map(e => e.id), info?.scores)
     // A search may find a memory waiting for review, marked as such. Only the

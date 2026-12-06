@@ -11,6 +11,7 @@
  * pins, locks or shares a memory, or changes who may see it. The fields an
  * update accepts are a list of what is allowed, not of what is refused.
  */
+import type { Requester } from '../serve-rule.js'
 import type { Plur } from '../index.js'
 import type { ExtensionPermission } from './package-tree.js'
 import { withExtensionSlot } from './slots.js'
@@ -23,6 +24,8 @@ export const SLOT_MAX_BYTES = 8 * 1024
 
 /** Who is asking for memory, and what its approval or registration lets it do. */
 export interface MemoryCaller {
+  /** Who the call is for: an extension reads what that reader may. */
+  requester?: Requester
   name: string
   version: string
   /** Undefined: passed in code, where the caller chose the extension. */
@@ -65,6 +68,7 @@ function shown(plur: Plur, name: string, row: Engram): Engram {
 export function memoryReads(plur: Plur, caller: MemoryCaller): ExtensionMemoryReads {
   const { name } = caller
   const scopes = caller.scopes ? [...caller.scopes] : undefined
+  const asker = caller.requester ? { requester: caller.requester } : {}
   const may = (): void => requirePermission(caller, 'memory-text', 'read memories')
   const permitted = (e: Engram): boolean => scopes === undefined || scopes.includes(e.scope)
   /** What the other extensions and the serving rule let this extension's caller see. */
@@ -72,23 +76,23 @@ export function memoryReads(plur: Plur, caller: MemoryCaller): ExtensionMemoryRe
   return {
     recall: (query, { limit, scope, domain } = {}) => caller.within(async () => {
       may()
-      const rows = await plur.recallHybrid(query, { limit, scope, domain, remote: false, track: false, ...(scopes ? { scopes } : {}) })
+      const rows = await plur.recallHybrid(query, { limit, scope, domain, remote: false, track: false, ...asker, ...(scopes ? { scopes } : {}) })
       return rows.map(e => shown(plur, name, e))
     }),
     list: ({ scope, domain, limit } = {}) => caller.within(async () => {
       may()
       // Exact: `scope` names one scope, not the family a search from it sees.
       const within = scope === undefined ? scopes : [scope].filter(s => !scopes || scopes.includes(s))
-      const rows = await visible(await plur.list({ domain, ...(within ? { scopes: within } : {}) }))
+      const rows = await visible(await plur.list({ domain, ...asker, ...(within ? { scopes: within } : {}) }))
       return limit === undefined ? rows : rows.slice(0, Math.max(0, limit))
     }),
     getById: id => caller.within(async () => {
       may()
-      return (await visible(await plur.getByIds([id])))[0] ?? null
+      return (await visible(await plur.getByIds([id], asker)))[0] ?? null
     }),
     similarity: ids => caller.within(async () => {
       may()
-      const rows = (await visible(await plur.getByIds([...new Set(ids)].slice(0, 200))))
+      const rows = (await visible(await plur.getByIds([...new Set(ids)].slice(0, 200), asker)))
       return await plur._pairwiseSimilarity(rows)
     }),
     coInjections: async ({ since, limit = 1000 } = {}) => {
@@ -144,7 +148,7 @@ export function memoryAccess(plur: Plur, caller: MemoryCaller): ExtensionMemory 
     async update(id, change) {
       may()
       const row = await plur.rowForChange(id)
-      if (!row || row.status !== 'active' || (caller.scopes && !caller.scopes.includes(row.scope))) return refuse(`change ${id}: there is no such memory for it`)
+      if (!row || row.status !== 'active' || (caller.scopes && !caller.scopes.includes(row.scope)) || !plur.mayRead(row, caller.requester ? { requester: caller.requester } : {})) return refuse(`change ${id}: there is no such memory for it`)
       const marks = row as { _pack?: unknown; _storeScope?: unknown; pack?: unknown }
       if (marks._pack || marks.pack || marks._storeScope) refuse(`change ${id}: it belongs to a pack or another store`)
       const asked = { ...change } as Record<string, unknown>

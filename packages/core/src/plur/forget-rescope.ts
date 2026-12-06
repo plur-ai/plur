@@ -145,20 +145,19 @@ export interface ForgetRescopeMethods {
   applyRescopePlan(plan: RescopePlan, options?: { limit?: number }): Promise<RescopeApplyResult>
 
   /** @internal */
-  _forget(id: string, reason?: string, options?: { force?: boolean; scope?: string; ownerConfirmed?: boolean }): Promise<MutationOutcome>
+  _forget(id: string, reason: string | undefined, options: { force?: boolean; scope?: string; ownerConfirmed?: boolean } | undefined, told?: (operation: 'forget' | 'update', row: Engram) => void): Promise<MutationOutcome>
 }
 
 export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
   async forget(id: string, reason?: string, options?: { force?: boolean; scope?: string; ownerConfirmed?: boolean }): Promise<MutationOutcome> {
     // Extensions are told about a forget and cannot stop one: whatever
     // happens to them, the memory is forgotten.
-    const seen: { pass: WritePass | null; row: Engram | null } = { pass: null, row: null }
-    try {
-      seen.pass = await this._writePass()
-      if (seen.pass) seen.row = await this.rowForChange(id)
-    } catch (err) { logger.warning(`[plur] extensions are not told about forgetting ${id}: ${(err as Error).message}`) }
-    const outcome = await this._forget(id, reason, options)
-    if (seen.pass && seen.row) seen.pass.committed('forget', { ...seen.row, status: 'retired' })
+    let pass: WritePass | null = null
+    try { pass = await this._writePass() } catch (err) { logger.warning(`[plur] extensions are not told about forgetting ${id}: ${(err as Error).message}`) }
+    const outcome = await this._forget(id, reason, options, (operation, row) => {
+      // A memory saved more than once and forgotten once is still there, with a lower count.
+      pass?.committed(operation, operation === 'forget' ? { ...row, status: 'retired' } : row)
+    })
     // A row forget retired or deleted in the local store is redacted from the
     // change journal (S5); one still active (write_count above zero) is not.
     if (!this._remoteOnly && !this._readonly && !parseNamespacedId(id)) {
@@ -179,7 +178,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     return outcome
   },
 
-  async _forget(id: string, reason?: string, options?: { force?: boolean; scope?: string; ownerConfirmed?: boolean }): Promise<MutationOutcome> {
+  async _forget(id: string, reason: string | undefined, options: { force?: boolean; scope?: string; ownerConfirmed?: boolean } | undefined, told?: (operation: 'forget' | 'update', row: Engram) => void): Promise<MutationOutcome> {
     this._assertWritable()
     const refuseLocked = (row: unknown): void => {
       if (options?.ownerConfirmed !== true && isOwnerLocked(row)) throw lockedForgetError(id, 'forgetting it', this.paths.root, options?.scope)
@@ -207,6 +206,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           const kept = fresh.flatMap(e => e.id !== id ? [e] : !sd._retireRemote ? [] : [withoutContent({ ...e, structured_data: sd } as Engram, '(forgotten)')])
           await this._basePrimaryStore.save(kept, { allowShrink: true })
           await this._syncIndex()
+          told?.('forget', gone as Engram)
         })
         this._appendHistory({
           event: 'engram_retired', engram_id: id, timestamp: this._now().toISOString(),
@@ -248,6 +248,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         if (!remoteEngram) throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
         refuseLocked(remoteEngram)
         const removed = await driver.remove(serverId)
+        if (removed) told?.('forget', remoteEngram)
         if (!removed) {
           throw new Error(
             `Engram ${id} exists in ${targetScope} but the server refused to retire it — it was NOT removed. `
@@ -361,6 +362,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       // removal.
       await this._updateEngrams(engrams, [engram])
       await this._syncIndex()
+      told?.(newCount === 0 ? 'forget' : 'update', engram)
       this._appendHistory({
         event: newCount === 0 ? 'engram_retired' : 'engram_decremented',
         engram_id: id,
@@ -415,6 +417,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
 
         await this._writeEngrams(storeInfo.path, storeEngrams)
         await this._syncIndex()
+        told?.(newCount === 0 ? 'forget' : 'update', { ...engram, id, _storeScope: this.config.stores?.find(s => s.path === storeInfo.path)?.scope } as Engram)
         this._appendHistory({
           event: newCount === 0 ? 'engram_retired' : 'engram_decremented',
           engram_id: id,
@@ -526,6 +529,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         refuseLocked(found)
         const removed = await driver.remove(serverId)
         if (removed) {
+          told?.('forget', found)
           this._appendHistory({
             event: 'engram_retired',
             engram_id: id,

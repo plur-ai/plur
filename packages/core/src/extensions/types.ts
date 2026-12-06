@@ -24,6 +24,9 @@ export type ServeOperation = 'recall' | 'inject'
 /** The names of the hooks an extension may register. */
 export type HookName = 'beforeWrite' | 'afterWrite' | 'beforeServe' | 'rank' | 'filterServed' | 'afterServe' | 'outcome' | 'sessionStart' | 'sessionEnd'
 
+/** The hooks that can stop a save or a search: `beforeServe` only when it is registered as a policy. */
+export type PolicyHook = 'beforeWrite' | 'beforeServe' | 'filterServed'
+
 /** One line of an extension's own records. */
 export interface ExtensionRecord {
   timestamp: string
@@ -32,7 +35,11 @@ export interface ExtensionRecord {
 
 /** An extension's own records. It sees only its own. */
 export interface ExtensionRecords {
-  append(kind: string, data: unknown): Promise<void>
+  /**
+   * Add a record. With a function, its result is added: it is given the newest
+   * record while nothing else writes to this kind, for data that builds on it.
+   */
+  append(kind: string, data: unknown | ((last: ExtensionRecord | undefined) => unknown)): Promise<void>
   /** Oldest first. With `limit`, the newest that many. */
   list(kind: string, options?: { since?: string; limit?: number }): Promise<ExtensionRecord[]>
   /**
@@ -41,6 +48,8 @@ export interface ExtensionRecords {
    * network or model calls in it, and no other records call for this kind.
    */
   update(kind: string, fn: (records: ExtensionRecord[]) => ExtensionRecord[] | void | Promise<ExtensionRecord[] | void>): Promise<void>
+  /** A text that differs whenever the records of this kind changed. Cheap: it reads none of them. */
+  stamp(kind: string): Promise<string>
   /** A separate set of records under a key, for example one per agent. */
   partition(key: string): ExtensionRecords
   /** The keys of the partitions that hold records. */
@@ -117,6 +126,8 @@ export interface ExtensionMemory extends ExtensionMemoryReads {
 /** What every hook receives beside its event. */
 export interface HookContext {
   extension: { name: string; version: string; options: Record<string, unknown> }
+  /** The folder of this PLUR home. */
+  readonly home: string
   operation: ExtensionOperation
   /** The caller's readable scopes, when the operation has them. */
   scopes?: readonly string[]
@@ -152,6 +163,8 @@ export interface PriorWork {
 /** What `setup` receives when core loads the extension. */
 export interface SetupContext {
   extension: { name: string; version: string; options: Record<string, unknown> }
+  /** The folder of this PLUR home. */
+  readonly home: string
   log: { warn(msg: string): void; info(msg: string): void }
 }
 
@@ -196,6 +209,8 @@ export interface BeforeWriteEvent {
   operation: BeforeWriteOperation
   /** The engram as it will be saved. */
   engram: Engram
+  /** The store it belongs to: `primary`, the scope of a configured store, or `pack:<name>`. */
+  store: string
 }
 
 /** Allow the write, refuse it, or (learn and update) hold it as a draft. */
@@ -206,8 +221,10 @@ export type BeforeWriteResult =
 
 export interface AfterWriteEvent {
   operation: AfterWriteOperation
-  /** The engram the write committed (for a forget: the engram that was forgotten). */
+  /** The engram the write committed (for a forget: the engram that was forgotten). Forgetting one saved more than once lowers its count: an `update`. */
   engram: Engram
+  /** The store it belongs to: `primary`, the scope of a configured store, or `pack:<name>`. */
+  store: string
 }
 
 /** What an observer may hand back. */
@@ -279,6 +296,8 @@ export interface ServedItem {
   id: string
   statement: string
   kind: string
+  /** The store it belongs to: `primary`, the scope of a configured store, or `pack:<name>`. */
+  store: string
   score: number
   /** Cosine similarity to the task, when an embedder ran. */
   closeness?: number
@@ -405,6 +424,8 @@ export interface ExtensionRegistration {
   before_write_timeout_ms?: number
   /** How many model calls it may make in a day (default 50). */
   llm_calls_per_day?: number
+  /** Which of its policy hooks are active. One left out neither runs nor blocks anything. Default: all. */
+  policies?: readonly PolicyHook[]
   /** What its approval lets it do through PLUR. Absent for an extension passed in code: everything. */
   permissions?: readonly ExtensionPermission[]
 }

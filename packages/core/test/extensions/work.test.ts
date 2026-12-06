@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { approvalRequest, approveExtension, extensionRecords, extensionsDir, FileAppendLog, setFolderEntry, ExtensionLlmError, ExtensionNotAllowedError, heldBy, Plur, type ExtensionMemory, type ExtensionRegistration, type JobContext, type PlurExtension } from '../../src/index.js'
+import { approvalRequest, approveExtension, extensionRecords, extensionsDir, FileAppendLog, MemoryAppendLog, setFolderEntry, ExtensionLlmError, ExtensionNotAllowedError, heldBy, Plur, type ExtensionMemory, type ExtensionRegistration, type JobContext, type PlurExtension } from '../../src/index.js'
 import { _setCachedEmbedder, setEmbeddingsEnabled } from '../../src/embeddings.js'
 import { installFake } from './installed-fixture.js'
 
@@ -223,6 +223,63 @@ describe('what the plugins asked for', () => {
     const { injection_id } = await plur.inject('database migrations deploys')
     await plur.feedback(row.id, 'neutral', undefined, { injectionId: injection_id })
     expect(await plur.callExtension('loop', 'count')).toBe(1)
+  })
+
+  it('forgetting a memory saved twice is told as what it is: first a lower count, then a forget', async () => {
+    const told: unknown[] = []
+    const plur = engine([ext({ hooks: { afterWrite: e => { if (e.operation !== 'learn') told.push([e.operation, e.engram.status, e.engram.write_count]) } } })])
+    const row = await plur.learn(DEPLOY, { scope: 'global' })
+    await plur.learn(DEPLOY, { scope: 'global' })
+    for (let i = 0; i < 3; i++) await plur.forget(row.id).catch(() => {})
+    await plur.extensionsSettled()
+    expect(told).toEqual([['update', 'active', 1], ['forget', 'retired', 0]])
+  })
+
+  it('every context names the PLUR home, and events the store a memory belongs to', async () => {
+    writeFileSync(join(dir, 'config.yaml'), `backend: yaml\nstores:\n  - path: ${JSON.stringify(join(dir, 'team.yaml'))}\n    scope: group:acme/ops\n`)
+    const homes: unknown[] = []
+    const stores: unknown[] = []
+    const plur = engine([ext({
+      setup(ctx) { homes.push(ctx.home) },
+      hooks: {
+        beforeWrite(e, ctx) { homes.push(ctx.home); stores.push(e.store); return { allow: true } },
+        afterWrite(e) { stores.push(e.store) },
+        afterServe(e) { stores.push(e.items.map(i => i.store)) },
+      },
+      operations: { home: { run: (_a, ctx) => ctx.home } },
+    })])
+    await plur.learn(DEPLOY, { scope: 'global' })
+    await plur.extensionsSettled()
+    await plur.recall('database migrations')
+    await plur.inject('database migrations')
+    await plur.learn('Walruses enjoy quiet beaches', { scope: 'group:acme/ops' })
+    await plur.extensionsSettled()
+    expect(stores).toEqual(['primary', 'primary', ['primary'], ['primary'], 'group:acme/ops', 'group:acme/ops'])
+    expect(new Set([...homes, await plur.callExtension('loop', 'home')])).toEqual(new Set([dir]))
+  })
+
+  it.each([['on disk', () => new FileAppendLog(join(dir, 'log'))], ['in memory', () => new MemoryAppendLog()]])('records %s: one built on the newest, and a stamp that moves with every change', async (_where, log) => {
+    const records = extensionRecords(log(), 'loop')
+    const stamps = [await records.stamp('chain')]
+    await Promise.all(Array.from({ length: 20 }, () => records.append('chain', last => ({ n: ((last?.data as { n: number } | undefined)?.n ?? 0) + 1 }))))
+    expect((await records.list('chain')).map(r => (r.data as { n: number }).n)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1))
+    stamps.push(await records.stamp('chain'))
+    await records.update('chain', all => all.map((r, i) => i === 19 ? { ...r, data: { n: 99 } } : r))
+    stamps.push(await records.stamp('chain'))
+    expect(new Set(stamps).size).toBe(3)
+    await records.list('chain')
+    await records.append('other', 1)
+    expect(await records.stamp('chain')).toBe(stamps[2])
+    await expect(records.append('chain', () => undefined)).rejects.toThrow(/JSON/)
+  })
+
+  it('a hook reads what the person asking may read', async () => {
+    const row = await plain().learn('The heron list is for Ana', { scope: 'global', readers: { mode: 'named', principals: ['ana'], roles: [] } })
+    const seen: unknown[] = []
+    const plur = engine([ext({ hooks: { async beforeServe(_r, ctx) { seen.push([(await ctx.memory.getById(row.id))?.id, (await ctx.memory.list()).length]) } } })])
+    await plur.recall('heron', { requester: { principal: 'ana' } })
+    await plur.recall('heron', { requester: { principal: 'bor' } })
+    expect(seen).toEqual([[row.id, 1], [undefined, 0]])
   })
 
   it('an extension lists its own partitions', async () => {

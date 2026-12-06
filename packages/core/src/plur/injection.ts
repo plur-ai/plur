@@ -886,7 +886,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const low = scores.length ? Math.min(...scores) : 0
     const item = (e: WireEngram): ServedItem => {
       const closeness = meaning?.get(e.id)
-      return { id: e.id, statement: e.statement, kind: e.type, score: pass.scores.get(e.id) ?? (e.pinned ? best : low), ...(closeness !== undefined ? { closeness } : {}) }
+      return { id: e.id, statement: e.statement, kind: e.type, store: this._storeName(e), score: pass.scores.get(e.id) ?? (e.pinned ? best : low), ...(closeness !== undefined ? { closeness } : {}) }
     }
     let items = rows.map(item)
     if (pass.plan.limit !== undefined && items.length > pass.plan.limit) {

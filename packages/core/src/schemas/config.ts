@@ -348,6 +348,8 @@ export const ConfiguredExtensionSchema = z.object({
   rank_cap: z.number().min(0).max(1).optional(),
   before_write_timeout_ms: z.number().positive().optional(),
   llm_calls_per_day: z.number().int().min(0).optional(),
+  /** Which of its declared policy hooks are active; absent: all of them. */
+  policies: z.array(z.enum(['beforeWrite', 'beforeServe', 'filterServed'])).optional(),
 }).passthrough()
 export type ConfiguredExtension = z.infer<typeof ConfiguredExtensionSchema>
 

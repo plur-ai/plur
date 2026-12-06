@@ -76,7 +76,7 @@ export class WritePass {
   async ask(operation: BeforeWriteOperation, row: Engram, options?: { hold?: boolean }): Promise<Engram> {
     if ((this.plur.constructor as typeof Plur)._ownerReview.getStore()) return row
     const op = this.begin(operation, this.leftMs)
-    const decision = await op.beforeWrite({ operation, engram: row })
+    const decision = await op.beforeWrite({ operation, engram: row, store: this.plur._storeName(row) })
     this.leftMs = Math.max(0, this.leftMs - op.spentMs)
     this.extensions = op.result()
     this.plur._recordExtensionActivity(op.takeActivity(), this.caller.session_id)
@@ -90,7 +90,8 @@ export class WritePass {
   committed(operation: AfterWriteOperation, engram: Engram): void {
     if (this.extensions) this.plur._extensionResults.set(engram, this.extensions)
     const op = this.begin(operation)
-    this.observe(() => op.afterWrite({ operation, engram }), op)
+    const store = this.plur._storeName(engram)
+    this.observe(() => op.afterWrite({ operation, engram, store }), op)
   }
 
   /** Tell the observers that a rating arrived for something served. */
