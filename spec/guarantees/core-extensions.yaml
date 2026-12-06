@@ -1,0 +1,189 @@
+anchors:
+  packages/core/src/extensions/report.ts#OperationReport.result:
+    kind: guarantee
+    rule: >-
+      The extensions key is absent when no extension returned or did anything, and returned data over 8 KB of JSON is
+      dropped whole and reported.
+    tests:
+      - packages/core/test/extensions/runner.test.ts::the result is absent when no extension returned anything
+      - packages/core/test/extensions/runner.test.ts::data over 8 KB is dropped and reported; data just under it is kept
+      - >-
+        packages/core/test/extensions/runner.test.ts::data under the limit is returned under the extension name, and
+        later keys win
+  packages/core/src/extensions/runner.ts#(module):
+    kind: guarantee
+    rule: >-
+      A hook that blocks without yielding is not interrupted; its time limit is applied when it returns, and its late
+      answer is ignored.
+    tests:
+      - >-
+        packages/core/test/extensions/runner.test.ts::a hook that blocks past its limit without yielding is not
+        interrupted, and its answer is ignored when it returns
+  packages/core/src/extensions/runner.ts#createHookRunner:
+    kind: guarantee
+    rule: An empty extension list builds no runner, so an engine without extensions takes no hook code path on save or read.
+    tests:
+      - >-
+        packages/core/test/extensions/engine-zero-cost.test.ts::learn, recall and inject never reach the hook runner and
+        results gain no key
+      - packages/core/test/extensions/runner.test.ts::an empty list makes no runner; a bad registration is refused
+  packages/core/src/extensions/runner.ts#HookOperation.afterServe:
+    kind: guarantee
+    rule: An afterServe observer that throws is logged and changes nothing; a late one returns nothing and is reported.
+    tests:
+      - >-
+        packages/core/test/extensions/runner.test.ts::an observer that rejects, and an outcome hook that throws, are
+        logged and change nothing
+      - >-
+        packages/core/test/extensions/runner.test.ts::a late afterServe returns nothing and is reported; its late data
+        is ignored
+  packages/core/src/extensions/runner.ts#HookOperation.afterWrite:
+    kind: guarantee
+    rule: >-
+      An afterWrite observer that throws or is late is logged by name, the pass does not reject, and the result is
+      unchanged.
+    tests:
+      - >-
+        packages/core/test/extensions/runner.test.ts::an observer that throws leaves the result unchanged and the log
+        names the extension
+      - >-
+        packages/core/test/extensions/runner.test.ts::a late afterWrite is logged with the limit it missed and the
+        result is unchanged
+  packages/core/src/extensions/runner.ts#HookOperation.beforeServe:
+    kind: guarantee
+    rule: >-
+      beforeServe hooks run in registration order and only narrow: a scope outside the permitted list is dropped and
+      reported, a limit is only lowered, criteria only remove; a failing shaping hook is skipped and a failing policy
+      hook refuses the call.
+    tests:
+      - >-
+        packages/core/test/extensions/runner.test.ts::beforeServe cannot widen the scopes or raise the limit: the
+        widening is dropped and reported
+      - >-
+        packages/core/test/extensions/runner.test.ts::beforeServe may narrow: fewer scopes, a lower limit, criteria that
+        only remove
+      - >-
+        packages/core/test/extensions/runner.test.ts::two extensions whose effects do not commute take effect in the
+        order they are listed
+      - >-
+        packages/core/test/extensions/runner.test.ts::a policy beforeServe that throws refuses the call; a shaping one
+        is skipped and the original query runs
+  packages/core/src/extensions/runner.ts#HookOperation.beforeWrite:
+    kind: guarantee
+    rule: >-
+      A beforeWrite hook that throws, misses its time limit or gives no usable answer refuses the write with a reason
+      naming the extension; the first refusal ends the pass; a hold on a write that has no draft form refuses it.
+    tests:
+      - >-
+        packages/core/test/extensions/runner.test.ts::a beforeWrite that throws refuses the write with a reason naming
+        the extension
+      - >-
+        packages/core/test/extensions/runner.test.ts::a beforeWrite that exceeds its time limit refuses the write, and
+        its late answer is ignored
+      - packages/core/test/extensions/runner.test.ts::a beforeWrite that answers nothing usable refuses the write
+      - >-
+        packages/core/test/extensions/runner.test.ts::a refusal stops the write and later extensions are not asked; an
+        allow lets it through
+      - >-
+        packages/core/test/extensions/runner.test.ts::a hold keeps a learn as a draft, a later refusal still wins, and a
+        hold on a pin refuses it
+  packages/core/src/extensions/runner.ts#HookOperation.call:
+    kind: guarantee
+    rule: A hook is handed its own copy of the event, and the answer of a hook still running at its deadline is ignored.
+    tests:
+      - >-
+        packages/core/test/extensions/runner.test.ts::a hook that changes the event it was handed changes nothing core
+        holds
+      - >-
+        packages/core/test/extensions/runner.test.ts::a beforeWrite that exceeds its time limit refuses the write, and
+        its late answer is ignored
+      - >-
+        packages/core/test/extensions/runner.test.ts::a late afterServe returns nothing and is reported; its late data
+        is ignored
+  packages/core/src/extensions/runner.ts#HookOperation.filterServed:
+    kind: guarantee
+    rule: >-
+      filterServed only removes: an id that was not in the list it was given is ignored and reported, and a hook that
+      throws or is late withholds every item for that call.
+    tests:
+      - >-
+        packages/core/test/extensions/runner.test.ts::filterServed cannot add an item: an id it was not given is dropped
+        and reported
+      - packages/core/test/extensions/runner.test.ts::a later filterServed sees the list the earlier one left
+      - packages/core/test/extensions/runner.test.ts::a filterServed that throws withholds every item for that call
+  packages/core/src/extensions/runner.ts#HookOperation.outcome:
+    kind: guarantee
+    rule: An outcome observer that throws is logged by name and changes nothing.
+    tests:
+      - >-
+        packages/core/test/extensions/runner.test.ts::an observer that rejects, and an outcome hook that throws, are
+        logged and change nothing
+  packages/core/src/extensions/runner.ts#HookOperation.rank:
+    kind: guarantee
+    rule: >-
+      rank adjustments are clamped to each extension's cap, summed and clamped to the highest cap; no item is added or
+      removed; at a cap of 0.5 the weakest match cannot pass the strongest; a failing or late hook is skipped and
+      reported.
+    tests:
+      - >-
+        packages/core/test/extensions/runner.test.ts::adjustments from several extensions are summed and the sum is
+        clamped to the highest cap
+      - >-
+        packages/core/test/extensions/runner.test.ts::each extension is first clamped to its own cap, and at 0 its hook
+        has no effect
+      - >-
+        packages/core/test/extensions/runner.test.ts::no item is added or removed: an id outside the pool is ignored and
+        reported
+      - >-
+        packages/core/test/extensions/runner.test.ts::at the default cap of 0.5 the weakest match cannot be put above
+        the strongest
+      - packages/core/test/extensions/runner.test.ts::at a cap of 1 an extension can reorder the list completely
+      - >-
+        packages/core/test/extensions/runner.test.ts::a rank that throws or is slow is skipped and the report names it;
+        the others still apply
+  packages/core/src/extensions/runner.ts#HookRunner:
+    kind: guarantee
+    rule: >-
+      A registration with an unknown apiVersion, an unusable or reserved name, a name listed twice or a rank_cap outside
+      0 to 1 is refused when the runner is built.
+    tests:
+      - packages/core/test/extensions/runner.test.ts::an empty list makes no runner; a bad registration is refused
+      - packages/core/test/extensions/engine-zero-cost.test.ts::a registration the runner refuses fails the constructor
+  packages/core/src/extensions/runner.ts#HookRunner.asExtension:
+    kind: guarantee
+    rule: >-
+      While an extension's own write is in flight its hooks do not run on that write, other extensions' hooks do, and a
+      nested chain of extension writes skips every extension already in the chain.
+    tests:
+      - >-
+        packages/core/test/extensions/runner.test.ts::an extension's own write does not re-enter its hooks, and another
+        extension's hooks still run
+      - >-
+        packages/core/test/extensions/runner.test.ts::a write one extension makes from inside another extension's write
+        skips both, so two extensions cannot call each other forever
+  packages/core/src/extensions/runner.ts#HookRunner.detached:
+    kind: guarantee
+    rule: >-
+      Every hook starts outside the caller's async context, so work it starts later, or after its deadline, is not
+      attributed to the caller.
+    tests:
+      - packages/core/test/extensions/runner.test.ts::work an observer starts later is not attributed to the caller
+      - >-
+        packages/core/test/extensions/runner.test.ts::a policy hook that outlives its deadline keeps running outside the
+        caller's context too
+      - >-
+        packages/core/test/extensions/runner.test.ts::detached() runs a job outside the listed contexts and hands back
+        its value
+      - >-
+        packages/core/test/extensions/engine-isolation.test.ts::a write an afterWrite starts from a timer records no
+        client runtime, while the caller's own write does
+  packages/core/src/extensions/types.ts#(module):
+    kind: note
+    why: Describes what an extension may do; the rules themselves are enforced in runner.ts and inventoried there.
+  packages/core/src/extensions/types.ts#PlurExtension:
+    kind: guarantee
+    rule: A failing beforeServe is skipped by default and refuses the call when the extension declares it as policy.
+    tests:
+      - >-
+        packages/core/test/extensions/runner.test.ts::a policy beforeServe that throws refuses the call; a shaping one
+        is skipped and the original query runs
