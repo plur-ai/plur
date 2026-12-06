@@ -18,7 +18,8 @@ repository's request.
 | `plur: remote-only` + `scope: <s>` | Memories go only to the team server, in scope `<s>`. Your personal memories are neither read nor written there. |
 
 An entry names a folder or a glob (`~/work/**`), by its full path or from `~`; a
-relative path grants nothing, though a relative `off` still holds. A plain folder also covers
+relative path grants nothing, and a relative `off` keeps memory off in every
+folder whose path ends that way. A plain folder also covers
 everything below it. The most specific entry for a folder wins, and `off` on a
 folder or on any folder above it always wins. A folder with no entry and no
 project setup is asked about once per session.

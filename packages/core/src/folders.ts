@@ -273,7 +273,8 @@ export function folderEntryIsRelative(e: Pick<FolderEntry, 'path' | 'literal'>):
 /**
  * The entries as they count. A relative one (written by hand, or by an older
  * PLUR) grants nothing: no `on`, no scope, no trust. What it restricts still
- * holds, matched as before, because dropping it would switch memory on.
+ * holds (`off` and remote-only: see couldMean), because dropping it would
+ * switch memory on.
  */
 function counted(entries: FolderEntry[]): FolderEntry[] {
   if (!entries.some(folderEntryIsRelative)) return entries
@@ -840,7 +841,21 @@ export function isTrustedInMap(entries: FolderEntry[], dir: string, home: string
 
 function findOffEntries(entries: FolderEntry[], dir: string, home: string): FolderEntry[] {
   const lax = [...new Set([canonicalize(dir), ...canonicalSpellings(dir), resolve(dir)])]
-  return entries.filter(e => e.plur === 'off' && entryCovers(e, lax, home, true))
+  return entries.filter(e => e.plur === 'off' || (e.plur === 'remote-only' && folderEntryIsRelative(e)) ?
+    entryCovers(e, lax, home, true) || couldMean(e, lax) : false)
+}
+
+/**
+ * Could the relative entry have been meant for one of `targets`? Which folder
+ * it was written from is not recorded, so it counts wherever the folder's
+ * path ends that way (`proj/**` in every `proj`), in any letter case: an `off`
+ * that no longer resolves must not leave memory on. A relative remote-only
+ * counts as off there, because its folder may not use personal memory.
+ */
+function couldMean(e: FolderEntry, targets: string[]): boolean {
+  if (!folderEntryIsRelative(e)) return false
+  const path = e.path.split(process.platform === 'win32' ? /[\\/]/ : '/').filter(part => part !== '' && part !== '.' && part !== '..').join('/')
+  return targets.some(t => folderPatternMatches(`**/${path || '**'}`.toLowerCase(), t.toLowerCase()))
 }
 
 /**
