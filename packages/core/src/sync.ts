@@ -1,4 +1,5 @@
 import { extensionSlotsById, knownExtensionNames, reattachExtensionSlots, withoutExtensionSlots } from './extensions/slots.js'
+import { itemsOf, lostRows, readItems, withUniqueIds, type StoreItems } from './sync-loss.js'
 import { execFileSync } from 'child_process'
 import { homedir } from 'os'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'fs'
@@ -381,7 +382,7 @@ function readEngramList(root: string): { raw: unknown; list: EngramRecord[] } | 
  * Push-set predicate per remote type. `personal`: everything except
  * `scope:local` (private engrams follow the user across their own machines —
  * it is their backup). `shared`: ONLY shared-family scopes (`isSharedScope`)
- * with a non-private visibility that are not retired and name no readers — personal-family (`local`/`global`/`user:*`/
+ * with a non-private visibility that are not retired, not drafts and name no readers — personal-family (`local`/`global`/`user:*`/
  * `agent:*`) and private-visibility engrams are excluded by construction.
  * NOTE an engram with no visibility field counts as private
  * (`effectiveVisibility`), so a shared remote receives only engrams whose
@@ -395,7 +396,7 @@ function pushKeep(remoteType: SyncRemoteType): (e: EngramRecord) => boolean {
     // A retired row leaves the shared file: teammates lose the memory on their
     // next pull (a record deleted on either side stays deleted). A personal
     // remote below is a backup and keeps the row.
-    return e => !isRemoteOnlyQueued(e) && e?.status !== 'retired' && isSharedScope(e?.scope ?? '') && effectiveVisibility(e) !== 'private' && !hasRestrictedReaders(e)
+    return e => !isRemoteOnlyQueued(e) && e?.status !== 'retired' && e?.commitment !== 'draft' && isSharedScope(e?.scope ?? '') && effectiveVisibility(e) !== 'private' && !hasRestrictedReaders(e)
   }
   return e => !isRemoteOnlyQueued(e) && e?.scope !== 'local'
 }
@@ -920,8 +921,9 @@ function pullRebaseClean(root: string, remoteType: SyncRemoteType, mergeRenames:
   const mergeResult = gitSafe(['pull', '--no-rebase', '--no-commit', 'origin', branch], root)
   if (gitSafe(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], root) !== null) {
     let renames: IdRename[]
+    const split: IdRename[] = []
     try {
-      renames = mergeStoreRecords(root)
+      renames = mergeStoreRecords(root, split)
     } catch (err) {
       gitSafe(['merge', '--abort'], root)
       throw err
@@ -947,6 +949,9 @@ function pullRebaseClean(root: string, remoteType: SyncRemoteType, mergeRenames:
     mergeRenames.push(...renames)
     if (renames.length > 0) {
       recordIdRenames(root, renames, SYNC_MERGE_RENAME_REASON, { store: join(root, 'engrams.yaml'), cause: 'sync-merge' })
+    }
+    if (split.length > 0) {
+      recordIdRenames(root, split, 'duplicate id: a later, different engram in the file was given a fresh id', { store: join(root, 'engrams.yaml'), cause: 'sync-merge' })
     }
     return countDiff(root, 'behind') === 0
   }
@@ -988,21 +993,19 @@ const ACCEPT_REMOVALS_ENV = 'PLUR_SYNC_ACCEPT_REMOVALS'
  * delivered. Anything else is how a store looks that another machine emptied
  * by mistake.
  */
-function assertNoUnrecordedLoss(root: string, side: readonly unknown[], kept: readonly unknown[], what: string): void {
+function assertNoUnrecordedLoss(root: string, side: StoreItems, kept: StoreItems, what: string): void {
   if (process.env[ACCEPT_REMOVALS_ENV] === '1') return
-  const idOf = (r: unknown) => (r as { id?: unknown } | null)?.id
-  const ids = new Set(kept.map(idOf))
-  let gone = side.filter(r => {
+  let gone = lostRows(side, kept).filter(r => {
     const e = r as { status?: unknown; structured_data?: { _outbox?: unknown } } | null
-    return !ids.has(idOf(r)) && e?.status !== 'retired' && !e?.structured_data?._outbox
+    return e?.status !== 'retired' && !e?.structured_data?._outbox
   })
-  const tooMany = () => gone.length > Math.max(2, side.length / 10)
+  const tooMany = () => gone.length > Math.max(2, side.size / 10)
   if (!tooMany()) return
   const compacted = compactedIds(root)
-  gone = gone.filter(r => !compacted.has(String(idOf(r))))
+  gone = gone.filter(r => !compacted.has(String((r as { id?: unknown } | null)?.id)))
   if (!tooMany()) return
   throw new Error(
-    `[plur] sync stopped: ${what} would remove ${gone.length} of ${side.length} memories, and nothing records that they were forgotten. ` +
+    `[plur] sync stopped: ${what} would remove ${gone.length} of ${side.size} memories, and nothing records that they were forgotten. ` +
     `PLUR 0.22.0 to 0.24.1 could empty a store larger than 1 MB this way. Your memories here are as they were, and nothing was pushed.\n` +
     `The earlier versions are in the git history of the store and in its backups/ folder on each machine. ` +
     `If the removal is intended, run the sync once with ${ACCEPT_REMOVALS_ENV}=1.`,
@@ -1027,16 +1030,30 @@ function assertIncomingKeepsStore(root: string): void {
   const ours = committedFile(root, 'HEAD', file)
   const theirs = committedFile(root, '@{u}', file)
   if (ours === null || ours === theirs) return
-  // Counting records is cheap; the files are parsed only when there are fewer.
-  const count = (text: string) => text.match(/^\s*- id:/gm)?.length ?? 0
-  if (theirs !== null && count(theirs) >= count(ours) * 0.9) return
-  const list = (text: string | null): unknown[] => text === null ? [] : engramStoreEntries(join(root, file), text, Buffer.byteLength(text))
   const base = gitSafe(['merge-base', 'HEAD', '@{u}'], root)
-  const inBase = new Set((base ? list(committedFile(root, base, file)) : []).map(r => (r as { id?: unknown } | null)?.id))
-  let theirList: unknown[]
+  let theirItems: StoreItems
   // Unreadable there: refused by the merge and the readers, as before.
-  try { theirList = list(theirs) } catch { return }
-  assertNoUnrecordedLoss(root, list(ours).filter(r => inBase.has((r as { id?: unknown } | null)?.id)), theirList, 'the pull')
+  try { theirItems = readItems(join(root, file), theirs) } catch { return }
+  const inBase = readItems(join(root, file), base ? committedFile(root, base, file) : null)
+  assertNoUnrecordedLoss(root, new Map([...readItems(join(root, file), ours)].filter(([id]) => inBase.has(id))), theirItems, 'the pull')
+}
+
+/**
+ * {@link assertNoUnrecordedLoss} for what a push would take from the remote:
+ * the memories the remote and this machine last agreed on, against the store
+ * here. The file is read, not the commit: a memory this remote does not
+ * receive (private, say, on a shared one) is still there.
+ */
+function assertPushKeepsStore(root: string): void {
+  const path = join(root, 'engrams.yaml')
+  const base = gitSafe(['merge-base', 'HEAD', '@{u}'], root)
+  const agreed = base ? committedFile(root, base, 'engrams.yaml') : null
+  const here = existsSync(path) ? readFileSync(path, 'utf8') : null
+  if (agreed === null || agreed === here?.trim()) return
+  let before: StoreItems, now: StoreItems
+  // An unreadable store here is refused by the commit; one committed earlier says nothing about what is lost.
+  try { before = readItems(path, agreed); now = readItems(path, here) } catch { return }
+  assertNoUnrecordedLoss(root, before, now, 'the push')
 }
 
 const SYNC_MERGE_RENAME_REASON =
@@ -1054,10 +1071,29 @@ function same(a: unknown, b: unknown): boolean {
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
+/** Most private first. A row without a mark is treated as private, but says less than `private` does. */
+const MARKS = ['private', undefined, 'template', 'public']
+
+/** Who both sides let read; nobody in common leaves the author. A value PLUR does not know is kept: no reader is served it. */
+function narrowerReaders(ours: unknown, theirs: unknown): unknown {
+  type R = { mode?: unknown; principals?: unknown; roles?: unknown } | undefined
+  const [o, t] = [ours, theirs] as R[]
+  const open = (r: R) => r === undefined || r?.mode === 'scope'
+  if (open(o)) return theirs ?? ours
+  if (open(t)) return ours
+  if (o?.mode !== 'named') return ours
+  if (t?.mode !== 'named') return theirs
+  const both = (k: 'principals' | 'roles') => (Array.isArray(o[k]) ? o[k] as unknown[] : []).filter(x => Array.isArray(t[k]) && (t[k] as unknown[]).includes(x))
+  const principals = both('principals'), roles = both('roles')
+  if (principals.length + roles.length === 0) return { mode: 'author' }
+  return { mode: 'named', ...(principals.length > 0 ? { principals } : {}), ...(roles.length > 0 ? { roles } : {}) }
+}
+
 /**
  * Three-way merge of one value both devices changed. Unchanged on one side →
  * the other side's change. Changed on both:
  * - `status`: a retirement wins (a forgotten or superseded memory stays so);
+ * - `visibility`, `readers`: the more private value;
  * - lists: union, minus what either side removed (a link added on either
  *   device survives);
  * - objects: merged key by key;
@@ -1070,6 +1106,9 @@ function mergeValue(base: unknown, ours: unknown, theirs: unknown, key?: string)
   if (same(ours, base)) return theirs
   if (same(theirs, base)) return ours
   if (key === 'status' && (ours === 'retired' || theirs === 'retired')) return 'retired'
+  // A mark PLUR does not know is treated as private, so it is kept.
+  if (key === 'visibility') return [ours, theirs].find(v => !MARKS.includes(v as string)) ?? MARKS.find(v => v === ours || v === theirs)
+  if (key === 'readers') return narrowerReaders(ours, theirs)
   if (Array.isArray(ours) && Array.isArray(theirs)) {
     const b = Array.isArray(base) ? base : []
     const has = (list: unknown[], v: unknown) => list.some(x => same(x, v))
@@ -1108,7 +1147,15 @@ function mergeRecordLists(
     const id = (r as { id?: unknown } | null)?.id
     return typeof id === 'string' ? `id:${id}` : `content:${JSON.stringify(r) ?? ''}`
   }
-  const index = (list: unknown[]) => new Map(list.map(r => [keyOf(r), r] as const))
+  const index = (list: unknown[]) => {
+    const m = new Map<string, unknown>()
+    for (const r of list) {
+      const k = keyOf(r)
+      // Two different records under one id: both are kept.
+      m.set(m.has(k) && !same(m.get(k), r) ? `${k} ${JSON.stringify(r)}` : k, r)
+    }
+    return m
+  }
   const b = index(base), o = index(ours), t = index(theirs)
   const out: unknown[] = []
   const seen = new Set<string>()
@@ -1257,11 +1304,14 @@ function onePerReviewPair(list: unknown[], base: unknown[], theirs: unknown[]): 
  * way (not a store file, or not a shape PLUR writes); the caller aborts the
  * merge, leaving the local store as it was.
  *
+ * `split` receives the fresh ids given to the second of two memories one side
+ * kept under one id. References stay with the first, which keeps the id.
+ *
  * Every side read here is a COMMITTED blob, i.e. already stripped of records
  * this remote never receives; those held records are put back afterwards by
  * the caller's restore step, exactly as after any pull.
  */
-function mergeStoreRecords(root: string): IdRename[] {
+function mergeStoreRecords(root: string, split: IdRename[] = []): IdRename[] {
   const unmerged = git(['diff', '--name-only', '--diff-filter=U'], root).split('\n').filter(Boolean)
   const mergeable = new Set<string>(['engrams.yaml', ...SIBLING_STRIP_FILES])
   if (unmerged.some(f => !mergeable.has(f))) throw new Error(UNMERGEABLE)
@@ -1296,12 +1346,15 @@ function mergeStoreRecords(root: string): IdRename[] {
       if (!b || !o || !t) {
         if (conflicted) throw new Error(UNMERGEABLE)
       } else {
-        const clash = renameLocalClashes(b, o, t)
+        const [bu, ou, tu] = [b, o, t].map(withUniqueIds)
+        split.push(...ou.renames, ...tu.renames)
+        const clash = renameLocalClashes(bu.rows, ou.rows, tu.rows)
         renames = clash.renames
         for (const r of renames) map.set(r.from, r.to)
-        const engrams = mergeRecordLists(b, clash.ours, t)
-        assertNoUnrecordedLoss(root, clash.ours, engrams, 'the merge')
-        assertNoUnrecordedLoss(root, t, engrams, 'the merge')
+        const engrams = mergeRecordLists(bu.rows, clash.ours, tu.rows)
+        const after = itemsOf(engrams)
+        assertNoUnrecordedLoss(root, itemsOf(clash.ours), after, 'the merge')
+        assertNoUnrecordedLoss(root, itemsOf(tu.rows), after, 'the merge')
         // Without the engrams themselves: they are merged by id above, and the
         // field merge compares every pair of list entries.
         const top = (v: unknown) => { const { engrams: _list, ...rest } = isPlainObject(v) ? v : {}; return rest }
@@ -1630,6 +1683,8 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
   }
 
   // State 3: Git repo with remote — full sync
+  // Before the commit, so a refused sync leaves the repository as it was.
+  assertPushKeepsStore(root)
   const filesChanged = commitChanges(root, remoteType)
 
   // Fetch to check if we need to pull/push
@@ -1684,6 +1739,8 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
   let pushError: string | null = null
   const aheadAfter = countDiff(root, 'ahead')
   if (aheadAfter > 0) {
+    // Again: a process outside the store lock may have written since.
+    assertPushKeepsStore(root)
     try {
       if (remoteType === 'shared') kept = assertShareableHistory(root, false) ?? kept
       push(root, remoteType, false)
@@ -1735,6 +1792,7 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
 
 /** For sync-join.ts only. */
 export const _syncInternals = {
+  withUniqueIds,
   git, gitSafe, assertNoUnmergedStoreFiles, renameLocalClashes, renameSiblingClashes, renameIdRefs, mergeRecordLists, mergeReview, onePerReviewPair,
   GITIGNORE, YAML_DUMP_OPTS, SIBLING_DUMP_OPTS,
   /** A file sync carries: a root store file, or an allowlisted file inside a pack. */

@@ -119,8 +119,8 @@ export function adoptHistory(root: string, remote: string, { dir, branch }: Fetc
   const write = new Map<string, string>()
   const put = (file: string, text: string) => { if (text !== local(file)) write.set(file, text) }
 
-  const theirs = list('engrams.yaml', show('engrams.yaml'))
-  const clash = s.renameLocalClashes([], list('engrams.yaml', local('engrams.yaml')), theirs, sameMemory)
+  const { rows: theirs } = s.withUniqueIds(list('engrams.yaml', show('engrams.yaml')))
+  const clash = s.renameLocalClashes([], s.withUniqueIds(list('engrams.yaml', local('engrams.yaml'))).rows, theirs, sameMemory)
   const renamed = new Map(clash.renames.map(r => [r.from, r.to] as const))
   const engrams = s.mergeRecordLists([], clash.ours, theirs)
   put('engrams.yaml', yaml.dump({ ...(yaml.load(local('engrams.yaml') ?? '') as object | null), engrams }, s.YAML_DUMP_OPTS))
