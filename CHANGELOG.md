@@ -310,9 +310,8 @@
   lose them on their next pull. Text already in that repository's git history
   stays there. A personal repository is your backup and keeps the row.
 - **Deprecated: `selectModel`, `resolveOperationTier` and
-  `selectModelForOperation` in `@plur-ai/core`**, with their types. Nothing in
-  PLUR calls them and their model names are out of date. They are removed in
-  0.26.
+  `selectModelForOperation` in `@plur-ai/core`**, with their types. Their
+  model names are out of date. They are removed in 0.26.
 - **`plur packs install` and `plur packs list` say that packs are not signed**,
   and that the scans catch accidents, not a determined sender. The listing shows
   the licence the contents state (or `mixed`, or `not stated`) instead of a

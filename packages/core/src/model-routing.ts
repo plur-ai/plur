@@ -1,5 +1,6 @@
 /**
- * Nothing in PLUR calls this module, and its model names are out of date.
+ * Its model names are out of date. One caller is left, the default model of the
+ * MCP server's profile tool; it needs its own default before this goes.
  * Which model to use is the `plur-router` extension's business.
  * @module
  */
