@@ -28,5 +28,6 @@ import PlurSpec.HookCounters
 import PlurSpec.SecretsInstall
 import PlurSpec.RemoteHealth
 import PlurSpec.McpTools
+import PlurSpec.Properties
 
 /-! Root of the PlurSpec models. One file per component; R2* = second verification round. -/
