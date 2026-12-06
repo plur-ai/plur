@@ -1,6 +1,6 @@
 // security audit 2026-11-06: observations are redacted and owner-only. Real spawned CLI, temp HOME, dummy tokens.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, realpathSync } from 'fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, realpathSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { runCli } from './helpers/spawn.js'
@@ -68,4 +68,20 @@ describe('hook-observe keeps no credential and no wide file', () => {
     expect(statSync(obsDir).mode & 0o777).toBe(0o700)
     expect(statSync(today()).mode & 0o777).toBe(0o600)
   }, 30_000)
+})
+
+describe('observations.capture in config.yaml (#1930)', () => {
+  it.each([
+    ['false', 'observations:\n  capture: false\n', false],
+    ['a value that is not true or false', 'observations:\n  capture: "nope"\n', false],
+    ['a config.yaml that cannot be read', 'observations: [\n', false],
+    ['true', 'observations:\n  capture: true\n', true],
+    ['not set', 'embeddings:\n  enabled: false\n', true],
+  ])('%s', (_name, config, records) => {
+    writeFileSync(join(dir, '.plur', 'config.yaml'), config)
+    for (const args of [[], ['--post'], ['--failure']]) observe({ tool_name: 'Bash', tool_input: { command: 'ls' } }, args)
+    expect(existsSync(obsDir)).toBe(records)
+    const report = JSON.parse(runCli('node', [CLI, 'doctor', '--json', '--no-handshake'], { encoding: 'utf-8', env, cwd: repo }).stdout)
+    expect(report.toolCallRecording).toBe(records ? 'on' : 'off')
+  }, 60_000)
 })

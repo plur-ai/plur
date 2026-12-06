@@ -722,6 +722,17 @@
   export is reported, with the store path, through the host's logger. `/plur`
   counts blocks whose constraints did not fit and recalls without the embedding
   model (#1011, #1821).
+- **A switch to stop recording tool calls.** `observations: { capture: false }` in
+  `config.yaml` stops the `observations/*.jsonl` records; `plur doctor` says
+  whether they are kept (#1930).
+- **Automatic ratings read a reply clause by clause.** "If not, use pnpm" and "npm
+  is no longer needed" no longer count against the memory they follow (#1411,
+  #1412), and two workers can no longer apply one verdict twice (#1461).
+- **Cursor: the question about a new folder stays out of the repository.** Git does
+  not see the file it is shown in (#1429). In every editor, a session that was
+  already asked no longer opens the store on each prompt (#1495).
+- **The plugin in Claude's directory no longer adds the correction text**, and it
+  describes its session tools without telling Claude when to call them (#1871).
 
 ### Changes
 
