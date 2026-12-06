@@ -863,41 +863,41 @@ capabilities:
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp]
-    covered_surfaces: []
+    covered_surfaces: [core]
     threat_model: [dishonest-server]
-    evidence: 'Added 2026-12-06 after the independent audit: remote fetches currently use default fetch redirect handling and allow plaintext non-loopback HTTP URLs with Authorization headers.'
+    evidence: 'Red-by-design eval added (evals/security/test_promise_SEC1_token_transport_and_redirects.test.ts): fails today because remote fetches allow plaintext non-loopback http:// with Authorization and leave fetch redirect at default follow.'
   - id: SEC-2
     promise: A memory I marked locked cannot be forgotten, deleted or superseded by an agent without explicit owner confirmation.
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp]
-    covered_surfaces: []
+    covered_surfaces: [core, cli, mcp]
     threat_model: [agent-misuse]
-    evidence: 'Added 2026-12-06 after the independent audit: core forget() and MCP plur_forget currently retire commitment: locked memories without refusal or confirmation.'
+    evidence: 'Red-by-design eval added (evals/security/test_promise_SEC2_locked_memory_protected.test.ts): fails today across core, CLI and MCP because unconfirmed forget retires commitment: locked memories.'
   - id: SEC-3
     promise: Memories from untrusted or external sources (packs, team servers, shared sync) cannot carry owner-level pinned or locked authority and are clearly demarcated from owner-authored rules in agent context.
     kind: deterministic
     today: unknown
     surfaces: [core, mcp, hooks]
-    covered_surfaces: []
+    covered_surfaces: [core]
     threat_model: [dishonest-server, hostile-pack]
-    evidence: 'Added 2026-12-06 after the independent audit: remote server rows currently preserve server-supplied pinned/pinned_tier/commitment/relations.supersedes fields in injection.'
+    evidence: 'Red-by-design eval added (evals/security/test_promise_SEC3_untrusted_source_authority.test.ts): fails today because a dishonest team server can inject an unrelated row as hard-pinned and locked into directives.'
   - id: SEC-4
     promise: An untrusted repository's .plur.yaml cannot widen reads to another project's scope or trigger dialing a configured team server.
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp, hooks]
-    covered_surfaces: []
+    covered_surfaces: [cli]
     threat_model: [untrusted-repo]
-    evidence: 'Added 2026-12-06 after the independent audit (complements PRV-11 on saves): read-side scope resolution currently honours scope from an untrusted repo''s .plur.yaml.'
+    evidence: 'Red-by-design eval added (evals/security/test_promise_SEC4_untrusted_plur_yaml_read_isolation.test.ts): fails today because CLI inject inside an untrusted repo inherits scope from .plur.yaml and reads another project''s memories.'
   - id: SEC-5
     promise: Telemetry is off by default, opt-in only, and never transmits memory text, queries, file paths or scope names.
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp]
-    covered_surfaces: []
+    covered_surfaces: [core, mcp]
     threat_model: [benign]
-    evidence: 'Added 2026-12-06 after the independent audit found no promise pinning telemetry opt-in and payload minimisation.'
+    evidence: 'Eval added (evals/security/test_promise_SEC5_telemetry_opt_in.test.ts): passes on core and MCP (zero outbound calls by default). Not yet in evals/baseline.json (awaits CLI arm and owner baseline promotion).'
 - key: clients
   name: Using PLUR from different tools
   what_it_does: The same memory is there whichever way I reach PLUR, the command line, the MCP server or the automatic hooks.
