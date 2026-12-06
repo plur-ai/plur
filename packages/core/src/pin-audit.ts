@@ -91,8 +91,15 @@ export function buildPinAuditPrompt(pins: ReadonlyArray<{ id: string; statement:
   ].join('\n')
 }
 
-/** Parse a model answer: the first JSON array in it. Lenient about code fences and prose around it. */
+/** Longest pin-audit reply read, as for consolidation. A batch's answer is a few KB. */
+export const MAX_PIN_AUDIT_REPLY_CHARS = 200_000
+
+/**
+ * Parse a model answer: the first JSON array in it. Lenient about code fences and prose around it.
+ * A reply over {@link MAX_PIN_AUDIT_REPLY_CHARS} is dropped whole, so its pins are listed as unanswered and kept.
+ */
 export function parsePinAuditResponse(text: string): Array<{ id: string; class: PinAuditClass; reason?: string; short_form?: string }> {
+  if (text.length > MAX_PIN_AUDIT_REPLY_CHARS) return []
   const start = text.indexOf('[')
   const end = text.lastIndexOf(']')
   if (start === -1 || end <= start) return []

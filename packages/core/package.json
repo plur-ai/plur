@@ -17,7 +17,7 @@
   "dependencies": {
     "@electric-sql/pglite": "^0.4.6",
     "js-yaml": "^4.3.2",
-    "tar": "^7.5.21",
+    "tar": "^8.0.5",
     "yaml": "^2.9.0",
     "zod": "^4.6.7"
   },
@@ -26,7 +26,7 @@
     "pg": "^8.16.3"
   },
   "peerDependencies": {
-    "@huggingface/transformers": "^4.2.0"
+    "@huggingface/transformers": "^4.3.2"
   },
   "peerDependenciesMeta": {
     "@huggingface/transformers": {
@@ -34,7 +34,7 @@
     }
   },
   "devDependencies": {
-    "@huggingface/transformers": "^4.2.0",
+    "@huggingface/transformers": "^4.3.2",
     "@types/better-sqlite3": "^9.0.0",
     "@types/js-yaml": "^4.0.0",
     "@types/node": "^25.5.0",

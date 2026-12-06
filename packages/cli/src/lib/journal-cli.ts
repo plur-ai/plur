@@ -3,6 +3,7 @@
  * W10): a plan is a JSON file a person reads before applying it, and an
  * apply is one change-journal entry that `--undo <change-id>` reverts.
  */
+import { withLockedConfirmation } from './locked-confirm.js'
 import { readFileSync } from 'fs'
 import { writePrivateFile } from './private-file.js'
 import type { Plur, ChangeRecord } from '@plur-ai/core'
@@ -46,7 +47,7 @@ export async function undoCommand(plur: Plur, changeId: string, kind: string, fl
   // H12: an undo that puts a pin back is a pin grant (S1).
   await confirmUndoPins(plur, record)
   try {
-    const undo = await plur.undoChange(changeId)
+    const undo = await withLockedConfirmation(ownerConfirmed => plur.undoChange(changeId, { ownerConfirmed }))
     if (shouldOutputJson(flags)) outputJson({ undone: changeId, undo_change: undo.id, rows: undo.rows.length })
     else outputText(`Undid ${changeId}: ${undo.rows.length} engram(s) restored (undo recorded as ${undo.id}).`)
   } catch (err) {

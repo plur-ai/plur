@@ -688,8 +688,8 @@ export class EngramStoreShrinkError extends Error {
     super(
       `[plur] refusing to write ${filePath}: it holds ${before} engram(s) and this write would leave ${after}.\n` +
       (baseline > before
-        ? `Undeclared writes by this process already took it from ${baseline} to ${before}; the 10% tolerance is ` +
-          `cumulative since the last write that did not shrink it, and this one would exceed it.\n`
+        ? `Undeclared writes already took it from ${baseline} to ${before}; the 10% tolerance is ` +
+          `cumulative since the last write that added to it, and this one would exceed it.\n`
         : '') +
       `A write path replaces the whole file, so an unexpected shrink is how a corpus gets destroyed — ` +
       `most often because the file was read as empty or partially unreadable first.\n` +
@@ -728,19 +728,48 @@ export interface SaveEngramsOptions {
  * forget to declare themselves; a >10% drop is not a rounding error.
  *
  * CUMULATIVE (proved by `PlurSpec.R2Persist.Shrink.base_bounds`): the 10% is
- * measured from the baseline — the count at this process's last write to the
- * file that did not shrink it, or that declared `allowShrink` — so a series of
+ * measured from the baseline — the count at PLUR's last write to the file
+ * that added to it, or that declared `allowShrink` — so a series of
  * small tolerated writes cannot add up to a large loss. See {@link shrinkRuns}.
  */
 const SHRINK_TOLERANCE = 0.1
 
 /**
- * Per store file, in process only: the baseline of the current run of undeclared shrinks and the record count
- * this process last wrote. If the disk count is no longer `last` (someone else wrote), the baseline restarts at
- * the file as it is now, so a removal made elsewhere cannot block this process's next small removal.
+ * Per store file: the baseline of the current run of undeclared shrinks and the record count PLUR last wrote.
+ * If the disk count is no longer `last` (a pull, a restore, an edit by hand), the baseline restarts at the file as
+ * it is now, so a removal made elsewhere cannot block the next small removal.
+ *
+ * A run in progress (`base` above `last`) is also kept beside the store in `<store file>.shrink`, owner-only, so
+ * that many short processes share one baseline. Every save writes or removes it while its caller holds the store
+ * lock; sync stages an allowlist of files and this is not one of them. No run, no file.
  */
 interface ShrinkRun { base: number; last: number }
 const shrinkRuns = new Map<string, ShrinkRun>()
+
+/** Ending of the file that carries a run of undeclared shrinks from one process to the next. */
+export const SHRINK_MARK_SUFFIX = '.shrink'
+
+/** Take over the run another process left, when the file still holds a count that run wrote or was about to replace. */
+function adoptStoredRun(key: string, counted: number): void {
+  let mark: { base?: unknown; last?: unknown; was?: unknown }
+  try { mark = JSON.parse(fs.readFileSync(key + SHRINK_MARK_SUFFIX, 'utf8')) ?? {} } catch (err) {
+    // No mark: another process ended the run. An unreadable one: what this process knows stands.
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') shrinkRuns.delete(key)
+    return
+  }
+  if (typeof mark.base !== 'number' || !Number.isSafeInteger(mark.base)) return
+  if (mark.last === counted || mark.was === counted) shrinkRuns.set(key, { base: mark.base, last: counted })
+}
+
+/** Write the mark of a run in progress. Written before the store file, so a process killed in between loses no step. */
+function storeRun(key: string, run: ShrinkRun): void {
+  const was = shrinkRuns.get(key)?.last
+  try {
+    atomicWrite(key + SHRINK_MARK_SUFFIX, JSON.stringify({ ...run, ...(was === undefined ? {} : { was }) }) + '\n', { mode: OWNER_ONLY_MODE })
+  } catch (err) {
+    logger.warning(`[plur] ${key}: the shrink guard could not save its mark (${(err as Error).message}); other processes judge the next removal without it.`)
+  }
+}
 
 /**
  * Write the whole corpus to a store file.
@@ -791,9 +820,15 @@ export function saveEngrams(filePath: string, engrams: Engram[], opts: SaveEngra
   // It stays cheap because `countEngramsOnDisk` scans for record-start lines
   // instead of parsing (falling back to the parse only when the structure is
   // not recognisable) — this runs on every recall() via `_reactivateResults`.
-  const run: ShrinkRun = opts.allowShrink
+  let run: ShrinkRun = opts.allowShrink
     ? { base: outgoing.length, last: outgoing.length }
     : judgeShrink(filePath, outgoing.length)
+  const runKey = resolveKey(filePath)
+  // A rewrite with the same number of records (every recall makes one) does
+  // not end a run: a removal, a recall and another removal add up.
+  const inProgress = shrinkRuns.get(runKey)
+  if (!opts.allowShrink && inProgress?.last === run.last && inProgress.base > run.base) run = inProgress
+  if (run.base > run.last) storeRun(runKey, run)
   const ownerOnly = opts.ownerOnly === true && _atomicWriteAcl.platform !== 'win32'
   if (ownerOnly && fs.existsSync(filePath)) {
     // atomicWrite keeps an existing file's mode, so tighten it first.
@@ -801,7 +836,8 @@ export function saveEngrams(filePath: string, engrams: Engram[], opts: SaveEngra
   }
   atomicWrite(filePath, content, ownerOnly ? { mode: OWNER_ONLY_MODE } : {})
   // Only after the write landed: a refused or failed write leaves the run as it was.
-  shrinkRuns.set(resolveKey(filePath), run)
+  shrinkRuns.set(runKey, run)
+  if (run.base <= run.last) fs.rmSync(runKey + SHRINK_MARK_SUFFIX, { force: true })
   setExactDuplicates(filePath, 0)
   settleAfterWrite(filePath, outgoing)
   if (quarantineRenames.length > 0) {
@@ -847,6 +883,7 @@ function judgeShrink(filePath: string, outgoingCount: number): ShrinkRun {
   const key = resolveKey(filePath)
   const counted = countEngramsOnDisk(filePath)
   if (counted === null) return { base: outgoingCount, last: outgoingCount }
+  adoptStoredRun(key, counted)
   // Exact duplicates the loader read once are not engrams this write removes.
   const disk = Math.max(0, counted - (exactDuplicatesByPath.get(key) ?? 0))
   if (outgoingCount >= disk) return { base: outgoingCount, last: outgoingCount }
@@ -953,6 +990,8 @@ export function initFilesystemStore(filePath: string): void {
 export interface LoadedPack {
   manifest: PackManifest
   engrams: Engram[]
+  /** The directory's name under the packs directory, when the pack was loaded from there. */
+  dir?: string
 }
 
 function parseSkillMdFrontmatter(filePath: string): Record<string, any> {
@@ -1026,7 +1065,7 @@ export function loadAllPacks(packsDir: string): LoadedPack[] {
     if (!isDir) continue
     if (!fs.existsSync(`${packDir}/SKILL.md`) && !fs.existsSync(`${packDir}/manifest.yaml`)) continue
     try {
-      packs.push(loadPack(packDir))
+      packs.push({ ...loadPack(packDir), dir: entry })
     } catch (err) {
       logger.warning(`Failed to load pack ${entry}: ${err}`)
     }

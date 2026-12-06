@@ -394,6 +394,13 @@ anchors:
   packages/core/src/jwt.ts#decodeJwtPayload:
     kind: note
     why: Warns callers that the decoded claims are unverified and only for display.
+  packages/core/src/locked.ts#OwnerConfirmedOption:
+    kind: guarantee
+    rule: "A memory the owner locked is forgotten, moved, reworded, unlocked, replaced or beaten in a contradiction only when the caller passes ownerConfirmed, which no save context and no agent tool can carry."
+    tests:
+      - "packages/core/test/locked-memory.test.ts::forget is refused, names the command, and works once confirmed"
+      - "packages/core/test/locked-memory.test.ts::a save naming it in supersedes is refused on every save path and stores nothing"
+      - "packages/core/test/locked-memory.test.ts::it does not lose a contradiction, and the contradiction stays open"
   packages/core/src/learn-async.ts#LearnAsyncDeps:
     kind: guarantee
     rule: An unscoped save never inherits a server-backed scope from the memory it resembles.

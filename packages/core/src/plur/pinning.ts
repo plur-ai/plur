@@ -79,7 +79,7 @@ export interface PinningMethods {
    * short form needs `approved: true` on its item. `limit` caps the applied
    * items (the one-item trial is `limit: 1`).
    */
-  applyPinAudit(proposal: PinAuditProposal, options?: { limit?: number; actor?: PinActor }): Promise<{ change: ChangeRecord | null; outcomes: PinApplyOutcome[] }>
+  applyPinAudit(proposal: PinAuditProposal, options?: { limit?: number; actor?: PinActor; ownerConfirmed?: boolean }): Promise<{ change: ChangeRecord | null; outcomes: PinApplyOutcome[] }>
 }
 
 export const pinningMethods: PinningMethods & ThisType<Plur> = {
@@ -182,13 +182,13 @@ export const pinningMethods: PinningMethods & ThisType<Plur> = {
     return await auditPinsImpl(local, llm, options)
   },
 
-  async applyPinAudit(proposal: PinAuditProposal, options?: { limit?: number; actor?: PinActor }): Promise<{ change: ChangeRecord | null; outcomes: PinApplyOutcome[] }> {
+  async applyPinAudit(proposal: PinAuditProposal, options?: { limit?: number; actor?: PinActor; ownerConfirmed?: boolean }): Promise<{ change: ChangeRecord | null; outcomes: PinApplyOutcome[] }> {
     let outcomes: Array<PinApplyOutcome & { row?: Engram }> = []
     const record = await this.beginChange('pins.apply', {
       actor: options?.actor ?? this._defaultActor ?? null,
       proposal_created_at: proposal.created_at,
       ...(options?.limit !== undefined ? { limit: options.limit } : {}),
-    }).apply(tx => {
+    }, { ownerConfirmed: options?.ownerConfirmed }).apply(tx => {
       // The proposal file is editable: a short form is scanned like any
       // write before it replaces a statement (S8).
       outcomes = planPinApply(proposal, id => tx.get(id), {

@@ -796,6 +796,13 @@ export interface InstallOptions {
    * exactly the case somebody should have to look at before proceeding.
    */
   allowModified?: boolean
+  /**
+   * Refuse a pack that ships no integrity file, unless `allowModified` is set:
+   * without one nothing says whether it changed after it was made. The CLI,
+   * the MCP server and the Claw plugin set it; a program calling the engine
+   * decides for itself.
+   */
+  requireIntegrity?: boolean
 }
 
 function _installPackDir(
@@ -878,6 +885,14 @@ function _installPackDir(
     throw new Error(
       `Pack contains prompt-injection / instruction-override text — install blocked:\n${details}\n` +
       `Re-run with allowInjection if this is intentional (e.g. a security-knowledge pack).`,
+    )
+  }
+
+  if (preview.integrity.status === 'absent' && opts.requireIntegrity && !opts.allowModified) {
+    throw new Error(
+      `This pack ships no integrity file, so nothing shows whether it was changed after it was made. Not installed.\n`
+      + `Ask its author to export it with PLUR (plur packs export writes the file), or, if you know where it comes from, `
+      + `run: plur packs install <source> --force`,
     )
   }
 
@@ -1028,6 +1043,7 @@ function _installPackDir(
     integrity,
     version: preview.manifest.version,
     creator: preview.manifest.creator,
+    ...(opts.allowInjection && injectionIssues.length > 0 ? { injection_allowed: true as const } : {}),
   }
   addToRegistry(packsDir, registryEntry)
 

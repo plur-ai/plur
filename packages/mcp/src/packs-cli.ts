@@ -23,7 +23,7 @@ export interface PacksCapablePlur {
   // where `installPack` is itself async, so its type is a nested promise.
   // Awaiting it flattens either shape, and structural typing needs the
   // declaration to accept both.
-  installPack(source: string): Promise<InstallOutcome | PromiseLike<InstallOutcome>>
+  installPack(source: string, opts?: { requireIntegrity?: boolean }): Promise<InstallOutcome | PromiseLike<InstallOutcome>>
   listPacks(): Array<{ name: string; engram_count: number; manifest?: { version?: string } | null }>
   uninstallPack(name: string): { name: string; engram_count: number }
 }
@@ -46,7 +46,7 @@ export async function packsCommand(args: string[], plur: PacksCapablePlur): Prom
   if (sub === 'install') {
     if (!arg) return fail('Usage: plur-mcp packs install <path>\n')
     try {
-      const result = await plur.installPack(arg)
+      const result = await plur.installPack(arg, { requireIntegrity: true })
       let out = `Installed pack '${result.name}' (${result.installed} engrams)\n`
       // §5.6.5: a pack altered on the way in must say so, per field. This is
       // the surface a script wrapping `plur-mcp packs install` reads.

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'fs'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readdirSync, readFileSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir, hostname } from 'os'
 import { runCli } from './helpers/spawn.js'
@@ -7,6 +7,7 @@ import { builtCliPath } from './helpers/built-cli.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 const SLOW_LOCK = join(__dirname, 'helpers', 'slow-store-lock.mjs')
+const EXIT_INSIDE_LOCK = join(__dirname, 'exit-inside-store-lock.mjs')
 
 /**
  * #1343: every hook that force-exits must not leave the store lock behind.
@@ -19,13 +20,10 @@ const SLOW_LOCK = join(__dirname, 'helpers', 'slow-store-lock.mjs')
  * its token by hard link, so what stays is a lock naming this (dead) pid — taken
  * over at once on this host, but still 60s for a waiter that cannot probe it.
  *
- * The race is made deterministic with a preload (helpers/slow-store-lock.mjs)
- * that slows each lock acquisition. For the injection hooks the first
- * acquisition is the BM25 pass that serves the turn (hybrid is still loading
- * its embedder), held 6s; the abandoned hybrid search queues behind it in the
- * same process and takes the lock the moment BM25 releases — so the hook
- * exits while that second lock is on disk. Its hold (1.5s) fits inside
- * the bounded wait the exit now does.
+ * In the Codex and Antigravity hooks the write at risk is the abandoned hybrid
+ * search's injection counter: the BM25 fallback that serves the turn writes
+ * nothing. The preload exit-inside-store-lock.mjs brings the hook to its exit
+ * step while that write is taking the lock, and logs that it did.
  *
  * Every test runs against a temp HOME / PLUR_PATH / TMPDIR — never ~/.plur.
  */
@@ -38,8 +36,9 @@ function baseEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
     ...process.env,
     HOME: dir, USERPROFILE: dir, TMPDIR: join(dir, 'tmp'), PLUR_PATH: store,
   }
-  // The hybrid leg must be real for there to be an abandoned search.
-  delete env.PLUR_DISABLE_EMBEDDINGS
+  // Without the embedder the hybrid leg ranks by keywords and then writes its
+  // counter, so the write comes every time and needs no model.
+  env.PLUR_DISABLE_EMBEDDINGS = '1'
   delete env.PLUR_HOOK_HYBRID
   delete env.PLUR_CODEX_HYBRID
   delete env.PLUR_HOOK_NO_EXIT
@@ -54,8 +53,8 @@ function locksLeft(): string[] {
   return readdirSync(store).filter(f => f.startsWith('engrams.yaml.lock'))
 }
 
-function runHook(hook: string, payload: Record<string, unknown>, extra: Record<string, string>) {
-  return runCli('node', ['--import', SLOW_LOCK, CLI, hook], {
+function runHook(hook: string, payload: Record<string, unknown>, extra: Record<string, string>, preload = SLOW_LOCK) {
+  return runCli('node', ['--import', preload, CLI, hook], {
     input: JSON.stringify(payload),
     encoding: 'utf-8', timeout: 40_000, env: baseEnv(extra), cwd: dir,
   })
@@ -76,16 +75,21 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-const PAST_HYBRID_DEADLINE = {
-  PLUR_HOOK_HYBRID_DEADLINE_MS: '1',
-  PLUR_TEST_LOCK_ACQUIRE_DELAYS_MS: '6000,1500',
+/** Run a Codex / Antigravity hook that reaches its exit inside its own lock acquisition. */
+function runExitingInsideLock(hook: string, payload: Record<string, unknown>, at: 'held' | 'in-flight') {
+  const log = join(dir, 'exit.log')
+  const r = runHook(hook, payload,
+    { PLUR_HOOK_HYBRID_DEADLINE_MS: '1', PLUR_TEST_EXIT_AT: at, PLUR_TEST_EXIT_LOG: log }, EXIT_INSIDE_LOCK)
+  // The hook was ready to exit first, and the acquisition still finished.
+  expect(existsSync(log) ? readFileSync(log, 'utf-8') : 'the hook never took the store lock').toBe('exit-step\nacquired\n')
+  return r
 }
 
 describe('force-exiting hooks leave no store lock behind (#1343)', () => {
   it('hook-codex-inject, exiting past a missed hybrid deadline', () => {
-    const r = runHook('hook-codex-inject',
+    const r = runExitingInsideLock('hook-codex-inject',
       { session_id: 'codex-inject-1', hook_event_name: 'UserPromptSubmit', prompt: 'basalt-heron codeword' },
-      PAST_HYBRID_DEADLINE)
+      'held')
     expect(r.status).toBe(0)
     expect(r.stderr).toContain('hybrid injection exceeded 1ms')
     expect(JSON.parse(r.stdout).hookSpecificOutput.additionalContext).toContain('basalt-heron')
@@ -93,9 +97,9 @@ describe('force-exiting hooks leave no store lock behind (#1343)', () => {
   }, 60_000)
 
   it('hook-codex-session-start, exiting past a missed hybrid deadline', () => {
-    const r = runHook('hook-codex-session-start',
+    const r = runExitingInsideLock('hook-codex-session-start',
       { session_id: 'codex-start-1', hook_event_name: 'SessionStart', source: 'startup' },
-      PAST_HYBRID_DEADLINE)
+      'held')
     expect(r.status).toBe(0)
     expect(r.stderr).toContain('hybrid injection exceeded 1ms')
     expect(JSON.parse(r.stdout).hookSpecificOutput.additionalContext).toContain('session started')
@@ -107,9 +111,9 @@ describe('force-exiting hooks leave no store lock behind (#1343)', () => {
     writeFileSync(transcript, JSON.stringify({
       step_index: 0, type: 'USER_INPUT', content: '<USER_REQUEST>\nbasalt-heron codeword\n</USER_REQUEST>',
     }) + '\n')
-    const r = runHook('hook-agy-pre-invocation',
+    const r = runExitingInsideLock('hook-agy-pre-invocation',
       { conversationId: 'agy-1', invocationNum: 0, transcriptPath: transcript, workspacePaths: [dir] },
-      PAST_HYBRID_DEADLINE)
+      'held')
     expect(r.status).toBe(0)
     expect(r.stderr).toContain('hybrid injection exceeded 1ms')
     expect(r.stdout).toContain('basalt-heron')
@@ -117,18 +121,12 @@ describe('force-exiting hooks leave no store lock behind (#1343)', () => {
   }, 60_000)
 
   it('hook-codex-inject, exiting while its next lock acquisition is issued but not yet on disk', () => {
-    // BM25 holds the lock 6s; the abandoned hybrid search queues behind it in
-    // this process and is handed the lock the moment BM25 releases. Its lock
-    // publish (the hard link) is then in flight for 1.5s with NO file on disk —
-    // a disk-only check passes, and exiting there lands the lock. Only an in-process
-    // count of lock operations can see it (core's pendingStoreLockOps).
-    const r = runHook('hook-codex-inject',
+    // The lock publish (the hard link) is issued, with NO file on disk. A
+    // disk-only check passes, and exiting there lands the lock. Only an
+    // in-process count of lock operations can see it (core's pendingStoreLockOps).
+    const r = runExitingInsideLock('hook-codex-inject',
       { session_id: 'codex-inject-inflight', hook_event_name: 'UserPromptSubmit', prompt: 'basalt-heron codeword' },
-      {
-        PLUR_HOOK_HYBRID_DEADLINE_MS: '1',
-        PLUR_TEST_LOCK_ACQUIRE_DELAYS_MS: '6000,0',
-        PLUR_TEST_LOCK_PRE_OPEN_DELAYS_MS: '0,1500',
-      })
+      'in-flight')
     expect(r.status).toBe(0)
     expect(r.stderr).toContain('hybrid injection exceeded 1ms')
     expect(JSON.parse(r.stdout).hookSpecificOutput.additionalContext).toContain('basalt-heron')

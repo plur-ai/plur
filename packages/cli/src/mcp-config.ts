@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
+import { credentialFileMode } from '@plur-ai/core'
 import { CLI_VERSION } from './version.js'
 import { olderOrEqual, plurNpxPin } from '@plur-ai/core'
 
@@ -329,7 +330,8 @@ export function readConfigForWrite(path: string): ConfigReadResult {
  */
 export function writeConfig(path: string, data: Record<string, unknown>): void {
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify(data, null, 2) + '\n')
+  const text = JSON.stringify(data, null, 2) + '\n'
+  writeFileSync(path, text, { mode: credentialFileMode(path, text) })
 }
 
 /**

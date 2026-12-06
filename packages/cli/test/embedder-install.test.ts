@@ -56,7 +56,7 @@ function fakeNpm(targets = [`${process.platform}/${process.arch}`, 'win32/ia32',
 }
 
 describe('what is installed', () => {
-  it.each([['linux', 'x64', '1.24.3'], ['darwin', 'arm64', '1.24.3'], ['win32', 'x64', '1.24.3'], ['darwin', 'x64', '1.23.2']] as const)('%s-%s: exact versions, every one with a hash', (platform, arch, runtime) => {
+  it.each([['linux', 'x64', '1.30.0'], ['darwin', 'arm64', '1.30.0'], ['win32', 'x64', '1.30.0'], ['darwin', 'x64', '1.23.2']] as const)('%s-%s: exact versions, every one with a hash', (platform, arch, runtime) => {
     const { manifest, lock } = embedderSpec(platform, arch)
     for (const v of Object.values({ ...JSON.parse(manifest).dependencies })) expect(v).toMatch(/^\d+\.\d+\.\d+$/)
     const packages = Object.entries<any>(JSON.parse(lock).packages).filter(([path]) => path !== '')

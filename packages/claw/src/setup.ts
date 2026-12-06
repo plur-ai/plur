@@ -224,7 +224,8 @@ function writeConfig(path: string, cfg: OpenclawConfig): { ok: true } | { ok: fa
     // A crash mid-write can never leave the user's openclaw.json truncated or
     // corrupt (mirrors atomicWriteJson in telemetry-counters.ts).
     const tmp = `${path}.tmp.${process.pid}.${randomUUID()}`
-    writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n', 'utf8')
+    // Owner-only: this file holds OpenClaw's own keys, and the rename gives it the temp file's mode.
+    writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
     renameSync(tmp, path)
     return { ok: true }
   } catch (err) {

@@ -76,7 +76,7 @@ export async function installEmbedder(opts: { skip?: string | null; say?: (line:
   const npmCli = resolveNpmCli()
   if (!npmCli) return `not installed (npm was not found beside this Node); ${stays}; ${retry}`
 
-  opts.say?.(`Installing the embedding library into ${home} (once; downloads about 100 MB, keeps about 75 MB) ...`)
+  opts.say?.(`Installing the embedding library into ${home} (once; downloads about 100 MB, keeps about 85 MB) ...`)
   const staging = join(home, `${version}.partial-${process.pid}`)
   try {
     mkdirSync(staging, { recursive: true, mode: 0o700 })
