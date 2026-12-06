@@ -44,7 +44,7 @@ it.each([
 ])('%s: nothing is read, learned or captured, and the log says why once', async (_name, map, why) => {
   writeFileSync(join(store, 'folders.yaml'), map())
   expect(await session()).toMatchObject({ rows: 0, episodes: 0, context: expect.not.stringContaining('slow linker') })
-  expect(said.mock.calls.filter(c => why.test(String(c[0])))).toHaveLength(1)
+  expect(said.mock.calls.filter((c: unknown[]) => why.test(String(c[0])))).toHaveLength(1)
 })
 
 it('the claw command refuses in an undecided folder without a terminal', () => {
