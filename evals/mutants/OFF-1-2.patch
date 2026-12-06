@@ -1,10 +1,10 @@
 diff --git a/packages/mcp/src/folder-gate.ts b/packages/mcp/src/folder-gate.ts
-index d1aa33ae..08070862 100644
+index 02ed4884..ae399e71 100644
 --- a/packages/mcp/src/folder-gate.ts
 +++ b/packages/mcp/src/folder-gate.ts
-@@ -46,7 +46,6 @@ export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
+@@ -45,7 +45,6 @@ export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
+   'plur_recall',
    'plur_get',
-   'plur_recall_hybrid',
    'plur_inject',
 -  'plur_inject_hybrid',
    'plur_similarity_search',
