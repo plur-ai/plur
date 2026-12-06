@@ -8,6 +8,7 @@ import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { approvalRequest, approveExtension, extensionRecords, FileAppendLog, inspectExtensions, packageDir, Plur, removeExtension, setExtensionEnabled, setFolderEntry, type PlurExtension } from '../../src/index.js'
+import { updateConfigFile } from '../../src/config.js'
 import { approvalsPath, readApprovals } from '../../src/extensions/approvals.js'
 import type { HookRunner } from '../../src/extensions/runner.js'
 import { approveFake, extensionCode, installFake, ran } from './installed-fixture.js'
@@ -289,6 +290,39 @@ describe('a policy extension that is approved but cannot run', () => {
     approveFake(home, 'guard')
     setExtensionEnabled(home, 'guard', false)
     expect(await open().hooks()).toBeNull()
+  })
+
+  it('changed files: the refusal names the command to approve it again', async () => {
+    const dir = installFake(home, { name: 'guard', declares, code: policy })
+    approveFake(home, 'guard')
+    appendFileSync(join(dir, 'node_modules/guard/index.js'), ' ')
+    const runner = await open().hooks()
+    expect(await runner!.begin({ operation: 'learn' }).beforeWrite({ operation: 'learn', engram, store: 'primary' }))
+      .toMatchObject({ decision: 'refuse', reason: expect.stringMatching(/plur extensions approve guard.*plur extensions disable guard.*files changed/) })
+  })
+
+  it.each([
+    [undefined, true, true], [[], false, false], [['beforeWrite'], true, false], [['filterServed'], false, true],
+  ])('with `policies: %j` in its config entry, a policy left out neither runs nor blocks', async (policies, write, serve) => {
+    const dir = installFake(home, {
+      name: 'guard', declares: { hooks: ['beforeWrite', 'filterServed', 'afterWrite'] },
+      code: extensionCode('guard', '1.0.0', "hooks: { beforeWrite: () => ({ allow: false, reason: 'ran' }), filterServed: items => ({ remove: items.map(i => i.id) }), afterWrite() {} }"),
+    })
+    updateConfigFile(join(home, 'config.yaml'), doc => { if (policies) (doc.extensions as Array<Record<string, unknown>>)[0].policies = policies; return true })
+    approveFake(home, 'guard')
+    const decided = async () => {
+      const runner = await open().hooks()
+      const item = { id: 'a', statement: 's', kind: 'behavioral', store: 'primary', score: 1 }
+      const op = runner?.begin({ operation: 'recall' })
+      return [
+        (await runner?.begin({ operation: 'learn' }).beforeWrite({ operation: 'learn', engram, store: 'primary' }))?.decision === 'refuse',
+        (await op?.beforeServe({ operation: 'recall', task: 't' }))?.refused !== undefined || (await op?.filterServed([item]))?.length === 0,
+      ]
+    }
+    expect(await decided()).toEqual([write, serve])
+    expect((await open().hooks())!.has(['afterWrite'])).toBe(true)
+    appendFileSync(join(dir, 'node_modules/guard/index.js'), ' ')
+    expect(await decided()).toEqual([write, serve])
   })
 
   it('an ordinary extension that fails to load only warns', async () => {

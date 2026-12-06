@@ -59,6 +59,10 @@ describe('derived text follows the serving rule', () => {
   it('no history event returned for a forgotten memory carries its statement', async () => {
     const e = await plur.learn(SAID, { scope: 'global' })
     await plur.learn(SAID, { scope: 'global' })
+    // As 0.24 wrote it.
+    ;(plur as unknown as { _appendHistory(e: unknown): void })._appendHistory({
+      event: 'engram_duplicate_absorbed', engram_id: e.id, timestamp: new Date().toISOString(), data: { incoming_preview: SAID },
+    })
     expect(JSON.stringify(plur.getEngramHistory(e.id)), 'precondition: an event keeps the text').toContain(SECRET_WORDS)
     await plur.forget(e.id, 'moved out', { force: true })
     const events = plur.getEngramHistory(e.id)
@@ -72,14 +76,11 @@ describe('derived text follows the serving rule', () => {
     const r = await plur.learnAsync(SAID, {
       scope: 'global', llm: async () => JSON.stringify({ decision: 'UPDATE', target_id: old.id, reason: 'x' }),
     } as never)
-    const raw = () => readFileSync(join(dir, 'history', `${new Date().toISOString().slice(0, 7)}.jsonl`), 'utf8')
-    if (!raw().includes('new_statement')) {
-      // The checker was not consulted for this pair: write the event it writes.
-      ;(plur as unknown as { _appendHistory(e: unknown): void })._appendHistory({
-        event: 'engram_updated', engram_id: old.id, timestamp: new Date().toISOString(),
-        data: { superseded_by: r.engram.id, new_statement: SAID },
-      })
-    }
+    // As 0.24 wrote it.
+    ;(plur as unknown as { _appendHistory(e: unknown): void })._appendHistory({
+      event: 'engram_updated', engram_id: old.id, timestamp: new Date().toISOString(),
+      data: { superseded_by: r.engram.id, new_statement: SAID },
+    })
     expect(JSON.stringify(plur.getEngramHistory(old.id))).toContain(SECRET_WORDS)
     await plur.forget(r.engram.id, 'x', { force: true })
     expect(JSON.stringify(plur.getEngramHistory(old.id))).not.toContain(SECRET_WORDS)

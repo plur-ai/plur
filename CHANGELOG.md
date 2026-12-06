@@ -153,8 +153,12 @@
   Now a store file git cannot read stops the sync, with nothing written and
   nothing pushed. A sync that would remove more than a tenth of your memories,
   with no record that they were forgotten, is refused
-  (`PLUR_SYNC_ACCEPT_REMOVALS=1` accepts it once). If a store was emptied, the
+  (`PLUR_SYNC_ACCEPT_REMOVALS=1` accepts it once), on the machine that would
+  push it and on the one that would pull it. If a store was emptied, the
   earlier versions are in its git history and in `backups/` on each machine.
+- **Sync keeps both of two memories under one id**, and when two machines
+  changed who may see a memory, the more private setting wins. A draft is no
+  longer pushed to a shared remote.
 - **A new machine can join your existing store: `plur sync --join <remote>`.**
   It takes over the remote's history and adds this machine's memories as one
   commit on top. Memories marked local stay here, a copy of the previous files
@@ -224,8 +228,13 @@
   PLUR's own rule decides last. It cannot stop you forgetting or rating a
   memory. Pack installs and sync do not ask extensions.
 - **A held save is a draft.** It is not loaded automatically, and the save's
-  answer names the extension (`held_by`). A held team save stays on this
-  machine, unsent.
+  answer names the extension (`held_by`). A held team save goes to the team
+  server as a draft when the server takes drafts; otherwise it waits here.
+- **You choose which of an extension's decisions count.** One that can refuse
+  saves or hide memories blocks them while it is not running, for example
+  after an update you have not approved yet. `policies: []` in its entry in
+  `config.yaml` switches its decisions off, or name the ones to keep
+  (`beforeWrite`, `beforeServe`, `filterServed`). Without the setting all count.
 - **Extensions cannot hang PLUR.** Together they get 5 seconds per save and 1
   second per search or injection, and an operation waits at most 5 seconds
   for them to start. Past that, one that decides something refuses; any other
@@ -236,6 +245,43 @@
 - **`plur receipt` names the extensions that acted**, with counts of what each
   refused, held, withheld, added and reordered, and how often it failed.
   `--session <id>` counts one session.
+
+- **Extensions can do work when you ask.** `plur extensions run-jobs` runs
+  their jobs once, for you or your scheduler; PLUR starts none itself.
+  `plur ext <name> <operation>` and the MCP tool `plur_extension` ask one to do
+  something it offers. A job has 10 minutes unless it asks for up to an hour,
+  an operation 10 seconds unless it asks for up to 5 minutes, and an answer
+  may be 64 KB. A model they ask is the command in `PLUR_LLM_CMD`, at most 50
+  calls a day each unless `llm_calls_per_day` says otherwise.
+- **What an extension saves is a draft for your review.** It carries the
+  extension's name and passes the same checks as any save. An extension can
+  change a memory's tags, domain, links and firmness, and its own data on it.
+  It cannot delete, retire, reword, move, pin, lock or share one through PLUR.
+  Reading, saving and model calls each need the permission you approved.
+- **You decide about held drafts.** `plur extensions pending` lists them;
+  `release <id>` and `reject <id>` ask you at your terminal. A released one in
+  a team scope is then sent to the team.
+- **Hints and outcomes.** `--hint key=value` and the MCP argument `hints` pass
+  values to extensions, also from Python (`hints=`). A rating can carry a
+  `payload` for them.
+- **Sessions, labels and checks.** An extension can add text when a session
+  starts and propose up to five drafts when one ends, label a served memory in
+  at most 24 characters, and report its own checks to `plur doctor`
+  and `plur extensions doctor`.
+- **On a team server** PLUR loads no extension from `config.yaml`: a server
+  runs only the ones its own code passes in, and its admin decides which.
+
+### Provenance records
+
+- **A provenance record on every save now needs an extension.** PLUR no
+  longer writes one itself when `config.yaml` says
+  `provenance.generate: always`; the plur-provenance extension does, to the
+  same folder, and it also records changes and forgets.
+  **After upgrading:** if you use `always`, no new records are written until
+  you run `plur extensions add plur-provenance` and
+  `plur extensions approve plur-provenance`. `plur doctor` warns until then.
+  Records you already have are kept, `plur provenance <id> --write` still
+  writes one by hand, and packs still carry theirs.
 
 ### Ratings
 
@@ -301,6 +347,12 @@
   Queued saves wait for another folder. Naming the team scope still works.
 - **A cloned repository's untrusted `.plur.yaml` gets no team server dialled.**
 - `plur import --path <file>` works without `--store` again.
+- **`plur ui` needs a token when it can be reached from the network.** With
+  `--host` beyond this machine, or an `--allow-host` network name, the printed
+  address holds a new random token at every start; a request without it gets
+  401. Plain `plur ui` works as before (#1016).
+- **OpenClaw: `/learn` and `/sync-status` are for the owner only**, like
+  `/forget`, `/sync` and `/packs` (#1874).
 
 ### Team servers
 
@@ -386,6 +438,10 @@
   leave `tensions.yaml`; the ids and the resolution stay. Quotes older versions
   left go with `plur migrate`, `plur sync`, `plur compact`, or when the MCP
   server starts. Commits already in your sync repository keep them.
+- **The history log stores fewer words.** A repeated save, a near copy, a
+  replacement and a contradiction are now logged with ids and a content hash,
+  not their text. Failure reports and evolved procedures keep theirs, and
+  events already in the log are not rewritten.
 - **Who wrote a memory is cleaned on every way in.** Names and addresses a
   caller or a client sends are one line, without hidden characters, and
   bounded; a summary cannot be given forged lines (#1597). A client that calls
@@ -461,6 +517,14 @@
 - **A push to a shared repository leaves forgotten memories out**, so teammates
   lose them on their next pull. Text already in that repository's git history
   stays there. A personal repository is your backup and keeps the row.
+- **Deprecated: `selectModel`, `resolveOperationTier` and
+  `selectModelForOperation` in `@plur-ai/core`**, with their types. Their
+  model names are out of date. They are removed in 0.26.
+- **`plur packs install` and `plur packs list` say that packs are not signed**,
+  and that the scans catch accidents, not a determined sender. The listing shows
+  the licence the contents state (or `mixed`, or `not stated`) instead of a
+  default nobody chose. In JSON: `license` and `authenticity: "unsigned"`
+  (#993, #996).
 
 ### Fixed
 
@@ -608,6 +672,20 @@
     therefore gets its memories again.
   - Two prompts sent at once no longer load the memories twice (#1486), and tool
     calls sent at once get one session reminder, not one each.
+- **A long pasted line no longer stalls learning from your messages.** A 1 MiB
+  sentence took minutes in the "X, not Y" check; sentences over 2,000
+  characters are now skipped (#1619).
+- **An import no longer marks the same text in another scope as a conflict**
+  (#1459). The preview already reports a record that would be moved to local
+  scope and skipped; a test now holds that (#1458).
+- **`plur audit --source hermes` checks Hermes's own memory.** It compares each
+  note in Hermes's `MEMORY.md` and `USER.md` with your engrams; it used to read
+  PLUR's temporary files. The Python adapter adds what the agent said it learned
+  in recent sessions (#1143).
+- **`@plur-ai/dsh` says why it has no memory.** A core without the expected
+  export is reported, with the store path, through the host's logger. `/plur`
+  counts blocks whose constraints did not fit and recalls without the embedding
+  model (#1011, #1821).
 
 ### Changes
 

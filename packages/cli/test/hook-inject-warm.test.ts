@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'fs'
+import { cpSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { tmpdir, hostname } from 'os'
@@ -203,12 +203,16 @@ describe('a first prompt that fell back warms the embedding cache for the next s
   }, 660_000)
 
   it.skipIf(process.platform === 'win32').each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)('a build stopped by %s releases its marker', async (signal) => {
-    rmSync(join(store, '.embeddings-cache.json'), { force: true })
-    const marker = join(store, '.embeddings-warming')
+    // A store of its own: a build an earlier test started may still run, and
+    // while it holds the marker this one stands back.
+    const own = `${store}-${signal}`
+    cpSync(store, own, { recursive: true })
+    rmSync(join(own, '.embeddings-cache.json'), { force: true })
+    const marker = join(own, '.embeddings-warming')
     rmSync(marker, { force: true })
     // The embedder never loads here and a timer keeps the process up, so the
     // build cannot finish (and drop its marker) before the signal.
-    const child = spawn('node', ['--import', 'data:text/javascript,setInterval(() => {}, 1000)', ...stalledHookArgs(), '--warm-embeddings'], { cwd: dir, env, stdio: 'ignore' })
+    const child = spawn('node', ['--import', 'data:text/javascript,setInterval(() => {}, 1000)', ...stalledHookArgs(), '--warm-embeddings'], { cwd: dir, env: { ...env, PLUR_PATH: own }, stdio: 'ignore' })
     const exited = new Promise<{ code: number | null; sig: NodeJS.Signals | null }>(res =>
       child.on('exit', (code, sig) => res({ code, sig })))
     try {
@@ -221,7 +225,7 @@ describe('a first prompt that fell back warms the embedding cache for the next s
       expect(existsSync(marker)).toBe(false)
     } finally {
       try { child.kill('SIGKILL') } catch { /* already gone */ }
-      rmSync(marker, { force: true })
+      rmSync(own, { recursive: true, force: true, maxRetries: 5 })
     }
   }, 120_000)
 

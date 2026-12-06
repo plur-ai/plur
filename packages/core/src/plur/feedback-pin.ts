@@ -32,6 +32,7 @@ function pushedContentSignature(engram: Engram): string {
 
 import { reviseWrite, withdrawForPrivate, withdrawSent, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
+import { EXTENSION_DATA_CAP_BYTES } from '../extensions/report.js'
 import { heldBy, isRemoval, updateOperation } from './write-pass.js'
 import { type PinActor, PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied, withoutPinRequest } from '../pin-policy.js'
 import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
@@ -192,12 +193,21 @@ export interface FeedbackPinMethods {
   }>
 }
 
+/** A payload as the hooks get it: a JSON copy within the size limit. */
+function outcomePayload(value: unknown): unknown {
+  const json = JSON.stringify(value)
+  if (json === undefined || Buffer.byteLength(json) > EXTENSION_DATA_CAP_BYTES) throw new TypeError(`plur.feedback: payload must be JSON of at most ${EXTENSION_DATA_CAP_BYTES} bytes`)
+  return JSON.parse(json)
+}
+
 export interface FeedbackOptions {
   source?: FeedbackSource
   /** The `injection_id` of the recall or injection this rating is about. */
   injectionId?: string
   /** Opaque values for extensions. */
   hints?: Record<string, unknown>
+  /** What is known about the outcome besides the rating, for extensions' `outcome` hooks: JSON, at most 8 KB. Not stored. */
+  payload?: unknown
 }
 
 export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
@@ -205,6 +215,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     this._assertWritable()
     const warnings: string[] = []
     const rated: { injectionId?: string } = {}
+    const payload = options?.payload === undefined ? undefined : outcomePayload(options.payload)
     const named = options?.injectionId
     if (named !== undefined) {
       if (typeof named !== 'string' || !isInjectionId(named)) throw new TypeError(`plur.feedback: not an injection id: ${JSON.stringify(named)}. Pass the injection_id a recall or an injection returned.`)
@@ -220,7 +231,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       if (pass) {
         const row = await this.rowForChange(id)
         if (row) pass.committed('feedback', row)
-        if (rated.injectionId) pass.outcome({ injectionId: rated.injectionId, engramId: id, signal, source: options?.source ?? 'explicit' })
+        if (rated.injectionId) pass.outcome({ injectionId: rated.injectionId, engramId: id, signal, source: options?.source ?? 'explicit', ...(payload !== undefined ? { payload } : {}) })
       }
     } catch (err) {
       logger.warning(`[plur] extensions were not told about the rating of ${id}: ${(err as Error).message}`)

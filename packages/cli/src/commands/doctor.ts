@@ -2,7 +2,7 @@ import { readCodexEntry, configuredTokenVariables, codexMcpEnvironment, codexSto
 import { CLI_VERSION } from '../version.js'
 import { codexConfigTomlPath } from '../mcp-config.js'
 import { spawn, type ChildProcess } from 'child_process'
-import { stopProcessTree, stopTreeOnSignal } from '../lib/process-tree.js'
+import { stopProcessTree, stopTreeOnSignal } from '@plur-ai/gateway/harness'
 import { existsSync, readFileSync, realpathSync, statSync, accessSync, constants } from 'fs'
 import { join, extname, dirname, resolve, win32 } from 'path'
 import { homedir, platform } from 'os'
@@ -33,7 +33,8 @@ import { codexHome, missingNodeEntryPaths, readCodexPlurMcpCommand, isOwnWin32Cm
 import { opencodeConfigDir, opencodeConfigPath, readOpencodeConfig, PLUR_OPENCODE_PLUGIN } from '../opencode-config.js'
 import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
-import { inspectExtensions } from '@plur-ai/core'
+import { spawnSync } from 'child_process'
+import { inspectExtensions, perSaveRecordsProblem } from '@plur-ai/core'
 import yaml from 'js-yaml'
 import { doubleHookWarnings, execHookWarnings, type InstallWarning } from '../lib/install-checks.js'
 import { UPDATE_COMMAND, embedderHome, embeddingLibrary, describeHeldClaims, type HeldServerClaims, computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest, describeLeftovers, inspectStoreUpkeep, type StoreUpkeep } from '@plur-ai/core'
@@ -95,8 +96,10 @@ export interface ClaudeCodeMcpReport {
 }
 
 interface DoctorReport {
-  /** Configured extensions, from their files: none is loaded. One that does not run is a warning, not a failure. */
-  extensions?: Array<{ name: string; state: string; version?: string; note?: string }>
+  /** Configured extensions, from their files. Their own checks run in a separate process, stopped after 15 seconds. One that does not run is a warning, not a failure. */
+  extensions?: Array<{ name: string; state: string; version?: string; note?: string; hooks?: string[]; jobs?: Array<{ name: string; schedule?: string }>; checks?: Array<{ check: string; status: string; detail?: string }>; held?: number; receipt?: string }>
+  /** Set when config.yaml asks for a provenance record per save and nothing writes it. A warning, not a failure. */
+  perSaveRecords?: string
   serverStores?: ServerStoreCheck[]
   /** Findings about the installed hooks, each with its fix (lib/install-checks.ts). */
   installWarnings?: InstallWarning[]
@@ -640,17 +643,37 @@ export async function readPinOverflow(flags: GlobalFlags): Promise<{ pinOverflow
   }
 }
 
-/** The configured extensions and why one does not run. Reads files only. */
+/** What `plur extensions doctor` says, from its own process: an extension that hangs does not hang doctor. */
+function askExtensions(flags: GlobalFlags): { extensions?: NonNullable<DoctorReport['extensions']>; problem?: string } {
+  const cli = process.argv[1]
+  if (!cli || !/[\\/](?:plur|index\.js)$/.test(cli)) return {}
+  const r = spawnSync(process.execPath, [cli, 'extensions', 'doctor', '--json', ...(flags.path ? ['--path', flags.path] : [])], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4_000_000 })
+  try { return JSON.parse(r.stdout) as { extensions: NonNullable<DoctorReport['extensions']> } } catch { return { problem: r.error ? 'its checks did not finish in 15 seconds' : 'its checks could not run' } }
+}
+
+/** The configured extensions, why one does not run, and what the running ones report. */
 function checkExtensions(flags: GlobalFlags): DoctorReport['extensions'] {
   try {
     const found = inspectExtensions(plurRoot(flags)).map(e => ({
       name: e.name, state: e.state, ...(e.manifest ? { version: e.manifest.version } : {}),
       ...(e.reason ? { note: e.reason } : e.manifest?.needsLocalRecords ? { note: 'needs records on this machine, so it is not loaded in a remote-only folder' } : {}),
     }))
-    return found.length > 0 ? found : undefined
+    if (found.length === 0) return undefined
+    if (!found.some(e => e.state === 'approved')) return found
+    const asked = askExtensions(flags)
+    return found.map(e => {
+      if (e.state !== 'approved') return e
+      if (asked.problem) return { ...e, note: asked.problem }
+      const a = asked.extensions?.find(x => x.name === e.name)
+      return a ? { ...e, hooks: a.hooks, jobs: a.jobs, checks: a.checks, held: a.held, ...(a.receipt ? { receipt: a.receipt } : {}) } : e
+    })
   } catch {
     return undefined
   }
+}
+
+function checkPerSaveRecords(flags: GlobalFlags): string | null {
+  try { return perSaveRecordsProblem(plurRoot(flags)) } catch { return null }
 }
 
 /** Quarantined memories, and (with a server check) scopes without covers. An unreadable store is reported by its own check. */
@@ -2004,6 +2027,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // recall is disabled until the model loads.
     const outbox = await checkOutbox(flags)
     const extensions = checkExtensions(flags)
+    const perSaveRecords = checkPerSaveRecords(flags)
     const rawStores = readRawStores(flags)
     const [serverStores, remoteStores, heldBack] = await Promise.all([checkServers(flags), checkScopeStores(flags, rawStores, skipHandshake), checkHeldBack(flags, skipHandshake)])
     const installs = readHookInstalls(plurRoot(flags)), runs = readHookRuns(plurRoot(flags))
@@ -2112,7 +2136,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
-      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), folderMap, overall, serverStores, hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
+      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), ...(perSaveRecords ? { perSaveRecords } : {}), folderMap, overall, serverStores, hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
     }
   })
 }
@@ -2249,7 +2273,10 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   }
   for (const e of report.extensions ?? []) {
     outputText(`${e.state === 'approved' ? tick(true) : '!'} Extension ${e.name}${e.version ? ` ${e.version}` : ''}: ${e.state === 'approved' ? 'approved' : 'not running'}${e.note ? `, ${e.note}` : ''}`)
+    for (const c of e.checks ?? []) if (c.status !== 'ok') outputText(`  ${c.status}: ${c.check}${c.detail ? `, ${JSON.stringify(c.detail)}` : ''}`)
+    if (e.held) outputText(`  ${e.held} held for your review: plur extensions pending`)
   }
+  if (report.perSaveRecords) outputText(`! Provenance records: ${report.perSaveRecords}`)
   if (report.quarantined) {
     outputText(`${tick(false)} quarantined: ${report.quarantined.count} memories are not read because their record is not valid (${report.quarantined.sample.join('; ')})`)
     outputText(`   They are kept in ${report.quarantined.files.join(', ')}. Fix: correct those fields there.`)

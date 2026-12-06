@@ -30,6 +30,7 @@ export const COMMAND_ACCESS: Readonly<Record<string, CommandAccess>> = {
   // read
   recall: 'gated', inject: 'gated', list: 'gated', 'similarity-search': 'gated', timeline: 'gated',
   provenance: 'gated', receipt: 'gated', ui: 'gated', dashboard: 'gated', audit: 'gated', manifest: 'gated',
+  ext: 'gated',
   // move memories, or rewrite the store
   sync: 'gated', outbox: 'gated', upload: 'gated', restore: 'gated', checkpoint: 'gated',
   'reindex-tokens': 'gated', 'reindex-hashes': 'gated', 'rerank-eval': 'gated',
@@ -37,7 +38,10 @@ export const COMMAND_ACCESS: Readonly<Record<string, CommandAccess>> = {
   migrate: ['status'],
   // settings and diagnostics
   status: 'admin', doctor: 'admin', verify: 'admin', init: 'admin', uninstall: 'admin', folders: 'admin', trust: 'admin', untrust: 'admin',
-  stores: 'admin', scopes: 'admin', remote: 'admin', 'init-remote': 'admin', login: 'admin', extensions: 'admin',
+  stores: 'admin', scopes: 'admin', remote: 'admin', 'init-remote': 'admin', login: 'admin',
+  // run-jobs runs extension code that may read and save memories; pending,
+  // release and reject show held ones. doctor loads nothing where memory is off.
+  extensions: ['', 'list', 'add', 'approve', 'disable', 'enable', 'remove', 'purge', 'records', 'doctor'],
   identity: 'admin', keys: 'admin', '_embedder-probe': 'admin',
   // the server decides per call (packages/mcp/src/folder-gate.ts)
   mcp: 'admin',

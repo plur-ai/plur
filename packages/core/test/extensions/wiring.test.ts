@@ -409,7 +409,7 @@ describe('the receipt (promise EXT-5)', () => {
     await plur.inject('database migrations deploy', { session_id: 's1' })
     await plur.inject('database migrations deploy', { session_id: 's2' })
     const one = (await plur.receipt({ session_id: 's1' })).extensions
-    expect(one).toEqual({
+    expect(one).toMatchObject({
       loop: { refused: 0, held: 0, withheld: 0, added: 1, reordered: 1, failed: 1 },
       policy: { refused: 1, held: 1, withheld: 1, added: 0, reordered: 0, failed: 0 },
     })

@@ -347,6 +347,9 @@ export const ConfiguredExtensionSchema = z.object({
   options: z.record(z.string(), z.unknown()).optional(),
   rank_cap: z.number().min(0).max(1).optional(),
   before_write_timeout_ms: z.number().positive().optional(),
+  llm_calls_per_day: z.number().int().min(0).optional(),
+  /** Which of its declared policy hooks are active; absent: all of them. */
+  policies: z.array(z.enum(['beforeWrite', 'beforeServe', 'filterServed'])).optional(),
 }).passthrough()
 export type ConfiguredExtension = z.infer<typeof ConfiguredExtensionSchema>
 
@@ -473,7 +476,9 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
   /**
    * When to write a provenance record. Default `never`: records duplicate the
    * history log, and the trust boundary is when an engram leaves the store.
-   * `on_export` is recommended for anyone sharing engrams.
+   * `on_export` is accepted and does the same as `never`. `always` is carried
+   * out by the plur-provenance extension; without it nothing is written per
+   * save, and doctor says so.
    */
   provenance: z.object({
     generate: z.enum(['never', 'on_export', 'always']).default('never'),

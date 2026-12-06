@@ -62,6 +62,24 @@ describe('createEngine when core is unavailable', () => {
     await expect(engine.ready()).resolves.toBe(false)
   })
 
+  it('says what it found when core exports no Plur constructor (#1011)', async () => {
+    const warn = vi.fn()
+    const engine = createEngine({ ...config(), path: '/stores/one' }, async () => ({ Plur: { not: 'a class' } }), warn)
+    await engine.ready()
+    await engine.ready()
+    expect(warn).toHaveBeenCalledOnce()
+    expect(warn.mock.calls[0][0]).toMatch(/exports no Plur constructor \(got object\)/)
+    expect(warn.mock.calls[0][0]).toContain('/stores/one')
+  })
+
+  it('a thrown value that is not an Error is still readable, and a warn that throws changes nothing (#1011)', async () => {
+    const said: string[] = []
+    const engine = createEngine(config(), async () => { throw { code: 'E_WASM' } }, msg => { said.push(msg); throw new Error('host logger is gone') })
+    await expect(engine.ready()).resolves.toBe(false)
+    await expect(engine.recall!('x')).resolves.toEqual([])
+    expect(said).toEqual([expect.stringContaining('E_WASM')])
+  })
+
   it('survives a constructor that throws, e.g. a WASM store that will not init', async () => {
     const engine = createEngine(config(), async () => ({
       Plur: class { constructor() { throw new Error('wasm init failed') } },

@@ -1212,6 +1212,7 @@ async function injectSession(
   const injectOpts = {
     ...hookAgent(input),
     source: 'hook' as const,
+    session_event: 'start' as const,
     remote_timeout_ms: REMOTE_TIMEOUT_MS,
     include_pinned: true,
     ...(projectConfig.scope ? { scope: projectConfig.scope } : {}),

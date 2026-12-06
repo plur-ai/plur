@@ -94,7 +94,10 @@ export function inspectExtensions(root: string): ExtensionInspection[] {
 function policedBy(e: ExtensionInspection): Polices {
   const none = { write: false, serve: false }
   if (e.state === 'disabled' || e.state === 'not-approved') return none
-  return e.approval?.polices ?? (e.state === 'approvals-unusable' ? e.manifest!.polices : none)
+  const polices = e.approval?.polices ?? (e.state === 'approvals-unusable' ? e.manifest!.polices : none)
+  const active = e.entry?.policies
+  if (!active) return polices
+  return { write: polices.write && active.includes('beforeWrite'), serve: polices.serve && (active.includes('filterServed') || active.includes('beforeServe')) }
 }
 
 /** Refuse an extension whose code is not what its package declared, since the approval showed the declaration. */
@@ -149,6 +152,9 @@ export async function loadConfiguredExtensions(root: string, options: { remoteOn
         if (value === DEADLINE_MISSED) throw new Error(`it had not loaded ${options.timeoutMs} ms after loading began (all extensions share that time)`)
         out.registrations.push({
           extension: checkAgainstManifest(value, manifest!),
+          permissions: manifest!.permissions,
+          ...(entry!.llm_calls_per_day !== undefined ? { llm_calls_per_day: entry!.llm_calls_per_day } : {}),
+          ...(entry!.policies ? { policies: entry!.policies } : {}),
           ...(entry!.options ? { options: entry!.options } : {}),
           ...(entry!.rank_cap !== undefined ? { rank_cap: entry!.rank_cap } : {}),
           ...(entry!.before_write_timeout_ms !== undefined ? { before_write_timeout_ms: entry!.before_write_timeout_ms } : {}),
@@ -158,7 +164,7 @@ export async function loadConfiguredExtensions(root: string, options: { remoteOn
         why = err instanceof Error ? err.message : String(err)
       }
     }
-    const standIn = policyStandIn({ name, version: manifest?.version ?? seen.approval?.version ?? '0', polices: policedBy(seen) }, why ?? 'it cannot run')
+    const standIn = policyStandIn({ name, version: manifest?.version ?? seen.approval?.version ?? '0', polices: policedBy(seen), changed: seen.state === 'changed' }, why ?? 'it cannot run')
     if (standIn) out.registrations.push({ extension: standIn })
     const next = seen.state === 'not-approved' || seen.state === 'changed' ? `Review it in a terminal: plur extensions approve ${name}`
       : `Switch it off in a terminal: plur extensions disable ${name}`

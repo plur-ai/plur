@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { getEmbedder, resolveEmbedderName } from './embedders/index.js'
 import { setEmbeddingsEnabled } from './embeddings.js'
 import type { AppendLog } from './append-log.js'
+import type { LlmFunction } from './types.js'
 import { extensionsSwitchedOff } from './extensions/loader.js'
 import type { HookRunner } from './extensions/runner.js'
 import type { ExtensionRegistration, ExtensionsResult, PlurExtension } from './extensions/types.js'
@@ -321,13 +322,14 @@ export { withDeadline, DEADLINE_MISSED } from './deadline.js'
 // Extensions (experimental, apiVersion 1): the types an extension is written against.
 export type {
   AfterServeEvent, AfterServeResult, AfterWriteEvent, AfterWriteOperation, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent,
-  BeforeWriteOperation, BeforeWriteResult, ExtensionHooks, ExtensionJob, ExtensionOperation, ExtensionRecord, ExtensionRecords,
+  BeforeWriteOperation, BeforeWriteResult, CheckContext, CoInjection, ExtensionCheck, PriorWork, SessionEndEvent, SessionEndResult, SessionStartEvent, SessionStartResult, ExtensionActivity, ExtensionLearnContext, ExtensionMemory, ExtensionMemoryReads, ExtensionMemoryUpdate, ExtensionOperationDefinition, MemoryPair, ExtensionHooks, ExtensionJob, ExtensionOperation, ExtensionRecord, ExtensionRecords,
   ExtensionRegistration, ExtensionReport, ExtensionReportEntry, ExtensionsResult, FilterServedResult, HookContext, HookName,
-  JobContext, MigrateContext, ObserverResult, OutcomeEvent, PlurExtension, RankItem, RankResult, ServeCriteria, ServedItem, ServeOperation, SetupContext,
+  JobContext, MigrateContext, ObserverResult, OutcomeEvent, PlurExtension, PolicyHook, RankItem, RankResult, ServeCriteria, ServedItem, ServeOperation, SetupContext,
 } from './extensions/types.js'
 // Installing, approving and looking at extensions: what `plur extensions` is
 // built from. No MCP tool uses the ones that change anything.
 export { MemoryAppendLog, FileAppendLog, type AppendLog, type LogRecord } from './append-log.js'
+export { perSaveRecordsProblem } from './extensions/per-save-records.js'
 export { EXTENSIONS_ENV, extensionsSwitchedOff, inspectExtensions, type ExtensionInspection, type ExtensionState } from './extensions/loader.js'
 export {
   approvalRequest, approveExtension, configureExtension, extensionInUse, purgeRecords, recordsFolder, removeExtension, setExtensionEnabled, type ApprovalRequest,
@@ -336,6 +338,9 @@ export { ENTRY_FILE, hashPackageTree, packageDir, PERMISSIONS, readExtensionMani
 export { extensionRecords, extensionsDir, recordStreams, type RecordStream } from './extensions/records.js'
 export { extensionNameProblem } from './extensions/names.js'
 export { ExtensionRefusedError } from './extensions/refused.js'
+export { ExtensionNotAllowedError } from './extensions/memory.js'
+export { ExtensionLlmError } from './extensions/llm.js'
+export type { ExtensionDescription, ExtensionJobResult, HeldDraft } from './plur/extensions.js'
 export { heldBy } from './plur/write-pass.js'
 export type { FeedbackOptions } from './plur/feedback-pin.js'
 export type { KeywordRecallResult } from './plur/recall.js'
@@ -367,7 +372,7 @@ export {
     getImportSource, IMPORT_SOURCES, importFrom, listImportSources, normalizeConfidence, normalizeImportType, normalizeTags, normalizeTimestamp, parseCsv, parseGenericContent, parseGpEngramDb, parseMem0Content, runImport, type FieldMapping, type ImportEngramType, type ImportFromOptions, type ImportInput, type ImportRecord, type ImportRecordResult, type ImportSource, type MappableField, type MigrationReport,
     type RunImportOptions
 } from './importers/index.js'
-export { isTransientPackDir, shortPackIntegrity } from './packs.js'
+export { isTransientPackDir, PACK_TRUST_NOTE, shortPackIntegrity } from './packs.js'
 export type { InstallResult, NeutralizedCounts, PackIntegrityMigrationReport, PackProvenanceView, PreviewResult, PrivacyIssue, PrivacyScanResult, RegistryEntry } from './packs.js'
 export {
     CAPSULE_FLAG_RESERVED_MASK, CAPSULE_FLAGS, CAPSULE_MAGIC,
@@ -694,6 +699,12 @@ export class Plur {
   /** @internal */ _extensionLog: AppendLog | undefined
   /** The state of config.yaml and the approvals when they last listed no extension. */
   /** @internal */ _noExtensions: string | null = null
+  /** The extension whose write through PLUR is in progress, if any. */
+  /** @internal */ static _extensionWriter = new AsyncLocalStorage<string>()
+  /** Set while the owner's release of a held draft is written: extensions are told, not asked. */
+  /** @internal */ static _ownerReview = new AsyncLocalStorage<true>()
+  /** The model the host lends extensions (`ctx.llm`). */
+  /** @internal */ _extensionLlmFunction: LlmFunction | undefined
   /** What extensions returned for a save, by the memory handed back. */
   /** @internal */ _extensionResults = new WeakMap<object, ExtensionsResult>()
   /**
@@ -865,6 +876,8 @@ export class Plur {
     configExtensions?: boolean
     /** Where extensions' records go. Default: files under the PLUR home. */
     extensionRecords?: AppendLog
+    /** The model extensions may ask in their jobs and operations (`ctx.llm`). Absent: none. Core itself calls no model. */
+    extensionLlm?: LlmFunction
     /**
      * The engine's clock, for tests and replays: a function returning the
      * current `Date`, or a fixed instant (a `Date`, `YYYY-MM-DD`, or an RFC 3339
@@ -893,6 +906,7 @@ export class Plur {
     this._clock = resolveClock(options?.now)
     this.paths = detectPlurStorage(options?.path)
     this._extensionLog = options?.extensionRecords
+    this._extensionLlmFunction = options?.extensionLlm
     if (options?.extensions?.length) {
       if (!extensionsSwitchedOff()) this._hooks = this._createHookRunner(options.extensions)
     } else {
@@ -1122,6 +1136,11 @@ export class Plur {
 
   /** Who this instance writes for when a call names no actor. */
   get defaultActor(): PinActor | undefined { return this._defaultActor }
+
+  /** The extensions of this instance: what they offer, and asking one. */
+  get extensions(): { call: Plur['callExtension']; list: Plur['describeExtensions']; doctor: Plur['extensionChecks'] } {
+    return { call: (...args) => this.callExtension(...args), list: () => this.describeExtensions(), doctor: () => this.extensionChecks() }
+  }
 
   /** Where the user acts on this instance's next steps: a terminal (default) or the Claude Desktop extension. */
   get remedyHost(): RemedyHost { return this._remedyHost }

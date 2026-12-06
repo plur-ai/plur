@@ -4,7 +4,7 @@ import { spawn, type ChildProcess } from 'child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { stopProcessTree } from '../src/lib/process-tree.js'
+import { stopProcessTree } from '../../gateway/src/process-tree.js'
 
 const dirs: string[] = []
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) })

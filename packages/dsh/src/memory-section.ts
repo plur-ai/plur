@@ -18,6 +18,8 @@ export interface InjectionLike {
   readonly consider?: string
   /** How many engrams were selected. */
   readonly count?: number
+  /** `hybrid-degraded`: the embedding half was meant to run and did not. */
+  readonly mode?: string
 }
 
 /**
@@ -49,6 +51,12 @@ export function estimateTokens(text: string): number {
   const rest = text.length - cjk
   return cjk + Math.ceil(rest / CHARS_PER_TOKEN)
 }
+
+/** How a block starts when the constraints did not fit. */
+const WITHHELD = '## CONSTRAINTS\nWITHHELD'
+
+/** Did the constraints of this block not fit the budget? */
+export const constraintsWithheld = (block: string): boolean => block.startsWith(WITHHELD)
 
 /**
  * Render the memory block for the `plur:memory` system-prompt section.
@@ -90,7 +98,7 @@ export function renderBlock(injection: InjectionLike | undefined, budgetTokens: 
   // never dropped in silence ("no rules" vs "rules did not fit") yet the store still gets memory. Reached only after
   // every rung that keeps constraints has failed.
   if (injection.constraints) {
-    const notice = '## CONSTRAINTS\nWITHHELD — the prohibitions for this session did not fit the '
+    const notice = WITHHELD + ' — the prohibitions for this session did not fit the '
       + 'memory budget. Treat them as UNREAD, not as absent: do not assume an action is permitted '
       + 'because no rule against it appears here.'
     for (const withDirectives of [true, false] as const) {

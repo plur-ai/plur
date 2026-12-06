@@ -15,10 +15,10 @@ import {
  * no package scripts; no dependencies from git, which npm would prepare by
  * running git with settings from the repository; no links, which would lead out of the
  * hashed folder; no development or peer dependencies (`@plur-ai/core` is the
- * running one).
+ * running one, so npm does not even look for it).
  */
 export const NPM_INSTALL_ARGS = [
-  'install', '--ignore-scripts', '--allow-git=none', '--no-bin-links', '--install-links', '--omit=dev', '--omit=peer', '--save-exact', '--save-prod',
+  'install', '--ignore-scripts', '--allow-git=none', '--no-bin-links', '--install-links', '--omit=dev', '--omit=peer', '--legacy-peer-deps', '--save-exact', '--save-prod',
   '--no-global', '--no-workspaces', '--no-audit', '--no-fund', '--no-update-notifier', '--loglevel=error',
 ]
 

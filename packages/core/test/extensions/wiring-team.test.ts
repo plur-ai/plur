@@ -47,6 +47,18 @@ describe('a team save', () => {
     expect(plur.deliveryOf(held, TEAM).destination).toContain('holds it for review')
   })
 
+  it('a held one is sent only once the owner releases it, and no extension can stop that', async () => {
+    const plur = engine({ beforeWrite: () => ({ hold: true, reason: 'look' }) })
+    const held = await plur.learn('Team fact about otters', { scope: TEAM })
+    expect((await plur.uploadLocal([held.id])).results[0]).toMatchObject({ outcome: 'failed', error: expect.stringContaining('plur extensions release') })
+    await expect(plur.releaseHeldDraft(held.id, { ownerConfirmed: false })).rejects.toThrow(/owner/)
+    expect(server.engramCount).toBe(0)
+    expect(await plur.heldDrafts()).toMatchObject([{ id: held.id, held_by: 'gate', scope: TEAM }])
+    expect((await plur.releaseHeldDraft(held.id, { ownerConfirmed: true })).delivery).toMatchObject({ outcome: 'sent' })
+    expect(server.engramCount).toBe(1)
+    expect(await plur.heldDrafts()).toEqual([])
+  })
+
   it('a queued one is asked about once, when it is saved, and not again when it is sent', async () => {
     config('http://127.0.0.1:9')
     let asked = 0
