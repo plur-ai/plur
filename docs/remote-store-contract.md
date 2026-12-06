@@ -37,6 +37,14 @@ Field details:
 | `project_paths` | object | Maps each `project:` scope in `scopes` to its GitLab `path_with_namespace`. Entries whose key is not in `scopes` or whose value fails the path grammar are dropped at the client (#426). |
 | `key_expires_at` | string \| null | ISO-8601 expiry of the API key; `null` = no expiry; **absent** = unknown (e.g. authenticated with a JWT, not a key). **Absent and null are different values** — clients must not treat an absent field as `null`. |
 
+`capabilities` (string[], optional) lists what the server supports beyond this
+contract. The client reads:
+
+| Name | Meaning |
+|---|---|
+| `feedback.source` | `POST /engrams/:id/feedback` takes `source: "auto"`. |
+| `commitment.draft` | `POST /engrams` takes `commitment: "draft"`: the memory goes to the review queue and is given to nobody else before it is approved. Without it, the client sends no draft. |
+
 ### Scope-read failure `503`
 
 ```json

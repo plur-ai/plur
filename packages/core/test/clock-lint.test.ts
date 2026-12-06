@@ -62,6 +62,7 @@ const ALLOWED: Allowed[] = [
   { file: 'plur/maintenance.ts', has: 'at: new Date().toISOString(),', why: 'diagnostic: when a background index pass failed' },
   { file: 'plur/outbox.ts', has: 'Date.now() - fs.statSync(file).mtimeMs < OUTBOX_CLAIM_LEASE_MS', why: 'lease: push claim age against a file mtime' },
   { file: 'plur/outbox.ts', has: 'this._outboxClaimHeld(held ?? {}, Date.now())', why: 'lease: is the push claim still held' },
+  { file: 'plur/outbox.ts', has: 'this._outboxClaimUntil(row.id, Date.now())', why: 'lease: is a request still on the wire' },
   { file: 'plur/outbox.ts', has: 'const at = Date.now()', why: 'lease: when the push claim was taken' },
   { file: 'plur/outbox.ts', has: 'const now = Date.now()', why: 'lease and retry: which queued writes are due' },
   { file: 'plur/outbox.ts', has: 'let now = new Date()', why: 'outbox flush: retry timers, entry age and last attempt' },
