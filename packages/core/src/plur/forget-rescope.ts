@@ -1,3 +1,4 @@
+import { withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import type { WritePass } from './write-pass.js'
 import { dropProfileOf } from '../profile.js'
@@ -173,8 +174,13 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           // folder than the one this instance is bound to (if any).
           const fresh = await this._basePrimaryStore.load()
           refuseLocked(fresh.find(e => e.id === id))
-          const kept = fresh.filter(e => e.id !== id)
-          if (kept.length === fresh.length) return
+          const gone = fresh.find(e => e.id === id) as any
+          if (!gone) return
+          // Its content goes. What a server may hold of it still has to be
+          // removed there, so a row without any of the text carries that.
+          const sd: Record<string, unknown> = { ...(gone.structured_data?._retireRemote ? { _retireRemote: gone.structured_data._retireRemote } : {}) }
+          withdrawSent(sd, gone.structured_data._outbox, this._now().toISOString())
+          const kept = fresh.flatMap(e => e.id !== id ? [e] : !sd._retireRemote ? [] : [withoutContent({ ...e, structured_data: sd } as Engram, '(forgotten)')])
           await this._basePrimaryStore.save(kept, { allowShrink: true })
           await this._syncIndex()
         })
@@ -319,6 +325,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         // flushOutbox() never attempts to push this engram.
         if ((engram as any).structured_data?._outbox) {
           const sd = { ...((engram as any).structured_data as Record<string, unknown>) }
+          // A send nobody heard back from may be on the server: that copy goes too.
+          withdrawSent(sd, sd._outbox as QueuedWrite, this._now().toISOString())
           delete sd._outbox
           ;(engram as any).structured_data = Object.keys(sd).length > 0 ? sd : undefined
         }

@@ -18,10 +18,18 @@
  * can so lose its lock file to a 0.24 client that cannot check whether it lives.
  * It finds out before it writes: `atomicWrite` refreshes and re-reads the lock
  * file of the file it replaces, right before the rename, and throws
- * {@link LockLostError} when the file is no longer its own. What remains is a
- * stall of a full threshold between that check and the rename. In a sync, git
- * itself replaces files; there the check runs before each git command, so what
- * remains is a stall that long inside one command.
+ * {@link LockLostError} when the file is no longer its own. This narrows the
+ * window, it does not close it. What is still assumed:
+ *   - no takeover lands between that check and the rename. A stall of a full
+ *     threshold there is one way. Another needs no stall: a taker that judged
+ *     the lock abandoned while the holder slept, and is about to move the file
+ *     when the holder wakes, can act right after the holder's check;
+ *   - a 0.24 writer does not stall past the threshold. It has no such check, so
+ *     it writes over whatever was saved after it lost its lock;
+ *   - in a sync, git itself replaces files. There the check runs before each git
+ *     command, so the same holds for the length of one command.
+ * All of it needs a 0.24 client, or a filesystem without working kernel locks,
+ * on a store shared between machines or containers.
  *
  * Callers in one process queue FIFO (KeyedAsyncMutex) before `withAsyncLock`
  * touches either layer. Waiting sleeps, it does not spin. NOT REENTRANT: an

@@ -138,6 +138,8 @@ describe('outbox needs_action end to end (#1299)', () => {
         delete ob.last_attempt
         delete ob.last_error
         delete ob.last_status
+        delete ob.sends
+        delete ob.not_stored
       }
       return copy
     })

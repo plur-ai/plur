@@ -668,6 +668,15 @@ anchors:
       - >-
         packages/core/test/outbox-stable-write.test.ts::after a lost answer it corrects the copy that did land, without
         sending the old text again
+  packages/core/src/outbox-write.ts#Removal:
+    kind: guarantee
+    rule: >-
+      A team save withdrawn after a send nobody heard back from stays listed for removal until the server confirms that
+      its copy is gone or was never there.
+    tests:
+      - >-
+        packages/core/test/outbox-withdrawn.test.ts::queues the removal, shows it until the server can be asked, then
+        removes the copy
   packages/core/src/owner-only.ts#(module):
     kind: guarantee
     rule: >-

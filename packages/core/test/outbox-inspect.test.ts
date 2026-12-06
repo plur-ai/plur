@@ -96,7 +96,8 @@ describe('listOutbox (#667)', () => {
     await queue(plur, 1)
     const [entry] = await plur.listOutbox()
     await plur.forget(entry.id, 'no longer wanted', { scope: 'primary', force: true })
-    expect(await plur.listOutbox()).toEqual([])
+    // The failed send may have landed, so what the server holds of it is still listed for removal.
+    expect((await plur.listOutbox()).filter(e => e.kind === 'push')).toEqual([])
   })
 
   it('reports age 0 rather than NaN for a malformed timestamp', async () => {

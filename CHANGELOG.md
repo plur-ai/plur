@@ -14,6 +14,9 @@
   `plur_session_end` and `plur_ingest` ignored it, so such a memory could be sent
   to a team. `plur ingest` has `--visibility`, and an imported row that says
   `private` keeps the mark.
+- **Forgetting a team save, or marking it private, also removes a copy the server
+  stored without PLUR hearing back.** The removal stays listed in `plur outbox`
+  until the server confirms that the copy is gone or was never there.
 - **The private mark counts at the moment of sending.** A memory marked private
   while the queue is being sent is not sent. If its text was already on its way,
   the memory stays here and the server's copy is retired. Updating or evolving a
@@ -239,6 +242,8 @@
 - **A process that was paused for over a minute no longer overwrites a save made
   meanwhile by an older PLUR on another machine or in another container.** It
   notices that its lock was taken before it writes; a save is then made again.
+- **An edit, a forget or a private mark never touches a teammate's memory** that has
+  the same text. When the server cannot say whose it is, it is left and reported.
 - **A team save edited after a send that got no answer never becomes two
   memories on the server.** PLUR first asks the server what it stored, and waits
   when it cannot ask.

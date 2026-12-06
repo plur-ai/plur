@@ -44,6 +44,16 @@ export interface RemoteFailure {
   kind: RemoteFailureKind
   status?: number
   code?: string
+  /** No connection was made. */
+  notSent?: true
+}
+
+const NO_CONNECTION: ReadonlySet<unknown> = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT'])
+
+/** May the server have stored the write? Not when nothing reached it, and not when it answered that it did not take the request. */
+export function mayHaveStored(failure: RemoteFailure): boolean {
+  return FAILURE_POLICY[failure.kind].outcomeUnknown === true && !failure.notSent
+    && failure.kind !== 'rate_limit' && failure.status !== 503
 }
 
 export interface FailurePolicy {
@@ -103,7 +113,9 @@ export function classifyRemoteFailure(err: unknown): RemoteFailure {
   if (err instanceof RemoteTimeoutError) return { kind: 'timeout' }
   if (err instanceof RemoteProtocolError) return { kind: 'protocol' }
   if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError || err instanceof TokenEnvUnsetError || err instanceof PrivateEngramNotSentError || err instanceof FileStoreEngramNotSentError) return { kind: 'local' }
-  return { kind: 'transport' }
+  const cause = (err as { cause?: { code?: unknown; errors?: Array<{ code?: unknown }> } } | null)?.cause
+  const codes = cause?.errors?.map(e => e.code) ?? [cause?.code]
+  return { kind: 'transport', ...(codes.length > 0 && codes.every(c => NO_CONNECTION.has(c)) ? { notSent: true as const } : {}) }
 }
 
 /** The server refused the credential or the access it gives (401, 403). */

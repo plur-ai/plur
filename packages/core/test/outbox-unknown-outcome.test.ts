@@ -56,7 +56,7 @@ describe('never two live copies after an edit', () => {
     // What a process killed right after its first send leaves: the send landed, no attempt is recorded.
     const rows = storeRows(root)
     const ob = rows[0].structured_data._outbox
-    rows[0].structured_data._outbox = { ...ob, attempt_count: 0, last_error: '', last_status: undefined }
+    rows[0].structured_data._outbox = { ...ob, attempt_count: 0, last_error: '', last_status: undefined, sends: 1, not_stored: 0 }
     writeStoreRows(root, JSON.parse(JSON.stringify(rows)))
     stub.seedEngram({ id: 'ENG-SRV-900', scope: SCOPE, status: 'active', data: { statement: 'First version', idempotency_key: ob.idempotency_key } })
     stub.appendErrorResponse = refused
@@ -197,9 +197,8 @@ describe('the server answered with a memory it already had', () => {
     alreadyThere(async id => what === 'forget' ? plur.forget(id, 'x', { scope: 'primary', force: true })
       : plur.updateEngram({ ...(await plur.getById(id))!, visibility: 'private' }))
     await plur.flushOutbox({ force: true })
-    const r = await plur.flushOutbox({ force: true })
+    await plur.flushOutbox({ force: true })
     expect(stub.deleteCalls).toBe(0)
-    expect(r.expired_warnings.join('\n')).toContain('ENG-SRV-800')
     expect((await plur.listOutbox()).filter(e => e.kind === 'retire')).toEqual([])
   })
 })

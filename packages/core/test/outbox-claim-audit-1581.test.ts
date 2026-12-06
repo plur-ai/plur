@@ -96,7 +96,7 @@ describe('M1: cleanup after the claim is on disk does not undo the claim', () =>
     writeFileSync(claimFile(a), staleBody())
     faults.rmMarkerOnce = true
     const first = claim(a)
-    expect(first).toEqual({ status: 'claimed', key: 'key-1', tookOver: true })
+    expect(first).toEqual({ status: 'claimed', key: 'key-1' })
     ;(a as any)._releaseOutboxClaim(ID)
     expect(existsSync(claimFile(a))).toBe(false)
   })
@@ -137,7 +137,7 @@ describe('L3: without hard links, a claim being written is not taken for a lapse
     writeFileSync(claimFile(a), '')
     const old = new Date(Date.now() - 10 * 60_000)
     utimesSync(claimFile(a), old, old)
-    expect(claim(a)).toEqual({ status: 'claimed', key: 'key-1', tookOver: true })
+    expect(claim(a)).toEqual({ status: 'claimed', key: 'key-1' })
   })
 
   it('a free entry is still claimed through the fallback, exactly once', () => {

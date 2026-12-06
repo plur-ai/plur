@@ -68,6 +68,7 @@ import { ReadonlyStoreError, ReadonlyStoreGuard } from './store/readonly-store-g
 import { QueueHoldStore, RemoteOnlyStoreGuard } from './store/remote-only-store-guard.js'
 import { normalizeEndpointUrl, RemoteStore } from './store/remote-store.js'
 import { QueuedYamlStore } from './outbox-store.js'
+import { addRemoval, removalOf, type SentCopy } from './outbox-write.js'
 import type {
     LearnContext
 } from './types.js'
@@ -1203,19 +1204,10 @@ export class Plur {
    * POSTs, so it cannot resurrect anything. Idempotent: an entry for the same
    * server id is left as it is. Returns whether the row changed. Mutates `row`.
    */
-  /** @internal */ static _queueRetireRemote(
-    row: Engram,
-    /** `verify_key`: retire it only if the server shows it was stored under this key. */
-    target: { target_url: string; target_scope: string; server_id: string; verify_key?: string },
-    now: string,
-  ): boolean {
-    if (!target.server_id || !target.target_url) return false
-    const sd = ((row as any).structured_data && typeof (row as any).structured_data === 'object')
-      ? { ...(row as any).structured_data as Record<string, unknown> } : {}
-    const existing = sd._retireRemote as { server_id?: string } | undefined
-    if (existing?.server_id === target.server_id) return false
-    sd._retireRemote = { ...target, queued_at: now, last_attempt: '', attempt_count: 0, last_error: '' }
-    ;(row as any).structured_data = sd
+  /** @internal */ static _queueRetireRemote(row: Engram, sent: SentCopy, now: string): boolean {
+    const sd = { ...(row as { structured_data?: Record<string, unknown> }).structured_data }
+    if (!addRemoval(sd, removalOf(sent), now)) return false
+    ;(row as { structured_data?: unknown }).structured_data = sd
     return true
   }
 

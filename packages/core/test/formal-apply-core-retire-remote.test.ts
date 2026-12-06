@@ -126,7 +126,7 @@ describe('Decision D1 — a remote copy accepted after a local cancel is queued 
     await waitFor(() => remote.pendingCount() === 1, 'learn()\'s push to be in flight')
     await plur.forget(e.id, 'no longer true')
     remote.release()
-    await waitFor(() => !!retireOf(e.id), 'the retire entry to be queued')
+    await waitFor(() => !!retireOf(e.id)?.server_id, 'the retire entry to be queued')
     expect(retireOf(e.id)).toMatchObject({ server_id: 'SRV-1', target_scope: SCOPE })
     remote.setMode('ok')
     // The background task releases its in-flight claim just after that write;

@@ -29,7 +29,7 @@ function pushedContentSignature(engram: Engram): string {
   ])
 }
 
-import { reviseWrite, type QueuedWrite } from '../outbox-write.js'
+import { reviseWrite, withdrawForPrivate, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import { heldBy, isRemoval, updateOperation } from './write-pass.js'
 import { type PinActor, PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied, withoutPinRequest } from '../pin-policy.js'
@@ -990,6 +990,8 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       sd._outbox = reviseWrite((moved ? sd._outbox : storedSd!._outbox) as QueuedWrite, moved)
       changed = true
     }
+    // Marked private: what was already sent of it, if anything landed, goes.
+    if (pending && sd._outbox && isStoredPrivate(toWrite) && withdrawForPrivate(sd, this._now().toISOString())) changed = true
     if (changed) (toWrite as any).structured_data = Object.keys(sd).length > 0 ? sd : undefined
   },
 

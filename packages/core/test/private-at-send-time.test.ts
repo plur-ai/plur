@@ -44,7 +44,10 @@ describe('marked private while a flush runs', () => {
     expect(await plur.flushOutbox({ force: true })).toMatchObject({ flushed: 1 })
     expect(carrying()).toEqual([])
     expect(storeRows(root)).toMatchObject([{ id: b.id, visibility: 'private' }])
-    expect(await plur.listOutbox()).toMatchObject([{ id: b.id, state: 'needs_action' }])
+    // The flush was about to send it, so the server is asked once; then only the held save is left.
+    await plur.flushOutbox({ force: true })
+    expect(await plur.listOutbox()).toMatchObject([{ id: b.id, kind: 'push', state: 'needs_action' }])
+    expect(carrying()).toEqual([])
   })
 
   it('while its text is on the wire: the row stays here, and the copy on the server is retired', async () => {

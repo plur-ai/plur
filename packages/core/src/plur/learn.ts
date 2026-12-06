@@ -24,7 +24,7 @@ import { isSharedScope } from '../scope-util.js'
 import type { SecretMatch } from '../secrets.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
 import type { RowsSeen } from './outbox.js'
-import { correctsDelivered, freezeBody, holdsMarkedRow, recordAttempt, type QueuedWrite } from '../outbox-write.js'
+import { correctsDelivered, freezeBody, holdsMarkedRow, markSend, recordAttempt, textHash, unmarkSend, type QueuedWrite } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY } from '../remote-failure.js'
 import { normalizeEndpointUrl, RemoteAbortedError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
 import { autoSummary } from '../summary.js'
@@ -386,7 +386,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           const edges = this._wireSupersedes(engram, storeEntry.url!, canDelegate && context?.supersedes?.length ? await ps.loadByIds!(context.supersedes) : engrams, { keepUnknown: true })
           if (edges.kept.length > 0) write.server_edges = edges.kept
           if (edges.waits_for) write.waits_for = edges.waits_for
-          else freezeBody(write, engram, storeEntry.url!, edges)
+          else { freezeBody(write, engram, storeEntry.url!, edges); markSend(write) }
           ;(engram as any).structured_data = { ...((engram as any).structured_data ?? {}), _outbox: write }
         }
         // Incremental write: append the new engram; on a store without
@@ -412,10 +412,13 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           void (async () => {
             // One pusher per entry: a flush that started between the local write
             // and this push does not POST it too.
-            const claim = this._claimOutboxEntry(engram.id, () => pushKey)
-            if (claim.status === 'busy') return
+            if (this._claimOutboxEntry(engram.id, () => pushKey).status === 'busy') {
+              await this._editQueuedWrite(engram.id, pushKey, unmarkSend)
+              return
+            }
             // Forgotten, moved or marked private since the save: not sent.
             if (write && (!(await this._outboxRowStillQueued(engram.id, pushKey, rowsSeen)) || rowsSeen.marked.has(engram.id))) {
+              await this._editQueuedWrite(engram.id, pushKey, unmarkSend)
               this._releaseOutboxClaim(engram.id)
               return
             }
@@ -446,9 +449,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                 const target = fresh.find(e => e.id === engram.id) as any
                 // An edit made meanwhile is another write, which was not attempted.
                 if (target?.structured_data?._outbox?.idempotency_key === pushKey) {
-                  // A flush may have sent it first: it recorded that, or died and left its claim.
-                  const earlierSend = claim.tookOver === true || target.structured_data._outbox.attempt_count > 0
-                  recordAttempt(target.structured_data._outbox, classifyRemoteFailure(err), now, attemptedTokenFp, remoteDriver.endpointUrl, earlierSend)
+                  recordAttempt(target.structured_data._outbox, classifyRemoteFailure(err), now, attemptedTokenFp, remoteDriver.endpointUrl)
                   target.structured_data._outbox.last_error = (err as Error).message
                   // Incremental write: only the outbox bookkeeping changed.
                   await this._updateEngrams(fresh, [target as Engram])
@@ -477,7 +478,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                 // but for a store that has not received it. Deleting the row in
                 // either case loses a decision; keep it and say so.
                 const pushedTarget = storeEntry ? { url: storeEntry.url!, scope } : undefined
-                if (idx !== -1 && pushedTarget && holdsMarkedRow(fresh[idx], { ...pushedTarget, id: serverId, key: pushKey, maybeTheirs }, now)) {
+                if (idx !== -1 && pushedTarget && holdsMarkedRow(fresh[idx], { ...pushedTarget, id: serverId, key: pushKey, text: textHash(engram.statement), maybeTheirs }, now)) {
                   await this._updateEngrams(fresh, [fresh[idx]])
                   return
                 }
@@ -494,12 +495,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                   // copy the remote just accepted; flushOutbox() retries it (and,
                   // for a retargeted row, before it delivers to the new store).
                   const queuedRetire = serverId
-                    ? Plur._queueRetireRemote(fresh[idx], {
-                        target_url: pushedTarget?.url ?? '',
-                        target_scope: scope,
-                        server_id: serverId,
-                        ...(maybeTheirs ? { verify_key: pushKey } : {}),
-                      }, new Date().toISOString())
+                    ? Plur._queueRetireRemote(fresh[idx], { url: pushedTarget?.url ?? '', scope, id: serverId, key: pushKey, text: textHash(engram.statement), maybeTheirs }, new Date().toISOString())
                     : false
                   if (queuedRetire) await this._updateEngrams(fresh, [fresh[idx]])
                   logger.warning(
@@ -835,7 +831,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     const edges = this._wireSupersedes(localPlaceholder, remoteDriver.endpointUrl, allEngrams, { keepUnknown: true })
     if (edges.kept.length > 0) write.server_edges = edges.kept
           if (edges.waits_for) write.waits_for = edges.waits_for
-    else freezeBody(write, localPlaceholder, remoteDriver.endpointUrl, edges)
+    else { freezeBody(write, localPlaceholder, remoteDriver.endpointUrl, edges); markSend(write) }
     try {
       // Not attempted: the write it corrects has no id on the server yet.
       if (write.waits_for) throw new Error(`waits for ${write.waits_for}, which has not reached the server yet`)
@@ -869,7 +865,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         if (storeEntry) {
           // The same key and body the failed attempt carried: if that POST did
           // land (a timeout after the server stored it), the retry is collapsed.
-          if (!write.waits_for) recordAttempt(write, classifyRemoteFailure(err), now, attemptedTokenFp, storeEntry.url, false)
+          if (!write.waits_for) recordAttempt(write, classifyRemoteFailure(err), now, attemptedTokenFp, storeEntry.url)
           ;(localPlaceholder as any).structured_data = {
             ...((localPlaceholder as any).structured_data ?? {}),
             _outbox: {
