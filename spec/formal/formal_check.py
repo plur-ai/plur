@@ -1,30 +1,33 @@
 #!/usr/bin/env python3
-"""Check a repository's formal models: build, gaps, axioms, drift.
+"""Check a repository's formal models: build, gaps, axioms, required theorems, drift.
 
 This file is VENDORED into each verified repository's Lean project (next to its
 verify.yaml) by `/formal-verify`, so the repository's CI can run it without depending
 on the dev module. Keep it standard-library only apart from PyYAML.
 
-    python3 formal_check.py [--project DIR] [--base REF] [--no-build] [--strict-drift]
-                            [--if-touched]
+    python3 formal_check.py [--project DIR] [--base REF] [--no-build]
+                            [--strict-drift] [--require-lean] [--if-touched]
 
 Checks, in order:
-  1. build   `lake build` succeeds in the project.
-  2. gaps    no `sorry`, `admit`, `native_decide` or `axiom` declaration in any
-             model file. A proof with a gap is not a proof.
-  3. axioms  every theorem under the configured libraries depends only on the
-             allowed axioms (default: propext, Classical.choice, Quot.sound).
-             Generated and run with `lake env lean`; the count is reported.
-  4. drift   with --base, a source file a model covers changed since REF while
-             the model did not. The proof then describes code that may no longer
-             exist. A warning, or a failure with --strict-drift.
+  1. build    `lake build` succeeds in the project.
+  2. gaps     no `sorry`, `admit`, `native_decide` or `axiom` declaration in any
+              model file. A proof with a gap is not a proof.
+  3. theorems every theorem pinned in `required_theorems` is declared in the model
+              source (checked statically even without `lake`, and verified in the
+              compiled Lean environment during the axiom audit).
+  4. axioms   every theorem under the configured libraries depends only on the
+              allowed axioms (default: propext, Classical.choice, Quot.sound), and
+              every pinned `required_theorems` entry resolves to a compiled `thmInfo`.
+  5. drift    with --base, a source file a model covers changed since REF while
+              the model did not. Drift on a `tier: enforced` model ALWAYS fails;
+              drift on a `tier: legacy` model warns (or fails with --strict-drift).
 
 With --if-touched (needs --base), nothing runs unless the project or a covered
 file changed since REF — how the local pre-push gate keeps unrelated pushes free.
 
 Without `lake` on PATH (or in ~/.elan/bin) the build and axiom checks are
-reported as `skip` and the gap and drift checks still run; the proofs are then
-NOT checked, and the output says so.
+reported as `skip` unless `--require-lean` is passed (CI passes `--require-lean`
+so a missing toolchain can never silently pass).
 
 Exit codes: 0 all checks that ran pass, 1 a check failed, 2 configuration error.
 
@@ -32,9 +35,11 @@ verify.yaml (in the project directory):
 
     libraries: [CoreSpec]                      # lean_lib names = namespaces checked
     allowed_axioms: [propext, Classical.choice, Quot.sound]   # optional
-    strict_drift: false                        # optional: drift fails the check
+    strict_drift: false                        # optional: legacy drift fails too
     models:
       - model: CoreSpec/Scheduler.lean         # relative to the project dir
+        tier: enforced                         # enforced | legacy (default: legacy)
+        required_theorems: [CoreSpec.Scheduler.mutex]
         covers: [src/scheduler.py]             # relative to the repository root
 """
 from __future__ import annotations
@@ -46,8 +51,10 @@ import sys
 from pathlib import Path
 
 DEFAULT_AXIOMS = ["propext", "Classical.choice", "Quot.sound"]
+VALID_TIERS = frozenset({"enforced", "legacy"})
 GAP = re.compile(r"\b(sorry|admit|native_decide)\b")
 AXIOM_DECL = re.compile(r"^\s*axiom\s")
+THEOREM_DECL = re.compile(r"^\s*theorem\s+([\w'.]+)\b")
 AUDIT_FILE = ".formal_audit.lean"
 
 AUDIT_TEMPLATE = """import Lean
@@ -58,8 +65,10 @@ elab "#formal_audit" : command => do
   let env ← getEnv
   let ok : List Lean.Name := [{allowed}]
   let prefixes : List Lean.Name := [{prefixes}]
+  let required : List Lean.Name := [{required}]
   let mut n := 0
   let mut bad : Array (Lean.Name × Array Lean.Name) := #[]
+  let mut missing : Array Lean.Name := #[]
   for (nm, ci) in env.constants.toList do
     let ours := prefixes.any (fun p => p.isPrefixOf nm)
     let isThm : Bool := match (ci : Lean.ConstantInfo) with
@@ -70,7 +79,12 @@ elab "#formal_audit" : command => do
       let axs : Array Lean.Name ← Lean.collectAxioms nm
       let extra : Array Lean.Name := axs.filter (fun a => !ok.contains a)
       if Array.size extra > 0 then bad := bad.push (nm, extra)
-  logInfo m!"formal-audit theorems={{n}} offenders={{bad.size}} {{bad.toList}}"
+  for req in required do
+    let okReq : Bool := match env.find? req with
+      | some (Lean.ConstantInfo.thmInfo _) => true
+      | _ => false
+    if !okReq then missing := missing.push req
+  logInfo m!"formal-audit theorems={{n}} offenders={{bad.size}} missing={{missing.size}} {{bad.toList}} {{missing.toList}}"
 
 #formal_audit
 """
@@ -84,7 +98,23 @@ def load_config(project: Path) -> dict:
     cfg = yaml.safe_load(path.read_text()) or {}
     if not cfg.get("libraries"):
         raise SystemExit("config error: verify.yaml needs `libraries`")
+    for entry in cfg.get("models") or []:
+        tier = entry.get("tier", "legacy")
+        if tier not in VALID_TIERS:
+            raise SystemExit(f"config error: {entry.get('model')} has unknown tier `{tier}` (expected enforced|legacy)")
     return cfg
+
+
+def required_theorems(cfg: dict) -> list[tuple[str | None, str]]:
+    """Return [(model_relpath_or_None, fully_qualified_theorem_name), ...]."""
+    out: list[tuple[str | None, str]] = []
+    for name in cfg.get("required_theorems") or []:
+        out.append((None, str(name)))
+    for entry in cfg.get("models") or []:
+        model = entry.get("model")
+        for name in entry.get("required_theorems") or []:
+            out.append((str(model) if model else None, str(name)))
+    return out
 
 
 # Variables git exports to hooks. Inherited by our own git calls they override
@@ -106,17 +136,25 @@ def repo_root(project: Path) -> Path:
     return Path(out.stdout.strip()) if out.returncode == 0 else project
 
 
+def _elan_lake() -> Path | None:
+    try:
+        p = Path.home() / ".elan" / "bin" / "lake"
+        return p if p.exists() else None
+    except OSError:
+        return None
+
+
 def lake() -> str:
     import shutil
-    elan = Path.home() / ".elan" / "bin" / "lake"
-    return str(elan) if elan.exists() else (shutil.which("lake") or "lake")
+    elan = _elan_lake()
+    return str(elan) if elan is not None else (shutil.which("lake") or "lake")
 
 
 def have_lake() -> bool:
     """Is the Lean build tool installed? Without it the build and axiom checks
-    cannot run; the gap and drift checks still can."""
+    cannot run; the gap, static theorem, and drift checks still can."""
     import shutil
-    return (Path.home() / ".elan" / "bin" / "lake").exists() or shutil.which("lake") is not None
+    return _elan_lake() is not None or shutil.which("lake") is not None
 
 
 def check_build(project: Path) -> tuple[bool, str]:
@@ -151,11 +189,50 @@ def check_gaps(project: Path, libraries: list[str]) -> tuple[bool, str]:
     return not found, ("no gaps" if not found else f"{len(found)} gap(s): " + "; ".join(found[:5]))
 
 
-def check_axioms(project: Path, libraries: list[str], allowed: list[str]) -> tuple[bool, str]:
+def check_required_theorems_static(project: Path, cfg: dict) -> tuple[bool, str]:
+    """Static source check that every pinned `required_theorems` leaf is declared as `theorem`."""
+    reqs = required_theorems(cfg)
+    if not reqs:
+        return True, "no required_theorems pinned"
+    all_files = model_files(project, cfg["libraries"])
+    declared_by_file: dict[Path, set[str]] = {}
+    all_declared: set[str] = set()
+    for f in all_files:
+        decls = set()
+        for line in strip_comments(f.read_text()).splitlines():
+            m = THEOREM_DECL.match(line)
+            if m:
+                decls.add(m.group(1))
+        declared_by_file[f.resolve()] = decls
+        all_declared |= decls
+    missing: list[str] = []
+    for model_rel, fq_name in reqs:
+        leaf = fq_name.split(".")[-1]
+        if model_rel:
+            target = (project / model_rel).resolve()
+            pool = declared_by_file.get(target, set())
+            if leaf not in pool and fq_name not in pool:
+                missing.append(f"{fq_name} (not declared in {model_rel})")
+        else:
+            if leaf not in all_declared and fq_name not in all_declared:
+                missing.append(fq_name)
+    if missing:
+        return False, f"{len(missing)} required theorem(s) missing: " + "; ".join(missing[:5])
+    return True, f"{len(reqs)} required theorem(s) declared"
+
+
+def _lean_name_literal(name: str) -> str:
+    return f"`{name}"
+
+
+def check_axioms(project: Path, libraries: list[str], allowed: list[str],
+                 required: list[str] | None = None) -> tuple[bool, str]:
+    req_list = required or []
     src = AUDIT_TEMPLATE.format(
         imports="\n".join(f"import {lib}" for lib in libraries),
         allowed=", ".join(f"``{a}" for a in allowed),
-        prefixes=", ".join(f"`{lib}" for lib in libraries))
+        prefixes=", ".join(f"`{lib}" for lib in libraries),
+        required=", ".join(_lean_name_literal(r) for r in req_list))
     # The audit imports the libraries, so they must be built. `lake build` of
     # up-to-date libraries is a no-op; on a fresh checkout it is what makes
     # --no-build safe to use without a confusing import error.
@@ -169,13 +246,18 @@ def check_axioms(project: Path, libraries: list[str], allowed: list[str]) -> tup
                            capture_output=True, text=True)
     finally:
         audit.unlink(missing_ok=True)
-    m = re.search(r"formal-audit theorems=(\d+) offenders=(\d+)(.*)", r.stdout + r.stderr)
+    m = re.search(r"formal-audit theorems=(\d+) offenders=(\d+)(?: missing=(\d+))?(.*)", r.stdout + r.stderr)
     if not m:
         return False, "axiom audit did not run: " + (r.stdout + r.stderr).strip()[-200:]
-    n, bad = int(m.group(1)), int(m.group(2))
+    n, bad, miss = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
     if n == 0:
         return False, "axiom audit found no theorems (wrong libraries in verify.yaml?)"
-    return bad == 0, f"{n} theorems, {bad} using axioms outside {allowed}" + (m.group(3)[:200] if bad else "")
+    if miss > 0:
+        return False, f"{miss} required theorem(s) missing from compiled Lean environment" + m.group(4)[:200]
+    detail = f"{n} theorems, {bad} using axioms outside {allowed}"
+    if req_list:
+        detail += f", {len(req_list)}/{len(req_list)} required present"
+    return bad == 0, detail + (m.group(4)[:200] if bad else "")
 
 
 def changed_files(root: Path, base: str) -> set[str] | None:
@@ -197,10 +279,13 @@ def touched(project: Path, cfg: dict, base: str) -> bool | None:
     return any(c == rel or c.startswith(rel + "/") or c in covered for c in changed)
 
 
-def check_drift(project: Path, cfg: dict, base: str | None) -> tuple[bool, str, list[str]]:
+def check_drift(project: Path, cfg: dict, base: str | None) -> tuple[bool, str, list[str], list[str]]:
+    """Return (config_ok, summary, enforced_drift, legacy_drift)."""
     root = repo_root(project)
     rel_project = project.resolve().relative_to(root.resolve())
-    problems, drift = [], []
+    problems: list[str] = []
+    enforced_drift: list[str] = []
+    legacy_drift: list[str] = []
     for entry in cfg.get("models") or []:
         model = entry.get("model", "")
         if not (project / model).is_file():
@@ -209,18 +294,28 @@ def check_drift(project: Path, cfg: dict, base: str | None) -> tuple[bool, str, 
             if not (root / cov).exists():
                 problems.append(f"{model} covers a missing file: {cov}")
     if problems:
-        return False, "; ".join(problems[:5]), []
+        return False, "; ".join(problems[:5]), [], []
     if not base:
-        return True, "drift not checked (no --base)", []
+        return True, "drift not checked (no --base)", [], []
     changed = changed_files(root, base)
     if changed is None:
-        return False, f"cannot diff against {base}", []
+        return False, f"cannot diff against {base}", [], []
     for entry in cfg.get("models") or []:
         model_path = str(rel_project / entry["model"])
-        touched = [c for c in entry.get("covers") or [] if c in changed]
-        if touched and model_path not in changed:
-            drift.append(f"{entry['model']} not updated, but {', '.join(touched)} changed")
-    return True, (f"{len(drift)} model(s) may be stale" if drift else "no drift"), drift
+        hit = [c for c in entry.get("covers") or [] if c in changed]
+        if hit and model_path not in changed:
+            tier = entry.get("tier", "legacy")
+            msg = f"[{tier}] {entry['model']} not updated, but {', '.join(hit)} changed"
+            if tier == "enforced":
+                enforced_drift.append(msg)
+            else:
+                legacy_drift.append(msg)
+    total = len(enforced_drift) + len(legacy_drift)
+    if total == 0:
+        summary = "no drift"
+    else:
+        summary = f"{len(enforced_drift)} enforced, {len(legacy_drift)} legacy model(s) may be stale"
+    return True, summary, enforced_drift, legacy_drift
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -228,7 +323,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--project", default=str(Path(__file__).resolve().parent))
     ap.add_argument("--base", help="git ref to diff against for the drift check")
     ap.add_argument("--no-build", action="store_true")
-    ap.add_argument("--strict-drift", action="store_true", help="drift fails the check")
+    ap.add_argument("--strict-drift", action="store_true", help="legacy drift also fails the check")
+    ap.add_argument("--require-lean", action="store_true",
+                    help="fail instead of skipping when `lake` is not installed (for CI)")
     ap.add_argument("--if-touched", action="store_true",
                     help="with --base: skip unless the project or a covered file changed")
     args = ap.parse_args(argv)
@@ -249,32 +346,38 @@ def main(argv: list[str] | None = None) -> int:
         # None (git cannot tell) runs everything: unknown is never a pass.
     libraries = cfg["libraries"]
     allowed = cfg.get("allowed_axioms") or DEFAULT_AXIOMS
+    req_names = [name for _, name in required_theorems(cfg)]
     failed = False
 
     def report(name: str, ok: bool, detail: str) -> None:
         nonlocal failed
         failed |= not ok
-        print(f"{'ok  ' if ok else 'FAIL'} {name:7} {detail}")
+        print(f"{'ok  ' if ok else 'FAIL'} {name:8} {detail}")
 
-    # Without `lake` the build and axiom checks cannot run. Say so and run the
-    # checks that need only the files (gaps, drift), instead of a traceback.
     lean = have_lake()
     if not args.no_build:
         if lean:
             report("build", *check_build(project))
+        elif args.require_lean:
+            report("build", False, "lake not found (--require-lean refuses to skip)")
         else:
-            print(f"skip {'build':7} lake not found (install the Lean toolchain to check the proofs)")
+            print(f"skip {'build':8} lake not found (install the Lean toolchain to check the proofs)")
     report("gaps", *check_gaps(project, libraries))
+    report("theorems", *check_required_theorems_static(project, cfg))
     if lean:
-        report("axioms", *check_axioms(project, libraries, allowed))
+        report("axioms", *check_axioms(project, libraries, allowed, required=req_names))
+    elif args.require_lean:
+        report("axioms", False, "lake not found (--require-lean refuses to skip)")
     else:
-        print(f"skip {'axioms':7} lake not found (install the Lean toolchain to check the proofs)")
-    ok, detail, drift = check_drift(project, cfg, args.base)
+        print(f"skip {'axioms':8} lake not found (install the Lean toolchain to check the proofs)")
+    ok, detail, enforced_drift, legacy_drift = check_drift(project, cfg, args.base)
     strict = args.strict_drift or bool(cfg.get("strict_drift"))
-    if drift:
-        ok = ok and not strict
-        for d in drift:
-            print(f"     drift   {d}")
+    for d in enforced_drift + legacy_drift:
+        print(f"     drift    {d}")
+    if enforced_drift:
+        ok = False
+    if legacy_drift and strict:
+        ok = False
     report("drift", ok, detail)
     return 1 if failed else 0
 

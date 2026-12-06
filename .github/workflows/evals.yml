@@ -148,12 +148,14 @@ jobs:
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
           sh elan-init.sh -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      # Build, no proof gaps, allowed axioms only. Drift (covered code changed,
-      # model did not) is reported but does not fail: index.ts is covered and
-      # changes in most pull requests.
+      # Build, no proof gaps, allowed axioms only, pinned required theorems present.
+      # Drift on `tier: enforced` models fails CI; `tier: legacy` drift warns.
+      # `--require-lean` ensures missing `lake` fails instead of silently skipping.
       - name: Proofs still hold
         if: steps.touched.outputs.run == 'true'
-        run: python3 spec/formal/formal_check.py --project spec/formal --base "${{ github.event.pull_request.base.sha || github.event.before }}"
+        run: |
+          python3 -m unittest spec/formal/test_formal_check.py
+          python3 spec/formal/formal_check.py --project spec/formal --base "${{ github.event.pull_request.base.sha || github.event.before }}" --require-lean
 
   nightly:
     if: github.event_name == 'workflow_dispatch'

@@ -609,6 +609,14 @@ def test_ci_separation_step_runs_base_ref_checker_first():
     assert "git show" in run_src and "scripts/check-eval-separation.py" in run_src, run_src
 
 
+def test_ci_formal_job_requires_lean_and_runs_formal_checker_tests():
+    steps = _workflow()["jobs"]["formal"]["steps"]
+    proofs_step = next(s for s in steps if "Proofs still hold" in str(s.get("name") or ""))
+    run_src = proofs_step["run"]
+    assert "--require-lean" in run_src, run_src
+    assert "test_formal_check.py" in run_src, run_src
+
+
 def test_judge_runtime_snapshot_catches_node_modules_vitest_tampering():
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d)
