@@ -1,6 +1,5 @@
-import { dirname, join, resolve } from 'node:path'
-import { homedir } from 'node:os'
-import { projectRemoteRefusalNotice as coreRefusalNotice, formatServerSessionLine, type FolderPolicy, type ProjectConfig } from '@plur-ai/core'
+import { dirname } from 'node:path'
+import { projectRemoteRefusalNotice as coreRefusalNotice, trustCommand as coreTrustCommand, formatServerSessionLine, type FolderPolicy, type ProjectConfig } from '@plur-ai/core'
 
 /**
  * Which path this session's memory is scoped by.
@@ -36,41 +35,20 @@ export interface TrustCheck {
 }
 
 /**
- * One argument of a printed command, or null when it cannot be quoted safely:
- * POSIX single quotes;
- * Windows double quotes, refused for $, backtick, %, ! and the curly double
- * quotes, which PowerShell and cmd expand; never a line-breaking, bidi or
- * zero-width character.
- */
-function shellWord(s: string, platform: NodeJS.Platform = process.platform): string | null {
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(s)) return null
-  if (/^[A-Za-z0-9_@+=:,./~-]+$/.test(s)) return s
-  if (platform === 'win32') {
-    if (/[$`%!"\u201c\u201d\u201e]/.test(s) || s.endsWith('\\')) return null
-    return `"${s}"`
-  }
-  return `'${s.replace(/'/g, `'\\''`)}'`
-}
-
-/**
- * The trust command that reaches the store this plugin checks. The plugin opens `PLUR_PATH` when opencode's environment sets it; a bare
+ * The trust command that reaches the store this plugin checks, built by core's one shell module. The plugin opens `PLUR_PATH` when opencode's environment sets it; a bare
  * `plur trust <dir>` in a shell without it writes `~/.plur/trust.yaml`, which
- * this plugin never reads — so a non-default store is named with `--path`.
+ * this plugin does not read — so a non-default store is always named with `--path`.
+ * A directory or store path with no safe form as a shell argument gets words
+ * instead of a command.
  */
 export function trustCommand(dir: string, storageRoot?: string, platform: NodeJS.Platform = process.platform): string {
-  const target = shellWord(dir, platform)
-  const custom = storageRoot && resolve(storageRoot) !== resolve(join(homedir(), '.plur'))
-  const store = custom ? shellWord(resolve(storageRoot!), platform) : ''
-  if (target === null || store === null) return '`plur trust` for that directory, from a terminal (its path cannot be printed as a safe command)'
-  return custom ? `plur --path ${store} trust ${target}` : `plur trust ${target}`
+  return coreTrustCommand(dir, storageRoot, platform)
+    ?? '`plur trust` for that directory, from a terminal (its path cannot be printed as a safe command)'
 }
 
-/** Core's remote-refusal line, closing with {@link trustCommand} for this store. */
+/** Core's remote-refusal line: the folder as escaped data, closing with the trust command for this store. */
 export function projectRemoteRefusalNotice(refusedFrom: string, storageRoot?: string): string {
-  const line = coreRefusalNotice(refusedFrom)
-  const bare = `plur trust ${refusedFrom}`
-  if (!line.endsWith(bare)) return line
-  return line.slice(0, -bare.length) + trustCommand(refusedFrom, storageRoot)
+  return coreRefusalNotice(refusedFrom, storageRoot)
 }
 
 /** The only fields this plugin ever adopts from a `.plur.yaml`. */
