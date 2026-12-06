@@ -306,7 +306,11 @@ export interface RecallMethods {
   /** @internal */
   _fetchRemoteByIds(ids: string[], capability: string): Promise<Engram[]>
 
-  /** List all active engrams, optionally filtered by scope/domain. No search — returns all matches. */
+  /**
+   * List all active engrams, optionally filtered by scope/domain. No search — returns all matches.
+   * This is what the store holds, so a replaced memory is in it, with its link, unless
+   * `include_replaced` is false; every surface that shows the list to someone passes that.
+   */
   list(options?: { scope?: string; scopes?: string[]; domain?: string; min_strength?: number; include_expired?: boolean; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]>
 
   /**
@@ -1372,7 +1376,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
   },
 
   async list(options?: { scope?: string; scopes?: string[]; domain?: string; min_strength?: number; include_expired?: boolean; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]> {
-    return await this._filterEngrams(options)
+    return await this._filterEngrams({ include_replaced: true, ...options })
   },
 
   async ready(): Promise<void> {

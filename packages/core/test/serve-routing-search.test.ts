@@ -93,7 +93,7 @@ describe('search goes through the serving rule', () => {
         recall: o => plur.recall(Q, { remote: false, ...o }),
         recallHybrid: o => plur.recallHybrid(Q, { remote: false, ...o }),
         recallSemantic: o => plur.recallSemantic(Q, o),
-        list: o => plur.list(o),
+        list: o => plur.list({ include_replaced: false, ...o }),
         similaritySearch: async o => (await plur.similaritySearch(Q, o)).map(r => r.engram),
         recallAutoSearch: async o => (await plur.recallAutoSearch(Q, o)).results,
       }

@@ -26,7 +26,7 @@ const READS: Array<[string, (p: Plur, q: string, o?: RecallOptions) => Promise<E
   ['recall', (p, q, o) => p.recall(q, o)],
   ['recallHybrid', (p, q, o) => p.recallHybrid(q, o)],
   ['recallAutoSearch', async (p, q, o) => (await p.recallAutoSearch(q, o)).results],
-  ['list', (p, _q, o) => p.list(o)],
+  ['list', (p, _q, o) => p.list({ include_replaced: false, ...o })],
 ]
 const ids = (rows: Engram[]) => rows.map(e => e.id)
 const Q = 'deploy zorbex'
@@ -63,7 +63,7 @@ describe('a replaced memory is hidden when its replacement can be given', () => 
     const plur = open()
     const old = await plur.learn('Deploy zorbex with the ftp script', { scope: 'global', domain: 'ops' })
     await plur.learn('Deploy zorbex with the release pipeline', { scope: 'global', domain: 'release', supersedes: [old.id] })
-    expect(ids(await plur.list({ domain: 'ops' }))).toEqual([])
+    expect(ids(await plur.list({ domain: 'ops', include_replaced: false }))).toEqual([])
   })
 
   it('a lookup by id gives the correction\'s id, and the old text only when asked', async () => {

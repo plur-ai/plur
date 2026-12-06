@@ -2991,6 +2991,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         )
         // Load all active engrams (list() returns all, no BM25 filter)
         const sourceEngrams = await plur.list({
+          include_replaced: false,
           domain: args.domain as string | undefined,
           scope: args.scope as string | undefined,
         })
@@ -5218,6 +5219,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         }
 
         const engrams = await plur.list({
+          include_replaced: false,
           scope: args.scope as string | undefined,
           domain: args.domain as string | undefined,
         })
@@ -5642,7 +5644,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         }
         const model = (args.llm_model as string) ?? selectModelForOperation('profile', status.config?.llm)
         const llm = makeAgentLlm(plur, args.llm_base_url as string, args.llm_api_key as string, model)
-        const engrams = await plur.withoutWithheld(await plur.list({ scope: args.scope as string | undefined }))
+        const engrams = await plur.withoutWithheld(await plur.list({ scope: args.scope as string | undefined, include_replaced: false }))
         const profile = await generateProfile(engrams, llm, storagePath, status.config?.profile?.cache_ttl_hours ?? 24)
         return { profile, source: 'generated', engram_count: engrams.length, model }
       },

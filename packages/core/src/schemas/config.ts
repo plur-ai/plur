@@ -419,9 +419,9 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
     // followed by a config write does not erase them.
   }).passthrough().prefault({}),
   /** Agents whose own `agent:` memories every other agent may read. Names, with or without `agent:`. An unreadable value opens nothing. */
-  shared_agents: z.array(z.string()).optional().catch(undefined),
+  shared_agents: z.array(z.string()).optional(),
   /** Save facts about the user from conversations (`learnUserFacts`) and search them for advice questions. Off unless it is exactly true. */
-  user_facts: z.boolean().optional().catch(undefined),
+  user_facts: z.boolean().optional(),
   /**
    * Who may pin an engram (overhaul D2), enforced in core's write path
    * (`pin-policy.ts`): learn, updateEngram, setPinned, import and change
