@@ -1,23 +1,32 @@
 /**
- * Async file lock: an in-process queue in front of an O_EXCL file lock.
- *   - in-process (KeyedAsyncMutex): callers in THIS process queue FIFO, with no
- *     polling or spurious `Failed to acquire lock` under normal concurrency.
- *   - cross-process (exclusive create + async retry): another process's lock is
- *     waited out with an async backoff. The file is published with its owner
- *     token already in it, never empty (see `publishLockFile`).
- * The backoff is an async sleep, never a busy-wait. NOT REENTRANT: `fn` must not
- * acquire the same path again (deadlock); nesting on another path is a hazard.
+ * The store lock, for `withAsyncLock` here and `withLock` / `lockFile` in
+ * file-lock.ts. Two layers, always taken in this order and released in reverse:
+ *   1. the kernel lock on `<file>.lockdb` (kernel-lock.ts). Among processes of
+ *      this version it decides alone: a dead holder is replaced at once.
+ *   2. the lock FILE `<file>.lock`, in the form a 0.24 client respects. It keeps
+ *      old and new clients apart, and it is the whole lock where the kernel lock
+ *      is unavailable (a warning says so once per process). Nothing runs unlocked.
+ *
+ * Network and synced folders: kernel locks may not reach the other machine, so
+ * there the lock file decides, as in 0.24. A holder on another machine is
+ * waited for while it refreshes its file, and taken over once the file has been
+ * untouched for the stale threshold; two machines with the SAME hostname cannot
+ * be told apart. A folder synced by copying (Dropbox, Syncthing) has no lock
+ * that works between machines.
+ *
+ * Callers in one process queue FIFO (KeyedAsyncMutex) before `withAsyncLock`
+ * touches either layer. Waiting sleeps, it does not spin. NOT REENTRANT: an
+ * async `fn` that acquires the same path again deadlocks; a sync acquire of a
+ * path this process already holds throws at once.
  */
-import { writeFile, unlink, stat, readFile, rename, open, link } from 'fs/promises'
-import {
-  linkSync, openSync, writeSync, closeSync, fstatSync, statSync, unlinkSync,
-  writeFileSync, renameSync, readFileSync, constants, utimesSync,
-} from 'fs'
+import * as fsp from 'fs/promises'
+import * as fs from 'fs'
 import { hostname } from 'os'
 import { createHash } from 'crypto'
 import * as path from 'path'
 import { KeyedAsyncMutex } from '../async-mutex.js'
 import { logger } from '../logger.js'
+import { KernelLock } from './kernel-lock.js'
 
 export interface AsyncLockOptions {
   /**
@@ -26,6 +35,7 @@ export interface AsyncLockOptions {
    * the number of retries.
    */
   maxRetries?: number
+  /** Only scales {@link AsyncLockOptions.maxRetries}; the wait itself polls. */
   baseDelay?: number
   /**
    * How long a lock file may go untouched before a waiter treats it as
@@ -74,13 +84,76 @@ export const EMPTY_LOCK_GRACE_MS = 10_000
 /** Errors from `link()` that mean "this filesystem has no hard links". */
 const LINK_UNSUPPORTED = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EINVAL'])
 
-/** A private, uniquely named sibling of the lock file. */
-function privateSibling(lockPath: string, kind: 'publish' | 'steal', token: string): string {
-  return `${lockPath}.${kind}.${token.replace(/[^\w.-]/g, '_')}`
+/**
+ * The file operations of the lock protocol. The protocol is written once, as
+ * generators that yield these calls; {@link runSync} and {@link runAsync}
+ * perform them with `fs` or `fs/promises`.
+ */
+interface LockFs {
+  writeNew(p: string, data: string): void
+  link(from: string, to: string): void
+  rename(from: string, to: string): void
+  unlink(p: string): void
+  read(p: string): string
+  stat(p: string): { ino: number; mtimeMs: number }
+  readdir(p: string): string[]
+}
+type FsCall = [keyof LockFs, string[]]
+type Steps<T> = Generator<FsCall, T, any>
+
+const syncFs: LockFs = {
+  writeNew: (p, data) => fs.writeFileSync(p, data, { flag: 'wx' }),
+  link: (a, b) => fs.linkSync(a, b),
+  rename: (a, b) => fs.renameSync(a, b),
+  unlink: p => fs.unlinkSync(p),
+  read: p => fs.readFileSync(p, 'utf8').trim(),
+  stat: p => fs.statSync(p),
+  readdir: p => fs.readdirSync(p),
+}
+const asyncFs: { [K in keyof LockFs]: (...a: Parameters<LockFs[K]>) => Promise<ReturnType<LockFs[K]>> } = {
+  writeNew: (p, data) => fsp.writeFile(p, data, { flag: 'wx' }),
+  link: (a, b) => fsp.link(a, b),
+  rename: (a, b) => fsp.rename(a, b),
+  unlink: p => fsp.unlink(p),
+  read: async p => (await fsp.readFile(p, 'utf8')).trim(),
+  stat: p => fsp.stat(p),
+  readdir: p => fsp.readdir(p),
 }
 
-function lostDuringAcquire(lockPath: string): Error {
-  return Object.assign(new Error(`EEXIST: lock taken over during acquire, '${lockPath}'`), { code: 'EEXIST' })
+function* op<K extends keyof LockFs>(name: K, ...args: Parameters<LockFs[K]>): Steps<ReturnType<LockFs[K]>> {
+  return yield [name, args]
+}
+
+export function runSync<T>(steps: Steps<T>): T {
+  let r = steps.next()
+  while (!r.done) {
+    const [name, args] = r.value
+    let value: unknown
+    try { value = (syncFs[name] as (...a: string[]) => unknown)(...args) } catch (err) { r = steps.throw(err); continue }
+    r = steps.next(value)
+  }
+  return r.value
+}
+
+async function runAsync<T>(steps: Steps<T>): Promise<T> {
+  let r = steps.next()
+  while (!r.done) {
+    const [name, args] = r.value
+    let value: unknown
+    try { value = await (asyncFs[name] as (...a: string[]) => Promise<unknown>)(...args) } catch (err) { r = steps.throw(err); continue }
+    r = steps.next(value)
+  }
+  return r.value
+}
+
+/** Remove `p` if it is there. */
+function* drop(p: string): Steps<void> {
+  try { yield* op('unlink', p) } catch { /* already gone */ }
+}
+
+/** A private, uniquely named sibling of the lock file. */
+function privateSibling(lockPath: string, kind: 'publish' | 'steal'): string {
+  return `${lockPath}.${kind}.${makeToken().replace(/[^\w.-]/g, '_')}`
 }
 
 /**
@@ -88,59 +161,29 @@ function lostDuringAcquire(lockPath: string): Error {
  * is written to a private file and hard-linked into place (`link()` fails with
  * `EEXIST` like `O_EXCL`), so the lock never exists empty; a kill leaves at most
  * an inert private file. Without hard links: create-then-write, then verify the
- * path still names our file; if an empty-lock takeover moved it during a stall
+ * path still holds our token; if an empty-lock takeover moved it during a stall
  * longer than {@link EMPTY_LOCK_GRACE_MS}, report `EEXIST` and retry.
  */
-export async function publishLockFile(lockPath: string, token: string): Promise<void> {
-  const priv = privateSibling(lockPath, 'publish', token)
-  await writeFile(priv, token, { flag: 'wx' })
-  let fallback = false
+function* publishLockFile(lockPath: string, token: string): Steps<void> {
+  const priv = privateSibling(lockPath, 'publish')
+  yield* op('writeNew', priv, token)
   try {
-    await link(priv, lockPath)
+    yield* op('link', priv, lockPath)
+    return
   } catch (err: any) {
     if (!LINK_UNSUPPORTED.has(err?.code)) throw err
-    fallback = true
   } finally {
-    await unlink(priv).catch(() => {})
+    yield* drop(priv)
   }
-  if (!fallback) return
-  const fd = await open(lockPath, 'wx')
-  let ino: number
-  try {
-    await fd.writeFile(token)
-    ino = (await fd.stat()).ino
-  } finally {
-    await fd.close()
-  }
-  const now = await stat(lockPath).catch(() => null)
-  if (now?.ino !== ino) throw lostDuringAcquire(lockPath)
+  yield* op('writeNew', lockPath, token)
+  let now = ''
+  try { now = yield* op('read', lockPath) } catch { /* gone */ }
+  if (now !== token) throw Object.assign(new Error(`EEXIST: lock taken over during acquire, '${lockPath}'`), { code: 'EEXIST' })
 }
 
-/** Synchronous twin of {@link publishLockFile}, for `withLock` in `sync.ts`. */
+/** {@link publishLockFile}, synchronously. */
 export function publishLockFileSync(lockPath: string, token: string): void {
-  const priv = privateSibling(lockPath, 'publish', token)
-  writeFileSync(priv, token, { flag: 'wx' })
-  let fallback = false
-  try {
-    linkSync(priv, lockPath)
-  } catch (err: any) {
-    if (!LINK_UNSUPPORTED.has(err?.code)) throw err
-    fallback = true
-  } finally {
-    try { unlinkSync(priv) } catch { /* already gone */ }
-  }
-  if (!fallback) return
-  const fd = openSync(lockPath, 'wx')
-  let ino: number
-  try {
-    writeSync(fd, token)
-    ino = fstatSync(fd).ino
-  } finally {
-    closeSync(fd)
-  }
-  let now: number | undefined
-  try { now = statSync(lockPath).ino } catch { /* gone */ }
-  if (now !== ino) throw lostDuringAcquire(lockPath)
+  runSync(publishLockFile(lockPath, token))
 }
 
 /**
@@ -240,9 +283,9 @@ export function activeHeartbeats(): number {
 /** Touch `lockPath` iff it still carries `token`. Never throws. */
 function touchIfOurs(lockPath: string, token: string): boolean {
   try {
-    if (readFileSync(lockPath, 'utf8').trim() !== token) return false
+    if (fs.readFileSync(lockPath, 'utf8').trim() !== token) return false
     const now = new Date()
-    utimesSync(lockPath, now, now)
+    fs.utimesSync(lockPath, now, now)
     return true
   } catch {
     return false // released, stolen or unreadable — nothing of ours to refresh
@@ -311,210 +354,52 @@ function warnIfThresholdTooShort(staleThreshold: number, interval: number): void
   )
 }
 
-/** Take the cross-process lock file, run `fn`, release. */
-async function withFileLock<T>(
-  filePath: string,
-  fn: () => Promise<T>,
-  options?: AsyncLockOptions,
-): Promise<T> {
-  const lockPath = filePath + '.lock'
-  const baseDelay = options?.baseDelay ?? 100
-  const staleThreshold = options?.staleThreshold ?? DEFAULT_STALE_THRESHOLD
-  const acquireTimeout = options?.acquireTimeout ?? Math.max(
-    DEFAULT_ACQUIRE_TIMEOUT,
-    // A caller that raises staleThreshold must not thereby make waiters give up
-    // before a stale lock can be stolen.
-    Math.ceil(staleThreshold * 1.5),
-  )
-  const maxRetries = options?.maxRetries
-  const token = makeToken()
-  const start = Date.now()
-
-  // Whether we actually took the lock.
-  //
-  // Without this the loop could simply RUN OUT: the `continue` branches below
-  // skip the give-up throw, and if one hit on the last iteration `fn()` would
-  // run with no lock at all while the `finally` deleted somebody else's file.
-  let acquired = false
-  /** Who we last saw holding it — named in the give-up error so it is actionable. */
-  let lastHolder = ''
-
-  for (let attempt = 0; ; attempt++) {
-    // Bound EVERY iteration, not just the ones that sleep.
-    //
-    // The `continue` paths — a stale lock stolen, a lock that vanished mid-check
-    // — reach the next attempt without passing the wait. Checking the budget
-    // only before sleeping therefore leaves them unbounded, and a lock that
-    // another process keeps recreating stale would spin forever.
-    if (attempt > 0) {
-      const elapsed = Date.now() - start
-      const outOfRetries = maxRetries !== undefined && attempt > maxRetries
-      if (elapsed >= acquireTimeout || outOfRetries) {
-        throw new Error(
-          `Failed to acquire lock on ${filePath} after ${attempt} attempt(s) / ${Math.round(elapsed / 1000)}s` +
-          `${lastHolder ? ` (held by ${lastHolder})` : ''}.\n` +
-          `A live holder is waited for, never stolen from — stealing a lock from a process that is ` +
-          `still writing corrupts the store. If the holder is genuinely stuck, stop it and remove ` +
-          `${lockPath}.`,
-        )
-      }
-    }
-    try {
-      await publishLockFile(lockPath, token)
-      acquired = true
-      break
-    } catch (err: any) {
-      if (err.code !== 'EEXIST') throw err
-
-      // Is the incumbent abandoned? Two independent reasons to say yes.
-      let abandoned = false
-      let holder = ''
-      try {
-        const [s, contents] = await Promise.all([
-          stat(lockPath),
-          readFile(lockPath, 'utf8').catch(() => ''),
-        ])
-        holder = contents.trim()
-        // Our OWN token: only possible on the no-hard-link fallback, when a
-        // takeover claimed our file mid-acquire, then found our token and put
-        // it back. The token is unique to this acquisition, so the lock is
-        // ours. Waiting on it would wait on ourselves until the deadline.
-        if (holder === token) { acquired = true; break }
-        const alive = holderIsAlive(holder)
-        // (1) The holder's process is gone. Definitive, and immediate — this is
-        //     what keeps crash recovery fast despite the long stale threshold.
-        if (alive === false) abandoned = true
-        // (2) We cannot probe this holder, so age is the only signal left.
-        //     Age is deliberately NOT consulted when liveness came back TRUE:
-        //     stealing from a slow live writer corrupts the corpus, while a
-        //     wedged one yields a visible error after `acquireTimeout`.
-        //     An EMPTY lock gets a much shorter window (see EMPTY_LOCK_GRACE_MS).
-        else if (alive === undefined && abandonedByAge(holder, Date.now() - s.mtimeMs, staleThreshold)) abandoned = true
-      } catch {
-        // Vanished between the EEXIST and the check — the holder released.
-        // Retry immediately; there is nothing to steal.
-        continue
-      }
-
-      if (abandoned) {
-        // What we saw is only a hint: the takeover re-inspects under its own
-        // guard before touching anything (see `takeOver`).
-        if (await takeOver(lockPath, staleThreshold)) continue
-        // Another process is mid-takeover. It holds its guard for a few
-        // syscalls; give it a moment rather than spin.
-        await sleep(Math.min(baseDelay, 50))
-        continue
-      }
-
-      // The incumbent is alive and recently active, so waiting is the only
-      // correct move — stealing from a live writer corrupts the store. The
-      // deadline check at the top of the next iteration decides when to stop.
-      lastHolder = holder
-      await sleep(Math.min(baseDelay * Math.pow(2, attempt), 5000))
-    }
-  }
-
-  // Heartbeat while held; stopped before release, on return or throw.
-  const stopHeartbeat = acquired ? startHeartbeat(lockPath, token, staleThreshold) : () => {}
-  try {
-    return await fn()
-  } finally {
-    stopHeartbeat()
-    // Only ours to remove. `acquired` stops a failed acquisition deleting the
-    // holder's file; the token comparison stops US deleting a THIEF's file
-    // after our lock was stolen, which would cascade one steal into several.
-    if (acquired) await releaseIfOurs(lockPath, token)
-  }
-}
-
 /** Would a waiter be entitled to take over a lock with this holder and mtime? */
 function isAbandoned(holder: string, mtimeMs: number, staleThreshold: number): boolean {
   const alive = holderIsAlive(holder)
   if (alive === false) return true
+  // Age is consulted ONLY when liveness is unknown (another host, the bare pid
+  // of an old client, an empty file): taking the lock from a slow live writer
+  // corrupts what it is writing, while waiting for a wedged one fails loudly.
   return alive === undefined && abandonedByAge(holder, Date.now() - mtimeMs, staleThreshold)
 }
 
-/**
- * Take over an abandoned lock, serialized by a steal-guard LADDER (proofs:
- * spec/formal/PlurSpec/R2Persist.lean `ladder_mutex`, and `TakeoverG`
- * `combined_mutex`). Returns false when another contender is taking over the
- * same lock instance.
- * - The guard is needed because two waiters can both DECIDE to steal the same lock.
- *   A ladder, not one `.takeover` file: removing a crashed single guard is itself a
- *   read-then-unlink race.
- * - Slots are keyed by the judged token, so only a slot's writer unlinks it; a
- *   dead slot is stepped over, never deleted.
- * - Under the slot, claim only the same token AND inode (empty locks have equal
- *   contents), and only if STILL abandoned (the holder may have refreshed its mtime).
- */
-async function takeOver(lockPath: string, staleThreshold: number): Promise<boolean> {
-  const seen = await inspectLock(lockPath)
-  if (!seen || !isAbandoned(seen.holder, seen.mtimeMs, staleThreshold)) return true // re-evaluate
-  const guardToken = makeToken()
-  const slot = await acquireStealSlot(lockPath, seen.holder, guardToken)
-  if (!slot) return false // another contender is taking it over
-  try {
-    const cur = await inspectLock(lockPath)
-    if (!cur || cur.holder !== seen.holder || cur.ino !== seen.ino) return true
-    // Still abandoned NOW, not only the same file. A holder we
-    // cannot probe proves it is alive only by refreshing its mtime, and it may
-    // have done so since we judged it.
-    if (!isAbandoned(cur.holder, cur.mtimeMs, staleThreshold)) return true
-    if (await stealLock(lockPath, cur.holder, cur.ino)) await clearStealSlots(lockPath, seen.holder, slot)
-    return true
-  } finally {
-    await releaseIfOurs(slot, guardToken)
-  }
-}
-
-/** Synchronous twin of {@link takeOver}, for `withLock` in `sync.ts`. */
-export function takeOverSync(lockPath: string, staleThreshold: number): boolean {
-  return takeOverLockSync(lockPath, (holder, mtimeMs) => isAbandoned(holder, mtimeMs, staleThreshold))
-}
+type Abandoned = (holder: string, mtimeMs: number) => boolean
 
 /**
- * {@link takeOverSync} with the caller's own abandonment rule, for lock files
- * whose token format core does not parse. `abandoned(holder, mtimeMs)` judges
- * the lock's contents and mtime; it is asked again under the steal guard, so a
- * holder that is live by then keeps its lock. Returns false when another
- * contender is taking over the same lock instance, true when the caller should
- * try to acquire again.
+ * Take an abandoned lock file away, under the steal guard 0.24 clients use.
+ * Returns false when another process is taking it away.
+ *
+ * The kernel lock keeps processes of this version apart, but not a 0.24 client:
+ * without the guard it could remove the same file, let a third process publish,
+ * and have this one remove THAT lock. The guard goes with the lock file itself.
+ * Under it, only the same token AND inode is claimed (empty locks have equal
+ * contents), and only if STILL abandoned (the holder may have refreshed it).
  */
-export function takeOverLockSync(
-  lockPath: string,
-  abandoned: (holder: string, mtimeMs: number) => boolean,
-): boolean {
-  const seen = inspectLockSync(lockPath)
-  if (!seen || !abandoned(seen.holder, seen.mtimeMs)) return true
+function* takeOver(lockPath: string, abandoned: Abandoned): Steps<boolean> {
+  const seen = yield* inspectLock(lockPath)
+  if (!seen || !abandoned(seen.holder, seen.mtimeMs)) return true // re-evaluate
   const guardToken = makeToken()
-  const slot = acquireStealSlotSync(lockPath, seen.holder, guardToken)
+  const slot = yield* acquireStealSlot(lockPath, seen.holder, guardToken)
   if (!slot) return false
   try {
-    const cur = inspectLockSync(lockPath)
+    const cur = yield* inspectLock(lockPath)
     if (!cur || cur.holder !== seen.holder || cur.ino !== seen.ino) return true
-    // Still abandoned NOW, not only the same file. A holder we
-    // cannot probe proves it is alive only by refreshing its mtime, and it may
-    // have done so since we judged it.
     if (!abandoned(cur.holder, cur.mtimeMs)) return true
-    if (stealLockSync(lockPath, cur.holder, cur.ino)) {
-      for (let k = 0; k < STEAL_GUARD_SLOTS; k++) {
-        const other = stealGuardPath(lockPath, seen.holder, k)
-        if (other !== slot) { try { unlinkSync(other) } catch { /* absent */ } }
-      }
-    }
+    yield* stealLock(lockPath, cur.holder, cur.ino)
     return true
   } finally {
-    try { if (readFileSync(slot, 'utf8').trim() === guardToken) unlinkSync(slot) } catch { /* gone */ }
+    yield* releaseIfOurs(slot, guardToken)
   }
 }
 
 /**
- * How many guard slots a steal of one lock instance may walk before giving up.
- * Each slot past the first costs one stealer crash inside the guard (a window of
- * one read and one rename); running out leaves the lock to the acquire deadline,
- * whose error names the lock file.
+ * {@link takeOver} with the caller's own abandonment rule, synchronously.
+ * Returns true when the caller should try to acquire again.
  */
-export const STEAL_GUARD_SLOTS = 8
+export function takeOverLockSync(lockPath: string, abandoned: Abandoned): boolean {
+  return runSync(takeOver(lockPath, abandoned))
+}
 
 /** A steal guard untouched this long, whose writer cannot be probed, is abandoned. */
 const GUARD_STALE_MS = 10_000
@@ -522,12 +407,11 @@ const GUARD_STALE_MS = 10_000
 /**
  * Path of guard slot `k` for stealing the lock instance whose token is `expected`.
  *
- * Keyed by the judged token, so a slot abandoned by a crashed stealer never has
- * to be removed while that token is still at `lockPath`: nobody but a slot's own
- * writer ever unlinks it then, which is what makes the ladder safe (a
- * read-then-unlink of someone else's file is the race being closed). Tokens are
- * unique per acquisition, so once the judged lock is gone its ladder is dead
- * weight and is cleared by whoever confirmed the claim.
+ * Keyed by the judged token, so a slot abandoned by a crashed stealer stays in
+ * place while that token is at `lockPath`: until then nobody but a slot's own
+ * writer unlinks it (a read-then-unlink of someone else's file is the race being
+ * closed). Once the path holds another lock, its holder clears them
+ * ({@link LockAttempt}).
  */
 export function stealGuardPath(lockPath: string, expected: string, k: number): string {
   const key = createHash('sha256').update(expected).digest('hex').slice(0, 16)
@@ -540,15 +424,11 @@ export function stealGuardPath(lockPath: string, expected: string, k: number): s
  * A slot just created but not yet written reads as '' — unknown liveness, fresh
  * — and so counts as live.
  */
-export function judgeStealSlot(contents: string, mtimeMs: number, now = Date.now()): 'dead' | 'live' {
-  const alive = holderIsAlive(contents.trim())
-  return alive === false || (alive === undefined && now - mtimeMs > GUARD_STALE_MS) ? 'dead' : 'live'
-}
-
-async function stealSlotState(slot: string): Promise<'dead' | 'live' | 'gone'> {
+function* stealSlotState(slot: string): Steps<'dead' | 'live' | 'gone'> {
   try {
-    const [s, contents] = await Promise.all([stat(slot), readFile(slot, 'utf8')])
-    return judgeStealSlot(contents, s.mtimeMs)
+    const { mtimeMs } = yield* op('stat', slot)
+    const alive = holderIsAlive(yield* op('read', slot))
+    return alive === false || (alive === undefined && Date.now() - mtimeMs > GUARD_STALE_MS) ? 'dead' : 'live'
   } catch {
     return 'gone'
   }
@@ -556,203 +436,320 @@ async function stealSlotState(slot: string): Promise<'dead' | 'live' | 'gone'> {
 
 /**
  * Take the steal guard for `expected`: the lowest free slot above a run of
- * abandoned ones, O_EXCL-created, then VERIFIED — every lower slot must still
- * exist and still be abandoned. A live slot (or one that vanished: its writer
- * finished) means another contender is stealing, and the caller re-evaluates.
- * Returns the slot path, or null. Proof of mutual exclusion, crashes included:
+ * abandoned ones, exclusively created, then VERIFIED — every lower slot must
+ * still exist and still be abandoned. A live slot (or one that vanished: its
+ * writer finished) means another process is stealing; returns null. There is no
+ * last slot: 0.24 gives up at the eighth, so above it only this version walks.
+ * Proof of mutual exclusion, crashes included, for any number of slots:
  * spec/formal/PlurSpec/R2Persist.lean `ladder_mutex`.
  */
-async function acquireStealSlot(lockPath: string, expected: string, token: string): Promise<string | null> {
-  for (let k = 0; k < STEAL_GUARD_SLOTS; k++) {
+function* acquireStealSlot(lockPath: string, expected: string, token: string): Steps<string | null> {
+  for (let k = 0; ; k++) {
     const slot = stealGuardPath(lockPath, expected, k)
     try {
-      await writeFile(slot, token, { flag: constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL })
+      yield* op('writeNew', slot, token)
     } catch (err: any) {
-      if (err?.code !== 'EEXIST') return null
-      if ((await stealSlotState(slot)) === 'dead') continue
+      if (err?.code === 'EEXIST' && (yield* stealSlotState(slot)) === 'dead') continue
       return null
     }
     for (let i = 0; i < k; i++) {
-      if ((await stealSlotState(stealGuardPath(lockPath, expected, i))) !== 'dead') {
-        await releaseIfOurs(slot, token)
+      if ((yield* stealSlotState(stealGuardPath(lockPath, expected, i))) !== 'dead') {
+        yield* releaseIfOurs(slot, token)
         return null
       }
     }
     return slot
   }
-  return null
-}
-
-/**
- * After a CONFIRMED claim the judged token is gone from `lockPath` for good
- * (tokens are unique per acquisition, and a dead holder cannot re-acquire), so
- * every other slot of its ladder is dead weight: a stealer still in it re-reads
- * the lock, finds another token and backs off. Best-effort.
- */
-async function clearStealSlots(lockPath: string, expected: string, own: string): Promise<void> {
-  for (let k = 0; k < STEAL_GUARD_SLOTS; k++) {
-    const slot = stealGuardPath(lockPath, expected, k)
-    if (slot !== own) await unlink(slot).catch(() => {})
-  }
-}
-
-function stealSlotStateSync(slot: string): 'dead' | 'live' | 'gone' {
-  try {
-    const contents = readFileSync(slot, 'utf8')
-    return judgeStealSlot(contents, statSync(slot).mtimeMs)
-  } catch {
-    return 'gone'
-  }
-}
-
-/** Synchronous twin of {@link acquireStealSlot}. */
-function acquireStealSlotSync(lockPath: string, expected: string, token: string): string | null {
-  for (let k = 0; k < STEAL_GUARD_SLOTS; k++) {
-    const slot = stealGuardPath(lockPath, expected, k)
-    try {
-      writeFileSync(slot, token, { flag: 'wx' })
-    } catch (err: any) {
-      if (err?.code !== 'EEXIST') return null
-      if (stealSlotStateSync(slot) === 'dead') continue
-      return null
-    }
-    for (let i = 0; i < k; i++) {
-      if (stealSlotStateSync(stealGuardPath(lockPath, expected, i)) !== 'dead') {
-        try { if (readFileSync(slot, 'utf8').trim() === token) unlinkSync(slot) } catch { /* gone */ }
-        return null
-      }
-    }
-    return slot
-  }
-  return null
 }
 
 interface LockInspection { holder: string; mtimeMs: number; ino: number }
 
-async function inspectLock(p: string): Promise<LockInspection | null> {
+function* inspectLock(p: string): Steps<LockInspection | null> {
   try {
-    const s = await stat(p)
-    const holder = (await readFile(p, 'utf8')).trim()
+    const { ino } = yield* op('stat', p)
+    const holder = yield* op('read', p)
     // Re-stat: if the file was replaced between the two calls, the contents
     // and the identity would describe different files. Treat as "look again".
-    const again = await stat(p)
-    if (again.ino !== s.ino) return null
-    return { holder, mtimeMs: again.mtimeMs, ino: s.ino }
+    const again = yield* op('stat', p)
+    return again.ino === ino ? { holder, mtimeMs: again.mtimeMs, ino } : null
   } catch {
     return null // gone — nothing to take over
   }
 }
 
-function inspectLockSync(p: string): LockInspection | null {
-  try {
-    const s = statSync(p)
-    const holder = readFileSync(p, 'utf8').trim()
-    const again = statSync(p)
-    if (again.ino !== s.ino) return null
-    return { holder, mtimeMs: again.mtimeMs, ino: s.ino }
-  } catch {
-    return null
-  }
-}
-
 /**
  * Remove a lock believed abandoned, by CLAIMING it first with `rename` (only one
- * process can rename a path; the loser gets ENOENT). Read-compare-unlink would
- * let two contenders both delete and both acquire. A contender only ever
+ * process can rename a path; the loser gets ENOENT), so a contender only ever
  * deletes a file it has already moved away from `lockPath`. Losing the claim is
- * not a failure: the caller loops; mutual exclusion is still decided by the
- * exclusive create ({@link publishLockFile}).
+ * not a failure: the caller looks again. The claim file is not left behind.
  */
-async function stealLock(lockPath: string, expected: string, expectedIno: number): Promise<boolean> {
-  const claim = privateSibling(lockPath, 'steal', makeToken())
+function* stealLock(lockPath: string, expected: string, expectedIno: number): Steps<void> {
+  const claim = privateSibling(lockPath, 'steal')
   try {
-    await rename(lockPath, claim)
+    yield* op('rename', lockPath, claim)
   } catch {
-    return false // another contender claimed it, or the holder released — re-evaluate
+    return // the holder released it — re-evaluate
   }
   try {
-    // Same FILE, not just the same contents. Contents cannot tell two
-    // empty locks apart: if the old empty lock we judged was released and a
-    // creator made a fresh one before our rename, '' === '' would delete a
-    // lock whose owner is about to write its token.
-    const [current, s] = await Promise.all([readFile(claim, 'utf8'), stat(claim)])
-    if (current.trim() === expected && s.ino === expectedIno) {
-      await unlink(claim) // confirmed the one we judged abandoned
-      return true
-    }
-    // Not the lock we judged abandoned — a live holder's. Put it back.
+    const current = yield* op('read', claim)
+    const { ino } = yield* op('stat', claim)
+    if (current === expected && ino === expectedIno) return // the one we judged
+    // A live holder's. Put it back: `link` restores the SAME file in one step
+    // and does not overwrite; if someone took the free path, theirs wins.
     try {
-      // `link` restores the SAME file, token and all, in one step, and never
-      // overwrites: if someone took the free path meanwhile, EEXIST — theirs wins.
-      await link(claim, lockPath)
+      yield* op('link', claim, lockPath)
     } catch (err: any) {
-      if (LINK_UNSUPPORTED.has(err?.code)) {
-        try {
-          const fd = await open(lockPath, 'wx')
-          try { await fd.writeFile(current.trim()) } finally { await fd.close() }
-        } catch { /* someone acquired meanwhile — theirs wins, drop ours */ }
-      }
+      if (LINK_UNSUPPORTED.has(err?.code)) yield* op('writeNew', lockPath, current)
     }
-    await unlink(claim).catch(() => {})
   } catch {
-    // Never leave the claim file behind: it is uniquely named, so nothing else
-    // would ever clean it up.
-    await unlink(claim).catch(() => {})
+    /* unreadable, or the path was taken meanwhile */
+  } finally {
+    yield* drop(claim)
   }
-  return false
+}
+
+/** Remove `p` iff it still carries our token. */
+function* releaseIfOurs(p: string, token: string): Steps<void> {
+  try {
+    if ((yield* op('read', p)) === token) yield* op('unlink', p)
+  } catch {
+    /* already gone */
+  }
+}
+
+/** Lock files this process holds, or is taking with the kernel lock in hand. */
+const heldHere = new Set<string>()
+
+/** Folders whose filesystem answers "busy" to every kernel lock. */
+const kernelLockUnusable = new Set<string>()
+/** "Busy" for this long without any lock file is checked with {@link kernelLocksWork}. */
+const KERNEL_QUIET_MS = 100
+
+/** Can a brand-new lock database, which nobody else knows, be locked in `dir`? */
+function kernelLocksWork(dir: string): boolean {
+  const probe = path.join(dir, `.${makeToken().replace(/[^\w.-]/g, '_')}.lockdb`)
+  const lock = new KernelLock(probe)
+  try {
+    return lock.tryLock() === 'held'
+  } finally {
+    lock.release()
+    try { fs.unlinkSync(probe) } catch { /* was not created */ }
+  }
+}
+let warnedUnavailable = false
+
+export interface LockAttemptOptions {
+  staleThreshold?: number
+  /** Own lock-file contents, for a file other code parses. Needs `abandoned`. */
+  token?: string
+  /** Own rule for an abandoned lock file. */
+  abandoned?: Abandoned
 }
 
 /**
- * Synchronous twin of {@link stealLock}, for `withLock` in `sync.ts`: the same
- * single-winner rename claim, the same file-identity check, the same restore.
+ * One acquisition of `lockPath`: call {@link step} until it answers `held`,
+ * then {@link release}. Giving up also means calling `release`.
  */
-function stealLockSync(lockPath: string, expected: string, expectedIno: number): boolean {
-  const claim = privateSibling(lockPath, 'steal', makeToken())
-  try {
-    renameSync(lockPath, claim)
-  } catch {
-    return false // another contender claimed it, or the holder released — re-evaluate
+export class LockAttempt {
+  token = ''
+  /** Who we last saw holding it — named in the give-up error. */
+  holder = ''
+  /** Attempts made so far. */
+  attempts = 0
+  private streak = 0
+  private readonly started = Date.now()
+  private readonly kernel: KernelLock
+  private readonly dir: string
+  private readonly key: string
+  private layer: 'none' | 'kernel' | 'file-only' = 'none'
+  private unavailable = ''
+  private quietSince: number | undefined
+  private probed = false
+  private published = false
+  private ours = false
+
+  constructor(readonly lockPath: string, private readonly opts: LockAttemptOptions = {}) {
+    this.key = path.resolve(lockPath)
+    this.dir = path.dirname(this.key)
+    this.kernel = new KernelLock(this.key + 'db')
   }
-  try {
-    const current = readFileSync(claim, 'utf8')
-    if (current.trim() === expected && statSync(claim).ino === expectedIno) {
-      unlinkSync(claim)
-      return true
-    }
-    try {
-      linkSync(claim, lockPath)
-    } catch (err: any) {
-      if (LINK_UNSUPPORTED.has(err?.code)) {
-        try {
-          const fd = openSync(lockPath, 'wx')
-          try { writeSync(fd, current.trim()) } finally { closeSync(fd) }
-        } catch { /* someone acquired meanwhile — theirs wins */ }
+
+  get elapsed(): number { return Date.now() - this.started }
+
+  /** A sync wait for this would wait for the thread it blocks. */
+  get heldByThisProcess(): boolean { return !this.ours && heldHere.has(this.key) }
+
+  /**
+   * How long to sleep before the next step. Short and random, so that waiters
+   * in several processes do not keep meeting; none right after a change was seen.
+   */
+  delay(result: 'again' | 'busy'): number {
+    this.streak = result === 'again' ? this.streak + 1 : 0
+    if (result === 'again' && this.streak < 5) return 0
+    return Math.min(50, 2 ** Math.min(this.attempts, 6)) * (0.5 + Math.random())
+  }
+
+  /** One try at both layers, without waiting. `again`: something changed, look again now. */
+  *step(): Steps<'held' | 'again' | 'busy'> {
+    this.attempts++
+    if (this.layer === 'none' && !this.takeKernelLock()) return 'busy'
+    const { lockPath } = this
+    if (!this.published) {
+      this.token ||= this.opts.token ?? makeToken() + (this.layer === 'kernel' ? `:k1:${this.kernel.ino}` : '')
+      try {
+        yield* publishLockFile(lockPath, this.token)
+      } catch (err: any) {
+        if (err?.code !== 'EEXIST') throw err
+        const seen = yield* inspectLock(lockPath)
+        if (!seen) return 'again' // released meanwhile
+        // Our OWN token: on the no-hard-link path a takeover claimed our file
+        // mid-acquire and put it back. Waiting would wait for ourselves.
+        if (seen.holder !== this.token) {
+          this.holder = seen.holder
+          if (!this.abandoned(seen.holder, seen.mtimeMs)) return 'busy'
+          return (yield* takeOver(lockPath, this.abandoned)) ? 'again' : 'busy'
+        }
       }
+      this.published = true
+      this.engage()
     }
-    try { unlinkSync(claim) } catch { /* already gone */ }
-  } catch {
-    // The claim file is uniquely named; nothing else would ever clean it up.
-    try { unlinkSync(claim) } catch { /* already gone */ }
+    // A 0.24 client that judged an EARLIER lock here may still be about to move
+    // whatever is at the path aside. It is inside its guard while it can, so the
+    // hold starts only when no live guard is left and the file is still ours.
+    const prefix = path.basename(lockPath) + '.guard-'
+    let guards: string[] = []
+    try { guards = (yield* op('readdir', this.dir)).filter(f => f.startsWith(prefix)) } catch { /* unreadable folder */ }
+    for (const g of guards) {
+      if ((yield* stealSlotState(path.join(this.dir, g))) === 'live') return 'busy'
+    }
+    let now = ''
+    try { now = yield* op('read', lockPath) } catch { /* moved away */ }
+    if (now !== this.token) {
+      this.published = false
+      return 'again'
+    }
+    // The locks these guards were for are gone for good: nothing needs them.
+    for (const g of guards) yield* drop(path.join(this.dir, g))
+    if (this.unavailable && !warnedUnavailable) {
+      warnedUnavailable = true
+      logger.warning(
+        `[plur] no kernel lock for ${lockPath}: ${this.unavailable}. Using the lock file alone, as PLUR 0.24 did: ` +
+        `writers still take turns, but a crashed writer on another machine is noticed only after a minute.`,
+      )
+    }
+    return 'held'
   }
-  return false
+
+  /** Synchronous in both lock flavours, so no other code of this process runs between the two layers. */
+  release(): void {
+    if (this.published) runSync(releaseIfOurs(this.lockPath, this.token))
+    this.published = false
+    this.kernel.release()
+    this.layer = 'none'
+    if (this.ours) heldHere.delete(this.key)
+    this.ours = false
+  }
+
+  private engage(): void {
+    if (heldHere.has(this.key)) return
+    heldHere.add(this.key)
+    this.ours = true
+  }
+
+  /** True when the lock file may be tried: the kernel lock is ours, or there is none to be had here. */
+  private takeKernelLock(): boolean {
+    let got = kernelLockUnusable.has(this.dir) ? 'unavailable' : this.kernel.tryLock()
+    if (got === 'busy') {
+      // Some network mounts answer "busy" to every lock request. A real holder
+      // publishes a lock file at once; with none in sight, ask about a database
+      // nobody can hold. If that works, the holder is real and is waited for.
+      if (this.probed || fs.existsSync(this.lockPath)) this.quietSince = undefined
+      else this.quietSince ??= Date.now()
+      if (this.quietSince === undefined || Date.now() - this.quietSince < KERNEL_QUIET_MS) return false
+      this.probed = true
+      if (kernelLocksWork(this.dir)) return false
+      this.kernel.release()
+      this.kernel.reason = 'the filesystem reports every lock as busy'
+      kernelLockUnusable.add(this.dir)
+      got = 'unavailable'
+    }
+    if (got === 'held') {
+      this.layer = 'kernel'
+      this.engage()
+    } else {
+      this.layer = 'file-only'
+      this.unavailable = this.kernel.reason || 'the filesystem reports every lock as busy'
+    }
+    return true
+  }
+
+  private readonly abandoned = (holder: string, mtimeMs: number): boolean => {
+    // `k1`: written by a process that held the kernel lock on the database with
+    // that inode. On this host and that same database, we hold it now, so the
+    // writer does not: abandoned by definition, no pid or age to judge.
+    const k1 = /:k1:(\d+)$/.exec(holder)
+    if (k1 && this.layer === 'kernel' && Number(k1[1]) === this.kernel.ino && holder.split(':')[0] === hostname()) return true
+    return this.opts.abandoned
+      ? this.opts.abandoned(holder, mtimeMs)
+      : isAbandoned(holder, mtimeMs, this.opts.staleThreshold ?? DEFAULT_STALE_THRESHOLD)
+  }
 }
 
-/** Release the lock iff the file still carries our token. */
-async function releaseIfOurs(lockPath: string, token: string): Promise<void> {
+/** The total wait of `maxRetries` retries with exponential backoff, which is what those options used to mean. */
+export function retryBudget(maxRetries: number, baseDelay: number, cap = Infinity): number {
+  let total = 0
+  for (let i = 0; i < maxRetries && total < DEFAULT_ACQUIRE_TIMEOUT; i++) total += Math.min(baseDelay * 2 ** i, cap)
+  return total
+}
+
+/** Take both layers, run `fn`, release. */
+async function withFileLock<T>(
+  filePath: string,
+  fn: () => Promise<T>,
+  options?: AsyncLockOptions,
+): Promise<T> {
+  const staleThreshold = options?.staleThreshold ?? DEFAULT_STALE_THRESHOLD
+  const acquireTimeout = options?.acquireTimeout ?? Math.max(
+    DEFAULT_ACQUIRE_TIMEOUT,
+    // A caller that raises staleThreshold must not thereby make waiters give up
+    // before a stale lock can be stolen.
+    Math.ceil(staleThreshold * 1.5),
+  )
+  const maxRetries = options?.maxRetries
+  const retryMs = maxRetries === undefined ? Infinity : retryBudget(maxRetries, options?.baseDelay ?? 100, 5_000)
+  const lock = new LockAttempt(filePath + '.lock', { staleThreshold })
+  let stopHeartbeat = (): void => {}
   try {
-    const current = (await readFile(lockPath, 'utf8')).trim()
-    if (current !== token) return
-    await unlink(lockPath)
-  } catch {
-    /* already gone */
+    for (;;) {
+      const got = await runAsync(lock.step())
+      if (got === 'held') break
+      const { elapsed, attempts } = lock
+      if (elapsed >= acquireTimeout || (elapsed >= retryMs && attempts > maxRetries!)) {
+        throw new Error(
+          `Failed to acquire lock on ${filePath} after ${attempts} attempt(s) / ${Math.round(elapsed / 1000)}s` +
+          `${lock.holder ? ` (held by ${lock.holder})` : ''}.\n` +
+          `A live holder is waited for, never stolen from — stealing a lock from a process that is ` +
+          `still writing corrupts the store. If the holder is genuinely stuck, stop it and remove ` +
+          `${lock.lockPath}.`,
+        )
+      }
+      const ms = lock.delay(got)
+      if (ms > 0) await sleep(Math.min(ms, Math.max(1, acquireTimeout - elapsed)))
+    }
+    // Heartbeat while held; stopped before release, on return or throw.
+    stopHeartbeat = startHeartbeat(lock.lockPath, lock.token, staleThreshold)
+    return await fn()
+  } finally {
+    stopHeartbeat()
+    lock.release()
   }
 }
 
 /**
  * Async exclusive lock on `filePath`.
  *
- * Queues in-process first (FIFO, no polling), then takes the O_EXCL file lock
- * so other processes are excluded too. Not reentrant — see the module header.
+ * Queues in-process first (FIFO, no polling), then takes the kernel lock and the
+ * lock file so other processes are excluded too. Not reentrant — see the module header.
  */
 export async function withAsyncLock<T>(
   filePath: string,

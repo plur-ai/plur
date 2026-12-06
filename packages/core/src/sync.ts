@@ -70,6 +70,9 @@ embeddings/
 store.pglite/
 exchange/
 
+# PLUR — lock databases (always empty; they only carry a kernel lock)
+*.lockdb
+
 # PLUR — local backups. Machine-local by design: a snapshot is a
 # whole-corpus copy INCLUDING scope:local engrams, so pushing one would leak
 # exactly the engrams the scope strip exists to hold back.
@@ -141,7 +144,8 @@ function getRemote(root: string): string | null {
 }
 
 function isDirty(root: string): boolean {
-  const status = gitSafe(['status', '--porcelain'], root)
+  // Lock databases stay on disk, and a .gitignore written before 0.25 does not name them.
+  const status = gitSafe(['status', '--porcelain', '--', '.', ':(exclude,glob)**/*.lockdb'], root)
   return status !== null && status.length > 0
 }
 

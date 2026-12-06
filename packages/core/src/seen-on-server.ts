@@ -9,6 +9,7 @@
  */
 import * as fs from 'fs'
 import { join } from 'path'
+import { lockFile } from './file-lock.js'
 
 export const SEEN_ON_SERVER_FILE = 'seen-on-server.jsonl'
 /** The previous generation, read alongside the live file. */
@@ -16,7 +17,7 @@ export const SEEN_ON_SERVER_PREVIOUS_FILE = 'seen-on-server.1.jsonl'
 /** Rotate the live file past this size. Total on disk stays about twice this. */
 export const SEEN_ON_SERVER_GENERATION_BYTES = 8 * 1024 * 1024
 const ROTATE_LOCK = 'seen-on-server.rotate.lock'
-/** A rotate lock older than this belongs to a writer that died holding it. */
+/** A rotate lock of an older client, untouched this long, belongs to a writer that died holding it. */
 const STALE_LOCK_MS = 30_000
 
 export interface SeenOnServer { id: string; scope: string; at: number }
@@ -81,28 +82,19 @@ export function seenOnServer(root: string, id: string): SeenOnServer | null {
 }
 
 /**
- * Move the live file over the previous generation. One rotator at a time
- * (an O_EXCL lock), and it re-checks the size under the lock, so two writers
- * that both crossed the bound rotate once — a second rename would push the
- * generation just rotated out before anyone could read it.
+ * Move the live file over the previous generation. One rotator at a time, and
+ * it re-checks the size under the lock, so two writers that both crossed the
+ * bound rotate once — a second rename would push the generation just rotated
+ * out before anyone could read it. Busy: the next append retries if needed.
  */
 function rotate(root: string): void {
-  const lock = join(root, ROTATE_LOCK)
-  let fd: number
+  const release = lockFile(join(root, ROTATE_LOCK), { staleThreshold: STALE_LOCK_MS })
+  if (!release) return
   try {
-    fd = fs.openSync(lock, 'wx', 0o600)
-  } catch {
-    try {
-      if (Date.now() - fs.statSync(lock).mtimeMs > STALE_LOCK_MS) fs.rmSync(lock, { force: true })
-    } catch { /* gone already */ }
-    return // someone else is rotating; the next append retries if still needed
-  }
-  try {
-    fs.closeSync(fd)
     const live = join(root, SEEN_ON_SERVER_FILE)
     if (fs.statSync(live).size <= SEEN_ON_SERVER_GENERATION_BYTES) return
     fs.renameSync(live, join(root, SEEN_ON_SERVER_PREVIOUS_FILE))
   } catch { /* best effort */ } finally {
-    try { fs.rmSync(lock, { force: true }) } catch { /* ignore */ }
+    release()
   }
 }

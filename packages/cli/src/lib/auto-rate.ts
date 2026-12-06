@@ -13,8 +13,7 @@ import {
   bareEngramId,
   FEEDBACK_SOURCE_CAPABILITY,
   EMPTY_LOCK_GRACE_MS,
-  publishLockFileSync,
-  takeOverLockSync,
+  lockFile,
   type RatedEngram,
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
@@ -249,30 +248,24 @@ export function workerLockAbandoned(holder: string, mtimeMs: number, now = Date.
   return !pidAlive(parseInt(holder, 10)) || age > WORKER_STALE_MS
 }
 
+/** Releases of the worker locks this process holds, by lock path. */
+const workerLocks = new Map<string, () => void>()
+
 /**
- * Exported for tests. Acquire this session's worker lock. The lock is published
- * with its token already in it, and a stale one is taken over by core's guarded
- * takeover, which re-judges the lock under its steal guard, so a live worker is
- * never displaced.
+ * Exported for tests. Acquire this session's worker lock: core's kernel lock,
+ * so a worker that died is replaced at once, plus the lock file older workers
+ * read (their token format, judged by {@link workerLockAbandoned}).
  */
 export function acquireWorkerLock(path: string): boolean {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      publishLockFileSync(path, WORKER_TOKEN)
-      return true
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return false
-      if (!takeOverLockSync(path, workerLockAbandoned)) return false
-    }
-  }
-  return false
+  // A short wait: taking over a dead worker's file needs a second attempt.
+  const release = lockFile(path, { waitMs: 50, token: WORKER_TOKEN, abandoned: workerLockAbandoned })
+  if (release) workerLocks.set(path, release)
+  return release !== null
 }
 
-/** Release the worker lock only if it is still ours. */
 function releaseWorkerLock(path: string): void {
-  try {
-    if (readFileSync(path, 'utf8') === WORKER_TOKEN) unlinkSync(path)
-  } catch { /* already gone */ }
+  workerLocks.get(path)?.()
+  workerLocks.delete(path)
 }
 
 /**

@@ -255,7 +255,7 @@ export type { SyncRemoteType, SyncResult, SyncStatus } from './sync.js'
  * drifting in the unsafe direction.
  */
 export { initActorKey, keyFingerprint, keysDirFor, keysRegistryPath, loadKeysRegistry, loadPrivateKeyBuffer, lookupPublicKey, privateKeyPath, registerPublicKey, safeFileName, signWithActorKey, verifySignature, type KeysRegistry, type PublicKeyEntry } from './actor-keys.js'
-export { withLock } from './file-lock.js'
+export { lockFile, withLock } from './file-lock.js'
 export { atomicWrite } from './atomic-write.js'
 export { withDeadline, DEADLINE_MISSED } from './deadline.js'
 // Extensions (experimental, apiVersion 1): the types an extension is written against.
@@ -984,7 +984,7 @@ export class Plur {
    * Load → mutate → save is only safe under mutual exclusion, and `save()`
    * replaces the whole corpus, so a lost race deletes committed rows. A store
    * that spans processes serializes itself (`PostgresAdapter`: advisory lock);
-   * otherwise fall back to the in-process mutex plus `O_EXCL` file lock.
+   * otherwise fall back to the in-process mutex plus the kernel lock and lock file.
    * @see AsyncPrimaryStore.withExclusiveAccess
    */
   /** @internal */ async _withStoreLock<T>(path: string, fn: () => Promise<T>, lockOptions?: AsyncLockOptions): Promise<T> {
