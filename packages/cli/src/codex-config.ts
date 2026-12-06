@@ -5,7 +5,7 @@ import { homedir } from 'os'
 import { parseTOML, getStaticTOMLValue, type AST } from 'toml-eslint-parser'
 import yaml from 'js-yaml'
 import { writeWithBackup } from '@plur-ai/core'
-import { codexConfigTomlPath, findMcpJsEntry, isOwnWin32CmdShimCommand, type McpServerEntry } from './mcp-config.js'
+import { codexConfigTomlPath, findMcpJsEntry, isOwnWin32CmdShimCommand, isPlurLaunch, MCP_JS_ENTRY, type McpServerEntry } from './mcp-config.js'
 import { olderOrEqual, version } from './lib/semver-order.js'
 export { olderOrEqual }
 
@@ -78,7 +78,7 @@ export function codexLaunchKind(entry: CodexEntry, cliVersion: string): 'upgrade
   const normalized = entry.command.replace(/\\/g, '/')
   const bin = join(homedir(), '.plur', 'bin', 'plur-mcp').replace(/\\/g, '/')
   if (args.length === 0 && (normalized === bin || isOwnWin32CmdShimCommand(entry.command))) return 'current'
-  if (/(^|[/\\])node(?:\.exe)?$/i.test(entry.command) && args.length === 1 && /[/\\]@plur-ai[/\\]mcp[/\\]dist[/\\]index\.js$/.test(args[0])) {
+  if (/(^|[/\\])node(?:\.exe)?$/i.test(entry.command) && args.length === 1 && MCP_JS_ENTRY.test(args[0].replace(/\\/g, '/'))) {
     // A version-manager switch can leave a valid path to an older installation.
     // Read metadata, never execute the old server to decide whether to replace it.
     try {
@@ -146,6 +146,35 @@ export function patchCodexEntry(text: string, values: Record<string, TomlValue>)
   for (const edit of edits.sort((a, b) => b.start - a.start)) output = output.slice(0, edit.start) + edit.text + output.slice(edit.end)
   document(output) // Validate the resulting whole document before writing it.
   return output
+}
+
+/** What PLUR or Codex itself writes into the table; `tools` holds Codex's per-tool approvals. */
+const OWN_CODEX_KEYS = new Set(['command', 'args', 'env_vars', 'enabled', 'tools'])
+
+/**
+ * The config without the `[mcp_servers.plur]` table, for `plur uninstall`:
+ * null when there is none, `custom` (unchanged) when it holds anything PLUR or
+ * Codex did not write there. Every other line keeps its bytes.
+ */
+export function removeCodexEntry(text: string): { text: string } | 'custom' | null {
+  const { ast, raw } = document(text)
+  if (raw === undefined) return null
+  if (!record(raw) || !isPlurLaunch(raw) || Object.keys(raw).some(k => !OWN_CODEX_KEYS.has(k))) return 'custom'
+  const tables = ast.body[0].body.filter((n): n is AST.TOMLTable => n.type === 'TOMLTable' && n.resolvedKey[0] === 'mcp_servers' && n.resolvedKey[1] === 'plur')
+  let out = text
+  for (const t of tables.reverse()) {
+    const [start, end] = t.range
+    if (ast.comments.some(c => c.range[0] >= start && c.range[1] <= end)) return 'custom'
+    const rest = out.slice(end)
+    const after = /^[ \t]*(?:\r?\n[ \t]*)*(?=\S|$)/.exec(rest)?.[0] ?? ''
+    // A comment on the table's last line is inside the block too.
+    if (rest[after.length] === '#' && !after.includes('\n')) return 'custom'
+    out = end + after.length < out.length
+      ? out.slice(0, start) + rest.slice(after.length)
+      : out.slice(0, start).replace(/(\r?\n)(?:[ \t]*\r?\n)+$/, '$1')
+  }
+  // Written some other way (an inline table, dotted keys): the user's own form.
+  return document(out).raw === undefined ? { text: out } : 'custom'
 }
 
 export function configuredTokenVariables(root: string): string[] {

@@ -21,6 +21,7 @@ import {
 } from '@plur-ai/gateway/harness'
 import { plurRoot } from '../lib/folder-gate.js'
 import { recordHookInstall } from '../lib/hook-runs.js'
+import { recordInitProject } from '../lib/init-projects.js'
 import { unsafeComponentUnder } from '../lib/no-follow-write.js'
 import {
   resolveFolderPolicy, loadFolderMap, setFolderEntry, folderMapPath, canonicalize,
@@ -521,7 +522,7 @@ export function windowsLauncher(nodeBin: string, entrypoint: string): string {
   return `@echo off\r\n${ascii ? '' : 'chcp 65001 >nul\r\n'}"${nodeBin}" "${entrypoint}" %*\r\n`
 }
 
-function bundledSkillsDir(): string | null {
+export function bundledSkillsDir(): string | null {
   // import.meta.url -> .../dist/commands/init.js, so skills are ../skills.
   const fromDist = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills')
   if (existsSync(fromDist)) return fromDist
@@ -848,6 +849,9 @@ function installDesktopMcp(args: string[]): string {
   return `registered in ${desktopPath}`
 }
 
+/** What `plur init --cursor` adds to a project's .gitignore: the rule files the hooks rewrite. */
+export const CURSOR_GITIGNORE_LINES = ['.cursor/rules/plur-context.mdc', '.cursor/rules/plur-reminder.mdc']
+
 function shouldSetupCursor(args: string[], cwd: string = process.cwd()): boolean {
   if (args.includes('--no-cursor')) return false
   if (args.includes('--cursor')) return true
@@ -972,7 +976,7 @@ function installCursor(cmd: string, root: string): string {
   // so they don't show up as untracked-file surprises in `git status` after
   // the first session.
   const gitignorePath = join(project, '.gitignore')
-  const gitignoreLines = ['.cursor/rules/plur-context.mdc', '.cursor/rules/plur-reminder.mdc']
+  const gitignoreLines = CURSOR_GITIGNORE_LINES
   let gitignoreStatus = `gitignored ${gitignoreLines.join(', ')}`
   // security audit 2026-11-06: a project-shipped .gitignore symlink is never followed.
   if (!unsafeComponentUnder(project, gitignorePath)) {
@@ -1473,6 +1477,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // from the old state.
   const projectConfigPath = installProjectConfig(args)
   const claude = shouldSetupClaude(args)
+  if (project || shouldSetupCursor(args)) recordInitProject(process.cwd())
 
   // Install local hook shim FIRST — hook commands depend on it
   const shim = installHookBinary()

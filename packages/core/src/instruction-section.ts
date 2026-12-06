@@ -380,6 +380,42 @@ export function upsertInstructionSection(
   return { content: (bom ? BOM : '') + text, status: 'upgraded', keptSections }
 }
 
+/**
+ * Take PLUR's sections out of a file, for `plur uninstall`. Only a section
+ * that is, line for line, a text PLUR shipped is removed; one the user wrote
+ * or edited stays and is counted. Every other line keeps its bytes. `content`
+ * is null when nothing but the title PLUR gives a new file is left.
+ */
+export function removeInstructionSections(
+  content: string,
+  opts: { heading: string; shipped: readonly string[]; titles?: readonly string[] },
+): { content: string | null; removed: number; keptSections: number } {
+  const bom = content.startsWith(BOM) ? BOM : ''
+  const lines = content.slice(bom.length).split('\n')
+  const { hidden } = hiddenLines(lines)
+  const shipped = opts.shipped.map(comparable).filter(s => s.length > 0)
+  const isBlank = (i: number) => norm(lines[i]) === ''
+  const found: Array<[start: number, end: number]> = []
+  let keptSections = 0
+  for (let i = 0; i < lines.length; i++) {
+    if (hidden[i] || norm(lines[i]) !== opts.heading.trim() || !/^ {0,3}#/.test(lines[i])) continue
+    const end = matchShipped(lines, i, shipped)
+    if (end >= 0) found.push([i, end])
+    else keptSections++
+  }
+  for (const [start, end] of found.reverse()) {
+    let after = end + 1
+    while (after < lines.length && isBlank(after)) after++
+    if (after < lines.length) { lines.splice(start, after - start); continue }
+    // The last thing in the file: the blank line before it came with it.
+    lines.splice(start, lines.length - start, '')
+    if (start > 1 && isBlank(start - 1)) lines.splice(start - 1, 1)
+  }
+  const text = lines.join('\n')
+  const empty = found.length > 0 && ['', ...(opts.titles ?? [])].includes(text.trim())
+  return { content: empty ? null : bom + text, removed: found.length, keptSections }
+}
+
 /** True when `content` is exactly one of the shipped texts, trailing whitespace and line endings aside. */
 export function isShippedText(content: string, shipped: readonly string[]): boolean {
   const got = comparable(content).join('\n')

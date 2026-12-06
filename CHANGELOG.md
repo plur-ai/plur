@@ -278,6 +278,12 @@
 - Clearer failures: an unreadable repository settings file, and a `.plur.yaml`
   that cannot be written, which now stops before anything else is installed
   (#1503).
+- **`plur uninstall`.** Takes PLUR out of Claude Code, Claude Desktop, Cursor,
+  Codex, Antigravity and opencode: its hooks, MCP entries, instruction sections,
+  skills and launchers, and nothing else. Your other settings keep their exact
+  text. Something you changed inside a PLUR entry is listed, not deleted.
+  Memories stay; `--purge-data` deletes them too, after listing them and asking
+  you at the terminal. `--dry-run` shows the plan.
 
 ## 0.24.1
 

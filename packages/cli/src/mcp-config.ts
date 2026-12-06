@@ -532,8 +532,8 @@ function sameWin32Path(a: string, b: string): boolean {
  * Is this the Windows node-form MCP entry `plur init` writes:
  * `{ command: <node.exe>, args: [<@plur-ai/mcp js entry>] }`? Scoped as
  * tightly as isOwnWin32CmdShimEntry: the command must be a `node`/`node.exe`
- * binary and the single argument must be an `@plur-ai/mcp/dist/index.js`
- * path, or the exact entry plur-mcp.meta.json recorded (the workspace
+ * binary and the single argument must be the js entry npm installs
+ * ({@link MCP_JS_ENTRY}), or the exact entry plur-mcp.meta.json recorded (the workspace
  * layout). Anything else — extra args, another script, another launcher — is
  * the user's own entry and is never rewritten.
  */
@@ -544,7 +544,7 @@ export function isOwnWin32NodeEntry(entry: McpServerEntry): boolean {
   const command = entry.command.replace(/\\/g, '/').replace(/"/g, '').toLowerCase()
   if (!/(^|\/)node(\.exe)?$/.test(command)) return false
   const script = args[0].replace(/\\/g, '/').replace(/"/g, '').toLowerCase()
-  if (script.endsWith('/@plur-ai/mcp/dist/index.js')) return true
+  if (MCP_JS_ENTRY.test(script)) return true
   const recorded = recordedMcpJsEntry()
   return recorded !== null && sameWin32Path(recorded, args[0])
 }
@@ -624,3 +624,27 @@ export function plurNpxPin(entry: McpServerEntry): string | null {
   if (tag === undefined || tag === 'latest') return 'latest'
   return /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(tag) ? tag : null
 }
+
+/**
+ * Does this entry launch PLUR's MCP server the way PLUR writes it, on any
+ * platform: the `plur-mcp` shim of this home, a node binary on the installed
+ * server's js entry, or an npx entry ({@link plurNpxPin})?
+ */
+export function isPlurLaunch(entry: { command?: unknown; args?: unknown }): boolean {
+  if (typeof entry.command !== 'string') return false
+  const args = Array.isArray(entry.args) ? entry.args : []
+  if (args.some(a => typeof a !== 'string')) return false
+  const norm = (p: string) => p.replace(/\\/g, '/').replace(/"/g, '')
+  const command = norm(entry.command)
+  const shim = norm(join(homedir(), '.plur', 'bin', 'plur-mcp'))
+  if (args.length === 0 && [shim, `${shim}.cmd`].includes(command)) return true
+  if (args.length === 1 && /(^|\/)node(\.exe)?$/i.test(command)) {
+    const script = norm(args[0] as string)
+    const recorded = recordedMcpJsEntry()
+    return MCP_JS_ENTRY.test(script) || (recorded !== null && norm(recorded) === script)
+  }
+  return plurNpxPin({ command: entry.command, args: args as string[] }) !== null
+}
+
+/** The MCP server's js entry as npm installs it: in @plur-ai/plur, or in the older @plur-ai/mcp. Forward slashes. */
+export const MCP_JS_ENTRY = /\/@plur-ai\/(?:plur\/)?mcp\/dist\/index\.js$/i
