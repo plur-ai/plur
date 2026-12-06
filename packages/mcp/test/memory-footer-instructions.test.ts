@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, readdirSync } from 'f
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { INSTRUCTIONS } from '../src/server.js'
-import { installClaudeMd } from '../src/index.js'
+import { installClaudeMd } from '../src/init-lib.js'
 
 /**
  * The MCP server instructions and the CLAUDE.md section `plur-mcp init`
@@ -99,7 +99,7 @@ describe('plur-mcp init CLAUDE.md section — memory footer rule', () => {
   })
 
   it('has no local copy of the section logic: it uses the one in @plur-ai/core', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'index.ts'), 'utf-8')
+    const src = readFileSync(join(__dirname, '..', 'src', 'init-lib.ts'), 'utf-8')
     expect(src).not.toMatch(/function upsertPlurSection/)
     expect(src).toMatch(/upsertInstructionSection/)
   })

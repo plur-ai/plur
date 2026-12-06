@@ -56,7 +56,8 @@ function revealFolder(path: string): void {
     : 'xdg-open'
   try {
     // The path is the store root the host resolved, never request input.
-    spawn(command, [path], { stdio: 'ignore', detached: true }).unref()
+    // A missing program arrives as an event; unhandled, it stops the server.
+    spawn(command, [path], { stdio: 'ignore', detached: true }).on('error', () => {}).unref()
   } catch {
     // No file manager. The path is on screen either way.
   }
