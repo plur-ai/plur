@@ -34,9 +34,21 @@
   folder it is opened in, it starts git by absolute path from a `PATH`
   directory outside that folder, and the folder's settings start no program
   (#1944).
-- **An empty `PLUR_PATH` means "not set" everywhere.** In the edit hook,
-  `plur-mcp packs`, the Claw commands, the folder checks and the remote-health
-  file it meant the current directory (#1423).
+- **An empty `PLUR_PATH` means "not set" everywhere.** For the
+  edit hook, the folder checks of the hooks and the remote-health file it
+  meant the current directory (#1423).
+- **PLUR cleans up after its own interrupted processes.** Opening a store
+  removes unfinished writes and lock files whose process is gone, migration
+  working copies older than a day, and snapshots that failed their checksum
+  after 30 days. Some of these were full copies of the store that a forget did
+  not reach (#1507, #1440, #1258). `plur doctor` and `plur_doctor` list what is
+  left.
+- **`plur doctor`, `plur_doctor` and `plur_status` say when migrations are
+  pending** ("schema 0 of 6 … Run: plur migrate up"), and doctor is then not
+  ok (#1170).
+- **`engram_count` is the number of memories on this machine**, in
+  `plur_status`, `plur status` and `status()`. Rows cached from team servers
+  are in `remote_cached_engram_count` (#1827).
 
 ### Owner-only commands
 

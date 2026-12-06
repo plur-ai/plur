@@ -71,6 +71,19 @@ describe('plur_doctor engram store check reports the local count (#1822)', () =>
     } finally { await client.close(); await server.close(); plur.close() }
   }, 30000)
 
+  it('plur_status counts local engrams, with the cached remote rows apart (#1827), and reports the schema (#1170)', async () => {
+    const { plur, client, server, call } = await fixture()
+    try {
+      await call('plur_session_start', { task: 'warm the remote cache' })
+      const status = await call('plur_status', {})
+      expect(status.engram_count).toBe(0)
+      expect(status.remote_cached_engram_count).toBe(REMOTE_ROWS)
+      expect(status.schema.ok).toBe(true)
+      const doctor = await call('plur_doctor', {})
+      expect(doctor.checks.find((c: any) => c.check === 'schema up to date')?.ok).toBe(true)
+    } finally { await client.close(); await server.close(); plur.close() }
+  }, 30000)
+
   it('a cold remote cache is reported as not loaded yet, not as an empty server', async () => {
     const { plur, client, server, call } = await fixture()
     try {

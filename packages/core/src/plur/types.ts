@@ -2,6 +2,7 @@ import { type InjectionEventCounts } from '../history.js'
 import { Plur } from '../index.js'
 import { type OutboxSummary } from '../outbox-health.js'
 import type { PlurConfig } from '../schemas/config.js'
+import { type StoreUpkeep } from '../store-upkeep.js'
 import { type ScopeMetadata } from '../schemas/scope-metadata.js'
 import { type DiscoveryStatus, type ScopeRejection } from '../server-discovery.js'
 import { DEFAULT_REMOTE_WRITE_TIMEOUT_MS } from './helpers.js'
@@ -42,27 +43,22 @@ export interface IndexSyncError {
 
 export interface StatusResult {
   /**
-   * Every non-retired engram this instance has loaded: the primary store,
-   * local path stores, installed packs AND whatever rows the remote (url)
-   * stores have cached in this process. The remote part is 0 until something
-   * warms those caches, so this number can change within one process.
-   * Use `local_engram_count` for a stable count of what is on this machine.
+   * The non-retired engrams on this machine: primary store, local path stores
+   * and installed packs. Does not depend on whether the remote caches are
+   * warm. Up to 0.24 it also counted the remote rows cached in this process.
    */
   engram_count: number
-  /**
-   * The engrams on this machine: primary store, local path stores and
-   * installed packs — `engram_count` without the remote stores' cached rows.
-   * Does not depend on whether the remote caches are warm.
-   * Computed after the same `domain` / `created_after` filters as `engram_count`.
-   */
+  /** The same number as `engram_count`, under the name 0.24 gave it. */
   local_engram_count: number
   /**
    * Rows the remote (url) stores have cached in this process. 0 until the
    * caches are warmed (session_start, warmRemoteCaches).
    * Computed after the same `domain` / `created_after` filters as `engram_count`,
-   * so `local_engram_count + remote_cached_engram_count === engram_count`.
+   * and not part of it.
    */
   remote_cached_engram_count: number
+  /** Schema version, files left by interrupted processes and config problems. Absent for a store that is not a YAML file. */
+  upkeep?: StoreUpkeep
   episode_count: number
   pack_count: number
   storage_root: string

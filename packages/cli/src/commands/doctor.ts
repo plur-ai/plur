@@ -35,7 +35,7 @@ import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
 import { inspectExtensions } from '@plur-ai/core'
 import yaml from 'js-yaml'
-import { computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
+import { computeContentHash, describeLeftovers, inspectStoreUpkeep, type StoreUpkeep, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
 import { readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
 import type { ServerStoreCheck } from '@plur-ai/core'
@@ -200,6 +200,12 @@ interface DoctorReport {
    * check); fix with `plur reindex-hashes --apply`.
    */
   staleContentHashes: number
+  /**
+   * Schema version, files left by interrupted processes and config problems:
+   * the report `plur_doctor` and `plur_status` show. A pending migration
+   * fails `overall`; the rest is advisory. Absent when it could not be made.
+   */
+  upkeep?: StoreUpkeep & { root: string }
   /**
    * Pins against the pinned share of the injection budget (overhaul D3).
    * Pins that do not fit are not loaded at injection; a pin is never dropped
@@ -569,6 +575,16 @@ function commandIsExecutableFile(path: string): boolean {
     return true
   } catch {
     return false
+  }
+}
+
+/** Absent when the store is not a YAML file here, or the report could not be made. */
+function readUpkeep(flags: GlobalFlags): DoctorReport['upkeep'] {
+  try {
+    const root = plurRoot(flags)
+    return { ...inspectStoreUpkeep(join(root, 'engrams.yaml'), join(root, 'config.yaml')), root }
+  } catch {
+    return undefined
   }
 }
 
@@ -1967,10 +1983,12 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       }
     } catch { /* doctor never fails on its own probe */ }
     const { unset: tokenEnvUnset, found: tokenEnvFound } = findTokenEnv(flags)
+    const upkeep = readUpkeep(flags)
     // Every check except the live handshake. The handshake then decides
     // between ok (reachable), fail (refused) and unverified (not run): a
     // connection the doctor did not check is never reported as ok.
     const staticChecksPass =
+      (upkeep?.schema.ok ?? true) &&
       folderMap === null &&
       serverStores.every(s => s.ok) && hookTrust.every(h => h.ok) &&
       hooksInstalled && mcpRegistered &&
@@ -2036,7 +2054,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
-      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), folderMap, overall, serverStores, hookTrust,
+      pgliteGemmaReembedNeeded, staleContentHashes, ...(upkeep ? { upkeep } : {}), pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), folderMap, overall, serverStores, hookTrust,
     }
   })
 }
@@ -2376,6 +2394,17 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     command('plur pin')
     outputText('   Ask which pins apply to every task (a proposal; changes nothing):')
     command('plur pin audit')
+  }
+
+  if (report.upkeep && !report.upkeep.schema.ok) {
+    outputText('')
+    outputText(`✗ Store schema: ${report.upkeep.schema.detail}`)
+    if (report.upkeep.schema.pending > 0) command('plur migrate up')
+  }
+  const leftovers = report.upkeep ? describeLeftovers(report.upkeep, report.upkeep.root) : null
+  if (leftovers) {
+    outputText('')
+    outputText(`⚠  ${leftovers}`)
   }
 
   if (report.staleContentHashes > 0) {

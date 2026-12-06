@@ -28,6 +28,7 @@ import { REMOTE_GUARD_BUDGET_MS, REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 import { type CollisionProbe } from './types.js'
 import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 import { scopeArg } from '../shell.js'
+import { tidyStoreFiles } from '../store-upkeep.js'
 
 export interface StoreIoMethods {
   /**
@@ -76,6 +77,10 @@ export interface StoreIoMethods {
 
   /** @internal */
   _autoPurgeLegacyTensions(startDir: string): Promise<void>
+
+  /** Tidy the files around the local stores this instance may write. Never throws. */
+  /** @internal */
+  _openingUpkeep(startDir: string): Promise<void>
 
   /**
    * Load engrams from primary store + all configured stores, with mtime-based caching.
@@ -352,6 +357,23 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
 
   backendSelection(): BackendSelection {
     return this._backendSelection
+  },
+
+  async _openingUpkeep(startDir: string): Promise<void> {
+    if (this._readonly) return
+    try {
+      // As for the purge below: no memory is touched from a folder where it is
+      // off, nor by an instance its caller binds to a remote-only folder.
+      if (this._startFolderOff(startDir)) return
+      await Promise.resolve()
+      if (this._boundFolder) return
+      await tidyStoreFiles(this.paths.engrams, { home: true })
+      for (const s of this.config.stores ?? []) {
+        if (s.path && !s.url && !s.readonly) await tidyStoreFiles(s.path)
+      }
+    } catch (err) {
+      logger.warning(`[plur] opening clean-up failed: ${(err as Error).message}`)
+    }
   },
 
   async _autoPurgeLegacyTensions(startDir: string): Promise<void> {

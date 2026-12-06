@@ -1,7 +1,7 @@
 import { existsSync, unlinkSync } from 'fs'
 import { join, dirname, resolve } from 'path'
 import { homedir } from 'os'
-import { plurRoot, Plur, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, serveMarkFields, serveMarkText } from '@plur-ai/core'
+import { plurRoot, describeLeftovers, Plur, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, serveMarkFields, serveMarkText } from '@plur-ai/core'
 import { folderMapAdvice } from './folder-map-advice.js'
 import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from './session-start-budget.js'
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
@@ -3136,7 +3136,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
               'as plur_admin { action: "<name>", args: {...} }; send { action: "help" } for the list. ' +
               'A name-lookup miss means a tool moved there, not that the MCP is down.',
           } : {}),
+          // The engrams on this machine; rows cached from team servers are counted apart.
           engram_count: status.engram_count,
+          remote_cached_engram_count: status.remote_cached_engram_count,
           episode_count: status.episode_count,
           pack_count: status.pack_count,
           storage_root: status.storage_root,
@@ -3154,6 +3156,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
             outcome_positive: 0,
             outcome_negative: 0,
           },
+          ...(status.upkeep ? { schema: status.upkeep.schema } : {}),
+          ...(status.upkeep && Object.keys(status.upkeep.leftovers).length > 0 ? { leftover_files: status.upkeep.leftovers } : {}),
+          ...(status.upkeep?.config.issues.length ? { config_issues: status.upkeep.config.issues } : {}),
           // Last background index/reembed failure — absent when healthy.
           ...(status.index_error ? { index_error: status.index_error } : {}),
           // Artifacts that could not be read, as core reports them; without
@@ -3448,6 +3453,18 @@ function getAllToolDefinitions(): ToolDefinition[] {
               ? `${status.remote_cached_engram_count} engrams from server scopes cached in this process (not stored in ${status.storage_root})`
               : 'server scopes not loaded yet in this process (0 cached); the server may still hold engrams',
           })
+        }
+        if (status.upkeep) {
+          const { schema, config } = status.upkeep
+          checks.push({ check: 'schema up to date', ok: schema.ok, detail: schema.detail })
+          if (!config.readable || config.issues.length > 0) {
+            checks.push({
+              check: 'config.yaml', ok: config.readable,
+              detail: config.issues.map(i => `${i.key}: ${i.reason} — ${i.effect}`).join('; '),
+            })
+          }
+          const files = describeLeftovers(status.upkeep, status.storage_root)
+          if (files) checks.push({ check: 'leftover files', ok: true, detail: files })
         }
         // When embeddings are explicitly disabled, mark the embedder check as
         // ok with a "disabled-on-purpose" detail. Hybrid search is then

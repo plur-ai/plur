@@ -40,6 +40,7 @@ import { detectPlurStorage, type PlurPaths } from './storage.js'
 import type { DegradedReason } from './types.js'
 export { engramContentFields, LEARN_CONTENT_FIELDS, LEARN_CONTEXT_FIELD_ROLES, learnContextContent } from './content-fields.js'
 export { ENTERPRISE_SETUP_COMMAND, enterpriseRecoveryHint } from './enterprise.js'
+export { inspectStoreUpkeep, describeLeftovers, type StoreUpkeep, type SchemaHealth, type LeftoverKind } from './store-upkeep.js'
 export { plurRoot } from './plur-home.js'
 export { probeGit, samePath, type GitProbeResult } from './git-probe.js'
 export { gitDefaultScope, loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from './git-origin.js'
@@ -979,12 +980,13 @@ export class Plur {
     if (this.config.embeddings?.enabled === false) {
       setEmbeddingsEnabled(false, 'embeddings disabled in config.yaml (embeddings.enabled = false)')
     }
-    // One-time auto-purge of tension false positives left by an older dedup
+    // Clean-up of what interrupted processes left beside the local stores, then
+    // a one-time auto-purge of tension false positives left by an older dedup
     // prompt that created conflicts, guarded by a sentinel file. A constructor
     // cannot await, and this must never take the constructor down, so callers
     // that need it finished await `ready()`.
     const startDir = options?.cwd || process.cwd()
-    this._readyPromise = this._autoPurgeLegacyTensions(startDir).catch((err: unknown) => {
+    this._readyPromise = this._openingUpkeep(startDir).then(() => this._autoPurgeLegacyTensions(startDir)).catch((err: unknown) => {
       logger.warning(`[plur] legacy tension auto-purge failed: ${(err as Error).message}`)
     })
   }

@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import { createHash, randomUUID } from 'node:crypto'
-import { join } from 'path'
+import { basename, dirname, join, resolve } from 'path'
 import { loadEngrams, saveEngrams, engramStoreEntries } from '../engrams.js'
 import { recordLastWritten } from '../backup.js'
 import { withLock } from '../file-lock.js'
@@ -95,6 +95,12 @@ function corpusHash(file: string): string | null {
   }
 }
 
+/** One spelling for one config file: relative, through a symlink, or with a trailing slash in the folder. */
+function realConfigPath(configPath: string): string {
+  const dir = dirname(resolve(configPath))
+  try { return join(fs.realpathSync(dir), basename(configPath)) } catch { return join(dir, basename(configPath)) }
+}
+
 /** Resolve an interrupted two-file commit without replaying transformations
  * or restoring stale bytes. Unrelated intervening edits require reconciliation.
  * Caller holds the corpus lock. */
@@ -106,7 +112,7 @@ function recoverMigration(engramsPath: string, configPath: string): void {
     throw err
   }
   const journal = JSON.parse(text)
-  if (!journal || journal.config !== configPath || typeof journal.after !== 'string' ||
+  if (!journal || typeof journal.config !== 'string' || realConfigPath(journal.config) !== realConfigPath(configPath) || typeof journal.after !== 'string' ||
       !(journal.before === null || typeof journal.before === 'string')) throw new Error('Invalid migration recovery journal')
   assertVersion(journal.version)
   const current = corpusHash(engramsPath)
@@ -160,7 +166,7 @@ function commitMigration(
   }
   const before = fs.existsSync(engramsPath) ? fs.readFileSync(engramsPath) : null
   const journalPath = `${engramsPath}.migration.json`
-  atomicWrite(journalPath, JSON.stringify({ config: configPath, before: before === null ? null : digest(before), after: digest(bytes), version }))
+  atomicWrite(journalPath, JSON.stringify({ config: resolve(configPath), before: before === null ? null : digest(before), after: digest(bytes), version }))
   atomicWrite(engramsPath, bytes)
   // A migration is a PLUR write: keep the backup gate's baseline in step.
   // The staged save above recorded the staging file's name.

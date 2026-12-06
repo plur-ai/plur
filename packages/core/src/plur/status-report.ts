@@ -12,6 +12,7 @@ import { gatherReceipt } from '../receipt-io.js'
 import type { Receipt } from '../receipt.js'
 import type { Engram } from '../schemas/engram.js'
 import type { Episode } from '../schemas/episode.js'
+import { inspectStoreUpkeep } from '../store-upkeep.js'
 import { engramDate } from '../tensions.js'
 import type {
     LearnContext,
@@ -437,7 +438,7 @@ Generate an improved version of the procedure that prevents this failure. Return
     const remoteCached = active.filter(e => (e as any)._fromRemoteStore === true).length
 
     return {
-      engram_count: active.length,
+      engram_count: active.length - remoteCached,
       local_engram_count: active.length - remoteCached,
       remote_cached_engram_count: remoteCached,
       episode_count: episodes.length,
@@ -460,6 +461,8 @@ Generate an improved version of the procedure that prevents this failure. Return
         }
       })()),
       history_events: readOr('history', () => countInjectionEvents(this.paths.root), undefined as any),
+      ...(this._primaryStore.kind === 'yaml' && !this._remoteOnly
+        ? { upkeep: readOr('upkeep', () => inspectStoreUpkeep(this._primaryStore.location ?? this.paths.engrams, this.paths.config), undefined) } : {}),
       ...(this._lastIndexError ? { index_error: this._lastIndexError } : {}),
       ...(Object.keys(storeErrors).length > 0 ? { store_errors: storeErrors } : {}),
       // Back-compat alias: the older name of `store_errors.packs`.
