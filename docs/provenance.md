@@ -224,8 +224,9 @@ await plur.learn('Migrations run before deploys', {
 })
 ```
 
-`asserted_by` takes any address. A local name, a Decentralized Identifier, or an
-identifier for a running process all work. The provenance standard treats an
+`asserted_by` takes any address. A local name, a Decentralized Identifier, an
+Agent Name Service name (`ans://v1.4.2.travel.example.com`), or an identifier for
+a running process all work. PLUR records the name; it does not look it up. The provenance standard treats an
 agent identifier as an ordinary address and does not care which kind.
 
 **PLUR never reads your operating system account for this.** That would put your

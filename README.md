@@ -486,12 +486,27 @@ All of it works offline by default:
 
 ```bash
 plur verify                                       # was the history edited outside PLUR?
-plur keys init && plur verify --signatures        # checkpoints signed with your own key
 plur manifest --session <id> --out session.json   # the memories one session had in context
 plur verify --manifest session.json               # MATCH / CHANGED / NOT AVAILABLE per memory
 ```
 
-Storing those session lists on Swarm is opt-in (`receipts.store: swarm` in `~/.plur/config.yaml`). The provenance gateway stores the list and its notary signs it, so anyone with the reference can check it. Nothing leaves your machine until you turn it on. The manifest carries ids and hashes, never memory text. Details: [docs/provenance.md](docs/provenance.md#proving-what-an-agent-had-in-mind-experimental).
+`<id>` is the `session_id` that `plur_session_start` returned. `plur verify` finds edits that leave the hashes as they were. Someone who recomputes every hash can only be caught by a checkpoint stored somewhere else.
+
+**Signing.** A key belongs to an identity, so set one first. A key signs the checkpoints made after it: those of `plur checkpoint` and of each session end.
+
+```bash
+plur identity local:you
+plur keys init && plur checkpoint && plur verify --signatures
+```
+
+**Storing session lists on Swarm is opt-in** (`receipts.store: swarm` in `~/.plur/config.yaml`). Nothing leaves your machine until you turn it on. Before you do:
+
+- Once it is on, every session end uploads that session's list, not only the ones you ask for.
+- Swarm is public. An upload never contains memory text. It does publish your configured identity, the session id, the time window, each memory's id, role and hash, and the session's checkpoint. Anyone who already has a memory's text and details can confirm that it is on the list.
+- A free upload lasts about a day.
+- Checking a list needs the memories it names. Someone who holds none of them gets "cannot verify", not a pass.
+
+**A provenance record for every save** comes from the `plur-provenance` extension, not from PLUR itself. Details: [docs/provenance.md](docs/provenance.md#proving-what-an-agent-had-in-mind-experimental).
 
 ## Syncing across devices
 
