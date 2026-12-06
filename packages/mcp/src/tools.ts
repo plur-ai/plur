@@ -1271,13 +1271,6 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
 
 export type ToolProfile = 'full' | 'lean' | 'cursor'
 
-// Cursor caps a workspace at ~40 MCP tools, so its profile exposes the day-to-day tools plus every
-// `destructiveHint: true` tool; everything else goes through plur_admin (14 core tools + plur_admin = 15).
-// Destructive tools are kept OUT of plur_admin's dispatch (enforced in the handler): its single static annotation
-// cannot signal per-action risk to clients that gate confirmations on annotations. Every tool that retires,
-// deletes or overwrites memory is destructive (forget, packs_uninstall, tensions_purge, tensions resolve,
-// validate_meta, report_failure); plur_rescope (leaves a copy) and plur_learn_batch (never overwrites) are not.
-// Exported so server.ts's plur://guide builds from this set instead of a second copy.
 /**
  * Tools that were removed, with what replaces them. A call to a removed name
  * (directly or through plur_admin) gets an answer that says exactly what to
@@ -1304,6 +1297,13 @@ export function removedToolAnswer(name: string): { error: string; success: false
   }
 }
 
+// Cursor caps a workspace at ~40 MCP tools, so its profile exposes the day-to-day tools plus every
+// `destructiveHint: true` tool; everything else goes through plur_admin (14 core tools + plur_admin = 15).
+// Destructive tools are kept OUT of plur_admin's dispatch (enforced in the handler): its single static annotation
+// cannot signal per-action risk to clients that gate confirmations on annotations. Every tool that retires,
+// deletes or overwrites memory is destructive (forget, packs_uninstall, tensions_purge, tensions resolve,
+// validate_meta, report_failure); plur_rescope (leaves a copy) and plur_learn_batch (never overwrites) are not.
+// Exported so server.ts's plur://guide builds from this set instead of a second copy.
 export const CURSOR_CORE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'plur_session_start',
   'plur_session_end',
