@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { getEmbedder, resolveEmbedderName } from './embedders/index.js'
 import { setEmbeddingsEnabled } from './embeddings.js'
+import { createHookRunner, type HookRunner } from './extensions/runner.js'
+import type { ExtensionRegistration, PlurExtension } from './extensions/types.js'
 import { logger } from './logger.js'
 import { configStoresMethods, type ConfigStoresMethods } from './plur/config-stores.js'
 import { discoveryMethods, type DiscoveryMethods } from './plur/discovery.js'
@@ -241,6 +243,13 @@ export { initActorKey, keyFingerprint, keysDirFor, keysRegistryPath, loadKeysReg
 export { withLock } from './file-lock.js'
 export { atomicWrite } from './atomic-write.js'
 export { withDeadline, DEADLINE_MISSED } from './deadline.js'
+// Extensions (experimental, apiVersion 1): the types an extension is written against.
+export type {
+  AfterServeEvent, AfterServeResult, AfterWriteEvent, AfterWriteOperation, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent,
+  BeforeWriteOperation, BeforeWriteResult, ExtensionHooks, ExtensionJob, ExtensionOperation, ExtensionRecord, ExtensionRecords,
+  ExtensionRegistration, ExtensionReport, ExtensionReportEntry, ExtensionsResult, FilterServedResult, HookContext, HookName,
+  JobContext, ObserverResult, OutcomeEvent, PlurExtension, RankItem, RankResult, ServeCriteria, ServedItem, ServeOperation, SetupContext,
+} from './extensions/types.js'
 export { hashStoreFile, verifyChain, type BreakReason, type ChainBreak, type ChainFork, type ChainVerifyOutcome, type ChainVerifyResult, type SignatureResult, type SignatureVerdict, type VerifyChainOptions } from './verify-chain.js'
 /**
  * Owner-only protection: `writeConfigFile` is how config.yaml is
@@ -564,6 +573,12 @@ export class Plur {
   }
   /** @internal */ _gitOrigins = new Map<string, { at: number; origin: OriginRead }>()
   /**
+   * The extension hook runner, or null when no extension is registered. With
+   * null, no operation takes a hook code path: every call site tests this one
+   * field and goes on as before.
+   */
+  /** @internal */ _hooks: HookRunner | null = null
+  /**
    * Set when bound to a `remote-only` folder: writes go only to its team scope
    * (or another writable team scope), and recall/inject read only that scope
    * plus installed packs. Null everywhere else.
@@ -638,6 +653,9 @@ export class Plur {
    * @param options.cwd Directory discovery walks up from (default cwd).
    * @param options.readonly Every mutation throws {@link ReadonlyStoreError};
    *   reads work, but recall's activation refresh is skipped.
+   * @param options.extensions Extensions to run, in the order their hooks
+   *   take effect (experimental). The caller has chosen the code, so there is
+   *   no approval step. Absent or empty: no hook machinery exists.
    */
   constructor(options?: {
     path?: string
@@ -665,7 +683,18 @@ export class Plur {
      * Claude Desktop extension's server passes (#1977).
      */
     remedyHost?: RemedyHost
+    /**
+     * Extensions, each given as itself or with the settings chosen for it
+     * (`{ extension, options, rank_cap }`). A name listed twice, a name core
+     * cannot use, or an unknown `apiVersion` throws here.
+     */
+    extensions?: ReadonlyArray<PlurExtension | ExtensionRegistration>
   }) {
+    // Hooks run outside the request's client-runtime scope, so a write an
+    // extension starts later is not recorded as the calling client's. They keep
+    // the folder binding of the call they run in: what an extension derives
+    // from a remote-only folder's memory stays under that folder's rule.
+    if (options?.extensions?.length) this._hooks = createHookRunner(options.extensions, { detachFrom: [Plur._clientRuntime] })
     this.paths = detectPlurStorage(options?.path)
     if (options?.remedyHost) this._remedyHost = options.remedyHost
     this._readonly = options?.readonly === true

@@ -23,6 +23,9 @@ anchors:
     kind: guarantee
     rule: An empty extension list builds no runner, so an engine without extensions takes no hook code path on save or read.
     tests:
+      - >-
+        packages/core/test/extensions/engine-zero-cost.test.ts::learn, recall and inject never reach the hook runner and
+        results gain no key
       - packages/core/test/extensions/runner.test.ts::an empty list makes no runner; a bad registration is refused
   packages/core/src/extensions/runner.ts#HookOperation.afterServe:
     kind: guarantee
@@ -145,6 +148,7 @@ anchors:
       0 to 1 is refused when the runner is built.
     tests:
       - packages/core/test/extensions/runner.test.ts::an empty list makes no runner; a bad registration is refused
+      - packages/core/test/extensions/engine-zero-cost.test.ts::a registration the runner refuses fails the constructor
   packages/core/src/extensions/runner.ts#HookRunner.asExtension:
     kind: guarantee
     rule: >-
@@ -170,6 +174,9 @@ anchors:
       - >-
         packages/core/test/extensions/runner.test.ts::detached() runs a job outside the listed contexts and hands back
         its value
+      - >-
+        packages/core/test/extensions/engine-isolation.test.ts::a write an afterWrite starts from a timer records no
+        client runtime, while the caller's own write does
   packages/core/src/extensions/types.ts#(module):
     kind: note
     why: Describes what an extension may do; the rules themselves are enforced in runner.ts and inventoried there.
