@@ -194,12 +194,12 @@ describe('a config.yaml that cannot be read at all (C3)', () => {
     expect(unrouted.scope).toBe('global')
     expect(unrouted.structured_data?._routed).toBeUndefined()
     expect((await plur.listStores()).slice(1)).toEqual([])
-    expect(plur.configStatus()).toBe('unreadable')
-    expect(plur.configIssues().map(i => i.key)).toEqual(['(file)'])
     const warning = lines.find(l => l.includes('0 stores loaded'))
     expect(warning).toBeDefined()
     expect(warning).toContain(file)
     expect(warning).toMatch(/routing (is )?off/)
+    expect(plur.configStatus()).toBe('unreadable')
+    expect(plur.configIssues().map(i => i.key)).toEqual(['(file)'])
 
     // Repaired: the same save is routed again, and the issue is gone.
     writeFileSync(file, GOOD)
