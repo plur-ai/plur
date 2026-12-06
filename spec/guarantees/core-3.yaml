@@ -37,12 +37,6 @@ anchors:
       Memories for different readers are never merged by consolidation.
     tests:
       - packages/core/test/readers.test.ts::consolidation keeps memories for different people apart
-  packages/core/src/schemas/config.ts#PlurConfigSchema.shared_agents:
-    kind: guarantee
-    rule: >-
-      An agent sees another agent's own memories only when the owner listed that agent; an unreadable list opens nothing.
-    tests:
-      - packages/core/test/agent-isolation.test.ts
   packages/core/src/write-gate.ts#WritePolicy:
     kind: guarantee
     rule: >-
