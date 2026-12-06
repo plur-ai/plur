@@ -1,7 +1,7 @@
 /**
  * `plur extensions`: install, approve, switch off and remove extensions.
  *
- * Only `run-jobs` loads extensions; every other subcommand works for one that
+ * Only `run-jobs`, `doctor`, `release` and `reject` load extensions; every other subcommand works for one that
  * hangs or throws. Every subcommand that changes something needs the owner at a
  * terminal (extension-owner.ts).
  */
@@ -10,7 +10,7 @@ import { homedir } from 'os'
 import { join, resolve } from 'path'
 import {
   approvalRequest, approveExtension, configureExtension, extensionInUse, extensionNameProblem, extensionRecords, extensionsDir, extensionsSwitchedOff, EXTENSIONS_ENV,
-  FileAppendLog, inspectExtensions, PERMISSIONS, purgeRecords, recordsFolder, recordStreams, removeExtension, setExtensionEnabled,
+  FileAppendLog, inspectExtensions, memoryRefusal, PERMISSIONS, purgeRecords, recordsFolder, recordStreams, removeExtension, setExtensionEnabled,
   type ApprovalRequest, type ExtensionPermission,
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
@@ -31,6 +31,9 @@ const USAGE = `Usage:
   plur extensions remove <name>
   plur extensions purge <name>
   plur extensions run-jobs [--name <name>] [--job <job>] [--scope <scope>]
+  plur extensions doctor
+  plur extensions pending
+  plur extensions release|reject <memory id>
   plur extensions records <name> [--kind <kind>] [--partition <key>] [--limit <n>]
 ${EXTENSIONS_ENV}=off starts PLUR without any extension.`
 
@@ -82,7 +85,7 @@ export async function run(args: string[], flags: GlobalFlags, ask: AskOwner = as
     if (json) outputJson({ success: true, ...data })
     else outputText(message)
   }
-  if (!['list', 'add', 'approve', 'disable', 'enable', 'remove', 'purge', 'records', 'run-jobs'].includes(sub) || rest.length > 0) return exit(1, USAGE)
+  if (!['list', 'add', 'approve', 'disable', 'enable', 'remove', 'purge', 'records', 'run-jobs', 'doctor', 'pending', 'release', 'reject'].includes(sub) || rest.length > 0) return exit(1, USAGE)
 
   if (sub === 'list') {
     if (target !== undefined) return exit(1, USAGE)
@@ -122,7 +125,62 @@ export async function run(args: string[], flags: GlobalFlags, ask: AskOwner = as
     return
   }
 
+  if (sub === 'doctor') {
+    // Loads the approved extensions to run their own checks, each within 2 seconds.
+    if (target !== undefined) return exit(1, USAGE)
+    const listed = existsSync(root) ? inspectExtensions(root) : []
+    const reads = listed.length > 0 && memoryRefusal({ root }) === null
+    const plur = reads ? createPlur(flags, { autoDiscover: false }) : null
+    const checks = plur ? await plur.extensionChecks() : []
+    const sections = plur ? await plur.extensionReceiptSections() : {}
+    const running = plur ? await plur.describeExtensions() : []
+    const held = plur ? await plur.heldDrafts() : []
+    const extensions = listed.map(e => ({
+      name: e.name, state: e.state, ...(e.reason ? { reason: e.reason } : {}), version: e.manifest?.version ?? e.approval?.version ?? null,
+      hooks: e.manifest?.hooks ?? [], jobs: running.find(r => r.name === e.name)?.jobs ?? [],
+      checks: checks.filter(c => c.extension === e.name).map(({ check, status, detail }) => ({ check, status, ...(detail ? { detail } : {}) })),
+      held: held.filter(h => h.held_by === e.name).length,
+      ...(sections[e.name] ? { receipt: sections[e.name] } : {}),
+    }))
+    const problems = plur?.extensionProblems() ?? []
+    if (checks.some(c => c.status === 'fail')) process.exitCode = 1
+    if (json) return outputJson({ extensions, problems, switched_off: extensionsSwitchedOff() })
+    if (extensions.length === 0) return outputText('No extensions.')
+    for (const e of extensions) {
+      outputText(`${e.name} ${e.version ?? '(no version)'}: ${e.state === 'approved' ? 'approved' : `not running, ${plain(e.reason ?? e.state)}`}`)
+      if (e.hooks.length) outputText(`  hooks: ${e.hooks.join(', ')}`)
+      for (const j of e.jobs) outputText(`  job ${j.name}${j.schedule ? ` (${plain(j.schedule)})` : ''}`)
+      for (const c of e.checks) outputText(`  ${c.status}: ${c.check}${c.detail ? `, ${plain(c.detail)}` : ''}`)
+      if (e.held) outputText(`  ${e.held} held for your review: plur extensions pending`)
+      if (e.receipt) outputText(`  says: ${plain(e.receipt)}`)
+    }
+    for (const p of problems) outputText(plain(p))
+    return
+  }
+
+  if (sub === 'pending') {
+    if (target !== undefined) return exit(1, USAGE)
+    const pending = await createPlur(flags, { autoDiscover: false }).heldDrafts()
+    if (json) return outputJson({ pending })
+    if (pending.length === 0) return outputText('Nothing is held for your review.')
+    for (const d of pending) outputText(`${d.id} (${d.scope}) held by ${d.held_by}: ${JSON.stringify(d.statement)}`)
+    return outputText('Keep one: plur extensions release <id>. Drop one: plur extensions reject <id>.')
+  }
+
   if (target === undefined) return exit(1, USAGE)
+  if (sub === 'release' || sub === 'reject') {
+    const plur = createPlur(flags)
+    const draft = (await plur.heldDrafts()).find(d => d.id === target)
+    if (!draft) return fail(`${target} is not a draft an extension holds. See: plur extensions pending`)
+    const answer = await ask({ what: `plur extensions ${sub}`, question: `${JSON.stringify(draft.statement)}\n  scope ${draft.scope}, held by the extension ${draft.held_by}\n\n${sub === 'release' ? 'Keep it as a memory, and send it if its scope is a team\'s' : 'Drop it'}? Type yes to continue: ` })
+    if (!answer.ok) return fail(answer.message)
+    if (sub === 'reject') {
+      await plur.forget(draft.id, `rejected by the owner (held by the extension ${draft.held_by})`)
+      return done(`Dropped ${draft.id}.`, { id: draft.id, released: false })
+    }
+    const { delivery } = await plur.releaseHeldDraft(draft.id, { ownerConfirmed: true })
+    return done(`${draft.id} is now a memory.${delivery ? ` Team delivery: ${delivery.outcome}${delivery.error ? `, ${plain(delivery.error)}` : ''}.` : ''}`, { id: draft.id, released: true, ...(delivery ? { delivery } : {}) })
+  }
   if (sub !== 'add') {
     const problem = extensionNameProblem(target)
     if (problem) return fail(`Cannot use this name: ${problem}.`)

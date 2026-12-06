@@ -1316,6 +1316,9 @@ const entrySafe = (value: string): string => collapseLineTerminators(String(valu
  */
 const metaSafe = (value: string): string => entrySafe(value).replace(/\s*\|\s*/g, ' ')
 
+/** How a label an extension gave a memory is written beside its scope. */
+export const EXTENSION_LABEL = (text: string): string => ` (label by the extension ${text})`
+
 /**
  * Says that a memory is a team server's or a pack's, so the agent does not
  * read it as the owner's own rule. From the loader's markers, not the row.
@@ -1324,7 +1327,8 @@ function sourceNote(engram: WireEngram): string {
   const m = engram as { _fromRemoteStore?: unknown; _pack?: unknown }
   const from = typeof m._pack === 'string' ? `the pack ${entrySafe(m._pack).slice(0, 64)}`
     : m._fromRemoteStore === true ? 'a team server' : null
-  return from ? ` (from ${from}, not a rule of the owner)` : ''
+  const label = (engram as { _extensionLabel?: unknown })._extensionLabel
+  return `${from ? ` (from ${from}, not a rule of the owner)` : ''}${typeof label === 'string' ? EXTENSION_LABEL(label) : ''}`
 }
 
 /**

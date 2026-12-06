@@ -1,3 +1,4 @@
+import { heldBy } from './write-pass.js'
 import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'
 import { resolve } from 'path'
 import { namespaceEngramId } from '../engrams.js'
@@ -331,6 +332,8 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     // be retried rather than leaving a resolved tension whose loser is alive.
     try {
       const winner = await this.rowForChange(winnerId)
+      // A draft an extension holds is released by the owner, not by picking it here.
+      if (winner && heldBy(winner) && winner.commitment === 'draft') throw new Error(`${winnerId} waits for the owner's review (held by the extension "${heldBy(winner)}"). The owner runs this in a terminal first: plur extensions release ${winnerId}`)
       if (winner && winner.commitment === 'draft' && winner.status === 'active') {
         if (!(await this.updateEngram({ ...winner, commitment: 'decided' }))) {
           throw new Error(`Cannot make the chosen memory ${winnerId} a normal memory (not found in a writable store)`)

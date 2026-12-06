@@ -39,8 +39,9 @@ export const COMMAND_ACCESS: Readonly<Record<string, CommandAccess>> = {
   // settings and diagnostics
   status: 'admin', doctor: 'admin', verify: 'admin', init: 'admin', folders: 'admin', trust: 'admin', untrust: 'admin',
   stores: 'admin', scopes: 'admin', remote: 'admin', 'init-remote': 'admin', login: 'admin',
-  // run-jobs runs extension code that may read and save memories
-  extensions: ['', 'list', 'add', 'approve', 'disable', 'enable', 'remove', 'purge', 'records'],
+  // run-jobs runs extension code that may read and save memories; pending,
+  // release and reject show held ones. doctor loads nothing where memory is off.
+  extensions: ['', 'list', 'add', 'approve', 'disable', 'enable', 'remove', 'purge', 'records', 'doctor'],
   identity: 'admin', keys: 'admin', '_embedder-probe': 'admin',
   // editor hooks
   'hook-inject': 'hook', 'hook-observe': 'hook', 'hook-learn-check': 'hook', 'hook-session-guard': 'hook',

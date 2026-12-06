@@ -298,7 +298,7 @@ export { withDeadline, DEADLINE_MISSED } from './deadline.js'
 // Extensions (experimental, apiVersion 1): the types an extension is written against.
 export type {
   AfterServeEvent, AfterServeResult, AfterWriteEvent, AfterWriteOperation, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent,
-  BeforeWriteOperation, BeforeWriteResult, CoInjection, ExtensionActivity, ExtensionLearnContext, ExtensionMemory, ExtensionMemoryReads, ExtensionMemoryUpdate, ExtensionOperationDefinition, MemoryPair, ExtensionHooks, ExtensionJob, ExtensionOperation, ExtensionRecord, ExtensionRecords,
+  BeforeWriteOperation, BeforeWriteResult, CheckContext, CoInjection, ExtensionCheck, PriorWork, SessionEndEvent, SessionEndResult, SessionStartEvent, SessionStartResult, ExtensionActivity, ExtensionLearnContext, ExtensionMemory, ExtensionMemoryReads, ExtensionMemoryUpdate, ExtensionOperationDefinition, MemoryPair, ExtensionHooks, ExtensionJob, ExtensionOperation, ExtensionRecord, ExtensionRecords,
   ExtensionRegistration, ExtensionReport, ExtensionReportEntry, ExtensionsResult, FilterServedResult, HookContext, HookName,
   JobContext, MigrateContext, ObserverResult, OutcomeEvent, PlurExtension, RankItem, RankResult, ServeCriteria, ServedItem, ServeOperation, SetupContext,
 } from './extensions/types.js'
@@ -315,7 +315,7 @@ export { extensionNameProblem } from './extensions/names.js'
 export { ExtensionRefusedError } from './extensions/refused.js'
 export { ExtensionNotAllowedError } from './extensions/memory.js'
 export { ExtensionLlmError } from './extensions/llm.js'
-export type { ExtensionDescription, ExtensionJobResult } from './plur/extensions.js'
+export type { ExtensionDescription, ExtensionJobResult, HeldDraft } from './plur/extensions.js'
 export { heldBy } from './plur/write-pass.js'
 export type { FeedbackOptions } from './plur/feedback-pin.js'
 export type { KeywordRecallResult } from './plur/recall.js'
@@ -660,6 +660,8 @@ export class Plur {
   /** @internal */ _noExtensions: string | null = null
   /** The extension whose write through PLUR is in progress, if any. */
   /** @internal */ static _extensionWriter = new AsyncLocalStorage<string>()
+  /** Set while the owner's release of a held draft is written: extensions are told, not asked. */
+  /** @internal */ static _ownerReview = new AsyncLocalStorage<true>()
   /** The model the host lends extensions (`ctx.llm`). */
   /** @internal */ _extensionLlmFunction: LlmFunction | undefined
   /** What extensions returned for a save, by the memory handed back. */
@@ -1072,6 +1074,11 @@ export class Plur {
 
   /** Who this instance writes for when a call names no actor. */
   get defaultActor(): PinActor | undefined { return this._defaultActor }
+
+  /** The extensions of this instance: what they offer, and asking one. */
+  get extensions(): { call: Plur['callExtension']; list: Plur['describeExtensions']; doctor: Plur['extensionChecks'] } {
+    return { call: (...args) => this.callExtension(...args), list: () => this.describeExtensions(), doctor: () => this.extensionChecks() }
+  }
 
   /** Where the user acts on this instance's next steps: a terminal (default) or the Claude Desktop extension. */
   get remedyHost(): RemedyHost { return this._remedyHost }

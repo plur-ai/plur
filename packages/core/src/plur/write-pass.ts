@@ -73,6 +73,7 @@ export class WritePass {
    * hold refuses.
    */
   async ask(operation: BeforeWriteOperation, row: Engram, options?: { hold?: boolean }): Promise<Engram> {
+    if ((this.plur.constructor as typeof Plur)._ownerReview.getStore()) return row
     const op = this.begin(operation, this.leftMs)
     const decision = await op.beforeWrite({ operation, engram: row })
     this.leftMs = Math.max(0, this.leftMs - op.spentMs)

@@ -10,7 +10,7 @@ import type { ExtensionPermission } from './package-tree.js'
 import type { Engram } from '../schemas/engram.js'
 
 /** The operations a hook can be called for. */
-export type ExtensionOperation = 'learn' | 'update' | 'forget' | 'pin' | 'promote' | 'feedback' | 'recall' | 'inject'
+export type ExtensionOperation = 'learn' | 'update' | 'forget' | 'pin' | 'promote' | 'feedback' | 'recall' | 'inject' | 'sessionEnd'
 
 /** The writes `beforeWrite` is asked about. A forget and a rating are not among them. */
 export type BeforeWriteOperation = 'learn' | 'update' | 'pin' | 'promote'
@@ -22,7 +22,7 @@ export type AfterWriteOperation = BeforeWriteOperation | 'forget' | 'feedback'
 export type ServeOperation = 'recall' | 'inject'
 
 /** The names of the hooks an extension may register. */
-export type HookName = 'beforeWrite' | 'afterWrite' | 'beforeServe' | 'rank' | 'filterServed' | 'afterServe' | 'outcome'
+export type HookName = 'beforeWrite' | 'afterWrite' | 'beforeServe' | 'rank' | 'filterServed' | 'afterServe' | 'outcome' | 'sessionStart' | 'sessionEnd'
 
 /** One line of an extension's own records. */
 export interface ExtensionRecord {
@@ -126,12 +126,23 @@ export interface HookContext {
   remoteOnly: boolean
   /** The session this belongs to, when the caller named one. */
   session?: string
+  /**
+   * What extensions listed before this one did in the same call: the data each
+   * returned, and how it narrowed a search. A copy.
+   */
+  prior: Readonly<Record<string, PriorWork>>
   records: ExtensionRecords
   /** Reading memories. Needs the permission `memory-text`. */
   memory: ExtensionMemoryReads
   /** When this hook's time limit ends (epoch milliseconds), and how long is left. */
   deadline: { at: number; remainingMs(): number }
   log: { warn(msg: string): void; info(msg: string): void }
+}
+
+/** What an earlier extension did in the same call. */
+export interface PriorWork {
+  data?: unknown
+  narrowed?: { query?: string; scopes?: readonly string[]; limit?: number; criteria?: ServeCriteria }
 }
 
 /** What `setup` receives when core loads the extension. */
@@ -146,7 +157,7 @@ export interface MigrateContext extends SetupContext {
 }
 
 /** What a job or an operation receives: a hook's context with write access, and without a hooked operation. */
-export interface JobContext extends Omit<HookContext, 'operation' | 'memory'> {
+export interface JobContext extends Omit<HookContext, 'operation' | 'memory' | 'prior'> {
   memory: ExtensionMemory
   /**
    * Ask the model the host supplies. Needs the permission `model-calls`.
@@ -283,6 +294,8 @@ export interface AfterServeEvent {
 }
 
 export interface AfterServeResult extends ObserverResult {
+  /** A short label for an item being served, by id: at most 24 letters, digits, spaces, "-" or "_". Shown beside it, under the extension's name. */
+  labels?: Record<string, string>
   /** A short block of text for the model, at most 1,000 characters. */
   context?: string
 }
@@ -294,6 +307,27 @@ export interface OutcomeEvent {
   source: string
   /** What the caller said about the outcome: a value, a channel, a baseline, who judged. Not read or stored by core. */
   payload?: unknown
+}
+
+// ── Sessions ──────────────────────────────────────────────────────────────
+
+export interface SessionStartEvent {
+  /** What the session is about, as its first injection was asked. */
+  task: string
+}
+
+export interface SessionStartResult extends ObserverResult {
+  /** Text for the first injection of the session, in the same share of its budget as `beforeServe`'s. */
+  context?: string
+}
+
+export interface SessionEndEvent {
+  summary: string
+}
+
+export interface SessionEndResult extends ObserverResult {
+  /** Memories to save as drafts for the owner's review, at most 5. Needs the permission `write-memories`. */
+  propose?: Array<{ statement: string } & ExtensionLearnContext>
 }
 
 // ── The extension ─────────────────────────────────────────────────────────
@@ -308,6 +342,8 @@ export interface ExtensionHooks {
   filterServed?(items: readonly ServedItem[], ctx: HookContext): MaybePromise<FilterServedResult | void>
   afterServe?(event: AfterServeEvent, ctx: HookContext): MaybePromise<AfterServeResult | void>
   outcome?(event: OutcomeEvent, ctx: HookContext): MaybePromise<void>
+  sessionStart?(event: SessionStartEvent, ctx: HookContext): MaybePromise<SessionStartResult | void>
+  sessionEnd?(event: SessionEndEvent, ctx: HookContext): MaybePromise<SessionEndResult | void>
 }
 
 export interface PlurExtension {
@@ -336,6 +372,18 @@ export interface PlurExtension {
   beforeServeMode?: 'shape' | 'policy'
   jobs?: ExtensionJob[]
   operations?: Record<string, ExtensionOperationDefinition>
+  /** Checks `plur doctor` shows: is a source reachable, did the job run. */
+  checks?: ExtensionCheck[]
+  /** A few words for the receipt, at most 300 characters on one line: an advice-taken rate, what a loop learned. */
+  receipt?(ctx: CheckContext): MaybePromise<string | void>
+}
+
+/** What a check or a receipt section receives: it reads, and changes nothing. */
+export type CheckContext = Omit<JobContext, 'memory' | 'llm'> & { memory: ExtensionMemoryReads }
+
+export interface ExtensionCheck {
+  name: string
+  run(ctx: CheckContext): MaybePromise<{ status: 'ok' | 'warn' | 'fail'; detail?: string }>
 }
 
 /** An extension together with the settings its user chose for it. */
@@ -382,6 +430,8 @@ export interface ExtensionReport {
   added?: ExtensionReportEntry[]
   /** Recall only: text extensions offered for the model. An injection puts it in its block instead. */
   context?: Array<{ extension: string; text: string }>
+  /** Labels extensions gave to served items, by memory id. */
+  labels?: Record<string, { extension: string; label: string }>
 }
 
 /** What one extension did, as counts. What the session receipt adds up. */

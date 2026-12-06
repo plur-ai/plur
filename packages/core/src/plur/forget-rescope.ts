@@ -1,3 +1,4 @@
+import { heldBy } from './write-pass.js'
 import { withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import type { WritePass } from './write-pass.js'
@@ -574,6 +575,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           const storedPrivate = isStoredPrivate(row)
           if (storedPrivate && opts?.includePrivate !== true) {
             results.set(id, { id, outcome: 'skipped_private', ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
+          }
+          if (row.commitment === 'draft' && heldBy(row) !== undefined) {
+            results.set(id, { id, outcome: 'failed', error: `The extension "${heldBy(row)}" holds this for the owner's review. The owner runs this in a terminal: plur extensions release ${id}` }); return
           }
           const entry = this._remoteWriteEntry(row.scope)
           if (!entry) throw new Error('This memory has no unambiguous writable server destination')

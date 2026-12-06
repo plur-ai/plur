@@ -4,7 +4,7 @@
  * its own process and loads the extension itself.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,7 +23,7 @@ beforeEach(() => {
   mkdirSync(root, { mode: 0o700 }); mkdirSync(work)
   writeFileSync(join(root, 'config.yaml'), 'backend: yaml\nembeddings:\n  enabled: false\n', { mode: 0o600 })
   folder('on')
-  env = { ...process.env, HOME: home, USERPROFILE: home, PLUR_PATH: root, PLUR_DISABLE_EMBEDDINGS: '1', PLUR_REMOTE_RECALL: 'off', PLUR_NO_UPDATE_CHECK: '1' }
+  env = { ...process.env, HOME: home, USERPROFILE: home, TMPDIR: home, TEMP: home, TMP: home, PLUR_PATH: root, PLUR_DISABLE_EMBEDDINGS: '1', PLUR_REMOTE_RECALL: 'off', PLUR_NO_UPDATE_CHECK: '1' }
   for (const k of ['PLUR_EXTENSIONS', 'PLUR_LLM_CMD', 'PLUR_BACKEND']) delete env[k]
   installFake(root, {
     name: 'router',
@@ -39,6 +39,8 @@ export default { apiVersion: 1, name: 'router', version: '1.0.0',
     async outcome(e, ctx) { await ctx.records.append('outcome', { signal: e.signal, payload: e.payload }) },
   },
   operations: { stats: { description: 'How it went', async run(args, ctx) { return { asked: args.day, outcomes: (await ctx.records.list('outcome')).length } } } },
+  checks: [{ name: 'source', run: () => ({ status: 'warn', detail: 'source is slow' }) }],
+  receipt: () => 'advice taken 3 of 4',
   jobs: [{ name: 'nightly', schedule: '0 3 * * *', async run(ctx) { const m = await ctx.memory.learn('Saved by the nightly job about herons', { scope: 'global' }); return { saved: m.id, model: await ctx.llm('merge?') } } }],
 }\n`,
   })
@@ -107,7 +109,7 @@ describe('an approved extension from config.yaml', () => {
     approveFake(root, 'router')
     await json('learn', DEPLOY, '--scope', 'global')
     const r = await run(['hook-inject'], JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'e2e', prompt: 'how do database migrations and deploys go', cwd: work }))
-    expect(r.out).toContain(DEPLOY)
+    expect(r.out, r.err).toContain(DEPLOY)
     expect(JSON.parse(r.out).hookSpecificOutput.additionalContext).toContain('Note from the extension "router" (not a memory):\n> route with care')
   }, 60_000)
 
@@ -123,12 +125,35 @@ describe('an approved extension from config.yaml', () => {
   }, 60_000)
 })
 
+describe('what the owner sees', () => {
+  it('doctor runs its checks and counts what it holds; only the owner releases that', async () => {
+    approveFake(root, 'router')
+    const saved = JSON.parse((await run(['extensions', 'run-jobs', '--json'], '', { PLUR_LLM_CMD: `${JSON.stringify(process.execPath)} -e "process.stdout.write('yes')"` })).out).jobs[0].answer.saved
+    expect((await json('extensions', 'pending')).pending).toMatchObject([{ id: saved, held_by: 'router' }])
+    expect((await json('doctor', '--no-handshake')).extensions).toMatchObject([{ name: 'router', state: 'approved', held: 1, hooks: expect.arrayContaining(['beforeWrite']), jobs: [{ name: 'nightly' }], checks: [{ check: 'source', status: 'warn', detail: 'source is slow' }], receipt: 'advice taken 3 of 4' }])
+    for (const how of ['release', 'reject']) expect((await run(['extensions', how, saved], 'yes\n')).code).toBe(1)
+    expect((await json('extensions', 'pending')).pending).toHaveLength(1)
+  }, 90_000)
+
+  it.skipIf(process.platform === 'win32' || spawnSync('python3', ['--version']).status !== 0)('a Python caller passes hints and gets its data', async () => {
+    approveFake(root, 'router')
+    await json('learn', DEPLOY, '--scope', 'global')
+    const cli = join(home, 'plur')
+    writeFileSync(cli, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI)} "$@"\n`, { mode: 0o755 })
+    const code = `import json\nfrom plur_ai import Plur\np = Plur(binary=${JSON.stringify(cli)})\nprint(json.dumps([p.inject("database migrations", hints={"shape": "lookup"})["extensions"], [e["name"] for e in p.extensions.list()], p.extensions.call("router", "stats", {"day": 5}), p.extensions.doctor()["extensions"][0]["checks"][0]["status"]]))`
+    const r = spawnSync('python3', ['-c', code], { cwd: work, env: { ...env, PYTHONPATH: join(__dirname, '../../python') }, encoding: 'utf8' })
+    expect(r.stderr).toBe('')
+    expect(JSON.parse(r.stdout)).toMatchObject([{ router: { tier: 'fast' } }, ['router'], { asked: 5, outcomes: 0 }, 'warn'])
+  }, 60_000)
+})
+
 describe('its code is not loaded at all', () => {
   const everywhere = async (extra: NodeJS.ProcessEnv = {}) => {
     await run(['learn', DEPLOY, '--scope', 'global'], '', extra)
     await run(['hook-inject'], JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'e2e', prompt: 'database migrations', cwd: work }), extra)
     await run(['extensions', 'run-jobs'], '', extra)
     await run(['ext', 'router', 'stats'], '', extra)
+    await run(['extensions', 'doctor'], '', extra)
     await withServer(async call => { await call('plur_recall', { query: 'migrations' }); await call('plur_extension', { name: 'router', operation: 'stats' }) }, extra)
   }
   it('before it is approved', async () => { await everywhere(); expect(loads()).toBe(0) }, 90_000)

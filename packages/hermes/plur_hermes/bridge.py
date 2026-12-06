@@ -258,6 +258,23 @@ def _kill_process_group(proc: subprocess.Popen) -> None:
             continue
 
 
+def _hints(hints: dict[str, Any] | None) -> list[str]:
+    """``--hint key=value`` per hint. The CLI reads a value as JSON when it can,
+    so text that looks like JSON ("3") is quoted to stay text."""
+    out: list[str] = []
+    for key, value in (hints or {}).items():
+        if not key or key.startswith("-") or "=" in key:
+            raise ValueError(f"not a usable hint name: {key!r}")
+        text = json.dumps(value)
+        if isinstance(value, str):
+            try:
+                json.loads(value)
+            except ValueError:
+                text = value
+        out += ["--hint", f"{key}={text}"]
+    return out
+
+
 class PlurBridge:
     """Manages subprocess calls to the plur CLI."""
 
@@ -494,7 +511,7 @@ class PlurBridge:
               abstract: str | None = None,
               derived_from: str | None = None,
               claim_class: str | None = None,
-              force: bool = False) -> dict:
+              force: bool = False, hints: dict[str, Any] | None = None) -> dict:
         needle = statement.strip().casefold()
         key = self._cache_key(needle, scope) if needle else ""
 
@@ -551,6 +568,7 @@ class PlurBridge:
         # security audit 2026-11-06: harvesters pass "inferred" so core's injection refusal applies
         if claim_class:
             args.extend(["--claim-class", _flag_value("claim_class", claim_class)])
+        args.extend(_hints(hints))
         result = self.call("learn", args, stdin=statement if via_stdin else None)
         if result == _SAFE_RESPONSE:
             # call() collapses an exhausted timeout into the read-path safe
@@ -590,12 +608,13 @@ class PlurBridge:
                 return {"id": engram.get("id"), "statement": engram.get("statement")}
         return None
 
-    def recall(self, query: str, limit: int = 10, fast: bool = False) -> dict:
+    def recall(self, query: str, limit: int = 10, fast: bool = False,
+               hints: dict[str, Any] | None = None) -> dict:
         # A query is data (formal R2 follow-up): one that begins with "-" could
         # be read as a flag, so it travels after "--", which `plur recall`
         # honours. Every other query keeps its argv shape.
         flag_like = query.lstrip().startswith("-")
-        args = ([] if flag_like else [query]) + ["--limit", str(limit)]
+        args = ([] if flag_like else [query]) + ["--limit", str(limit)] + _hints(hints)
         if fast:
             args.append("--fast")
         if flag_like:
@@ -603,7 +622,7 @@ class PlurBridge:
         return self.call("recall", args)
 
     def inject(self, task: str, budget: int | None = None, fast: bool = True,
-               pins: bool = True) -> dict:
+               pins: bool = True, hints: dict[str, Any] | None = None) -> dict:
         # No budget: no --budget flag, so the CLI uses config.yaml
         # injection_budget (default 4000), the same budget as every harness
         # (#2001). pins=False adds --no-pins: the context already holds them.
@@ -620,6 +639,7 @@ class PlurBridge:
             args.append("--fast")
         if not pins:
             args.append("--no-pins")
+        args += _hints(hints)
         if flag_like:
             args += ["--", task]
         # Short timeout, no retries — inject runs on the pre-LLM blocking path.
@@ -655,14 +675,26 @@ class PlurBridge:
         return self.call("forget", args)
 
     def feedback(self, id: str | None = None, signal: str | None = None,
-                 batch: list[tuple[str, str]] | None = None) -> dict:
+                 batch: list[tuple[str, str]] | None = None,
+                 hints: dict[str, Any] | None = None) -> dict:
         if batch:
-            args = ["--batch", json.dumps([{"id": eid, "signal": sig} for eid, sig in batch])]
+            args = ["--batch", json.dumps([{"id": eid, "signal": sig} for eid, sig in batch])] + _hints(hints)
             return self.call("feedback", args)
         if not id or not signal:
             raise PlurBridgeError("feedback() requires id and signal, or batch parameter")
         # security audit 2026-11-06: feedback/promote do not honour "--", so flag-like values are refused
-        return self.call("feedback", [_flag_value("id", id), _flag_value("signal", signal)])
+        return self.call("feedback", [_flag_value("id", id), _flag_value("signal", signal)] + _hints(hints))
+
+    def extensions_list(self) -> dict:
+        return self.call("extensions", ["list"])
+
+    def extensions_doctor(self) -> dict:
+        return self.call("extensions", ["doctor"])
+
+    def extension_call(self, name: str, operation: str, args: dict[str, Any] | None = None) -> dict:
+        """Ask an installed extension to do something it offers."""
+        return self.call("ext", [_flag_value("name", name), _flag_value("operation", operation),
+                                 "--args", json.dumps(args or {})], retries=0)
 
     def promote(self, id: str) -> dict:
         return self.call("promote", [_flag_value("id", id)])

@@ -72,6 +72,8 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
     ["extensions add <package>", "Install one without running it; then: extensions approve <name>"],
     ["extensions disable <name>", "Switch one off; also: enable, remove, purge, records"],
     ["extensions run-jobs", "Run the extensions' jobs once (for your scheduler; PLUR starts none itself)"],
+    ["extensions pending", "Memories an extension holds for your review; then release or reject <id>"],
+    ["extensions doctor", "What each extension does, its own checks, and what went wrong"],
     ["ext <name> <operation>", "Ask an extension to do something it offers (ext alone lists them)"],
     ["rerank-eval", "Per-store reranker self-eval gate (advisory)", "[--reranker <name>] [--sample N] [--seed N] [--force]"],
   ]],
