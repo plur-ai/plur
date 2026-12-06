@@ -142,6 +142,15 @@ describe('claw CLI — learn/recall/forget subcommands (item 5)', () => {
       expect(lines.join('')).toContain(`Forgot: ${engId}`)
     })
 
+    it('refuses a locked memory without the owner at a terminal', async () => {
+      const plur = new Plur({ path: plurPath })
+      const { id } = await plur.learn('Never push to main', { scope: 'global', commitment: 'locked' })
+      const errors: string[] = []
+      expect(await runForget([id], { plurPath, out: () => {}, err: s => errors.push(s) })).toBe(1)
+      expect(errors.join('')).toContain(`forget ${id}`)
+      expect((await new Plur({ path: plurPath }).getById(id))?.status).toBe('active')
+    })
+
     it('one forget removes a memory that was saved several times', async () => {
       const fact = 'Staging deploys go through the blue pipeline'
       let engId = ''

@@ -20,6 +20,8 @@ export interface QueuedWrite extends FailureRecord {
   attempt_count: number
   last_error: string
   last_token_fp?: string
+  /** The server the last attempt was for. */
+  last_url?: string
   /** Unique per logical write, stable across its retries. */
   idempotency_key?: string
   /** The request body this key belongs to, the server it was built for, and a hash of the content it was built from. */
@@ -89,6 +91,21 @@ export function sameServer(a: string, b: string): boolean {
   return normalizeEndpointUrl(a) === normalizeEndpointUrl(b)
 }
 
+/** The same server, also after its url was corrected from http to https. */
+export function sameServerCorrected(before: string, now: string): boolean {
+  if (sameServer(before, now)) return true
+  try {
+    const a = new URL(normalizeEndpointUrl(before))
+    const b = new URL(normalizeEndpointUrl(now))
+    return a.protocol === 'http:' && b.protocol === 'https:' && a.hostname === b.hostname && a.pathname === b.pathname
+  } catch { return false }
+}
+
+/** The last attempt failed on the store's address, and the address has been changed since. */
+export function addressCorrected(write: Pick<QueuedWrite, 'last_failure' | 'last_url'>, url: string | undefined): boolean {
+  return write.last_failure === 'local' && !!write.last_url && !!url && !sameServer(write.last_url, url)
+}
+
 /**
  * The body to send to `url`, or undefined when one has to be built. Content
  * that changed without a new key (a pin, a raised commitment) goes out only if
@@ -126,11 +143,12 @@ export function reviseWrite(write: QueuedWrite, moved: boolean): QueuedWrite {
  * Record a failed attempt. A refusal says this send did not land, and nothing
  * about the ones before it: `earlierSend` says whether one of those may have.
  */
-export function recordAttempt(write: QueuedWrite, failure: RemoteFailure, at: string, tokenFp: string | undefined, earlierSend: boolean): void {
+export function recordAttempt(write: QueuedWrite, failure: RemoteFailure, at: string, tokenFp: string | undefined, url: string | undefined, earlierSend: boolean): void {
   write.outcome_unknown = earlierSend || FAILURE_POLICY[failure.kind].outcomeUnknown === true
   write.last_attempt = at
   write.attempt_count += 1
   write.last_token_fp = tokenFp
+  if (url !== undefined) write.last_url = normalizeEndpointUrl(url)
   recordFailure(write, failure)
 }
 

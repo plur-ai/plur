@@ -77,12 +77,25 @@ export async function runForget(
     err('Usage: claw forget <engram-id>\n')
     return 1
   }
-  const { Plur } = await import('@plur-ai/core')
+  const { Plur, confirmOwner, isLockedMemoryError } = await import('@plur-ai/core')
   const plurPath = opts.plurPath ?? process.env.PLUR_PATH ?? join(homedir(), '.plur')
   const plur = new Plur({ path: plurPath })
   // force: an explicit forget by the user, like `plur forget` and MCP plur_forget.
   // Without it a memory saved several times only loses one count and stays active.
-  await plur.forget(id, undefined, { force: true })
+  try {
+    await plur.forget(id, undefined, { force: true })
+  } catch (e) {
+    if (!isLockedMemoryError(e)) throw e
+    const answer = await confirmOwner({
+      what: `Forgetting ${id}`, because: 'the memory is locked', byHand: `Run this yourself in a terminal: ${e.command}`,
+      question: `${id} is locked. Forget it? Type yes to continue: `,
+    })
+    if (!answer.confirmed) {
+      err(`${answer.reason === 'refused' ? answer.refusal.message : `${id} is locked and was not forgotten: not confirmed.`}\n`)
+      return 1
+    }
+    await plur.forget(id, undefined, { force: true, ownerConfirmed: true })
+  }
   out(`Forgot: ${id}\n`)
   return 0
 }

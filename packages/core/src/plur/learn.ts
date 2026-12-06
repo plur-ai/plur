@@ -1,3 +1,4 @@
+import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'
 import type { LearnAsyncDeps } from '../learn-async.js'
 import { randomUUID } from 'crypto'
 import { computeContentHash } from '../content-hash.js'
@@ -39,7 +40,11 @@ import { KIND_TO_MEMORY_CLASS, validateLearnStructuredData } from '../enrich.js'
 import { buildPinRequest } from '../pin-policy.js'
 import { scopeArg } from '../shell.js'
 export interface LearnMethods {
-  learn(statement: string, context?: LearnContext): Promise<Engram>
+  /** Refuse a save that names a locked memory in `supersedes`, unless the owner confirmed it. */
+  /** @internal */
+  _refuseLockedSupersede(ids: readonly string[], rows: Engram[], options?: OwnerConfirmedOption): void
+
+  learn(statement: string, context?: LearnContext, options?: OwnerConfirmedOption): Promise<Engram>
 
   /**
    * Async learn returning the canonical engram: server-assigned id for remote-routed writes (the sync `learn()`
@@ -123,7 +128,16 @@ export interface LearnMethods {
 }
 
 export const learnMethods: LearnMethods & ThisType<Plur> = {
-  async learn(statement: string, context?: LearnContext): Promise<Engram> {
+  _refuseLockedSupersede(ids: readonly string[], rows: Engram[], options?: OwnerConfirmedOption): void {
+    if (options?.ownerConfirmed === true) return
+    for (const id of ids) {
+      if (!rows.some(e => e.id === id && isOwnerLocked(e))) continue
+      throw lockedMemoryError(id, 'replacing it with a new memory', ['learn', { placeholder: '<statement>' }, '--supersedes', id],
+        this.paths.root, 'plur learn <statement> --supersedes <id>')
+    }
+  },
+
+  async learn(statement: string, context?: LearnContext, options?: OwnerConfirmedOption): Promise<Engram> {
     this._assertWritable()
     context = this._withRuntimeAttribution(context)
     // The write gate runs first; an extension's write hook attaches after it and sees normalised text.
@@ -155,6 +169,11 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         : canDelegate
           ? await this._loadSecondaryAndPacks()
           : await this._loadAllEngrams()
+
+      if (context?.supersedes?.length && !context.supersedes_unless_locked) {
+        const own = canDelegate ? await ps.loadByIds!(context.supersedes) : engrams
+        this._refuseLockedSupersede(context.supersedes, [...own, ...allEngrams], options)
+      }
 
       // Content hash fast-path dedup (scope-aware). On dedup hit, mutate:
       // increment write_count, append source.
@@ -408,7 +427,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                 if (target?.structured_data?._outbox?.idempotency_key === pushKey) {
                   // A flush may have sent it first: it recorded that, or died and left its claim.
                   const earlierSend = claim.tookOver === true || target.structured_data._outbox.attempt_count > 0
-                  recordAttempt(target.structured_data._outbox, classifyRemoteFailure(err), now, attemptedTokenFp, earlierSend)
+                  recordAttempt(target.structured_data._outbox, classifyRemoteFailure(err), now, attemptedTokenFp, remoteDriver.endpointUrl, earlierSend)
                   target.structured_data._outbox.last_error = (err as Error).message
                   // Incremental write: only the outbox bookkeeping changed.
                   await this._updateEngrams(fresh, [target as Engram])
@@ -648,7 +667,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // Local route — sync learn() owns dedup, build, write, history. learn()'s
       // own guard sees the already-demoted (local) context and no-ops, so the
       // demotion marker is stamped here for the learnRouted-demoted case.
-      const engram = await this.learn(statement, context)
+      const engram = await this.learn(statement, context, { ownerConfirmed: options?.ownerConfirmed })
       if (guarded.demotion) {
         ;(engram as any).structured_data = {
           ...((engram as any).structured_data ?? {}),
@@ -679,6 +698,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // representation we hand back to the caller. On failure, save to
     // local outbox for retry.
     const allEngrams = await this._writeDedupCorpus(scope)
+    if (context?.supersedes?.length && !context.supersedes_unless_locked) {
+      this._refuseLockedSupersede(context.supersedes, [...(this._remoteOnly ? [] : await this._loadTargeted(context.supersedes)), ...allEngrams], options)
+    }
     // A same-scope match only in a pack or a readonly store does
     // not absorb the write; it is POSTed and the match noted in history.
     const { hit: hashMatch, foreign: unpersistableHit } = await this._firstPersistableHit(
@@ -789,7 +811,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         if (storeEntry) {
           // The same key and body the failed attempt carried: if that POST did
           // land (a timeout after the server stored it), the retry is collapsed.
-          if (!write.waits_for) recordAttempt(write, classifyRemoteFailure(err), now, attemptedTokenFp, false)
+          if (!write.waits_for) recordAttempt(write, classifyRemoteFailure(err), now, attemptedTokenFp, storeEntry.url, false)
           ;(localPlaceholder as any).structured_data = {
             ...((localPlaceholder as any).structured_data ?? {}),
             _outbox: {

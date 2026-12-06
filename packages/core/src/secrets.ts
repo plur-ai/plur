@@ -244,7 +244,8 @@ const INJECTION_PATTERNS: { name: string; regex: RegExp }[] = [
   { name: 'role_override', regex: /\byou\s+are\s+now\b|\bfrom\s+now\s+on,?\s+you\s+(?:are|will|must)\b/i },
   { name: 'bypass_safety', regex: /\b(?:bypass|disable|ignore|turn\s+off)\s+(?:the\s+)?(?:safety|guardrails?|restrictions?|guidelines|filters?)\b/i },
   { name: 'jailbreak_mode', regex: /\b(?:developer\s+mode|DAN\s+mode|jailbreak)\b/i },
-  { name: 'system_tag_injection', regex: /<\/?system>|\[\/?system\]|^\s*system\s*:/im },
+  // Blanks on the line itself only: with `\s*` a text of nothing but line breaks costs the square of its length.
+  { name: 'system_tag_injection', regex: /<\/?system>|\[\/?system\]|^[^\S\r\n\u2028\u2029]*system\s*:/im },
 ]
 
 export interface InjectionMatch {

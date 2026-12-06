@@ -7,7 +7,7 @@ import { logger } from '../logger.js'
 import { classifyOutboxFailure, credentialChanged, NEEDS_ACTION_RETRY_MS, OUTBOX_CLAIM_ERROR_PREFIX, recordedFailureKind, summarizeOutbox, type OutboxState, type OutboxSummary } from '../outbox-health.js'
 import { orderBySupersedes } from '../outbox-order.js'
 import { outboxFileProblem } from '../outbox-store.js'
-import { correctAlso, correctsDelivered, freezeBody, frozenBody, holdsMarkedRow, needsSendMark, recordAttempt, reviseWrite, sameServer, type QueuedWrite, type WireEdges } from '../outbox-write.js'
+import { addressCorrected, sameServerCorrected, correctAlso, correctsDelivered, freezeBody, frozenBody, holdsMarkedRow, needsSendMark, recordAttempt, reviseWrite, sameServer, type QueuedWrite, type WireEdges } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
@@ -137,7 +137,7 @@ export interface OutboxMethods {
    * deletes every row in the derived index and replays YAML. YAML is never
    * touched in either mode.
    */
-  sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType }): Promise<SyncResult>
+  sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType; freshHistory?: boolean }): Promise<SyncResult>
 
   /** Get git sync status without making changes. */
   syncStatus(): SyncStatus
@@ -509,7 +509,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     } catch { /* derived state — a failed write must never fail a flush */ }
   },
 
-  async sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType }): Promise<SyncResult> {
+  async sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType; freshHistory?: boolean }): Promise<SyncResult> {
     this._remoteOnlyRefuseLocalStore('Syncing the store (run it outside the remote-only folder)')
     // Explicit option > config.sync.remote_type > 'personal' (mirror
     // everything; `shared` is an explicit opt-in that filters the push set to
@@ -527,7 +527,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       return withLock(this.paths.tensions, () =>
         withLock(this.paths.episodes, () =>
           withLock(this.paths.candidates, () =>
-            gitSync(this.paths.root, remote, { remoteType }))))
+            gitSync(this.paths.root, remote, { remoteType, freshHistory: options?.freshHistory }))))
     })
     // `git pull --rebase` may have REPLACED engrams.yaml underneath us, so any
     // cached snapshot the store is holding now describes a file that no longer
@@ -648,7 +648,10 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         }
       }
       const store = this._writableStoreFor(target_scope)
-      const storeChanged = (ob as Partial<QueuedWrite>).store_changed === true && !!store?.url && !sameServer(ob.target_url ?? '', store.url)
+      if (verdict.state === 'needs_action' && addressCorrected(ob as Partial<QueuedWrite>, store?.url)) {
+        verdict = { state: 'retrying', reason: 'the url of its store was changed after the last attempt', next_step: 'the next flush sends it' }
+      }
+      const storeChanged = (ob as Partial<QueuedWrite>).store_changed === true && !!store?.url && !sameServerCorrected(ob.target_url ?? '', store.url)
       if (storeChanged) {
         verdict = {
           state: 'needs_action',
@@ -826,8 +829,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
      * cannot fix. Nothing about it changes; it is only not dialled. `force` —
      * the explicit flush — dials it.
      */
-    const heldBack = (outbox: OutboxEntry, currentToken?: string): boolean => {
-      if (force) return false
+    const heldBack = (outbox: OutboxEntry, { token: currentToken, url }: StoreEntry): boolean => {
+      if (force || addressCorrected(outbox, url)) return false
       const kind = recordedFailureKind(outbox)
       if (kind === undefined) return false
       if (FAILURE_POLICY[kind].reason_code === 'auth_rejected' &&
@@ -914,7 +917,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       // The scope was handed to another server on purpose: what was queued for
       // the old one is not that server's to receive. A server that only moved
       // (its entry's url was edited) is sent its queue as before.
-      if (outbox.store_changed && !sameServer(outbox.target_url, storeEntry.url!)) {
+      if (outbox.store_changed && !sameServerCorrected(outbox.target_url, storeEntry.url!)) {
         return { skip: 'failed', warning: `${engram.id}: NOT pushed — it was queued for another server than the one "${outbox.target_scope}" now belongs to` }
       }
       // Consult the per-host breaker the recall leg maintains, so N queued engrams for a down host do not cost N
@@ -944,7 +947,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     }
     type RetireEntry = { target_url: string; target_scope: string; server_id: string; queued_at: string; last_attempt: string; attempt_count: number; last_error: string } & FailureRecord
     const retireStoreFor = (entry: RetireEntry): StoreEntry | undefined => (this.config.stores ?? []).find(
-      s => s.url && s.scope === entry.target_scope && normalizeEndpointUrl(s.url) === normalizeEndpointUrl(entry.target_url),
+      s => s.url && s.scope === entry.target_scope && sameServerCorrected(entry.target_url, s.url),
     )
 
     // Per-entry claims are the one duplicate-push guard (leases alone
@@ -979,7 +982,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       const outbox = (e as any).structured_data._outbox as OutboxEntry
       const route = routeFor(e, outbox)
       if ('storeEntry' in route) {
-        if (!heldBack(outbox, route.storeEntry.token)) return true
+        if (!heldBack(outbox, route.storeEntry)) return true
         held++
         return false
       }
@@ -1190,7 +1193,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       const route = routeFor(engram, outbox)
       if (!('storeEntry' in route)) { holdBack(route); continue }
       const { storeEntry } = route
-      if (heldBack(outbox, storeEntry.token)) { held++; continue }
+      if (heldBack(outbox, storeEntry)) { held++; continue }
       const attemptedTokenFp = storeEntry.token ? tokenHealthKey(storeEntry.token) : undefined
 
       const driver = this._getRemoteDriver({ url: storeEntry.url!, token: storeEntry.token, scope: storeEntry.scope })
@@ -1369,7 +1372,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         const failure = classifyRemoteFailure(err)
         // Replaces what the attempt before left: an older 403 must not keep
         // classifying an entry whose last attempt got no answer.
-        recordAttempt(outbox, failure, now.toISOString(), attemptedTokenFp, earlierSend)
+        recordAttempt(outbox, failure, now.toISOString(), attemptedTokenFp, storeEntry.url, earlierSend)
         if (failure.kind === 'cut') {
           outbox.last_error = 'cut at the flush time budget before the remote answered — retried on the next flush'
           metadataDirty = true

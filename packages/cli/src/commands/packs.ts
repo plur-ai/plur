@@ -298,7 +298,8 @@ Options:
     if (!source) {
       exit(1, 'Usage: plur packs install <source> [--force]\n\n'
         + '  --force  install a pack whose contents no longer match the integrity value\n'
-        + '           it shipped — for a pack you corrected yourself. It does NOT install\n'
+        + '           it shipped, or that shipped none — for a pack you corrected or made\n'
+        + '           yourself. It does NOT install\n'
         + '           secrets, declared-private engrams, or files the scan could not read.')
     }
     // `--force` does the one thing an override may do here: accept a pack
@@ -317,7 +318,7 @@ Options:
       outputText('⚠ --force: an integrity mismatch will not block this install.')
       outputText('  Secrets, declared-private engrams and unreadable files still refuse (§5.6.1 step 2).')
     }
-    const result = await plur.installPack(source, force ? { allowModified: true } : undefined)
+    const result = await plur.installPack(source, { requireIntegrity: true, ...(force ? { allowModified: true } : {}) })
     if (shouldOutputJson(flags)) {
       outputJson(result)
     } else {

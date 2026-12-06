@@ -100,7 +100,7 @@ describe('1. an answer lands only on the entry and credential it was asked with'
     expect(o).toMatchObject({ status: 'ok', applied: true })
     const after = rawConfig().stores[0]
     expect(after.scopes).toEqual(['user:acme:alice', 'group:acme/team'])
-    expect(after.enterprise).toEqual({ hello_engram_id: 'ENG-9' })
+    expect(after.enterprise).toMatchObject({ hello_engram_id: 'ENG-9' })
   })
 })
 

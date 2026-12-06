@@ -39,8 +39,8 @@
   `http://` to another machine is no longer contacted, on any path (reading,
   saving, sign-in, health checks); `http://localhost` still works. The entry
   and its queued saves are kept and shown as needing action. **After
-  upgrading:** change such a url to `https://` in `config.yaml`, then run
-  `plur outbox --flush`.
+  upgrading:** change such a url to `https://` in `config.yaml`; the next
+  session start sends what was queued.
 - **A redirect is reported, not followed.** If a server answers with a
   redirect, PLUR names the new address and leaves it to you to change the url.
 - **A server's pins and locks have no effect on your machine.** A memory
@@ -54,10 +54,52 @@
   a local one is left out.
 - **Given memories say when they are not your own.** A memory from a team
   server or a pack is marked so beside its scope in the injected text.
+- **Which repositories a team server may take saves from is fixed when you
+  sign in.** `plur login` shows the git host and groups and records them. Later
+  answers from the server can add repositories in those groups, not another
+  group or host. Anything else is ignored and shown by `plur status` and
+  `plur doctor`; `plur scopes accept`, in a terminal, accepts it. The same goes
+  for routing a save without a scope to a scope the server added later; naming
+  that scope still works. What `config.yaml` holds today counts as accepted.
+  If the server did not know your scopes yet at sign-in, run
+  `plur scopes accept` once it does.
 - **Memories from a scope that was not asked for are dropped**, with a warning
   that counts them.
 - **A tool's config file that holds a key is made owner-only** when
   `plur init`, `plur-mcp init` or the OpenClaw setup writes it.
+### Locked memories, packs and shared history
+
+- **A memory you locked changes only when you say so.** Forgetting it, moving
+  it to another scope, rewording or unlocking it, replacing it, or letting
+  another memory win over it is refused for agents on every path (MCP, the
+  CLI, Claw, dsh, batch saves). The refusal names the command to run; at your
+  own terminal `plur forget <id>` asks, and does it when you type yes. A
+  memory PLUR locked by itself because it kept coming back stays changeable,
+  and repetition no longer moves a memory you locked to `global`.
+- **A store cannot be emptied a little at a time.** The guard against a save
+  that drops more than 10% of your memories now also adds up small removals
+  made by separate processes. It keeps its mark in `engrams.yaml.shrink`, on
+  this machine only, and only while such removals are adding up.
+- **`plur verify-manifest` notices more.** A session's list made from 0.25 on
+  also shows CHANGED when a memory was pinned or unpinned, or its validity
+  dates changed, and a rating no longer makes a memory look changed. Lists
+  made by 0.23 and 0.24 verify as before; those versions cannot read new ones.
+- **Every field of a pack memory is checked, also when the pack was copied
+  into the packs folder by hand.** A field beside the statement that tells
+  your agent to ignore its instructions is left out; no pack memory arrives
+  pinned or locked, or replaces a memory of yours.
+- **A pack with no integrity file is refused** by `plur packs install`,
+  `plur_packs_install` and Claw. `plur packs install <source> --force`
+  installs it anyway. Packs already installed, and packs exported with
+  `plur packs export`, are not affected.
+- **A shared sync repository never receives your private history.** When the
+  local git history holds anything that may not be shared, `plur sync` refuses
+  to push to a shared remote and names one command: `plur sync <remote>
+  --fresh-history` pushes a single clean commit and keeps the old history on
+  a local branch. A personal remote works as before. A memory committed while
+  offline and then made private, forgotten or reworded is not pushed in its
+  old form: those waiting commits are replaced by one clean commit, and the
+  result says where the old ones are kept.
 
 ### Owner-only commands
 
@@ -123,6 +165,21 @@
 
 ### Fixed
 
+- **A fresh install brings no package with an advisory known on 2026-12-06.** Packs
+  from a URL are now unpacked with node-tar 8 (#1995), which fixes four
+  high-severity advisories that cover every 7.x release. Core's minimum
+  `@huggingface/transformers` is 4.3.2, so an upgrade also replaces the older
+  image and zip packages below it.
+- **Two more pack archives are refused:** one that is compressed twice (its
+  inner layer could grow past the 64 MB limit), and one with a control
+  character, such as a line break, in a file name.
+- **A model reached over HTTP is bounded (#1939).** A call through
+  `--llm-base-url`, an API key from the environment or a tool's `llm_base_url`
+  stops after 10 minutes (the CLI follows `PLUR_LLM_TIMEOUT_MS`) or at a 4 MB
+  reply, with an error that says which. A pin-audit answer over 200,000
+  characters is dropped and its pins are kept.
+- **`plur ui` keeps running when there is no file manager.** On a Linux
+  machine without `xdg-open`, "Open folder" stopped the viewer.
 - **Two PLUR processes on one machine can no longer hold the store lock at once, and
   a crashed one no longer blocks the next.** The lock is now held by the
   operating system (through Node's built-in SQLite) and ends with the process.
