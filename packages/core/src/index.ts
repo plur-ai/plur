@@ -5740,8 +5740,21 @@ export class Plur {
         if (entry.readonly === true) throw new Error('Cannot retire engram from readonly store')
         const serverId = this._stripRemotePrefix(id, entry.scope)
         const driver = this._getRemoteDriver({ url: entry.url!, token: entry.token, scope: entry.scope })
-        const remoteEngram = await driver.getById(serverId)
-        if (!remoteEngram) throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
+        // Use probeById when available: getById collapses 'absent' and 'unknown'
+        // onto null, so a network error falsely reports the engram missing (#1127).
+        // The same fix was applied to the unscoped remote walk (#907); the targeted
+        // path was missed. 'unknown' means the store could not be reached — that is
+        // not absence, and must not be reported as absence on a destructive path.
+        const ownership: 'owned' | 'absent' | 'unknown' = driver.probeById
+          ? await driver.probeById(serverId)
+          : ((await driver.getById(serverId)) ? 'owned' : 'absent')
+        if (ownership === 'unknown') {
+          throw new Error(
+            `Cannot reach "${targetScope}" to verify "${id}" — the token may be expired or the server `
+            + `unavailable. Retry once access is restored.`,
+          )
+        }
+        if (ownership === 'absent') throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
         const removed = await driver.remove(serverId)
         if (!removed) {
           throw new Error(
