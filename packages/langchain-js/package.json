@@ -1,0 +1,55 @@
+{
+  "name": "@plur-ai/langchain",
+  "version": "0.24.1",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plur-ai/core": "workspace:>=0.24.1 <1",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@langchain/core": "^1.5.2",
+    "@langchain/langgraph": "^1.7.5",
+    "langchain": "^1.6.10"
+  },
+  "devDependencies": {
+    "@langchain/core": "1.5.2",
+    "@langchain/langgraph": "1.7.7",
+    "@types/node": "^22.0.0",
+    "langchain": "1.6.10"
+  },
+  "license": "Apache-2.0",
+  "description": "PLUR memory for LangChain 1.x and LangGraph in JavaScript — agent middleware, store, retriever and tools",
+  "keywords": [
+    "ai",
+    "memory",
+    "langchain",
+    "langgraph",
+    "agent",
+    "learning"
+  ],
+  "homepage": "https://plur.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plur-ai/plur",
+    "directory": "packages/langchain-js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "author": "PLUR <info@plur.ai>",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}
