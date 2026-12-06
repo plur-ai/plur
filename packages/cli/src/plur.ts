@@ -177,6 +177,10 @@ export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; a
   return lastInstance
 }
 
+/** Give extensions' observers a moment before a process that exits on its own terms ends. At once when none runs. */
+export async function settleExtensions(maxMs = 1_000): Promise<void> {
+  await lastInstance?.extensionsSettled(maxMs)
+}
 
 // The trust command a notice tells the user to run is core's (project-remote.ts),
 // built with core's one shell module; re-exported here for the CLI's callers.

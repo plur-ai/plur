@@ -244,8 +244,7 @@
   `PLUR_EXTENSIONS=off` starts PLUR without any. None is loaded in a folder
   where memory is off or undecided. An extension's records and its data on a
   memory stay out of packs, shared git remotes, project memory files and team
-  servers. Needs Node.js 22.15 or later. Saving and reading do not call
-  extensions yet.
+  servers. Needs Node.js 22.15 or later.
 - **An approved extension that decides about saves or searches and cannot run
   refuses them**, with a message naming it and the command to switch it off.
 - **`plur-langchain` works with LangChain 1.x.** New: `PlurMiddleware` (memory in
