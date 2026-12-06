@@ -1,7 +1,9 @@
 /**
  * Chain verification for the history log: prev/hash linkage and checkpoints.
  * - Detects every edit that does NOT recompute the chain (tampered content,
- *   broken link, deleted event, fork, dangling `prev`).
+ *   broken link, deleted event, fork, dangling `prev`), and an event left
+ *   without a hash after the chain began (`unchained_after_chain`).
+ * - A history in which no event carries a hash has no chain: `cannot_verify`.
  * - Cannot detect a full recompute from the log alone; checkpoints pin a
  *   `chain_head` a rewrite cannot reproduce (`checkpoint_head_missing`).
  * - The result is never a bare bool: it names each break, fork and unprotected
@@ -21,6 +23,7 @@ export type BreakReason =
   | 'store_hash_mismatch'      // the newest checkpoint attests a store that is not the one on disk
   | 'declared_gap'             // prev is null mid-chain: a writer could not take the lock
   | 'signature_invalid'        // a checkpoint's signature does not verify against the registered key
+  | 'unchained_after_chain'    // events carry no hash although the chain had begun: an older PLUR, or an edit
 
 /** Result of signature verification for one checkpoint. */
 export type SignatureVerdict =
@@ -58,7 +61,11 @@ export interface ChainVerifyResult {
   chain_head:         string | null
   total_events:       number
   verified_events:    number
-  /** Unchained events carrying no hash/prev, wherever they appear in the log. */
+  /**
+   * Unchained events carrying no hash/prev, wherever they appear in the log.
+   * Before the first chained event they are plain legacy. After it they are an
+   * `unchained_after_chain` break unless a later checkpoint accepts them.
+   */
   unprotected_legacy: { from: number; to: number; count: number } | null
   breaks:             ChainBreak[]
   forks:              ChainFork[]
@@ -235,11 +242,12 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
   }
 
   // Unchained events carry neither hash nor prev: an "unprotected legacy
-  // range", a first-class outcome, never an error and never silently upgraded.
+  // range", reported wherever they appear and never silently upgraded.
   //
-  // Counted WHEREVER they appear, not only as a leading run: a store can
-  // interleave chained and unchained writes (e.g. a non-chaining path writing
-  // after a chaining build), and those events are not tampering.
+  // Before the first chained event they are a store's pre-chain history. After
+  // it they are a break (see the loop): an older PLUR writing to this store
+  // produces them, and so does an edit that deletes the hash fields, and the
+  // log cannot say which.
   const legacyIdx = scanned.map((s, i) => (s.event.hash === undefined ? i : -1)).filter(i => i >= 0)
   if (legacyIdx.length > 0) {
     result.unprotected_legacy = {
@@ -263,6 +271,10 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
   // prev a genesis claim (two writers racing on an empty store: a fork); after
   // a real link it is a declared gap, not a second genesis.
   let allGenesisSoFar = true
+  // Events with no hash seen after the first chained one: every one so far,
+  // and those no checkpoint has accepted yet.
+  let unchainedAfterChain = 0
+  let unaccepted: Scanned[] = []
 
   // Every event, in order. Unchained ones are skipped inside the loop because
   // they can appear anywhere.
@@ -270,15 +282,18 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
     const { month, index, event } = scanned[k]
     const id = event.engram_id || `(${event.event})`
 
-    // An unchained event is not a break. It is uncovered, which is what
-    // `unprotected_legacy` reports, and `verified` already means "the chain
-    // holds over everything it covers", not "everything is covered".
+    // An unchained event is never a hash or link failure, and it does NOT
+    // advance `expectedPrev`: the next chained event's predecessor is the last
+    // CHAINED event, because that is what appendHistory's tail-seek would have
+    // found. When the tail-seek instead returned null the next event carries
+    // prev:null, which is reported as a declared_gap.
     //
-    // It does NOT advance `expectedPrev`: the next chained event's predecessor
-    // is the last CHAINED event, because that is what appendHistory's tail-seek
-    // would have found. When the tail-seek instead returned null the next event
-    // carries prev:null, which is reported as a declared_gap.
-    if (event.hash === undefined) continue
+    // After the chain began it is collected, and reported once below unless a
+    // checkpoint accepts it.
+    if (event.hash === undefined) {
+      if (sawFirstChained) { unchainedAfterChain++; unaccepted.push(scanned[k]) }
+      continue
+    }
 
     const recorded = event.hash
     const recomputed = computeEventHash(event)
@@ -328,7 +343,33 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
     sawFirstChained = true
     result.chain_head = recorded
 
-    if (event.event === 'checkpoint') result.checkpoints_checked++
+    if (event.event === 'checkpoint') {
+      result.checkpoints_checked++
+      // The owner's acceptance (`plur checkpoint --accept-unchained`) names how
+      // many unhashed events precede it. Only that exact count is accepted, so
+      // one slipped in later, before or after the checkpoint, is still a break.
+      const accepts = (event.data as { accepts_unchained?: unknown } | undefined)?.accepts_unchained
+      if (recomputed === recorded && typeof accepts === 'number' && accepts === unchainedAfterChain) unaccepted = []
+    }
+  }
+
+  // Nothing carries a hash: there is no chain, so nothing was verified. This is
+  // also what a history looks like after every hash field is deleted.
+  if (scanned.length > 0 && !sawFirstChained) {
+    return { status: 'cannot_verify', reason: 'no event in this history carries a hash, so there is no chain to verify' }
+  }
+
+  // One break for the whole run, at its first event: a store that an older
+  // PLUR wrote to can hold hundreds of these.
+  if (unaccepted.length > 0) {
+    const first = unaccepted[0]
+    result.breaks.push({
+      month: first.month, index: first.index,
+      event_id: first.event.engram_id || `(${first.event.event})`,
+      reason: 'unchained_after_chain',
+      expected: 'a hash on every event written after the chain began',
+      actual: `${unaccepted.length} event(s) without one`,
+    })
   }
 
   // A prev that names a hash no event in the log carries. Distinct from

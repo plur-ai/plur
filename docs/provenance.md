@@ -562,3 +562,13 @@ session end, as `plur_session_end` does.
 
 **A rewrite that recomputes every hash in the log is internally consistent.**
 Only an anchored checkpoint, held somewhere you do not control, closes that gap.
+The same holds for removing the newest events from the end of the log: nothing
+in the log names what is missing.
+
+**An event with no hash after the chain began is reported as a break**
+(`unchained_after_chain`). PLUR writes a hash on every event, so these come
+from an older PLUR writing to the same store, or from an edit that removed the
+hashes; the log cannot say which. If an older PLUR did it, upgrade it and run
+`plur checkpoint --accept-unchained`, which accepts exactly the events present
+at that moment. A session end never accepts them. A history in which no event
+carries a hash answers "cannot verify", never "verified".

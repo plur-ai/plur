@@ -78,10 +78,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const { from, to, count } = r.unprotected_legacy
     outputText('')
     outputText(`  unprotected legacy range: events ${from}–${to} (${count})`)
-    outputText('  Written by a build that did not chain. They carry no hash and no prev,')
-    outputText('  so nothing here certifies them — that is expected, not a fault. They')
-    outputText('  need not be contiguous: a chained build followed by any non-chaining')
-    outputText('  path interleaves them, which is the ordinary rollout shape.')
+    outputText('  These carry no hash and no prev, so nothing here certifies them.')
+    outputText('  Before the first chained event they are this store\'s history from')
+    outputText('  before PLUR chained it. After it, see the break below, if any.')
   }
 
   for (const b of r.breaks) {
@@ -89,6 +88,13 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     outputText(`  BREAK ${b.reason} at ${b.month} #${b.index} (${b.event_id})`)
     if (b.expected !== null) outputText(`    expected: ${b.expected}`)
     if (b.actual !== null)   outputText(`    actual  : ${b.actual}`)
+    if (b.reason === 'unchained_after_chain') {
+      outputText('    PLUR writes a hash on every event. These have none although the chain')
+      outputText('    had begun. Either an older PLUR wrote to this store, or someone edited')
+      outputText('    the history and removed the hashes. The log cannot say which.')
+      outputText('    If an older PLUR did it: upgrade it, then accept these events with')
+      outputText('    `plur checkpoint --accept-unchained`.')
+    }
     if (b.reason === 'checkpoint_head_missing') {
       outputText('    A checkpoint pinned a chain head this log no longer contains,')
       outputText('    which means events below it were rewritten wholesale.')
