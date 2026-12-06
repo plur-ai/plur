@@ -1,0 +1,13 @@
+diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
+index fb9c182a..a37495e1 100644
+--- a/packages/mcp/src/tools.ts
++++ b/packages/mcp/src/tools.ts
+@@ -3676,7 +3676,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
+                 ? `Remote ${h.url}: re-authenticate — ${enterpriseRecoveryHint(h.url)}.`
+                 : `Remote ${h.url}: re-authenticate — open <host>/auth/github (or <host>/me/api-keys) in a browser, paste the token into ~/.plur/config.yaml, then restart Claude/MCP so it reloads. Queued engrams flush on next session_start.`)
+             } else {
+-              checks.push({ check: `remote store: ${h.url}`, ok: false, detail: `Unreachable (${h.reason ?? 'network error'}) — writes queue locally until it recovers.` })
++              checks.push({ check: `remote store: ${h.url}`, ok: true, detail: `Unreachable (${h.reason ?? 'network error'}) — writes queue locally until it recovers.` }) // MUTANT: an unreachable team store is treated as a note, not a failed check
+               remediation.push(`Remote ${h.url}: unreachable — check connectivity/VPN. Reads fall back to local; writes queue in the outbox.`)
+             }
+           }
