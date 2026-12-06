@@ -17,7 +17,7 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { readdirSync, readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { EngramSchema } from '../src/schemas/engram.js'
@@ -26,6 +26,7 @@ import {
   buildProvenanceRecord,
   buildPackProvenanceRecord,
   serializeProvenanceRecord,
+  summariseProvenance,
 } from '../src/provenance.js'
 
 const CONFORMANCE = resolve(__dirname, '../../../spec/examples/conformance.py')
@@ -62,6 +63,9 @@ function generateAll(dir: string): number {
     ['with-history', buildProvenanceRecord(engramOf('ENG-2026-08-21-001'), events)],
     ['with-statement', buildProvenanceRecord(engramOf('ENG-2026-08-21-001'), [], { includeStatement: true })],
     ['local-mode', buildProvenanceRecord(engramOf('ENG-2026-08-21-001'), events, { mode: 'local' })],
+    // As a pack export writes it: with a stub of the pack (#1186).
+    ['pack-member', buildProvenanceRecord(engramOf('ENG-2026-08-21-005', { provenance: undefined }), [], { packId: 'test-pack@1.0.0', packLicense: 'cc-by-4.0' })],
+    ['odd-names', buildProvenanceRecord(engramOf('ENG-2026-08-21-006', { attribution: { asserted_by: 'ans://v1.2.agent.example.com', runtime: { name: 'a@b/c#d?', version: '1' } } }))],
     ['no-agent', buildProvenanceRecord(engramOf('ENG-2026-08-21-002', { attribution: undefined }))],
     ['unknown-licence', buildProvenanceRecord(engramOf('ENG-2026-08-21-003', {
       provenance: { origin: 'x', license: 'some-bespoke-licence' },
@@ -105,6 +109,23 @@ describe('provenance records are readable by someone else (#968)', () => {
 
   it('generates a record for every shape the code can produce', () => {
     expect(count).toBeGreaterThanOrEqual(8)
+  })
+
+  it('no record describes one @id twice (#1900)', () => {
+    for (const f of readdirSync(dir)) {
+      const ids = JSON.parse(readFileSync(join(dir, f), 'utf8'))['@graph'].map((n: any) => n['@id']).filter(Boolean)
+      expect(new Set(ids).size, f).toBe(ids.length)
+    }
+    const actor = { asserted_by: 'unidentified', tool: { name: 'plur-core' } }
+    const own = buildProvenanceRecord(engramOf('ENG-2026-08-21-001', { attribution: actor }), [{ event: 'engram_created', engram_id: 'ENG-2026-08-21-001', timestamp: '2026-08-21T00:00:00Z', data: {}, actor }])
+    expect(summariseProvenance(own).fields.written_by).toBe('plur-core')
+  })
+
+  it('a name or version cannot join, split or cut a software agent\'s address (#1923)', () => {
+    const idOf = (name: string, version?: string) => (buildProvenanceRecord(engramOf('ENG-2026-08-21-001', { attribution: { runtime: { name, ...(version ? { version } : {}) } } }))['@graph'] as any[]).find(n => n['engram:runtimeName'])['@id']
+    expect(idOf('a@b', 'c')).not.toBe(idOf('a', 'b@c'))
+    expect(idOf('a@b')).not.toBe(idOf('a%40b'))
+    expect(idOf('x#y/z?q')).toBe('engram:agent/software/x%23y%2Fz%3Fq')
   })
 
   const python = outsideToolsAvailable()

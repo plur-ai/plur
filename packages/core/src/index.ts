@@ -13,6 +13,7 @@ import { discoveryMethods, type DiscoveryMethods } from './plur/discovery.js'
 import { feedbackPinMethods, type FeedbackPinMethods } from './plur/feedback-pin.js'
 import { foldersPolicyMethods, type FoldersPolicyMethods } from './plur/folders-policy.js'
 import { forgetRescopeMethods, type ForgetRescopeMethods } from './plur/forget-rescope.js'
+import { detectSecrets } from './secrets.js'
 import { isPlainObject, REMOTE_PROBE_TIMEOUT_MS, sanitizeClientRuntime, type ClientRuntime } from './plur/helpers.js'
 import { injectionMethods, type InjectionMethods } from './plur/injection.js'
 import { learnDedupMethods, type LearnDedupMethods } from './plur/learn-dedup.js'
@@ -48,6 +49,7 @@ export { ENTERPRISE_SETUP_COMMAND, enterpriseRecoveryHint } from './enterprise.j
 export { inspectStoreUpkeep, describeLeftovers, type StoreUpkeep, type SchemaHealth, type LeftoverKind } from './store-upkeep.js'
 export { SyncJoinNeededError } from './sync-join.js'
 export { shutdownModels } from './shutdown-models.js'
+export { notePlanFile } from './plan-files.js'
 export { plurRoot } from './plur-home.js'
 export { probeGit, samePath, type GitProbeResult } from './git-probe.js'
 export { gitDefaultScope, loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from './git-origin.js'
@@ -646,7 +648,7 @@ export class Plur {
    * session-end suggestions, promoted team copies). The name and version are
    * client-controlled, so they are bounded and stripped of control, bidi and
    * zero-width characters first; a value with nothing left records no runtime.
-   * An explicit `attribution.runtime` passed to a write is kept as given.
+   * An explicit `attribution.runtime` passed to a write wins, cleaned the same way.
    * Captures nothing else: in particular not the folder binding.
    */
   static withRuntime<T>(plur: Plur, runtime: { name?: unknown; version?: unknown } | undefined | null, fn: () => T): T {
@@ -654,11 +656,22 @@ export class Plur {
     return Plur._clientRuntime.run(clean ? { plur, runtime: clean } : undefined, fn)
   }
 
-  /** The context with the request's client runtime filled in, unless the caller named one. */
+  /** The app this instance belongs to (option `runtime`). */
+  /** @internal */ _ownRuntime: ClientRuntime | undefined
+  /** @internal */ _warnedRuntime = false
+
+  /** The context with the request's client, else this instance's app, filled in as the runtime, unless the caller named one. */
   /** @internal */ _withRuntimeAttribution(context?: LearnContext): LearnContext | undefined {
     const ctx = Plur._clientRuntime.getStore()
-    if (!ctx || ctx.plur !== this || context?.attribution?.runtime) return context
-    return { ...context, attribution: { ...context?.attribution, runtime: { ...ctx.runtime } } }
+    const runtime = ctx?.plur === this ? ctx.runtime : this._ownRuntime
+    if (!runtime || context?.attribution?.runtime) return context
+    // Not the caller's words: a client version that reads as a credential must not refuse every save.
+    if (detectSecrets(`${runtime.name} ${runtime.version ?? ''}`).length > 0) {
+      if (!this._warnedRuntime) logger.warning('[plur] the client name or version this app sends looks like a credential, so memories are saved without it.')
+      this._warnedRuntime = true
+      return context
+    }
+    return { ...context, attribution: { ...context?.attribution, runtime: { ...runtime } } }
   }
   /** @internal */ _gitOrigins = new Map<string, { at: number; origin: OriginRead }>()
   /**
@@ -864,7 +877,10 @@ export class Plur {
      * default; the MCP server turns it on.
      */
     autoMigrate?: boolean
+    /** The app this instance belongs to, recorded as `attribution.runtime` on what it saves. A request's own client wins. */
+    runtime?: { name: string; version?: string }
   }) {
+    this._ownRuntime = sanitizeClientRuntime(options?.runtime)
     this._autoMigrate = options?.autoMigrate === true
     this._clock = resolveClock(options?.now)
     this.paths = detectPlurStorage(options?.path)

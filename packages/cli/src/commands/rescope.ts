@@ -132,7 +132,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 async function runPlan(out: string | undefined, flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
   const plan = await plur.planRescope()
-  emitPlan(plan, out)
+  emitPlan(plan, out, plur.storageRoot)
   const byScope = new Map<string, number>()
   for (const i of plan.items) byScope.set(i.to_scope, (byScope.get(i.to_scope) ?? 0) + 1)
   const remote = plan.items.filter(i => i.route === 'remote').length

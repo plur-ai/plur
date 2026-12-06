@@ -6,16 +6,17 @@
 import { withLockedConfirmation } from './locked-confirm.js'
 import { readFileSync } from 'fs'
 import { writePrivateFile } from './private-file.js'
-import type { Plur, ChangeRecord } from '@plur-ai/core'
+import { notePlanFile, type Plur, type ChangeRecord } from '@plur-ai/core'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import type { GlobalFlags } from '../plur.js'
 import { confirmUndoPins } from './pin-confirm.js'
 
 /** Write a plan to `out` (atomic, 0600, never through a symlink — it quotes memory text, S6), or to stdout as JSON. */
-export function emitPlan(plan: unknown, out: string | undefined): void {
+export function emitPlan(plan: unknown, out: string | undefined, root: string): void {
   const json = JSON.stringify(plan, null, 2) + '\n'
   if (out) {
-    try { writePrivateFile(out, json) } catch (err) { exit(1, `Cannot write ${out}: ${(err as Error).message}`) }
+    // Noted first: when one of its memories is forgotten, the entry leaves the file.
+    try { notePlanFile(root, out); writePrivateFile(out, json) } catch (err) { exit(1, `Cannot write ${out}: ${(err as Error).message}`) }
   } else process.stdout.write(json)
 }
 

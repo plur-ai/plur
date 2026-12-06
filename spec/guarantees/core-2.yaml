@@ -1073,7 +1073,7 @@ anchors:
     rule: A provenance record never invents an agent; when the actor is unknown the relationship is left out.
     tests:
       - packages/core/test/provenance.test.ts::names nobody when the engram names nobody
-  packages/core/src/provenance.ts#a:
+  packages/core/src/provenance.ts#readAttribution:
     kind: guarantee
     rule: >-
       Core is never read as a calling client: a record whose runtime is plur-core (written before #1470) exports
@@ -1669,6 +1669,11 @@ anchors:
       - >-
         packages/mcp/test/desktop-device-signin.test.ts::ignores a verification_uri_complete off the server's origin,
         and falls back to the page
+  packages/core/src/index.ts#Plur._withRuntimeAttribution:
+    kind: guarantee
+    rule: A client name or version that looks like a credential is left out of the record; it is not stored and does not stop the save.
+    tests:
+      - packages/core/test/attribution-cleaner.test.ts::a client version that looks like a credential is left out, and the memory is saved
   packages/core/src/mcp-launch.ts#plurNpxPin:
     kind: guarantee
     rule: >-

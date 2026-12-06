@@ -134,7 +134,7 @@ describe('MCP plur_learn routing', () => {
     expect(serverEngram!.id).toBe(serverId)
     expect(stub.lastAppendBody?.attribution).toMatchObject({
       runtime: { name: 'test-client', version: '1.0.0' },
-      tool: { name: 'plur-core' },
+      tool: { name: 'plur-core', version: expect.any(String) },
     })
   })
 

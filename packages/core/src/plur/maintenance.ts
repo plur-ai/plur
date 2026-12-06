@@ -24,6 +24,8 @@ import { INGEST_PATTERNS, isStoreTeardownError, PRIMARY_AUTO_EMBED_BATCH } from 
 import { type IndexSyncError, type IngestCandidate, type IngestOptions } from './types.js'
 
 import { redactChangeJournal } from '../change-journal.js'
+import { redactPlanFiles } from '../plan-files.js'
+import { computeRecordHashV1 } from '../session-manifest.js'
 export interface MaintenanceMethods {
   /**
    * Remove retired engrams from storage. Returns count of removed and
@@ -173,7 +175,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
         // Removing retired engrams IS this method, so the shrink guard is lifted.
         await this._writeEngrams(this.paths.engrams, active, { allowShrink: true })
         // Recorded like every other store change PLUR makes, so `plur verify`
-        // can tell it from an edit behind PLUR's back. Ids only.
+        // can tell it from an edit behind PLUR's back. Ids and hashes only.
         // Every removed row, by identity — a retired row can share its id with
         // a kept one, and it must still be named.
         const kept = new Set(active)
@@ -185,12 +187,19 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
           logger.warning(`[plur] compact: ${message}`)
           warnings.push(message)
         }
+        for (const file of redactPlanFiles(this.paths.root, engrams.filter(e => !kept.has(e) && !keptIds.has(e.id)).map(e => e.id), engrams.filter(e => !kept.has(e) && !keptIds.has(e.id)).map(e => e.statement))) {
+          warnings.push(`${file} still quotes a removed memory and could not be rewritten; delete it.`)
+        }
         try {
           this._appendHistory({
             event: 'store_compacted',
             engram_id: '',
             timestamp: this._now().toISOString(),
-            data: { engram_ids: [...new Set(engrams.filter(e => !kept.has(e)).map(e => e.id))] },
+            data: {
+              engram_ids: [...new Set(engrams.filter(e => !kept.has(e)).map(e => e.id))],
+              removed: engrams.filter(e => !kept.has(e)).map(e => ({ id: e.id, record_hash: computeRecordHashV1(e) })),
+            },
+            reason: 'compact: forgotten memories were deleted from the store',
           })
         } catch { /* history is an audit trail, never a gate on the write */ }
         await this._syncIndex()

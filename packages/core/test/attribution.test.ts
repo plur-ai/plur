@@ -121,7 +121,7 @@ describe('attribution through a real store (#961, #963)', () => {
     const attribution = {
       asserted_by: 'local:maintainer',
       runtime: { name: 'plur-mcp', version: '0.18.0' },
-      tool: { name: 'plur-core' },
+      tool: { name: 'importer' },
       on_behalf_of: 'local:maintainer',
     }
     const engram = await plur.learn('Migrations run before deploys', {
@@ -154,7 +154,7 @@ describe('attribution through a real store (#961, #963)', () => {
     const engram = await plur.learn('No attribution supplied here', { type: 'behavioral' })
     expect(engram.attribution).toEqual({
       asserted_by: 'unidentified',
-      tool: { name: 'plur-core' },
+      tool: { name: 'plur-core', version: expect.any(String) },
     })
     expect(engram.attribution?.model).toBeUndefined()
     expect(engram.attribution?.runtime).toBeUndefined()
@@ -176,7 +176,7 @@ describe('attribution through a real store (#961, #963)', () => {
     expect(engram.attribution).toEqual({
       asserted_by: 'unidentified',
       runtime: { name: 'plur-cli' },
-      tool: { name: 'plur-core' },
+      tool: { name: 'plur-core', version: expect.any(String) },
     })
   })
 
@@ -200,7 +200,7 @@ describe('attribution through a real store (#961, #963)', () => {
       } },
     ], undefined, { maxLlmCalls: 0 })
     expect(batch.stats.added).toBe(2)
-    expect(batch.results[0].engram.attribution?.tool).toEqual({ name: 'plur-core' })
+    expect(batch.results[0].engram.attribution?.tool).toEqual({ name: 'plur-core', version: expect.any(String) })
     expect(batch.results[1].engram.attribution?.tool).toEqual({ name: 'image-importer', version: '2.0' })
     for (const result of batch.results) expect(result.engram.attribution?.runtime).toBeUndefined()
   })

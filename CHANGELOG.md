@@ -330,6 +330,30 @@
   old form: those waiting commits are replaced by one clean commit, and the
   result says where the old ones are kept.
 
+### History and provenance
+
+- **A removal is on record.** `plur compact` and the clean-up of old conflict
+  links write an event with the ids, who, when and why. `plur verify` lists
+  them as removed on purpose (#1103).
+- **The text of a forgotten memory leaves more files.** Forgetting one,
+  retiring it through an update or through a resolved tension, and `compact`
+  now also take it out of the plan and proposal files PLUR wrote (`--plan`,
+  `--out`), and drop half-written lines of the change journal (#1942). A plan
+  you printed, moved or copied is not reached.
+- **Who wrote a memory is cleaned on every way in.** Names and addresses a
+  caller or a client sends are one line, without hidden characters, and
+  bounded; a summary cannot be given forged lines (#1597). A client that calls
+  itself `plur-core` is recorded as `plur-core-client` (#1925). A client whose
+  name or version looks like a credential no longer blocks every save: the
+  memory is saved without it (#1926). Records now name the PLUR version, and
+  `plur-cli` for saves made with the command line (#1599).
+- **Provenance exports are stricter.** No agent is described twice (#1900),
+  odd characters in a name cannot merge two agents (#1923), a calling app is
+  no longer labelled an AI agent (#1991), and records exported with a pack pass
+  the spec's own checker (#1186). A pack preview no longer says a licence was
+  "never chosen" when the pack's author chose it (#1187).
+- **The README says what signing needs and what an upload publishes** (#1808).
+
 ### Owner-only commands
 
 - **One owner check for every command only you may run.** Pinning under

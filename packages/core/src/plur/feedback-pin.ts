@@ -778,7 +778,10 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       pass?.committed(retiresNow ? 'forget' : operation, toWrite)
       return toWrite
     })
-    if (localResult) return localResult
+    if (localResult) {
+      if (localResult.status === 'retired' && !this._remoteOnly) for (const m of await this._dropForgottenText(localResult)) logger.warning(`[plur] update: ${m}`)
+      return localResult
+    }
 
     // Remote routing: awaited and reported — never fire-and-forget (a failure must not
     // read as success, a rejection must not crash the server, a 404 is not `true`).
