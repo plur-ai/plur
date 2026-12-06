@@ -1,3 +1,4 @@
+import { FORGOTTEN_TEXT } from '../forgotten-quotes.js'
 import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'
 import { resolve } from 'path'
 import { namespaceEngramId } from '../engrams.js'
@@ -12,7 +13,6 @@ import type { TensionPair } from '../tensions.js'
 import { type SecondarySupersede } from './types.js'
 
 /** Stands where the text of a forgotten memory stood. */
-const FORGOTTEN_TEXT = '(forgotten memory: text withheld)'
 
 export interface TensionsMethods {
   /** List persisted tension records, optionally filtered by status. */
@@ -177,7 +177,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       if (pairs.length === 0) return { records: [], new_count: 0, existing_count: 0 }
     }
     const engramById = new Map((await this._loadAllEngrams()).map(e => [e.id, e]))
-    return withLock(this.paths.tensions, () => {
+    const recorded = withLock(this.paths.tensions, () => {
       // Quarantined records ride along: `loadTensions` withholds schema-invalid
       // entries, and this function rewrites the WHOLE file, so saving only the
       // valid ones would permanently delete them on an unrelated scan.
@@ -234,6 +234,10 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       if (newCount > 0) saveTensions(this.paths.tensions, all, quarantined)
       return { records: out, new_count: newCount, existing_count: existingCount }
     })
+    // A scan takes minutes: a memory forgotten meanwhile is not quoted.
+    const asked = new Set(pairs.flatMap(p => [p.id_a, p.id_b]))
+    for (const m of this._dropQuotes((await this._loadAllEngrams()).filter(e => asked.has(e.id) && e.status === 'retired').map(e => e.id))) logger.warning(`[plur] tensions: ${m}`)
+    return recorded
   },
 
   _mutateTension(id: string, mutate: (r: TensionRecord) => void): TensionRecord {
@@ -422,7 +426,10 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
         pass?.committed('forget', engram)
         return true
       })
-      if (handled) return true
+      if (handled) {
+        for (const m of this._dropQuotes([id])) logger.warning(`[plur] tension: ${m}`)
+        return true
+      }
     }
     return false
   },

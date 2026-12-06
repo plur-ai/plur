@@ -170,6 +170,10 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       // the caller is told, not only the log (H2).
       for (const message of left) logger.warning(`[plur] forget: ${message}`)
       if (left.length > 0) return { ...outcome, warnings: [...outcome.warnings, ...left] }
+    } else if (!this._remoteOnly && !this._readonly) {
+      // In another store. One still active there (saved several times) keeps its quotes.
+      const row = await this.rowForChange(id).catch(() => null)
+      if (!row || row.status === 'retired') for (const message of this._dropQuotes([id])) logger.warning(`[plur] forget: ${message}`)
     }
     return outcome
   },
@@ -712,6 +716,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const steps = pending.filter((r): r is RescopeStep => 'change' in r)
     const changed = new Set<RescopeStep>()
     let failed: Error | undefined
+    let retired: string[] = []
     if (steps.length > 0) {
       try {
         await this._withStoreLock(this.paths.engrams, async () => {
@@ -729,6 +734,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           }
           if (changed.size === 0) return
           await this._updateEngrams(fresh, fresh.filter(e => [...changed].some(s => s.id === e.id)))
+          retired = fresh.filter(e => e.status === 'retired' && [...changed].some(s => s.id === e.id)).map(e => e.id)
           await this._syncIndex()
         })
       } catch (err) {
@@ -737,6 +743,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       }
     }
     const results = pending.map(r => 'change' in r ? r.done(changed.has(r), failed) : r)
+    if (retired.length > 0) for (const message of this._dropQuotes(retired)) logger.warning(`[plur] rescope: ${message}`)
     return { results, success: results.every(r => r.status !== 'error') }
   },
 

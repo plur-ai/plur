@@ -1,3 +1,4 @@
+import { dropForgottenQuotes } from '../forgotten-quotes.js'
 import * as fs from 'fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, join, resolve } from 'path'
@@ -391,6 +392,11 @@ export function runMigrations(
   const latest = () => CURRENT_SCHEMA_VERSION
   const t = primaryTarget(engramsPath, configPath)
   const primary = withLock(engramsPath, () => migrateStore(t, latest, options?.dryRun))
+  if (!options?.dryRun && basename(engramsPath) === 'engrams.yaml') {
+    try { dropForgottenQuotes(dirname(engramsPath)) } catch (err) {
+      logger.warning(`[plur] the contradiction records beside ${engramsPath} may still quote forgotten memories: ${(err as Error).message}`)
+    }
+  }
   const stores: StoreMigration[] = []
   for (const s of otherLocalStores(engramsPath, configPath)) {
     try {

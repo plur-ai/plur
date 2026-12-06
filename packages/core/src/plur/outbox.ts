@@ -1,3 +1,4 @@
+import { dropForgottenQuotesLocked } from '../forgotten-quotes.js'
 import type { OwnerConfirmedOption } from '../locked.js'
 import { randomUUID } from 'crypto'
 import * as fs from 'fs'
@@ -556,7 +557,12 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         withLock(this.paths.episodes, () =>
           withLock(this.paths.candidates, () => {
             if (history) adoptHistory(this.paths.root, remote!, history)
-            return gitSync(this.paths.root, history ? undefined : remote, { remoteType, freshHistory: options?.freshHistory })
+            const synced = gitSync(this.paths.root, history ? undefined : remote, { remoteType, freshHistory: options?.freshHistory })
+            // Another machine's records can quote what was forgotten here.
+            if (this._primaryStore.kind === 'yaml') {
+              try { dropForgottenQuotesLocked(this.paths.root) } catch (err) { logger.warning(`[plur] sync: the contradiction records may still quote forgotten memories: ${(err as Error).message}`) }
+            }
+            return synced
           })))
     })
     let result: SyncResult

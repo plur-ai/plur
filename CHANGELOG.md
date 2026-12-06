@@ -366,6 +366,11 @@
   now also take it out of the plan and proposal files PLUR wrote (`--plan`,
   `--out`), and drop half-written lines of the change journal (#1942). A plan
   you printed, moved or copied is not reached.
+- **A contradiction record no longer quotes a forgotten memory.** When a
+  memory is forgotten, replaced, merged or moved, its words and the reason
+  leave `tensions.yaml`; the ids and the resolution stay. Quotes older versions
+  left go with `plur migrate`, `plur sync`, `plur compact`, or when the MCP
+  server starts. Commits already in your sync repository keep them.
 - **Who wrote a memory is cleaned on every way in.** Names and addresses a
   caller or a client sends are one line, without hidden characters, and
   bounded; a summary cannot be given forged lines (#1597). A client that calls

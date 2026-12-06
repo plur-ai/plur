@@ -417,6 +417,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           await this._updateEngrams(engrams, supersededTargets)
         }
         await this._syncIndex()
+        for (const m of this._dropQuotes(engram.relations?.supersedes ?? [])) logger.warning(`[plur] learn: ${m}`)
 
         const body = write?.body
         const rowsSeen: RowsSeen = { stamp: this._engramsFileStamp(), keys: new Map([[engram.id, pushKey]]), marked: new Set() }
@@ -576,6 +577,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         await this._updateEngrams(engrams, supersededTargets)
       }
       await this._syncIndex()
+      for (const m of this._dropQuotes(engram.relations?.supersedes ?? [])) logger.warning(`[plur] learn: ${m}`)
       this._appendHistory({
         event: 'engram_created',
         engram_id: engram.id,
