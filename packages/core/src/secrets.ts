@@ -1,3 +1,5 @@
+import { PLUR_BOOKKEEPING_KEYS } from './content-fields.js'
+
 export interface SecretMatch {
   pattern: string
   match: string
@@ -53,6 +55,10 @@ const SECRET_PATTERNS: { name: string; regex?: RegExp; find?: (text: string) => 
   // generic `sk` shape below already catches `sk_live_`; the named pattern
   // covers `rk_live_` and says what the key is.
   { name: 'stripe_live_key', regex: /(?<![A-Za-z])[sr]k_live_[A-Za-z0-9]{24,}/ },
+  // Google API key: `AIza` plus 35 URL-safe characters, 39 in all. The same
+  // leading guard as the other vendor prefixes; a shorter run is an
+  // identifier that happens to start the same way.
+  { name: 'google_api_key', regex: /(?<![A-Za-z])AIza[0-9A-Za-z_-]{35}/ },
   { name: 'aws_secret_key', regex: /(?:aws_secret_access_key|secret_access_key)\s*[=:]\s*[A-Za-z0-9/+=]{40}/i },
   // Twenty or more characters after the prefix, and the segments MAY be
   // separated by hyphens or underscores, so keys that carry structure in
@@ -162,6 +168,7 @@ const FINDING_PREFIX: Record<string, RegExp> = {
   slack_token: /^(?:xoxe(?:\.xox[bp])?|xox[a-z]|xapp)-/,
   npm_token: /^npm_/,
   stripe_live_key: /^[sr]k_live_/,
+  google_api_key: /^AIza/,
   aws_secret_key: /^[^=:]*[=:]\s*/,
   // The match includes the separator before `sk`/`pk`; group 1 leaves it out.
   generic_api_key: /^[^a-z]?((?:sk|pk)[-_])/i,
@@ -171,6 +178,8 @@ const FINDING_PREFIX: Record<string, RegExp> = {
   jwt: /^eyJ/,
   private_key: /^[\s\S]*/,
   bearer_token: /^Bearer\s+/,
+  // Up to the separator and an opening quote: the words, never the value.
+  prose_password: /^[\s\S]*?(?:[:=]\s*|\s(?:is|was)\s+)["'`]?/i,
 }
 
 /**
@@ -181,14 +190,14 @@ const FINDING_PREFIX: Record<string, RegExp> = {
  * is, the way vendor dashboards identify keys; a value shorter than 16
  * characters, such as a password, is not shown at all.
  */
-function maskFinding(name: string, matched: string): string {
+function maskFinding(name: string, matched: string, showTail = true): string {
   // A prefix pattern with a capture group shows only the group; the whole
   // match is still what is withheld from the tail.
   const m = FINDING_PREFIX[name]?.exec(matched)
   const prefix = m ? (m[1] ?? m[0]) : matched.slice(0, 4)
   const rest = matched.slice(m ? m[0].length : 4)
   if (rest.length === 0) return prefix
-  return prefix + '...' + (rest.length >= 16 ? rest.slice(-4) : '')
+  return prefix + '...' + (showTail && rest.length >= 16 ? rest.slice(-4) : '')
 }
 
 /** Scan text for potential secrets. Returns empty array if clean. */
@@ -264,10 +273,20 @@ const LOOKALIKES: Record<string, string> = {
 }
 
 /**
+ * Every character Unicode says a renderer may show as nothing: zero-width
+ * joiners and spaces, direction marks, the soft hyphen, variation selectors,
+ * the combining grapheme joiner, the tag block, the Hangul fillers. The
+ * property is Unicode's own list, so a character assigned to it later is
+ * covered without a list here to keep current.
+ */
+const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu
+
+/**
  * Fold text to the form a reader sees before matching, so lookalike letters,
- * zero-width characters or fullwidth forms cannot slip past every pattern.
- * NFKC collapses presentation forms, invisible formatting characters are
- * removed, then lookalikes are mapped.
+ * invisible characters or fullwidth forms cannot slip past every pattern.
+ * Invisible characters are removed first, NFKC collapses presentation forms,
+ * then lookalikes are mapped. The removal runs again after NFKC because the
+ * normalisation maps some fillers onto another invisible character.
  * Match on the folded copy but REPORT the original text.
  */
 export function foldForMatching(text: string): string {
@@ -277,9 +296,9 @@ export function foldForMatching(text: string): string {
   // eslint-disable-next-line no-control-regex
   if (!/[^\x00-\x7f]/.test(text)) return text
   const folded = text
+    .replace(DEFAULT_IGNORABLE, '')
     .normalize('NFKC')
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u00ad]/g, '')
+    .replace(DEFAULT_IGNORABLE, '')
   let out = ''
   for (const ch of folded) out += LOOKALIKES[ch] ?? ch
   return out
@@ -310,13 +329,45 @@ export function detectPromptInjection(text: string): InjectionMatch[] {
   return matches
 }
 
+/**
+ * What a value after "password is" starts with when it is not a password: a
+ * web address, the name of a hash or an encoding, or a dotted reference into
+ * code or configuration (`process.env.DB_PASSWORD_2`).
+ *
+ * A KNOWN-INCOMPLETE LIST. A term missing here that carries a digit ("the
+ * password is blake3 hashed") is reported; extend the alternation.
+ */
+const NOT_A_PASSWORD =
+  '[a-z][a-z0-9+.-]{0,31}:\\/\\/' +
+  '|(?:base(?:32|58|64)|sha-?\\d|md5|utf-?(?:8|16|32)|argon2|pbkdf2|bcrypt|scrypt|rot13|aes-?\\d|rsa-?\\d|oauth|2fa|totp)' +
+  '|[a-z_]\\w{0,40}(?:\\.[a-z_]\\w{0,40}){1,6}(?![^\\s"\'`,;()[])'
+
+/**
+ * keyword, optionally what it unlocks ("for the staging box"), a separator
+ * (`:`, `=`, "is", "was"), then one unbroken value of 6 to 64 characters that
+ * starts with a letter or digit and contains a digit or one of `!@#$%^&*`.
+ * A plain word ("required", "stored") therefore does not match, and neither
+ * does a path, a placeholder or a masked value, which start with punctuation.
+ * Every quantifier is bounded.
+ */
+const PROSE_PASSWORD = new RegExp(
+  '(?<![a-z0-9])(?:pass(?:word|phrase|code)|passwd|pwd|pw)' +
+    '(?:\\s{1,8}(?:for|to|on|of)(?:\\s{1,8}[\\w.@-]{1,32}){1,4}?)?' +
+    '(?:\\s{0,8}[:=]\\s{0,8}|\\s{1,8}(?:is|was)\\s{1,8})' +
+    '["\'`]?' +
+    `(?!(?:${NOT_A_PASSWORD}))` +
+    '(?=[^\\s"\'`]{0,63}[0-9!@#$%^&*])' +
+    '[a-z0-9][^\\s"\'`]{5,63}',
+  'i',
+)
+
 // Sensitive-but-not-classic-secret patterns. `detectSecrets` catches credentials
 // and tokens; `detectSensitive` adds *infrastructure topology* — production
 // IPs, internal hosts with basic-auth, deployment layout — which `detectSecrets`
 // does not match. It gates the public engram set in the publish filter.
 // Patterns are deliberately low-false-positive (an IP or a host:port in a
 // *public* engram is the red flag).
-const SENSITIVE_PATTERNS: { name: string; regex: RegExp }[] = [
+const SENSITIVE_PATTERNS: { name: string; regex: RegExp; infra: boolean }[] = [
   // user:pass@host credential URL, with or without scheme, username may be
   // empty. A password and `@host` are required, so `key:value` and `time:12:30`
   // do not match.
@@ -326,6 +377,7 @@ const SENSITIVE_PATTERNS: { name: string; regex: RegExp }[] = [
   // Every quantifier is bounded: unbounded ones backtrack quadratically.
   {
     name: 'basic_auth_url',
+    infra: false,
     regex:
       /(?:[a-z][a-z0-9+.-]{0,31}:\/\/[^/\s:@]{0,64}:[^/\s@]{1,128}@[a-z0-9.-]|[^/\s:@]{0,64}:[^/\s@]{1,128}@(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}|localhost|\d{1,3}(?:\.\d{1,3}){3}|[a-z0-9-]+:\d{2,5}))/i,
   },
@@ -336,11 +388,17 @@ const SENSITIVE_PATTERNS: { name: string; regex: RegExp }[] = [
   // TLD position so `inject.ts:49` is not host:port; it inherits the `i` flag.
   {
     name: 'fqdn_port',
+    infra: true,
     regex:
       /\b[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,7}\.(?!(?:ts|tsx|js|jsx|mjs|cjs|py|rs|go|rb|java|kt|c|cc|cpp|cxx|h|hpp|cs|php|swift|scala|clj|ex|exs|erl|hs|ml|md|mdx|json|jsonc|toml|ini|conf|cfg|lock|txt|csv|tsv|xml|html|htm|css|scss|sass|less|sh|bash|zsh|sql|vue|svelte|dart|lua|r|pl|pm|yaml|yml):)[a-z]{2,24}:\d{2,5}\b/i,
   },
   // IPv4:port — e.g. 203.0.113.82:8877
-  { name: 'ipv4_port', regex: /\b\d{1,3}(?:\.\d{1,3}){3}:\d{2,5}\b/ },
+  { name: 'ipv4_port', infra: true, regex: /\b\d{1,3}(?:\.\d{1,3}){3}:\d{2,5}\b/ },
+  // A password written out in a sentence: "the password is hunter2", "pw: …".
+  // A heuristic, so it lives here and not among the credential patterns: a
+  // shared scope holds it back and a pack leaves it out, but a save to a
+  // personal scope goes through.
+  { name: 'prose_password', infra: false, regex: PROSE_PASSWORD },
 ]
 
 // Any IPv4 that is NOT private/loopback/link-local/documentation is treated as a
@@ -514,43 +572,65 @@ const MAX_SCAN_BYTES = 1024 * 1024
 /** Synthetic detector name emitted when input exceeded MAX_SCAN_BYTES. */
 export const SCAN_TRUNCATED = 'scan_truncated'
 
-export function truncateToScanLimit(text: string): string {
+function cutToBytes(text: string, limit: number): string {
   // Buffer.byteLength avoids materializing a Buffer for the common (small) case.
-  if (Buffer.byteLength(text, 'utf8') <= MAX_SCAN_BYTES) return text
+  if (Buffer.byteLength(text, 'utf8') <= limit) return text
   // Replace-mode decode (default) — a multi-byte char split at the boundary
   // becomes U+FFFD; no exception, no silent corruption, always valid UTF-8.
-  return Buffer.from(text, 'utf8').subarray(0, MAX_SCAN_BYTES).toString('utf8')
+  return Buffer.from(text, 'utf8').subarray(0, limit).toString('utf8')
+}
+
+export function truncateToScanLimit(text: string): string {
+  return cutToBytes(text, MAX_SCAN_BYTES)
+}
+
+const hostChars = (s: string): boolean => /^[A-Za-z0-9.:[\]-]{1,255}$/.test(s)
+
+/**
+ * What a `basic_auth_url` finding shows: the scheme when there is one, and the
+ * host. Never the user name or the password between them.
+ *
+ * The pattern stops at the first `@`, and a password may itself contain one,
+ * so for the scheme form the host is read from the text: the authority runs
+ * to the first `/`, `?`, `#` or space, and the host is what follows its LAST
+ * `@`. Anything there that is not made of host characters is not shown.
+ */
+function maskBasicAuth(view: string, index: number, matched: string): string {
+  const scheme = /^[a-z][a-z0-9+.-]{0,31}:\/\//i.exec(matched)?.[0]
+  if (!scheme) {
+    const host = matched.slice(matched.lastIndexOf('@') + 1)
+    return '...@' + (hostChars(host) ? host : '')
+  }
+  let end = index + scheme.length
+  while (end < view.length && !/[\s/?#]/.test(view[end])) end++
+  const authority = view.slice(index + scheme.length, end)
+  const host = authority.slice(authority.lastIndexOf('@') + 1)
+  return scheme + '...@' + (hostChars(host) ? host.slice(0, 64) : '')
 }
 
 /**
- * Scan for secrets AND infrastructure-sensitive content (public IPs, basic-auth
- * URLs, host:port, internal hostnames). Superset of `detectSecrets`; the gate
- * before an engram enters a public/shipped set, since the visibility tag alone
- * is not trustworthy. Returns [] only when clean.
- *
- * Input over MAX_SCAN_BYTES emits a synthetic `scan_truncated` hit (fail-closed);
- * the write guard and `scanPrivacy` inherit this bound.
+ * Every credential and infrastructure hit in `text`, with no size cap of its
+ * own: `detectSensitive` and `scanRecord` each bound what they pass in.
  */
-export function detectSensitive(text: string): SecretMatch[] {
-  if (typeof text !== 'string') {
-    throw new TypeError(`detectSensitive: expected string, got ${typeof text}`)
-  }
-  // Byte-aware: cap the scanned region at MAX_SCAN_BYTES and remember whether the
-  // input was longer (so the tail goes UN-scanned). Buffer.byteLength avoids
-  // materializing a Buffer for the common (small) case.
-  const totalBytes = Buffer.byteLength(text, 'utf8')
-  const truncated = totalBytes > MAX_SCAN_BYTES
-  // The cut never throws and always yields valid text (see truncateToScanLimit).
-  if (truncated) text = truncateToScanLimit(text)
+function sensitiveHits(text: string): SecretMatch[] {
   const matches = detectSecrets(text)
+  // A password the assignment pattern already reports is not reported again
+  // under the weaker name.
+  const found = new Set<string>(matches.some(m => m.pattern === 'password_assignment') ? ['prose_password'] : [])
   // Same two views as detectSecrets, for the same reason: an invisible
   // character inside a host name or an address must not hide it.
-  const found = new Set<string>()
   for (const view of scanViews(text)) {
     for (const { name, regex } of SENSITIVE_PATTERNS) {
       if (found.has(name)) continue
-      const m = view.match(regex)
-      if (m) { found.add(name); matches.push({ pattern: name, match: m[0].slice(0, 30) + '...' }) }
+      const m = regex.exec(view)
+      if (!m) continue
+      found.add(name)
+      // The first two show a label and not the value: a web address its
+      // scheme and host, a prose password the words before it.
+      const shown = name === 'basic_auth_url' ? maskBasicAuth(view, m.index, m[0])
+        : name === 'prose_password' ? maskFinding(name, m[0], false)
+        : m[0].slice(0, 30) + '...'
+      matches.push({ pattern: name, match: shown })
     }
     if (!found.has('public_ipv4')) {
       for (const ip of view.match(IPV4) ?? []) {
@@ -578,6 +658,31 @@ export function detectSensitive(text: string): SecretMatch[] {
       }
     }
   }
+  return matches
+}
+
+/**
+ * Scan for secrets AND sensitive content: infrastructure (public IPs, host:port,
+ * internal hostnames), web addresses that carry a password, and passwords
+ * written out in prose. Superset of `detectSecrets`; the gate before an engram
+ * enters a public/shipped set, since the visibility tag alone is not
+ * trustworthy. Returns [] only when clean.
+ *
+ * Input over MAX_SCAN_BYTES emits a synthetic `scan_truncated` hit (fail-closed);
+ * the write guard and the pack file scan inherit this bound.
+ */
+export function detectSensitive(text: string): SecretMatch[] {
+  if (typeof text !== 'string') {
+    throw new TypeError(`detectSensitive: expected string, got ${typeof text}`)
+  }
+  // Byte-aware: cap the scanned region at MAX_SCAN_BYTES and remember whether the
+  // input was longer (so the tail goes UN-scanned). Buffer.byteLength avoids
+  // materializing a Buffer for the common (small) case.
+  const totalBytes = Buffer.byteLength(text, 'utf8')
+  const truncated = totalBytes > MAX_SCAN_BYTES
+  // The cut never throws and always yields valid text (see truncateToScanLimit).
+  if (truncated) text = truncateToScanLimit(text)
+  const matches = sensitiveHits(text)
   if (truncated) {
     // Fail-closed: the region past MAX_SCAN_BYTES was not scanned, so we
     // cannot certify it clean. Signal it so the write guard demotes and the pack
@@ -590,13 +695,14 @@ export function detectSensitive(text: string): SecretMatch[] {
 /**
  * Sensitivity family of a detector pattern, so per-scope policy
  * (ScopeMetadata.sensitivity) can forbid/allow 'secrets' (credentials) vs
- * 'infra' (IPs, internal hosts, host:port). Infra is exactly what
+ * 'infra' (IPs, internal hosts, host:port). Infra is the topology
  * `detectSensitive` adds over `detectSecrets`; everything else is 'secrets'.
  */
-// `basic_auth_url` is a password in a URL, so it is 'secrets', not 'infra':
-// a `forbid:['secrets']` policy must catch it.
+// `basic_auth_url` is a password in a URL and `prose_password` a password in
+// a sentence, so both are 'secrets', not 'infra': a `forbid:['secrets']`
+// policy must catch them.
 const INFRA_PATTERN_NAMES = new Set<string>([
-  ...SENSITIVE_PATTERNS.map(p => p.name).filter(n => n !== 'basic_auth_url'),
+  ...SENSITIVE_PATTERNS.filter(p => p.infra).map(p => p.name),
   'public_ipv4',
   'public_ipv6',
   'internal_host',
@@ -604,4 +710,179 @@ const INFRA_PATTERN_NAMES = new Set<string>([
 
 export function sensitivityCategory(patternName: string): 'secrets' | 'infra' {
   return INFRA_PATTERN_NAMES.has(patternName) ? 'infra' : 'secrets'
+}
+
+// Personal data the pack privacy scan looks for. Reported apart from
+// credentials (kind `pii`), since only a pack treats them as a reason to hold
+// a memory back.
+export const PERSONAL_PATH_RE = /(?:\/Users\/\w+|\/home\/\w+|~\/|C:\\Users\\\w+)/
+
+// Bounded quantifiers ({1,64}/{1,255}/{2,24}, within RFC limits) so the domain
+// part can't backtrack catastrophically: an unbounded `+` is quadratic on a
+// long dotted run after `@`. The scan cap bounds the input length and these
+// bounds bound the per-start work.
+export const EMAIL_RE = /[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,255}\.[a-zA-Z]{2,24}/
+
+export const IP_RE = /\b(?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b/
+
+const PII_PATTERNS: { name: string; regex: RegExp }[] = [
+  { name: 'personal_path', regex: PERSONAL_PATH_RE },
+  { name: 'email', regex: EMAIL_RE },
+  { name: 'private_ip', regex: IP_RE },
+]
+
+/**
+ * What a caller has to do about a finding.
+ *
+ *   credential      a key, token or password assignment (`detectSecrets`).
+ *                   Refused on every save, in every field, in every scope.
+ *   sensitive       what `detectSensitive` adds: infrastructure, a password in
+ *                   a web address or in prose. Policy by scope
+ *                   (`sensitivityCategory(pattern)`); left out of packs.
+ *   pii             an email address, a personal path or a private IP. Only
+ *                   the pack privacy scan acts on it.
+ *   names_people    an email address in `attribution.asserted_by` or
+ *                   `attribution.on_behalf_of`, where a person's address
+ *                   belongs. Informational: blocks nothing.
+ *   injection       instruction-override text (`detectPromptInjection`).
+ *   scan_truncated  the walk stopped before the end of the record. The record
+ *                   was NOT fully scanned and must be treated as carrying a
+ *                   finding, whatever else was found.
+ */
+export type FindingKind = 'credential' | 'sensitive' | 'pii' | 'names_people' | 'injection' | 'scan_truncated'
+
+/** One finding of `scanRecord`: what, how serious, and where in the record. */
+export interface RecordFinding extends SecretMatch {
+  kind: FindingKind
+  /**
+   * Where it was: `rationale`, `structured_data.note`, `tags[2]`. A key that
+   * itself produced a finding, or is not a short plain name, is written by
+   * position (`<key 3>`, counted from 1) and never spelled out.
+   */
+  path: string
+  /** The top-level field `path` starts with. */
+  field: string
+  /** Whether the text was a value, or the name of the key at `path`. */
+  in: 'key' | 'value'
+}
+
+const CREDENTIAL_PATTERN_NAMES = new Set(SECRET_PATTERNS.map(p => p.name))
+
+/** The two fields whose purpose is to hold a person's address. */
+const IDENTITY_PATHS = new Set(['attribution.asserted_by', 'attribution.on_behalf_of'])
+
+// Deeper than any record PLUR writes. A record nested past this is reported
+// as not fully scanned, which also ends a record that contains itself.
+const MAX_SCAN_DEPTH = 64
+
+const PLAIN_KEY = /^[A-Za-z_$][\w$-]{0,63}$/
+
+/**
+ * Scan a whole record in one walk: every string value and every key name, at
+ * any depth, each on its own, so no finding can be made of two neighbouring
+ * fields or of the punctuation that joins them when a record is serialised.
+ *
+ * Nothing is enumerated, so a field added later is scanned without a change
+ * here. The one exemption is the bookkeeping PLUR itself writes into
+ * `structured_data` (`PLUR_BOOKKEEPING_KEYS`), which legitimately carries
+ * host addresses.
+ *
+ * The whole record shares ONE budget of MAX_SCAN_BYTES, counted across keys
+ * and values, so a record cannot stay under the cap by being many small
+ * fields. When the budget runs out, or the record nests deeper than
+ * MAX_SCAN_DEPTH, the walk stops and the last finding is `scan_truncated`
+ * naming where it stopped: the rest was not read, so the record is never
+ * reported clean.
+ *
+ * A credential split across two fields is not looked for.
+ */
+export function scanRecord(record: object): RecordFinding[] {
+  if (record === null || typeof record !== 'object') {
+    throw new TypeError(`scanRecord: expected an object, got ${record === null ? 'null' : typeof record}`)
+  }
+  const findings: RecordFinding[] = []
+  let budget = MAX_SCAN_BYTES
+  let stopped = false
+
+  const stop = (path: string, field: string, where: 'key' | 'value', why: string): void => {
+    stopped = true
+    findings.push({ kind: SCAN_TRUNCATED, pattern: SCAN_TRUNCATED, match: why, path, field, in: where })
+  }
+
+  /** Scan one key or value. Returns how many findings it produced. */
+  const leaf = (text: string, path: string, field: string, where: 'key' | 'value'): number => {
+    const before = findings.length
+    const bytes = Buffer.byteLength(text, 'utf8')
+    const over = bytes > budget
+    if (over) text = cutToBytes(text, budget)
+    budget -= over ? budget : bytes
+    const add = (kind: FindingKind, pattern: string, match: string): void => {
+      findings.push({ kind, pattern, match, path, field, in: where })
+    }
+    for (const hit of sensitiveHits(text)) {
+      add(CREDENTIAL_PATTERN_NAMES.has(hit.pattern) ? 'credential' : 'sensitive', hit.pattern, hit.match)
+    }
+    for (const hit of detectPromptInjection(text)) add('injection', hit.pattern, hit.match)
+    for (const { name, regex } of PII_PATTERNS) {
+      const m = regex.exec(text)
+      if (!m) continue
+      if (name === 'email' && where === 'value' && IDENTITY_PATHS.has(path)) add('names_people', 'names_people', m[0])
+      else add('pii', name, m[0])
+    }
+    const produced = findings.length - before
+    if (over) stop(path, field, where, `the record is over the ${MAX_SCAN_BYTES}-byte scan limit; the scan stopped here`)
+    return produced
+  }
+
+  const visit = (value: unknown, path: string, field: string, depth: number): void => {
+    if (stopped) return
+    if (typeof value === 'string') { leaf(value, path, field, 'value'); return }
+    if (value instanceof Date) {
+      leaf(Number.isNaN(value.getTime()) ? String(value) : value.toISOString(), path, field, 'value')
+      return
+    }
+    if (value === null || typeof value !== 'object') {
+      // A number, a boolean, nothing: no text to read, but a node all the
+      // same, so a huge list of them still runs the budget down.
+      if (--budget < 0) stop(path, field, 'value', `the record is over the ${MAX_SCAN_BYTES}-byte scan limit; the scan stopped here`)
+      return
+    }
+    // Raw numbers or bytes: nothing a pattern reads as text.
+    if (ArrayBuffer.isView(value)) return
+    if (depth >= MAX_SCAN_DEPTH) {
+      stop(path, field, 'value', `the record nests deeper than ${MAX_SCAN_DEPTH} levels; the scan stopped here`)
+      return
+    }
+    if (Array.isArray(value) || value instanceof Set) {
+      let i = 0
+      for (const item of value) {
+        if (stopped) return
+        visit(item, `${path}[${i++}]`, field, depth + 1)
+      }
+      return
+    }
+    const entries: Iterable<[unknown, unknown]> = value instanceof Map ? value : Object.entries(value)
+    let n = 0
+    for (const [rawKey, child] of entries) {
+      if (stopped) return
+      n++
+      const key = typeof rawKey === 'string' ? rawKey : String(rawKey)
+      if (depth === 1 && field === 'structured_data' && PLUR_BOOKKEEPING_KEYS.has(key)) continue
+      // Scan the key under a positional name, and keep that name for
+      // everything beneath it unless the key came back clean and plain (the
+      // rule on `RecordFinding.path`).
+      const positional = path ? `${path}.<key ${n}>` : `<key ${n}>`
+      const from = findings.length
+      const keyFindings = leaf(key, positional, field || `<key ${n}>`, 'key')
+      const plain = keyFindings === 0 && PLAIN_KEY.test(key)
+      const childPath = plain ? (path ? `${path}.${key}` : key) : positional
+      const childField = field || (plain ? key : `<key ${n}>`)
+      // A truncation recorded while reading a clean, plain key may name it.
+      if (plain) for (let i = from; i < findings.length; i++) { findings[i].path = childPath; findings[i].field = childField }
+      visit(child, childPath, childField, depth + 1)
+    }
+  }
+
+  visit(record, '', '', 0)
+  return findings
 }
