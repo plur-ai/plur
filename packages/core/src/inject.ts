@@ -231,8 +231,9 @@ export const DEFAULT_GRACE_DAYS = 30
  * Does a pin load whether or not it matches the task? A general pin and one of
  * this machine (`local`) do, in every session; one within the session's scope;
  * and one of the agent or person the session is known to run for. Any other
- * pin the session can see (another agent's, a mounted team's) competes like an
- * ordinary memory. The one rule, with and without a session scope.
+ * pin the session can see (another agent's, a mounted team's) is never loaded
+ * on its pin alone: it competes like an ordinary memory. The one rule, with
+ * and without a session scope.
  */
 export function pinAlwaysLoads(pinScope: string, sessionScope?: string, ownScopes: readonly string[] = []): boolean {
   return pinScope === 'global' || pinScope === 'local'
