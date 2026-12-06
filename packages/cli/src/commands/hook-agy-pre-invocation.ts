@@ -106,7 +106,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       // The question, once per conversation; an empty message after that. It
       // is cached as this turn's message so mid-turn invocations replay it.
       // No store discovery: asking must not register this folder's .plur store.
-      const ask = folderAskOnce({ dir: about, policy, sessionId: conversationId, flags, plur: createAskPlur(flags), prompt: user?.text ?? '' }) ?? ''
+      const ask = folderAskOnce({ dir: about, policy, sessionId: conversationId, flags, plur: () => createAskPlur(flags), prompt: user?.text ?? '' }) ?? ''
       writeAgyTurnCache({ conversationId, step: user?.stepIndex ?? 0, textHash: userHash, message: ask, mode: policy.mode })
       if (ask) emitInjectSteps(ask)
       return

@@ -91,6 +91,16 @@ describe('how long a code counts', () => {
   })
 })
 
+describe('a session that was already asked', () => {
+  it('does not open the store again (#1495)', () => {
+    let opened = 0
+    const ask = () => folderAskOnce({ dir: work, root, sessionId: 'asked-once', policy: { mode: 'ask', remoteAllowed: false, source: 'default' }, plur: () => { opened++; return null } })
+    expect(ask()).toContain('no decision for this folder yet')
+    expect(ask()).toBeNull()
+    expect(opened).toBe(1)
+  })
+})
+
 describe('one question, one answer', () => {
   it('after --on, the same question\'s --trusted and --off codes are refused; another folder\'s is not', () => {
     const on = issueFolderNonce(root, 's', work, { mode: 'on' })

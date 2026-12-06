@@ -376,7 +376,8 @@ export interface FolderAskOptions {
   sessionId: string
   /** The PLUR home whose folder map, config and nonces the question uses (`Plur.storageRoot`). */
   root: string
-  plur?: FolderAskScopeRanker | null
+  /** A function is called only when a question is built: a session already asked opens no store. */
+  plur?: FolderAskScopeRanker | null | (() => FolderAskScopeRanker | null)
   prompt?: string
   /**
    * Record that this session has been asked about `folder` (the `dir`
@@ -581,7 +582,7 @@ function buildFolderAsk(opts: FolderAskOptions, host: { hosts: FolderAskHost[]; 
     ].join('\n')
     return { folder, text, answers: [], notice: true, nonces: [] }
   }
-  const ranked = suggestScopes(opts.plur ?? null, root, folder, opts.prompt ?? '', opts.policy.requested, untrusted)
+  const ranked = suggestScopes((typeof opts.plur === 'function' ? opts.plur() : opts.plur) ?? null, root, folder, opts.prompt ?? '', opts.policy.requested, untrusted)
   // Reused: the team scope is the one the host's question offered, if any —
   // the ranker may answer differently for another prompt.
   const reusedScope = reuse?.nonces.find(r => 'scope' in r.answer && typeof r.answer.scope === 'string' && !('mode' in r.answer))

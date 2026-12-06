@@ -15,10 +15,11 @@ import { parseJsonc } from '../lib/jsonc.js'
 import { unsafeComponentUnder } from '../lib/no-follow-write.js'
 import {
   agyHooksConfigPath, agyMcpConfigPath, claudeCodeUserConfigPath, claudeDesktopConfigPath, codexConfigTomlPath, codexHome,
-  codexHooksConfigPath, cursorContextRulePath, cursorProjectHooksConfigPath, cursorProjectMcpConfigPath, cursorReminderRulePath, cursorRulesPath, isPlurLaunch,
+  codexHooksConfigPath, cursorContextRulePath, cursorProjectHooksConfigPath, cursorProjectMcpConfigPath, cursorReminderRulePath, cursorRulesIgnorePath, cursorRulesPath, isPlurLaunch,
 } from '../mcp-config.js'
 import { isPlurOpencodePluginEntry, opencodeConfigDir, unambiguousJsonc } from '../opencode-config.js'
 import { bundledSkillsDir, CURSOR_GITIGNORE_LINES } from './init.js'
+import { CURSOR_RULES_IGNORE } from '../lib/cursor-hook-io.js'
 
 /**
  * plur uninstall — take back what `plur init` wrote in every client it sets
@@ -117,6 +118,8 @@ class Planner implements Plan {
     for (const path of [cursorContextRulePath(project), cursorReminderRulePath(project)]) {
       if (existsSync(path) && !unsafeComponentUnder(project, path)) this.steps.push({ path, what: ['generated rule'], next: null })
     }
+    const own = this.read(cursorRulesIgnorePath(project), project)
+    if (own === CURSOR_RULES_IGNORE) this.edit(cursorRulesIgnorePath(project), own, null, ['ignore file'], project)
     const ignore = join(project, '.gitignore')
     const text = this.read(ignore, project)
     if (text === null) return

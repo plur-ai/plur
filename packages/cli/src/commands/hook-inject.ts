@@ -1069,9 +1069,8 @@ async function askFolder(input: Record<string, unknown>, dir: string, policy: Fo
   if (claudeHookEventName(input, { rehydrate: false, event: null }) !== 'UserPromptSubmit') return
   const id = (typeof input.session_id === 'string' && input.session_id) || process.env.CLAUDE_SESSION_ID || ''
   // No store discovery: asking must not register this folder's .plur store.
-  const plur = createAskPlur(flags)
   const ask = folderAskOnce({
-    dir, policy, sessionId: id, flags, plur,
+    dir, policy, sessionId: id, flags, plur: () => createAskPlur(flags),
     prompt: typeof input.prompt === 'string' ? input.prompt : '',
   })
   if (ask) await emitContextConfirmed('UserPromptSubmit', ask)

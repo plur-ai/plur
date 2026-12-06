@@ -27,7 +27,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     if (policy.mode === 'off') return
     if (policy.mode === 'ask') {
       // No store discovery: asking must not register this folder's .plur store.
-      const ask = folderAskOnce({ dir, policy, sessionId, flags, plur: createAskPlur(flags), prompt })
+      const ask = folderAskOnce({ dir, policy, sessionId, flags, plur: () => createAskPlur(flags), prompt })
       if (ask) emitContext('UserPromptSubmit', ask)
       return
     }
