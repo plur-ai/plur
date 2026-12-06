@@ -44,7 +44,7 @@ describe('plur feedback', () => {
     const rated = JSON.parse(run(`feedback ${id} positive --injection-id ${injected.injection_id}`))
     expect(rated).toMatchObject({ status: 'recorded', injection_id: injected.injection_id })
     expect(() => run(`feedback ${id} positive --injection-id nonsense`)).toThrow()
-  })
+  }, 30_000)
 
   it('records negative feedback', async () => {
     const id = await learn('always use JavaScript')

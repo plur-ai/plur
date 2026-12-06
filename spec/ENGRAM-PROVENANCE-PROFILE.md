@@ -1001,9 +1001,9 @@ retirement done this way records an empty reason.
 A conflict record becomes an activity linking the two engrams. It carries a copy
 of both statements as they read at the time.
 
-Those copies exist because either engram may be edited or retired later. That
-makes a conflict record a small piece of provenance in itself. It is the only
-place in the system that keeps a statement exactly as it was at a moment in time.
+Those copies exist because either engram may be edited later. When one is
+retired, replaced or removed, its copy and the reason are taken out of the
+record; the ids and the resolution stay.
 
 ### 6.4 Ways a record can be made to disappear
 

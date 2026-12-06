@@ -197,6 +197,7 @@ describe('every public Plur method in a remote-only folder', () => {
       mayRead: [{ id: 'x', scope: 'global', status: 'active' }], forgetMatching: ['PERSONALZEBRA'], suppressions: [], liftSuppression: ['SUP-none'],
       learnUserFacts: [[{ role: 'user', content: 'x' }], { llm: async () => '[]', session_id: 's' }],
       withoutWithheld: [[]], findForChange: ['dentist PERSONALZEBRA'], extensionsOf: [{}], extensionsSettled: [],
+      runExtensionJobs: [], callExtension: ['none', 'none'], describeExtensions: [], endExtensionSession: [{ summary: 'x' }], heldDrafts: [], releaseHeldDraft: [personal, { ownerConfirmed: true }], extensionChecks: [], extensionReceiptSections: [],
     }
     const names = Object.getOwnPropertyNames(Plur.prototype).filter(n => n !== 'constructor' && !n.startsWith('_'))
     const getters = names.filter(n => Object.getOwnPropertyDescriptor(Plur.prototype, n)!.get)
@@ -212,6 +213,7 @@ describe('every public Plur method in a remote-only folder', () => {
       addRemoteStore: /fetch|connect|ECONNREFUSED|reach|token|failed/i, // points at a closed port on purpose
       registerScope: /not|unknown|authori|scope/i, // the stub /me does not grant that scope
       reportFailure: /not found/i, // the personal row it names is invisible here — the point of the test
+      callExtension: /not running here/, // no extension is installed in this fixture
       liftSuppression: /No active suppression/,
       notNowFolder: /nonce/i, // no such nonce was issued: refused before anything is written
     }
@@ -219,7 +221,7 @@ describe('every public Plur method in a remote-only folder', () => {
     // id, a local scope, or a personal-store operation). Every other method
     // must not be refused: a wrong refusal is a failure too.
     const MUST_REFUSE = new Set([
-      "listUploadCandidates", "uploadLocal",
+      "listUploadCandidates", "uploadLocal", 'releaseHeldDraft',
       'capture', 'episodeToEngram', 'saveMetaEngrams', 'exportPack', 'recordTensions', 'confirmTension',
       'dismissTension', 'resolveTension', 'purgeTensions', 'compact', 'reindex', 'reindexAsync', 'sync',
       'feedback', 'setPinned', 'setPinnedAsync', 'updateEngram', 'updateEngramAsync', 'forget', 'rescope',

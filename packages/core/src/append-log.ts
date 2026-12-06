@@ -4,6 +4,7 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, unlinkSync, writeSync } from 'fs'
 import { join, resolve } from 'path'
+import { createHash } from 'crypto'
 import { atomicWrite } from './atomic-write.js'
 import { logger } from './logger.js'
 import { withAsyncLock } from './store/async-lock.js'
@@ -13,8 +14,15 @@ export interface LogRecord {
   data: unknown
 }
 
+export type NewRecord = LogRecord | ((last: LogRecord | undefined) => LogRecord)
+
 export interface AppendLog {
-  append(stream: readonly string[], record: LogRecord): Promise<void>
+  /** Add a record; a function is given the newest one, and no one else writes to the stream meanwhile. */
+  append(stream: readonly string[], record: NewRecord): Promise<void>
+  /** A text that differs whenever the stream changed. */
+  stamp(stream: readonly string[]): Promise<string>
+  /** The folder names directly under these, sorted. */
+  folders(under: readonly string[]): Promise<string[]>
   /** Every record of the stream, oldest first. */
   read(stream: readonly string[]): Promise<LogRecord[]>
   /**
@@ -49,11 +57,22 @@ export class MemoryAppendLog implements AppendLog {
     return run
   }
 
-  append(stream: readonly string[], record: LogRecord): Promise<void> {
+  append(stream: readonly string[], record: NewRecord): Promise<void> {
     return this.locked(() => {
       const key = JSON.stringify(stream)
-      this.streams.set(key, [...(this.streams.get(key) ?? []), encode(record)])
+      const lines = this.streams.get(key) ?? []
+      const last = lines.at(-1)
+      this.streams.set(key, [...lines, encode(typeof record === 'function' ? record(last === undefined ? undefined : decode(last)) : record)])
     })
+  }
+
+  async stamp(stream: readonly string[]): Promise<string> {
+    return createHash('sha256').update(JSON.stringify(this.streams.get(JSON.stringify(stream)) ?? [])).digest('hex')
+  }
+
+  async folders(under: readonly string[]): Promise<string[]> {
+    const streams = [...this.streams.keys()].map(k => JSON.parse(k) as string[])
+    return [...new Set(streams.filter(s => s.length > under.length && under.every((name, i) => s[i] === name)).map(s => s[under.length]))].sort()
   }
 
   async read(stream: readonly string[]): Promise<LogRecord[]> {
@@ -99,10 +118,23 @@ export class FileAppendLog implements AppendLog {
     return at
   }
 
-  async append(stream: readonly string[], record: LogRecord): Promise<void> {
-    const line = encode(record)
+  async stamp(stream: readonly string[]): Promise<string> {
+    const dir = this.folder(stream, false)
+    if (dir === null) return ''
+    // A rewritten month is a new file, so its inode differs even at the same size and time.
+    return readdirSync(dir).filter(f => MONTH_FILE.test(f)).sort().map(f => {
+      const s = lstatSync(join(dir, f), { bigint: true, throwIfNoEntry: false })
+      return s ? `${f}:${s.ino}:${s.size}:${s.mtimeNs}` : f
+    }).join(' ')
+  }
+
+  async append(stream: readonly string[], given: NewRecord): Promise<void> {
+    // Encoded first: a bad record leaves no folder behind.
+    const ready = typeof given === 'function' ? null : encode(given)
     const dir = this.folder(stream, true)!
     await withAsyncLock(join(dir, 'records'), async () => {
+      const record = typeof given === 'function' ? given(this.readFolder(dir).at(-1)) : given
+      const line = ready ?? encode(record)
       const fd = openSync(join(dir, `${new Date(record.timestamp).toISOString().slice(0, 7)}.jsonl`),
         constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | NOFOLLOW, 0o600)
       try {
@@ -115,6 +147,11 @@ export class FileAppendLog implements AppendLog {
         closeSync(fd)
       }
     }, LOCK)
+  }
+
+  async folders(under: readonly string[]): Promise<string[]> {
+    const dir = this.folder(under, false)
+    return dir === null ? [] : readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort()
   }
 
   private readFolder(dir: string): LogRecord[] {

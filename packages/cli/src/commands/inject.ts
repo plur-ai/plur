@@ -1,5 +1,6 @@
 import { takeRequester } from '../lib/requester.js'
 import { extensionFields, extensionLines } from '../lib/extension-output.js'
+import { hintsOption, takeHint } from '../lib/hints.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { folderReadContext } from '../lib/folder-gate.js'
@@ -23,9 +24,9 @@ Skip the block only when truly nothing new was discovered.`
  * flag inject cannot honour (`--domain`: MCP `plur_inject` takes no domain
  * either) is refused rather than silently ignored.
  */
-export const FLAGS_WITH_VALUES = ['--as', '--roles', '--budget', '--scope']
+export const FLAGS_WITH_VALUES = ['--as', '--roles', '--budget', '--scope', '--hint']
 
-export const FLAGS = ['--budget', '--scope', '--no-with-default-protocol', '--no-pins', '--as', '--roles']
+export const FLAGS = ['--budget', '--scope', '--hint', '--no-with-default-protocol', '--no-pins', '--as', '--roles']
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
@@ -34,6 +35,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // Unset: core uses config.yaml `injection_budget` (default 4,000).
   let budget: number | undefined
   let scope: string | undefined
+  const hints: Record<string, unknown> = {}
   let withProtocol = true
   // --no-pins: leave the pinned engrams out, for an adapter whose context
   // already holds them (Hermes, once per context — #2001).
@@ -45,6 +47,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     if (arg === '--budget' && i + 1 < args.length) { budget = parseInt(args[++i], 10); i++ }
     else if ((arg === '--as' || arg === '--roles') && i + 1 < args.length) i += 2
     else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
+    else if (arg === '--hint') { takeHint(args[++i], hints); i++ }
     else if (arg === '--no-with-default-protocol') { withProtocol = false; i++ }
     else if (arg === '--no-pins') { includePinned = false; i++ }
     // `--` ends flag parsing: the next token is the task, verbatim, even when
@@ -55,7 +58,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (!task) {
-    exit(1, 'Usage: plur inject <task> [--budget <n>] [--scope <scope>] [--no-pins] [--no-with-default-protocol]')
+    exit(1, 'Usage: plur inject <task> [--budget <n>] [--scope <scope>] [--no-pins] [--hint key=value] [--no-with-default-protocol]')
   }
 
   // Same semantics as MCP plur_inject / plur_inject_hybrid: `scope` filters
@@ -67,8 +70,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // terminal, unscoped) contacts no store.
   const { session: dial_session, remote } = folderReadContext(plur, scope)
   const result = flags.fast
-    ? await plur.inject(task, { budget, scope, include_pinned: includePinned, requester: takeRequester(args) })
-    : await plur.injectHybrid(task, { budget, scope, dial_session, remote, include_pinned: includePinned, requester: takeRequester(args) })
+    ? await plur.inject(task, { budget, scope, include_pinned: includePinned, requester: takeRequester(args), ...hintsOption(hints) })
+    : await plur.injectHybrid(task, { budget, scope, dial_session, remote, include_pinned: includePinned, requester: takeRequester(args), ...hintsOption(hints) })
 
   let directives = result.directives || ''
   if (withProtocol) {

@@ -20,7 +20,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
-import { Plur, type InjectionResult } from '../packages/core/src/index.js'
+import { Plur, type InjectionResult, type PlurExtension } from '../packages/core/src/index.js'
 
 interface Stats {
   count: number
@@ -164,6 +164,24 @@ async function runBench(label: string, iterations: number) {
   console.log(`  mean=${injectStats.mean_ms.toFixed(2)}ms p95=${injectStats.p95_ms.toFixed(2)}ms`)
   if (tokenStats) console.log(`  tokens: mean=${tokenStats.mean_ms.toFixed(0)} max=${tokenStats.max_ms.toFixed(0)}`)
 
+  // ─── Extensions: none, one that does nothing, one that ranks ─────────
+  const noop: PlurExtension = { apiVersion: 1, name: 'noop', version: '1.0.0', hooks: {
+    beforeWrite: () => ({ allow: true }), beforeServe: () => {}, rank: () => {}, filterServed: () => {}, afterServe: () => {},
+  } }
+  const ranking: PlurExtension = { apiVersion: 1, name: 'ranking', version: '1.0.0', hooks: {
+    rank: pool => ({ adjustments: Object.fromEntries(pool.map((c, i) => [c.id, (i % 3) / 10])) }), afterServe: ({ items }) => ({ data: { n: items.length } }),
+  } }
+  const variants = ([['none', []], ['noop', [noop]], ['ranking', [ranking]]] as Array<[string, PlurExtension[]]>)
+    .map(([name, extensions]) => ({ name, plur: new Plur({ path: tmpDir, extensions }), recall: [] as number[], inject: [] as number[] }))
+  for (let i = -5; i < iterations; i++) for (const v of variants) {
+    const recall = await timeOp(() => v.plur.recall(queries[(i + 10) % queries.length], { limit: 10 }))
+    const inject = await timeOp(() => v.plur.inject(injectTasks[(i + 5) % injectTasks.length], { budget: 2000 }))
+    if (i >= 0) { v.recall.push(recall); v.inject.push(inject) }
+  }
+  const extensionStats = Object.fromEntries(variants.map(v => [v.name, { recall: computeStats(v.recall), inject: computeStats(v.inject) }]))
+  console.log('\nExtensions (median / p95 ms):')
+  for (const [name, s] of Object.entries(extensionStats)) console.log(`  ${name}: recall ${s.recall.median_ms.toFixed(2)} / ${s.recall.p95_ms.toFixed(2)}, inject ${s.inject.median_ms.toFixed(2)} / ${s.inject.p95_ms.toFixed(2)}`)
+
   // ─── 5. Dedup test ──────────────────────────────────────────
   console.log(`\n[5/5] Testing dedup with intentional near-duplicates...`)
   const dupes = generateDuplicates()
@@ -223,6 +241,7 @@ async function runBench(label: string, iterations: number) {
     label,
     iterations,
     timestamp: new Date().toISOString(),
+    extensions: extensionStats,
     operations: {
       learn: learnStats,
       recall_bm25: recallStats,

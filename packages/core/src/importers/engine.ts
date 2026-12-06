@@ -203,16 +203,19 @@ function importContext(record: ImportRecord, scope: string | undefined, opts: Ru
 /**
  * Heuristic conflict candidates: the tension scan's non-LLM pre-filter
  * (tensions.ts getCandidatePairs stages) applied between one incoming record
- * and the pre-existing active engrams.
+ * and the pre-existing active engrams. The same text in another scope agrees
+ * with the record, so it is no conflict (#1459).
  */
 function findConflicts(statement: string, scope: string | undefined, domain: string | undefined, existing: Engram[]): string[] {
   const effScope = scope ?? 'global'
+  const hash = isHashable(statement) ? computeContentHash(statement) : null
   const out: string[] = []
   for (const e of existing) {
     if (e.status !== 'active') continue
     if (!scopesOverlap(e.scope, effScope)) continue
     if (!domainSegmentsOverlap(e.domain, domain)) continue
     if (!subjectsOverlap(e.statement, statement)) continue
+    if (hash !== null && computeContentHash(e.statement) === hash) continue
     out.push(e.id)
     if (out.length >= CONFLICT_CAP) break
   }
