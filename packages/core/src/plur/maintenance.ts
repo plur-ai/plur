@@ -24,6 +24,7 @@ import { INGEST_PATTERNS, isStoreTeardownError, PRIMARY_AUTO_EMBED_BATCH } from 
 import { type IndexSyncError, type IngestCandidate, type IngestOptions } from './types.js'
 
 import { redactChangeJournal } from '../change-journal.js'
+import { redactPlanFiles } from '../plan-files.js'
 import { computeRecordHashV1 } from '../session-manifest.js'
 export interface MaintenanceMethods {
   /**
@@ -185,6 +186,9 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
           const message = `the change journal could not be redacted: ${(err as Error).message}. The removed rows' content may still be in changes.jsonl.`
           logger.warning(`[plur] compact: ${message}`)
           warnings.push(message)
+        }
+        for (const file of redactPlanFiles(this.paths.root, engrams.filter(e => !kept.has(e) && !keptIds.has(e.id)).map(e => e.id), engrams.filter(e => !kept.has(e) && !keptIds.has(e.id)).map(e => e.statement))) {
+          warnings.push(`${file} still quotes a removed memory and could not be rewritten; delete it.`)
         }
         try {
           this._appendHistory({

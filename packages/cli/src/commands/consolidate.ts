@@ -175,9 +175,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     sampleSize: sample,
     batchSize,
     resumeFrom,
-    onProgress: p => emitPlan(p, outPath),
+    onProgress: p => emitPlan(p, outPath, plur.storageRoot),
   })
-  emitPlan(result, outPath)
+  emitPlan(result, outPath, plur.storageRoot)
   const merge = result.clusters.filter(c => c.decision === 'merge')
   const summary = {
     plan_file: outPath,

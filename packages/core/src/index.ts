@@ -43,6 +43,7 @@ export { ENTERPRISE_SETUP_COMMAND, enterpriseRecoveryHint } from './enterprise.j
 export { inspectStoreUpkeep, describeLeftovers, type StoreUpkeep, type SchemaHealth, type LeftoverKind } from './store-upkeep.js'
 export { SyncJoinNeededError } from './sync-join.js'
 export { shutdownModels } from './shutdown-models.js'
+export { notePlanFile } from './plan-files.js'
 export { plurRoot } from './plur-home.js'
 export { probeGit, samePath, type GitProbeResult } from './git-probe.js'
 export { gitDefaultScope, loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from './git-origin.js'

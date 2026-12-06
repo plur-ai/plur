@@ -376,7 +376,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     const foundInPrimary = await this._withStoreLock(this.paths.engrams, async () => {
       const engrams = await this._primaryStore.load()
       const engram = engrams.find(e => e.id === id)
-      if (!engram) return false
+      if (!engram) return null
       // A save queued from a remote-only folder is delivered or forgotten,
       // never retired into a permanent local row.
       if (Plur._isRemoteOnlyQueued(engram)) throw this._queuedStaysRemote(engram)
@@ -390,9 +390,12 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
         data: { reason },
       })
       pass?.committed('forget', engram)
-      return true
+      return engram
     })
-    if (foundInPrimary) return true
+    if (foundInPrimary) {
+      for (const m of await this._dropForgottenText(foundInPrimary)) logger.warning(`[plur] tension: ${m}`)
+      return true
+    }
 
     // Secondary local stores (namespaced ids) — mirrors forget()'s branch.
     const storeInfo = await this._findEngramStore(id)

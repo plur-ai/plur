@@ -247,6 +247,11 @@
 - **A removal is on record.** `plur compact` and the clean-up of old conflict
   links write an event with the ids, who, when and why. `plur verify` lists
   them as removed on purpose (#1103).
+- **The text of a forgotten memory leaves more files.** Forgetting one,
+  retiring it through an update or through a resolved tension, and `compact`
+  now also take it out of the plan and proposal files PLUR wrote (`--plan`,
+  `--out`), and drop half-written lines of the change journal (#1942). A plan
+  you printed, moved or copied is not reached.
 
 ### Owner-only commands
 
