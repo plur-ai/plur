@@ -33,9 +33,46 @@ plur trust <folder>        # same as: plur folders set <folder> --trusted
 plur untrust <folder>
 ```
 
-Outside an interactive terminal, `set`, `rm` and `trust` need the `--nonce` the
-folder question printed. This stops an agent from recording a decision you did
-not make. A person at a terminal needs no nonce.
+### Who may write it: the owner check
+
+`set`, `rm` and `trust` take effect only when you asked for them. PLUR uses one
+check for that, the same one that guards pinning under `pinning.agents:
+request` or `deny`, and connecting a folder to a server with `plur remote`:
+
+- **At an interactive terminal** the command just works. "Interactive" means
+  both stdin and stdout are a terminal (a piped stdin does not count, even with
+  a terminal on stdout) and the shell was not started by an agent: when a
+  variable an agent harness sets is present (`CLAUDECODE`, `CODEX_SANDBOX`,
+  `CODEX_THREAD_ID`, `CURSOR_AGENT`, `GEMINI_CLI`, `ANTIGRAVITY_AGENT`,
+  `OPENCODE`), the command is refused and the message names the variable.
+- **Anywhere else** `set`, `rm` and `trust` need the `--nonce` the folder
+  question printed. A nonce works once, for exactly the folder and the answer
+  it was offered for (the nonce for "yes" does not grant trust, turn memory
+  off, or decide another folder), for 24 hours, and, where the editor passes
+  its session to commands, only from that session. This is how an agent records
+  the answer you gave in the conversation.
+- `plur remote --url …` (connecting a folder to a server) is checked the same
+  way. Its nonce is the one the folder question issued for this folder and the
+  team scope the folder gets (the first `--scope`). The question offers only
+  scopes you already have a store for, and a scope that has a store cannot be
+  pointed at another server, so that nonce cannot add a server you did not
+  configure. Bare `plur remote`, which only shows the connection, works
+  anywhere. Scripts that ran `plur remote --url …` without a terminal
+  (including with the token piped on stdin) are now refused; run it from a
+  terminal. For unattended provisioning (an image, a container), write the
+  store entry in `config.yaml` and the folder entry in `folders.yaml` when you
+  build it.
+- `plur untrust` is not checked: a revocation only removes trust.
+
+A refused command prints one message (what was refused, why, and how you do it
+yourself), exits 1 and changes nothing.
+
+**This is friction, not a security boundary.** It stops an agent from doing one
+of these by accident, or because a line in a file told it to. It does not stop
+a program that runs as you and means to get around it: such a program can open
+a pseudo-terminal (`script`, `expect`), clear the variables, or edit
+`folders.yaml`, `config.yaml` and the memory files directly. Do not rely on it
+to contain an agent you do not trust with a shell.
 
 The first write creates `folders.yaml` with a commented example of every
 setting, each with one line saying what it does. To use one, remove the `# ` in

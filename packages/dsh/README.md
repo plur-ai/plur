@@ -272,7 +272,10 @@ working folder:
   two ways to decide:
 
   - **Interactive** (you at a terminal): `plur folders set` works only from an
-    interactive terminal, and the next prompt in that folder follows it:
+    interactive terminal (stdin and stdout, in a shell no agent started), and
+    the next prompt in that folder follows it. That check is friction against
+    an agent, not a security boundary: a program running as you can open a
+    pseudo-terminal or edit `folders.yaml`.
 
     ```bash
     plur folders set /path/to/project --on    # memory on here
