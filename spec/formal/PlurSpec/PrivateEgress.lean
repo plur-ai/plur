@@ -235,4 +235,42 @@ theorem stale_knowledge_leaks (p : Path) (hp : basis p ≠ .unsaved) : ∃ s,
   refine ⟨_, .step _ _ hr (.send p 7 (some .open_) (by cases p <;> rfl) ?_), by simp [hl]⟩
   cases p <;> simp_all [basis, Told, without]
 
+/-! ## 4. Memories that name their readers, and drafts
+
+`readers.ts`: no server enforces readers yet, so no path sends a row that names them. A draft
+waits for a person: it is POSTed only to a server that says it takes drafts
+(`commitment.draft`), and is left out of packs. Both are decided on the row the path holds. As in §1 a
+new path must say what it does. Replayed by the tests beside `readers.ts` and `outbox-withdrawn.test.ts`. -/
+
+/-- Does a path send a memory whose row names its readers? The driver and the server paths
+(`hasRestrictedReaders`), `pushKeep`, and the serving rule on export each refuse. -/
+def sendsNamed : Path → Bool
+  | .learnPush | .learnRouted | .flush | .rescope | .updatePatch | .failurePatch => false
+  | .sharedSync | .packExport => false
+
+def named : Path → Option Vis → Bool → Bool
+  | p, v, names => admits p v && (!names || sendsNamed p)
+
+/-- **A row that names its readers is admitted by no path, whatever its visibility.** -/
+theorem named_readers_stay (p : Path) (v : Option Vis) : named p v true = false := by
+  cases p <;> simp [named, sendsNamed]
+
+/-- Non-vacuity: without named readers nothing changes. -/
+theorem unnamed_unchanged (p : Path) (v : Option Vis) : named p v false = admits p v := by
+  simp [named]
+
+/-- The paths that create a row on a server. -/
+def posts : Path → Bool
+  | .learnPush | .learnRouted | .flush | .rescope => true
+  | .updatePatch | .failurePatch | .sharedSync | .packExport => false
+
+/-- The driver's check before a POST. -/
+def postsDraft (p : Path) (serverTakesDrafts : Bool) : Bool := posts p && serverTakesDrafts
+
+/-- **A draft is POSTed only to a server that takes drafts.** -/
+theorem draft_needs_capability (p : Path) (takes : Bool) (h : postsDraft p takes = true) : takes = true := by
+  simp [postsDraft] at h; exact h.2
+
+theorem draft_is_posted : postsDraft .flush true = true := rfl
+
 end PlurSpec.PrivateEgress
