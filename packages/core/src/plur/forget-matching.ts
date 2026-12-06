@@ -75,8 +75,9 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
     if (run.length < MIN_VALUE_LENGTH) {
       throw new Error(`plur.forgetMatching: name a value of at least ${MIN_VALUE_LENGTH} letters or digits; a shorter one is part of too many other memories`)
     }
-    // A pack's row is not mine to retire; once the value is suppressed it is not given either.
-    const rows = (await this._loadAllEngrams()).filter(e => e.status !== 'retired' && (e as { _pack?: unknown })._pack === undefined)
+    // A pack's row is not mine to retire, and one that is not for whoever is asking is not shown; once the value is suppressed neither is given.
+    const readable = this._readable()
+    const rows = (await this._loadAllEngrams()).filter(e => e.status !== 'retired' && (e as { _pack?: unknown })._pack === undefined && readable(e))
     const close = new Set<string>()
     if (!(await activeEmbedderIsRemote()) && await semanticModelState() !== 'missing') {
       for (const hit of await this.similaritySearch(value, { limit: 20, include_replaced: true })) if (hit.score >= NEAR_MEANING) close.add(hit.engram.id)

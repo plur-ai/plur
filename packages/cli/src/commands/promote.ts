@@ -49,7 +49,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (shouldOutputJson(flags)) {
-    outputJson({ success: true, id, statement: engram.statement, status: 'promoted' })
+    outputJson({ success: true, id, ...(plur.mayRead(engram) ? { statement: engram.statement } : {}), status: 'promoted' })
   } else {
     outputInfo(`Promoted engram: ${id}`, flags)
   }

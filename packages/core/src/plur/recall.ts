@@ -26,7 +26,7 @@ import type { StorageAdapter, VectorSearchHit } from '../storage-adapter.js'
 import { type AsyncLockOptions } from '../store/async-lock.js'
 import { emitMissSignal } from '../telemetry-miss-signal.js'
 import type { DegradedReason, LlmFunction, RecallOptions } from '../types.js'
-import { compileServe, type ServableEngram } from '../serve-rule.js'
+import { compileServe, type Requester, type ServableEngram } from '../serve-rule.js'
 import { GET_BY_IDS_REMOTE_CAP, PUSHDOWN_MAX_ROUNDS, PUSHDOWN_OVERFETCH, rrfScoreOf } from './helpers.js'
 
 export interface RecallMethods {
@@ -222,14 +222,14 @@ export interface RecallMethods {
   resetReranker(): void
 
   /** Embedding search returning {engram, score}[] with cosine similarity scores. Async, no API calls. `scopes` is the permitted-scope allow-list of {@link RecallOptions}. */
-  similaritySearch(query: string, options?: { limit?: number; scope?: string; scopes?: string[]; domain?: string; include_replaced?: boolean }): Promise<SimilarityResult[]>
+  similaritySearch(query: string, options?: { limit?: number; scope?: string; scopes?: string[]; domain?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<SimilarityResult[]>
 
   /** Expanded search: LLM query expansion + hybrid search + RRF merge. Opt-in, requires LLM function. */
   recallExpanded(query: string, options: RecallOptions & { llm: LlmFunction }): Promise<Engram[]>
 
   recallAutoSearch(query: string, options?: RecallOptions): Promise<AutoSearchResult>
 
-  /** Get a single engram by ID, regardless of status. Searches primary + all stores. */
+  /** Get a single engram by ID, regardless of status, unless it is not for whoever is asking ({@link ServingMethods.mayRead}). Searches primary + all stores. */
   getById(id: string): Promise<Engram | null>
 
   /**
@@ -280,7 +280,7 @@ export interface RecallMethods {
    * absent from the result, wherever the row came from; a replaced one too,
    * unless `include_replaced` asks for it or its replacement cannot be given.
    */
-  getByIds(ids: string[], options?: { remoteCapability?: string; include_replaced?: boolean }): Promise<Engram[]>
+  getByIds(ids: string[], options?: { remoteCapability?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]>
 
   /**
    * Which of these ids name a memory the serving rule refuses by id: forgotten,
@@ -298,7 +298,7 @@ export interface RecallMethods {
   _fetchRemoteByIds(ids: string[], capability: string): Promise<Engram[]>
 
   /** List all active engrams, optionally filtered by scope/domain. No search — returns all matches. */
-  list(options?: { scope?: string; scopes?: string[]; domain?: string; min_strength?: number; include_expired?: boolean; include_replaced?: boolean }): Promise<Engram[]>
+  list(options?: { scope?: string; scopes?: string[]; domain?: string; min_strength?: number; include_expired?: boolean; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]>
 
   /**
    * Resolve once the work the constructor kicked off has finished.
@@ -1090,7 +1090,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     this._reranker = null
   },
 
-  async similaritySearch(query: string, options?: { limit?: number; scope?: string; scopes?: string[]; domain?: string; include_replaced?: boolean }): Promise<SimilarityResult[]> {
+  async similaritySearch(query: string, options?: { limit?: number; scope?: string; scopes?: string[]; domain?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<SimilarityResult[]> {
     // remote-only: no embedder, so no similarity scores.
     if (this._activeBinding()) return []
     const filtered = await this._filterEngrams(options)
@@ -1119,7 +1119,8 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
   },
 
   async getById(id: string): Promise<Engram | null> {
-    return await this.rowForChange(id)
+    const row = await this.rowForChange(id)
+    return row && this.mayRead(row) ? row : null
   },
 
   async rowForChange(id: string): Promise<Engram | null> {
@@ -1177,8 +1178,8 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     return matches.length === 1 ? matches[0] : null
   },
 
-  async getByIds(ids: string[], options?: { remoteCapability?: string; include_replaced?: boolean }): Promise<Engram[]> {
-    const read = { include_replaced: options?.include_replaced, include_expired: true }
+  async getByIds(ids: string[], options?: { remoteCapability?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]> {
+    const read = { include_replaced: options?.include_replaced, include_expired: true, requester: options?.requester, session: options?.session }
     const decide = compileServe(this._serveRequest('get', read))
     return await this._withoutReplaced((await this._rowsByIds(ids, options)).filter(e => decide(e as ServableEngram).serve), read)
   },
@@ -1200,7 +1201,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     for (const e of rows) if (!byId.has(e.id)) byId.set(e.id, e)
     const teamPrefixes = new Set((this.config.stores ?? []).filter(s => !!s.url && typeof s.scope === 'string')
       .flatMap(s => [storePrefix(s.scope), legacyStorePrefix(s.scope)]))
-    const decide = compileServe({ purpose: 'get', nowMs: this._now().getTime(), options: { includeReplaced: true, includeExpired: true } })
+    const decide = compileServe(this._serveRequest('get', { include_replaced: true, include_expired: true }))
     for (const id of asked) {
       const ns = parseNamespacedId(id, true)
       const row = byId.get(id) ?? this._matchPackOriginalId(rows, id) ?? this._matchLegacyPackId(rows, id) ?? this._matchOldFormId(rows, id)
@@ -1291,7 +1292,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     return out
   },
 
-  async list(options?: { scope?: string; scopes?: string[]; domain?: string; min_strength?: number; include_expired?: boolean; include_replaced?: boolean }): Promise<Engram[]> {
+  async list(options?: { scope?: string; scopes?: string[]; domain?: string; min_strength?: number; include_expired?: boolean; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]> {
     return await this._filterEngrams(options)
   },
 

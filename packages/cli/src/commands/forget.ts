@@ -114,9 +114,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       // learn() at a different scope re-matches it and inherits the old scope.
       const { warnings } = await withLockedConfirmation(ownerConfirmed => plur.forget(target, reason, { force: true, ownerConfirmed }))
       if (shouldOutputJson(flags)) {
-        outputJson({ success: true, retired: { id: target, statement: engram.statement }, ...withWarnings(warnings) })
+        outputJson({ success: true, retired: { id: target, ...(plur.mayRead(engram) ? { statement: engram.statement } : {}) }, ...withWarnings(warnings) })
       } else {
-        outputInfo(`Retired: [${target}] ${engram.statement}`, flags)
+        outputInfo(`Retired: [${target}]${plur.mayRead(engram) ? ` ${engram.statement}` : ''}`, flags)
         printWarnings(warnings)
       }
       return

@@ -607,7 +607,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // the next consolidation plan. Only after a write (`excludeId` names it).
       if (excludeId && this._reinforceExactEnabled(context)) {
         try {
-          const own = context?.scope ?? (await this.getById(excludeId))?.scope
+          const own = context?.scope ?? (await this.rowForChange(excludeId))?.scope
           if (own) {
             this._queueParaphrases(excludeId, own, scored
               .filter(s => s.engram.scope === own)
@@ -1165,7 +1165,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // learnBatch uses this instead of `learn` so remote-scope writes
       // await the server push and return the server-assigned id. See LearnAsyncDeps.learnRouted.
       learnRouted: (statement: string, context?: LearnContext) => this.learnRouted(statement, context),
-      getById: (id: string) => this.getById(id),
+      getById: (id: string) => this.rowForChange(id),
       store: this._primaryStore,
       engramsPath: this.paths.engrams,
       rootPath: this.paths.root,
@@ -1207,7 +1207,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // user already resolves (tension records, plur_tensions).
       openReview: async (pair: TensionPair) => (await this.recordTensions([pair])).records[0]?.id,
       holdAsDraft: async (id: string) => {
-        const e = await this.getById(id)
+        const e = await this.rowForChange(id)
         if (e && e.commitment !== 'draft') await this.updateEngram({ ...e, commitment: 'draft' })
       },
       // Overhaul D8: an exact restatement goes through the routed write, whose

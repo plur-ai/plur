@@ -493,8 +493,9 @@ Generate an improved version of the procedure that prevents this failure. Return
     // only for the caller's own engrams — content that agent already receives
     // via injection, so no new disclosure.
     const statements: Record<string, string> = {}
+    const readable = this._readable()
     for (const e of primary) {
-      if (typeof e.statement === 'string') statements[e.id] = e.statement
+      if (typeof e.statement === 'string' && readable(e)) statements[e.id] = e.statement
     }
 
     const packIds: string[] = []
@@ -502,7 +503,7 @@ Generate an improved version of the procedure that prevents this failure. Return
       for (const e of pack.engrams) {
         if (e.status === 'active') {
           packIds.push(e.id)
-          if (typeof e.statement === 'string') statements[e.id] = e.statement
+          if (typeof e.statement === 'string' && readable(e)) statements[e.id] = e.statement
         }
       }
     }

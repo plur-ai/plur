@@ -846,7 +846,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // Recall's candidate set, so BM25's statistics and the meaning leg's
     // centring are recall's; pool candidates recall would not load (rows the
     // injection's remote leg brought) are ranked with them.
-    const recallCorpus = await this._hybridCandidates(task, { scope: options?.scope, scopes: options?.scopes, include_replaced: true })
+    const recallCorpus = await this._hybridCandidates(task, { scope: options?.scope, scopes: options?.scopes, include_replaced: true, requester: options?.requester, session: options?.dial_session ?? options?.session_id })
     const inCorpus = new Set(recallCorpus.map(e => e.id))
     const corpus = [...recallCorpus, ...pool.candidates.filter(e => !inCorpus.has(e.id))]
 
@@ -912,7 +912,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // and replacement are left to the injection's own gates (soft expiry has a
     // grace period recall does not have; a replacement takes the place of the
     // memory it replaced).
-    const restrict: RecallOptions & { include_expired: boolean } = { scope: options?.scope, scopes: options?.scopes, include_expired: true, include_replaced: true }
+    const restrict: RecallOptions & { include_expired: boolean } = { scope: options?.scope, scopes: options?.scopes, include_expired: true, include_replaced: true, requester: options?.requester, session: options?.dial_session ?? options?.session_id }
     let keyword: Engram[] = []
     let meaningHits: SimilarityResult[] = []
     let ranked: Engram[] | undefined

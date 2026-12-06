@@ -2477,7 +2477,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         return {
           id: updated.id,
           // A forgotten engram can still be unpinned; its text is not echoed.
-          ...(updated.status === 'active' || updated.status === undefined ? { statement: updated.statement } : { status: updated.status }),
+          ...(updated.status !== 'active' && updated.status !== undefined ? { status: updated.status } : plur.mayRead(updated) ? { statement: updated.statement } : {}),
           pinned: (updated as any).pinned === true,
           ...(target === true ? pinRequestReply(updated) : {}),
         }
@@ -2527,7 +2527,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             // reference_count. The ref-count decrement path is for internal
             // multi-agent dedup; one plur_forget call = full retirement.
             const { warnings } = await plur.forget(args.id as string, args.reason as string | undefined, { force: true })
-            return { success: true, retired: { id: engram.id, statement: engram.statement }, ...(warnings.length > 0 ? { warnings } : {}) }
+            return { success: true, retired: { id: engram.id, ...(plur.mayRead(engram) ? { statement: engram.statement } : {}) }, ...(warnings.length > 0 ? { warnings } : {}) }
           }
           // Not in local store, or an explicit scope was given — let
           // plur.forget() resolve. It routes to remote stores (stripping the
@@ -3236,10 +3236,11 @@ function getAllToolDefinitions(): ToolDefinition[] {
         if (ids.length > GET_MAX_IDS) {
           return { error: `plur_get: at most ${GET_MAX_IDS} ids per call (got ${ids.length}).`, success: false, _isError: true }
         }
-        const rows = await plur.getByIds(ids, { include_replaced: args.include_replaced === true })
+        const session = await _readSession(args, plur)
+        const rows = await plur.getByIds(ids, { include_replaced: args.include_replaced === true, session })
         const byId = new Map(rows.map(e => [e.id, e] as const))
         const unseen = ids.filter(id => !byId.has(id))
-        const replaced = (unseen.length > 0 ? await plur.getByIds(unseen, { include_replaced: true }) : [])
+        const replaced = (unseen.length > 0 ? await plur.getByIds(unseen, { include_replaced: true, session }) : [])
           .map(e => ({ id: e.id, replaced_by: serveMarks(e).replaced_by ?? [] }))
         const engrams: Record<string, unknown>[] = []
         const not_found: string[] = []
@@ -5053,7 +5054,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         const targetIds = (args.ids as string[] | undefined) ?? (args.id ? [args.id as string] : [])
         if (targetIds.length === 0) throw new Error('Provide id or ids')
 
-        const promoted: Array<{ id: string; statement: string }> = []
+        const promoted: Array<{ id: string; statement?: string }> = []
         const errors: Array<{ id: string; error: string }> = []
 
         for (const id of targetIds) {
@@ -5074,7 +5075,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
             errors.push({ id, error: 'Not persisted — the engram may have been removed or its store is read-only' })
             continue
           }
-          promoted.push({ id, statement: engram.statement })
+          promoted.push({ id, ...(plur.mayRead(engram) ? { statement: engram.statement } : {}) })
         }
 
         return { promoted, errors, success: errors.length === 0 }
@@ -5548,6 +5549,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           limit: args.limit as number | undefined,
           scope: args.scope as string | undefined,
           include_replaced: args.include_replaced === true,
+          session: await _readSession(args, plur),
         })
         return {
           results: results.map(r => ({

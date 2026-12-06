@@ -79,6 +79,14 @@ export interface PlurContextEngineOptions {
   injection_budget?: number
 }
 
+/** The agent an OpenClaw session key names (`agent:main:…`, `user:john:agent:helper`) and the person it acts for, when the key says so. */
+export function requesterOf(sessionKey: string | undefined): { agent: string; ownScopes?: string[] } | undefined {
+  const agent = /(?:^|:)agent:([^:/]+)/.exec(sessionKey ?? '')?.[1]
+  if (!agent) return undefined
+  const person = /(?:^|:)user:([^:/]+)/.exec(sessionKey!)?.[1]
+  return { agent, ...(person ? { ownScopes: [`user:${person}`] } : {}) }
+}
+
 export class PlurContextEngine implements ContextEngine {
   readonly info: ContextEngineInfo = {
     id: 'plur-claw',
@@ -201,6 +209,7 @@ export class PlurContextEngine implements ContextEngine {
           budget: this.options.injection_budget ?? this.plur.injectionBudget(),
           include_pinned: true,
           scope,
+          requester: requesterOf(params.sessionKey),
         }
         try {
           injection = await this.plur.injectHybrid(task, injectOpts)

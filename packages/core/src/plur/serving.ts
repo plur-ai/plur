@@ -11,12 +11,17 @@ import { logger } from '../logger.js'
 import type { Engram } from '../schemas/engram.js'
 import type { TensionRecord } from '../schemas/tension.js'
 import { isScopeWithin, makeVisibilityPredicate } from '../scope-util.js'
-import { compileServe, withReplacements, type ServableEngram, type ServePurpose, type ServeRequest } from '../serve-rule.js'
+import { compileServe, withReplacements, type RefuseReason, type Requester, type ServableEngram, type ServePurpose, type ServeRequest } from '../serve-rule.js'
 import { loadTensions } from '../tension-store.js'
 import type { InjectOptions, RecallOptions } from '../types.js'
 
 /** The options of a read that the serving rule looks at. */
-export type ServingOptions = Pick<RecallOptions, 'scope' | 'scopes' | 'include_replaced'> & { include_expired?: boolean }
+export type ServingOptions = Pick<RecallOptions, 'scope' | 'scopes' | 'include_replaced' | 'requester' | 'session'> & { include_expired?: boolean }
+
+const AGENT_SCOPE = /^agent:[^:/]+/i
+const agentScope = (name: string): string => /^agent:/i.test(name) ? name : `agent:${name}`
+/** Refusals about who is asking, or about what the owner had removed; every other one is about the memory's state. */
+const NOT_FOR_ASKER: ReadonlySet<RefuseReason> = new Set<RefuseReason>(['scope_not_permitted', 'not_a_reader', 'suppressed', 'other_agent'])
 
 /** How many links deep a replacement chain is followed: enough to see the loops the rule looks for. */
 const LINK_HOPS = 3
@@ -24,6 +29,15 @@ const LINK_HOPS = 3
 export interface ServingMethods {
   /** The request the serving rule is asked with, for a read with these options. Every read starts from it. */
   /** @internal */ _serveRequest(purpose: ServePurpose, options?: ServingOptions): ServeRequest
+
+  /** Who is asking. An agent is named by the caller, by the instance, by an `agent:` scope in the request, or by its session's scope, in that order. */
+  /** @internal */ _requester(options?: ServingOptions): Requester | undefined
+
+  /** May this memory's text be shown to whoever is asking? Looks at who may read it, not at whether it is current. */
+  mayRead(engram: Engram, options?: ServingOptions): boolean
+
+  /** {@link mayRead} for many memories. */
+  /** @internal */ _readable(options?: ServingOptions): (engram: Engram) => boolean
 
   /** `_applyResidualFilters`, then `_withoutReplaced`: the rows a search may return. */
   /** @internal */ _servedRows(rows: Engram[], options?: RecallOptions & { include_expired?: boolean }): Promise<Engram[]>
@@ -36,7 +50,7 @@ export interface ServingMethods {
   /** @internal */ _withoutReplaced(rows: Engram[], options?: ServingOptions): Promise<Engram[]>
 
   /** What automatic loading needs to know besides the rows: see {@link LoadContext}. */
-  /** @internal */ _loadContext(rows: readonly Engram[], options?: Pick<InjectOptions, 'scope'>): LoadContext
+  /** @internal */ _loadContext(rows: readonly Engram[], options?: InjectOptions): LoadContext
 
   /** Contradictions somebody confirmed or resolved. A mere detection is a guess and hides nothing. */
   /** @internal */ _decidedTensions(): readonly TensionRecord[]
@@ -46,6 +60,15 @@ export interface ServingMethods {
 
   /** Which memories lose a decided contradiction, and to which, among the rows `find` knows. */
   /** @internal */ _lostContradictions(find: (id: string) => Engram | undefined, scope?: string): Map<string, string[]>
+}
+
+/** The requester the environment names, or nothing. */
+export function requesterFromEnv(env: NodeJS.ProcessEnv = process.env): Requester | undefined {
+  const principal = env.PLUR_AS?.trim()
+  const agent = env.PLUR_AGENT?.trim()
+  const roles = (env.PLUR_ROLES ?? '').split(',').map(r => r.trim()).filter(Boolean)
+  if (!principal && !agent && roles.length === 0) return undefined
+  return { ...(principal ? { principal } : {}), ...(agent ? { agent } : {}), ...(roles.length > 0 ? { roles } : {}) }
 }
 
 /** `load(path)`, read again only when the file changed. */
@@ -111,12 +134,48 @@ export function contradictionWinner(a: Engram, b: Engram, scope?: string): Engra
 export const servingMethods: ServingMethods & ThisType<Plur> = {
   _serveRequest(purpose: ServePurpose, options?: ServingOptions): ServeRequest {
     const hidden = this._suppressedRow()
+    const requester = this._requester(options)
     return {
       purpose,
       nowMs: this._now().getTime(),
-      ...(hidden ? { context: { suppressed: (_scope, _hash, e) => hidden(e) } } : {}),
+      ...(requester ? { requester } : {}),
+      context: {
+        sharedAgents: (this.config.shared_agents ?? []).map(agentScope),
+        ...(hidden ? { suppressed: (_scope, _hash, e) => hidden(e) } : {}),
+      },
       ...(options?.scopes !== undefined ? { permittedScopes: options.scopes } : {}),
       options: { includeReplaced: options?.include_replaced === true, includeExpired: options?.include_expired === true },
+    }
+  },
+
+  _requester(options?: ServingOptions): Requester | undefined {
+    const stated = options?.requester ?? this._defaultRequester
+    // A caller that names a person, or nobody at all, is taken at its word; one that only names its agent acts for the configured identity.
+    const named = options?.requester
+    const identity = named && (named.principal || named.roles || !named.agent) ? undefined : this._configuredIdentity()
+    const asked = stated?.agent ?? this._defaultRequester?.agent
+      ?? AGENT_SCOPE.exec(options?.scope ?? '')?.[0] ?? AGENT_SCOPE.exec(this._sessionScopes.get(options?.session) ?? '')?.[0]
+    if (!stated && !identity && !asked) return undefined
+    const principal = stated?.principal ?? identity
+    const ownScopes = [...(stated?.ownScopes ?? []), ...(this.config.stores ?? []).map(s => s.scope).filter(s => /^user:/i.test(s))]
+    return {
+      ...stated,
+      ...(principal ? { principal } : {}),
+      ...(asked ? { agent: agentScope(asked) } : {}),
+      // Nobody said whom the agent acts for, so no person's memories are known to be somebody else's.
+      ownScopes: principal || stated?.ownScopes ? ownScopes : ['user'],
+    }
+  },
+
+  mayRead(engram: Engram, options?: ServingOptions): boolean {
+    return this._readable(options)(engram)
+  },
+
+  _readable(options?: ServingOptions): (engram: Engram) => boolean {
+    const decide = compileServe(this._serveRequest('get', { ...options, include_replaced: true, include_expired: true }))
+    return engram => {
+      const decision = decide(engram as ServableEngram)
+      return decision.serve || !NOT_FOR_ASKER.has(decision.reason)
     }
   },
 
@@ -152,8 +211,8 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
     return rows.filter(e => decide(e as ServableEngram).serve)
   },
 
-  _loadContext(rows: readonly Engram[], options?: Pick<InjectOptions, 'scope'>): LoadContext {
-    const request = this._serveRequest('automatic')
+  _loadContext(rows: readonly Engram[], options?: InjectOptions): LoadContext {
+    const request = this._serveRequest('automatic', { scope: options?.scope, requester: options?.requester, session: options?.dial_session ?? options?.session_id })
     if (this._decidedTensions().length === 0) return { request }
     const byId = new Map(rows.map(e => [e.id, e]))
     return { request, lost: this._lostContradictions(id => byId.get(id), options?.scope) }

@@ -948,7 +948,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const remoteOnly = !!plur.remoteOnlyFolder()
     // W5: an event label is a poor query on its own — add session context.
     const queryContext = hookQueryContext(plur, input, task, true, projectConfig.scope, dir)
-    const eventOpts = eventInjectOptions({
+    // Inside a subagent the payload names it: it is given its own `agent:` memories, not another agent's.
+    const subagent = typeof input.agent_type === 'string' ? input.agent_type.trim() : ''
+    const eventOpts = { ...(subagent ? { requester: { agent: subagent } } : {}), ...eventInjectOptions({
       remoteOnly,
       remoteProject: projectRemote.remoteProject,
       scope: projectConfig.scope,
@@ -956,7 +958,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       queryContext,
       includePinned,
       configBudget: plur.injectionBudget(),
-    })
+    }) }
     const plan = await planEventRetrieval({
       lockPath: sessionStatePath(key, 'event-hybrid'),
       firstPromptLockPath: sessionStatePath(key, 'injecting'),

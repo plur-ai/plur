@@ -26,6 +26,15 @@
 
 ### Privacy
 
+- **An agent is not given another agent's own memories.** Once a request
+  names an agent, the `agent:` memories of other agents are left out of
+  search, automatic loading, lists and lookup by id. An agent is named by an
+  `agent:<name>` scope in the request or as its session's default scope, by
+  `PLUR_AGENT`, by the subagent a Claude Code hook runs in, or by an OpenClaw
+  session key. With an identity set (`plur identity`), other people's `user:`
+  memories are left out as well. A request that names no agent reads as
+  before. `shared_agents: [name]` in `config.yaml` opens one agent's memories
+  to all. (PRV-12)
 - **Forget a thing, not a memory.** `plur forget --matching "555-0123"` (and
   `plur_forget` with `matching`) lists every memory that carries a value,
   however it is punctuated or spelled out, and changes nothing. Confirm the

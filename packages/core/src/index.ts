@@ -30,7 +30,8 @@ import { tensionsMethods, type TensionsMethods } from './plur/tensions.js'
 import { consolidationMethods, type ConsolidationMethods } from './plur/consolidation.js'
 import { pinningMethods, type PinningMethods } from './plur/pinning.js'
 import { enrichmentMethods, type EnrichmentMethods } from './plur/enrichment.js'
-import { servingMethods, type ServingMethods } from './plur/serving.js'
+import type { Requester } from './serve-rule.js'
+import { requesterFromEnv, servingMethods, type ServingMethods } from './plur/serving.js'
 import { forgetMatchingMethods, type ForgetMatchingMethods } from './plur/forget-matching.js'
 import type { PinActor } from './pin-policy.js'
 import { type IndexSyncError } from './plur/types.js'
@@ -699,6 +700,7 @@ export class Plur {
   /** @internal */ readonly _readonly: boolean = false
   /** Who this instance writes for when a call names no actor. */
   /** @internal */ _defaultActor: PinActor | undefined
+  /** @internal */ _defaultRequester: Requester | undefined
   /** Where the user acts on what this instance reports: next steps are worded for it (#1977). */
   /** @internal */ _remedyHost: RemedyHost = 'terminal'
   /** Unsubscribes this instance from its store's id-rename reports; see `close()`. */
@@ -759,6 +761,12 @@ export class Plur {
      */
     actor?: PinActor
     /**
+     * Who reads through this instance when a call names nobody: set by the
+     * surface from its own settings. Absent: `PLUR_AS`, `PLUR_ROLES` (comma
+     * separated) and `PLUR_AGENT`, then the configured identity.
+     */
+    requester?: Requester
+    /**
      * Where the user acts on this instance's next steps (queued writes,
      * needs-action): `terminal` (default) or `claude-desktop`, which the
      * Claude Desktop extension's server passes (#1977).
@@ -803,6 +811,7 @@ export class Plur {
     }
     if (options?.remedyHost) this._remedyHost = options.remedyHost
     this._readonly = options?.readonly === true
+    this._defaultRequester = options?.requester ?? requesterFromEnv()
     if (options?.actor !== undefined) this.setDefaultActor(options.actor)
     const baseStore = options?.store ?? new QueuedYamlStore(this.paths.engrams)
     if (baseStore instanceof QueuedYamlStore) this._queuedStore = baseStore

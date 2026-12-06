@@ -1089,7 +1089,8 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
 
   async listPinned(): Promise<Engram[]> {
     const all = await this._readCorpus()
-    return all.filter(e => (e as any).pinned === true && e.status === 'active')
+    const readable = this._readable()
+    return all.filter(e => (e as any).pinned === true && e.status === 'active' && readable(e))
   },
 
   hardTierCap(): number {

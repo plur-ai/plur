@@ -1,3 +1,4 @@
+import type { Requester } from './serve-rule.js'
 import type { RemoteOnlyStatus } from './remote-only.js'
 import type { Engram, MeasuredUnder } from './schemas/engram.js'
 import type { InjectionSource } from './history.js'
@@ -318,6 +319,12 @@ export interface RecallOptions {
    * memory that took their place can be given to this caller.
    */
   include_replaced?: boolean
+  /**
+   * Who is asking, for memories that name their readers and for agents' own
+   * memories. Absent: the instance's `requester`, then the configured
+   * identity. An `agent:` scope in the request also names an agent.
+   */
+  requester?: Requester
   /** Search mode: 'fast' (BM25, default) or 'agentic' (LLM-assisted semantic search) */
   mode?: 'fast' | 'agentic'
   /** LLM function for agentic mode. Required when mode='agentic'. */
@@ -400,6 +407,8 @@ export interface InjectOptions {
    * do not land in another principal's context.
    */
   scopes?: string[]
+  /** See {@link RecallOptions.requester}. */
+  requester?: Requester
   boost_recent?: boolean
   /** Force a query intent for routing; omitted → classifier decides. */
   intentOverride?: 'entity' | 'temporal' | 'event' | 'general'

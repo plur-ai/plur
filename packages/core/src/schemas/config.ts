@@ -429,6 +429,8 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
    * review`). `deny` refuses the write. Pins arriving from team stores are
    * not affected, and pack installs keep stripping pins as before.
    */
+  /** Agents whose own `agent:` memories every other agent may read. Names, with or without `agent:`. An unreadable value opens nothing. */
+  shared_agents: z.array(z.string()).optional().catch(undefined),
   pinning: partialKeepAbsent(z.object({
     // An invalid value fails SAFE: someone who set this key meant to restrict
     // agent pinning, so a typo ("denny") becomes 'request', never 'allow'.
