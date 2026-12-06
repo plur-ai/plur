@@ -1,3 +1,4 @@
+import { hasRestrictedReaders } from './readers.js'
 import * as fs from 'fs'
 import * as path from 'path'
 import type { Engram } from './schemas/engram.js'
@@ -86,6 +87,8 @@ function formatClusters(clusters: Map<string, Engram[]>): string {
 export async function generateProfile(
   engrams: Engram[], llm: LlmFunction, storagePath: string, cacheTtlHours: number = 24,
 ): Promise<string | null> {
+  // The profile is read by everyone, so it is not made from memories that name their readers.
+  engrams = engrams.filter(e => !hasRestrictedReaders(e))
   const cache = loadProfileCache(storagePath)
   if (cache && !profileNeedsRegeneration(cache, cacheTtlHours)) return cache.profile
   if (engrams.length === 0) return null

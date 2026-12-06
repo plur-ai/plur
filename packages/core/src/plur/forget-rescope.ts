@@ -1,7 +1,6 @@
 import { withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import type { WritePass } from './write-pass.js'
-import { dropProfileOf } from '../profile.js'
 import { randomUUID } from 'crypto'
 import { computeContentHash, legacyContentHash, sameContent } from '../content-hash.js'
 import { Plur } from '../index.js'
@@ -14,6 +13,7 @@ import { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, STORELESS_
 import { isSharedScope } from '../scope-util.js'
 import { safeOrigin } from '../store-expand.js'
 import { resolveScopeTarget } from '../store-resolver.js'
+import { hasRestrictedReaders, READERS_STAY_REASON } from '../readers.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
 import type { UploadLocalResult } from '../types.js'
@@ -160,19 +160,20 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // A row forget retired or deleted in the local store is redacted from the
     // change journal (S5); one still active (write_count above zero) is not.
     if (!this._remoteOnly && !this._readonly && !parseNamespacedId(id)) {
+      let left: string[]
       try {
         const row = (await this._loadTargeted([id])).find(e => e.id === id)
-        if (!row || row.status === 'retired') {
-          dropProfileOf(this.paths.root, new Set([id]))
-          await this.redactChangeJournal([id])
-        }
-      } catch (err) {
-        // The row is forgotten, but its content may still sit in the journal:
-        // the caller is told, not only the log (H2).
-        const message = `the change journal could not be redacted for ${id}: ${(err as Error).message}. Its earlier content may still be in ${CHANGE_JOURNAL_FILE}; run forget again once the cause is fixed.`
-        logger.warning(`[plur] forget: ${message}`)
-        return { ...outcome, warnings: [...outcome.warnings, message] }
-      }
+        if (row && row.status !== 'retired') return outcome
+        left = await this._dropForgottenText(row ?? { id, statement: '' })
+      } catch (err) { left = [`the change journal was not checked for ${id}: ${(err as Error).message}`] }
+      // The row is forgotten, but its content may still sit in those files:
+      // the caller is told, not only the log (H2).
+      for (const message of left) logger.warning(`[plur] forget: ${message}`)
+      if (left.length > 0) return { ...outcome, warnings: [...outcome.warnings, ...left] }
+    } else if (!this._remoteOnly && !this._readonly) {
+      // In another store. One still active there (saved several times) keeps its quotes.
+      const row = await this.rowForChange(id).catch(() => null)
+      if (!row || row.status === 'retired') for (const message of this._dropQuotes([id])) logger.warning(`[plur] forget: ${message}`)
     }
     return outcome
   },
@@ -568,7 +569,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     this._remoteOnlyRefuseLocalStore('Listing local upload candidates')
     const authorized = new Set(authorizedScopes)
     return (await this._loadCached(this.paths.engrams))
-      .filter(row => row.status === 'active' && !(row as any).server_id && !(row as any)._fromRemoteStore && !Plur._isRemoteOnlyQueued(row))
+      .filter(row => row.status === 'active' && !hasRestrictedReaders(row) && !(row as any).server_id && !(row as any)._fromRemoteStore && !Plur._isRemoteOnlyQueued(row))
       // `private`: still listed, so the caller can say what it is holding
       // back, but `uploadLocal` sends it only with `includePrivate`.
       .map(row => ({ id: row.id, scope: row.scope, statement: row.statement, proposed: authorized.has(row.scope) ? row.scope : null,
@@ -593,6 +594,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           // default; either way it is not sent unless this call says so.
           // Decided before anything else about the row, and nothing is
           // written: a pending delivery it may carry stays held by the flush.
+          if (hasRestrictedReaders(row)) {
+            results.set(id, { id, outcome: 'failed', error: `Not sent: ${READERS_STAY_REASON}`, ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
+          }
           const storedPrivate = isStoredPrivate(row)
           if (storedPrivate && opts?.includePrivate !== true) {
             results.set(id, { id, outcome: 'skipped_private', ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
@@ -712,6 +716,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const steps = pending.filter((r): r is RescopeStep => 'change' in r)
     const changed = new Set<RescopeStep>()
     let failed: Error | undefined
+    let retired: string[] = []
     if (steps.length > 0) {
       try {
         await this._withStoreLock(this.paths.engrams, async () => {
@@ -729,6 +734,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           }
           if (changed.size === 0) return
           await this._updateEngrams(fresh, fresh.filter(e => [...changed].some(s => s.id === e.id)))
+          retired = fresh.filter(e => e.status === 'retired' && [...changed].some(s => s.id === e.id)).map(e => e.id)
           await this._syncIndex()
         })
       } catch (err) {
@@ -737,6 +743,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       }
     }
     const results = pending.map(r => 'change' in r ? r.done(changed.has(r), failed) : r)
+    if (retired.length > 0) for (const message of this._dropQuotes(retired)) logger.warning(`[plur] rescope: ${message}`)
     return { results, success: results.every(r => r.status !== 'error') }
   },
 
@@ -799,6 +806,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // nothing on the row tells them apart. Refused before the dedup check, so
     // a private row is not retired against a server copy without the opt-in;
     // a dry run answers the same and changes nothing.
+    if (route === 'remote' && hasRestrictedReaders(source)) {
+      return { id, status: 'error', action, from_scope: source.scope, to_scope: target, error: `Not sent: ${id} stays on this machine because ${READERS_STAY_REASON}.` }
+    }
     if (route === 'remote' && isStoredPrivate(source) && !opts.includePrivate) {
       return {
         id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,

@@ -45,7 +45,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const server = createUiServer({
     // Reloaded per request, so learning something in another window and
     // refreshing shows it.
-    load: async () => (await plur.list()) as unknown as readonly EngramRow[],
+    load: async () => (await plur.list({ include_replaced: false })) as unknown as readonly EngramRow[],
     where: root,
     // Reveal folder only on loopback: opening a window on someone's desktop
     // is a poor thing to expose to a network.

@@ -20,8 +20,10 @@ export interface HistoryEvent {
     | 'recall_returned'
     /** A sync pull changed memories this machine did not write. `data.engram_ids` names them; `data.cause`. */
     | 'store_synced'
-    /** compact() removed retired rows. `data.engram_ids` names them. */
+    /** compact() removed retired rows. `data.engram_ids` names them; `data.removed` gives each one's record hash as it was. */
     | 'store_compacted'
+    /** purgeTensions() cleared old conflict links. `data.engram_ids` names the memories that had them; `data.links` counts the links. */
+    | 'conflicts_purged'
     /** Store consolidation merged this engram into another (overhaul W6, R2). `data.into`, `data.change_id`, `data.plan_id`, `data.cluster_id`. */
     | 'consolidated_into'
     /** What one extension did in one operation, as counts. `data.extension_id`, `data.session_id`, and the counts of `ExtensionActivity`. */

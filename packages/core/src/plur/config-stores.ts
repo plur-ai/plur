@@ -5,7 +5,7 @@ import { initFilesystemStore, storePrefix } from '../engrams.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { canonicalize } from '../project-config.js'
-import { containsToken, redactToken } from '../redact-token.js'
+import { MAX_TOKEN_CHARS, containsToken, redactToken } from '../redact-token.js'
 import type { PlurConfig, StoreEntry } from '../schemas/config.js'
 import { mergeSensitivityForWriteback } from '../sensitivity-writeback.js'
 import { PersonalScopeTakenError, registerServerEntry, SignInHeldError, withoutRememberedAccount, type FoldReport, type ScopeHolder } from '../server-discovery.js'
@@ -121,7 +121,7 @@ export interface ConfigStoresMethods {
        *  tool: a path store is a new source of rows, which only the owner adds. */
       requireConfiguredPath?: boolean
     }): {
-    status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string
+    status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated'; scope: string
     /** On `token_rotated` for a scope of a server entry: every scope
      *  the new token now serves. The key is shared by all of them. */
     token_scopes?: string[]
@@ -186,7 +186,7 @@ export interface ConfigStoresMethods {
      *  server being registered, so it cannot tell the owner's server from
      *  one an attacker runs. */
     requireConfiguredServer?: boolean
-  }): Promise<{ status: 'added' | 'already_registered' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[]; stranded_outbox?: number }>
+  }): Promise<{ status: 'added' | 'already_registered' | 'updated' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[]; stranded_outbox?: number }>
 
   /**
    * Every check {@link addRemoteStore} makes, and no write: the URL,
@@ -476,7 +476,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
        *  tool: a path store is a new source of rows, which only the owner adds. */
       requireConfiguredPath?: boolean
     }): {
-    status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string
+    status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated'; scope: string
     /** On `token_rotated` for a scope of a server entry: every scope
      *  the new token now serves. The key is shared by all of them. */
     token_scopes?: string[]
@@ -547,6 +547,12 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       ? config.stores?.find(s => s.url !== undefined && normalizeEndpointUrl(s.url) === normalizeEndpointUrl(options!.url!) && s.scope === scope)
       : (localMatches.find(s => s.scope === scope) ?? localMatches[0])
     if (sameEntry) {
+      // Asked to be read-only: applied to the entry that exists (#1289). It is
+      // not undone by leaving the option out.
+      const makeReadonly = options?.readonly === true && sameEntry.readonly !== true && sameEntry.scope === scope
+      if (makeReadonly && isFromServerEntry(sameEntry)) {
+        throw new Error(`addStore: scope "${scope}" belongs to the server entry for ${safeOrigin(sameEntry.url!)}, and one scope of it cannot be made read-only. Nothing was changed.`)
+      }
       // Token rotation: a matched remote endpoint with a NEW token means the
       // server-side token was rotated/expired and the caller is re-supplying
       // it, so update the token in place rather than keep the stale one.
@@ -575,7 +581,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
           return { status: 'token_rotated', scope: sameEntry.scope, token_scopes }
         }
         const rotated = (config.stores ?? []).map(s =>
-          s === sameEntry ? { ...s, token: options.token, token_env: tokenEnv } : s,
+          s === sameEntry ? { ...s, token: options.token, token_env: tokenEnv, ...(makeReadonly ? { readonly: true } : {}) } : s,
         )
         this.persistStores(rotated, { authority: { kind: 'caller', actor: options?.actor } })
         logger.info(`[plur:addStore] rotated token for ${safeOrigin(options.url ?? "")} (scope "${sameEntry.scope}")`)
@@ -587,6 +593,12 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       // note is truthful on this path too). Idempotent and cheap when the file
       // exists.
       if (!isRemote) this._materializeLocalStore(storePath)
+      if (makeReadonly) {
+        this.persistStores((config.stores ?? []).map(s =>
+          s.scope === scope && s.url === sameEntry.url && s.path === sameEntry.path ? { ...s, readonly: true } : s,
+        ), { authority: { kind: 'caller', actor: options?.actor } })
+        return { status: 'updated', scope: sameEntry.scope }
+      }
       return { status: 'already_registered', scope: sameEntry.scope }
     }
 
@@ -793,7 +805,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
      *  `scope_conflict`). Applied only after /me has verified the token. */
     overwriteScope?: boolean
     requireConfiguredServer?: boolean
-  }): Promise<{ status: 'added' | 'already_registered' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[]; stranded_outbox?: number }> {
+  }): Promise<{ status: 'added' | 'already_registered' | 'updated' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[]; stranded_outbox?: number }> {
     // The server being registered answers the /me check itself, so /me cannot
     // tell the owner's server from one an attacker runs. Through the MCP tool
     // an agent may add a scope to, or rotate the key of, a server the owner
@@ -848,6 +860,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       throw new AddRemoteStoreError('invalid_url', `the server address must start with https:// (http:// only for this machine): ${scrub(parsed.origin)}`)
     }
     if (!token) throw new AddRemoteStoreError('missing_token', 'a token is required to register a remote store')
+    if (token.length > MAX_TOKEN_CHARS) throw new AddRemoteStoreError('invalid_token', `the token is too long (${token.length} characters, at most ${MAX_TOKEN_CHARS}); nothing was sent`)
     if (!scope) throw new AddRemoteStoreError('missing_scope', 'a scope is required to register a remote store')
 
     // A throwaway driver, not _getRemoteDriver: an unverified token must not
@@ -902,9 +915,9 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       if (other && opts.overwriteScope !== true) {
         throw new AddRemoteStoreError(
           'scope_conflict',
-          `scope "${scope}" is already registered to a different store (${scrub(String(other.url ?? other.path))}). ` +
-          `Nothing was changed; pass overwriteScope to replace that entry.`,
+          `scope "${scope}" is already registered to a different store (${scrub(String(other.url ?? other.path))}); pass overwriteScope to replace that entry`,
           authorised,
+          scrub(String(other.url ?? other.path)),
         )
       }
     }

@@ -78,8 +78,8 @@ describe('Plur.withRuntime', () => {
     const plur = new Plur({ path: dir })
     const inside = await Plur.withRuntime(plur, CLIENT, () => plur.learn('Pools cap at 100', { type: 'architectural' }))
     const outside = await plur.learn('Deploys wait for migrations', { type: 'behavioral' })
-    expect(inside.attribution).toEqual({ asserted_by: 'unidentified', tool: { name: 'plur-core' }, runtime: CLIENT })
-    expect(outside.attribution).toEqual({ asserted_by: 'unidentified', tool: { name: 'plur-core' } })
+    expect(inside.attribution).toEqual({ asserted_by: 'unidentified', tool: { name: 'plur-core', version: expect.any(String) }, runtime: CLIENT })
+    expect(outside.attribution).toEqual({ asserted_by: 'unidentified', tool: { name: 'plur-core', version: expect.any(String) } })
   })
 
   it('stores the cleaned client, not the raw one', async () => {
@@ -107,7 +107,7 @@ describe('Plur.withRuntime', () => {
     const e = await Plur.withRuntime(plur, { name: 'Cursor, plur-core 9.9', version: '1.0' },
       () => plur.learn('Written-by entries stay unambiguous', { type: 'behavioral' }))
     const summary = summariseProvenance(buildProvenanceRecord(e))
-    expect(summary.fields.written_by).toBe('Cursor plur-core 9.9 1.0, plur-core')
+    expect(summary.fields.written_by).toMatch(/^plur-core [^,]+, Cursor plur-core 9\.9 1\.0$|^Cursor plur-core 9\.9 1\.0, plur-core [^,]+$/)
   })
 
   it('a client named plur-core is exported as its own agent, apart from the core tool', async () => {
@@ -118,9 +118,9 @@ describe('Plur.withRuntime', () => {
     const software = (record['@graph'] as any[])
       .filter(n => Array.isArray(n['@type']) && n['@type'].includes('prov:SoftwareAgent'))
       .map(n => ({ id: n['@id'], type: n['@type'] }))
-    expect(software).toContainEqual({ id: 'engram:agent/software/plur-core@9.9', type: ['prov:SoftwareAgent', 'pa:AIAgent'] })
-    expect(software).toContainEqual({ id: 'engram:agent/software/plur-core', type: ['prov:SoftwareAgent', 'pa:AgentTool'] })
-    expect(summariseProvenance(record).fields.written_by).toBe('plur-core 9.9, plur-core')
+    expect(software).toContainEqual({ id: 'engram:agent/software/plur-core-client@9.9', type: ['prov:SoftwareAgent'] })
+    expect(software).toContainEqual({ id: expect.stringMatching(/^engram:agent\/software\/plur-core@/), type: ['prov:SoftwareAgent', 'pa:AgentTool'] })
+    expect(summariseProvenance(record).fields.written_by).toMatch(/^plur-core-client 9\.9, plur-core /)
   })
 
   it('keeps a runtime the caller passed explicitly', async () => {
@@ -131,19 +131,19 @@ describe('Plur.withRuntime', () => {
     expect(e.attribution?.runtime).toEqual({ name: 'release-bot', version: '4.0' })
   })
 
-  it('is checked for secrets like the rest of the write, in learn and learnRouted', async () => {
-    // The scope fills the runtime in at the entry of learn()/learnRouted(),
-    // before the secret check, so a token in a client name is refused rather
-    // than stored on every engram the request writes.
+  it('a token in the client name is not stored, and does not refuse the save, in learn and learnRouted', async () => {
+    // Since 0.25 (#1926): the user did not type it, so the runtime is left out.
     const plur = new Plur({ path: dir })
     const token = `ghp_${'a1B2c3D4e5'.repeat(4).slice(0, 36)}`
     for (const write of [
-      () => plur.learn('A token in the client name is refused', { type: 'behavioral' }),
-      () => plur.learnRouted('A token in the client name is refused too', { type: 'behavioral' }),
+      () => plur.learn('A token in the client name is dropped', { type: 'behavioral' }),
+      () => plur.learnRouted('A token in the client name is dropped too', { type: 'behavioral' }),
     ]) {
-      await expect(Plur.withRuntime(plur, { name: `app ${token}` }, write)).rejects.toThrow(/Secret detected/)
+      await Plur.withRuntime(plur, { name: `app ${token}` }, write as () => Promise<unknown>)
     }
-    expect(await plur.list()).toHaveLength(0)
+    const rows = await plur.list()
+    expect(rows).toHaveLength(2)
+    expect(JSON.stringify(rows)).not.toContain(token)
   })
 
   it('applies only to the instance it was entered for', async () => {
@@ -165,18 +165,17 @@ describe('Plur.withRuntime', () => {
   })
 
   it('records the client on a team copy promoted during the request', async () => {
-    // A third personal save of the same text promotes a global copy (the
-    // cross-scope ladder, _promoteTeamCopy when a shared store holds it, or the
-    // in-place broadening otherwise). The copy is built during this request.
+    // A repeated shared save promotes a global copy (_promoteTeamCopy), built
+    // during this request. A personal save no longer does (#1287).
     const TEAM = 'group:example/eng'
     const storeDir = mkdtempSync(join(tmpdir(), 'plur-client-runtime-shared-'))
     try {
       await new Plur({ path: storeDir }).learn('review migrations in pairs', { scope: TEAM })
       const plur = new Plur({ path: dir })
       plur.addStore(join(storeDir, 'engrams.yaml'), TEAM, { shared: true, readonly: false })
-      await plur.learn('review migrations in pairs', { scope: 'user:a' })
-      const promoted = await Plur.withRuntime(plur, CLIENT, () => plur.learn('review migrations in pairs', { scope: 'user:b' }))
-      expect(promoted.scope).toBe('global')
+      const own = await plur.learn('review migrations in pairs', { scope: 'project:a' })
+      await plur.forget(own.id)   // so that the next save meets the team's memory again
+      await Plur.withRuntime(plur, CLIENT, () => plur.learn('review migrations in pairs', { scope: 'project:b' }))
       const rows = ((yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as any).engrams as any[])
       const copy = rows.find(r => r.scope === 'global' && r.statement === 'review migrations in pairs')
       expect(copy?.derived_from).toBeTruthy()
@@ -207,9 +206,9 @@ describe('engrams written before #1470 read in the new meaning', () => {
     expect(before).toEqual(after)
   })
 
-  it('a client runtime is still an AI agent', () => {
+  it('a client runtime is a software agent, not typed as an AI agent (#1991)', () => {
     const nodes = softwareNodes(buildProvenanceRecord(engramOf({ runtime: CLIENT, tool: { name: 'plur-core' } })))
-    expect(nodes).toContainEqual({ id: 'engram:agent/software/test-client@1.0.0', type: ['prov:SoftwareAgent', 'pa:AIAgent'] })
+    expect(nodes).toContainEqual({ id: 'engram:agent/software/test-client@1.0.0', type: ['prov:SoftwareAgent'] })
     expect(nodes).toContainEqual({ id: 'engram:agent/software/plur-core', type: ['prov:SoftwareAgent', 'pa:AgentTool'] })
   })
 })

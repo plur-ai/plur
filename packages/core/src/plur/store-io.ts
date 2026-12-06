@@ -1,9 +1,10 @@
+import { dropOldQuotesOnce } from '../forgotten-quotes.js'
 import { SharedFileStore } from '../extensions/shared-file-store.js'
 import * as fs from 'fs'
 import { join, resolve } from 'path'
 import { resolveBackendTier, type BackendSelection } from '../backend-selection.js'
 import { maybeDailyBackup } from '../backup.js'
-import { loadAllPacks, namespaceEngramId, namespacePackEngrams, packEngramId, type LoadedPack } from '../engrams.js'
+import { describeQuarantined, loadAllPacks, namespaceEngramId, namespacePackEngrams, packEngramId, type LoadedPack } from '../engrams.js'
 import { computeQueryHash, mintedIdsWithPrefix, readHistoryForEngram } from '../history.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
@@ -33,6 +34,12 @@ import { runMigrationsAsync } from '../migrations/runner.js'
 import { resolveFolderPolicy as _resolveFolderPolicy } from '../folders.js'
 
 export interface StoreIoMethods {
+  /**
+   * Memories held back because their record in a local store file is not
+   * valid: they stay in the file and are not read. Empty in a remote-only folder.
+   */
+  quarantinedEngrams(): Promise<Array<{ id?: string; file: string; reason: string }>>
+
   /**
    * Record what a recall returned to a session, for the session manifest. Called by
    * the surfaces that answer an agent's recall (MCP, CLI), not by `recall()` itself.
@@ -308,6 +315,13 @@ export interface StoreIoMethods {
 }
 
 export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
+  async quarantinedEngrams(): Promise<Array<{ id?: string; file: string; reason: string }>> {
+    if (this._remoteOnly) return []
+    await this._loadAllEngrams()
+    const files = [this.paths.engrams, ...(this.config.stores ?? []).flatMap(s => (s.path && !s.url ? [s.path] : []))]
+    return [...new Set(files)].flatMap(file => describeQuarantined(file).map(q => ({ ...q, file })))
+  },
+
   recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid'; injection_id?: string }): boolean {
     if (!input.session_id || input.ids.length === 0) return false
     return this._appendHistory({
@@ -391,6 +405,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     if (this._primaryStore.kind !== 'yaml') return
     // Nothing saved yet: a new home is not given files just for opening it.
     if (!fs.existsSync(this._primaryStore.location ?? this.paths.engrams) && !this.config.stores?.some(s => s.path)) return
+    dropOldQuotesOnce(this.paths.root)
     try {
       const { applied, schema_version, backup_path, stores } = await runMigrationsAsync(this._primaryStore.location ?? this.paths.engrams, this.paths.config)
       if (applied.length > 0) logger.info(`[plur] store migrated to schema ${schema_version}${backup_path ? `; the previous version is in ${backup_path}` : ''}`)

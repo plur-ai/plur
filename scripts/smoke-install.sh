@@ -132,6 +132,20 @@ is "the server opencode starts" "$(ask_entry opencode_entry)" "$NEW"
 is "the hook launcher" "$(hook)" "$NEW"
 is "one set of hooks" "$(grep -c 'hook-session-guard' .claude/settings.json)" 1
 
+# The update line 0.24 and older print, run by someone who has switched. npm
+# refuses it, because one package owns a command, and says to use --force.
+OLD_HINT='npm i -g @plur-ai/cli@latest @plur-ai/mcp@latest && plur init --no-prompt'
+on sh -c "$OLD_HINT" >/dev/null 2>&1 && bad "npm let a second package take the plur command" || ok "the old update line is refused"
+is "plur is still there" "$(on plur --version)" "$NEW"
+on sh -c "${OLD_HINT/-g/-g --force}" >/dev/null 2>&1 && ok "the old update line with --force" || bad "the old update line with --force"
+on sh -c 'npm rm -g @plur-ai/cli @plur-ai/mcp && npm i -g @plur-ai/plur@latest' >/dev/null 2>&1 || bad "the documented update after that"
+is "plur after the documented update" "$(on plur --version)" "$NEW"
+is "plur-mcp after the documented update" "$(on plur-mcp --version)" "$NEW"
+machine switch
+on npm install -g "@plur-ai/cli@$OLD" "@plur-ai/mcp@$OLD" >/dev/null
+on sh -c 'npm rm -g @plur-ai/cli @plur-ai/mcp && npm i -g @plur-ai/plur@latest' >/dev/null 2>&1 || bad "the switch straight from $OLD"
+is "plur after the switch straight from $OLD" "$(on plur --version)" "$NEW"
+
 say "4. npx, no global install"
 machine npx
 is "a config pinned to $OLD" "$(ask npx -y "@plur-ai/mcp@$OLD")" "$OLD"

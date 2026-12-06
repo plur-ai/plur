@@ -16,7 +16,7 @@
  * temp directory, so the real ~/.plur and ~/.claude are never touched.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, realpathSync, chmodSync } from 'fs'
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, realpathSync, chmodSync, symlinkSync } from 'fs'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { tmpdir } from 'os'
@@ -318,7 +318,16 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
 
   for (const plat of ['posix', 'win32 stub'] as const) {
     describe(`plur init with a new --scope in a repo an older init set up (${plat}, #1469 review)`, () => {
-      beforeEach(() => { nodeArgs = plat === 'win32 stub' ? ['--import', WIN32_PRELOAD] : [] })
+      beforeEach(() => {
+        nodeArgs = plat === 'win32 stub' ? ['--import', WIN32_PRELOAD] : []
+        // PLUR looks for git.exe there, which only a real Windows has.
+        if (plat === 'win32 stub' && process.platform !== 'win32') {
+          const bin = join(home, 'git-for-windows')
+          mkdirSync(bin, { recursive: true })
+          symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(bin, 'git.exe'))
+          env = { ...env, PATH: `${bin}:${env.PATH ?? ''}` }
+        }
+      })
 
       // D1, revised (owner, 2026-11-14): "asked about" now means on without
       // its settings, with the trust question.

@@ -391,7 +391,7 @@ export interface ChangeJournalRedaction {
   snapshots: number
   /** Meta fields carrying statement text removed from lines that name a redacted row (H1). */
   meta_fields: number
-  /** Unparseable (torn) lines that named a redacted row and were dropped (H2). */
+  /** Unparseable (torn) lines dropped (H2). */
   torn_lines: number
 }
 
@@ -420,8 +420,8 @@ export function redactChangeJournal(root: string, ids: Iterable<string>, options
  * {@link redactChangeJournal} with the counts kept apart. Besides the row
  * snapshots it strips statement text from the meta of every begun line that
  * names a redacted row (a consolidation keeps `merged_statement` there), and
- * it drops a torn line that names one: the reader skips such a line anyway,
- * and passing it through would keep the row's content (H1, H2). The tmp file
+ * it drops every torn line: the reader skips such a line anyway, and one cut
+ * inside a text can hold a row's content without its id (H1, H2). The tmp file
  * is removed when the rewrite fails.
  *
  * Derived rows (security audit 2026-11-27). A row a change CREATED alongside a
@@ -480,11 +480,6 @@ export function redactChangeJournalDetailed(root: string, ids: Iterable<string>,
     }
   }
   const allTexts = [...texts]
-  const namesWanted = (raw: string) => {
-    for (const id of wanted) if (raw.includes(id)) return true
-    return allTexts.some(t => raw.includes(t))
-  }
-
   for (const { path, raws, parsed } of files) {
     const found: ChangeJournalRedaction = { snapshots: 0, meta_fields: 0, torn_lines: 0 }
     const DROP = Symbol('drop')
@@ -492,8 +487,9 @@ export function redactChangeJournalDetailed(root: string, ids: Iterable<string>,
       const line = parsed[i]
       if (line === undefined) return raw
       if (line === null) {
-        if (namesWanted(raw)) { found.torn_lines++; return DROP }
-        return raw
+        // Cut off by a crash: it may quote a redacted row without naming it, and no reader uses it.
+        found.torn_lines++
+        return DROP
       }
       if (line?.state === 'begun' && Array.isArray(line.rows)) {
         let names = false

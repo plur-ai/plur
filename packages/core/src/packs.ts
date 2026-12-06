@@ -495,7 +495,12 @@ export function readPackProvenance(
   if (view.record_count > 0 && view.attributed_count === 0) {
     view.notes.push('No engram names anybody answerable for it. The records say where things came from but not who put them there.')
   }
-  const defaulted = view.licences.filter(l => !l.chosen)
+  const inherited = view.licences.filter(l => !l.chosen && l.sources.includes('inheritedFromPack'))
+  if (inherited.length) {
+    view.notes.push(`Licence "${inherited[0].name}" was granted by whoever assembled the pack, for the pack as a whole. It was not chosen for each memory.`)
+  }
+  // Nobody chose it: the schema's default, or a record that says only "default".
+  const defaulted = view.licences.filter(l => !l.chosen && (l.sources.length === 0 || l.sources.includes('schemaDefault')))
   if (defaulted.length) {
     view.notes.push(
       `Licence "${defaulted[0].name}" was never chosen by the pack's author — it is the value engrams get when nobody sets one. `

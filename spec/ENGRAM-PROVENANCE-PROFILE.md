@@ -8,17 +8,18 @@ that part should work.
 
 | | |
 |---|---|
-| **Version** | 0.9 (draft) |
+| **Version** | 0.10 (draft) |
 | **Status** | Proposed, and implemented in the reference. OPTIONAL to follow: an implementation that ignores this document is still fully conformant to the Engram Standard. An implementation that writes provenance MUST follow this document, so that two such implementations agree. |
 | **Companion to** | [The Engram Standard, version 1.6](./ENGRAM-STANDARD-v1.md) |
 | **Profiles** | Section 9 of that standard, "Provenance binding". It refines that section; it does not replace it, and the standard governs wherever the two overlap. |
-| **Date** | 2026-09-08 |
+| **Date** | 2026-12-06 |
 | **Licence** | Creative Commons BY 4.0 for the text, Apache 2.0 for any code |
 
 **Revision history**
 
 | Version | Date | What changed |
 |---|---|---|
+| 0.10 | 2026-12-06 | Section 6.4: compacting and purging conflicts each leave an event in the history chain, with who, when and why; an event is covered by the chain and the next signed checkpoint, not signed by itself. A calling app (`attribution.runtime`) is typed `prov:SoftwareAgent` only, because it can be an editor or a script; `pa:AIAgent` is no longer claimed for it. `@`, `/`, `#`, `?` and `%` in a software name or version are percent-encoded in its address. `ans:` names are kept as addresses, like DIDs. The stub of a pack inside an engram's record is no longer a `prov:Collection`; only the pack's own record is. |
 | 0.9 | 2026-09-04 | Review of plur-ai/plur#1044. Section 5.4.2 defines *unreadable* and *orphaned* and requires that a record a consumer cannot read never aborts the preview or install of its pack — the promise 0.6 made in the word "report", stated as the rule it is. Section 8.4 closes the `engram:licenseSource` set: four values, any other treated as absent and reported, never carried onto a typed surface. **Second review round.** §5.4.1 said the retained directory is kept "as received, unmodified" while every implementation filters it to the files it will treat as records; it now says what is actually required — a record that IS retained is retained byte-for-byte, a file the consumer will not treat as a record MAY be left behind, and nothing is dropped silently. §5.4.2 gains the matching count. Appendix C's row for §5.4 said the reference discards the directory on install, which stopped being true when install began copying it; it now names the gap that remains, which is the `pack:<name>@<version>` origin. |
 | 0.8 | 2026-08-28 | Review corrections. §5.4.2's "none of these MUST fail the install" was ambiguous in RFC 2119 terms and said close to the opposite of what was meant; it now reads "a consumer MAY proceed despite any of these; it MUST report every one." §5.4.3 now says what becomes of the producer's own `provenance.origin` when the consumer writes `pack:<name>@<version>` — overwritten on the engram because it names the producer's store, preserved in the retained record, and optionally appended to the chain, but never silently discarded. |
 | 0.7 | 2026-08-27 | Section 4.2 rewritten, keyed on the `content_hash` test rather than on whether meaning changed — and sections 10.2 and 14.1 downgraded, following Engram Standard §4.7.1 *changing an engram*. Version-scoped identifiers were introduced because a rewritten statement is not the same thing as the one it replaced; under §4.7.1 a rewritten statement is a separate engram, so the identifier already carries the distinction. Section 10.2 *version history* is no longer required for 4.2, and 14.1's stated blocker — that the shape of a record would depend on which code path ran — is what §4.7.1 exists to prevent. |
@@ -1011,19 +1012,25 @@ records must write them automatically. It must sign them. It must not let anythi
 delete or change them.
 
 Measured against that bar, an engram store has two ways to make records vanish.
+The reference writes an event for each, so the removal itself is on record.
 
-| What | Effect |
-|---|---|
-| compacting | permanently deletes retired engrams from the engram file |
-| purging conflicts | clears conflict links from every local store, with no log entry and no backup |
+| What | Effect | What the history log keeps |
+|---|---|---|
+| compacting | permanently deletes retired engrams from the engram file | `store_compacted`: every removed id with the record hash it had, who, when and why |
+| purging conflicts | clears conflict links from every local store, with no backup | `conflicts_purged`: the ids that had links, how many, who, when and why |
 
 Both are deliberate features. The first keeps files from growing forever. The
 second clears a list of conflicts already dealt with.
 
-Both also mean this. **Do not present this view as evidence nobody can suppress.**
-It is a description. It is exactly as trustworthy as the log beneath it. A good
-implementation writes a log entry for each of these actions, so that even
-suppression leaves a trace.
+**How these events are protected.** An event is not signed by itself. It is one
+link of the history chain, and the next signed checkpoint covers the chain up to
+it. Until then it is as strong as the chain alone.
+
+**What they do not do.** The event stands for the removal, not for the record. A
+store with removals inside an anchored period can show that an engram was removed,
+by whom and when, and can match a copy somebody kept against the record hash. It
+cannot say what the engram said. So **do not present this view as evidence nobody
+can suppress.** It is exactly as trustworthy as the log beneath it.
 
 ---
 

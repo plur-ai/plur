@@ -50,7 +50,7 @@ const SESSION_FILE = new RegExp('^\\.?[\\w-]+(\\.[0-9a-f]{16,20})?\\.(' + [
 
 /**
  * A session id as a file name: characters outside `[A-Za-z0-9_-]` become `_`
- * (so an id cannot lead out of the folder), and a name over 64 characters ends in a hash of the id.
+ * (an id never leads out of the folder), and a name over 64 characters ends in a hash of the id.
  */
 export function safeSessionKey(id: string): string {
   const safe = id.replace(/[^A-Za-z0-9_-]/g, '_') || 'unknown'

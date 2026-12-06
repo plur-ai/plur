@@ -106,7 +106,7 @@ plur doctor
 
 Restart the editor so it launches the updated MCP server.
 
-`@plur-ai/cli` and `@plur-ai/mcp` still work in 0.25: they run `@plur-ai/plur`. npm lets only one package own the `plur` command, so remove them before installing the new one.
+`@plur-ai/cli` and `@plur-ai/mcp` still work in 0.25: they run `@plur-ai/plur`. npm lets only one package own the `plur` command, so remove them before installing the new one. If `plur` is missing afterwards (they were removed after a forced install), run `npm install -g @plur-ai/plur` again.
 
 ### Uninstall
 
@@ -506,12 +506,27 @@ All of it works offline by default:
 
 ```bash
 plur verify                                       # was the history edited outside PLUR?
-plur keys init && plur verify --signatures        # checkpoints signed with your own key
 plur manifest --session <id> --out session.json   # the memories one session had in context
 plur verify --manifest session.json               # MATCH / CHANGED / NOT AVAILABLE per memory
 ```
 
-Storing those session lists on Swarm is opt-in (`receipts.store: swarm` in `~/.plur/config.yaml`). The provenance gateway stores the list and its notary signs it, so anyone with the reference can check it. Nothing leaves your machine until you turn it on. The manifest carries ids and hashes, never memory text. Details: [docs/provenance.md](docs/provenance.md#proving-what-an-agent-had-in-mind-experimental).
+`<id>` is the `session_id` that `plur_session_start` returned. `plur verify` finds edits that leave the hashes as they were. Someone who recomputes every hash can only be caught by a checkpoint stored somewhere else.
+
+**Signing.** A key belongs to an identity, so set one first. A key signs the checkpoints made after it: those of `plur checkpoint` and of each session end.
+
+```bash
+plur identity local:you
+plur keys init && plur checkpoint && plur verify --signatures
+```
+
+**Storing session lists on Swarm is opt-in** (`receipts.store: swarm` in `~/.plur/config.yaml`). Nothing leaves your machine until you turn it on. Before you do:
+
+- Once it is on, every session end uploads that session's list, not only the ones you ask for.
+- Swarm is public. An upload never contains memory text. It does publish your configured identity, the session id, the time window, each memory's id, role and hash, and the session's checkpoint. Anyone who already has a memory's text and details can confirm that it is on the list.
+- A free upload lasts about a day.
+- Checking a list needs the memories it names. Someone who holds none of them gets "cannot verify", not a pass.
+
+**A provenance record for every save** comes from the `plur-provenance` extension, not from PLUR itself. Details: [docs/provenance.md](docs/provenance.md#proving-what-an-agent-had-in-mind-experimental).
 
 ## Syncing across devices
 
@@ -519,6 +534,8 @@ Storing those session lists on Swarm is opt-in (`receipts.store: swarm` in `~/.p
 
 - **`personal`** (default) — your own backup/mirror across your machines. The remote receives everything that is pushed, **including `visibility: private` engrams**: private visibility means "don't share this in a pack", not "don't mirror it to my own devices", so private engrams intentionally follow you from machine to machine. Because of that, **always use a private git remote** (a private GitHub/GitLab repo, or your own server). PLUR surfaces a `warning` in the sync result whenever private engrams are present. Never point a personal sync at a public repository.
 - **`shared`** — a team-visible remote. Only engrams with a **shared-family scope** (`group:`/`project:`/`space:`/`team:`/`org:`/`public`) **and a non-private visibility** are pushed; personal-family engrams (`local`, `global`, `user:*`, `agent:*`) and private-visibility engrams never reach the remote, by construction. Note the default visibility is `private`, so a shared remote receives only engrams whose visibility was set deliberately — teammates get what you chose to share, nothing else. The same guarantee covers the sibling store files (#686): an episode, candidate, or tension record is pushed only when every engram it references is itself in the push set — records derived from personal or private engrams (a tension's statement snapshots, a failure-report episode) stay local, as does any record referencing an engram the filter cannot resolve.
+
+`visibility` says whether a memory may leave your machine. `readers` says which people it is given to (`plur learn --readers "ana, role:driver"`). Readers are a filter on every way PLUR reads, not a lock: whoever can open the store files can read everything in them. A memory that names its readers is not pushed to a shared remote, sent to a team server or exported in a pack; a personal remote receives it.
 
 In both modes **`scope: local` engrams** are machine-specific by design (paths, local ports, per-host quirks), so they are stripped from every commit and never reach any remote. Stripping happens on the *staged blob*: your local working copy always keeps every engram.
 

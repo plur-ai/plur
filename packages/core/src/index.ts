@@ -13,6 +13,7 @@ import { discoveryMethods, type DiscoveryMethods } from './plur/discovery.js'
 import { feedbackPinMethods, type FeedbackPinMethods } from './plur/feedback-pin.js'
 import { foldersPolicyMethods, type FoldersPolicyMethods } from './plur/folders-policy.js'
 import { forgetRescopeMethods, type ForgetRescopeMethods } from './plur/forget-rescope.js'
+import { detectSecrets } from './secrets.js'
 import { isPlainObject, REMOTE_PROBE_TIMEOUT_MS, sanitizeClientRuntime, type ClientRuntime } from './plur/helpers.js'
 import { injectionMethods, type InjectionMethods } from './plur/injection.js'
 import { learnDedupMethods, type LearnDedupMethods } from './plur/learn-dedup.js'
@@ -30,6 +31,11 @@ import { tensionsMethods, type TensionsMethods } from './plur/tensions.js'
 import { consolidationMethods, type ConsolidationMethods } from './plur/consolidation.js'
 import { pinningMethods, type PinningMethods } from './plur/pinning.js'
 import { enrichmentMethods, type EnrichmentMethods } from './plur/enrichment.js'
+import { hasRestrictedReaders } from './readers.js'
+import type { Requester } from './serve-rule.js'
+import { requesterFromEnv, servingMethods, type ServingMethods } from './plur/serving.js'
+import { userFactsMethods, type UserFactsMethods } from './plur/user-facts.js'
+import { forgetMatchingMethods, type ForgetMatchingMethods } from './plur/forget-matching.js'
 import type { PinActor } from './pin-policy.js'
 import { type IndexSyncError } from './plur/types.js'
 import { type RerankerAdapter } from './rerankers/index.js'
@@ -43,9 +49,10 @@ export { ENTERPRISE_SETUP_COMMAND, enterpriseRecoveryHint } from './enterprise.j
 export { inspectStoreUpkeep, describeLeftovers, type StoreUpkeep, type SchemaHealth, type LeftoverKind } from './store-upkeep.js'
 export { SyncJoinNeededError } from './sync-join.js'
 export { shutdownModels } from './shutdown-models.js'
+export { notePlanFile } from './plan-files.js'
 export { plurRoot } from './plur-home.js'
 export { probeGit, samePath, type GitProbeResult } from './git-probe.js'
-export { gitDefaultScope, loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from './git-origin.js'
+export { disagreeingRoots, gitDefaultScope, loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from './git-origin.js'
 export { AddRemoteStoreError, BOOKKEEPING_RESERVE_MS, DEFAULT_REMOTE_WRITE_TIMEOUT_MS, sanitizeClientRuntime } from './plur/helpers.js'
 export type { CheckResult, IndexSyncError, IngestCandidate, IngestOptions, LearnDelivery, LearnRoutedOptions, MutationOutcome, OutboxReasonCode, RegisterDiscoveredResult, RemoteHealth, RemoteScopeDiscovery, RescopeOptions, RescopeResult, RescopePlan, RescopePlanItem, RescopeApplyResult, EnrichPlan, EnrichPlanItem, EnrichApplyResult, ServerDiscoveryOutcome, ServerStoreCheck, StatusResult, StoreSummary } from './plur/types.js'
 export { formatSaveDestination, formatServerSessionLine, type SaveDestinationInput, type ServerSessionState } from './save-destination.js'
@@ -92,7 +99,7 @@ export { pendingStoreLockOps, publishLockFileSync, takeOverLockSync, EMPTY_LOCK_
 // out-of-package adapters (@plur-ai/opencode) take the capability and the gate
 // together rather than copying one without the other. See project-remote.ts.
 export {
-    projectRemoteRefusalNotice, projectRemoteWithheldNotice, resolveProjectRemote, trustCommand,
+    projectRemoteRefusalNotice, projectRemoteSuppressedNotice, projectRemoteWithheldNotice, resolveProjectRemote, trustCommand,
     resolveProjectRemoteFromConfig, type ProjectRemote,
     type TrustChecker
 } from './project-remote.js'
@@ -126,7 +133,7 @@ export {
 // Folder map — the user's on/off/ask, default scope and trust
 // decisions per folder, in <PLUR home>/folders.yaml. See folders.ts.
 export {
-    answerFolderNotNow, folderNotNowGiven, clearFolderTrust, consumeFolderNonce, coversHomeOrRoot, endFolderNonceSession, findPlurMarker, FOLDER_HOST_START_TOLERANCE_MS, FOLDER_NONCE_TTL_MS, FolderMapError, folderMapPath, folderMapProblem, folderNonceOutstanding, folderOffEntries, folderPatternMatches,
+    answerFolderNotNow, folderEntryIsRelative, folderNotNowGiven, clearFolderTrust, consumeFolderNonce, coversHomeOrRoot, endFolderNonceSession, findPlurMarker, FOLDER_HOST_START_TOLERANCE_MS, FOLDER_NONCE_TTL_MS, FolderMapError, folderMapPath, folderMapProblem, folderNonceOutstanding, folderOffEntries, folderPatternMatches,
     folderPatternSpecificity, hasOwnFolderDecision, hostFolderNonces, issueFolderNonce, loadFolderMap, mergeWithheld, removeFolderEntry, removeLegacyTrustEntry, repairFolderMap, resolveFolderPolicy, sameFolderPath, saveFolderMap, setFolderEntry, sweepFolderNonces, verifyFolderNonce, workspaceFolderScope,
     workspaceScopeDecision, type FolderAnswer, type FolderAskHost, type FolderChange, type FolderEntry,
     type FolderMap, type FolderMapErrorCode,
@@ -239,6 +246,10 @@ export type {
   Readers, RefuseReason, Requester, ServableEngram, ServeAction, ServeColumns, ServeContext, ServeDecision,
   ServeMark, ServePredicate, ServePurpose, ServeRequest, SuppressedHash,
 } from './serve-rule.js'
+export { ForgetNeedsOwnerError, isForgetNeedsOwnerError } from './plur/forget-matching.js'
+export type { ForgetMatch, ForgetMatchingResult, SuppressionInfo } from './plur/forget-matching.js'
+export { hasRestrictedReaders, parseReaders, READERS_STAY_REASON, readersText } from './readers.js'
+export { asksForAdvice, extractUserFacts, USER_FACT_TAG, type ConversationTurn } from './user-facts.js'
 export { effectiveVisibility, isStoredPrivate, STORED_PRIVATE_REASON, type Visibility } from './visibility.js'
 export { detectPlurStorage, type PlurPaths } from './storage.js'
 export { pruneBackups, registerClaudeUserMcp, type RegisterClaudeUserMcpOptions, type RegisterClaudeUserMcpResult } from './claude-user-config.js'
@@ -476,6 +487,8 @@ export {
 export class Plur {
   /** Engrams a url store confirmed on write — the only evidence a write left the machine; per object, never persisted. */
   /** @internal */ _remoteDelivered = new WeakSet<object>()
+  /** The folder default each routed save was made under. */
+  /** @internal */ _savedIn = new WeakMap<object, GitScopeOutcome | undefined>()
   /** Which server holds a returned engram, kept per object, never on the row (row fields are content-scanned). */
   /** @internal */ _heldBy = new WeakMap<object, string>()
   /** Engrams of this process that the server holds for an admin's approval.
@@ -643,7 +656,7 @@ export class Plur {
    * session-end suggestions, promoted team copies). The name and version are
    * client-controlled, so they are bounded and stripped of control, bidi and
    * zero-width characters first; a value with nothing left records no runtime.
-   * An explicit `attribution.runtime` passed to a write is kept as given.
+   * An explicit `attribution.runtime` passed to a write wins, cleaned the same way.
    * Captures nothing else: in particular not the folder binding.
    */
   static withRuntime<T>(plur: Plur, runtime: { name?: unknown; version?: unknown } | undefined | null, fn: () => T): T {
@@ -651,11 +664,22 @@ export class Plur {
     return Plur._clientRuntime.run(clean ? { plur, runtime: clean } : undefined, fn)
   }
 
-  /** The context with the request's client runtime filled in, unless the caller named one. */
+  /** The app this instance belongs to (option `runtime`). */
+  /** @internal */ _ownRuntime: ClientRuntime | undefined
+  /** @internal */ _warnedRuntime = false
+
+  /** The context with the request's client, else this instance's app, filled in as the runtime, unless the caller named one. */
   /** @internal */ _withRuntimeAttribution(context?: LearnContext): LearnContext | undefined {
     const ctx = Plur._clientRuntime.getStore()
-    if (!ctx || ctx.plur !== this || context?.attribution?.runtime) return context
-    return { ...context, attribution: { ...context?.attribution, runtime: { ...ctx.runtime } } }
+    const runtime = ctx?.plur === this ? ctx.runtime : this._ownRuntime
+    if (!runtime || context?.attribution?.runtime) return context
+    // Not the caller's words: a client version that reads as a credential must not refuse every save.
+    if (detectSecrets(`${runtime.name} ${runtime.version ?? ''}`).length > 0) {
+      if (!this._warnedRuntime) logger.warning('[plur] the client name or version this app sends looks like a credential, so memories are saved without it.')
+      this._warnedRuntime = true
+      return context
+    }
+    return { ...context, attribution: { ...context?.attribution, runtime: { ...runtime } } }
   }
   /** @internal */ _gitOrigins = new Map<string, { at: number; origin: OriginRead }>()
   /**
@@ -754,6 +778,7 @@ export class Plur {
   /** @internal */ readonly _readonly: boolean = false
   /** Who this instance writes for when a call names no actor. */
   /** @internal */ _defaultActor: PinActor | undefined
+  /** @internal */ _defaultRequester: Requester | undefined
   /** Where the user acts on what this instance reports: next steps are worded for it (#1977). */
   /** @internal */ _remedyHost: RemedyHost = 'terminal'
   /** Unsubscribes this instance from its store's id-rename reports; see `close()`. */
@@ -814,6 +839,12 @@ export class Plur {
      */
     actor?: PinActor
     /**
+     * Who reads through this instance when a call names nobody: set by the
+     * surface from its own settings. Absent: `PLUR_AS`, `PLUR_ROLES` (comma
+     * separated) and `PLUR_AGENT`, then the configured identity.
+     */
+    requester?: Requester
+    /**
      * Where the user acts on this instance's next steps (queued writes,
      * needs-action): `terminal` (default) or `claude-desktop`, which the
      * Claude Desktop extension's server passes (#1977).
@@ -854,7 +885,10 @@ export class Plur {
      * default; the MCP server turns it on.
      */
     autoMigrate?: boolean
+    /** The app this instance belongs to, recorded as `attribution.runtime` on what it saves. A request's own client wins. */
+    runtime?: { name: string; version?: string }
   }) {
+    this._ownRuntime = sanitizeClientRuntime(options?.runtime)
     this._autoMigrate = options?.autoMigrate === true
     this._clock = resolveClock(options?.now)
     this.paths = detectPlurStorage(options?.path)
@@ -866,6 +900,7 @@ export class Plur {
     }
     if (options?.remedyHost) this._remedyHost = options.remedyHost
     this._readonly = options?.readonly === true
+    this._defaultRequester = options?.requester ?? requesterFromEnv()
     if (options?.actor !== undefined) this.setDefaultActor(options.actor)
     const baseStore = options?.store ?? new QueuedYamlStore(this.paths.engrams)
     if (baseStore instanceof QueuedYamlStore) this._queuedStore = baseStore
@@ -1295,7 +1330,7 @@ export class Plur {
     // An unreadable map / unresolvable folder writes NOTHING, an explicit team
     // scope included.
     if (ro.blocked) refuse('blocked')
-    if (context?.visibility === 'private') refuse('private')
+    if (context?.visibility === 'private' || hasRestrictedReaders(context)) refuse('private')
     const target = requested ?? ro.scope
     if (!target) refuse('no-scope')
     // A scope two servers claim is refused by the shared resolver's own error,
@@ -1311,9 +1346,9 @@ export class Plur {
   }
 }
 
-export interface Plur extends StoreIoMethods, RoutingMethods, ProvenanceIdentityMethods, LearnDedupMethods, ScopeGuardsMethods, LearnMethods, RecallMethods, OutboxMethods, RemoteResultsMethods, InjectionMethods, FeedbackPinMethods, ForgetRescopeMethods, MaintenanceMethods, StatusReportMethods, TensionsMethods, ConfigStoresMethods, FoldersPolicyMethods, DiscoveryMethods, ConsolidationMethods, PinningMethods, EnrichmentMethods, ExtensionMethods {}
+export interface Plur extends StoreIoMethods, RoutingMethods, ProvenanceIdentityMethods, LearnDedupMethods, ScopeGuardsMethods, LearnMethods, RecallMethods, OutboxMethods, RemoteResultsMethods, InjectionMethods, FeedbackPinMethods, ForgetRescopeMethods, MaintenanceMethods, StatusReportMethods, TensionsMethods, ConfigStoresMethods, FoldersPolicyMethods, DiscoveryMethods, ConsolidationMethods, PinningMethods, EnrichmentMethods, ExtensionMethods, ServingMethods, ForgetMatchingMethods, UserFactsMethods {}
 
-for (const methods of [storeIoMethods, routingMethods, provenanceIdentityMethods, learnDedupMethods, scopeGuardsMethods, learnMethods, recallMethods, outboxMethods, remoteResultsMethods, injectionMethods, feedbackPinMethods, forgetRescopeMethods, maintenanceMethods, statusReportMethods, tensionsMethods, configStoresMethods, foldersPolicyMethods, discoveryMethods, consolidationMethods, pinningMethods, enrichmentMethods, extensionMethods]) {
+for (const methods of [storeIoMethods, routingMethods, provenanceIdentityMethods, learnDedupMethods, scopeGuardsMethods, learnMethods, recallMethods, outboxMethods, remoteResultsMethods, injectionMethods, feedbackPinMethods, forgetRescopeMethods, maintenanceMethods, statusReportMethods, tensionsMethods, configStoresMethods, foldersPolicyMethods, discoveryMethods, consolidationMethods, pinningMethods, enrichmentMethods, extensionMethods, servingMethods, forgetMatchingMethods, userFactsMethods]) {
   for (const [name, fn] of Object.entries(methods)) {
     Object.defineProperty(Plur.prototype, name, { value: fn, writable: true, enumerable: false, configurable: true })
   }

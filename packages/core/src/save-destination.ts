@@ -31,6 +31,7 @@ const unknownReasons: Record<UnknownReason, string> = {
   'scopes-unavailable': "the server's scope list is unavailable",
   'cache-stale': 'the scope list is out of date',
   'ambiguous-mapping': 'two scopes claim this project',
+  'disagreeing-roots': 'the open folders save to different places',
 }
 
 /** Describe actual delivery; a configured server is never evidence of a save. */
@@ -48,8 +49,13 @@ export function formatSaveDestination(i: SaveDestinationInput): string {
   return local
 }
 
+/** Host and port of a url; '' when it is not one. */
+const hostOf = (url: string): string => { try { return new URL(url).host } catch { return '' } }
+
 export interface ServerSessionState {
   host: string
+  /** Say which server the line is about: set when there is more than one. */
+  named?: boolean
   username?: string
   status: DiscoveryStatus | 'never'
   target: GitScopeOutcome | { kind: 'map'; scope: string } | null
@@ -63,17 +69,19 @@ export interface ServerSessionState {
 /** Cached status only: no probe, token, raw server error or memory text. */
 export function formatServerSessionLine(s: ServerSessionState): string {
   const name = s.username ? ` as ${collapseLineTerminators(s.username).slice(0, 80)}` : ''
-  let line = `PLUR → server${name} · `
+  let line = `PLUR → ${(s.named && hostOf(s.host)) || 'server'}${name} · `
   const target = s.target
   const retained = s.writeWarning ? ` — ${s.writeWarning}`
     : target?.kind === 'scope' || target?.kind === 'map'
-      ? ` — saves still target ${target.scope}; delivery may be queued` : ' — saving on this laptop only'
+      ? ` — saves still target ${target.scope}; delivery may be queued` : target?.kind === 'unknown' && target.reason === 'disagreeing-roots' ? ' — name a scope with each save' : ' — saving on this laptop only'
   if (s.status === 'not_synced') {
     line += "⚠ your account is not on the server's member list yet" + retained
   } else if (s.status === 'auth_failed') {
     line += `⚠ the server rejected your key${retained}; run ${ENTERPRISE_SETUP_COMMAND} again`
   } else if (s.writeWarning) {
     line += `⚠ ${s.writeWarning}`
+  } else if (target?.kind === 'unknown' && target.reason === 'disagreeing-roots') {
+    line += `⚠ ${unknownReasons[target.reason]}${target.choices?.length ? ` (${target.choices.join(', ')})` : ''} — name a scope with each save`
   } else if (target?.kind === 'unknown') {
     line += `⚠ could not tell where saves go (${unknownReasons[target.reason]}) — saving on this laptop only`
   } else if (target?.kind === 'scope' || target?.kind === 'map') {

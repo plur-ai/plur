@@ -685,6 +685,15 @@ export function getQuarantinedEntries(filePath: string): unknown[] {
   return quarantineByPath.get(resolveKey(filePath)) ?? []
 }
 
+/** The quarantined entries of a store file, each with its id and the first field that is wrong. Load first. */
+export function describeQuarantined(filePath: string): Array<{ id?: string; reason: string }> {
+  return getQuarantinedEntries(filePath).map(entry => {
+    const id = (entry as { id?: unknown } | null)?.id
+    const issue = EngramSchemaPassthrough.safeParse(normalizeEngramInput(entry)).error?.issues[0]
+    return { ...(typeof id === 'string' ? { id } : {}), reason: `${issue?.path.join('.') || 'record'}: ${issue?.message ?? 'not valid'}`.slice(0, 200) }
+  })
+}
+
 /** Thrown by {@link saveEngrams} when a write would shrink the store past the guard. */
 export class EngramStoreShrinkError extends Error {
   constructor(readonly filePath: string, readonly before: number, readonly after: number, readonly baseline: number = before) {

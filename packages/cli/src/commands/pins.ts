@@ -218,7 +218,7 @@ async function audit(p: Parsed, flags: GlobalFlags): Promise<void> {
   } catch (err) {
     exit(1, `Pin audit failed: ${(err as Error).message}`)
   }
-  emitPlan(proposal, out)
+  emitPlan(proposal, out, plur.storageRoot)
   const count = (a: string) => proposal.items.filter(i => i.action === a).length
   const needApproval = proposal.items.filter(i => i.action === 'shorten' && i.prohibition).length
   if (shouldOutputJson(flags)) { outputJson({ out, ...proposal }); return }

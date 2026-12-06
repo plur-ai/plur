@@ -26,4 +26,7 @@ npm install -g @plur-ai/plur
 plur init
 ```
 
+If `plur` is missing afterwards (they were removed after a forced install), run
+`npm install -g @plur-ai/plur` again.
+
 Docs: https://plur.ai · https://github.com/plur-ai/plur

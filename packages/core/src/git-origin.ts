@@ -1,7 +1,10 @@
 import { existsSync, readFileSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import yaml from 'js-yaml'
-import { probeGit } from './git-probe.js'
+import { canonicalize } from './project-config.js'
+import { findGitRoot, probeGit } from './git-probe.js'
+
+export { findGitRoot } from './git-probe.js'
 import { isSafeHost, normalizeEndpointUrl } from './store/remote-store.js'
 import { acceptedGitClaims } from './server-claims.js'
 import type { DiscoveryStatus } from './server-discovery.js'
@@ -111,24 +114,13 @@ export function parseGitRemoteUrl(url: string): ParsedRemote | null {
 
 // ── readGitOrigin ──────────────────────────────────────────────────────────
 
-/** The nearest folder at or above `dir` that holds a `.git`, or null. */
-export function findGitRoot(dir: string): string | null {
-  // Resolve first: a lexical walk up a relative path stops at '.', which would
-  // report the caller's cwd repo for a folder that is in no repo at all.
-  let current = resolve(dir)
-  while (true) {
-    if (existsSync(join(current, '.git'))) return current
-    const parent = dirname(current)
-    if (parent === current) return null
-    current = parent
-  }
-}
-
 export function readGitOrigin(dir: string, run?: GitRunner): OriginRead {
-  const gitRoot = findGitRoot(dir)
+  const gitRoot = findGitRoot(canonicalize(dir))
   if (!gitRoot) return { kind: 'not-git' }
 
-  const runner = run ?? ((args: string[], cwd: string) => probeGit(cwd, args))
+  // The ceiling keeps git from walking on to a repository above (a home that
+  // is one) when the `.git` found here is not a valid one.
+  const runner = run ?? ((args: string[], cwd: string) => probeGit(cwd, args, { ceiling: dirname(cwd) }))
   // `git config --get remote.origin.url` reads the stored value and does NOT
   // apply url.<base>.insteadOf rewrites (those only fire when git resolves a
   // remote for fetch/push).
@@ -176,11 +168,12 @@ export interface GitScopeSource {
 }
 
 export type LocalReason = 'no-remote' | 'not-company-gitlab' | 'no-scope-for-project' | 'untrusted-origin'
-export type UnknownReason = 'git-unreadable' | 'scopes-unavailable' | 'cache-stale' | 'ambiguous-mapping'
+export type UnknownReason = 'git-unreadable' | 'scopes-unavailable' | 'cache-stale' | 'ambiguous-mapping' | 'disagreeing-roots'
 export type GitScopeOutcome =
   | { kind: 'scope'; scope: string; server: string }
   | { kind: 'local'; reason: LocalReason }
-  | { kind: 'unknown'; reason: UnknownReason }
+  /** `choices`: where the open folders would save, for `disagreeing-roots`. */
+  | { kind: 'unknown'; reason: UnknownReason; choices?: string[] }
   | { kind: 'not-git' }
 
 /** A discovery cache older than this is stale (the same limit `plur doctor` uses). */
@@ -325,4 +318,9 @@ export function loadGitScopeSources(plurRoot: string): GitScopeSource[] {
     out.push(src)
   }
   return out
+}
+
+/** The open folders' defaults disagree: no default, and the places they name. */
+export function disagreeingRoots(defaults: ReadonlyArray<GitScopeOutcome | undefined>): GitScopeOutcome {
+  return { kind: 'unknown', reason: 'disagreeing-roots', choices: [...new Set(defaults.map(d => d?.kind === 'scope' ? d.scope : 'this laptop'))] }
 }

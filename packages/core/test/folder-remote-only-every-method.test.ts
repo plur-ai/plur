@@ -172,7 +172,7 @@ describe('every public Plur method in a remote-only folder', () => {
       reofferScopes: [], getDismissedScopes: [], persistScopeMetadata: [[]], setSessionScope: [null], adjustSessionScope: [null],
       getSessionScope: [], clearSessionScope: [], trackedSessionScopes: [],
       // Added on development after #1521 (merge of #1521 onto development):
-      recallWithMeta: ['dentist PERSONALZEBRA'], outboxClaimsProblem: [], outboxFileProblem: [], queuedElsewhere: [], pendingRemoval: [pid], dismissRemoval: null, /* the owner's CLI step; throws when no removal waits */ skippedProjectStores: [work], pendingProjectStores: [work],
+      recallWithMeta: ['dentist PERSONALZEBRA'], outboxClaimsProblem: [], outboxFileProblem: [], queuedElsewhere: [], quarantinedEngrams: [], scopesMissingCovers: [[]], pendingRemoval: [pid], dismissRemoval: null, /* the owner's CLI step; throws when no removal waits */ skippedProjectStores: [work], pendingProjectStores: [work],
       refreshServerScopes: [], heldServerClaims: [], acceptServerClaims: [[]], notNowFolder: [join(base, 'elsewhere'), { nonce: 'not-a-nonce' }],
       // Shared change journal (overhaul W0): beginChange only builds a handle; the rest touch the personal store.
       beginChange: ['test.kind'], undoChange: ['CHG-none'], listChanges: [], getChange: ['CHG-none'], redactChangeJournal: [[pid]],
@@ -194,6 +194,8 @@ describe('every public Plur method in a remote-only folder', () => {
       // The write gate (0.25.0): judges a write, reads config only, stores nothing.
       admitWrite: [{ operation: 'learn', statement: 'x' }],
       // Extensions: none is installed here; the lookup reads what recall reads.
+      mayRead: [{ id: 'x', scope: 'global', status: 'active' }], forgetMatching: ['PERSONALZEBRA'], suppressions: [], liftSuppression: ['SUP-none'],
+      learnUserFacts: [[{ role: 'user', content: 'x' }], { llm: async () => '[]', session_id: 's' }],
       withoutWithheld: [[]], findForChange: ['dentist PERSONALZEBRA'], extensionsOf: [{}], extensionsSettled: [],
     }
     const names = Object.getOwnPropertyNames(Plur.prototype).filter(n => n !== 'constructor' && !n.startsWith('_'))
@@ -210,6 +212,7 @@ describe('every public Plur method in a remote-only folder', () => {
       addRemoteStore: /fetch|connect|ECONNREFUSED|reach|token|failed/i, // points at a closed port on purpose
       registerScope: /not|unknown|authori|scope/i, // the stub /me does not grant that scope
       reportFailure: /not found/i, // the personal row it names is invisible here — the point of the test
+      liftSuppression: /No active suppression/,
       notNowFolder: /nonce/i, // no such nonce was issued: refused before anything is written
     }
     // These must be REFUSED in the folder (with the arguments above: a personal
@@ -234,6 +237,8 @@ describe('every public Plur method in a remote-only folder', () => {
       'approvePinRequest', 'rejectPinRequest', 'auditPins', 'applyPinAudit',
       // Extension slots sit on personal rows.
       'countExtensionSlots', 'purgeExtensionSlots',
+      // Reads and retires personal rows.
+      'forgetMatching',
     ])
     const unexpected: string[] = []
     const leaks: string[] = []

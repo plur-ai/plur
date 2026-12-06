@@ -1011,6 +1011,8 @@ describe('nonce binding to the answer (#1378)', () => {
     expect(existsSync(folderMapPath(root))).toBe(false)
     const forD = issueFolderNonce(root, 'sess-h', d, { mode: 'on' })
     expect(setFolderEntry(root, '~/victim', { mode: 'on' }, opts(forD))).toEqual({ path: realpathSync(d), plur: 'on' })
+    // Back to undecided: a nonce answers only an open question, under this spelling too.
+    setFolderEntry(root, d, { mode: 'ask' }, { configuredScopes: [], home })
     const rmD = issueFolderNonce(root, 'sess-h', d, { remove: true })
     expect(removeFolderEntry(root, '~/victim', home, { nonce: rmD })).toBe(true)
   })

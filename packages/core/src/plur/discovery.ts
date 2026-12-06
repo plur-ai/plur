@@ -202,7 +202,7 @@ export interface DiscoveryMethods {
    * configured remote authorizes the scope. A new scope follows
    * {@link addStore}'s store-registration policy for `actor`.
    */
-  registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated' }>
+  registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated' }>
 
   /**
    * Dismiss a scope from the "authorized but unregistered" offer. It is
@@ -249,6 +249,9 @@ export interface DiscoveryMethods {
    * (`serverSensitivityScopes`) so the writeback merge does not discard them.
    */
   persistScopeMetadata(discoveries: RemoteScopeDiscovery[], onConfigWrite?: (before: string | null, after: string) => void): void
+
+  /** Registered shared scopes whose server sends `covers` and whose entry here has none: an unscoped save cannot be matched to them (#1173). */
+  scopesMissingCovers(discoveries: RemoteScopeDiscovery[]): string[]
 
   /**
    * Set the session default scope used by learn/learnRouted when none is given.
@@ -990,7 +993,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     return { scopes, failures }
   },
 
-  async registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated' }> {
+  async registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated' }> {
     if (!isSharedScope(scope)) {
       throw new Error(`refusing to register non-shared scope "${scope}" — only shared-family scopes (group:/project:/space:/team:/org:/public) can be registered from discovery; add a personal-backed store explicitly with \`plur stores add\``)
     }
@@ -1059,6 +1062,13 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     })
     this.config = this._loadConfig()
     this.configStamp = configFileStamp(this.paths.config)
+  },
+
+  scopesMissingCovers(discoveries: RemoteScopeDiscovery[]): string[] {
+    const missing = discoveries.filter(d => d.ok).flatMap(d => this._storesForEndpoint(d.url)
+      .filter(s => isSharedScope(s.scope) && !s.covers?.length && d.metadata.some(m => m.scope === s.scope && m.covers?.length))
+      .map(s => s.scope))
+    return [...new Set(missing)]
   },
 
   persistScopeMetadata(discoveries: RemoteScopeDiscovery[], onConfigWrite?: (before: string | null, after: string) => void): void {

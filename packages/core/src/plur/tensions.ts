@@ -1,3 +1,4 @@
+import { FORGOTTEN_TEXT } from '../forgotten-quotes.js'
 import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'
 import { resolve } from 'path'
 import { namespaceEngramId } from '../engrams.js'
@@ -12,7 +13,6 @@ import type { TensionPair } from '../tensions.js'
 import { type SecondarySupersede } from './types.js'
 
 /** Stands where the text of a forgotten memory stood. */
-const FORGOTTEN_TEXT = '(forgotten memory: text withheld)'
 
 export interface TensionsMethods {
   /** List persisted tension records, optionally filtered by status. */
@@ -177,7 +177,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       if (pairs.length === 0) return { records: [], new_count: 0, existing_count: 0 }
     }
     const engramById = new Map((await this._loadAllEngrams()).map(e => [e.id, e]))
-    return withLock(this.paths.tensions, () => {
+    const recorded = withLock(this.paths.tensions, () => {
       // Quarantined records ride along: `loadTensions` withholds schema-invalid
       // entries, and this function rewrites the WHOLE file, so saving only the
       // valid ones would permanently delete them on an unrelated scan.
@@ -234,6 +234,10 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       if (newCount > 0) saveTensions(this.paths.tensions, all, quarantined)
       return { records: out, new_count: newCount, existing_count: existingCount }
     })
+    // A scan takes minutes: a memory forgotten meanwhile is not quoted.
+    const asked = new Set(pairs.flatMap(p => [p.id_a, p.id_b]))
+    for (const m of this._dropQuotes((await this._loadAllEngrams()).filter(e => asked.has(e.id) && e.status === 'retired').map(e => e.id))) logger.warning(`[plur] tensions: ${m}`)
+    return recorded
   },
 
   _mutateTension(id: string, mutate: (r: TensionRecord) => void): TensionRecord {
@@ -376,7 +380,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     const foundInPrimary = await this._withStoreLock(this.paths.engrams, async () => {
       const engrams = await this._primaryStore.load()
       const engram = engrams.find(e => e.id === id)
-      if (!engram) return false
+      if (!engram) return null
       // A save queued from a remote-only folder is delivered or forgotten,
       // never retired into a permanent local row.
       if (Plur._isRemoteOnlyQueued(engram)) throw this._queuedStaysRemote(engram)
@@ -390,9 +394,12 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
         data: { reason },
       })
       pass?.committed('forget', engram)
-      return true
+      return engram
     })
-    if (foundInPrimary) return true
+    if (foundInPrimary) {
+      for (const m of await this._dropForgottenText(foundInPrimary)) logger.warning(`[plur] tension: ${m}`)
+      return true
+    }
 
     // Secondary local stores (namespaced ids) — mirrors forget()'s branch.
     const storeInfo = await this._findEngramStore(id)
@@ -419,7 +426,10 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
         pass?.committed('forget', engram)
         return true
       })
-      if (handled) return true
+      if (handled) {
+        for (const m of this._dropQuotes([id])) logger.warning(`[plur] tension: ${m}`)
+        return true
+      }
     }
     return false
   },
@@ -456,6 +466,9 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       // under the old form still warns.
       const injected = new Set(injectedIds.flatMap(i => [...this._idWithOldForms(i)]))
       const clip = (t: string) => (t.length > 80 ? `${t.slice(0, 77)}...` : t)
+      // Only what was given is quoted. The other side may be the one the
+      // contradiction went against; its id is enough to look it up.
+      const side = (id: string, statement: string) => injected.has(id) ? `"${clip(statement)}" [${id}]` : `[${id}]`
       const firing = unresolved.filter(r => {
         const aIn = injected.has(r.engram_a)
         const bIn = injected.has(r.engram_b)
@@ -470,7 +483,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       return firing
         .filter(r => !forgotten.has(r.engram_a) && !forgotten.has(r.engram_b))
         .map(r =>
-          `Tension ${r.id} (${r.status}, ${r.category}): "${clip(r.statement_a)}" [${r.engram_a}] contradicts "${clip(r.statement_b)}" [${r.engram_b}]. Consider resolving before relying on either.`)
+          `Tension ${r.id} (${r.status}, ${r.category}): ${side(r.engram_a, r.statement_a)} contradicts ${side(r.engram_b, r.statement_b)}. Consider resolving before relying on either.`)
     } catch {
       return [] // best-effort — a tension-store problem must never break injection
     }
@@ -567,6 +580,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     let purgedCount = 0
     let modified = 0
     let storesCleaned = 0
+    const ids: string[] = []
     for (const storePath of storePaths) {
       try {
         // Check WITHOUT the lock, then do the work under it: this runs on every
@@ -578,18 +592,21 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
 
         const cleaned = await this._withStoreLock(storePath, async () => {
           const engrams = await this._storeAt(storePath).load()
-          let storeModified = 0
+          const cleared: string[] = []
+          let links = 0
           for (const e of engrams) {
             const len = e.relations?.conflicts?.length ?? 0
             if (len > 0) {
               e.relations!.conflicts = []
-              purgedCount += len
-              modified++
-              storeModified++
+              links += len
+              cleared.push(e.id)
             }
           }
-          if (storeModified > 0) {
+          if (cleared.length > 0) {
             await this._writeEngrams(storePath, engrams)
+            purgedCount += links
+            modified += cleared.length
+            ids.push(...cleared)
             return true
           }
           return false
@@ -598,6 +615,13 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       } catch {
         // Store file missing or unreadable — skip
       }
+    }
+    if (ids.length > 0) {
+      this._appendHistory({
+        event: 'conflicts_purged', engram_id: '', timestamp: this._now().toISOString(),
+        data: { engram_ids: ids, links: purgedCount },
+        reason: 'old conflict links were cleared',
+      })
     }
     return { purged_count: purgedCount, engrams_modified: modified, stores_cleaned: storesCleaned }
   },

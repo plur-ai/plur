@@ -192,7 +192,9 @@ for (const order of ['A first', 'B first'] as const) {
         expect(revB, `${name} lost device B's review (reviews: ${JSON.stringify(reviews)})`).toBeTruthy()
         expect(revA!.status).toBe('resolved')
         expect(revB!.status).toBe('detected')
-        expect(revA!.statement_a).toBe(wA.statement)
+        // The resolution retired this side, so its words are gone; the id names it.
+        expect(revA!.statement_a).not.toContain('30 seconds')
+        expect(revA!.engram_a).toBe(idOf(wA.statement))
         expect(revB!.statement_a).toBe(wB.statement)
         // Each review still names its own device's memories.
         expect(revA!.engram_b).toBe(idOf(a1.statement))

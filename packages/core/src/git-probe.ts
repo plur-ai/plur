@@ -9,7 +9,7 @@
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'fs'
 import { spawnSync } from 'child_process'
 import { homedir } from 'os'
-import { delimiter, dirname, isAbsolute, join, parse, relative, sep } from 'path'
+import { delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'path'
 
 export interface GitProbeResult {
   status: number | null
@@ -17,11 +17,24 @@ export interface GitProbeResult {
   error?: NodeJS.ErrnoException
 }
 
+/** The nearest folder at or above `dir` that holds a `.git`, or null. */
+export function findGitRoot(dir: string): string | null {
+  // Resolve first: a lexical walk up a relative path stops at '.', which would
+  // report the caller's cwd repo for a folder that is in no repo at all.
+  let current = resolve(dir)
+  while (true) {
+    if (existsSync(join(current, '.git'))) return current
+    const parent = dirname(current)
+    if (parent === current) return null
+    current = parent
+  }
+}
+
 function real(path: string): string {
   try { return realpathSync.native(path) } catch { return path }
 }
 
-function within(parent: string, child: string): boolean {
+export function within(parent: string, child: string): boolean {
   const rel = relative(parent, child)
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
 }
@@ -64,8 +77,8 @@ export function resolveGit(folder: string, env: NodeJS.ProcessEnv = process.env)
   return null
 }
 
-/** Run `git <args>` about `folder`. No git, a timeout or a failed start is in `error`; nothing is thrown. */
-export function probeGit(folder: string, args: string[], opts: { timeout?: number } = {}): GitProbeResult {
+/** Run `git <args>` about `folder`; `ceiling` is the folder git does not look for a repository in or above. No git, a timeout or a failed start is in `error`; nothing is thrown. */
+export function probeGit(folder: string, args: string[], opts: { timeout?: number; ceiling?: string } = {}): GitProbeResult {
   const git = resolveGit(folder)
   if (git === null) {
     return { status: null, stdout: '', error: Object.assign(new Error('git not found on PATH'), { code: 'ENOENT' }) }
@@ -74,7 +87,10 @@ export function probeGit(folder: string, args: string[], opts: { timeout?: numbe
   const result = spawnSync(git, ['-C', folder, '-c', 'core.fsmonitor=false', ...args], {
     cwd: existsSync(home) ? home : parse(git).root,
     // They belong to the launching process (a git hook, an editor), not to the folder.
-    env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('GIT_'))),
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('GIT_'))),
+      ...(opts.ceiling !== undefined ? { GIT_CEILING_DIRECTORIES: opts.ceiling } : {}),
+    },
     encoding: 'utf8',
     timeout: opts.timeout ?? 2000,
     windowsHide: true,

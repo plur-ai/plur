@@ -1158,6 +1158,11 @@ anchors:
       - OFF-3
     lean:
       - PlurSpec/FolderRules.lean:malformed_never_on
+  packages/core/src/folders.ts#couldMean:
+    kind: guarantee
+    rule: A relative off or remote-only entry keeps memory off wherever it could have been meant, from every working folder.
+    tests:
+      - "packages/core/test/folder-relative-entry-1376.test.ts::a relative %s (%s) keeps memory off there from every working folder, whatever else turns it on"
   packages/core/src/folders.ts#WithheldServers:
     kind: guarantee
     rule: >-
@@ -1313,7 +1318,7 @@ anchors:
       - >-
         packages/core/test/formal-folder-rules-writes.test.ts::parallel folder-map writes from several processes lose
         none
-  packages/core/src/folders.ts#map:
+  'packages/core/src/folders.ts#{ map, source }':
     kind: guarantee
     rule: A refused or failed folder-map write never consumes the nonce.
     tests:
@@ -1390,10 +1395,13 @@ anchors:
       - PlurSpec/FolderRules.lean:decided_meanwhile_keeps_nonce
       - PlurSpec/FolderRules.lean:remote_only_answer_refused
       - PlurSpec/FolderRules.lean:same_key_same_redeemed_write
-  packages/core/src/folders.ts#removeFolderEntryUnlocked:
+  packages/core/src/folders.ts#line:
     kind: guarantee
-    rule: Removing a trusted folder entry also removes its legacy trust line for every removed entry, and never adds one.
+    rule: >-
+      Removing a trusted folder entry first removes its legacy trust line for every removed entry, and never adds one,
+      so a failed removal can be run again.
     tests:
+      - "packages/core/test/folder-map-write.test.ts::%s leaves the map as it was when trust.yaml cannot be written, and works when run again"
       - >-
         packages/core/test/folders.test.ts::F2: rm removes the trust.yaml line of every matched trusted entry, applied
         and name-only

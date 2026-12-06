@@ -13,6 +13,7 @@
  *   3. size        a statement over MAX_STATEMENT_BYTES
  *   4. credentials in the statement and in every other field (`scanRecord`),
  *                  then instruction-override text for an inferred write
+ *                  then text the owner forgot by content (`suppressed`)
  *   5. sensitivity what the target scope's policy holds back
  *
  * Steps 1 to 4 repair or refuse. Step 5 reports: the caller holds the row
@@ -24,6 +25,7 @@
 import { collapseLineTerminators } from './sanitize.js'
 import type { RecordFinding, SecretMatch } from './secrets.js'
 import { scanRecord } from './secrets.js'
+import type { SuppressionHit } from './suppression-store.js'
 
 /** The longest statement a save or a text update may store, in UTF-8 bytes. */
 export const MAX_STATEMENT_BYTES = 4096
@@ -48,8 +50,9 @@ export type WriteChangeKind =
   | 'line_breaks_collapsed'
   | 'control_removed'
   | 'trimmed'
+  | 'close_to_forgotten'
 
-/** One repair the gate made. Never a reason to refuse. */
+/** One repair the gate made, or one thing to tell the caller. Never a reason to refuse. */
 export interface WriteChange {
   /** The field that was changed: `statement`, `rationale`, `tags[1]`. */
   field: string
@@ -89,6 +92,8 @@ export interface WritePolicy {
    * `sensitivityScanText` builds. The store's own policy function.
    */
   offendingForScope?: (text: string, scope: string) => SecretMatch[]
+  /** What the owner forgot by content (#2021): an exact match refuses the write, a close one is reported. */
+  suppressed?: (statement: string | undefined, fields: Record<string, unknown> | undefined) => SuppressionHit | null
 }
 
 export type WriteRefusalCode =
@@ -98,6 +103,7 @@ export type WriteRefusalCode =
   | 'credential'
   | 'scan_truncated'
   | 'injection'
+  | 'suppressed'
 
 export interface WriteAdmitted {
   ok: true
@@ -345,6 +351,21 @@ export function admitWrite(request: WriteRequest, policy: WritePolicy): WriteAdm
     }
   }
 
+  const forgotten = policy.suppressed?.(statement, fields)
+  if (forgotten?.match === 'exact') {
+    return {
+      ok: false, code: 'suppressed',
+      reason: `${caller}: refused, because it holds something the owner had forgotten by its content (${forgotten.id}). `
+        + `The owner can allow it again in a terminal: ${forgotten.lift ?? `plur forget --lift ${forgotten.id}`}`,
+    }
+  }
+  if (forgotten) {
+    changes.push({
+      field: 'statement', kind: 'close_to_forgotten',
+      detail: `close to something the owner had forgotten by its content (${forgotten.id}); saved, but check that it should be`,
+    })
+  }
+
   // 5. Sensitivity, by scope.
   const offending = request.scope !== undefined && policy.offendingForScope
     ? policy.offendingForScope(sensitivityScanText(statement, fields), request.scope)
@@ -372,7 +393,11 @@ export function applyRepairedFields(
   }
 }
 
-/** The changes as the plain sentences a tool reports under `warnings`. */
-export function changeWarnings(changes: WriteChange[]): string[] {
-  return changes.map(c => c.detail)
+const LONG_STATEMENT_CHARS = 600
+
+/** The changes as the plain sentences a tool reports under `warnings`, and one for a statement too long to be read (#1784). */
+export function changeWarnings(changes: WriteChange[], statement = ''): string[] {
+  return [...changes.map(c => c.detail), ...(statement.length > LONG_STATEMENT_CHARS
+    ? [`The statement is ${statement.length} characters; past ${LONG_STATEMENT_CHARS} it is rarely read or found. Keep the rule, and move the reason to rationale and the origin to source, or split it.`]
+    : [])]
 }

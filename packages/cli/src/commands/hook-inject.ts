@@ -670,6 +670,12 @@ export function settleWithin(p: Promise<unknown>, ms: number): Promise<boolean> 
   return withDeadline(p.then(() => true, () => true), Math.max(0, ms)).then(r => r === true)
 }
 
+/** The agent a hook payload names: it is given its own `agent:` memories, not another agent's. */
+function hookAgent(input: Record<string, unknown>): { requester?: { agent: string } } {
+  const agent = typeof input.agent_type === 'string' ? input.agent_type.trim() : ''
+  return agent ? { requester: { agent } } : {}
+}
+
 /**
  * Background embedding-cache build (`hook-inject --warm-embeddings`), started after a hybrid
  * deadline fallback on a cold cache: detached, lowest CPU priority, one per store
@@ -891,7 +897,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const remoteOnly = !!plur.remoteOnlyFolder()
     // W5: an event label is a poor query on its own — add session context.
     const queryContext = hookQueryContext(plur, input, task, true, projectConfig.scope, dir)
-    const eventOpts = eventInjectOptions({
+    const eventOpts = { ...hookAgent(input), ...eventInjectOptions({
       remoteOnly,
       remoteProject: projectRemote.remoteProject,
       scope: projectConfig.scope,
@@ -899,7 +905,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       queryContext,
       includePinned,
       configBudget: plur.injectionBudget(),
-    })
+    }) }
     const plan = await planEventRetrieval({
       lockPath: sessionStatePath(key, 'event-hybrid'),
       firstPromptLockPath: sessionStatePath(key, 'injecting'),
@@ -1204,6 +1210,7 @@ async function injectSession(
   // is an explicit per-store opt-in to send (truncated) prompt text to that
   // host, not something a project can turn on.
   const injectOpts = {
+    ...hookAgent(input),
     source: 'hook' as const,
     remote_timeout_ms: REMOTE_TIMEOUT_MS,
     include_pinned: true,

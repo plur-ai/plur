@@ -320,10 +320,9 @@ async function connect(parsed: Parsed, flags: GlobalFlags): Promise<void> {
   }
   const refuse = (err: unknown, prefix: string): never => {
     const raw = err instanceof Error ? err.message : String(err)
-    const msg = redactToken(raw, tok).replace(
-      'pass overwriteScope to replace that entry',
-      'run `plur stores add --url ... --overwrite-scope` to replace that entry',
-    )
+    const msg = redactToken(err instanceof AddRemoteStoreError && err.holder
+      ? `the scope is already registered to a different store (${err.holder}); run \`plur stores add --url ... --overwrite-scope\` to replace that entry`
+      : raw, tok)
     const code = err instanceof AddRemoteStoreError || err instanceof FolderMapError ? err.code : 'error'
     return fail(json, redactToken(`${prefix}${msg}`, tok), redactTokenDeep({ code, url }, tok))
   }
@@ -400,7 +399,7 @@ async function connect(parsed: Parsed, flags: GlobalFlags): Promise<void> {
   }
   const lines: string[] = []
   const label: Record<string, string> = {
-    added: 'added', already_registered: 'already registered', token_rotated: 'token updated', overwritten: 'reassigned',
+    added: 'added', already_registered: 'already registered', updated: 'updated', token_rotated: 'token updated', overwritten: 'reassigned',
   }
   lines.push(`Connected to ${url}${username ? ` as ${username}` : ''}.`)
   for (const s of stores) lines.push(`  store ${s.scope}: ${label[s.status] ?? s.status}`)
