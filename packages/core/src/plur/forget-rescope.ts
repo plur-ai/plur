@@ -9,6 +9,7 @@ import { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, STORELESS_
 import { isSharedScope } from '../scope-util.js'
 import { safeOrigin } from '../store-expand.js'
 import { resolveScopeTarget } from '../store-resolver.js'
+import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
 import type { UploadLocalResult } from '../types.js'
 import { REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
@@ -28,11 +29,22 @@ export interface ForgetRescopeMethods {
    * should remain). */
   forget(id: string, reason?: string, options?: { force?: boolean; scope?: string }): Promise<MutationOutcome>
 
-  /** Active primary-store rows eligible for an explicit upload proposal. */
-  listUploadCandidates(authorizedScopes: string[]): Promise<Array<{ id: string; scope: string; statement: string; proposed: string | null }>>
+  /**
+   * Active primary-store rows eligible for an explicit upload proposal.
+   * `private: true` marks a row whose stored visibility is `private` — the
+   * user's mark, or the default an earlier version wrote on every row; the two
+   * cannot be told apart. It is listed so a caller can show it, and
+   * `uploadLocal` sends it only with `includePrivate`.
+   */
+  listUploadCandidates(authorizedScopes: string[]): Promise<Array<{ id: string; scope: string; statement: string; proposed: string | null; private?: true }>>
 
-  /** Queue selected primary rows through the existing guarded outbox path. */
-  uploadLocal(ids: string[], opts?: { dryRun?: boolean }): Promise<{ results: UploadLocalResult[] }>
+  /**
+   * Queue selected primary rows through the existing guarded outbox path.
+   * A row whose stored visibility is `private` is reported `skipped_private`
+   * and left exactly as it was, unless `includePrivate` is true for this call;
+   * then its private mark is removed in the write that queues it.
+   */
+  uploadLocal(ids: string[], opts?: { dryRun?: boolean; includePrivate?: boolean }): Promise<{ results: UploadLocalResult[] }>
 
   /**
    * Move existing engram(s) to `targetScope` (`learn()` dedup no-ops a re-emit,
@@ -48,7 +60,7 @@ export interface ForgetRescopeMethods {
 
   /** One engram's rescope; see {@link rescope} for the contract. */
   /** @internal */
-  _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean }): Promise<RescopeResult>
+  _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean }): Promise<RescopeResult>
 
   /**
    * Soft-retire the local source of a successful rescope, with a
@@ -493,15 +505,18 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     )
   },
 
-  async listUploadCandidates(authorizedScopes: string[]): Promise<Array<{ id: string; scope: string; statement: string; proposed: string | null }>> {
+  async listUploadCandidates(authorizedScopes: string[]): Promise<Array<{ id: string; scope: string; statement: string; proposed: string | null; private?: true }>> {
     this._remoteOnlyRefuseLocalStore('Listing local upload candidates')
     const authorized = new Set(authorizedScopes)
     return (await this._loadCached(this.paths.engrams))
       .filter(row => row.status === 'active' && !(row as any).server_id && !(row as any)._fromRemoteStore && !Plur._isRemoteOnlyQueued(row))
-      .map(row => ({ id: row.id, scope: row.scope, statement: row.statement, proposed: authorized.has(row.scope) ? row.scope : null }))
+      // `private`: still listed, so the caller can say what it is holding
+      // back, but `uploadLocal` sends it only with `includePrivate`.
+      .map(row => ({ id: row.id, scope: row.scope, statement: row.statement, proposed: authorized.has(row.scope) ? row.scope : null,
+        ...(isStoredPrivate(row) ? { private: true as const } : {}) }))
   },
 
-  async uploadLocal(ids: string[], opts?: { dryRun?: boolean }): Promise<{ results: UploadLocalResult[] }> {
+  async uploadLocal(ids: string[], opts?: { dryRun?: boolean; includePrivate?: boolean }): Promise<{ results: UploadLocalResult[] }> {
     this._assertWritable()
     this._remoteOnlyRefuseLocalStore('Uploading local memories')
     const results = new Map<string, UploadLocalResult>(), selected = new Set<string>()
@@ -513,6 +528,14 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           if (!row || row.status !== 'active' || Plur._isRemoteOnlyQueued(row)) throw new Error('No active local upload candidate with this id')
           if ((row as any).server_id) {
             results.set(id, { id, outcome: 'already_on_server', new_id: (row as any).server_id }); return
+          }
+          // A stored `private` is the user's mark or an older version's
+          // default; either way it is not sent unless this call says so.
+          // Decided before anything else about the row, and nothing is
+          // written: a pending delivery it may carry stays held by the flush.
+          const storedPrivate = isStoredPrivate(row)
+          if (storedPrivate && opts?.includePrivate !== true) {
+            results.set(id, { id, outcome: 'skipped_private', ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
           }
           const entry = this._remoteWriteEntry(row.scope)
           if (!entry) throw new Error('This memory has no unambiguous writable server destination')
@@ -535,6 +558,11 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           sd._outbox = pending ?? { target_url: entry.url!, target_scope: row.scope, queued_at: new Date().toISOString(),
             last_attempt: '', attempt_count: 0, last_error: '', idempotency_key: randomUUID() }
           ;(row as any).structured_data = sd
+          // The caller chose to share it: the private mark comes off the row
+          // in the same write that queues it, so the copy the server gets and
+          // the row here agree, and the flush (which holds a stored-private
+          // row) delivers it.
+          if (storedPrivate) delete (row as any).visibility
           await this._updateEngrams(corpus, [row]); selected.add(id)
         })
       } catch {
@@ -603,7 +631,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // invalid target fails the whole batch early. ---
     const { route, remoteDriver } = this._rescopeRoute(target)
 
-    const opts = { dryRun: options?.dry_run === true, keepLocal: options?.keep_local === true }
+    const opts = { dryRun: options?.dry_run === true, keepLocal: options?.keep_local === true, includePrivate: options?.include_private === true }
     const results: RescopeResult[] = []
     for (const id of ids) {
       results.push(await this._rescopeOne(id, target, route, remoteDriver, opts))
@@ -611,7 +639,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     return { results, success: results.every(r => r.status !== 'error') }
   },
 
-  async _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean }): Promise<RescopeResult> {
+  async _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean }): Promise<RescopeResult> {
     const action = route === 'remote' ? ('remote_push' as const) : ('local_rewrite' as const)
     // The source must live in the local primary store: that is where stranded
     // The source must live in the local primary store: that is where stranded
@@ -650,6 +678,19 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         id, status: 'error', action, from_scope: source.scope, to_scope: target,
         error: `Blocked: sensitive content (${patterns}) must not reach shared scope "${target}". `
           + `Remove the sensitive material (or allow the category via the scope's sensitivity policy) and retry.`,
+      }
+    }
+
+    // A stored `private` does not go to a server on a move either: it is the
+    // user's mark, or the default an earlier version wrote on every row, and
+    // nothing on the row tells them apart. Refused before the dedup check, so
+    // a private row is not retired against a server copy without the opt-in;
+    // a dry run answers the same and changes nothing.
+    if (route === 'remote' && isStoredPrivate(source) && !opts.includePrivate) {
+      return {
+        id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,
+        error: `Not sent: ${id} stays on this machine because ${STORED_PRIVATE_REASON}. `
+          + `To send it to "${target}" anyway, repeat with include_private: true (CLI: --include-private).`,
       }
     }
 
@@ -714,6 +755,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         scope: target,
         source: source.source ? `${source.source} — ${provenance}` : provenance,
       }
+      // Reached with a stored-private source only under `include_private`:
+      // the copy that leaves is no longer marked private.
+      if (isStoredPrivate(copy)) delete (copy as { visibility?: unknown }).visibility
       const sd = (source as any).structured_data
       const cleanSd = sd && typeof sd === 'object' && !Array.isArray(sd)
         ? Object.fromEntries(Object.entries(sd as Record<string, unknown>).filter(([k]) => !k.startsWith('_')))
@@ -754,6 +798,22 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
               + `${(err as Error).message}. Both copies are now active — retire ${id} (plur forget) `
               + `rather than re-running the rescope, which would push a second copy.`,
           }
+        }
+      }
+      // A kept original the user just chose to share drops its private mark
+      // too, so both copies say the same thing. Best effort: the push landed,
+      // and a row still marked private only stays more guarded.
+      if (opts.keepLocal && isStoredPrivate(source)) {
+        try {
+          await this._withStoreLock(this.paths.engrams, async () => {
+            const fresh = await this._loadTargeted([id])
+            const kept = fresh.find(e => e.id === id)
+            if (!kept || !isStoredPrivate(kept)) return
+            delete (kept as { visibility?: unknown }).visibility
+            await this._updateEngrams(fresh, [kept])
+          })
+        } catch (err) {
+          logger.warning(`[plur] ${id} was sent to "${target}" but its local copy is still marked private: ${(err as Error).message}`)
         }
       }
       this._appendHistory({

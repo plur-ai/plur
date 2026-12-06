@@ -222,6 +222,10 @@ export class StubServer {
   deviceVerificationUriComplete = false
   /** The key an approved sign-in delivers; null = the valid token. */
   deviceKey: string | null = null
+  /** Every request received, in arrival order, with its raw body: what a test
+   *  reads to prove that some text did, or did not, leave the client by ANY
+   *  route (POST, PATCH, feedback, recall). Cleared by reset(). */
+  requestLog: Array<{ method: string; path: string; body: string }> = []
   /** Every device sign-in request, in order. */
   deviceRequests: StubDeviceRequest[] = []
   /** The `/token` answer of every poll, in order (`ok` or the RFC error). */
@@ -268,7 +272,22 @@ export class StubServer {
   /** Start the server on a random available port. Returns the base URL and token. */
   async start(): Promise<{ url: string; token: string }> {
     return new Promise((resolve, reject) => {
-      this.server = createServer((req, res) => this.handleRequest(req, res))
+      this.server = createServer((req, res) => {
+        // Copy the body as the HTTP parser hands it to the request stream,
+        // without reading the stream: a `data` listener here would start it
+        // flowing before a route that waits first (appendHook) attaches its
+        // own, and that route would never see the body. Recorded whether or
+        // not the route reads it (a refusal sent before the body is parsed
+        // still shows what the client transmitted).
+        const entry = { method: req.method ?? 'GET', path: req.url ?? '/', body: '' }
+        this.requestLog.push(entry)
+        const push = req.push.bind(req)
+        req.push = (chunk: unknown, encoding?: BufferEncoding) => {
+          if (chunk != null) entry.body += Buffer.isBuffer(chunk) ? chunk.toString('utf-8') : String(chunk)
+          return push(chunk, encoding)
+        }
+        this.handleRequest(req, res)
+      })
       this.server.listen(0, '127.0.0.1', () => {
         const addr = this.server!.address()
         if (!addr || typeof addr === 'string') return reject(new Error('unexpected address'))
@@ -379,6 +398,7 @@ export class StubServer {
     this.deviceKey = null
     this.deviceRequests = []
     this.deviceTokenAnswers = []
+    this.requestLog = []
   }
 
   /** POST /api/v1/auth/device and /api/v1/auth/token. True when the request was one of them. */
