@@ -54,6 +54,9 @@ echo it.
   value without failing, and twine (or npm) then answers with a 403 that looks like a bad or
   revoked token. It is not: re-fetch with the system Python. Check that the variable is set
   without printing it: `[ -n "$PYPI_TOKEN_PLUR_HERMES" ] && echo set`.
+- Step 6 also needs `python3 -m build` and twine 6.1 or newer. A virtualenv that has both may go
+  first on `PATH` once the token is fetched. Step 0.6 checks the tools and the token before any
+  file changes, in `--dry-run` too (#1087).
 
 **3. On Linux, put a `sed -i ''` shim first on `PATH`.** Step 1 (the version bumps, which
 `--dry-run` also runs) edits files with `sed -i '' 's/.../.../' <file>`, the macOS (BSD) form,
@@ -226,7 +229,11 @@ not update content. The content bump (`softwareVersion` + `@plur-ai/cli@<version
 commands in `index.html`, plus any `spec.html` feature changes) is a **manual pre-step**. Step
 3.8 aborts *before any publish* if `../website/index.html`'s `softwareVersion` ≠ `$VERSION`, so
 a forgotten site bump fails fast instead of silently shipping a stale site (ENG-2026-0422-052).
-Skipped when the website dir isn't present.
+A missing website checkout aborts too. A push to the website repo deploys plur.ai, so the release
+machine needs no deploy key: without one, 3.8 requires plur.ai to serve `<version>` already, and
+Step 8 only checks it again (#1012). `--dry-run` runs steps 3.7 and 3.8 as well. `--no-website`
+skips both website steps; the pending deploy is then named before the tweet and on the last line
+(#1089).
 
 **PyPI (Step 6) is immutable and has no canary.** A dropped or partial `twine upload` cannot be
 overwritten — only superseded by a new version — and it runs *after* npm `@latest` already moved,

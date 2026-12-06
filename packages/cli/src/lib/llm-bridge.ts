@@ -14,7 +14,8 @@
  *     `--llm-api-key-env <VAR>` (the key read from that environment variable;
  *     `--llm-api-key <key>` still works and warns: argv lands in shell
  *     history and the process list) (+ `--model`). The base URL must be
- *     https, or plain http to a loopback address only (S13).
+ *     https, or plain http to a loopback address only (S13). Same time limit,
+ *     and the same 4 MB cap on a reply.
  *  3. ONLY for callers that opt in with `allowEnvKeys` (`plur tensions`, whose
  *     existing users rely on it): `OPENROUTER_API_KEY`, else `OPENAI_API_KEY`.
  *     The newer commands never pick up an API key from the environment on
@@ -29,14 +30,14 @@ import { stopProcessTree, stopTreeOnSignal } from './process-tree.js'
 export const LLM_CMD_ENV = 'PLUR_LLM_CMD'
 /** Environment variable naming the model recorded on what a command bridge produced. */
 export const LLM_MODEL_ENV = 'PLUR_LLM_MODEL'
-/** Environment variable overriding the per-call limit of a command bridge. */
+/** Environment variable overriding the per-call limit of a bridge. */
 export const LLM_TIMEOUT_ENV = 'PLUR_LLM_TIMEOUT_MS'
-/** Default per-call limit for a command bridge: model calls on a batch can be slow. */
+/** Default per-call limit for a bridge: model calls on a batch can be slow. */
 export const DEFAULT_LLM_TIMEOUT_MS = 10 * 60_000
 /** Recorded model name when a command bridge is used without --model / PLUR_LLM_MODEL. */
 export const UNSPECIFIED_MODEL = 'unspecified'
 
-/** The per-call limit for a command bridge: PLUR_LLM_TIMEOUT_MS when it is a positive integer, else 10 minutes. */
+/** The per-call limit for a bridge: PLUR_LLM_TIMEOUT_MS when it is a positive integer, else 10 minutes. */
 export function llmTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   const n = parseInt(env[LLM_TIMEOUT_ENV] ?? '', 10)
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_LLM_TIMEOUT_MS
@@ -198,17 +199,17 @@ export function resolveLlm(
         'Warning: --llm-api-key puts the key in your shell history and the process list. Use --llm-api-key-env <VAR> instead.')
     }
     const model = opts.model ?? 'gpt-4o-mini'
-    return { llm: makeHttpLlm(opts.baseUrl, apiKey, model), model, via: '--llm-base-url' }
+    return { llm: makeHttpLlm(opts.baseUrl, apiKey, model, { timeoutMs: llmTimeoutMs(env) }), model, via: '--llm-base-url' }
   }
   if (opts.allowEnvKeys) {
     // The tension scan's long-standing env-key bridge, model defaults as before.
     if (env.OPENROUTER_API_KEY) {
       const model = 'openai/gpt-4o-mini'
-      return { llm: makeHttpLlm('https://openrouter.ai/api/v1', env.OPENROUTER_API_KEY, model), model, via: 'OPENROUTER_API_KEY' }
+      return { llm: makeHttpLlm('https://openrouter.ai/api/v1', env.OPENROUTER_API_KEY, model, { timeoutMs: llmTimeoutMs(env) }), model, via: 'OPENROUTER_API_KEY' }
     }
     if (env.OPENAI_API_KEY) {
       const model = 'gpt-4o-mini'
-      return { llm: makeHttpLlm('https://api.openai.com/v1', env.OPENAI_API_KEY, model), model, via: 'OPENAI_API_KEY' }
+      return { llm: makeHttpLlm('https://api.openai.com/v1', env.OPENAI_API_KEY, model, { timeoutMs: llmTimeoutMs(env) }), model, via: 'OPENAI_API_KEY' }
     }
   }
   return undefined
