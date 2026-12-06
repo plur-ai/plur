@@ -1,4 +1,4 @@
-import { readConfig, readConfigDocument, updateConfigFile } from '../config.js'
+import { configFileStamp, readConfig, readConfigDocument, updateConfigFile } from '../config.js'
 import { DISCOVERY_FUTURE_SKEW_MS, DISCOVERY_MAX_AGE_MS } from '../git-origin.js'
 import { Plur } from '../index.js'
 import { decodeJwtExpiry, decodeJwtPayload } from '../jwt.js'
@@ -661,7 +661,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     }, { onWrite: onConfigWrite })
     if (!wrote) return
     this.config = this._loadConfig()
-    this.configStamp = this.statConfigStamp()
+    this.configStamp = configFileStamp(this.paths.config)
   },
 
   async checkServerStores(opts?: { timeoutMs?: number }): Promise<ServerStoreCheck[]> {
@@ -1005,7 +1005,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
       configData.dismissed_scopes = deduped.sort()
     })
     this.config = this._loadConfig()
-    this.configStamp = this.statConfigStamp()
+    this.configStamp = configFileStamp(this.paths.config)
   },
 
   persistScopeMetadata(discoveries: RemoteScopeDiscovery[], onConfigWrite?: (before: string | null, after: string) => void): void {

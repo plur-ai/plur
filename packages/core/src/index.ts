@@ -53,6 +53,7 @@ import {
 } from './remote-recall.js'
 import type { PlurConfig, StoreEntry } from './schemas/config.js'
 import type { ConfigIssue, ConfigStatus } from './config.js'
+import { configFileStamp } from './config.js'
 import type { Engram } from './schemas/engram.js'
 import { isLocalOnlyScope, readOperatorScope } from './scope-target.js'
 import { isSharedScope } from './scope-util.js'
@@ -841,7 +842,7 @@ export class Plur {
     if (this.config.stores?.length !== this._loadConfig().stores?.length) {
       this.config = this._loadConfig()
     }
-    this.configStamp = this.statConfigStamp()
+    this.configStamp = configFileStamp(this.paths.config)
     const selection = this._resolveBackend()
     this._backendSelection = selection
     // A network-backed store CAN be this process's primary store (the store

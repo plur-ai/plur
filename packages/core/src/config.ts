@@ -1,4 +1,4 @@
-import { readFileSync } from 'fs'
+import { readFileSync, statSync } from 'fs'
 import { isDeepStrictEqual } from 'util'
 import yaml from 'js-yaml'
 import type { z } from 'zod'
@@ -526,4 +526,16 @@ export function storeEntryForDisk<T extends Record<string, unknown>>(entry: T): 
   const name = typeof out.token_env === 'string' ? out.token_env : undefined
   if (name && typeof out.token === 'string' && out.token === tokenFromEnv(name)) delete out.token
   return out as T
+}
+
+/**
+ * What config.yaml looked like on disk: its modification time, size and
+ * inode, or '' when it is missing or unreadable. Modification time alone misses a
+ * rewrite that lands on the same timestamp as the last load.
+ */
+export function configFileStamp(path: string): string {
+  try {
+    const st = statSync(path)
+    return `${st.mtimeMs}:${st.size}:${st.ino}`
+  } catch { return '' }
 }

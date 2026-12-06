@@ -10,7 +10,7 @@ import {
 } from '../remote-only.js'
 import type { Engram } from '../schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
-import { updateConfigFile } from '../config.js'
+import { configFileStamp, updateConfigFile } from '../config.js'
 import type {
     LearnContext
 } from '../types.js'
@@ -193,7 +193,7 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
       configData.provenance = provenance
     })
     this.config = this._loadConfig()
-    this.configStamp = this.statConfigStamp()
+    this.configStamp = configFileStamp(this.paths.config)
     return { ...this.identity(), ...(warning ? { warning } : {}) }
   },
 

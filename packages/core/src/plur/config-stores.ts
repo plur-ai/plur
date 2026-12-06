@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import { dirname } from 'path'
-import { describeConfigIssue, readConfig, storeEntryForDisk, updateConfigFile, type ConfigIssue, type ConfigStatus } from '../config.js'
+import { configFileStamp, describeConfigIssue, readConfig, storeEntryForDisk, updateConfigFile, type ConfigIssue, type ConfigStatus } from '../config.js'
 import { initFilesystemStore, storePrefix } from '../engrams.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
@@ -28,15 +28,6 @@ export interface ConfigStoresMethods {
    * would double-load global engrams). Returns `added`, `already_registered`
    * (`scope` is the EXISTING entry's) or `overwritten` (via overwriteScope).
    */
-  /**
-   * What config.yaml looked like on disk: its modification time, size and
-   * inode, or '' when it cannot be read. A change in any of the three is a
-   * change. Modification time alone misses a rewrite that lands on the same
-   * timestamp as the last load.
-   */
-  /** @internal */
-  statConfigStamp(): string
-
   /**
    * Load config.yaml for in-memory use, dropping a LOCAL store entry (by
    * canonical path) only when its file is the primary store, or its file AND
@@ -221,13 +212,6 @@ export interface ConfigStoresMethods {
 }
 
 export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
-  statConfigStamp(): string {
-    try {
-      const st = fs.statSync(this.paths.config)
-      return `${st.mtimeMs}:${st.size}:${st.ino}`
-    } catch { return '' }
-  },
-
   _loadConfig(): PlurConfig {
     const { config, issues, status } = readConfig(this.paths.config)
     this._configIssues = issues
@@ -304,13 +288,13 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     const removed = removePrimaryStoreEntries(this.paths.config, this.paths.engrams)
     if (removed.length) {
       this.config = this._loadConfig()
-      this.configStamp = this.statConfigStamp()
+      this.configStamp = configFileStamp(this.paths.config)
     }
     return removed
   },
 
   reloadConfigIfChanged(): boolean {
-    const stamp = this.statConfigStamp()
+    const stamp = configFileStamp(this.paths.config)
     if (stamp === '' || stamp === this.configStamp) return false
     this.config = this._loadConfig()
     this.configStamp = stamp
@@ -413,7 +397,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       // would load with no store registrations.
     }, { onWrite: opts?.onConfigWrite })
     this.config = this._loadConfig()
-    this.configStamp = this.statConfigStamp()
+    this.configStamp = configFileStamp(this.paths.config)
   },
 
   mergeStoresForWriteback(rawStores: unknown, stores: StoreEntry[], serverSensitivityScopes?: Set<string>): StoreEntry[] {
