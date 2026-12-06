@@ -627,6 +627,16 @@ anchors:
   packages/core/src/outbox-store.ts#savedAt:
     kind: note
     why: Says which timestamp identifies a saved memory.
+  packages/core/src/outbox-write.ts#(module):
+    kind: guarantee
+    rule: >-
+      One idempotency key goes with one request body: every retry sends the bytes of the first attempt, and an edit is a
+      new write under a new key.
+    tests:
+      - "packages/core/test/outbox-stable-write.test.ts::made while the %s is on the wire, it arrives as a correction of the first"
+      - >-
+        packages/core/test/outbox-stable-write.test.ts::after a lost answer it corrects the copy that did land, without
+        sending the old text again
   packages/core/src/owner-only.ts#(module):
     kind: guarantee
     rule: >-

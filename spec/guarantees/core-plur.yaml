@@ -876,24 +876,19 @@ anchors:
         packages/core/test/learn-delivery.test.ts::a dedup hit on a local path-store row is not reported remote (url
         store listed first)
       - packages/core/test/learn-delivery.test.ts::the same with the path store listed first
-  packages/core/src/plur/learn.ts#learnMethods._outbox:
-    kind: guarantee
-    rule: >-
-      A save queued from a remote-only folder is marked so that it can only be delivered or deleted, never made a local
-      row.
-    tests:
-      - >-
-        packages/core/test/folder-remote-only-every-method.test.ts::stays a well-formed queued save after every mutator,
-        unless it is deleted
   packages/core/src/plur/learn.ts#learnMethods.learn:
     kind: guarantee
     rule: >-
       A save's background push is claimed so a flush running at the same time never posts it a second time, a cleanup
       failure is never recorded as a failed push, and a re-learn that folds into an existing memory is not charged
-      against the pinned cap.
+      against the pinned cap. A save queued from a remote-only folder is marked so that it can only be delivered or
+      deleted, never made a local row.
     lean:
       - PlurSpec/WritePath.lean:claimed_at_most_once_across_processes
     tests:
+      - >-
+        packages/core/test/folder-remote-only-every-method.test.ts::stays a well-formed queued save after every mutator,
+        unless it is deleted
       - >-
         packages/core/test/outbox-idempotency.test.ts::M6: a flush does not push an entry while learn()'s background
         push of it is in flight
@@ -1185,7 +1180,7 @@ anchors:
       - >-
         packages/core/test/routing-shared-resolver.test.ts::a queued save whose scope a second server now claims is not
         flushed to either
-  packages/core/src/plur/outbox.ts#targets:
+  packages/core/src/plur/outbox.ts#edges:
     kind: guarantee
     rule: >-
       A queued correction whose superseded target cannot be resolved is refused rather than pushed as a half-record; an

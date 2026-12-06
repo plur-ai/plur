@@ -34,6 +34,13 @@
 
 ### Fixed
 
+- **A retried team save sends exactly what the first attempt sent**, so a server
+  that checks its retry key no longer refuses the retry.
+- **An edit made while a team save is being sent is no longer lost.** It is sent
+  as a correction of the version the server stored. The old text is not sent again.
+- **Replacing a scope's server with `plur stores add --overwrite-scope` no longer
+  sends the old server's waiting saves to the new one.** The command says how
+  many there are, and `plur outbox` shows them as needing action.
 - **`plur sync` sends waiting team saves even when the git step fails**, and
   reports both.
 - **One bad team save no longer blocks the others.** A 500 counts against that

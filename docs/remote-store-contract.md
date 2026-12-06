@@ -98,6 +98,16 @@ The key is exactly this:
   client that has no key gets one minted and stored before it is posted.
 - **Stable across retries.** Every retry of *that* write sends the same key,
   including a retry after the client failed to record an earlier outcome.
+- **One body per key.** The JSON body is built for the first attempt, stored with
+  the key, and sent byte for byte by every retry. A write that supersedes another
+  queued write is first sent once that one has an id on the server. Editing a
+  queued write makes a new write with a new key; if a server holds the earlier
+  version, the new one names it in `supersedes`.
+
+A server may answer `409` when a key returns with a different body. When the 409
+body carries the `id` stored under that key, the client counts the write as
+delivered; without it, the write is shown as needing action. A 409 does not count
+toward the client's breaker for the host.
 
 ## Retries
 
@@ -139,4 +149,5 @@ gone or carries a different key: another writer delivered it in the meantime.
    are never lost this way, only duplicated.
 3. **Recommended:** record the key with the engram and return it as
    `data.idempotency_key` in list responses, so an operator can find and merge
-   such duplicates.
+   such duplicates. The client reads it too: after an edit that follows an
+   attempt with no answer, it looks the old key up and corrects what landed.

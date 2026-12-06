@@ -27,6 +27,7 @@ function pushedContentSignature(engram: Engram): string {
   ])
 }
 
+import { reviseWrite, type QueuedWrite } from '../outbox-write.js'
 import { type PinActor, PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied, withoutPinRequest } from '../pin-policy.js'
 import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 export interface FeedbackPinMethods {
@@ -826,7 +827,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     const moved = toWrite.scope !== stored.scope
     if (pending && stored.status !== 'retired' && sd._outbox
       && (moved || pushedContentSignature(stored) !== pushedContentSignature(toWrite))) {
-      sd._outbox = { ...((moved ? sd._outbox : storedSd!._outbox) as object), idempotency_key: randomUUID(), attempt_count: 0, last_error: '' }
+      sd._outbox = reviseWrite((moved ? sd._outbox : storedSd!._outbox) as QueuedWrite, moved)
       changed = true
     }
     if (changed) (toWrite as any).structured_data = Object.keys(sd).length > 0 ? sd : undefined

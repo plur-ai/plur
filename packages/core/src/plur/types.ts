@@ -384,9 +384,10 @@ export type LearnDelivery = 'remote' | 'outbox' | 'local'
  * `unreachable`: no answer (network error or the caller's deadline passed).
  * `server_error`: the store answered with another error status.
  * `no_store`: no writable url store is registered for the scope.
+ * `waiting`: it corrects a write that has not reached the server yet.
  * `not_sent`: the request could not be built here (a malformed key or address).
  */
-export type OutboxReasonCode = 'auth_rejected' | 'unreachable' | 'server_error' | 'no_store' | 'token_env_unset' | 'not_sent'
+export type OutboxReasonCode = 'auth_rejected' | 'unreachable' | 'server_error' | 'no_store' | 'token_env_unset' | 'not_sent' | 'waiting'
 
 
 /** Options for {@link Plur.learnRouted}. */

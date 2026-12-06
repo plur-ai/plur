@@ -194,7 +194,7 @@ export interface ConfigStoresMethods {
      *  server being registered, so it cannot tell the owner's server from
      *  one an attacker runs. */
     requireConfiguredServer?: boolean
-  }): Promise<{ status: 'added' | 'already_registered' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[] }>
+  }): Promise<{ status: 'added' | 'already_registered' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[]; stranded_outbox?: number }>
 
   /**
    * Every check {@link addRemoteStore} makes, and no write: the URL,
@@ -795,7 +795,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
      *  `scope_conflict`). Applied only after /me has verified the token. */
     overwriteScope?: boolean
     requireConfiguredServer?: boolean
-  }): Promise<{ status: 'added' | 'already_registered' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[] }> {
+  }): Promise<{ status: 'added' | 'already_registered' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[]; stranded_outbox?: number }> {
     // The server being registered answers the /me check itself, so /me cannot
     // tell the owner's server from one an attacker runs. Through the MCP tool
     // an agent may add a scope to, or rotate the key of, a server the owner
@@ -821,13 +821,15 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     }
     const { username, authorised } = await this.verifyRemoteStore(opts)
     const { url, token, scope } = opts
+    // Marked ahead of the config write, so a crash in between leaves none unmarked.
+    const stranded = opts.overwriteScope === true ? await this._markStoreChanged(scope, url) : 0
     const { status, token_scopes } = this.addStore('', scope, {
       url, token, shared: opts.shared, readonly: opts.readonly,
       ...(opts.tokenEnv ? { tokenEnv: opts.tokenEnv } : {}),
       ...(opts.overwriteScope === true ? { overwriteScope: true } : {}),
       ...(opts.actor ? { actor: opts.actor } : {}),
     })
-    return { status, scope, ...(username ? { username } : {}), authorised, ...(token_scopes ? { token_scopes } : {}) }
+    return { status, scope, ...(username ? { username } : {}), authorised, ...(token_scopes ? { token_scopes } : {}), ...(status === 'overwritten' && stranded > 0 ? { stranded_outbox: stranded } : {}) }
   },
 
   async verifyRemoteStore(opts: {

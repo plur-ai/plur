@@ -7,6 +7,7 @@ import { logger } from '../logger.js'
 import { classifyOutboxFailure, credentialChanged, NEEDS_ACTION_RETRY_MS, OUTBOX_CLAIM_ERROR_PREFIX, recordedFailureKind, summarizeOutbox, type OutboxState, type OutboxSummary } from '../outbox-health.js'
 import { orderBySupersedes } from '../outbox-order.js'
 import { outboxFileProblem } from '../outbox-store.js'
+import { correctsDelivered, freezeBody, frozenBody, recordAttempt, reviseWrite, sameServer, type QueuedWrite } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
@@ -17,7 +18,7 @@ import {
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
-import { normalizeEndpointUrl, safeOrigin } from '../store/remote-store.js'
+import { normalizeEndpointUrl, RemoteStore, safeOrigin } from '../store/remote-store.js'
 import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import { withLock } from '../file-lock.js'
 import { getSyncStatus, sync as gitSync, type SyncRemoteType, type SyncResult, type SyncStatus } from '../sync.js'
@@ -153,6 +154,8 @@ export interface OutboxMethods {
     last_attempt_at?: string
     /** Set while its host is in cool-down: a flush skips the entry until then. */
     host_cooldown_until?: string
+    /** Its scope was handed to another server; it is not sent there. */
+    store_changed?: true
     age_days: number
     /**
      * `retrying` — the next flush may succeed; `needs_action` — it
@@ -258,6 +261,26 @@ export interface OutboxMethods {
    */
   /** @internal */
   _outboxRowStillQueued(id: string, key: string, seen: { stamp: string | undefined; keys: Map<string, string | undefined> }): Promise<boolean>
+
+  /**
+   * A write's supersedes edges as ids on the server at `url`: mapped ones,
+   * `dropped` ones (the target lives only here), or the target it `waits_for`.
+   * `keepUnknown` passes an id this machine does not hold through, as the caller gave it.
+   */
+  /** @internal */
+  _wireSupersedes(engram: Engram, url: string, rows: readonly Engram[], opts?: { idMap?: Record<string, { server_id: string; url: string; at: number }>; keepUnknown?: boolean }): { ids: string[]; dropped: string[]; waits_for?: string }
+
+  /** Remember the server's id for a write just delivered, for the corrections that name it. */
+  /** @internal */
+  _noteDelivered(id: string, serverId: string, url: string): void
+
+  /** Save a queued write's state while it is still queued under `key`. False: another writer changed it. */
+  /** @internal */
+  _saveQueuedWrite(id: string, key: string, write: QueuedWrite): Promise<boolean>
+
+  /** Before `scope` is handed to the server at `url`: mark what is queued for another server, and count it. */
+  /** @internal */
+  _markStoreChanged(scope: string, url: string): Promise<number>
 
   /**
    * Mint and persist an idempotency key for every pending outbox row that has
@@ -533,6 +556,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     last_attempt_at?: string
     /** Set while its host is in cool-down: a flush skips the entry until then. */
     host_cooldown_until?: string
+    /** Its scope was handed to another server; it is not sent there. */
+    store_changed?: true
     age_days: number
     /**
      * `retrying` — the next flush may succeed; `needs_action` — it
@@ -595,6 +620,15 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
           next_step: cooldown !== undefined ? 'wait for the cool-down to end; the next flush sends it' : 'the next flush sends it',
         }
       }
+      const store = this._writableStoreFor(target_scope)
+      const storeChanged = (ob as Partial<QueuedWrite>).store_changed === true && !!store?.url && !sameServer(ob.target_url ?? '', store.url)
+      if (storeChanged) {
+        verdict = {
+          state: 'needs_action',
+          reason: `it was queued for another server than the one ${target_scope} now belongs to`,
+          next_step: 'register the old server for this scope again, or move it with `plur rescope <id> --to <other scope>`',
+        }
+      }
       const nextRetry = verdict.state === 'needs_action' ? this._needsActionRetryAt(ob) : undefined
       return {
         id,
@@ -606,6 +640,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         ...(last_status !== undefined ? { last_status } : {}),
         ...(attempted ? { last_attempt_at: attempted } : {}),
         ...(cooldown !== undefined ? { host_cooldown_until: new Date(cooldown).toISOString() } : {}),
+        ...(storeChanged ? { store_changed: true as const } : {}),
         state: verdict.state,
         ...(verdict.reason ? { reason: verdict.reason } : {}),
         ...(verdict.next_step ? { next_step: verdict.next_step } : {}),
@@ -758,13 +793,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     const expired_warnings: string[] = []
     const TTL_MS = 7 * 24 * 60 * 60 * 1000
     let now = new Date()
-    type OutboxEntry = {
-      target_url: string; target_scope: string; queued_at: string
-      last_attempt: string; attempt_count: number; last_error: string
-      last_token_fp?: string
-      /** Unique per logical write, stable across its retries. */
-      idempotency_key?: string
-    } & FailureRecord
+    type OutboxEntry = QueuedWrite
     /**
      * Back off an entry the store has already refused in a way a retry
      * cannot fix. Nothing about it changes; it is only not dialled. `force` —
@@ -854,6 +883,12 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       const storeEntry = this._writableStoreFor(outbox.target_scope)
       if (!storeEntry) {
         return { skip: 'failed', warning: `${engram.id}: no matching remote store for scope ${outbox.target_scope}` }
+      }
+      // The scope was handed to another server on purpose: what was queued for
+      // the old one is not that server's to receive. A server that only moved
+      // (its entry's url was edited) is sent its queue as before.
+      if (outbox.store_changed && !sameServer(outbox.target_url, storeEntry.url!)) {
+        return { skip: 'failed', warning: `${engram.id}: NOT pushed — it was queued for another server than the one "${outbox.target_scope}" now belongs to` }
       }
       // Consult the per-host breaker the recall leg maintains, so N queued engrams for a down host do not cost N
       // timeouts per session start; skipped engrams stay queued. Use `remoteHealthStatePath()` (from `paths.root`),
@@ -965,7 +1000,6 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     // Push supersedes TARGETS before the engrams that supersede them, so the server id of the target is known when
     // the correction is pushed; a dropped edge leaves the stale statement live at equal weight. This is a
     // TOPOLOGICAL SORT, not a comparator (see `orderBySupersedes`).
-    const pendingIds = new Set(pending.map(e => e.id))
     const supersedesTargets = (e: Engram): string[] => {
       const rel = (e as any).relations?.supersedes
       return Array.isArray(rel) ? rel.filter((x: unknown): x is string => typeof x === 'string') : []
@@ -1185,58 +1219,53 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         continue
       }
 
-      // Rewrite supersedes to the DESTINATION's ids before pushing.
-      //
-      // Three cases, and they are not the same:
-      //   - target already flushed in THIS run -> remap to its server id.
-      //   - target is a live LOCAL engram that was never destined for this
-      //     remote -> the edge is inherently unrepresentable there. Strip it and
-      //     say so, rather than blocking a legitimate write forever.
-      //   - target is neither -> refuse. A half-record leaves two live
-      //     contradictory statements; a loud failure beats a silent drop.
-      const targets = supersedesTargets(cleanEngram as Engram)
-      if (targets.length > 0) {
-        const remapped: string[] = []
-        let refuse: string | null = null
-        for (const t of targets) {
-          const server = localToServer.get(t)
-            ?? (persistedIdMap[t]?.url !== undefined && normalizeEndpointUrl(persistedIdMap[t].url) === normalizeEndpointUrl(storeEntry.url!) ? persistedIdMap[t].server_id : undefined)
-          if (server) { remapped.push(server); continue }
-          const localTarget = engrams.find(e => e.id === t)
-          if (localTarget && Plur._stillQueued(localTarget) && !pendingIds.has(t)) {
-            refuse = t
-            break
-          }
-          if (localTarget && !pendingIds.has(t)) {
-            expired_warnings.push(
-              `${engram.id}: supersedes ${t}, which lives only in the local store — that edge cannot be `
-              + `represented on ${storeEntry.url} and was dropped from the pushed copy. The local record keeps it.`,
-            )
-            continue
-          }
-          refuse = t
-          break
+      // The first attempt under this key builds the body; a retry sends that one.
+      let body = frozenBody(outbox, cleanEngram, storeEntry.url!)
+      if (body === undefined) {
+        const admittedKey: string = outbox.idempotency_key
+        // Built before for this server, so the content was changed since.
+        if (outbox.body && sameServer(outbox.body_url ?? '', storeEntry.url!)) {
+          const revised = reviseWrite(outbox, false)
+          for (const k of Object.keys(outbox)) delete (outbox as unknown as Record<string, unknown>)[k]
+          Object.assign(outbox, revised)
         }
-        if (refuse) {
+        // Sent before an edit, and no answer came back. If that version did
+        // land, this one corrects it. Looked up, so the old text is not sent again.
+        if (outbox.unsettled_keys?.length) {
+          const rows = await new RemoteStore(storeEntry.url!, storeEntry.token ?? '', storeEntry.scope).load() as Array<Engram & { idempotency_key?: unknown }>
+          const landed = rows.filter(e => outbox.unsettled_keys!.includes(e.idempotency_key as string)).pop()
+          if (landed) outbox.corrects = { id: landed.id, url: storeEntry.url! }
+        }
+        // An edge to a write still queued is not representable yet: a half-record
+        // would leave two live, contradictory statements. An edge to a purely
+        // local engram never is, so it is dropped, and said.
+        const edges = this._wireSupersedes(cleanEngram as Engram, storeEntry.url!, engrams, { idMap: persistedIdMap })
+        if (edges.waits_for) {
           expired_warnings.push(
-            `${engram.id}: NOT pushed — it supersedes ${refuse}, which could not be resolved in `
+            `${engram.id}: NOT pushed — it supersedes ${edges.waits_for}, which could not be resolved in `
             + `"${outbox.target_scope}". Pushing it would create two live, equally-authoritative records `
             + `for the same fact, and tension scans skip supersedes-linked pairs so nothing would flag it. `
-            + `Still queued; flush again once ${refuse} has been pushed.`,
+            + `Still queued; flush again once ${edges.waits_for} has been pushed.`,
           )
           failed++
           continue
         }
-        const sd = (cleanEngram as any).relations ?? {}
-        ;(cleanEngram as any).relations = { ...sd, supersedes: remapped }
+        body = freezeBody(outbox, cleanEngram, storeEntry.url!, edges)
+        if (!(await this._saveQueuedWrite(engram.id, admittedKey, outbox))) { leftToOthers.add(engram.id); continue }
       }
 
+      for (const t of outbox.dropped_edges ?? []) {
+        expired_warnings.push(
+          `${engram.id}: supersedes ${t}, which lives only in the local store — that edge cannot be `
+          + `represented on ${storeEntry.url} and was dropped from the pushed copy. The local record keeps it.`,
+        )
+      }
       try {
         // The same key on every retry of this write.
         admittedWrites.set(engram.id, {
-          url: outbox.target_url, scope: outbox.target_scope, key: outbox.idempotency_key,
+          url: outbox.target_url, scope: outbox.target_scope, key: outbox.idempotency_key!,
         })
-        const pushed = await driver.appendAndGetServerId(cleanEngram, { signal: budget, idempotencyKey: outbox.idempotency_key })
+        const pushed = await driver.appendAndGetServerId(cleanEngram, { signal: budget, idempotencyKey: outbox.idempotency_key, body })
         upload?.results.set(engram.id, { id: engram.id, outcome: pushed.review_required ? 'held_for_review' : pushed.deduplicated ? 'already_on_server' : 'sent', new_id: pushed.id })
         // Remember the mapping so a later engram in this same flush can
         // point at the server id rather than the local one.
@@ -1269,12 +1298,9 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         // A remote timeout or any other error takes the ordinary failure
         // path below and is retried the same way.
         const failure = classifyRemoteFailure(err)
-        outbox.last_token_fp = attemptedTokenFp
-        outbox.last_attempt = now.toISOString()
-        outbox.attempt_count += 1
         // Replaces what the attempt before left: an older 403 must not keep
         // classifying an entry whose last attempt got no answer.
-        recordFailure(outbox, failure)
+        recordAttempt(outbox, failure, now.toISOString(), attemptedTokenFp)
         if (failure.kind === 'cut') {
           outbox.last_error = 'cut at the flush time budget before the remote answered — retried on the next flush'
           metadataDirty = true
@@ -1324,8 +1350,12 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
             const admitted = admittedWrites.get(e.id)
             if (admitted && e.scope === admitted.scope && Plur._stillQueuedFor(e, admitted)
               && (e as any).structured_data._outbox.idempotency_key === admitted.key) return false
-            const retargeted = Plur._stillQueued(e)
             const serverId = localToServer.get(e.id)
+            if (dest && correctsDelivered(e, { ...dest, id: serverId })) {
+              expired_warnings.push(`${e.id}: edited while its push was in flight. The server stored the earlier version; the edit is queued as its correction.`)
+              return true
+            }
+            const retargeted = Plur._stillQueued(e)
             // Queue the accepted copy for retirement on the remote
             // (durable, on this kept row); the next flush DELETEs it.
             const queuedRetire = !!(serverId && dest)
@@ -1428,8 +1458,62 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     }
   },
 
+  _wireSupersedes(engram: Engram, url: string, rows: readonly Engram[], opts: { idMap?: ReturnType<OutboxMethods['_readOutboxIdMap']>; keepUnknown?: boolean } = {}): { ids: string[]; dropped: string[]; waits_for?: string } {
+    const wanted = (engram as any).relations?.supersedes
+    const targets: string[] = Array.isArray(wanted) ? wanted.filter((t: unknown): t is string => typeof t === 'string') : []
+    const ids: string[] = []
+    const dropped: string[] = []
+    if (targets.length === 0) return { ids, dropped }
+    const idMap = opts.idMap ?? this._readOutboxIdMap()
+    for (const t of targets) {
+      const known = idMap[t]
+      if (known?.url !== undefined && sameServer(known.url, url)) { ids.push(known.server_id); continue }
+      // Rows of other stores and packs are not this machine's own.
+      const row = rows.find(e => e.id === t && (e as any)._storeScope === undefined && !(e as any)._pack)
+      if (row && Plur._stillQueued(row)) return { ids, dropped, waits_for: t }
+      // The caller may mean the server's engram with that id.
+      if (opts.keepUnknown && (!row || this._idSeenRemotely(t))) ids.push(t)
+      else if (row) dropped.push(t)
+      else return { ids, dropped, waits_for: t }
+    }
+    return { ids, dropped }
+  },
+
+  _noteDelivered(id: string, serverId: string, url: string): void {
+    this._writeOutboxIdMap({ ...this._readOutboxIdMap(), [id]: { server_id: serverId, url, at: Date.now() } })
+  },
+
+  async _saveQueuedWrite(id: string, key: string, write: QueuedWrite): Promise<boolean> {
+    return await this._withStoreLock(this.paths.engrams, async () => {
+      const fresh = await this._loadTargeted([id])
+      const row = fresh.find(e => e.id === id) as any
+      if (!Plur._stillQueued(row) || row.structured_data._outbox.idempotency_key !== key) return false
+      row.structured_data._outbox = { ...write }
+      await this._updateEngrams(fresh, [row])
+      return true
+    })
+  },
+
+  async _markStoreChanged(scope: string, url: string): Promise<number> {
+    return await this._withStoreLock(this.paths.engrams, async () => {
+      const corpus = await this._primaryStore.load()
+      const stranded = corpus.filter(e => {
+        const write = Plur._stillQueued(e) ? (e as any).structured_data._outbox as QueuedWrite : undefined
+        return write?.target_scope === scope && !sameServer(write.target_url, url)
+      })
+      for (const e of stranded) (e as any).structured_data._outbox.store_changed = true
+      await this._updateEngrams(corpus, stranded)
+      return stranded.length
+    })
+  },
+
   async _persistMissingOutboxKeys(pending: Engram[]): Promise<void> {
-    const keyless = pending.filter(e => !(e as any).structured_data?._outbox?.idempotency_key)
+    /** A first body that needs nothing from the server or from this flush, so all of them take one write. */
+    const bodyUrl = (e: Engram): string | undefined => {
+      const ob = (e as any).structured_data?._outbox as QueuedWrite
+      return ob.body || ob.unsettled_keys?.length || (e as any).relations?.supersedes?.length ? undefined : this._writableStoreFor(ob.target_scope)?.url
+    }
+    const keyless = pending.filter(e => !(e as any).structured_data?._outbox?.idempotency_key || bodyUrl(e) !== undefined)
     if (keyless.length === 0) return
     try {
       await this._withStoreLock(this.paths.engrams, async () => {
@@ -1439,15 +1523,19 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
           const ob = (row as any).structured_data?._outbox
           const mine = keyless.find(e => e.id === row.id) as any
           if (!ob || !mine) continue
-          if (!ob.idempotency_key) {
-            ob.idempotency_key = randomUUID()
-            changed.push(row)
-          }
-          mine.structured_data._outbox.idempotency_key = ob.idempotency_key
+          const had = mine.structured_data._outbox.idempotency_key
+          const url = bodyUrl(row)
+          if (!ob.idempotency_key) ob.idempotency_key = randomUUID()
+          else if (url === undefined && had === ob.idempotency_key) continue
+          if (url !== undefined) freezeBody(ob, row, url, { ids: [], dropped: [] })
+          changed.push(row)
+          // Another writer's newer version keeps its own state.
+          if (had === undefined || had === ob.idempotency_key) mine.structured_data._outbox = { ...ob }
         }
         await this._updateEngrams(fresh, changed)
       })
     } catch (err) {
+      // A key or body that was not saved is not used.
       for (const e of keyless) delete (e as any).structured_data._outbox.idempotency_key
       logger.warning(`[plur:outbox] could not save idempotency keys for ${keyless.length} queued write(s): ${(err as Error).message}`)
     }

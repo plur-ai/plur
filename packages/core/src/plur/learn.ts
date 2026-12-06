@@ -18,7 +18,8 @@ import { type ScopeSource } from '../scope-routing.js'
 import { isSharedScope } from '../scope-util.js'
 import type { SecretMatch } from '../secrets.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
-import { classifyRemoteFailure, FAILURE_POLICY, recordFailure, type FailureRecord } from '../remote-failure.js'
+import { correctsDelivered, freezeBody, recordAttempt, type QueuedWrite } from '../outbox-write.js'
+import { classifyRemoteFailure, FAILURE_POLICY } from '../remote-failure.js'
 import { normalizeEndpointUrl, RemoteAbortedError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
 import { autoSummary } from '../summary.js'
 import type { TensionPair } from '../tensions.js'
@@ -319,28 +320,32 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         // Idempotency key for this write: random, minted
         // once, persisted on the outbox entry, never derived from an id.
         const pushKey = randomUUID()
+        let write: QueuedWrite | undefined
         if (!storeEntry) {
           // Resolver gave us a driver (probably readonly), but we can't queue
           // an outbox entry without a writable target. Skip outbox; the
           // remote driver call below will surface the readonly error.
           logger.warning(`[plur:learn] remote driver resolved for scope=${scope} but no writable entry — skipping outbox`)
         } else {
-          ;(engram as any).structured_data = {
-            ...((engram as any).structured_data ?? {}),
-            _outbox: {
-              target_url: storeEntry.url!,
-              target_scope: scope,
-              queued_at: now,
-              last_attempt: now,
-              attempt_count: 0,
-              last_error: '',
-              // One key per logical write, reused by every retry of it.
-              idempotency_key: pushKey,
-              // A save from a remote-only folder may only be delivered or
-              // deleted, never made a local row.
-              ...(this._remoteOnly ? { remote_only: true, remote_only_folder: this._remoteOnly.folder } : {}),
-            },
+          write = {
+            target_url: storeEntry.url!,
+            target_scope: scope,
+            queued_at: now,
+            last_attempt: now,
+            attempt_count: 0,
+            last_error: '',
+            // One key per logical write, reused by every retry of it.
+            idempotency_key: pushKey,
+            // A save from a remote-only folder may only be delivered or
+            // deleted, never made a local row.
+            ...(this._remoteOnly ? { remote_only: true, remote_only_folder: this._remoteOnly.folder } : {}),
           }
+          // The body is on the row before it is sent, like the key. A correction
+          // whose target has no id on the server yet waits for a flush.
+          const edges = this._wireSupersedes(engram, storeEntry.url!, canDelegate && context?.supersedes?.length ? await ps.loadByIds!(context.supersedes) : engrams, { keepUnknown: true })
+          if (edges.waits_for) write.waits_for = edges.waits_for
+          else freezeBody(write, engram, storeEntry.url!, edges)
+          ;(engram as any).structured_data = { ...((engram as any).structured_data ?? {}), _outbox: write }
         }
         // Incremental write: append the new engram; on a store without
         // `append` this saves the corpus in hand, which already carries the
@@ -354,11 +359,12 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         }
         await this._syncIndex()
 
+        const body = write?.body
         // Fire-and-forget push, started only after the local write commits (a transactional store would otherwise
         // hand over a dead connection). Push failure and local cleanup failure are caught SEPARATELY, so a cleanup
         // error is never recorded as a failed push (that would duplicate on retry). The trailing `.catch()` is
         // load-bearing: an unhandled rejection would terminate the host process.
-        this._afterStoreCommit(() => {
+        if (!write?.waits_for) this._afterStoreCommit(() => {
           this._outboxInFlight.add(engram.id)
           void (async () => {
             // One pusher per entry: a flush that started
@@ -370,8 +376,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
             // remote copy is queued for retirement by that id.
             let serverId: string | undefined
             try {
-              ;({ id: serverId } = await remoteDriver.appendAndGetServerId(engram, { idempotencyKey: pushKey }))
+              ;({ id: serverId } = await remoteDriver.appendAndGetServerId(engram, { idempotencyKey: pushKey, body }))
               this._noteSeenOnServer([{ id: serverId, scope: engram.scope }])
+              if (write) this._noteDelivered(engram.id, serverId, write.target_url)
               pushed = true
               this._noteRemoteWriteSucceeded(remoteDriver.endpointUrl)
             } catch (err) {
@@ -385,13 +392,10 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                 // Targeted read: only this engram's outbox bookkeeping.
                 const fresh = await this._loadTargeted([engram.id])
                 const target = fresh.find(e => e.id === engram.id) as any
-                if (target?.structured_data?._outbox) {
+                // An edit made meanwhile is another write, which was not attempted.
+                if (target?.structured_data?._outbox?.idempotency_key === pushKey) {
+                  recordAttempt(target.structured_data._outbox, classifyRemoteFailure(err), now, attemptedTokenFp)
                   target.structured_data._outbox.last_error = (err as Error).message
-                  target.structured_data._outbox.attempt_count = 1
-                  recordFailure(target.structured_data._outbox, classifyRemoteFailure(err))
-                  target.structured_data._outbox.last_token_fp = attemptedTokenFp
-                }
-                if (target?.structured_data?._outbox) {
                   // Incremental write: only the outbox bookkeeping changed.
                   await this._updateEngrams(fresh, [target as Engram])
                 }
@@ -419,6 +423,13 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                 // but for a store that has not received it. Deleting the row in
                 // either case loses a decision; keep it and say so.
                 const pushedTarget = storeEntry ? { url: storeEntry.url!, scope } : undefined
+                // Edited during the push: the edit stays queued, as a correction
+                // of the version the server just stored.
+                if (idx !== -1 && pushedTarget && (fresh[idx] as any).structured_data?._outbox?.idempotency_key !== pushKey
+                  && correctsDelivered(fresh[idx], { ...pushedTarget, id: serverId })) {
+                  await this._updateEngrams(fresh, [fresh[idx]])
+                  return
+                }
                 if (idx !== -1 && !Plur._stillQueuedFor(fresh[idx], pushedTarget)) {
                   const retargeted = Plur._stillQueued(fresh[idx])
                   // Queue a durable "retire on remote" entry for the
@@ -718,12 +729,22 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // is `__pending__` on EVERY direct write, so it can never be the key: a
     // server honouring the contract would collapse them all into the first.
     const writeKey = randomUUID()
+    const write: QueuedWrite = {
+      target_url: remoteDriver.endpointUrl, target_scope: scope, queued_at: now, last_attempt: now,
+      attempt_count: 0, last_error: '', idempotency_key: writeKey,
+    }
+    const edges = this._wireSupersedes(localPlaceholder, remoteDriver.endpointUrl, allEngrams, { keepUnknown: true })
+    if (edges.waits_for) write.waits_for = edges.waits_for
+    else freezeBody(write, localPlaceholder, remoteDriver.endpointUrl, edges)
     try {
+      // Not attempted: the write it corrects has no id on the server yet.
+      if (write.waits_for) throw new Error(`waits for ${write.waits_for}, which has not reached the server yet`)
       // AbortSignal.timeout is unref'd: it never keeps a one-shot CLI alive.
       const signal = remoteTimeoutMs !== undefined ? AbortSignal.timeout(remoteTimeoutMs) : undefined
       try {
-        const { id: serverId } = await remoteDriver.appendAndGetServerId(localPlaceholder, { idempotencyKey: writeKey, signal })
+        const { id: serverId } = await remoteDriver.appendAndGetServerId(localPlaceholder, { idempotencyKey: writeKey, body: write.body, signal })
         serverEngram = { ...localPlaceholder, id: serverId }
+        if (edges.dropped.length > 0) logger.warning(`[plur:learnRouted] ${serverId}: it supersedes ${edges.dropped.join(', ')}, which live only on this machine; the server's copy leaves those edges out`)
         this._noteSeenOnServer([{ id: serverId, scope }])
         this._noteRemoteWriteSucceeded(remoteDriver.endpointUrl)
       } catch (inner) {
@@ -746,23 +767,18 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         localPlaceholder.id = generateEngramId([...engrams, ...allEngrams], await this._idsInUse(), this._now())
         this._rememberMintedId(localPlaceholder.id)
         if (storeEntry) {
+          // The same key and body the failed attempt carried: if that POST did
+          // land (a timeout after the server stored it), the retry is collapsed.
+          if (!write.waits_for) recordAttempt(write, classifyRemoteFailure(err), now, attemptedTokenFp)
           ;(localPlaceholder as any).structured_data = {
             ...((localPlaceholder as any).structured_data ?? {}),
             _outbox: {
+              ...write,
               target_url: storeEntry.url!,
-              target_scope: scope,
-              queued_at: now,
-              last_attempt: now,
-              attempt_count: 1,
-              last_token_fp: attemptedTokenFp,
-              last_error: (err as Error).message,
-              // The same key the failed attempt carried: if that POST did land
-              // (a timeout after the server stored it), the retry is collapsed.
-              idempotency_key: writeKey,
+              last_error: write.waits_for ? '' : (err as Error).message,
               ...(this._remoteOnly ? { remote_only: true, remote_only_folder: this._remoteOnly.folder } : {}),
             },
           }
-          recordFailure((localPlaceholder as any).structured_data._outbox, classifyRemoteFailure(err))
         } else {
           logger.warning(`[plur:learnRouted] no writable store for scope=${scope} — saving locally without outbox marker`)
         }
@@ -903,7 +919,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
 
   _outboxReason(engram: Engram): { reason: string; reason_code: OutboxReasonCode } {
     const ob = (engram as any).structured_data?._outbox as
-      ({ target_scope?: string; last_error?: string } & FailureRecord) | undefined
+      QueuedWrite | undefined
     const scope = ob?.target_scope ?? engram.scope
     const desktop = this._remedyHost === 'claude-desktop'
     const v = classifyOutboxFailure({
@@ -918,6 +934,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     const retried = desktop
       ? 'It is retried at the next session start; restarting Claude Desktop starts one.'
       : 'It is retried on the next session start or `plur outbox --flush`.'
+    if (ob?.waits_for && ob.attempt_count === 0) {
+      return { reason_code: 'waiting', reason: `${queued}: it corrects ${ob.waits_for}, which has not reached the server yet. ${retried}` }
+    }
     const unsetVar = TOKEN_ENV_UNSET_RE.exec(ob?.last_error ?? '')?.[1]
     if (unsetVar) {
       return {
