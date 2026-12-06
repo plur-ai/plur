@@ -29,16 +29,15 @@ Docs: https://plur.ai · https://github.com/plur-ai/plur
 // --- Packs subcommands ---
 
 async function runPacks(): Promise<void> {
-  const plurPath = process.env.PLUR_PATH ?? join(homedir(), '.plur')
-  const { Plur, memoryRefusal } = await import('@plur-ai/core')
+  const { Plur, plurRoot, memoryRefusal } = await import('@plur-ai/core')
   // The folder decision, as for `plur packs`: only listing works everywhere.
-  const refusal = process.argv[3] === 'list' ? null : memoryRefusal({ root: plurPath })
+  const refusal = process.argv[3] === 'list' ? null : memoryRefusal({ root: plurRoot() })
   if (refusal) {
     process.stderr.write(refusal.message + '\n')
     process.exit(1)
   }
   const { packsCommand } = await import('./packs-cli.js')
-  const plur = new Plur({ path: plurPath })
+  const plur = new Plur({ path: plurRoot() })
 
   // The branch logic lives in `packs-cli.ts` so it can be tested without
   // spawning a process. This function's only job is streams and exit.

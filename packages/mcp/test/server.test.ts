@@ -200,7 +200,7 @@ describe('MCP server (wire protocol)', () => {
       expect(result.isError).toBe(true)
       const parsed = JSON.parse((result.content as any)[0].text)
       expect(parsed.error).toContain('summary')
-      expect(parsed.error).not.toContain('plur-ai/plur#297')
+      expect(parsed.error).not.toContain('Known client-side bug')
     })
 
     // engram_suggestions has union items (anyOf: [string, object], #231): each

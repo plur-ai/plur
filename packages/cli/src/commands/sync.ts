@@ -1,12 +1,14 @@
-import { flushAfterFailedSync, RemoteOnlyWriteError, type IndexSyncError } from '@plur-ai/core'
+import { flushAfterFailedSync, RemoteOnlyWriteError, SyncJoinNeededError, type IndexSyncError } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.js'
 
 /**
- * `plur sync [remote] [--full]` — git pull/push, then an incremental
+ * `plur sync [remote] [--full] [--join]` — git pull/push, then an incremental
  * syncFromYaml (default) or, with --full, a drop-and-rebuild of the derived
  * index from YAML (the source of truth; use after embedder upgrades, schema
  * migrations, or a suspect index).
+ * `--join <remote>`: take over the history of a store another machine already
+ * keeps there, and add this machine's memories to it.
  * `--fresh-history` (shared remote only): push one clean commit instead of a
  * history that holds private memories; the old history stays on a local branch.
  * Then retries queued team writes (the outbox), like MCP `plur_sync`; a failed
@@ -18,12 +20,14 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   let remote: string | undefined
   let full = false
+  let join = false
   let freshHistory = false
 
   let i = 0
   while (i < args.length) {
     const arg = args[i]
     if (arg === '--full') { full = true; i++ }
+    else if (arg === '--join') { join = true; i++ }
     else if (arg === '--fresh-history') { freshHistory = true; i++ }
     else if (!remote && !arg.startsWith('--')) { remote = arg; i++ }
     else { i++ }
@@ -31,10 +35,10 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   let result: Awaited<ReturnType<typeof plur.sync>>
   try {
-    result = await plur.sync(remote, { full, freshHistory })
+    result = await plur.sync(remote, { full, freshHistory, ...(join ? { join, progress: process.stderr.isTTY === true && !flags.quiet } : {}) })
   } catch (err) {
     // A refused sync is not a failed git step: nothing else runs.
-    throw err instanceof RemoteOnlyWriteError ? err : await flushAfterFailedSync(err, plur)
+    throw err instanceof RemoteOnlyWriteError || err instanceof SyncJoinNeededError ? err : await flushAfterFailedSync(err, plur)
   }
   // Block on any background PGLite work so the CLI returns a quiescent state.
   if (typeof (plur as { waitForIndex?: () => Promise<void> }).waitForIndex === 'function') {

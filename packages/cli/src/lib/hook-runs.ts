@@ -1,13 +1,12 @@
-import { atomicWrite, withLock } from '@plur-ai/core'
+import { plurRoot, atomicWrite, withLock } from '@plur-ai/core'
 import { mkdirSync, readFileSync } from 'fs'
-import { homedir } from 'os'
 import { join } from 'path'
 
 export type HookTool = 'claude' | 'codex' | 'cursor'
 type Tool = HookTool
 type HookRuns = Partial<Record<Tool, string>>
 const tools: Tool[] = ['claude', 'codex', 'cursor']
-const defaultRoot = () => process.env.PLUR_PATH || join(homedir(), '.plur')
+const defaultRoot = () => plurRoot()
 
 function readTimes(file: string, root: string): HookRuns {
   try {

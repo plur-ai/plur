@@ -102,7 +102,8 @@ const uniqueIds = (blocks: Block[]): string[] => [...new Set(blocks.filter(b => 
  * order, so a long engram is spread over pages rather than cut: every
  * character still comes back. Later pieces repeat the id and say they continue it.
  */
-function splitBlock(b: Block, max: number): Block[] {
+function splitBlock(b: Block, limit: number): Block[] {
+  const max = Math.max(1, limit)
   if (sent(b.text) <= max) return [b]
   const more = ' … [continues on the following page]'
   const cont = b.id ? `[${b.id}] (continued) ` : '(continued) '
@@ -184,7 +185,9 @@ export function fitSessionStartResponse(
   const engrams = r.engrams && !Array.isArray(r.engrams) ? { ...(r.engrams as { text: string; count: number; injected_ids: string[] }) } : null
   const selected = engrams?.count ?? 0
   const memory: SessionMemoryStatus = {
-    status: 'loaded', engrams_selected: selected, engrams_shown: selected, page: 1, pages: 1, chars: 0, budget,
+    status: 'loaded', engrams_selected: selected, engrams_shown: selected, page: 1, pages: 1,
+    // As many digits as the real number, which is filled in last, can have.
+    chars: budget, budget,
   }
   const assemble = (): Record<string, unknown> => {
     const { session_id, ...rest } = r
@@ -198,6 +201,15 @@ export function fitSessionStartResponse(
     r[key] = list.slice(0, keep)
     r[`${key}_total`] = list.length
     trimmed.push(`${key}: ${keep} of ${list.length} shown; ${where}`)
+  }
+
+  const GUIDE_CUT = '\n… [guide cut to fit the session-start budget; plur_status and plur_doctor have the rest]'
+  /** Take at least `excess` characters off the end of the guide, as far as it has them. */
+  const cutGuide = (excess: number): void => {
+    if (typeof r.guide !== 'string') return
+    const whole = r.guide.endsWith(GUIDE_CUT) ? r.guide.slice(0, -GUIDE_CUT.length) : r.guide
+    r.guide = whole.slice(0, Math.max(0, whole.length - excess - sent(GUIDE_CUT) - 100)) + GUIDE_CUT
+    if (!trimmed.includes('guide: cut at the end')) trimmed.push('guide: cut at the end')
   }
 
   // 1. Lists nobody reads in full, longest-lived first.
@@ -218,12 +230,17 @@ export function fitSessionStartResponse(
   // rest becomes further pages of this session.
   if (over() && engrams?.text) {
     const raw = splitInjection(engrams.text)
-    const withoutText = responseChars({ ...assemble(), engrams: { ...engrams, text: '' } })
+    const withoutText = () => responseChars({ ...assemble(), engrams: { ...engrams, text: '' } })
     // Room for the notice, the omitted ids and the guide line added below.
     const reserve = 600 + raw.filter(b => b.id).reduce((n, b) => n + b.id!.length + 4, 0)
-    const room = Math.max(0, budget - withoutText - reserve)
+    // The first engram (a constraint, when there is one) is on this page: the
+    // end of the guide makes way for it.
+    const first = raw.length > 0 ? sent(joinBlocks([splitBlock(raw[0], 500)[0]])) : 0
+    const short = first - (budget - withoutText() - reserve)
+    if (short > 0) cutGuide(short)
+    const room = Math.max(0, budget - withoutText() - reserve)
     // Pieces that fit a later page, and page 1's room when that is smaller.
-    const pageCap = budget - PAGE_ENVELOPE
+    const pageCap = Math.max(500, budget - PAGE_ENVELOPE)
     const blocks = raw.flatMap(b => splitBlock(b, Math.min(pageCap, Math.max(500, room))))
     const head: Block[] = []
     let i = 0
@@ -253,13 +270,7 @@ export function fitSessionStartResponse(
   }
 
   // 3. Last resort: the guide is cut, then optional fields go.
-  if (over() && typeof r.guide === 'string') {
-    const marker = '\n… [guide cut to fit the session-start budget; plur_status and plur_doctor have the rest]'
-    const excess = responseChars(assemble()) - budget
-    const g = r.guide as string
-    r.guide = g.slice(0, Math.max(0, g.length - excess - marker.length - 50)) + marker
-    trimmed.push('guide: cut at the end')
-  }
+  if (over()) cutGuide(responseChars(assemble()) - budget)
   for (const key of ['remote_scopes', 'discovery', 'store_errors', 'server_status', 'outbox', 'setup_hint', 'follow_up', 'remote_stores']) {
     if (!over()) break
     if (r[key] !== undefined) { delete r[key]; trimmed.push(`${key}: left out to fit`) }

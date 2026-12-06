@@ -320,9 +320,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     if (held) outputText(`  Waiting for review: the extension "${held}" holds it as a draft, so it is not loaded automatically.`)
     if (delivered.delivery === 'outbox') {
       // Not where a reader assumes a team save went — never suppressed.
+      // The reason names the scope and the cause, so there is no "Saved:" line.
       outputText(`  Queued in the outbox: ${delivered.reason ?? `saved on this machine and queued for ${engram.scope}.`}`)
-    }
-    if (delivered.destination.startsWith('saved on this laptop only —') || delivered.delivery === 'outbox') {
+    } else if (delivered.destination.startsWith('saved on this laptop only —')) {
       outputText(`  Saved: ${delivered.destination}`)
     } else outputInfo(`  Saved: ${delivered.destination}`, flags)
     if (demoted) {
