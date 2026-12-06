@@ -1,13 +1,13 @@
-diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
---- a/packages/core/src/inject.ts
-+++ b/packages/core/src/inject.ts
-@@ -959,8 +959,7 @@
-   // not a candidate at all — not in directives, constraints or consider.
-   // A historical prompt ("previously", "used to") still reaches it.
-   const current = scored.filter(s =>
--    ((s as any).pinned === true || s.score >= minRelevance)
--    && (historical || !isReplacedByDeliverable(s, deliverableIds, supersededBy, replacedFromPrimary)))
-+    ((s as any).pinned === true || s.score >= minRelevance)) // MUTANT: replaced memories stay candidates
-   // Nearby-variant suppression. The floor above is a share of a score
-   // normalised to the best match and padded by recency and anchor bonuses, so
-   // nearly anything sharing a word with the task clears it — including the
+diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
+index 13df9558..fd874351 100644
+--- a/packages/core/src/inject-unified.ts
++++ b/packages/core/src/inject-unified.ts
+@@ -200,7 +200,7 @@ export function buildUnifiedPool(
+     // are kept so the ranking can put them in its place.
+     if (!historical && isReplacedByDeliverable(e, deliverableIds, supersededBy, replacedFromPrimary)) {
+       replacedBy.set(e.id, [...(e.relations?.superseded_by ?? []), ...(replacedFromPrimary.get(e.id) ?? [])].filter(id => deliverableIds.has(id)))
+-      continue
++      // MUTANT: no `continue` — the replaced memory stays a candidate beside its correction
+     }
+     // A pin loads unconditionally only where it belongs: a global pin always,
+     // a scoped pin in a session with a scope (visibility above already limits
