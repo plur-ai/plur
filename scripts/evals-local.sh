@@ -43,6 +43,8 @@ case "$MODE" in
     case "$BASE" in integration/*) STRICT=--strict ;; esac
     python3 scripts/check-eval-separation.py "origin/$BASE" $STRICT | tee "$OUT/separation.txt"
     python3 scripts/test_evals_harness.py | tee "$OUT/harness.txt"
+    # The promises file must say what the recorded results say, and every planted bug must apply.
+    python3 scripts/check-promise-status.py | tee "$OUT/promise-status.txt"
     # Install and build may not have rewritten the judge on the way to the gate.
     bash scripts/judge-intact.sh
     python3 .evals/gate.py --config evals/evals.yaml --base "origin/$BASE" | tee "$OUT/gate.txt"

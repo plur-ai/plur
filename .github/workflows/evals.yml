@@ -73,6 +73,9 @@ jobs:
       # The harness's own tests run real vitest (second audit R-04, R-06), so after install.
       - name: The harness's own tests
         run: python3 scripts/test_evals_harness.py
+      # The promises file says what the recorded results say; every planted bug still applies.
+      - name: Promise statuses match the baseline
+        run: python3 scripts/check-promise-status.py
       # Install and build ran this change's package scripts; none of them may have
       # rewritten the judge on the way to the gate.
       - name: The judge is as committed
