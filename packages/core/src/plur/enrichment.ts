@@ -6,7 +6,6 @@ import { ENRICHER_VERSION, ENRICH_KINDS, type EnrichLabel, buildEnrichPrompt, en
 import { type Engram } from '../schemas/engram.js'
 import { type LlmFunction } from '../types.js'
 import { computeContentHash } from '../content-hash.js'
-import { detectSecrets } from '../secrets.js'
 import { logger } from '../logger.js'
 export interface EnrichmentMethods {
   /**
@@ -106,10 +105,16 @@ export const enrichmentMethods: EnrichmentMethods & ThisType<Plur> = {
         }]), [item.id]).get(item.id)
         if (!label) { skipped.push({ id: item.id, reason: 'invalid label' }); continue }
         const labelText = label.applies_when ?? ''
-        if (labelText && (detectSecrets(labelText).length > 0 || this._offendingHitsForScope(labelText, row.scope).length > 0)) {
+        // The label is new text on the row, so the write gate judges it (it
+        // is not a statement, so only the credential and scope checks bite).
+        const admission = labelText
+          ? this.admitWrite({ operation: 'enrich', caller: 'plur.applyEnrichmentPlan', fields: { applies_when: labelText }, scope: row.scope })
+          : null
+        if (admission && (!admission.ok || admission.offending.length > 0)) {
           skipped.push({ id: item.id, reason: 'sensitive: the label would carry a secret or text this scope may not hold' })
           continue
         }
+        if (admission?.ok) label.applies_when = admission.fields!.applies_when as string
         rows.push(enrichRow(row, label, plan.enricher, at))
       }
       return { rows, skipped }

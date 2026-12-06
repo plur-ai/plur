@@ -189,6 +189,8 @@ describe('every public Plur method in a remote-only folder', () => {
       setDefaultActor: [undefined], pinPolicyFor: [], pendingPinRequests: [], pinFitReport: [],
       setPinPriority: [pid, 60], approvePinRequest: [pid], rejectPinRequest: [pid], auditPins: [llm],
       applyPinAudit: [{ kind: 'plur.pins.audit', version: 1, created_at: '2026-11-10T00:00:00.000Z', items: [], unanswered: [] }],
+      // The write gate (0.25.0): judges a write, reads config only, stores nothing.
+      admitWrite: [{ operation: 'learn', statement: 'x' }],
     }
     const names = Object.getOwnPropertyNames(Plur.prototype).filter(n => n !== 'constructor' && !n.startsWith('_'))
     const getters = names.filter(n => Object.getOwnPropertyDescriptor(Plur.prototype, n)!.get)

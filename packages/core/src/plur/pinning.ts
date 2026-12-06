@@ -7,7 +7,6 @@ import { type Engram } from '../schemas/engram.js'
 import { type LlmFunction } from '../types.js'
 import { type PendingPinRequest, type PinActor, type PinDecision, PinDeniedError, type PinFitReport, computePinFitReport, pinDecision, pinRequestOf, withoutPinRequest } from '../pin-policy.js'
 import { type PinApplyOutcome, type PinAuditProposal, auditPins as auditPinsImpl, planPinApply } from '../pin-audit.js'
-import { detectSecrets } from '../secrets.js'
 import { parseNamespacedId } from '../engrams.js'
 import { resolvePinningConfig, DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 export interface PinningMethods {
@@ -195,7 +194,20 @@ export const pinningMethods: PinningMethods & ThisType<Plur> = {
       outcomes = planPinApply(proposal, id => tx.get(id), {
         limit: options?.limit,
         now: this._now().toISOString(),
-        sensitive: (text, scope) => detectSecrets(text).length > 0 || this._offendingHitsForScope(text, scope).length > 0,
+        admit: (text, scope) => {
+          const admission = this.admitWrite({ operation: 'pin_short_form', caller: 'plur.applyPinAudit', statement: text, scope })
+          if (!admission.ok) {
+            return {
+              refused: admission.code === 'empty' ? 'empty short form'
+                : admission.code === 'credential' || admission.code === 'scan_truncated'
+                  ? 'the short form would carry a secret or sensitive text this scope may not hold'
+                  : admission.reason,
+            }
+          }
+          return admission.offending.length > 0
+            ? { refused: 'the short form would carry a secret or sensitive text this scope may not hold' }
+            : { statement: admission.statement! }
+        },
       })
       for (const o of outcomes) if (o.row) tx.put(o.row)
     })

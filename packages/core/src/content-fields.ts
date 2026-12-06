@@ -10,6 +10,13 @@ import type { LearnContext } from './types.js'
 import type { Engram } from './schemas/engram.js'
 
 /**
+ * The text fields of a memory that are rendered into a prompt. One list, read
+ * by the write gate (which normalises them) and by the pack loader (which
+ * collapses their line breaks).
+ */
+export const RENDERED_FIELDS = ['statement', 'rationale', 'source', 'summary', 'domain'] as const
+
+/**
  * How the write-time guard treats each `LearnContext` field.
  *
  *   'content' — caller-supplied text that lands on the engram; scanned.

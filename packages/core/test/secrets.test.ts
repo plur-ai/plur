@@ -946,7 +946,9 @@ describe('infra content past 64KB is demoted / excluded (#386)', () => {
   it('demotes a shared-scope learn whose infra payload sits past byte 64KB', async () => {
     const { plur } = await plurWithSharedStore('plur-386-')
 
-    const engram = await plur.learn(`benign runbook ${FILLER} deploy droplet 139.59.155.82`, { scope: 'group:eng' })
+    // The payload sits in the rationale: a statement is capped at 4,096 bytes
+    // since 0.25.0, and the scope policy reads every field the same way.
+    const engram = await plur.learn('benign runbook', { scope: 'group:eng', rationale: `${FILLER} deploy droplet 139.59.155.82` })
     expect(engram.scope).toBe('local')
     expect((engram as { visibility?: string }).visibility).toBe('private')
 

@@ -121,7 +121,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
   async learn(statement: string, context?: LearnContext): Promise<Engram> {
     this._assertWritable()
     context = this._withRuntimeAttribution(context)
-    statement = this._validateLearnInput('learn', statement, context)
+    // The write gate runs first; an extension's write hook attaches after it and sees normalised text.
+    ;({ statement, context } = this._validateLearnInput('learn', statement, context))
     const guarded = await this._guardSensitiveScope(statement, context)
     this._refuseScopeConflict(guarded.scope)
     context = guarded.context
@@ -601,7 +602,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     }
     this._assertWritable()
     context = this._withRuntimeAttribution(context)
-    statement = this._validateLearnInput('learnRouted', statement, context)
+    // The write gate runs first; an extension's write hook attaches after it and sees normalised text.
+    ;({ statement, context } = this._validateLearnInput('learnRouted', statement, context))
     const guarded = await this._guardSensitiveScope(statement, context)
     const scope = guarded.scope
     this._refuseScopeConflict(scope)

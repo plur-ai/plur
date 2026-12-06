@@ -173,6 +173,10 @@ export { decideAutoRoute, rankScopes, SCOPE_MATCH_THRESHOLD, SUGGEST_DISPLAY_MIN
 export { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, operatorScopeProblem, personalStoreEntry, readOperatorScope, STORELESS_SCOPE_FAMILIES } from './scope-target.js'
 export { recallAuto, type AutoSearchResult, type SearchStrategy } from './search-orchestrator.js'
 export { detectPromptInjection, detectSecrets, detectSensitive, scanRecord, sensitivityCategory } from './secrets.js'
+export { admitWrite, changeWarnings, MAX_STATEMENT_BYTES, refusalError, WriteRefusedError } from './write-gate.js'
+export type {
+  WriteAdmission, WriteAdmitted, WriteChange, WriteChangeKind, WriteOperation, WritePolicy, WriteRefusalCode, WriteRefused, WriteRequest,
+} from './write-gate.js'
 export type { FindingKind, RecordFinding } from './secrets.js'
 export { buildSessionManifest, canonicalManifestBytes, computeRecordHash, RECORD_HASH_FIELDS, SESSION_MANIFEST_SCHEMA, verifySessionManifest, type ManifestCheck, type ManifestEntry, type ManifestRole, type ManifestVerification, type SessionManifest, type WormPutResult, type WormStore } from './session-manifest.js'
 export { resolveScopeTarget, ScopeConflictError, type ScopeTarget } from './store-resolver.js'

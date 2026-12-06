@@ -10,7 +10,7 @@ import { exportPack, installPack, listPacks, migratePackIntegrity, previewPack, 
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import type { Engram } from '../schemas/engram.js'
 import type { Episode } from '../schemas/episode.js'
-import { detectPromptInjection, detectSecrets } from '../secrets.js'
+import { refusalError } from '../write-gate.js'
 import type { StorageAdapter } from '../storage-adapter.js'
 import { asDerivedIndex, requiresIndexSync } from '../storage-adapter.js'
 import { IndexedStorage } from '../storage-indexed.js'
@@ -499,7 +499,15 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
     // The timeline lives on this machine and can hold session content, so a
     // remote-only folder captures none.
     if (this._remoteOnly) throw this._remoteOnlyError('timeline')
-    return captureEpisode(this.paths.episodes, summary, context)
+    // Timeline text goes through the write gate with no statement: it is
+    // normalised like any text field and refused when it, or the context
+    // saved with it, holds a credential. It is not a memory, so the empty and
+    // size rules for statements do not apply.
+    const admitted = this._admitWrite({
+      operation: 'timeline', caller: 'plur.capture',
+      fields: { summary, ...(context ? { context } : {}) },
+    })
+    return captureEpisode(this.paths.episodes, admitted.fields!.summary as string, admitted.fields!.context as CaptureContext | undefined)
   },
 
   timeline(query?: TimelineQuery): Episode[] {
@@ -519,13 +527,22 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
         // Use the last meaningful capture group as the statement
         const captured = match.slice(1).filter(Boolean).join(' ').trim()
         if (!captured || captured.length < 5) continue
-        if (seen.has(captured.toLowerCase())) continue
-        if (!this.config.allow_secrets && detectSecrets(captured).length > 0) continue
-        // security audit 2026-11-06: harvested text the agent merely read never carries an injection, not even in previews
-        if (detectPromptInjection(captured).length > 0) continue
-        seen.add(captured.toLowerCase())
+        // The write gate judges a candidate as it judges a save, so a
+        // preview lists exactly what would be stored. A candidate holding a
+        // credential is dropped, and harvested text carrying an instruction
+        // override is never listed, not even in a preview (security audit
+        // 2026-11-06). One that is too long is an error the caller sees:
+        // dropping it would lose it without a word.
+        const admission = this.admitWrite({ operation: 'ingest', caller: 'plur.ingest', statement: captured, inferred: true })
+        if (!admission.ok) {
+          if (admission.code === 'too_long') throw refusalError(admission)
+          continue
+        }
+        const statement = admission.statement!
+        if (seen.has(statement.toLowerCase())) continue
+        seen.add(statement.toLowerCase())
         candidates.push({
-          statement: captured,
+          statement,
           type,
           source: options?.source,
         })
@@ -545,8 +562,8 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
           scope: options?.scope ?? (this._remoteOnly ? undefined : 'global'),
           domain: options?.domain,
           source: candidate.source,
-          // Auto-harvested, not asserted by the user: the D4 injection gate in
-          // _validateLearnInput and the (inferred) render mark key on this.
+          // Auto-harvested, not asserted by the user: the write gate's
+          // injection check and the (inferred) render mark key on this.
           claim_class: 'inferred',
         })
       }
