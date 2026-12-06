@@ -69,7 +69,8 @@ def _parse_json_tail(out: str) -> Any:
 
     The CLI may emit log lines before the JSON payload; take the last JSON line.
     """
-    for line in reversed(out.splitlines()):
+    # Not splitlines(): a memory may contain U+2028 and the like, unescaped.
+    for line in reversed(out.split("\n")):
         line = line.strip()
         if line.startswith(("{", "[")):
             try:
