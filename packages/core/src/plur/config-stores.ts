@@ -403,6 +403,14 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       collapsedRaw.forEach((r, i) => {
         if (isServerStoreEntry(r) && !emitted.has(i)) out.splice(Math.min(i, out.length), 0, r)
       })
+      // So is a path or per-scope entry another process registered since this
+      // instance loaded: `stores` was built without it, which is not a removal.
+      const known = new Set([...(this.config.stores ?? []), ...stores].map(s => s.scope))
+      for (const r of collapsedRaw) {
+        const e = r as { scope?: unknown; path?: unknown; url?: unknown } | null
+        if (isServerStoreEntry(r) || typeof e?.scope !== 'string' || known.has(e.scope)) continue
+        if (typeof e.path === 'string' || typeof e.url === 'string') out.push(r)
+      }
       configData.stores = (out as StoreEntry[])
         .map(e => storeEntryForDisk(e as unknown as Record<string, unknown>) as unknown as StoreEntry)
       // The one store-registration rule (0.24 review round 6), on the list
