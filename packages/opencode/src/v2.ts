@@ -2,7 +2,7 @@ import type { Plugin } from '@opencode/plugin'
 import { resolve } from 'node:path'
 import {
   Plur, allowBackgroundModelLoad, renderMemoryBlock, folderAskOnce,
-  findProjectConfigPath, readProjectConfigFromPath, resolveProjectRemoteFromConfig, projectRemoteWithheldNotice,
+  findProjectConfigPath, readProjectConfigFromPath, resolveProjectRemoteFromConfig, projectRemoteSuppressedNotice, projectRemoteWithheldNotice,
   sessionSettings, skippedStoreNotice, semanticSearchNotice, loadConfig, withDeadline, DEADLINE_MISSED,
 } from '@plur-ai/core'
 import { folderPolicy, resolveTrustedScope, projectRemoteRefusalNotice } from './scope.js'
@@ -64,6 +64,8 @@ export const setupV2: Plugin.Plugin['setup'] = async ctx => {
       remote = resolveProjectRemoteFromConfig(s.plur, raw, path)
       if (remote.refusedFrom) warn(projectRemoteRefusalNotice(remote.refusedFrom, s.plur.storageRoot))
       else if (remote.withheldUrl) warn(projectRemoteWithheldNotice(remote.withheldUrl))
+      const suppressed = projectRemoteSuppressedNotice(decision, s.folder, s.plur.storageRoot)
+      if (suppressed) warn(suppressed)
     }
     const autoLearn = loadConfig(resolve(s.plur.storageRoot, 'config.yaml')).auto_learn
     return { decision, settings, remote, autoLearn,

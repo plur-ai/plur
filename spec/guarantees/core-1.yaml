@@ -1158,6 +1158,11 @@ anchors:
       - OFF-3
     lean:
       - PlurSpec/FolderRules.lean:malformed_never_on
+  packages/core/src/folders.ts#couldMean:
+    kind: guarantee
+    rule: A relative off or remote-only entry keeps memory off wherever it could have been meant, from every working folder.
+    tests:
+      - "packages/core/test/folder-relative-entry-1376.test.ts::a relative %s (%s) keeps memory off there from every working folder, whatever else turns it on"
   packages/core/src/folders.ts#WithheldServers:
     kind: guarantee
     rule: >-

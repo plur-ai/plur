@@ -9,6 +9,7 @@
  */
 import { dirname } from 'path'
 import { findProjectConfigPath, readProjectConfigFromPath, type ProjectConfig } from './project-config.js'
+import type { FolderPolicy } from './folders.js'
 import type { RemoteProjectConfig } from './types.js'
 import { storeSourceOf } from './store-additions.js'
 import { escapedText, plurCommand } from './shell.js'
@@ -118,6 +119,18 @@ export function resolveProjectRemote(plur: TrustChecker, startDir?: string): Pro
   const configPath = startDir ? findProjectConfigPath(startDir) : findProjectConfigPath()
   const config = readProjectConfigFromPath(configPath)
   return resolveProjectRemoteFromConfig(plur, config, configPath)
+}
+
+/**
+ * The line for a trusted project whose `.plur.yaml` server is not searched
+ * because the repository's git origin keeps its memory local by default, or
+ * null when that is not so (#1735). Once the folder has a scope, the server is used again.
+ */
+export function projectRemoteSuppressedNotice(policy: Pick<FolderPolicy, 'remoteAllowed' | 'scope' | 'git'>, dir: string, storageRoot?: string): string | null {
+  if (!policy.remoteAllowed || policy.scope || (policy.git?.kind !== 'local' && policy.git?.kind !== 'unknown')) return null
+  const command = plurCommand(['folders', 'set', dir, '--scope', { placeholder: '<scope>' }], storageRoot ? { store: storageRoot } : {})
+  return "[PLUR] The team server this project's .plur.yaml names is not searched here: your company server does not list this repository (or its list is out of date), " +
+    `so its memory stays on this machine by default. To use that server, give the folder a scope of its own in a terminal: ${command ?? 'plur folders set <folder> --scope <scope>'}`
 }
 
 /** The line an adapter shows when a trusted project's server was not used (round 9). */

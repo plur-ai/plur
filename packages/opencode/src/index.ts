@@ -4,6 +4,7 @@ import {
   renderMemoryBlock,
   readProjectConfigFromPath,
   findProjectConfigPath,
+  projectRemoteSuppressedNotice,
   resolveProjectRemoteFromConfig,
   projectRemoteWithheldNotice,
   folderAskOnce,
@@ -112,6 +113,8 @@ export const PlurPlugin: Plugin = async (ctx) => {
     // never arrives is indistinguishable from a broken remote leg.
     if (remote.refusedFrom) warnOnce(projectRemoteRefusalNotice(remote.refusedFrom, plur.storageRoot))
     else if (remote.withheldUrl) warnOnce(projectRemoteWithheldNotice(remote.withheldUrl))
+    const suppressed = projectRemoteSuppressedNotice(policy, folderDir, plur.storageRoot)
+    if (suppressed) warnOnce(suppressed)
     // Host only, never the token.
     if (remote.remoteProject) log(`project remote: ${remote.remoteProject.url}`)
     if (settings.scope) log(`session scope: ${settings.scope}`)

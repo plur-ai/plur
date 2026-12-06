@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { folderEntryIsRelative, removeFolderEntry, resolveFolderPolicy, setFolderEntry } from '../src/folders.js'
+import { folderEntryIsRelative, folderOffEntries, removeFolderEntry, resolveFolderPolicy, setFolderEntry } from '../src/folders.js'
 import { isDirectoryTrusted } from '../src/trust.js'
 
 let home: string, root: string, a: string
@@ -25,11 +25,11 @@ it.each(['proj/**', './proj', 'proj'])('a stored relative grant (%s) applies fro
   }
 })
 
-it.each(['off', 'remote-only'])('a stored relative %s still restricts, as before', mode => {
+it.each(['off', 'remote-only'])('a stored relative %s still restricts', mode => {
   map(`path: "proj/**"\n    plur: ${mode}\n    trusted: true`)
   writeFileSync(join(a, 'proj', '.plur.yaml'), '')
   at(a)
-  expect(resolveFolderPolicy(join(a, 'proj', 'x'), { root, home }).mode).toBe(mode)
+  expect(resolveFolderPolicy(join(a, 'proj', 'x'), { root, home }).mode).toBe('off')
   expect(isDirectoryTrusted(join(a, 'proj', 'x'), root)).toBe(false)
 })
 
@@ -50,4 +50,20 @@ it('patterns that do not depend on the working folder are stored as typed, and a
   expect(removeFolderEntry(root, 'proj/**', home)).toBe(true)
   expect(['proj/**', 'proj', './x'].every(p => folderEntryIsRelative({ path: p }))).toBe(true)
   expect(['~/x', '~', '**', '/x', '/x/*'].some(p => folderEntryIsRelative({ path: p }))).toBe(false)
+})
+
+// What a relative entry was meant for cannot be known from another working
+// folder, so a restriction holds wherever it could have been meant.
+it.each([
+  ['off', 'proj/**'], ['off', 'proj'], ['off', './proj'], ['off', '../proj'], ['off', 'a/proj'], ['off', 'PROJ'], ['remote-only', 'proj'],
+])('a relative %s (%s) keeps memory off there from every working folder, whatever else turns it on', (mode, path) => {
+  const dir = join(a, 'proj', 'x')
+  writeFileSync(join(a, 'proj', '.plur.yaml'), '')
+  writeFileSync(join(root, 'folders.yaml'), `version: 1\nfolders:\n  - path: ${JSON.stringify(home)}\n    plur: on\n  - path: ${JSON.stringify(path)}\n    plur: ${mode}\n  - path: ${JSON.stringify(dir)}\n    plur: on\n`)
+  for (const cwd of ['/', home, a, dir, join(home, 'b')]) {
+    at(cwd)
+    expect(resolveFolderPolicy(dir, { root, home }).mode, cwd).toBe('off')
+    expect(folderOffEntries(dir, { root, home, readOnly: true }).map(e => e.path)).toEqual([path])
+    expect(resolveFolderPolicy(join(home, 'b'), { root, home }).mode).toBe('on')
+  }
 })
