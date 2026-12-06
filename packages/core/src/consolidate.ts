@@ -37,6 +37,7 @@ import { collapseLineTerminators } from './sanitize.js'
 import type { LlmFunction } from './types.js'
 import { buildPinRequest, asPinRequested, pinRequestOf } from './pin-policy.js'
 import { cosineSimilarity } from './embeddings.js'
+import { readersKey } from './readers.js'
 import { effectiveVisibility, isStoredPrivate } from './visibility.js'
 
 /** Near-paraphrases written by `learn` are queued here for the next plan (D8). */
@@ -116,9 +117,11 @@ export function nightlySeed(now: Date): string {
  * blocks with the other unattributed ones of that scope). Engrams in
  * different blocks are never compared.
  */
-export function blockKeyFor(e: Pick<Engram, 'scope'> & { attribution?: { asserted_by?: string } }): string {
-  if (e.scope.startsWith('group:')) return `${e.scope}\u0000${e.attribution?.asserted_by ?? ''}`
-  return e.scope
+export function blockKeyFor(e: Pick<Engram, 'scope' | 'readers'> & { attribution?: { asserted_by?: string } }): string {
+  // Memories for different people are never merged.
+  const readers = readersKey(e)
+  const block = e.scope.startsWith('group:') ? `${e.scope}\u0000${e.attribution?.asserted_by ?? ''}` : e.scope
+  return readers ? `${block}\u0000${readers}` : block
 }
 
 /** 'dont' for a prohibition (stored polarity, else the shared predicate), 'do' otherwise. */

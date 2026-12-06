@@ -418,6 +418,8 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
     // H12: keys a newer release added are kept, not stripped, so a downgrade
     // followed by a config write does not erase them.
   }).passthrough().prefault({}),
+  /** Agents whose own `agent:` memories every other agent may read. Names, with or without `agent:`. An unreadable value opens nothing. */
+  shared_agents: z.array(z.string()).optional().catch(undefined),
   /**
    * Who may pin an engram (overhaul D2), enforced in core's write path
    * (`pin-policy.ts`): learn, updateEngram, setPinned, import and change
@@ -429,8 +431,6 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
    * review`). `deny` refuses the write. Pins arriving from team stores are
    * not affected, and pack installs keep stripping pins as before.
    */
-  /** Agents whose own `agent:` memories every other agent may read. Names, with or without `agent:`. An unreadable value opens nothing. */
-  shared_agents: z.array(z.string()).optional().catch(undefined),
   pinning: partialKeepAbsent(z.object({
     // An invalid value fails SAFE: someone who set this key meant to restrict
     // agent pinning, so a typo ("denny") becomes 'request', never 'allow'.

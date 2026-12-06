@@ -22,7 +22,7 @@ import { _resetCrossEncoderCaches } from '../rerankers/transformers-cross-encode
 import type { Engram } from '../schemas/engram.js'
 import { isScopeWithin, makeVisibilityPredicate } from '../scope-util.js'
 import { recallAuto, type AutoSearchResult } from '../search-orchestrator.js'
-import type { StorageAdapter, VectorSearchHit } from '../storage-adapter.js'
+import type { StorageAdapter, StorageFilter, VectorSearchHit } from '../storage-adapter.js'
 import { type AsyncLockOptions } from '../store/async-lock.js'
 import { emitMissSignal } from '../telemetry-miss-signal.js'
 import type { DegradedReason, LlmFunction, RecallOptions } from '../types.js'
@@ -400,6 +400,10 @@ export interface PrimaryHybridExtra {
   onLegs?: (keyword: Engram[], meaning: SimilarityResult[]) => void
 }
 
+/** Who is asking, for the store's own query, when the call says so. */
+const readerFilter = (options?: Pick<RecallOptions, 'requester'>): Pick<StorageFilter, 'reader'> =>
+  options?.requester ? { reader: { principal: options.requester.principal ?? null, roles: options.requester.roles ?? [] } } : {}
+
 export const recallMethods: RecallMethods & ThisType<Plur> = {
   async recall(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<Engram[]> {
     return (await this.recallWithMeta(query, options)).engrams
@@ -458,6 +462,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       // `scope` clause, never the `scopes` authorization clause.
       visibilityGrants: this._grantedScopes(),
       domain: options?.domain,
+      ...readerFilter(options),
     }
     // Widen and retry rather than trust a fixed multiplier: residual filters
     // drop rows after the LIMIT, so if filtering consumed the page AND the
@@ -965,6 +970,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
         scopes: options?.scopes,
         scope: options?.scope,
         visibilityGrants: this._grantedScopes(),
+        ...readerFilter(options),
       }), Math.max(limit * 3, 50), limit, keep)
       const primaryScored: SimilarityResult[] = hits
         .map(h => ({ engram: h.engram, score: Math.max(0, Math.min(1, h.score)) }))
@@ -1040,6 +1046,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
         visibilityGrants: this._grantedScopes(),
         // In the k-NN query, so `embLimit` is not spent on other domains (#1899).
         domain: options?.domain,
+        ...readerFilter(options),
       }), embLimit, legsOpts ? 0 : limit, keep)
       const primaryScored: SimilarityResult[] = hits
         .map(h => ({ engram: h.engram, score: Math.max(0, Math.min(1, h.score)) }))
@@ -1331,6 +1338,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
           ...(options?.scopes !== undefined ? { scopes: options.scopes } : {}),
           ...(options?.domain !== undefined ? { domain: options.domain } : {}),
           visibilityGrants: this._grantedScopes(),
+          ...readerFilter(options),
         })
         if (narrowed.exhausted) return await this._servedRows(narrowed.rows, options)
       } catch {

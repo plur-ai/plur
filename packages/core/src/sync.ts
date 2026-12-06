@@ -10,6 +10,7 @@ import { recordStoreSync, storeRecordMap } from './history.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import { isSharedScope } from './scope-util.js'
 import { escapedText, plurCommand } from './shell.js'
+import { hasRestrictedReaders } from './readers.js'
 import { effectiveVisibility } from './visibility.js'
 import {
     GIT_COMMAND_TIMEOUT_MS,
@@ -299,7 +300,7 @@ const SIBLING_STRIP_FILES = ['episodes.yaml', 'candidates.yaml', 'tensions.yaml'
  */
 const SIBLING_DUMP_OPTS = { lineWidth: 120, noRefs: true }
 
-interface EngramRecord { id?: string; scope?: string; visibility?: string; [k: string]: unknown }
+interface EngramRecord { id?: string; scope?: string; visibility?: string; readers?: unknown; [k: string]: unknown }
 
 /**
  * Error thrown when sync finds an engrams.yaml it cannot parse.
@@ -353,7 +354,7 @@ function readEngramList(root: string): { raw: unknown; list: EngramRecord[] } | 
  * Push-set predicate per remote type. `personal`: everything except
  * `scope:local` (private engrams follow the user across their own machines —
  * it is their backup). `shared`: ONLY shared-family scopes (`isSharedScope`)
- * with a non-private visibility that are not retired — personal-family (`local`/`global`/`user:*`/
+ * with a non-private visibility that are not retired and name no readers — personal-family (`local`/`global`/`user:*`/
  * `agent:*`) and private-visibility engrams are excluded by construction.
  * NOTE an engram with no visibility field counts as private
  * (`effectiveVisibility`), so a shared remote receives only engrams whose
@@ -367,7 +368,7 @@ function pushKeep(remoteType: SyncRemoteType): (e: EngramRecord) => boolean {
     // A retired row leaves the shared file: teammates lose the memory on their
     // next pull (a record deleted on either side stays deleted). A personal
     // remote below is a backup and keeps the row.
-    return e => !isRemoteOnlyQueued(e) && e?.status !== 'retired' && isSharedScope(e?.scope ?? '') && effectiveVisibility(e) !== 'private'
+    return e => !isRemoteOnlyQueued(e) && e?.status !== 'retired' && isSharedScope(e?.scope ?? '') && effectiveVisibility(e) !== 'private' && !hasRestrictedReaders(e)
   }
   return e => !isRemoteOnlyQueued(e) && e?.scope !== 'local'
 }

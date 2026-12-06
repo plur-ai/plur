@@ -27,7 +27,9 @@ export interface LearnAsyncDeps {
   /** The engine's clock, for the history events written here. Absent: real time. */
   now?: () => Date
   /** Content hash dedup against all engrams. Scope-aware: only matches same scope. */
-  hashDedup: (statement: string, scope?: string) => Promise<Engram | null>
+  hashDedup: (statement: string, scope?: string, context?: LearnContext) => Promise<Engram | null>
+  /** Is this memory for the same readers as the save? Only then may the save change it or be folded into it. */
+  sameReaders?: (engram: Engram, context?: LearnContext) => boolean
   /** Hybrid recall for semantic similarity. */
   recallHybrid: (query: string, options?: { limit?: number }) => Promise<Engram[]>
   /** BM25 recall fallback. */
@@ -386,7 +388,7 @@ export async function learnAsync(
   if (deps.admit) ({ statement, context } = deps.admit(statement, context))
 
   // Step 1: Content hash fast-path (scope-aware)
-  const hashMatch = await deps.hashDedup(statement, context?.scope)
+  const hashMatch = await deps.hashDedup(statement, context?.scope, context)
   if (hashMatch) {
     const r = deps.reinforce ? await deps.reinforce(hashMatch, statement, context) : null
     if (r) return { engram: r.engram, decision: r.decision, ...(r.decision === 'ADD' ? {} : { existing_id: r.engram.id }) }
@@ -415,7 +417,7 @@ export async function learnAsync(
   if (candidates.length === 0) {
     candidates = await deps.recall(statement, { limit: 5 })
   }
-  candidates = candidates.filter(c => c.status === 'active')
+  candidates = candidates.filter(c => c.status === 'active' && (deps.sameReaders?.(c, context) ?? true))
   // Mirror hashDedup scope-awareness: only dedup against same-scope engrams.
   // Without this, a global engram silently absorbs an explicitly-scoped write — the requested
   // scope is dropped and the team store never receives the engram.

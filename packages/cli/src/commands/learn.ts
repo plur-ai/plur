@@ -1,5 +1,5 @@
 import { withLockedConfirmation } from '../lib/locked-confirm.js'
-import { scopeArg } from '@plur-ai/core'
+import { parseReaders, scopeArg } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 
@@ -7,7 +7,7 @@ import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../o
  * Flags this command accepts. Anything else is refused rather than silently
  * dropped.
  */
-export const FLAGS_WITH_VALUES = ['--scope', '--type', '--domain', '--source', '--rationale', '--tags', '--visibility', '--abstract', '--derived-from', '--knowledge-anchors', '--dual-coding', '--supersedes', '--license', '--claim-class', '--asserted-by', '--body', '--kind', '--outcome']
+export const FLAGS_WITH_VALUES = ['--scope', '--type', '--domain', '--source', '--rationale', '--tags', '--visibility', '--readers', '--abstract', '--derived-from', '--knowledge-anchors', '--dual-coding', '--supersedes', '--license', '--claim-class', '--asserted-by', '--body', '--kind', '--outcome']
 
 /**
  * How long `plur learn` waits for a team server before saving to the outbox,
@@ -17,7 +17,7 @@ export const REMOTE_WRITE_TIMEOUT_MS = 5_000
 
 export const FLAGS = [
   '--scope', '--type', '--domain', '--source', '--rationale', '--tags',
-  '--visibility', '--abstract', '--derived-from', '--knowledge-anchors',
+  '--visibility', '--readers', '--abstract', '--derived-from', '--knowledge-anchors',
   '--dual-coding', '--supersedes', '--license', '--claim-class', '--asserted-by',
   '--body', '--kind', '--outcome',
 ]
@@ -42,6 +42,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let rationale: string | undefined
   let tags: string[] | undefined
   let visibility: 'private' | 'public' | 'template' | undefined
+  let readers: string | undefined
   let abstract: string | undefined
   let derivedFrom: string | undefined
   let knowledgeAnchors: Array<{ path: string; relevance?: string; snippet?: string }> | undefined
@@ -108,6 +109,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       }
       visibility = v as typeof visibility; i++
     }
+    else if (arg === '--readers' && i + 1 < args.length) { readers = value('--readers', args[++i]); i++ }
     else if (arg === '--abstract' && i + 1 < args.length) { abstract = args[++i]; i++ }
     else if (arg === '--derived-from' && i + 1 < args.length) { derivedFrom = args[++i]; i++ }
     else if (arg === '--knowledge-anchors' && i + 1 < args.length) {
@@ -168,7 +170,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   if (!statement) {
     exit(1, 'Usage: plur learn <statement> [--scope <scope>] [--type <type>] [--domain <domain>] ' +
-      '[--source <s>] [--rationale <r>] [--tags a,b,c] [--visibility private|public|template] ' +
+      '[--source <s>] [--rationale <r>] [--tags a,b,c] [--visibility private|public|template] [--readers <who>] ' +
       '[--abstract <id>] [--derived-from <id>] [--knowledge-anchors <json>] [--dual-coding <json>] ' +
       '[--supersedes id1,id2] [--license <spdx-id>] [--claim-class <kind>] [--asserted-by <who>] ' +
       '[--body <text>] [--kind <kind>] [--outcome <o>]\n' +
@@ -180,6 +182,10 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       '                 Whether somebody stated this or a model worked it out.\n' +
       '  --asserted-by  who is answerable for it. Any address: a local name, a\n' +
       '                 Decentralized Identifier, or an identifier for a process.\n' +
+      '  --readers      who may read it inside its scope: author, or names separated by\n' +
+      '                 commas, a role as role:<name>. A filter on this machine, not a\n' +
+      '                 lock: whoever can open the store files reads everything. The\n' +
+      '                 memory is not sent to a team server, a shared repository or a pack.\n' +
       '  --body         the structured form: When / Asks / Do / Why / Pitfalls / Anchors,\n' +
       '                 about 300 tokens at most. Indexed for recall.\n' +
       '  --kind         rule | tool | fact | preference | experience | failure_lesson.\n' +
@@ -205,6 +211,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     ...(rationale !== undefined ? { rationale } : {}),
     ...(tags !== undefined ? { tags } : {}),
     ...(visibility !== undefined ? { visibility } : {}),
+    ...(readers !== undefined ? { readers: parseReaders(readers) } : {}),
     ...(abstract !== undefined ? { abstract } : {}),
     ...(derivedFrom !== undefined ? { derived_from: derivedFrom } : {}),
     ...(knowledgeAnchors !== undefined ? { knowledge_anchors: knowledgeAnchors } : {}),

@@ -1,11 +1,12 @@
 import { serveMarkFields, serveMarkText } from '@plur-ai/core'
+import { takeRequester } from '../lib/requester.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.js'
 
 /** Flags this command accepts; the argv check refuses any other. */
-export const FLAGS_WITH_VALUES = ['--scope', '--domain', '--type', '--limit']
+export const FLAGS_WITH_VALUES = ['--as', '--roles', '--scope', '--domain', '--type', '--limit']
 
-export const FLAGS = ['--scope', '--domain', '--type', '--limit', '--meta', '--include-replaced']
+export const FLAGS = ['--scope', '--domain', '--type', '--limit', '--meta', '--include-replaced', '--as', '--roles']
 
 /**
  * Shorten a statement to a display WIDTH, never splitting a character.
@@ -55,6 +56,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const arg = args[i]
     if (arg === '--domain' && i + 1 < args.length) { domain = args[++i]; i++ }
     else if (arg === '--type' && i + 1 < args.length) { type = args[++i]; i++ }
+    else if ((arg === '--as' || arg === '--roles') && i + 1 < args.length) i += 2
     else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
     else if (arg === '--limit' && i + 1 < args.length) { limit = parseInt(args[++i], 10); i++ }
     else if (arg === '--include-replaced') { include_replaced = true; i++ }
@@ -62,7 +64,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     else { i++ }
   }
 
-  let engrams = await plur.list({ scope, domain, include_replaced })
+  let engrams = await plur.list({ scope, domain, include_replaced, requester: takeRequester(args) })
 
   if (type) {
     engrams = engrams.filter(e => e.type === type)

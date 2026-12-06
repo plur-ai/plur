@@ -26,6 +26,19 @@
 
 ### Privacy
 
+- **A memory can name who may read it.** `plur learn --readers` (and
+  `readers` on `plur_learn` and in Python) takes `author`, or names separated
+  by commas with a role as `role:driver`. Search, automatic loading, lists and
+  lookup by id then give it only to those people and its author, and results
+  show who it is for. Say who is asking with `--as` and `--roles` on
+  `plur recall`, `plur list` and `plur inject`, with `requester` and `roles`
+  in Python, or with `PLUR_AS` and `PLUR_ROLES`; otherwise it is your
+  configured identity. The MCP server takes it from its own settings, not
+  from a tool argument. A read by nobody in particular gets only memories
+  without readers. **On your machine this is a filter, not a lock:** whoever
+  can open the store files can read everything. Such a memory is not sent to
+  a team server, a shared repository or a pack, because none of them can keep
+  others out; you are told when that applies. (#2020)
 - **An agent is not given another agent's own memories.** Once a request
   names an agent, the `agent:` memories of other agents are left out of
   search, automatic loading, lists and lookup by id. An agent is named by an

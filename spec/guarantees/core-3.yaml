@@ -1,4 +1,48 @@
 anchors:
+  packages/core/src/plur/forget-matching.ts#ForgetMatchingMethods:
+    kind: guarantee
+    rule: >-
+      Forgetting by content changes nothing without confirmed ids, retires only those, and keeps a fingerprint of the value, not the value.
+    tests:
+      - packages/core/test/forget-matching.test.ts
+  packages/core/src/suppression-store.ts#MarkSchema:
+    kind: guarantee
+    rule: >-
+      A value or a whole statement forgotten by content refuses a save that carries it; a long number from it, or its words in another order, only flags one.
+    tests:
+      - packages/core/test/forget-matching.test.ts
+  packages/core/src/suppression-store.ts#loadSuppressions:
+    kind: guarantee
+    rule: >-
+      An unreadable list of what was forgotten by content refuses saves; it is never read as empty.
+    tests:
+      - packages/core/test/forget-matching.test.ts::an unreadable list refuses saves instead of letting everything back in
+  packages/core/src/readers.ts#hasRestrictedReaders:
+    kind: guarantee
+    rule: >-
+      A memory that names its readers is given to nobody else on any read, and is not sent to a team server, a shared repository or a pack; a readers value that cannot be read counts as restricted.
+    tests:
+      - packages/core/test/readers.test.ts
+      - packages/cli/test/readers.test.ts
+      - packages/mcp/test/readers.test.ts
+  packages/core/src/readers.ts#readersForSave:
+    kind: guarantee
+    rule: >-
+      A save whose readers would let nobody read it, or cannot be read, is refused; the author of a memory is always among its readers.
+    tests:
+      - packages/core/test/readers.test.ts::refuses readers that could let nobody read it, or that cannot be read
+  packages/core/src/consolidate.ts#readers:
+    kind: guarantee
+    rule: >-
+      Memories for different readers are never merged by consolidation.
+    tests:
+      - packages/core/test/readers.test.ts::consolidation keeps memories for different people apart
+  packages/core/src/schemas/config.ts#PlurConfigSchema.shared_agents:
+    kind: guarantee
+    rule: >-
+      An agent sees another agent's own memories only when the owner listed that agent; an unreadable list opens nothing.
+    tests:
+      - packages/core/test/agent-isolation.test.ts
   packages/core/src/write-gate.ts#WritePolicy:
     kind: guarantee
     rule: >-

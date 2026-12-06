@@ -11,6 +11,7 @@ import { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, STORELESS_
 import { isSharedScope } from '../scope-util.js'
 import { safeOrigin } from '../store-expand.js'
 import { resolveScopeTarget } from '../store-resolver.js'
+import { hasRestrictedReaders, READERS_STAY_REASON } from '../readers.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
 import type { UploadLocalResult } from '../types.js'
@@ -526,7 +527,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     this._remoteOnlyRefuseLocalStore('Listing local upload candidates')
     const authorized = new Set(authorizedScopes)
     return (await this._loadCached(this.paths.engrams))
-      .filter(row => row.status === 'active' && !(row as any).server_id && !(row as any)._fromRemoteStore && !Plur._isRemoteOnlyQueued(row))
+      .filter(row => row.status === 'active' && !hasRestrictedReaders(row) && !(row as any).server_id && !(row as any)._fromRemoteStore && !Plur._isRemoteOnlyQueued(row))
       // `private`: still listed, so the caller can say what it is holding
       // back, but `uploadLocal` sends it only with `includePrivate`.
       .map(row => ({ id: row.id, scope: row.scope, statement: row.statement, proposed: authorized.has(row.scope) ? row.scope : null,
@@ -550,6 +551,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           // default; either way it is not sent unless this call says so.
           // Decided before anything else about the row, and nothing is
           // written: a pending delivery it may carry stays held by the flush.
+          if (hasRestrictedReaders(row)) {
+            results.set(id, { id, outcome: 'failed', error: `Not sent: ${READERS_STAY_REASON}`, ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
+          }
           const storedPrivate = isStoredPrivate(row)
           if (storedPrivate && opts?.includePrivate !== true) {
             results.set(id, { id, outcome: 'skipped_private', ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
@@ -715,6 +719,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // nothing on the row tells them apart. Refused before the dedup check, so
     // a private row is not retired against a server copy without the opt-in;
     // a dry run answers the same and changes nothing.
+    if (route === 'remote' && hasRestrictedReaders(source)) {
+      return { id, status: 'error', action, from_scope: source.scope, to_scope: target, error: `Not sent: ${id} stays on this machine because ${READERS_STAY_REASON}.` }
+    }
     if (route === 'remote' && isStoredPrivate(source) && !opts.includePrivate) {
       return {
         id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,

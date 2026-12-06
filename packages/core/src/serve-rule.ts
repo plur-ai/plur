@@ -10,6 +10,7 @@
  * here: this module only says what may be served.
  * @module
  */
+import type { Readers } from './readers.js'
 import type { Engram } from './schemas/engram.js'
 import { isScopeWithin, scopeAllowFilter } from './scope-util.js'
 import { evaluationInstant, isExpired, isExpiredBeyondGrace, isNotYetValid } from './validity.js'
@@ -41,8 +42,7 @@ export interface Requester {
   owner?: boolean
 }
 
-/** Who may read a memory inside its scope. Absent means everyone in the scope. */
-export interface Readers { mode: 'author' | 'named' | 'scope'; principals?: string[]; roles?: string[] }
+export type { Readers }
 
 /** One suppressed content hash in one scope. */
 export interface SuppressedHash { scope: string; hash: string }

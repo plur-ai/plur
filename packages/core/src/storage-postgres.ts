@@ -1367,7 +1367,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
   async searchVector(
     query: Float32Array,
     limit: number,
-    opts?: ScopeRestriction & Pick<StorageFilter, 'scope' | 'visibilityGrants' | 'domain'>,
+    opts?: ScopeRestriction & Pick<StorageFilter, 'scope' | 'visibilityGrants' | 'domain' | 'reader'>,
   ): Promise<VectorSearchHit[]> {
     const pool = await this.getPool()
     const t = this.activeVecType
@@ -1382,6 +1382,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
       scope: opts?.scope,
       visibilityGrants: opts?.visibilityGrants,
       domain: opts?.domain,
+      reader: opts?.reader,
     })
     const vecIdx = params.length + 1
     const limitIdx = params.length + 2
@@ -1589,6 +1590,14 @@ export function buildFilterClause(filter: StorageFilter): { where: string; param
     conditions.push(`domain LIKE $${i++} || '%' ESCAPE '\\'`)
     // Same reason as scope: an unescaped `{ domain: '%' }` matches every domain.
     params.push(escapeLikePattern(filter.domain))
+  }
+  if (filter.reader) {
+    // The serving rule's reader gate (serve-rule.ts), in SQL. `data` is the row as stored.
+    conditions.push(
+      `(data->'readers' IS NULL OR data->'readers'->>'mode' = 'scope'`
+      + ` OR (data->'readers'->>'mode' = 'author' AND data->'attribution'->>'asserted_by' = $${i}::text)`
+      + ` OR (data->'readers'->>'mode' = 'named' AND (data->'readers'->'principals' @> to_jsonb($${i++}::text) OR data->'readers'->'roles' ?| $${i++}::text[])))`)
+    params.push(filter.reader.principal, filter.reader.roles)
   }
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
   return { where, params }

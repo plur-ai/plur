@@ -10,6 +10,7 @@ import { makeVisibilityPredicate } from './scope-util.js'
 import { collapseLineTerminators } from './sanitize.js'
 import { compileServe, withReplacements, type ServableEngram, type ServeDecision, type ServeRequest } from './serve-rule.js'
 import { isExpired } from './validity.js'
+import { readersText } from './readers.js'
 import { ftsTokenize } from './fts.js'
 
 /**
@@ -1281,7 +1282,8 @@ function sourceNote(engram: WireEngram): string {
 function originLines(engram: WireEngram, indent: string): string[] {
   const scope = (engram as { scope?: unknown }).scope
   if (typeof scope !== 'string' || scope === '') return []
-  return [`${indent}Scope: ${entrySafe(scope)}${sourceNote(engram)}`]
+  const readers = readersText(engram)
+  return [`${indent}Scope: ${entrySafe(scope)}${sourceNote(engram)}${readers ? ` (only for ${entrySafe(readers)})` : ''}`]
 }
 
 /**

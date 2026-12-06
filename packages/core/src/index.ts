@@ -30,6 +30,7 @@ import { tensionsMethods, type TensionsMethods } from './plur/tensions.js'
 import { consolidationMethods, type ConsolidationMethods } from './plur/consolidation.js'
 import { pinningMethods, type PinningMethods } from './plur/pinning.js'
 import { enrichmentMethods, type EnrichmentMethods } from './plur/enrichment.js'
+import { hasRestrictedReaders } from './readers.js'
 import type { Requester } from './serve-rule.js'
 import { requesterFromEnv, servingMethods, type ServingMethods } from './plur/serving.js'
 import { forgetMatchingMethods, type ForgetMatchingMethods } from './plur/forget-matching.js'
@@ -224,6 +225,7 @@ export type {
   ServeMark, ServePredicate, ServePurpose, ServeRequest, SuppressedHash,
 } from './serve-rule.js'
 export type { ForgetMatch, ForgetMatchingResult, SuppressionInfo } from './plur/forget-matching.js'
+export { hasRestrictedReaders, parseReaders, READERS_STAY_REASON, readersText } from './readers.js'
 export { effectiveVisibility, isStoredPrivate, STORED_PRIVATE_REASON, type Visibility } from './visibility.js'
 export { detectPlurStorage, type PlurPaths } from './storage.js'
 export { pruneBackups, registerClaudeUserMcp, type RegisterClaudeUserMcpOptions, type RegisterClaudeUserMcpResult } from './claude-user-config.js'
@@ -1248,7 +1250,7 @@ export class Plur {
     // An unreadable map / unresolvable folder writes NOTHING, an explicit team
     // scope included.
     if (ro.blocked) refuse('blocked')
-    if (context?.visibility === 'private') refuse('private')
+    if (context?.visibility === 'private' || hasRestrictedReaders(context)) refuse('private')
     const target = requested ?? ro.scope
     if (!target) refuse('no-scope')
     // A scope two servers claim is refused by the shared resolver's own error,

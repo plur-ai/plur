@@ -43,6 +43,13 @@ export interface StorageFilter extends ScopeRestriction {
    */
   visibilityGrants?: readonly string[]
   domain?: string
+  /**
+   * Keep rows this person may read: no `readers` or mode `scope`; `author`
+   * rows they wrote; `named` rows naming them or one of their roles. Set when
+   * a call says who is asking. Core filters the returned rows again, so an
+   * adapter that ignores it returns correct rows, just fewer of them.
+   */
+  reader?: { principal: string | null; roles: readonly string[] }
 }
 
 /** Scored vector-search result. */
@@ -266,7 +273,7 @@ export interface StorageAdapter {
   searchVector(
     query: Float32Array,
     limit: number,
-    opts?: ScopeRestriction & Pick<StorageFilter, 'scope' | 'visibilityGrants' | 'domain'>,
+    opts?: ScopeRestriction & Pick<StorageFilter, 'scope' | 'visibilityGrants' | 'domain' | 'reader'>,
   ): Promise<VectorSearchHit[]>
   /**
    * Upsert an embedding for a specific engram.

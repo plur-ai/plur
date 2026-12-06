@@ -15,6 +15,7 @@ import {
     tokenHealthKey
 } from '../remote-recall.js'
 import { formatSaveDestination } from '../save-destination.js'
+import { hasRestrictedReaders, READERS_STAY_REASON, readersKey } from '../readers.js'
 import type { Engram } from '../schemas/engram.js'
 import { type ScopeSource } from '../scope-routing.js'
 import { isSharedScope } from '../scope-util.js'
@@ -102,7 +103,7 @@ export interface LearnMethods {
   /** @internal */
   _outboxReason(engram: Engram): { reason: string; reason_code: OutboxReasonCode }
 
-  readIdFor(engram: { id: string; scope: string }): string
+  readIdFor(engram: { id: string; scope: string; readers?: unknown }): string
 
   /**
    * THE engram constructor — the one place the shape of a new engram is written down. Builds without persisting,
@@ -183,8 +184,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // Unhashable statements skip the store lookup entirely — the
       // delegated query has the same collapse the in-memory scan does, and
       // this is the branch a Postgres/PGLite install takes.
+      const readers = this._readersKeyOf(context)
       const { primaryHashMatch, hashMatch, foreign: sameScopeForeign } =
-        await this._learnHashMatch(statement, scope, canDelegate, allEngrams)
+        await this._learnHashMatch(statement, scope, canDelegate, allEngrams, readers)
       if (hashMatch && !this._incomingCarriesNewContent(hashMatch, context)) {
         // `hashMatch` is a row the writer can persist (primary, a
         // writable secondary store, or the writable remote of this very
@@ -200,7 +202,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // `findActiveByContentHash` is scope-bound so scopes stay a permission boundary (see
       // `PrimaryStore.findActiveByContentHash`). Only a hit the writer can persist graduates; pack, readonly or
       // remote-cache hits fall through to a new row, noted in history.
-      const cross = await this._crossScopeMatch(statement, allEngrams, scope)
+      // A memory with named readers neither credits nor is credited by anyone else's.
+      const cross = readers ? { hit: null, foreign: null } : await this._crossScopeMatch(statement, allEngrams, scope)
       // `engrams` is empty under delegation, so `_recordCrossScopeRecurrence`
       // takes its secondary-store branch — which is where every match it can
       // still see actually lives.
@@ -329,10 +332,10 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // on failure it stays in the outbox for retry at next session start
       // or plur_sync.
       const remoteDriver = this._resolveRemoteStoreForScope(scope)
-      if (remoteDriver && context?.visibility === 'private') {
+      if (remoteDriver && (context?.visibility === 'private' || readers)) {
         // Private engrams stay local — sending to a shared remote contradicts
         // the "only I see this" semantics.
-        logger.warning(`[plur:learn] private engram not routed to remote (scope=${scope}), writing locally`)
+        logger.warning(`[plur:learn] ${readers ? `engram not sent to the team server: ${READERS_STAY_REASON}` : 'private engram not routed to remote'} (scope=${scope}), writing locally`)
       } else if (remoteDriver) {
         // Defensive lookup, for config drift between resolver-time and
         // outbox-time. The target is the resolver's own writable entry, so it
@@ -648,7 +651,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // An engram the caller explicitly marked private does not go to a remote
     // store, whichever method was called. Take the local route and let
     // learn() apply its private-engram branch.
-    if (!remoteDriver || context?.visibility === 'private') {
+    if (!remoteDriver || context?.visibility === 'private' || hasRestrictedReaders(context)) {
       // Local route — sync learn() owns dedup, build, write, history. learn()'s
       // own guard sees the already-demoted (local) context and no-ops, so the
       // demotion marker is stamped here for the learnRouted-demoted case.
@@ -912,6 +915,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       return held ? { delivery, host: normalizeEndpointUrl(held) } : { delivery }
     }
     if (!isSharedScope(engram.scope)) return { delivery }
+    if (hasRestrictedReaders(engram)) return { delivery, warning: `Saved on this machine only: ${READERS_STAY_REASON}. Here the readers are a filter, not a lock: whoever can open the store files can read it.` }
 
     const scope = engram.scope
     const target = resolveScopeTarget(scope, stores)
@@ -996,7 +1000,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     }
   },
 
-  readIdFor(engram: { id: string; scope: string }): string {
+  readIdFor(engram: { id: string; scope: string; readers?: unknown }): string {
+    // Kept on this machine whatever its scope.
+    if (hasRestrictedReaders(engram)) return engram.id
     // Only a scope a server actually holds: a conflict or an ungranted scope
     // keeps its engram on this machine, under its local id.
     if (resolveScopeTarget(engram.scope, this.config.stores ?? []).kind !== 'remote') return engram.id
@@ -1014,6 +1020,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       ?? (structured?.kind ? KIND_TO_MEMORY_CLASS[structured.kind] : undefined)
       ?? TYPE_TO_MEMORY_CLASS[type] ?? 'semantic'
     const commitment = context?.commitment ?? 'leaning'
+    const readers = this._readersOf(context)
     // Agent pinning (overhaul D2): `request` stores the row unpinned with a
     // pin request; `deny` was refused in _validateLearnInput.
     const pinRequested = context?.pinned === true && this._pinDecisionFor(context.actor) === 'request'
@@ -1033,6 +1040,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // default here would make it impossible to tell a memory the user
       // marked private from one nobody said anything about.
       ...(context?.visibility !== undefined ? { visibility: context.visibility } : {}),
+      ...(readers ? { readers } : {}),
       statement,
       rationale: context?.rationale,
       source: context?.source,
@@ -1143,8 +1151,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // Only a hit the writer can persist is a NOOP; a pack /
       // readonly / other-remote match falls through to learn(), which stores
       // the write and notes the match in history.
-      hashDedup: async (statement: string, scope?: string) => (await this._firstPersistableHit(
-        await this._writeDedupCorpus(scope ?? ''), this._hashDedupPredicate(statement, scope), scope,
+      sameReaders: (row: Engram, context?: LearnContext) => readersKey(row) === this._readersKeyOf(context),
+      hashDedup: async (statement: string, scope?: string, context?: LearnContext) => (await this._firstPersistableHit(
+        await this._writeDedupCorpus(scope ?? ''), this._hashDedupPredicate(statement, scope, this._readersKeyOf(context)), scope,
       )).hit,
       // remote:false — dedup queries are DERIVED FROM STATEMENTS. With the
       // remote leg on, every plur_learn would fire statement-derived POSTs to

@@ -1,3 +1,4 @@
+import { takeRequester } from '../lib/requester.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { folderReadContext } from '../lib/folder-gate.js'
@@ -21,9 +22,9 @@ Skip the block only when truly nothing new was discovered.`
  * flag inject cannot honour (`--domain`: MCP `plur_inject` takes no domain
  * either) is refused rather than silently ignored.
  */
-export const FLAGS_WITH_VALUES = ['--budget', '--scope']
+export const FLAGS_WITH_VALUES = ['--as', '--roles', '--budget', '--scope']
 
-export const FLAGS = ['--budget', '--scope', '--no-with-default-protocol', '--no-pins']
+export const FLAGS = ['--budget', '--scope', '--no-with-default-protocol', '--no-pins', '--as', '--roles']
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
@@ -41,6 +42,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   while (i < args.length) {
     const arg = args[i]
     if (arg === '--budget' && i + 1 < args.length) { budget = parseInt(args[++i], 10); i++ }
+    else if ((arg === '--as' || arg === '--roles') && i + 1 < args.length) i += 2
     else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
     else if (arg === '--no-with-default-protocol') { withProtocol = false; i++ }
     else if (arg === '--no-pins') { includePinned = false; i++ }
@@ -64,8 +66,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // broken folder map contacts no store at all.
   const { session: dial_session, remote } = folderReadContext(plur, scope)
   const result = flags.fast
-    ? await plur.inject(task, { budget, scope, include_pinned: includePinned })
-    : await plur.injectHybrid(task, { budget, scope, dial_session, remote, include_pinned: includePinned })
+    ? await plur.inject(task, { budget, scope, include_pinned: includePinned, requester: takeRequester(args) })
+    : await plur.injectHybrid(task, { budget, scope, dial_session, remote, include_pinned: includePinned, requester: takeRequester(args) })
 
   let directives = result.directives || ''
   if (withProtocol) {

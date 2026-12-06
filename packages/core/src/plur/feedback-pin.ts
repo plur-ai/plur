@@ -1,3 +1,4 @@
+import { hasRestrictedReaders, READERS_STAY_REASON } from '../readers.js'
 import { isLockedMemoryError, isOwnerLocked, lockedForgetError, meaningChange } from '../locked.js'
 import { computeContentHash, isHashable } from '../content-hash.js'
 import { namespaceEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
@@ -741,6 +742,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     // The write gate. No local row to compare with, so the row is judged
     // whole, as a change of text. Only the size rule is deferred: a row whose
     // statement is unchanged on the server is not a text update (below).
+    if (walk.length > 0 && hasRestrictedReaders(updated)) throw new Error(`Cannot update ${updated.id} on a team server: ${READERS_STAY_REASON}.`)
     const remoteGate: WriteAdmission | null = walk.length > 0
       ? this.admitWrite({ operation: 'update', caller: 'plur.updateEngram', statement: updated.statement, fields: this._engramContextFields(updated) })
       : null

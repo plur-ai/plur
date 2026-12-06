@@ -1,3 +1,4 @@
+import type { Readers } from './readers.js'
 import type { Requester } from './serve-rule.js'
 import type { RemoteOnlyStatus } from './remote-only.js'
 import type { Engram, MeasuredUnder } from './schemas/engram.js'
@@ -31,6 +32,11 @@ export interface LearnContext {
   tags?: string[]
   rationale?: string
   visibility?: 'private' | 'public' | 'template'
+  /**
+   * Who may read it inside its scope; absent means everyone. The author always
+   * can. A filter on this machine, not a lock, and it keeps the memory here.
+   */
+  readers?: Readers
   knowledge_anchors?: Array<{ path: string; relevance?: string; snippet?: string }>
   dual_coding?: { example?: string; analogy?: string }
   abstract?: string | null

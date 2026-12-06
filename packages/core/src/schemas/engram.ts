@@ -88,6 +88,13 @@ export const AttributionSchema = z.object({
     .describe('The party the runtime acted for. Becomes prov:actedOnBehalfOf.'),
 }).describe('Who is answerable for this engram. All fields optional; omit rather than guess.')
 
+/** Who may read a memory inside its scope. See readers.ts. */
+export const ReadersSchema = z.object({
+  mode: z.enum(['author', 'named', 'scope']),
+  principals: z.array(z.string().min(1)).optional(),
+  roles: z.array(z.string().min(1)).optional(),
+}).describe('Who may read this engram inside its scope: its author, named principals and roles, or everyone in the scope. Absent means everyone in the scope. A reader that cannot interpret the value MUST NOT serve the engram. On a local store this is a filter, not access control.')
+
 /**
  * What kind of claim an engram is.
  *
@@ -376,6 +383,7 @@ export const EngramSchema = z.object({
 
   /** Who is answerable for this engram. Optional; omitted rather than guessed. */
   attribution: AttributionSchema.optional(),
+  readers: ReadersSchema.optional(),
 
   /** What kind of claim this is. Optional; omitted when undeterminable. */
   claim_class: ClaimClassSchema.optional(),
