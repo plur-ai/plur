@@ -49,6 +49,16 @@ describe('a repository the server does not list', () => {
     expect(stub.recallCalls).toBe(0)
   })
 
+  it('warming the caches at session start loads nothing from it', async () => {
+    stub.seedEngram({ id: 'ENG-2026-12-01-001', scope: SCOPE, status: 'active', data: { statement: 'Canary rows from the team' } })
+    bind({ plur: 'on' })
+    await plur.warmRemoteCaches()
+    expect((await plur.list({})).map(e => e.statement)).not.toContain('Canary rows from the team')
+    plur.bindFolderPolicy(home, { mode: 'on', remoteAllowed: false, source: 'map' })
+    await plur.warmRemoteCaches()
+    expect((await plur.list({})).map(e => e.statement)).toContain('Canary rows from the team')
+  })
+
   it('a call that names the team scope still works', async () => {
     bind({ plur: 'on' })
     await recall({ scope: SCOPE })
