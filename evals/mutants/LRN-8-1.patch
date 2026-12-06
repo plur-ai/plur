@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/learn-async.ts b/packages/core/src/learn-async.ts
+index 594412da..64f68c8b 100644
+--- a/packages/core/src/learn-async.ts
++++ b/packages/core/src/learn-async.ts
+@@ -293,7 +293,7 @@ async function executeDedupDecision(
+           },
+         }
+       }
+-      const supersedes = [...new Set([...(context?.supersedes ?? []), existing.id])]
++      const supersedes = [...new Set([...(context?.supersedes ?? [])])] // MUTANT: the memory being updated is not named as replaced
+       // The replacement lives where the memory it replaces lives, unless the
+       // caller named a scope (candidates are then already filtered to it).
+       // learn()'s own sensitive-content guard still runs on the new memory.
