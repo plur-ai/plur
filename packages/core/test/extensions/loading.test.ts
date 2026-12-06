@@ -1,6 +1,6 @@
 /**
  * Extensions from config.yaml: nothing of one runs before the owner approved
- * exactly those files (design section 8.2, L13, L14).
+ * exactly those files.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'

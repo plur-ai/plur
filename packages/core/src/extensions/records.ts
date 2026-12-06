@@ -1,5 +1,5 @@
 /**
- * An extension's own records (design section 7): what `ctx.records` is, on top
+ * An extension's own records: what `ctx.records` is, on top
  * of an append log. Each extension, each partition of it and each kind is its
  * own stream, so an extension is only ever handed its own.
  */

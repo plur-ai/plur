@@ -4,7 +4,7 @@
  * An extension is code the owner chose to run inside PLUR. It can refuse or
  * hold a save, shape and narrow what is served, nudge ranking within a cap,
  * observe writes and what is served, and return data to the caller. The shapes
- * here follow docs/design/extensions-v1.md, sections 3 to 6.
+ * here follow docs/writing-extensions.md.
  */
 import type { ExtensionPermission } from './package-tree.js'
 import type { Engram } from '../schemas/engram.js'

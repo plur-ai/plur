@@ -9,6 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Plur } from '@plur-ai/core'
 import { approveFake, installFake } from '../../core/test/extensions/installed-fixture.js'
 import { builtCliPath } from './helpers/built-cli.js'
 
@@ -138,6 +139,9 @@ describe('what the owner sees', () => {
     expect((await json('extensions', 'pending')).pending).toMatchObject([{ id: saved, held_by: 'router' }])
     expect((await json('doctor', '--no-handshake')).extensions).toMatchObject([{ name: 'router', state: 'approved', held: 1, hooks: expect.arrayContaining(['beforeWrite']), jobs: [{ name: 'nightly' }], checks: [{ check: 'source', status: 'warn', detail: 'source is slow' }], receipt: 'advice taken 3 of 4' }])
     expect((await json('receipt', '--session', 's9')).extension_notes).toEqual({ router: 'advice taken 3 of 4 in s9' })
+    expect((await run(['extensions', 'pending'])).out).not.toContain('team server')
+    ;(new Plur({ path: root, autoDiscover: false }) as unknown as { _countExtensionWork(name: string, what: string): void })._countExtensionWork('router', 'sent_for_review')
+    expect((await json('extensions', 'pending')).sent_to_team_servers).toBe(1)
     for (const how of ['release', 'reject']) expect((await run(['extensions', how, saved], 'yes\n')).code).toBe(1)
     expect((await json('extensions', 'pending')).pending).toHaveLength(1)
   }, 90_000)

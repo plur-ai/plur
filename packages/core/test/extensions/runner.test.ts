@@ -1,6 +1,6 @@
 /**
- * The extension hook runner, one test per rule of docs/design/extensions-v1.md
- * (section 2), on small fake extensions. Nothing here touches a store: the
+ * The extension hook runner, one test per rule of
+ * docs/writing-extensions.md, on small fake extensions. Nothing here touches a store: the
  * runner is exercised alone.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'

@@ -47,7 +47,7 @@ To review such saves instead of refusing them, return `{ hold: true, reason }`. 
 
 | Hook | When | What it may return | If it fails or is late |
 |---|---|---|---|
-| `beforeWrite` | before a learn, update, pin or promote is stored | `{ allow: true }`, `{ allow: false, reason }`, or `{ hold: true, reason }` to save it as a draft | the save is refused |
+| `beforeWrite` | before a learn, update, pin or promote is stored | `{ allow: true }`, `{ allow: false, reason }`, or, for a learn or update, `{ hold: true, reason }` to save it as a draft | the save is refused |
 | `afterWrite` | after any write, forgets and ratings included | `data` | logged and counted |
 | `sessionStart` | at a session's first injection, after `beforeServe` | `context` | skipped |
 | `beforeServe` | before a search or injection | a new `query`, `expansions`, narrower `scopes`, `limit` or `criteria`, `include` (memory ids), `context` | skipped; with `beforeServeMode: 'policy'` the call is refused |
@@ -110,7 +110,7 @@ ctx.records.partition('agent-1')                   // a separate set; partitions
 
 In a remote-only folder nothing is written. If you cannot work without records, set `needsLocalRecords: true`, also in `package.json`. Use `migrate(fromVersion, ctx)` to change old records after an update.
 
-For a little data on one memory, use your slot: `ctx.memory.update(id, { slot: { runs: 3 } })`.
+For a little data on one memory, use your slot, from a job or an operation: `ctx.memory.update(id, { slot: { runs: 3 } })`.
 
 ## Jobs, operations and checks
 

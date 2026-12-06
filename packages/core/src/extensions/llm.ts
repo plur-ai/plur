@@ -1,5 +1,5 @@
 /**
- * Model calls an extension makes through `ctx.llm` (design L7). The model is
+ * Model calls an extension makes through `ctx.llm`. The model is
  * the host's: a function given to the engine. Core makes no network call.
  */
 import { mkdirSync, readFileSync } from 'fs'
