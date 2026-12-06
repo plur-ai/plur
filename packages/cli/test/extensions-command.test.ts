@@ -5,14 +5,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
-import { extensionRecords, extensionsDir, FileAppendLog, inspectExtensions, packageDir } from '@plur-ai/core'
+import { extensionRecords, extensionsDir, FileAppendLog, inspectExtensions, packageDir, resolveNpmCli } from '@plur-ai/core'
 import { run } from '../src/commands/extensions.js'
-import { NPM_INSTALL_ARGS, packageSpec } from '../src/lib/extension-install.js'
+import { NPM_INSTALL_ARGS, npmTooOld, packageSpec } from '../src/lib/extension-install.js'
 import { askOwner, type AskOwner } from '../src/lib/extension-owner.js'
 import { builtCliPath } from './helpers/built-cli.js'
 import { isolatedHomeEnv } from './helpers/isolated-env.js'
 import { runCli } from './helpers/spawn.js'
+
+// Node 22 ships npm 10, which PLUR refuses here: the installs below need a newer one.
+const NPM = resolveNpmCli()
+const NPM_VERSION = NPM ? spawnSync(process.execPath, [NPM, '--version'], { encoding: 'utf8' }).stdout.trim() : ''
+const npmOk = npmTooOld(NPM_VERSION) === null
 
 let base: string
 let home: string
@@ -45,7 +51,7 @@ function writePackage(extension: Record<string, unknown> = {}, more: Record<stri
   const scripts = Object.fromEntries(['preinstall', 'install', 'postinstall', 'prepare', 'prepack', 'postpack', 'prepublish'].map(s => [s, mark]))
   const code = `require('fs').writeFileSync(${JSON.stringify(canary())}, 'code')\n`
   const files: Record<string, string> = {
-    'package.json': JSON.stringify({ name: 'plur-router', version: '0.1.0', main: 'index.js', scripts, plur: { extension }, dependencies: { dep: 'file:./dep' }, ...more }),
+    'package.json': JSON.stringify({ name: 'plur-router', version: '0.1.0', main: 'index.js', scripts, plur: { extension }, dependencies: { dep: `file:${join(dir, 'dep')}` }, ...more }),
     'index.js': `${code}module.exports = { apiVersion: 1, name: 'plur-router', version: '0.1.0' }\n`,
     'dep/package.json': JSON.stringify({ name: 'dep', version: '1.0.0', main: 'index.js', scripts }),
     'dep/index.js': code,
@@ -55,7 +61,19 @@ function writePackage(extension: Record<string, unknown> = {}, more: Record<stri
 }
 
 describe('add', () => {
-  it('installs the package and its dependency with npm, runs no script and no code, and leaves it unapproved', async () => {
+  it('refuses an npm that can run package code during an install, and installs nothing', async () => {
+    for (const old of ['10.9.2', '9.0.0', '11.8.1', '', 'nonsense']) expect(npmTooOld(old), old).toMatch(/before you approved it.*11\.9/)
+    for (const fine of ['11.9.0', '11.19.1', '12.0.0']) expect(npmTooOld(fine), fine).toBeNull()
+    // With a stand-in npm that answers as version 10 and leaves a mark for anything else.
+    const fake = join(base, 'npm-cli.js')
+    writeFileSync(fake, `if (process.argv[2] === '--version') console.log('10.9.2'); else require('fs').writeFileSync(${JSON.stringify(canary())}, 'npm ran')\n`)
+    vi.stubEnv('npm_execpath', fake)
+    try { await expect(plur(['add', writePackage()])).rejects.toThrow(/before you approved it/) } finally { vi.unstubAllEnvs() }
+    expect(existsSync(canary())).toBe(false)
+    expect(inspectExtensions(home)).toEqual([])
+  })
+
+  it.runIf(npmOk)('installs the package and its dependency with npm, runs no script and no code, and leaves it unapproved', async () => {
     await plur(['add', writePackage()])
     const dir = packageDir(home, 'plur-router')
     expect(existsSync(join(dir, 'node_modules/plur-router/index.js'))).toBe(true)
@@ -65,7 +83,7 @@ describe('add', () => {
     expect(readdirSync(join(extensionsDir(home), '.packages'))).toEqual(['plur-router'])
   }, 120_000)
 
-  it('another package cannot take the name of an installed one', async () => {
+  it.runIf(npmOk)('another package cannot take the name of an installed one', async () => {
     await plur(['add', writePackage()])
     const other = writePackage({ name: 'plur-router' }, { name: 'lookalike', dependencies: {} }, join(base, 'other'))
     await expect(plur(['add', other])).rejects.toThrow(/already installed from the package plur-router/)
@@ -82,7 +100,7 @@ describe('add', () => {
 })
 
 describe('approve', () => {
-  it('shows name, version, source, permissions, network and memory text, and that PLUR does not enforce them', async () => {
+  it.runIf(npmOk)('shows name, version, source, permissions, network and memory text, and that PLUR does not enforce them', async () => {
     await plur(['add', writePackage({ permissions: ['network'], hooks: ['afterServe'] })])
     await plur(['approve', 'plur-router'])
     const { question } = asked.at(-1)!
@@ -91,7 +109,7 @@ describe('approve', () => {
     expect(existsSync(canary())).toBe(false)
   }, 120_000)
 
-  it('after an upgrade that adds a permission, it is not approved and the question marks what is new', async () => {
+  it.runIf(npmOk)('after an upgrade that adds a permission, it is not approved and the question marks what is new', async () => {
     await plur(['add', writePackage({ permissions: ['network'] })])
     await plur(['approve', 'plur-router'])
     await plur(['add', writePackage({ permissions: ['network', 'model-calls'] }, { version: '0.2.0' })])
