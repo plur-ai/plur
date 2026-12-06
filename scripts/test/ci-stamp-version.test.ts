@@ -46,6 +46,7 @@ function fixture() {
     dependencies: { '@plur-ai/core': `workspace:${RANGE}`, 'js-yaml': '^4.3.1' },
     devDependencies: { '@plur-ai/ui': 'workspace:*' },
   })
+  write('langchain-js', { name: '@plur-ai/langchain', version: '0.24.1', dependencies: { '@plur-ai/core': `workspace:${RANGE}` } })
   writeFileSync(join(root, 'packages/mcp/src/version.ts'), "export const VERSION = '0.23.0'\n")
   writeFileSync(join(root, 'packages/cli/src/version.ts'), "export const CLI_VERSION = '0.23.0'\n")
   writeFileSync(join(root, 'packages/opencode/src/version.ts'), "export const OPENCODE_PLUGIN_VERSION = '0.21.5'\n")
@@ -67,10 +68,10 @@ describe('ci-stamp-version.mjs', () => {
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout).toContain('PLUR_CI_VERSION=0.23.0-ci.test')
     expect(read(root, 'core').version).toBe('0.23.0-ci.test')
-    for (const plugin of ['opencode', 'claw', 'dsh']) {
+    for (const plugin of ['opencode', 'claw', 'dsh', 'langchain-js']) {
       const pkg = read(root, plugin)
       expect(pkg.dependencies['@plur-ai/core'], plugin).toBe('workspace:*')
-      if (plugin !== 'dsh') expect(pkg.peerDependencies['@plur-ai/core'], plugin).toBe('workspace:*')
+      if (pkg.peerDependencies) expect(pkg.peerDependencies['@plur-ai/core'], plugin).toBe('workspace:*')
     }
     // Nothing else in the plugin manifests moves.
     expect(read(root, 'opencode').peerDependencies['@opencode-ai/plugin']).toBe('>=1.18.0')

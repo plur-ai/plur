@@ -336,6 +336,13 @@
   `create_plur_tools`. `PlurChatMessageHistory` stays. `PlurMemory` is gone:
   LangChain removed the class it was built on. Needs `langchain-core` 1.4.7 or
   later; the versions it allowed before have known security advisories (#1782).
+- **New: `@plur-ai/langchain`, the same for JavaScript and TypeScript.**
+  `plurMiddleware`, `PlurStore`, `PlurRetriever` and `createPlurTools`, for
+  LangChain 1.6.10 or later. It runs PLUR in your app's process, with no
+  command to install, and follows your decision for the folder the app runs
+  in: where memory is off or undecided it adds nothing and saves nothing. A
+  PLUR problem is logged and the agent goes on. Both packages read each
+  other's store items.
 - **A test kit for your own store (`@plur-ai/core/testing`).**
   `runPrimaryStoreContract` checks a primary store and its query adapter
   against the rules core relies on: writes, reads by id, locking, and that

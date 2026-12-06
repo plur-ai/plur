@@ -6,7 +6,7 @@ Persistent memory for AI agents. An agent corrected on Monday remembers on Tuesd
 
 Knowledge is stored as **engrams** — small assertions that strengthen with use and decay when irrelevant, modeled on human memory (ACT-R activation). Storage is plain YAML on disk. Search is fully local: BM25 + BGE embeddings + Reciprocal Rank Fusion. Zero API calls, zero cloud.
 
-Eight packages (five npm, three Python/PyPI):
+Nine packages (six npm, three Python/PyPI):
 
 ```
 @plur-ai/core        — engram engine (learn, recall, inject, search, decay, sync)
@@ -16,6 +16,7 @@ Eight packages (five npm, three Python/PyPI):
 @plur-ai/cli         — CLI (plur learn / recall / inject / status)
 plur-hermes          — Hermes Agent plugin (Python, via CLI bridge)
 plur-ai              — Python SDK (LangChain, llama.cpp, scripts)
+@plur-ai/langchain   — LangChain 1.x for JavaScript: middleware, LangGraph store, retriever, tools (packages/langchain-js)
 plur-langchain       — LangChain 1.x middleware, LangGraph store, retriever, tools, chat history
 ```
 
@@ -53,7 +54,7 @@ Details: `CONTRIBUTING.md`, "Making a change", "Reviewing and merging" and "Rele
                ←  @plur-ai/claw, @plur-ai/opencode    (peer + dependency, workspace:>=<floor> <1,
                                                         published as the range >=<floor> <1;
                                                         release.sh sets <floor> to the released core)
-               ←  @plur-ai/dsh                         (dependency only, same range)
+               ←  @plur-ai/dsh, @plur-ai/langchain     (dependency only, same range)
 ```
 
 MCP and CLI depend on core via `workspace:*`. The plugins are on their own version tracks, so they depend on core by range, and `release.sh` checks that range against every core release (#1831; see RELEASING.md). **Claw imports from core's built dist, not source** — after changing core, rebuild before running claw tests:
@@ -106,6 +107,10 @@ line (`0.1.0-rc.6`); that dependency moves on its own, dsh's version does not.
 
 - `packages/opencode/package.json`
 - `packages/opencode/src/version.ts` — `OPENCODE_PLUGIN_VERSION` (index.ts imports it; version-parity.test.ts guards the pair)
+
+**langchain (JavaScript)** (at the release version, no override flag):
+
+- `packages/langchain-js/package.json` (`packages/langchain` is the Python package)
 
 **ui — no track, not published.** `packages/ui` is `private: true`. The memory
 viewer is the pages behind `plur ui` and `/plur-memory`, not a library anyone

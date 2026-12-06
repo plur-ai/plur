@@ -81,6 +81,15 @@ node -e "import('@plur-ai/core').then(m => { if (!m.PostgresAdapter) { console.e
 node -e "import('@plur-ai/core/testing').then(m => { if (typeof m.runPrimaryStoreContract !== 'function') { console.error('no runPrimaryStoreContract'); process.exit(1) } })" \
   && ok "@plur-ai/core/testing exports the store contract kit" || bad "core/testing import"
 
+# @plur-ai/langchain, alone in an empty folder with the LangChain packages npm
+# picks for its peers: it loads, an agent answers, and the process ends.
+( cd "$ROOT/packages/langchain-js" && pnpm pack --pack-destination "$WORK/tarballs" >/dev/null 2>&1 )
+mkdir -p "$WORK/langchain"
+( cd "$WORK/langchain" && echo '{ "private": true, "type": "module" }' > package.json \
+  && npm install --silent --no-audit --no-fund "$WORK"/tarballs/plur-ai-core-*.tgz "$WORK"/tarballs/plur-ai-langchain-*.tgz >/dev/null 2>&1 \
+  && cp "$ROOT/scripts/smoke-langchain.mjs" smoke.mjs && PLUR_DISABLE_EMBEDDINGS=1 node smoke.mjs ) \
+  && ok "@plur-ai/langchain runs in a LangChain agent" || bad "@plur-ai/langchain"
+
 say "4. End-to-end against the default YAML store"
 cat > yaml-smoke.mjs <<'JS'
 import { mkdtempSync, rmSync } from 'node:fs'
