@@ -4186,7 +4186,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             // `discovery: false` (createServer) sends no /me at all.
             const background = serverEndpointKeys(plur)
             const endpoints = plur._distinctRemoteEndpoints()
-            const legacy = isDiscoveryEnabled(plur) ? endpoints.filter(e => !background.has(normalizeEndpointUrl(e.url))) : []
+            const legacy = isDiscoveryEnabled(plur) ? endpoints.filter(e => !background.has(normalizeEndpointUrl(e.url)) && !plur._withholdsServer(e.url)) : []
             const discoveries = legacy.length === 0 ? []
               : legacy.length === endpoints.length
               ? await plur.discoverRemoteScopes({ timeoutMs: 3000 })

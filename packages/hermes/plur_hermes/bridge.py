@@ -157,6 +157,30 @@ def _flag_value(name: str, value: str) -> str:
     return value
 
 
+class PlurMemoryOffError(PlurBridgeError):
+    """Memory is off in the folder the CLI ran in, so it did nothing (not a failure).
+
+    ``code`` is the CLI's: ``folder-off``, ``folder-undecided``,
+    ``folder-map-unreadable`` or ``folder-unresolved``.
+    """
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _memory_off(stdout: str | None) -> "PlurMemoryOffError | None":
+    """The CLI's folder refusal (``{"success": false, "code": "folder-…"}``), or None."""
+    try:
+        payload = json.loads(stdout or "")
+    except ValueError:
+        return None
+    code = payload.get("code") if isinstance(payload, dict) else None
+    if not isinstance(code, str) or not code.startswith("folder-"):
+        return None
+    return PlurMemoryOffError(f"PLUR memory is off here: {payload.get('error') or code}", code)
+
+
 class PlurLockError(PlurBridgeError):
     """Raised when the CLI cannot acquire the engram-store write lock.
 
@@ -442,6 +466,9 @@ class PlurBridge:
             return json.loads(result.stdout) if result.stdout.strip() else {"results": [], "count": 0}
 
         if result.returncode != 0:
+            off = _memory_off(result.stdout)
+            if off is not None:
+                raise off
             error_text = (result.stderr or "") + (result.stdout or "")
             clean_msg = _extract_cli_error_message(result.stderr, result.stdout)
             if _is_lock_failure(error_text):

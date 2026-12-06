@@ -54,7 +54,8 @@ function cli(args: string[], input?: unknown, cwd: string = repo): { stdout: str
 }
 
 function seed(): void {
-  const r = cli(['learn', CODEWORD, '--json'])
+  // From the home folder: the repository is undecided in these tests.
+  const r = cli(['learn', CODEWORD, '--json'], undefined, dir)
   expect(r.status, r.stderr).toBe(0)
 }
 

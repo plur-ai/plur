@@ -1,4 +1,4 @@
-import { Plur, recordEvent, flushIfNeeded, extractSelfReportedLearnings } from '@plur-ai/core'
+import { Plur, escapedText, folderMapProblem, folderMapProblemText, recordEvent, flushIfNeeded, extractSelfReportedLearnings } from '@plur-ai/core'
 import { CLAW_VERSION } from './version.js'
 import { createHash } from 'node:crypto'
 import type { LearnContext } from '@plur-ai/core'
@@ -77,6 +77,8 @@ export interface PlurContextEngineOptions {
   auto_learn?: boolean
   auto_capture?: boolean
   injection_budget?: number
+  /** The agent's workspace: where the folder map turns it off, the engine does nothing. */
+  folder?: string
 }
 
 export class PlurContextEngine implements ContextEngine {
@@ -114,6 +116,32 @@ export class PlurContextEngine implements ContextEngine {
     this.plur = new Plur({ path: options?.path })
   }
 
+  /**
+   * Why memory is paused for `folder` (the agent's workspace), or null.
+   * Paused when the folder map cannot be read, or turns the workspace off;
+   * read on every call, so a change applies at once. A workspace nobody
+   * decided about works: installing the plugin for it is the decision, and
+   * OpenClaw has no way to show the folder question.
+   */
+  paused(folder: string | undefined = this.options.folder): string | null {
+    const root = this.plur.storageRoot
+    let why: string | null = null
+    try {
+      const problem = folderMapProblem(root)
+      if (problem) why = folderMapProblemText(problem, root)
+      else if (folder && this.plur.resolveFolderPolicy(folder, { readOnly: true }).mode === 'off') {
+        why = `PLUR memory is off in this workspace (${escapedText(folder)}): your folder map turns it off, so nothing was read from or ` +
+          'written to memory. Only the user can turn it back on, from a terminal (plur folders list shows the entry).'
+      }
+    } catch (err) {
+      why = `PLUR memory is off here: the folder decision could not be looked up (${escapedText((err as Error)?.message ?? String(err))}).`
+    }
+    if (why !== null && why !== this.pausedSaid) console.error(`[plur-claw] ${why}`)
+    this.pausedSaid = why
+    return why
+  }
+  private pausedSaid: string | null = null
+
   /** Bootstrap: inject relevant engrams for the session */
   async bootstrap(params: {
     sessionId: string
@@ -139,7 +167,7 @@ export class PlurContextEngine implements ContextEngine {
     message: AgentMessage
     isHeartbeat?: boolean
   }): Promise<IngestResult> {
-    if (params.isHeartbeat) return { ingested: false }
+    if (params.isHeartbeat || this.paused()) return { ingested: false }
 
     try {
       // Track messages for afterTurn
@@ -192,7 +220,7 @@ export class PlurContextEngine implements ContextEngine {
 
       // Inject relevant engrams (hybrid: BM25 + embeddings when available)
       let injection = null
-      if (task) {
+      if (task && !this.paused()) {
         const scope = this._scopeOf(params.sessionKey) || undefined
         // #2001: config.yaml `injection_budget` unless the engine was given
         // its own. Pins with EVERY block: assemble() rebuilds the memory
@@ -240,7 +268,7 @@ export class PlurContextEngine implements ContextEngine {
       const key = params.sessionKey || params.sessionId
       const messages = this.sessionMessages.get(key) || []
 
-      if (this.options.auto_learn && messages.length > 0) {
+      if (this.options.auto_learn && !this.paused() && messages.length > 0) {
         const learnings = extractLearnings(messages)
         for (const candidate of learnings) {
           if (candidate.confidence >= 0.7) {
@@ -278,7 +306,7 @@ export class PlurContextEngine implements ContextEngine {
     isHeartbeat?: boolean
     tokenBudget?: number
   }): Promise<void> {
-    if (params.isHeartbeat) return
+    if (params.isHeartbeat || this.paused()) return
 
     try {
       const newMessages = params.messages.slice(params.prePromptMessageCount)

@@ -30,7 +30,13 @@ Docs: https://plur.ai · https://github.com/plur-ai/plur
 
 async function runPacks(): Promise<void> {
   const plurPath = process.env.PLUR_PATH ?? join(homedir(), '.plur')
-  const { Plur } = await import('@plur-ai/core')
+  const { Plur, memoryRefusal } = await import('@plur-ai/core')
+  // The folder decision, as for `plur packs`: only listing works everywhere.
+  const refusal = process.argv[3] === 'list' ? null : memoryRefusal({ root: plurPath })
+  if (refusal) {
+    process.stderr.write(refusal.message + '\n')
+    process.exit(1)
+  }
   const { packsCommand } = await import('./packs-cli.js')
   const plur = new Plur({ path: plurPath })
 

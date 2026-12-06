@@ -609,6 +609,22 @@ anchors:
       flush.
     tests:
       - packages/core/test/formal-persistence-outbox-order.test.ts::cycles are appended in input order, never dropped
+  packages/core/src/memory-gate.ts#commandFolderPolicy:
+    kind: guarantee
+    rule: A command takes the strictest folder decision over its physical folder and a $PWD that names the same folder.
+    tests:
+      - packages/cli/test/off-folder-cli.test.ts::a subfolder, a link and a logical path into the folder are off too
+      - packages/cli/test/off-folder-cli.test.ts::$PWD can only make the answer stricter
+  packages/core/src/memory-gate.ts#memoryRefusal:
+    kind: guarantee
+    rule: >-
+      A memory command is refused, changing and dialling nothing, where memory is off, where nobody decided and no owner
+      is at a terminal, and everywhere while the folder map cannot be read.
+    tests:
+      - packages/cli/test/off-folder-cli.test.ts::every memory command refuses, changes nothing and dials nothing
+      - packages/cli/test/off-folder-cli.test.ts::without a terminal every memory command refuses with the question, and changes nothing
+      - packages/cli/test/off-folder-cli.test.ts::every memory command refuses, naming the line and the repair command, in every folder
+      - packages/cli/test/off-folder-cli.test.ts::naming another store does not get around it
   packages/core/src/owner-gate.ts#checkOwnerTerminal:
     kind: guarantee
     rule: >-

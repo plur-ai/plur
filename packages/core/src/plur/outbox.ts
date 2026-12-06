@@ -893,6 +893,11 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       if (outbox.store_changed && !sameServerCorrected(outbox.target_url, storeEntry.url!)) {
         return { skip: 'failed', warning: `${engram.id}: NOT pushed — it was queued for another server than the one "${outbox.target_scope}" now belongs to` }
       }
+      // This folder sends that server nothing on its own. Its saves wait for
+      // a flush from another folder; an explicit flush or upload sends them.
+      if (!force && !upload && this._withholdsServer(storeEntry.url!)) {
+        return { skip: 'skipped', warning: `${storeEntry.url}: skipped — this folder is not one its server is contacted from (it does not list this repository, or the folder's .plur.yaml is not trusted). Queued engrams stay queued; \`plur outbox --flush\` sends them now.` }
+      }
       // Consult the per-host breaker the recall leg maintains, so N queued engrams for a down host do not cost N
       // timeouts per session start; skipped engrams stay queued. Use `remoteHealthStatePath()` (from `paths.root`),
       // NOT `remoteHealthPath()` (from PLUR_PATH), so both legs share one reachability opinion.
@@ -1058,6 +1063,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         failed++
         continue
       }
+      if (!force && this._withholdsServer(storeEntry.url!)) { deferred++; continue }
       const driver = this._getRemoteDriver({ url: storeEntry.url!, token: storeEntry.token, scope: storeEntry.scope })
       try {
         await driver.removeIdempotent(entry.server_id)

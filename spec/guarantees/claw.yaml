@@ -1,4 +1,11 @@
 anchors:
+  packages/claw/src/context-engine.ts#PlurContextEngine.paused:
+    kind: guarantee
+    rule: >-
+      Where the folder map turns the OpenClaw workspace off, or cannot be read, the plugin reads, learns and captures
+      nothing.
+    tests:
+      - "packages/claw/test/folder-off.test.ts::%s: nothing is read, learned or captured, and the log says why once"
   packages/claw/src/context-engine.ts#MAX_TRACKED_SESSIONS:
     kind: guarantee
     rule: "Per-session state (scope, message buffer, learned set) stays bounded in a long-lived gateway; the least recently used sessions are dropped first."

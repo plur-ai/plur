@@ -6,9 +6,7 @@ import {
   resolveFolderPolicy,
   loadGitScopeSources,
   workspaceFolderScope,
-  folderMapProblem,
   coversHomeOrRoot,
-  type FolderMapProblem,
   folderAskOnce as coreFolderAskOnce,
   type FolderAskOptions as CoreFolderAskOptions,
   remoteOnlySessionLine,
@@ -16,8 +14,9 @@ import {
   type FolderPolicy,
   type Plur,
   type RemoteOnlyStatus,
+  commandFolderPolicy,
+  mergeWithheld,
   folderEscapedPath,
-  plurCommand,
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 
@@ -47,7 +46,7 @@ export {
 
 /** The PLUR home the hooks read the map from: `--path`, else PLUR_PATH, else ~/.plur. */
 export function plurRoot(flags?: { path?: string }): string {
-  return flags?.path ?? process.env.PLUR_PATH ?? join(homedir(), '.plur')
+  return flags?.path || process.env.PLUR_PATH || join(homedir(), '.plur')
 }
 
 /**
@@ -55,9 +54,10 @@ export function plurRoot(flags?: { path?: string }): string {
  * or null. `what` says what the command would do with memory there. A folder
  * map that cannot be read does not refuse the command.
  */
-export function remoteOnlyCommandRefusal(flags: { path?: string } | undefined, what: string, cwd: string = process.cwd()): string | null {
+export function remoteOnlyCommandRefusal(flags: { path?: string } | undefined, what: string): string | null {
+  let cwd: string
   let policy: FolderPolicy
-  try { policy = resolveFolderPolicy(cwd, { root: plurRoot(flags), readOnly: true }) } catch { return null }
+  try { ({ dir: cwd, policy } = commandFolderPolicy(d => resolveFolderPolicy(d, { root: plurRoot(flags), readOnly: true }))) } catch { return null }
   if (policy.mode !== 'remote-only') return null
   return `This folder (${folderEscapedPath(cwd)}) is remote-only: its memory lives only on the team server. ${what}, so nothing was done. ` +
     'Run it outside the remote-only folder.'
@@ -178,6 +178,11 @@ export interface CursorWorkspaceDecision {
 /** Off, decided here because the workspace could not be read: no scope, no question, no memory. */
 const WORKSPACE_UNKNOWN: FolderPolicy = { mode: 'off', remoteAllowed: false, source: 'default' }
 
+/** True when the decision could not be read: no memory, and a notice instead of the question. */
+function isUnreadable(policy: FolderPolicy): boolean {
+  return policy.reason === 'malformed-map' || policy.reason === 'resolver-error'
+}
+
 /** True for the home folder, a folder above it or a filesystem root (an error counts as true). */
 function coversHome(dir: string): boolean {
   try { return coversHomeOrRoot(dir) } catch { return true }
@@ -249,12 +254,12 @@ export function cursorHookFolder(
     .filter(r => !coversHome(r.path))
     .map(r => ({ ...r, policy: hookFolderPolicy(r.path, flags) }))
   const existingAskable = askable.filter(r => r.real !== null)
-  // A map that cannot be read decides nothing for any root: off, as MCP
-  // refuses, and every root's generated rule is removed.
+  // A map that cannot be read decides nothing for any root: no memory, as
+  // over MCP, every root's generated rule is removed, and the session start
+  // shows the notice that names the line and the repair command.
   const allKnownRoots = [...new Set(roots.flatMap(r => r.real ? [r.real] : []))]
-  if (askable.some(r => r.policy.reason === 'malformed-map' || r.policy.reason === 'resolver-error')) {
-    return { dir: firstDir, policy: WORKSPACE_UNKNOWN, cleanupDirs: allKnownRoots }
-  }
+  const unreadable = askable.find(r => isUnreadable(r.policy))
+  if (unreadable) return { dir: firstDir, policy: unreadable.policy, cleanupDirs: allKnownRoots }
   const ask = askable.find(r => r.policy.mode === 'ask')
   if (ask) {
     const dir = ask.real ?? existingAskable[0]?.real ?? null
@@ -283,7 +288,7 @@ export function cursorHookFolder(
   const dir = inCwd ?? pool[0] ?? null
   const policy = dir ? hookFolderPolicy(dir, flags) : null
   // A map that cannot be read decides nothing: off, as MCP refuses (fail safe).
-  if (!policy || policy.reason === 'malformed-map' || policy.reason === 'resolver-error') return { dir, policy: WORKSPACE_UNKNOWN, cleanupDirs: allKnownRoots }
+  if (!policy || isUnreadable(policy)) return { dir, policy: policy ?? WORKSPACE_UNKNOWN, cleanupDirs: allKnownRoots }
   // remote-only is kept as it is, never turned into `on`: memory
   // there lives only on the team server. Any root that is remote-only makes
   // the workspace remote-only (fail closed), from the output folder's own
@@ -312,7 +317,8 @@ export function cursorHookFolder(
   const git = defaults.every(d => gitKey(d) === gitKey(defaults[0])) ? defaults[0]
     : defaults.some(Boolean) ? { kind: 'unknown' as const, reason: 'ambiguous-mapping' as const } : undefined
   const { scope: _own, ...ownRest } = on
-  const rest = { ...ownRest, git }
+  const withheld = mergeWithheld(roots.map(r => hookFolderPolicy(r.real ?? r.given, flags).withheld))
+  const rest = { ...ownRest, git, withheld }
   return { dir, policy: scope ? { ...rest, scope } : { ...rest, ...(on.scope ? { remoteAllowed: false } : {}) } }
 }
 
@@ -324,10 +330,14 @@ export function cursorHookFolder(
  * closed as off. Deciding from the first root alone let root order choose
  * whether a folder the user turned off received memory. Null when there is
  * no workspace (no list, or an empty one): the install is the opt-in, as
- * before.
+ * before, unless the folder map cannot be read.
  */
 export function agyHookFolder(workspacePaths: unknown, flags?: { path?: string }): CursorWorkspaceDecision | null {
-  if (!Array.isArray(workspacePaths) || workspacePaths.length === 0) return null
+  if (!Array.isArray(workspacePaths) || workspacePaths.length === 0) {
+    // No folder to decide about; a broken map still pauses memory.
+    const here = hookFolderPolicy(process.cwd(), flags)
+    return isUnreadable(here) ? { dir: process.cwd(), policy: here } : null
+  }
   return cursorHookFolder({ workspace_roots: workspacePaths }, flags, agyRootPath)
 }
 
@@ -353,52 +363,26 @@ export interface FolderReadContext {
 }
 
 /**
- * The remote side of `plur recall` / `plur inject` in `cwd` (local memory is always read), by the MCP rule:
- *  - broken folder map: no store contacted, whatever `--scope` says; one stderr note names the repair command;
- *  - `off`: no store contacted, whatever `--scope` says;
- *  - undecided: none for an unscoped read; explicit `--scope` is honoured (home, above home and filesystem roots
- *    are never undecided);
+ * The remote side of `plur recall` / `plur inject` in `cwd`. Where memory is
+ * off, undecided for an agent, or the folder map is broken, the command was
+ * refused before it got here (lib/command-access.ts); a decision that changed
+ * since contacts no store.
+ *  - undecided (the owner at a terminal): no store for an unscoped read; an explicit `--scope` is honoured
+ *    (home, above home and filesystem roots are never undecided);
  *  - `on`: explicit `--scope` wins; else the folder's scope is the dialing context (not a filter).
  */
 export function folderReadContext(plur: Plur, explicitScope: string | undefined, cwd: string = process.cwd()): FolderReadContext {
-  const root = plur.storageRoot
-  let problem: FolderMapProblem | null
-  try { problem = folderMapProblem(root) } catch (err) {
-    problem = { file: join(root, 'folders.yaml'), problem: `could not be checked (${(err as Error)?.message ?? err})`, fixable: false }
-  }
-  if (problem) return brokenMap(problem, root)
   let dir: string
   try { dir = realpathSync.native(cwd) } catch { dir = cwd }
-  let mode: FolderPolicy['mode']
-  try { mode = plur.resolveFolderPolicy(dir).mode } catch (err) {
-    return brokenMap({ file: join(root, 'folders.yaml'), problem: `could not be applied to ${JSON.stringify(dir)} (${(err as Error)?.message ?? err})`, fixable: false }, root)
-  }
-  if (mode === 'off') return { remote: false }
-  if (mode === 'ask') {
-    let wide = false
-    try { wide = coversHomeOrRoot(dir) } catch { wide = false }
-    if (!wide && !explicitScope) return { remote: false }
-    return {}
-  }
+  let policy: FolderPolicy
+  try { policy = plur.resolveFolderPolicy(dir) } catch { return { remote: false } }
+  if (policy.mode === 'off' || isUnreadable(policy)) return { remote: false }
+  if (policy.mode === 'ask') return !explicitScope && !coversHome(dir) ? { remote: false } : {}
   if (explicitScope) return {}
   const scope = workspaceFolderScope([cwd], d => plur.resolveFolderPolicy(d))
   if (scope === null) return {}
   plur.setSessionScope(scope, { session: CLI_FOLDER_SESSION })
   return { session: CLI_FOLDER_SESSION }
-}
-
-/** The stderr note for a broken map on a CLI read, and no remote leg. */
-function brokenMap(problem: Pick<FolderMapProblem, 'file' | 'problem' | 'fixable' | 'line'>, root: string): FolderReadContext {
-  const cmd = plurCommand(['folders', 'repair'], { store: root }) ?? 'plur folders repair (with --path naming your store)'
-  const fix = problem.fixable
-    ? `Run \`${cmd}\` to see the problem and repair it (it asks first).`
-    : `\`${cmd}\` cannot fix it automatically: fix ${problem.line !== undefined ? `line ${problem.line}` : 'the file'} by hand (\`${cmd}\` re-checks it).`
-  try {
-    process.stderr.write(
-      `[plur] The folder map ${problem.file} ${problem.problem}. Until it is fixed, no team memory is used: ` +
-      `this command read only the memory on this machine. ${fix}\n`)
-  } catch { /* a note never fails the read */ }
-  return { remote: false }
 }
 
 /** True when a SessionStart payload says the session was resumed. */

@@ -66,6 +66,28 @@
 - **An injection that was not used is not counted.** When a prompt hook falls
   back to keyword search, the abandoned search records nothing (#1394), so
   receipt and status counts can be lower than before.
+### Folders
+
+- **Where memory is off, the `plur` command does nothing either.** Every
+  command that reads, writes or moves memories refuses in an off folder and
+  prints the command that turns memory on. It used to keep printing what is on
+  this machine. `folders`, `status`, `doctor`, `init`, `stores`, `verify`,
+  `login` and the other settings commands keep working.
+- **In a folder nobody decided about, an agent or a script gets the folder
+  question instead of memory.** You at a terminal work as before, and so does
+  everything run from the home folder.
+  **After upgrading:** a script or CI job that uses `plur` (or the Python SDK)
+  needs its folder turned on once: `plur folders set <folder> --on`.
+- **A `folders.yaml` that cannot be read pauses memory everywhere**, with the
+  line and `plur folders repair` in the message: the `plur` command, the Cursor
+  and Antigravity hooks and the OpenClaw plugin now do this too.
+- **The Python SDK and the Hermes plugin say "memory is off here"**
+  (`PlurMemoryOffError`) instead of "exited with code 1".
+- **A company server gets nothing from a repository it does not list**, also
+  with `dial: always` and also when the call names a personal scope (#1716).
+  Queued saves wait for another folder. Naming the team scope still works.
+- **A cloned repository's untrusted `.plur.yaml` gets no team server dialled.**
+- `plur import --path <file>` works without `--store` again.
 
 ### Team servers
 

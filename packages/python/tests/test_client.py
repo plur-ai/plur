@@ -6,6 +6,7 @@ have ``plur`` on ``PATH``. The not-installed test runs everywhere.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -28,6 +29,14 @@ requires_cli = pytest.mark.skipif(
 )
 
 
+def _store() -> str:
+    """A fresh store whose folder map says memory is on in the folder this test runs in (no terminal here)."""
+    d = tempfile.mkdtemp(prefix="plur-pytest-")
+    here = json.dumps(os.path.realpath(os.getcwd()))
+    Path(d, "folders.yaml").write_text(f"version: 1\nfolders:\n  - path: {here}\n    plur: on\n")
+    return d
+
+
 @requires_cli
 def test_learn_status_roundtrip():
     # Was ``test_learn_recall_status_roundtrip``. The recall assertion that used
@@ -37,7 +46,7 @@ def test_learn_status_roundtrip():
     # lives, honestly, in ``test_recall_finds_semantic_match`` (a query with no
     # lexical overlap). This test keeps only the learn + status legs, which are
     # genuinely green.
-    d = tempfile.mkdtemp(prefix="plur-pytest-")
+    d = _store()
     try:
         plur = Plur(path=d)
         eng = plur.learn(
@@ -70,7 +79,7 @@ def test_learn_status_roundtrip():
 # test_recall_hybrid_returns_results.
 @requires_cli
 def test_recall_lexical_miss_hybrid_hit():
-    d = tempfile.mkdtemp(prefix="plur-pytest-")
+    d = _store()
     try:
         plur = Plur(path=d)
         plur.learn("deploy with blue-green never in-place", type="architectural")
@@ -91,7 +100,7 @@ def test_recall_lexical_miss_hybrid_hit():
 # plur_hermes/bridge.py), so recall() returns [] on a no-match instead of raising.
 @requires_cli
 def test_recall_empty_returns_list():
-    d = tempfile.mkdtemp(prefix="plur-pytest-")
+    d = _store()
     try:
         plur = Plur(path=d)
         plur.learn("deploy with blue-green never in-place", type="architectural")
@@ -105,7 +114,7 @@ def test_recall_empty_returns_list():
 
 @requires_cli
 def test_inject_returns_sections():
-    d = tempfile.mkdtemp(prefix="plur-pytest-")
+    d = _store()
     try:
         plur = Plur(path=d)
         plur.learn("deploy with blue-green never in-place", type="architectural")
@@ -127,7 +136,7 @@ def test_recall_hybrid_returns_results():
     # ever dropped from recall_hybrid this assertion would fail (or raise) —
     # which is exactly what makes it non-vacuous. recall_hybrid() does NOT pass
     # --fast, so it genuinely runs hybrid and this is green today.
-    d = tempfile.mkdtemp(prefix="plur-pytest-")
+    d = _store()
     try:
         plur = Plur(path=d)
         plur.learn("deploy with blue-green never in-place", type="architectural")

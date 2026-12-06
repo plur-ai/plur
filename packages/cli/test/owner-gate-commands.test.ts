@@ -94,6 +94,8 @@ async function seeded(): Promise<string> {
   config('request')
   const e = await store().learn('Never push to main')
   store().setFolder(join(base, 'tmp'), { mode: 'off' })
+  // Memory is on in the work folder, so a refusal below is the owner check's.
+  store().setFolder(work, { scope: 'global' })
   return e.id
 }
 

@@ -1,5 +1,6 @@
 import { readSync } from 'fs'
 import { type GlobalFlags } from '../plur.js'
+import { hookFolderOn, payloadDir } from '../lib/folder-gate.js'
 import { detectCorrectionPrompt as detectCorrection } from '@plur-ai/core'
 
 /**
@@ -51,7 +52,7 @@ function readStdinRaw(): string {
   }
 }
 
-export async function run(_args: string[], _flags: GlobalFlags): Promise<void> {
+export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
   const raw = readStdinRaw()
   if (!raw.trim()) return
 
@@ -64,6 +65,8 @@ export async function run(_args: string[], _flags: GlobalFlags): Promise<void> {
 
   const reminder = correctionReminder(String(data.prompt ?? data.user_message ?? ''))
   if (!reminder) return
+  // Silent unless the folder map says on: there is nothing to save to.
+  if (!hookFolderOn(payloadDir(data), flags)) return
 
   const output = {
     hookSpecificOutput: {
