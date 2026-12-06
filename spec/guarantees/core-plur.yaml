@@ -1156,6 +1156,13 @@ anchors:
     rule: Only the writer that took a push claim can release it; another instance in the same process cannot remove it.
     tests:
       - packages/core/test/outbox-claim-ownership.test.ts::another instance in the same process cannot remove the claim
+  packages/core/src/plur/outbox.ts#outboxMethods._wireSupersedes:
+    kind: guarantee
+    rule: A correction of our memory never replaces a memory the server already had from somebody else.
+    tests:
+      - >-
+        packages/core/test/outbox-withdrawn.test.ts::a memory the server already had (answered to a %s) is not replaced
+        by a correction of ours
   packages/core/src/plur/outbox.ts#patterns:
     kind: guarantee
     rule: >-

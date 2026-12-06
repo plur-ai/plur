@@ -24,8 +24,8 @@ import { isSharedScope } from '../scope-util.js'
 import type { SecretMatch } from '../secrets.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
 import type { RowsSeen } from './outbox.js'
-import { correctsDelivered, freezeBody, holdsMarkedRow, markSend, recordAttempt, textHash, unmarkSend, type QueuedWrite } from '../outbox-write.js'
-import { classifyRemoteFailure, FAILURE_POLICY } from '../remote-failure.js'
+import { correctsDelivered, freezeBody, holdsMarkedRow, markSend, recordAttempt, textHash, unmarkSend, withdrawUnheard, type QueuedWrite } from '../outbox-write.js'
+import { classifyRemoteFailure, FAILURE_POLICY, mayHaveStored } from '../remote-failure.js'
 import { DRAFT_CAPABILITY, DraftNotAcceptedError, normalizeEndpointUrl, RemoteAbortedError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
 import { autoSummary } from '../summary.js'
 import type { TensionPair } from '../tensions.js'
@@ -440,7 +440,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
               serverId = answer.id
               maybeTheirs = answer.deduplicated === true && !answer.by_key
               this._noteSeenOnServer([{ id: serverId, scope: engram.scope }])
-              if (write) this._noteDelivered(engram.id, serverId, write.target_url)
+              if (write) this._noteDelivered(engram.id, serverId, write.target_url, maybeTheirs)
               pushed = true
               this._noteRemoteWriteSucceeded(remoteDriver.endpointUrl)
             } catch (err) {
@@ -459,6 +459,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                   recordAttempt(target.structured_data._outbox, classifyRemoteFailure(err), now, attemptedTokenFp, remoteDriver.endpointUrl)
                   target.structured_data._outbox.last_error = (err as Error).message
                   // Incremental write: only the outbox bookkeeping changed.
+                  await this._updateEngrams(fresh, [target as Engram])
+                } else if (target && write && mayHaveStored(classifyRemoteFailure(err))
+                  && withdrawUnheard(target, { url: write.target_url, scope, key: pushKey, text: textHash(engram.statement) }, now)) {
                   await this._updateEngrams(fresh, [target as Engram])
                 }
               })

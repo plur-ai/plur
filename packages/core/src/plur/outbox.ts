@@ -10,10 +10,10 @@ import { orderBySupersedes } from '../outbox-order.js'
 import { outboxFileProblem } from '../outbox-store.js'
 import {
   addressCorrected, correctAlso, correctsDelivered, freezeBody, frozenBody, hasOpenSends, holdsMarkedRow, markSend, openSends, recordAttempt, removalIds,
-  reviseWrite, sameServer, sameServerCorrected, sendsSameBody, settleRemoval, textHash, unmarkSend, withdrawForPrivate, withoutContent,
+  reviseWrite, sameServer, sameServerCorrected, sendsSameBody, settleRemoval, textHash, unmarkSend, withdrawForPrivate, withdrawUnheard, withoutContent,
   type QueuedWrite, type Removal, type WireEdges,
 } from '../outbox-write.js'
-import { classifyRemoteFailure, FAILURE_POLICY, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
+import { classifyRemoteFailure, FAILURE_POLICY, mayHaveStored, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import {
@@ -117,7 +117,7 @@ export interface OutboxMethods {
 
   /** Read the persisted local→server map. Never throws; `{}` on any problem. */
   /** @internal */
-  _readOutboxIdMap(): Record<string, { server_id: string; url: string; at: number }>
+  _readOutboxIdMap(): Record<string, { server_id: string; url: string; at: number; shared?: true }>
 
   /**
    * Persist local→server mappings recorded during a flush. Never throws.
@@ -129,7 +129,7 @@ export interface OutboxMethods {
    * resolved within a flush or two of the target.
    */
   /** @internal */
-  _writeOutboxIdMap(entries: Record<string, { server_id: string; url: string; at: number }>): void
+  _writeOutboxIdMap(entries: Record<string, { server_id: string; url: string; at: number; shared?: true }>): void
 
   /**
    * Sync engrams to git AND refresh the derived index from YAML.
@@ -306,11 +306,11 @@ export interface OutboxMethods {
    * gave it; `serverKnows` are the ids passed through when the write was saved.
    */
   /** @internal */
-  _wireSupersedes(engram: Engram, url: string, rows: readonly Engram[], opts?: { idMap?: Record<string, { server_id: string; url: string; at: number }>; keepUnknown?: boolean; serverKnows?: string[] }): WireEdges
+  _wireSupersedes(engram: Engram, url: string, rows: readonly Engram[], opts?: { idMap?: Record<string, { server_id: string; url: string; at: number; shared?: true }>; keepUnknown?: boolean; serverKnows?: string[] }): WireEdges
 
-  /** Remember the server's id for a write just delivered, for the corrections that name it. */
+  /** Remember the server's id for a write just delivered, for the corrections that name it. `shared`: it named a memory it already had. */
   /** @internal */
-  _noteDelivered(id: string, serverId: string, url: string): void
+  _noteDelivered(id: string, serverId: string, url: string, shared: boolean): void
 
   /** Change a queued write's entry on disk, under the lock, while it is still queued under `key`. Null: another writer changed it. */
   /** @internal */
@@ -504,17 +504,17 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     } catch { /* best effort */ }
   },
 
-  _readOutboxIdMap(): Record<string, { server_id: string; url: string; at: number }> {
+  _readOutboxIdMap(): Record<string, { server_id: string; url: string; at: number; shared?: true }> {
     try {
       const raw = JSON.parse(fs.readFileSync(this.outboxIdMapPath(), 'utf8')) as unknown
       if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        return raw as Record<string, { server_id: string; url: string; at: number }>
+        return raw as Record<string, { server_id: string; url: string; at: number; shared?: true }>
       }
     } catch { /* absent or corrupt — a cache miss, not an error */ }
     return {}
   },
 
-  _writeOutboxIdMap(entries: Record<string, { server_id: string; url: string; at: number }>): void {
+  _writeOutboxIdMap(entries: Record<string, { server_id: string; url: string; at: number; shared?: true }>): void {
     try {
       const ids = Object.keys(entries)
       if (ids.length > OUTBOX_ID_MAP_MAX) {
@@ -1204,6 +1204,14 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       try {
         for (const id of removalIds(entry)) { await remove(id); done.ids.push(id) }
         if (entry.sends?.length) {
+          // A request that may still carry it is on the wire: "not there" would
+          // prove nothing yet. The claim is held for as long as that lasts.
+          if (this._outboxClaimUntil(row.id, Date.now())) {
+            retireOutcome.set(row.id, { done, note: () => {} })
+            if (removed) metadataDirty = true
+            deferred++
+            continue
+          }
           // Only a row stored under one of our keys is ours to remove.
           const found = await driver.findWrites(entry.sends)
           for (const id of found.ours) await remove(id)
@@ -1236,6 +1244,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     /** Pushes the server answered with a memory it already had. */
     const maybeTheirs = new Set<string>()
     const sentText = new Map<string, string>()
+    /** Sends that got no usable answer. */
+    const unheard = new Map<string, Parameters<typeof withdrawUnheard>[1]>()
     // A configuration-only server replacement changes the endpoint, not the
     // queued write. Keep its admitted identity separate from the actual
     // receipt endpoint so acknowledgment cannot erase a newer queued write.
@@ -1463,7 +1473,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
 
       for (const t of outbox.dropped_edges ?? []) {
         expired_warnings.push(
-          `${engram.id}: supersedes ${t}, which lives only in the local store — that edge cannot be `
+          `${engram.id}: supersedes ${t}, which lives only in the local store, or which the server already had from somebody else — that edge cannot be `
           + `represented on ${storeEntry.url} and was dropped from the pushed copy. The local record keeps it.`,
         )
       }
@@ -1489,7 +1499,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         if (pushed?.id) {
           localToServer.set(engram.id, pushed.id)
           if (pushed.deduplicated && !pushed.by_key) maybeTheirs.add(engram.id)
-          persistedIdMap[engram.id] = { server_id: pushed.id, url: storeEntry.url!, at: Date.now() }
+          persistedIdMap[engram.id] = { server_id: pushed.id, url: storeEntry.url!, ...(maybeTheirs.has(engram.id) ? { shared: true as const } : {}), at: Date.now() }
           // Also in the seen-on-server record: the id map
           // is capped and lives under cache/, so it can drop this evidence.
           this._noteSeenOnServer([{ id: pushed.id, scope: outbox.target_scope }])
@@ -1518,6 +1528,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         // Replaces what the attempt before left: an older 403 must not keep
         // classifying an entry whose last attempt got no answer.
         change(engram, w => recordAttempt(w, failure, now.toISOString(), attemptedTokenFp, storeEntry.url))
+        if (mayHaveStored(failure)) unheard.set(engram.id, { url: storeEntry.url!, scope: outbox.target_scope, key: outbox.idempotency_key, text: textHash(engram.statement) })
         if (failure.kind === 'cut') {
           change(engram, w => { w.last_error = 'cut at the flush time budget before the remote answered — retried on the next flush' })
           metadataDirty = true
@@ -1629,6 +1640,11 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
             for (const c of changes.get(e.id) ?? []) if (ob.idempotency_key === c.key) c.apply(ob)
             return { ...e, structured_data: { ...(e as any).structured_data, _outbox: ob } } as Engram
           })
+          .map(e => {
+            const lost = unheard.get(e.id)
+            const row = { ...e }
+            return lost && withdrawUnheard(row, lost, retiredAt) ? row : e
+          })
           // Apply the removal outcomes to what is still to be removed.
           .map(e => {
             const r = retireOutcome.get(e.id)
@@ -1699,7 +1715,12 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     const idMap = opts.idMap ?? this._readOutboxIdMap()
     for (const t of targets) {
       const known = idMap[t]
-      if (known?.url !== undefined && sameServer(known.url, url)) { ids.push(known.server_id); continue }
+      if (known?.url !== undefined && sameServer(known.url, url)) {
+        // The server had that memory from somebody else: never replaced by a correction of ours.
+        if (known.shared) dropped.push(t)
+        else ids.push(known.server_id)
+        continue
+      }
       // Rows of other stores and packs are not this machine's own.
       const row = rows.find(e => e.id === t && (e as any)._storeScope === undefined && !(e as any)._pack)
       if (row && Plur._stillQueued(row)) return { ids, dropped, kept, waits_for: t }
@@ -1713,8 +1734,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     return { ids, dropped, kept }
   },
 
-  _noteDelivered(id: string, serverId: string, url: string): void {
-    this._writeOutboxIdMap({ ...this._readOutboxIdMap(), [id]: { server_id: serverId, url, at: Date.now() } })
+  _noteDelivered(id: string, serverId: string, url: string, shared: boolean): void {
+    this._writeOutboxIdMap({ ...this._readOutboxIdMap(), [id]: { server_id: serverId, url, ...(shared ? { shared: true as const } : {}), at: Date.now() } })
   },
 
   async _editQueuedWrite(id: string, key: string | undefined, edit: (write: QueuedWrite) => void): Promise<QueuedWrite | null> {
