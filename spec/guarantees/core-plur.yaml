@@ -1107,7 +1107,7 @@ anchors:
       stale snapshot is never written over the current row.
     lean:
       - PlurSpec/Outbox.lean:requeued_write_preserved
-  packages/core/src/plur/outbox.ts#merged:
+  packages/core/src/plur/outbox.ts#ob:
     kind: guarantee
     rule: >-
       Failure bookkeeping from a flush attempt never restores an old key onto a row that was re-queued as a different
