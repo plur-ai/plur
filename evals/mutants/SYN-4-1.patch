@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
+index a83c11b2..fcabfa41 100644
+--- a/packages/core/src/sync.ts
++++ b/packages/core/src/sync.ts
+@@ -338,7 +338,7 @@ function pushKeep(remoteType: SyncRemoteType): (e: EngramRecord) => boolean {
+   // A queued remote-only save is never committed or pushed, whatever the remote:
+   // history would keep it after delivery.
+   if (remoteType === 'shared') {
+-    return e => !isRemoteOnlyQueued(e) && isSharedScope(e?.scope ?? '') && (e?.visibility ?? 'private') !== 'private'
++    return e => !isRemoteOnlyQueued(e) && isSharedScope(e?.scope ?? '') // MUTANT: a shared-scope memory is pushed whatever its visibility
+   }
+   return e => !isRemoteOnlyQueued(e) && e?.scope !== 'local'
+ }
