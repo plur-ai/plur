@@ -105,11 +105,14 @@ export function parseGlobalFlags(rawArgv: string[]): {
  * same store — `import` with `--store` routes through createPlur precisely
  * so this stays true.
  */
-let lastInstance: Plur | null = null
+// On globalThis: the build gives the dispatcher and the commands a copy of
+// this module each, and both must see the one instance.
+const LAST = Symbol.for('@plur-ai/cli/last-instance')
+const shared = globalThis as { [LAST]?: Plur }
 
 /** The last Plur constructed in this process, or null if none was. */
 export function getLastPlurInstance(): Plur | null {
-  return lastInstance
+  return shared[LAST] ?? null
 }
 
 /**
@@ -149,7 +152,7 @@ export function resolveCliActor(env: NodeJS.ProcessEnv = process.env, stdinIsTTY
 
 export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; autoDiscover?: boolean }): Plur {
   const path = plurRoot(flags.path)
-  lastInstance = new Plur({
+  const lastInstance = shared[LAST] = new Plur({
     path,
     readonly: options?.readonly,
     actor: resolveCliActor(),
