@@ -1,0 +1,13 @@
+diff --git a/packages/claw/src/cli.ts b/packages/claw/src/cli.ts
+index 8bb76b17..8b7773db 100644
+--- a/packages/claw/src/cli.ts
++++ b/packages/claw/src/cli.ts
+@@ -82,7 +82,7 @@ export async function runForget(
+   const plur = new Plur({ path: plurPath })
+   // force: an explicit forget by the user, like `plur forget` and MCP plur_forget.
+   // Without it a memory saved several times only loses one count and stays active.
+-  await plur.forget(id, undefined, { force: true })
++  await plur.forget(id) // MUTANT: claw forget no longer forces
+   out(`Forgot: ${id}\n`)
+   return 0
+ }

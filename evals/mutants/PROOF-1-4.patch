@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/verify-chain.ts b/packages/core/src/verify-chain.ts
+index 17d11b81..26855b79 100644
+--- a/packages/core/src/verify-chain.ts
++++ b/packages/core/src/verify-chain.ts
+@@ -349,7 +349,7 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
+       // many unhashed events precede it. Only that exact count is accepted, so
+       // one slipped in later, before or after the checkpoint, is still a break.
+       const accepts = (event.data as { accepts_unchained?: unknown } | undefined)?.accepts_unchained
+-      if (recomputed === recorded && typeof accepts === 'number' && accepts === unchainedAfterChain) unaccepted = []
++      if (recomputed === recorded) unaccepted = [] // MUTANT: any checkpoint accepts events without a hash
+     }
+   }
+ 

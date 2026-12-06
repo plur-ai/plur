@@ -1,0 +1,13 @@
+diff --git a/packages/dsh/src/tools.ts b/packages/dsh/src/tools.ts
+index e8be8b33..9c161f8c 100644
+--- a/packages/dsh/src/tools.ts
++++ b/packages/dsh/src/tools.ts
+@@ -171,7 +171,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): Array<() => void> {
+           if (!(await writable(plur, 'forget'))) return false
+           // force: an explicit forget by the user, like `plur forget` and MCP plur_forget.
+           // Without it a memory saved several times only loses one count and stays active.
+-          await plur!.forget!(id, input?.reason === undefined ? undefined : String(input.reason), { scope, force: true })
++          await plur!.forget!(id, input?.reason === undefined ? undefined : String(input.reason), { scope }) // MUTANT: the dsh tool no longer forces
+           return true
+         })
+         return ok === true ? 'Retired.' : `Could not retire ${id} — the memory store did not accept the write.`
