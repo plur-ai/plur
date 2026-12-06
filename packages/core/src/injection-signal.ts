@@ -49,9 +49,11 @@ const CONTRADICTION_CUE =
  * Correction phrases anywhere in a sentence — constructions aimed at a prior
  * claim ("that is wrong", "is no longer true"), not a bare "is wrong", which
  * ordinary prose uses all the time ("check what is wrong with the deploy").
+ * "No longer needed" is often said of the replaced thing ("npm is no longer
+ * needed"), so its subject has to point back ("that rule is no longer needed").
  */
 const INLINE_CORRECTION =
-  /\b(?:(?:that|this|it)(?:'s| is| was) (?:wrong|incorrect|outdated|out of date|not true|not correct|not accurate|no longer (?:true|valid|correct|accurate|the case))|(?:is|was|are|were) no longer (?:true|valid|correct|accurate|the case|needed|required)|no longer (?:applies|holds)|not correct anymore)\b/
+  /\b(?:(?:that|this|it)(?:'s| is| was) (?:wrong|incorrect|outdated|out of date|not true|not correct|not accurate|no longer (?:true|valid|correct|accurate|the case))|(?:is|was|are|were) no longer (?:true|valid|correct|accurate|the case)|(?:(?:that|this)(?: \w+)?|it) (?:is|was) no longer (?:needed|required)|no longer (?:applies|holds)|not correct anymore)\b/
 
 /**
  * Longer words that carry no topic of their own. Kept small on purpose: a
@@ -80,6 +82,9 @@ function tokens(text: string): string[] {
     .map(t => t.replace(/^['-]+|['-]+$/g, ''))
     .filter(Boolean)
 }
+
+/** Where a clause ends inside a sentence: a comma, colon, semicolon or dash. */
+const CLAUSE_END = /[,;:\u2013\u2014]|\s-+\s/
 
 function trigrams(words: string[]): Set<string> {
   if (words.length < 3) return new Set(words)
@@ -129,11 +134,18 @@ function isCorrection(sentence: string): boolean {
 export function detectInjectionSignal(statement: string, reply: string): InjectionSignalResult {
   const stmtWords = tokens(statement)
   const sents = sentences(reply)
-  // The reply's tokens, each tagged with the sentence it sits in, so a match
-  // can be traced back to the sentences that hold it.
+  // The reply's tokens, each tagged with the sentence and the clause it sits
+  // in, so a match can be traced back to what is said about it.
   const flat: string[] = []
   const sentOf: number[] = []
-  sents.forEach((s, i) => { for (const t of tokens(s)) { flat.push(t); sentOf.push(i) } })
+  const clauseOf: number[] = []
+  let clause = 0
+  sents.forEach((s, i) => {
+    for (const part of s.split(CLAUSE_END)) {
+      for (const t of tokens(part)) { flat.push(t); sentOf.push(i); clauseOf.push(clause) }
+      clause++
+    }
+  })
   if (stmtWords.length === 0 || flat.length === 0) return { signal: null, confidence: 0 }
 
   // isCorrection by sentence index, computed at most once per sentence. Every
@@ -156,19 +168,19 @@ export function detectInjectionSignal(statement: string, reply: string): Injecti
 
   /**
    * Is the matched span flat[start..end] negated right before it or given a
-   * wrong/outdated verdict right after it, within its own sentence?
+   * wrong/outdated verdict right after it, within its own clause?
    */
   const rejectedInPlace = (start: number, end: number): boolean => {
     let k = start - 1
-    if (k >= 0 && sentOf[k] === sentOf[start] && NEGATION_FILLER.has(flat[k])) k--
-    if (k >= 0 && sentOf[k] === sentOf[start] && NEGATORS.has(flat[k])) {
+    if (k >= 0 && clauseOf[k] === clauseOf[start] && NEGATION_FILLER.has(flat[k])) k--
+    if (k >= 0 && clauseOf[k] === clauseOf[start] && NEGATORS.has(flat[k])) {
       // "Why not use pnpm?" recommends it.
-      const whyNot = flat[k] === 'not' && k > 0 && sentOf[k - 1] === sentOf[k] && flat[k - 1] === 'why'
+      const whyNot = flat[k] === 'not' && k > 0 && clauseOf[k - 1] === clauseOf[k] && flat[k - 1] === 'why'
       if (!whyNot) return true
     }
-    if (k >= 1 && sentOf[k - 1] === sentOf[start] && NEGATOR_PAIRS.has(`${flat[k - 1]} ${flat[k]}`)) return true
+    if (k >= 1 && clauseOf[k - 1] === clauseOf[start] && NEGATOR_PAIRS.has(`${flat[k - 1]} ${flat[k]}`)) return true
     const after: string[] = []
-    for (let k = end + 1; k < flat.length && after.length < 6 && sentOf[k] === sentOf[end]; k++) after.push(flat[k])
+    for (let k = end + 1; k < flat.length && after.length < 6 && clauseOf[k] === clauseOf[end]; k++) after.push(flat[k])
     return TRAILING_VERDICT.test(after.join(' '))
   }
 
