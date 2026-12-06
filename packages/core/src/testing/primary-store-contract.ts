@@ -43,6 +43,8 @@ export interface ContractReport {
     present: string[]
     /** Optional methods it lacks, each with what core does instead. */
     missing: Array<{ method: string; fallback: string }>
+    /** Core paths that need several methods together and lack one: what the path still does, and which method is missing. */
+    incomplete: string[]
   }
 }
 
@@ -57,8 +59,18 @@ const OPTIONAL: Array<{ on: 'store' | 'query'; method: string; fallback: string 
   { on: 'store', method: 'estimateCount', fallback: 'backend selection treats the store as small' },
   { on: 'query', method: 'searchBM25Exhaustive', fallback: 'keyword search re-queries with a wider limit to find out whether it saw every candidate' },
   { on: 'query', method: 'corpusStats', fallback: 'keyword scores use term statistics from the truncated candidate set, which skews them' },
+  { on: 'query', method: 'loadPinned', fallback: 'injection reads the whole corpus to find the pinned rows' },
   { on: 'query', method: 'listEngramsMissingEmbeddings', fallback: 'core does not auto-embed on this store and semantic recall cannot tell whether every row has a vector' },
 ]
+
+/** Methods core uses only as a set, with what it does when one of them is missing. */
+const SETS: Array<{ methods: string[]; without: string }> = [
+  { methods: ['findActiveByContentHash', 'nextEngramId', 'append', 'updateMany', 'loadByIds'], without: 'learn still loads the whole corpus' },
+  { methods: ['loadByIds', 'updateMany'], without: 'recall still loads and saves the whole corpus to note what it returned' },
+]
+
+/** Scopes that share a beginning with `project:alpha`. A permitted scope is exact, so none of them is it. */
+const NEAR_ALPHA = ['project:alpha2', 'project:alpha/sub', 'project:alpha:sub', 'project']
 
 let seq = 0
 function engram(statement: string, scope: string, extra: Partial<Engram> = {}): Engram {
@@ -93,7 +105,11 @@ class RuleFailure extends Error {}
 function check(cond: unknown, detail: string): asserts cond {
   if (!cond) throw new RuleFailure(detail)
 }
+/** JSON with sorted keys: a store may reorder them. */
+const sorted = (v: unknown): string => JSON.stringify(v, (_k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x)
 const ids = (es: Array<{ id: string }>) => es.map(e => e.id).sort()
+
+const scopesOf = (es: Array<{ scope: string }>): string => es.map(e => e.scope).sort().join(', ')
 
 interface Rule {
   name: string
@@ -127,6 +143,20 @@ const RULES: Rule[] = [
       check(JSON.stringify(ids(got)) === JSON.stringify(ids([a, b])), `load() returned ${ids(got).join(', ') || 'nothing'}`)
       const back = got.find(e => e.id === a.id)!
       check(back.statement === a.statement && back.scope === a.scope, 'a saved row came back with a different statement or scope')
+    },
+  },
+  {
+    name: 'a row comes back with every field and time it was saved with',
+    run: async ({ store }) => {
+      const a = engram('contract: whole row', 'project:alpha', {
+        created_at: '2026-01-02T03:04:05.000Z', updated_at: '2026-01-03T03:04:05.000Z', readers: { mode: 'named', principals: ['ana'] }, x_future: { kept: true },
+      } as Partial<Engram>)
+      await store.save([a])
+      const back = (await store.load())[0] as unknown as Record<string, unknown>
+      for (const field of ['created_at', 'updated_at', 'readers', 'x_future', 'activation']) {
+        const was = (a as unknown as Record<string, unknown>)[field]
+        check(sorted(back?.[field]) === sorted(was), `"${field}" was saved as ${JSON.stringify(was)} and came back as ${JSON.stringify(back?.[field])}`)
+      }
     },
   },
   {
@@ -192,11 +222,25 @@ const RULES: Rule[] = [
       await store.withExclusiveAccess!(async () => { await store.load(); await store.save([a]) })
       check(ids(await store.load()).includes(a.id), 'a save inside withExclusiveAccess was lost')
       await store.withExclusiveAccess!(async () => { throw new Error('contract: deliberate') }).catch(() => undefined)
+      let timer: ReturnType<typeof setTimeout> | undefined
       const done = await Promise.race([
         store.withExclusiveAccess!(async () => 'ok'),
-        new Promise(r => setTimeout(() => r('timeout'), 5000)),
-      ])
+        new Promise(r => { timer = setTimeout(() => r('timeout'), 5000) }),
+      ]).finally(() => clearTimeout(timer))
       check(done === 'ok', 'withExclusiveAccess did not release after its function threw')
+    },
+  },
+  {
+    name: 'withExclusiveAccess lets one caller in at a time',
+    skip: needs('store', 'withExclusiveAccess'),
+    run: async ({ store }) => {
+      let inside = 0, most = 0
+      await Promise.all([0, 1, 2].map(() => store.withExclusiveAccess!(async () => {
+        most = Math.max(most, ++inside)
+        await new Promise(r => setTimeout(r, 20))
+        inside--
+      })))
+      check(most === 1, `${most} callers were inside at once`)
     },
   },
   {
@@ -230,8 +274,7 @@ const RULES: Rule[] = [
     name: 'searchBM25 returns only rows in the permitted scopes',
     skip: needsQuery,
     run: async (s) => {
-      const a = engram('contract zebra alpha', 'project:alpha'), b = engram('contract zebra beta', 'project:beta')
-      await s.store.save([a, b])
+      await s.store.save(['project:alpha', 'project:beta', ...NEAR_ALPHA].map(scope => engram(`contract zebra in ${scope}`, scope)))
       const got = await (await synced(s)).searchBM25('zebra', { limit: 10, scopes: ['project:alpha'] })
       check(got.length > 0, 'found nothing for a word in a permitted row')
       check(got.every(e => e.scope === 'project:alpha'), `returned rows from ${[...new Set(got.map(e => e.scope))].join(', ')}`)
@@ -266,24 +309,63 @@ const RULES: Rule[] = [
       const first = (await q.searchBM25('walrus', { limit: 10 })).map(e => e.id)
       const second = (await q.searchBM25('walrus', { limit: 10 })).map(e => e.id)
       check(JSON.stringify(first) === JSON.stringify(second), 'two identical queries returned different orders')
+      check(JSON.stringify(first) === JSON.stringify([...first].sort()), `equal results came back as ${first.join(', ')}; order them by id, so that a rewrite of a row does not move it`)
     },
   },
   {
     name: 'loadFiltered returns only rows in the permitted scopes',
     skip: needsQuery,
     run: async (s) => {
-      await s.store.save([engram('contract lf a', 'project:alpha'), engram('contract lf b', 'project:beta')])
+      await s.store.save(['project:alpha', 'project:beta', ...NEAR_ALPHA].map(scope => engram(`contract lf in ${scope}`, scope)))
       const q = await synced(s)
-      const got = await q.loadFiltered({ scopes: ['project:beta'] })
-      check(got.length === 1 && got[0].scope === 'project:beta', `returned ${got.map(e => e.scope).join(', ') || 'nothing'}`)
+      const got = await q.loadFiltered({ scopes: ['project:alpha'] })
+      check(got.length === 1 && got[0].scope === 'project:alpha', `returned ${got.map(e => e.scope).join(', ') || 'nothing'}`)
       check((await q.loadFiltered({ scopes: [] })).length === 0, 'an empty allow-list returned rows')
+    },
+  },
+  {
+    name: 'the scope filter passes its scope, what is below it and personal scopes',
+    skip: needsQuery,
+    run: async (s) => {
+      const pass = ['project:alpha', 'project:alpha/sub', 'project:alpha:sub', 'global', 'local', 'user:ana'], stop = ['project:alpha2', 'project:beta', 'Group:x']
+      await s.store.save([...pass, ...stop].map(scope => engram(`contract gnu in ${scope}`, scope)))
+      const q = await synced(s)
+      for (const [what, got] of [['loadFiltered', await q.loadFiltered({ scope: 'project:alpha' })], ['searchBM25', await q.searchBM25('gnu', { limit: 20, scope: 'project:alpha' })]] as const) {
+        check(scopesOf(got) === [...pass].sort().join(', '), `${what} for "project:alpha" returned ${scopesOf(got) || 'nothing'}`)
+      }
+    },
+  },
+  {
+    name: 'visibilityGrants widen the scope filter and never the permitted scopes',
+    skip: needsQuery,
+    run: async (s) => {
+      await s.store.save(['project:alpha', 'group:team', 'group:team/x', 'group:team2'].map(scope => engram(`contract emu in ${scope}`, scope)))
+      const q = await synced(s)
+      const granted = await q.loadFiltered({ scope: 'project:alpha', visibilityGrants: ['group:team'] })
+      check(scopesOf(granted) === 'group:team, group:team/x, project:alpha', `with "group:team" granted, loadFiltered returned ${scopesOf(granted) || 'nothing'}`)
+      const filter = { scope: 'project:alpha', scopes: ['project:alpha'], visibilityGrants: ['group:team'] }
+      for (const got of [await q.loadFiltered(filter), await q.searchBM25('emu', { limit: 10, ...filter })]) {
+        check(scopesOf(got) === 'project:alpha', `a grant let ${scopesOf(got) || 'nothing'} through the permitted scopes`)
+      }
+    },
+  },
+  {
+    name: 'loadPinned returns the pinned rows its filter passes',
+    skip: needs('query', 'loadPinned'),
+    run: async (s) => {
+      const pinned = (scope: string, extra: Partial<Engram> = {}) => engram(`contract pin in ${scope}`, scope, { pinned: true, ...extra } as Partial<Engram>)
+      await s.store.save([pinned('project:alpha'), pinned('project:alpha2'), pinned('project:alpha', { status: 'retired' } as Partial<Engram>), engram('contract pin, not pinned', 'project:alpha')])
+      const q = await synced(s)
+      const got = await q.loadPinned!({ status: 'active', scopes: ['project:alpha'] })
+      check(got.length === 1 && got[0].scope === 'project:alpha' && got[0].status === 'active', `returned ${got.map(e => `${e.scope} (${e.status})`).join(', ') || 'nothing'}`)
+      check((await q.loadPinned!({ scopes: [] })).length === 0, 'an empty allow-list returned rows')
     },
   },
   {
     name: 'searchVector returns only rows in the permitted scopes',
     skip: needsVectors,
     run: async (s) => {
-      const a = engram('contract vec a', 'project:alpha'), b = engram('contract vec b', 'project:beta')
+      const a = engram('contract vec a', 'project:alpha'), b = engram('contract vec b', 'project:alpha2')
       await s.store.save([a, b])
       const q = await synced(s)
       await q.upsertEmbedding(a.id, vector(s.vectorDim!, 1, 0.5))
@@ -298,7 +380,7 @@ const RULES: Rule[] = [
     skip: (s) => needsVectors(s) ?? needs('query', 'listEngramsMissingEmbeddings')(s),
     run: async (s) => {
       const a = engram('contract embedded', 'project:alpha'), b = engram('contract not embedded', 'project:alpha')
-      await s.store.save([a, b])
+      await s.store.save([a, b, engram('contract retired', 'project:alpha', { status: 'retired' } as Partial<Engram>)])
       const q = await synced(s)
       await q.upsertEmbedding(a.id, vector(s.vectorDim!, 1))
       const got = await q.listEngramsMissingEmbeddings!(10)
@@ -310,23 +392,27 @@ const RULES: Rule[] = [
 /** Run every rule against fresh subjects from `make` and report; a broken rule is reported, not thrown. */
 export async function checkPrimaryStoreContract(make: () => Promise<ContractSubject>): Promise<ContractReport> {
   const results: RuleResult[] = []
+  const reason = (err: unknown): string => err instanceof RuleFailure ? err.message : `threw: ${err instanceof Error ? err.message : String(err)}`
   for (const rule of RULES) {
-    const subject = await make()
+    let subject: ContractSubject | undefined
+    let result: RuleResult
     try {
+      subject = await make()
       const why = rule.skip?.(subject) ?? null
-      if (why) { results.push({ rule: rule.name, status: 'skipped', detail: why }); continue }
-      await rule.run(subject)
-      results.push({ rule: rule.name, status: 'pass' })
+      if (!why) await rule.run(subject)
+      result = why ? { rule: rule.name, status: 'skipped', detail: why } : { rule: rule.name, status: 'pass' }
     } catch (err) {
-      const detail = err instanceof RuleFailure ? err.message : `threw: ${err instanceof Error ? err.message : String(err)}`
-      results.push({ rule: rule.name, status: 'fail', detail })
-    } finally {
-      await subject.cleanup?.()
+      result = { rule: rule.name, status: 'fail', detail: subject ? reason(err) : `make() ${reason(err)}` }
     }
+    try { await subject?.cleanup?.() } catch (err) {
+      if (result.status !== 'fail') result = { rule: rule.name, status: 'fail', detail: `cleanup() ${reason(err)}` }
+    }
+    results.push(result)
   }
   const probe = await make()
   const present: string[] = []
   const missing: ContractReport['capabilities']['missing'] = []
+  const incomplete: string[] = []
   try {
     for (const o of OPTIONAL) {
       const target = o.on === 'store' ? probe.store : probe.query
@@ -334,10 +420,14 @@ export async function checkPrimaryStoreContract(make: () => Promise<ContractSubj
       if (typeof (target as unknown as Record<string, unknown>)[o.method] === 'function') present.push(o.method)
       else missing.push({ method: o.method, fallback: o.fallback })
     }
+    for (const set of SETS) {
+      const lacks = set.methods.filter(m => !present.includes(m))
+      if (lacks.length > 0 && lacks.length < set.methods.length) incomplete.push(`${set.without}: missing ${lacks.join(', ')}`)
+    }
   } finally {
     await probe.cleanup?.()
   }
-  return { results, failed: results.filter(r => r.status === 'fail'), capabilities: { present, missing } }
+  return { results, failed: results.filter(r => r.status === 'fail'), capabilities: { present, missing, incomplete } }
 }
 
 /** `checkPrimaryStoreContract`, but throws one error naming every broken rule. */

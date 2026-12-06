@@ -160,6 +160,13 @@
 
 ### Store
 
+- **The store contract kit checks more.** A custom store or query adapter run
+  through `@plur-ai/core/testing` now also fails when it matches scopes by
+  their beginning, lets a grant widen the permitted scopes, writes its own
+  timestamps, drops a field it does not know, orders equal results by chance,
+  or lets two callers into exclusive access. The report names the method that
+  keeps `learn` or `recall` reading the whole store. A store that passed
+  before can fail now. (#1992, #1993, #1994)
 - **Git sync no longer empties a store larger than 1 MB.** When two machines
   had both saved memories before syncing, the merge read the store files
   through a 1 MB limit, took a file over it for an empty one, and committed and
