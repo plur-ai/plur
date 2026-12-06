@@ -206,7 +206,9 @@ describe('a first prompt that fell back warms the embedding cache for the next s
     rmSync(join(store, '.embeddings-cache.json'), { force: true })
     const marker = join(store, '.embeddings-warming')
     rmSync(marker, { force: true })
-    const child = spawn('node', [CLI, 'hook-inject', '--warm-embeddings'], { cwd: dir, env, stdio: 'ignore' })
+    // The embedder never loads here and a timer keeps the process up, so the
+    // build cannot finish (and drop its marker) before the signal.
+    const child = spawn('node', ['--import', 'data:text/javascript,setInterval(() => {}, 1000)', ...stalledHookArgs(), '--warm-embeddings'], { cwd: dir, env, stdio: 'ignore' })
     const exited = new Promise<{ code: number | null; sig: NodeJS.Signals | null }>(res =>
       child.on('exit', (code, sig) => res({ code, sig })))
     try {

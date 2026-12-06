@@ -2,6 +2,27 @@ import { describe, it, expect } from 'vitest'
 import { detectSecrets, detectSensitive, sensitivityCategory, SCAN_TRUNCATED, detectPromptInjection} from '../src/secrets.js'
 import { isSharedScope } from '../src/scope-util.js'
 
+/**
+ * Four times the input may cost about four times the CPU time; a quadratic
+ * pattern costs sixteen. Growth, not a fixed limit, and CPU time, not the wall
+ * clock: a busy machine slows both sizes. Up to three tries, because a pause
+ * (garbage collection) can land in one measurement.
+ */
+function expectLinearScan(label: string, build: (size: number) => string): void {
+  const cost = (text: string) => {
+    const before = process.cpuUsage()
+    detectSecrets(text)
+    const { user, system } = process.cpuUsage(before)
+    return user + system
+  }
+  const small = build(64 * 1024)
+  const large = build(256 * 1024)
+  cost(small) // compiles the patterns
+  const growth: number[] = []
+  while (growth.length < 3 && !growth.some(g => g < 9)) growth.push(cost(large) / Math.max(1, cost(small)))
+  expect(Math.min(...growth), `${label}: CPU time grew by ${growth.map(g => g.toFixed(1)).join(', ')} for 4x the input`).toBeLessThan(9)
+}
+
 describe('detectSecrets', () => {
   it('detects AWS access keys', () => {
     const matches = detectSecrets('Use key AKIAIOSFODNN7EXAMPLE for S3 access')
@@ -222,15 +243,12 @@ describe('detectSecrets — vendor-prefixed tokens (#1317)', () => {
     expect(misses.length).toBeLessThanOrEqual(1)
   })
 
-  it('scans 1 MiB of repeated GitLab prefixes in linear time (#1340 review)', () => {
+  it('scans repeated GitLab prefixes in linear time (#1340 review)', () => {
     // An unbounded lookahead made every `glpat-` in the run scan to its end:
     // 400 KB took 28 s. The trailing `%41` adds the percent-decoded view, so
     // the run is scanned twice, as a crafted pack would make it.
     for (const prefix of ['glpat-', 'glagent-']) {
-      const text = prefix.repeat(Math.ceil((1 << 20) / prefix.length)) + '%41'
-      const started = performance.now()
-      detectSecrets(text)
-      expect(performance.now() - started, prefix).toBeLessThan(1_000)
+      expectLinearScan(prefix, size => prefix.repeat(Math.ceil(size / prefix.length)) + '%41')
     }
   })
 
@@ -318,14 +336,11 @@ describe('detectSecrets — vendor-prefixed tokens (#1317)', () => {
     it('the write/pack guard (detectSensitive) sees the unescaped credential too', () => {
       expect(detectSensitive('a\\n' + gh).map(h => h.pattern)).toContain('github_token')
     })
-    it('scans 1 MiB of escapes and repeated prefixes in linear time', () => {
+    it('scans escapes and repeated prefixes in linear time', () => {
       // Every view is built: raw, percent-decoded (`%41`), escape-unfolded
       // (three passes over nested backslashes), each also folded (`é`).
       for (const unit of ['\\nglpat-', '\\\\\\\\nglagent-', '\\ngh' + 'p_', '\\\\\\\\\\\\\\\\']) {
-        const text = unit.repeat(Math.ceil((1 << 20) / unit.length)) + '%41é'
-        const started = performance.now()
-        detectSecrets(text)
-        expect(performance.now() - started, unit).toBeLessThan(1_000)
+        expectLinearScan(unit, size => unit.repeat(Math.ceil(size / unit.length)) + '%41é')
       }
     })
   })
@@ -383,15 +398,12 @@ describe('detectSecrets — vendor-prefixed tokens (#1317)', () => {
       }
     })
 
-    it('scans 1 MiB of repeated eyJ in linear time with every view built', () => {
+    it('scans repeated eyJ in linear time with every view built', () => {
       // `\\n` builds the escape-unfolded view, `é` the folded views, `%41`
       // the percent-decoded view. `eyJA` is quadratic only once the escape
       // before each repeat is unfolded.
       for (const unit of ['eyJ', 'eyJA', '\\neyJA', 'eyJAAAAAAAAAAA.', '.eyJ', 'eyJ\\n']) {
-        const text = '\\né' + unit.repeat(Math.ceil((1 << 20) / unit.length)) + '%41'
-        const started = performance.now()
-        detectSecrets(text)
-        expect(performance.now() - started, unit).toBeLessThan(1_000)
+        expectLinearScan(unit, size => '\\né' + unit.repeat(Math.ceil(size / unit.length)) + '%41')
       }
     })
   })

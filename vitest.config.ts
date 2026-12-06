@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config'
+import { SPAWN_SUITES } from './packages/cli/vitest.config.js'
 
 // Replaces vitest.workspace.ts (audit fix, 2026-07-09): that file was being
 // silently ignored by this vitest version (4.1.1) — confirmed empirically by
@@ -47,7 +48,7 @@ export default defineConfig({
       {
         test: {
           // Same shape as core-pglite, same reason: contention, not defects.
-          // These four spawn real CLI processes and wait on their exit against
+          // These spawn real CLI processes and wait on their exit against
           // fixed 5s/30s budgets. In the fully-parallel pool the spawns starve
           // each other and blow those budgets while doing nothing wrong —
           // hook-learn-check runs in ~2.6s alone against a 5s timeout, and four
@@ -61,22 +62,7 @@ export default defineConfig({
           name: 'cli-spawn',
           root: 'packages/cli',
           globals: true,
-          // Keep in sync with SPAWN_SUITES in packages/cli/vitest.config.ts.
-          include: [
-            'test/hook-learn-check.test.ts',
-            'test/hook-session-guard.test.ts',
-            'test/list.test.ts',
-            'test/tensions-lifecycle.test.ts',
-            'test/import.test.ts',
-            'test/readonly-commands.test.ts',
-            'test/recall.test.ts',
-            'test/rescope.test.ts',
-            'test/sync.test.ts',
-            'test/timeline.test.ts',
-            'test/hook-outbox-flush.test.ts',
-            'test/outbox-needs-action.test.ts',
-            'test/save-deadline-outbox.test.ts',
-          ],
+          include: SPAWN_SUITES,
           // The whole point: one file at a time, so no two batches of CLI
           // processes are spawning concurrently.
           fileParallelism: false,
