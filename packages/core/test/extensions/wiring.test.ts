@@ -382,6 +382,16 @@ describe('the injection id (EXT-04)', () => {
 })
 
 describe('the receipt (promise EXT-5)', () => {
+  it('counts a failure that came after the answer: afterWrite and outcome', async () => {
+    const plur = engine(ext('noisy', { afterWrite() { throw new Error('x') }, outcome() { throw new Error('x') } }))
+    const row = await plur.learn(DEPLOY, { scope: 'global' })
+    await plur.inject('database migrations deploys')
+    await plur.feedback(row.id, 'positive')
+    await plur.extensionsSettled()
+    // The save, the rating as a write, and the rating as an outcome.
+    expect((await plur.receipt()).extensions!.noisy.failed).toBe(3)
+  })
+
   it('names each extension that acted in a session, with counts and no memory text', async () => {
     const base = plain()
     const hidden = await base.learn('Database migrations need the admin role', { scope: 'global' })

@@ -648,6 +648,11 @@ export class Plur {
   /** @internal */ _noExtensions: string | null = null
   /** What extensions returned for a save, by the memory handed back. */
   /** @internal */ _extensionResults = new WeakMap<object, ExtensionsResult>()
+  /**
+   * The open session, when the host knows of exactly one. What extensions do
+   * in an operation that names no session is counted for this one.
+   */
+  openSession?: () => string | undefined
   /** Observers that are still running. */
   /** @internal */ _observing = new Set<Promise<void>>()
   /** The runner built from config.yaml, and the state of the files it was built from. */

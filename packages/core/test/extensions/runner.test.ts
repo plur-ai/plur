@@ -55,7 +55,8 @@ describe('rule 5: observers fail open', () => {
     const op = runner.begin({ operation: 'recall' })
     await op.afterServe({ operation: 'recall', task: 't', items: [item('a', 1)] })
     await op.outcome({ injectionId: 'INJ-1', engramId: 'a', signal: 'positive', source: 'explicit' })
-    expect(op.result()).toBeUndefined()
+    // The caller waited for afterServe, so it is told; an outcome runs after the answer.
+    expect(op.result()!.report.skipped.map(s => s.hook)).toEqual(['afterServe'])
     expect(log.lines.some(l => l.includes('"breaks"') && l.includes('afterServe') && l.includes('async boom'))).toBe(true)
     expect(log.lines.some(l => l.includes('"breaks"') && l.includes('outcome') && l.includes('outcome boom'))).toBe(true)
   })

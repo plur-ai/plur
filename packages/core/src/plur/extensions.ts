@@ -169,14 +169,15 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
   },
 
   _recordExtensionActivity(activity: ReadonlyMap<string, ExtensionActivity>, sessionId?: string): void {
-    if (this._readonly) return
+    if (this._readonly || activity.size === 0) return
+    const session = sessionId && sessionId !== NO_SESSION ? sessionId : this.openSession?.()
     for (const [name, counts] of activity) {
       try {
         this._appendHistory({
           event: 'extension_activity',
           engram_id: '',
           timestamp: this._now().toISOString(),
-          data: { extension_id: name, ...counts, ...(sessionId && sessionId !== NO_SESSION ? { session_id: sessionId } : {}) },
+          data: { extension_id: name, ...counts, ...(session ? { session_id: session } : {}) },
         })
       } catch { /* a count for a report, not a reason to fail the operation */ }
     }
