@@ -362,7 +362,7 @@ anchors:
     kind: guarantee
     rule: >-
       the serving gates run in table order and the first refusal wins; a gating field that is present but unreadable
-      refuses under every purpose; a replaced memory is hidden only when a replacement can be served to the same
+      refuses under every purpose, except a date, which counts as no bound and never hides a memory; a replaced memory is hidden only when a replacement can be served to the same
       asker; a locked memory is not hidden by a contradiction it lost; a request naming an agent is closed to other
       agents' and other people's personal scopes
     tests:
@@ -371,7 +371,9 @@ anchors:
         packages/core/test/serve-rule.test.ts::waiting for review and outside its dates under search: refused for the dates, or
         marked for both with includeExpired
       - packages/core/test/serve-rule.test.ts::a commitment that is not one of the known values refuses
-      - packages/core/test/serve-rule.test.ts::a validity window that cannot be read refuses
+      - >-
+        packages/core/test/serve-rule.test.ts::a date that cannot be read never hides a memory: it counts as no bound
+        (promise FDB-5)
       - packages/core/test/serve-rule.test.ts::a malformed replacement link refuses
       - >-
         packages/core/test/serve-rule.test.ts::a replaced memory stays visible and unmarked when its replacement cannot be served

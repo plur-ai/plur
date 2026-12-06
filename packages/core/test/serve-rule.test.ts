@@ -201,7 +201,7 @@ describe('decideServe', () => {
       expect(decideServe(outOfScope, req('search', { permittedScopes: ['project:a'] }))).toEqual(refuse('scope_not_permitted'))
       expect(decideServe(mem({ status: 'retired', commitment: 42 }), req('search'))).toEqual(refuse('forgotten'))
       expect(decideServe(mem({ commitment: 'draft', temporal: { valid_until: 'soon' } }), req('automatic'))).toEqual(refuse('awaiting_review'))
-      expect(decideServe(mem({ commitment: 'draft', temporal: { valid_until: 'soon' } }), req('search'))).toEqual(refuse('unreadable_gate_field'))
+      expect(decideServe(mem({ commitment: 'draft', readers: 'everyone' }), req('search', { requester: { principal: 'user:a' } }))).toEqual(refuse('unreadable_gate_field'))
     })
   })
 
@@ -612,7 +612,7 @@ describe('decideServe', () => {
       expect(decideServe(e, { purpose: 'search', nowMs: Date.UTC(2020, 6, 1) })).toEqual(refuse('outside_validity'))
     })
 
-    it('a validity window that cannot be read refuses', () => {
+    it('a date that cannot be read never hides a memory: it counts as no bound (promise FDB-5)', () => {
       const bad = [
         'forever', 7, [], { valid_until: 'soon' }, { valid_from: 'yesterday' }, { valid_until: 20261206 },
         { valid_from: { year: 2026 } }, { valid_until: '2026-13-45' }, { valid_from: '2026-12-01', valid_until: 'never' },
@@ -620,11 +620,14 @@ describe('decideServe', () => {
       ]
       for (const temporal of bad) {
         for (const purpose of PURPOSES) {
-          expect(decideServe(mem({ temporal }), req(purpose)), JSON.stringify(temporal)).toEqual(refuse('unreadable_gate_field'))
-          expect(decideServe(mem({ temporal }), req(purpose, { options: { includeExpired: true, softExpiryGraceDays: 30 } })), JSON.stringify(temporal)).toEqual(refuse('unreadable_gate_field'))
+          expect(decideServe(mem({ temporal }), req(purpose)), JSON.stringify(temporal)).toEqual(ALLOW)
+          expect(decideServe(mem({ temporal }), req(purpose, { options: { includeExpired: true, softExpiryGraceDays: 30 } })), JSON.stringify(temporal)).toEqual(ALLOW)
         }
       }
-      // No window is not an unreadable window.
+      // A readable bound beside an unreadable one still applies.
+      const mixed = mem({ temporal: { valid_from: 'never', valid_until: '2020-01-01' } })
+      expect(decideServe(mixed, { purpose: 'search', nowMs: Date.UTC(2021, 0, 1) })).toEqual(refuse('outside_validity'))
+      // No window is no bound either.
       for (const temporal of [null, undefined, {}, { learned_at: 'whenever' }, { valid_from: null, valid_until: '' }]) {
         expect(decideServe(mem({ temporal }), req('search')), JSON.stringify(temporal)).toEqual(ALLOW)
       }
@@ -923,9 +926,13 @@ describe('serveColumns', () => {
       if (unreadable) expect(c.unreadable, `seed ${SEED + 1}, memory ${e.id}`).toBe(true)
       if (!c.unreadable) expect(unreadable, `seed ${SEED + 1}, memory ${e.id}`).toBe(false)
     }
-    for (const over of [{ scope: 7 }, { status: 'gone' }, { commitment: 1 }, { readers: 'all' }, { content_hash: 3 }, { relations: 'x' }, { temporal: { valid_from: 'later' } }]) {
+    for (const over of [{ scope: 7 }, { status: 'gone' }, { commitment: 1 }, { readers: 'all' }, { content_hash: 3 }, { relations: 'x' }]) {
       expect(serveColumns(mem(over)).unreadable, JSON.stringify(over)).toBe(true)
     }
+    // A date that cannot be read is no bound, not an unreadable memory (promise FDB-5).
+    const noBound = serveColumns(mem({ temporal: { valid_from: 'later' } }))
+    expect(noBound.unreadable).toBe(false)
+    expect(noBound.valid_from_ms).toBeNull()
   })
 })
 

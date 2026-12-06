@@ -174,14 +174,6 @@ const isSet = (bound: unknown): boolean => !absent(bound) && bound !== ''
 
 type Temporal = ServableEngram['temporal']
 
-/**
- * Can validity.ts read this bound? It treats an unparseable bound as absent,
- * so a bound it can read is one that an instant before all time is "not yet"
- * inside of, and an instant after all time is "expired" past.
- */
-const opensReadable = (t: Temporal): boolean => isNotYetValid(t, Number.NEGATIVE_INFINITY)
-const closesReadable = (t: Temporal): boolean => isExpired(t, Number.POSITIVE_INFINITY)
-
 /** Everything about a request that does not depend on the memory. */
 interface Plan {
   purpose: ServePurpose
@@ -412,26 +404,17 @@ export function compileServe(req: ServeRequest): (e: ServableEngram) => ServeDec
 
     // 8. Valid dates. No window, no date parsing.
     const temporal: unknown = e.temporal
-    if (!absent(temporal)) {
-      if (typeof temporal !== 'object' || Array.isArray(temporal)) return UNREADABLE
+    // An unreadable date counts as no bound, as in validity.ts, so it hides
+    // nothing. Only a bound that reads applies.
+    if (!absent(temporal) && typeof temporal === 'object' && !Array.isArray(temporal)) {
       const t = temporal as NonNullable<Temporal>
       const from: unknown = t.valid_from
       const until: unknown = t.valid_until
-      const hasFrom = isSet(from)
-      const hasUntil = isSet(until)
+      const hasFrom = isSet(from) && isString(from)
+      const hasUntil = isSet(until) && isString(until)
       if (hasFrom || hasUntil) {
-        let early = false
-        let late = false
-        if (hasFrom) {
-          if (!isString(from)) return UNREADABLE
-          early = isNotYetValid(t, nowMs)
-          if (!early && !opensReadable(t)) return UNREADABLE
-        }
-        if (hasUntil) {
-          if (!isString(until)) return UNREADABLE
-          late = isExpired(t, nowMs)
-          if (!late && !closesReadable(t)) return UNREADABLE
-        }
+        const early = hasFrom && isNotYetValid(t, nowMs)
+        const late = hasUntil && isExpired(t, nowMs)
         if (early || late) {
           let a = cell('outside_validity', asReplacement)
           if (a === 'refuse' && !early && graceDays !== null && !isExpiredBeyondGrace(t, nowMs, graceDays)) a = 'mark'
@@ -611,18 +594,12 @@ export function serveColumns(e: ServableEngram): ServeColumns {
   let untilMs: number | null = null
   const temporal: unknown = e.temporal
   if (!absent(temporal)) {
-    if (typeof temporal !== 'object' || Array.isArray(temporal)) unreadable = true
-    else {
+    // An unreadable date counts as no bound, as in the rule above.
+    if (typeof temporal === 'object' && !Array.isArray(temporal)) {
       const from: unknown = (temporal as { valid_from?: unknown }).valid_from
       const until: unknown = (temporal as { valid_until?: unknown }).valid_until
-      if (isSet(from)) {
-        fromMs = isString(from) ? opensAtMs(from) : null
-        if (fromMs === null) unreadable = true
-      }
-      if (isSet(until)) {
-        untilMs = isString(until) ? closesAtMs(until) : null
-        if (untilMs === null) unreadable = true
-      }
+      if (isSet(from) && isString(from)) fromMs = opensAtMs(from)
+      if (isSet(until) && isString(until)) untilMs = closesAtMs(until)
     }
   }
 
