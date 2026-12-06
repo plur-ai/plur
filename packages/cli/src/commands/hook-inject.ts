@@ -45,7 +45,7 @@ function logRemoteAttempt(entry: {
   // Recall-leg per-host states share this field with the older outcome
   // values so log tooling parses one field.
   outcome:   'ok' | 'http_error' | 'timeout' | 'network_error' | 'bad_response' | 'oversize'
-           | 'unreachable' | 'auth_expired' | 'forbidden' | 'rate_limited' | 'unsupported' | 'skipped_cooldown' | 'client_slow'
+           | 'unreachable' | 'auth_expired' | 'forbidden' | 'rate_limited' | 'unsupported' | 'skipped_cooldown' | 'client_slow' | 'misconfigured'
   ms:        number
   http?:     number
   engrams?:  number

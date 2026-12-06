@@ -3652,6 +3652,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
               // same as the CLI's `plur doctor`.
               checks.push({ check: `remote store: ${h.url}`, ok: false, detail: tokenEnvUnsetDetail(h.tokenEnvUnset, h.scopes?.[0] ?? h.url) })
               remediation.push(tokenEnvUnsetFix(h.url, h.tokenEnvUnset))
+            } else if (h.misconfigured) {
+              checks.push({ check: `remote store: ${h.url}`, ok: false, detail: `NEEDS ACTION — ${h.reason}. Queued saves are kept.` })
+              remediation.push(`Remote ${h.url}: ${h.reason}. Queued engrams flush on the next session start.`)
             } else if (h.status === 'auth_expired') {
               checks.push({ check: `remote store: ${h.url}`, ok: false, detail: `AUTH FAILED${expiresNote} — team-scoped writes are queuing to the outbox, not syncing. (${h.reason ?? ''})` })
               remediation.push(h.enterprise

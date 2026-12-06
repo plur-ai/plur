@@ -219,7 +219,7 @@ describe('every RemoteStore request is bounded', () => {
     // by convention at N sites holds at N-1 of them. Asserted against the
     // source so a seventh bare `fetch` fails here rather than in production.
     const src = readFileSync(join(__dirname, '..', 'src', 'store', 'remote-store.ts'), 'utf8')
-    const bare = [...src.matchAll(/await fetch\(/g)]
+    const bare = [...src.matchAll(/await (?:authenticatedFetch|fetch)\(/g)]
     // Exactly TWO, and now the comment and the number agree. This said "exactly
     // two" while naming three and asserting <= 3, and the exemption it granted
     // was wrong: `load`'s pager does read its body inside its own timer,

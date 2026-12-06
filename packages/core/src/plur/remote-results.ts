@@ -420,6 +420,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
         host: normalizeEndpointUrl(o.url),
         ...(this._enterpriseRecoveryEndpoint(o.url) ? { enterprise: true } : {}),
         status: o.state,
+        ...(o.state === 'misconfigured' && o.detail ? { detail: o.detail } : {}),
         ...(o.dropped_scopes && o.dropped_scopes.length > 0 ? { dropped_scopes: o.dropped_scopes } : {}),
         ms: o.ms,
         count: o.count,

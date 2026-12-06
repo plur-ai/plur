@@ -6,6 +6,9 @@ import { ScopeMetadataSchema, type ScopeMetadata } from '../schemas/scope-metada
 import type { ScopeSource } from '../scope-routing.js'
 import { redactToken } from '../redact-token.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
+import { authenticatedFetch, RemoteConfigurationError, RemoteRequestError, safeOrigin } from './authenticated-fetch.js'
+
+export { RemoteRequestError, safeOrigin }
 
 export interface WriteCheckResult { scope: string; writable: boolean; review_held: boolean; reason?: string }
 
@@ -54,15 +57,6 @@ function sanitiseResponseBody(raw: string): string {
 // eventually unblock the caller. 30 s is generous for a healthy
 // server while still keeping the process mortal on a blackholed route.
 export const LOAD_FETCH_TIMEOUT_MS = 30_000
-
-/**
- * `scheme://host[:port]` of a url, without userinfo, path or query: the only
- * form of a configured url that goes into a log line or a message, since the
- * configured url can carry credentials.
- */
-export function safeOrigin(url: string): string {
-  try { return new URL(url).origin } catch { return '<invalid url>' }
-}
 
 /**
  * Canonical endpoint identity for a configured remote URL: `https://x.com`,
@@ -204,19 +198,6 @@ export class RemoteProtocolError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'RemoteProtocolError'
-  }
-}
-
-/**
- * The request could not be built on this machine (a key or address with
- * characters HTTP does not allow), so nothing was sent and it says nothing
- * about the host. The platform's own message quotes the header value, which is
- * the key, so it is left out.
- */
-export class RemoteRequestError extends Error {
-  constructor(url: string) {
-    super(`the request to ${safeOrigin(url)} could not be built: the configured key or address has characters HTTP does not allow`)
-    this.name = 'RemoteRequestError'
   }
 }
 
@@ -720,9 +701,6 @@ export class RemoteStore {
     // breaker's recovery check: on success the next failure window starts
     // clean; on failure the mark is refreshed.
     const ctrl = new AbortController()
-    // A request that does not build is this machine's problem. Found here,
-    // ahead of the fetch whose failures mark the host down.
-    try { new Request(url, init) } catch { throw new RemoteRequestError(url) }
     const timer = setTimeout(() => ctrl.abort(), LOAD_FETCH_TIMEOUT_MS)
     const timedOut = () => callerSignal?.aborted
       ? new RemoteAbortedError(url)
@@ -733,8 +711,10 @@ export class RemoteStore {
     try {
       let res: Response
       try {
-        res = await fetch(url, { ...init, signal: ctrl.signal })
+        res = await authenticatedFetch(url, { ...init, signal: ctrl.signal })
       } catch (err) {
+        // The address or key on this machine has to change: no news about the host.
+        if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError) throw err
         // A cut at the CALLER's budget says nothing about the host.
         if (callerSignal?.aborted) throw new RemoteAbortedError(url)
         // fetch only throws on network-level failures (and our abort) — an HTTP
@@ -1021,8 +1001,12 @@ export class RemoteStore {
           try {
             let r: Response
             try {
-              r = await fetch(u, { headers: this.headers(), signal: ctrl.signal })
+              r = await authenticatedFetch(u, { headers: this.headers(), signal: ctrl.signal })
             } catch (err) {
+              if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError) {
+                logger.warning(`[plur:remote-store] ${this.scope}: ${err.message}`)
+                break
+              }
               // Network-level failure (fetch only throws on those + our abort):
               // mark the host so sibling stores skip their own timeouts.
               markRemoteHostDown(this.url)

@@ -15,6 +15,7 @@ import { homedir } from 'os'
 import { join, dirname } from 'path'
 import { z } from 'zod'
 import type { Engram } from './schemas/engram.js'
+import { authenticatedFetch, RemoteConfigurationError, RemoteRequestError } from './store/authenticated-fetch.js'
 import { normalizeEndpointUrl, nestValidity, salvageRemoteRow, safeOrigin, readBodyCapped } from './store/remote-store.js'
 import { isScopeWithin, isSharedScope } from './scope-util.js'
 import { namespaceEngramId } from './engrams.js'
@@ -295,6 +296,9 @@ export type RemoteHostState =
   /** The request timed out because THIS process's event loop was
    *  blocked (cold start, busy machine) — not counted against the host. */
   | 'client_slow'
+  /** The store's address or key has to be changed here (plain http, a
+   *  redirect): `detail` says what. Not counted against the host. */
+  | 'misconfigured'
 
 /** One host's part in one recall call. */
 export interface RecallRemoteHostReport {
@@ -1090,7 +1094,7 @@ export async function remoteRecall(
     let cancelConnect: (() => void) | undefined =
       startBudgetTimer(Math.min(connectMs, timeoutMs), abortFor, timerOpts)
     try {
-      const res = await fetchImpl(`${key}/api/v1/recall`, {
+      const res = await authenticatedFetch(`${key}/api/v1/recall`, {
         method: 'POST',
         signal: ctrl.signal,
         headers: {
@@ -1110,7 +1114,7 @@ export async function remoteRecall(
           // servers ignore unknown body fields.
           timeout_ms: timeoutMs,
         }),
-      })
+      }, fetchImpl)
       // Headers arrived — connect phase over; the overall timer still bounds
       // the body read.
       cancelConnect?.()
@@ -1191,6 +1195,10 @@ export async function remoteRecall(
         ...(dropped && dropped.length > 0 ? { dropped_scopes: dropped } : {}),
       }, rows)
     } catch (err) {
+      if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError) {
+        if (trial) delete h.half_open_trial_at
+        return finish('misconfigured', { detail: err.message })
+      }
       const isAbort = err instanceof Error && err.name === 'AbortError'
       if (isAbort && !expiry && deadlineHit) {
         // The RECALL's deadline, not this host's budget,
@@ -1306,6 +1314,8 @@ export interface RemoteStoreStatusEntry {
   host: string
   enterprise?: boolean
   status: RemoteHostState
+  /** What to change, for `misconfigured`. */
+  detail?: string
   dropped_scopes?: string[]
   ms?: number
   count?: number
@@ -1336,6 +1346,8 @@ export function mcpRemoteWarningLine(o: RemoteStoreStatusEntry): string {
       return o.dropped_scopes && o.dropped_scopes.length > 0
         ? `${host}: scope(s) ${o.dropped_scopes.join(', ')} not granted to your key — results may be missing those team engrams; tell the user to ask an admin (Admin → Service accounts).`
         : `${host}: ok`
+    case 'misconfigured':
+      return `${host}: ${o.detail ?? 'its address or key has to be changed'} — team engrams unavailable; serving local only; tell the user.`
     case 'timeout':
       return `${host}: timed out — results may be missing team engrams; serving local only; do not retry; run plur_doctor for detail.`
     case 'unreachable':
@@ -1371,6 +1383,8 @@ export function hookRemoteHeaderLine(o: RemoteStoreStatusEntry): string | null {
       return o.dropped_scopes && o.dropped_scopes.length > 0
         ? `[PLUR] ${host}: scope(s) ${o.dropped_scopes.join(', ')} not granted to your key — ask an admin (Admin → Service accounts).`
         : null
+    case 'misconfigured':
+      return `[PLUR] ${host}: ${o.detail ?? 'its address or key has to be changed'}.`
     case 'timeout':
       return `[PLUR] ${host}: timed out — team memory skipped this prompt (serving local only).`
     case 'unreachable':
@@ -1401,6 +1415,8 @@ export function doctorRemoteRemediation(o: RemoteStoreStatusEntry): string | nul
       return o.dropped_scopes && o.dropped_scopes.length > 0
         ? `Remote ${host}: scope(s) ${o.dropped_scopes.join(', ')} not granted to your key — the server silently narrowed your recall. Ask an admin (Admin → Service accounts) to grant them.`
         : null
+    case 'misconfigured':
+      return `Remote ${host}: ${o.detail ?? 'its address or key has to be changed in config.yaml'}. Queued engrams stay queued until then.`
     case 'timeout':
       return `Remote ${host}: live recall timed out — server slow or network path degraded. Check connectivity/VPN; raise PLUR_REMOTE_RECALL_TIMEOUT_MS if the host is genuinely slow.`
     case 'unreachable':
