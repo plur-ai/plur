@@ -225,7 +225,6 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
               tension_id: record.id,
               engram_b: pair.id_b,
               confidence: pair.confidence,
-              reason: pair.reason,
               category: record.category,
             },
           })

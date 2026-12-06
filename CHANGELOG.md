@@ -371,6 +371,10 @@
   leave `tensions.yaml`; the ids and the resolution stay. Quotes older versions
   left go with `plur migrate`, `plur sync`, `plur compact`, or when the MCP
   server starts. Commits already in your sync repository keep them.
+- **The history log stores fewer words.** A repeated save, a near copy, a
+  replacement and a contradiction are now logged with ids and a content hash,
+  not their text. Failure reports and evolved procedures keep theirs, and
+  events already in the log are not rewritten.
 - **Who wrote a memory is cleaned on every way in.** Names and addresses a
   caller or a client sends are one line, without hidden characters, and
   bounded; a summary cannot be given forged lines (#1597). A client that calls
