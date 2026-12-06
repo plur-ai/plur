@@ -235,7 +235,7 @@ export interface ScopeGuardsMethods {
    *  {@link _learnHashMatch}. Nothing when `_crossScopeRecurrenceApplies`
    *  says a cross-scope hit may not absorb a write into `scope`. */
   /** @internal */
-  _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }>
+  _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean; inferred?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }>
 
   /**
    * The write was stored as `storedAs` although its statement was
@@ -730,11 +730,17 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     return out
   },
 
-  async _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }> {
+  async _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean; inferred?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }> {
     // `creditOnly`: the caller only CREDITS the hit and writes anyway (the
     // remote route), so the absorb rule below does not apply.
     if (!opts?.creditOnly && !this._crossScopeRecurrenceApplies(scope)) return { hit: null, foreign: null }
     const pred = this._crossScopePredicate(statement, scope)
+    // An automatic capture credits nothing (#1496). It is left out only where a
+    // global memory already says it; the caller returns that one unchanged.
+    if (opts?.inferred) {
+      if (!pred || isSharedScope(scope)) return { hit: null, foreign: null }
+      return { hit: (await this._firstPersistableHit(allEngrams, e => pred(e) && e.scope === 'global', scope)).hit, foreign: null }
+    }
     // For a SHARED write a shared hit is preferred, the same order as
     // `_crossScopeRecurrenceDetect`. The hit is only credited either way
     // (`_isTeamValidation`).
@@ -744,7 +750,9 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
       const any = await this._firstPersistableHit(allEngrams, pred, scope)
       return { hit: any.hit, foreign: shared.foreign ?? any.foreign }
     }
-    return this._firstPersistableHit(allEngrams, pred, scope)
+    // A personal save leaves a team's memory as it is, and is kept as its own (#1287).
+    const own = await this._firstPersistableHit(allEngrams, pred && (e => pred(e) && !this._isTeamsMemory(e)), scope)
+    return own.hit ? own : { hit: null, foreign: own.foreign ?? (pred && allEngrams.find(pred)) ?? null }
   },
 
   async _noteUnpersistableRecurrence(hit: Engram, scope: string, storedAs: string): Promise<void> {
@@ -782,7 +790,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     if (hashMatch) return hashMatch.id
     // A cross-scope hit absorbs only a non-shared save. A shared save is
     // credited and written anyway.
-    const { hit } = await this._crossScopeMatch(statement, allEngrams, scope)
+    const { hit } = await this._crossScopeMatch(statement, allEngrams, scope, { inferred: context?.claim_class === 'inferred' })
     return hit && !this._isTeamValidation(scope, hit) ? hit.id : null
   },
 

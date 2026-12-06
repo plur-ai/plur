@@ -70,6 +70,10 @@ export interface LearnDedupMethods {
   /** @internal */
   _isTeamStoreBound(e: Engram): boolean
 
+  /** A memory in, or on its way to, a team's store under a shared scope. */
+  /** @internal */
+  _isTeamsMemory(e: Engram): boolean
+
   /**
    * Copy-on-promote: `hit` would broaden to global but is bound for a team store (which keeps its content) or has a
    * global twin. Leave `hit` as is and credit a `global` engram in the LOCAL primary store — the twin, else a new copy.
@@ -137,6 +141,10 @@ export interface LearnDedupMethods {
   /** @internal */
   _reinforceEligible(e: Engram, scope: string): boolean
 }
+
+/** A draft waits for a person, and an unknown commitment is not ours: both are counted, not moved or copied (#1460). */
+const onLadder = (e: Engram): boolean =>
+  e.commitment === undefined || ['exploring', 'leaning', 'decided', 'locked'].includes(e.commitment)
 
 export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
   async _recordDuplicate(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined, statement = ''): Promise<Engram> {
@@ -294,6 +302,11 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     return false
   },
 
+  _isTeamsMemory(e: Engram): boolean {
+    const held = (e as { _storeScope?: unknown })._storeScope
+    return this._isTeamStoreBound(e) && (isSharedScope(e.scope) || (typeof held === 'string' && isSharedScope(held)))
+  },
+
   async _promoteTeamCopy(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined, twin: Engram | null): Promise<Engram> {
     const source = this._buildSourceEntry(scope, context)
     const lockedAt = this._now().toISOString()
@@ -423,7 +436,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     // text already exists, broadening `hit` in place would make a second one.
     // The existing global engram is credited instead and `hit` is left where
     // it is.
-    if (((hit as any).recurrence_count ?? 0) + 1 >= 2 && isSharedScope(hit.scope)) {
+    if (((hit as any).recurrence_count ?? 0) + 1 >= 2 && isSharedScope(hit.scope) && onLadder(hit)) {
       const twin = await this._findGlobalTwin(hit, engrams)
       if (twin || this._isTeamStoreBound(hit)) {
         return await this._promoteTeamCopy(hit, engrams, scope, context, twin)
@@ -454,7 +467,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       e.write_count = (e.write_count ?? 1) + 1
       ;(e as any).sources = [...((e as any).sources ?? []), source]
 
-      if (newRecurrence >= 2 && promote) {
+      if (newRecurrence >= 2 && promote && onLadder(e)) {
         // Only promote SHARED scopes (project:*, space:*, etc.) to global —
         // personal-family scopes (local, user:*) stay within their family.
         //
