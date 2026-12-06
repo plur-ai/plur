@@ -23,7 +23,7 @@ import { plurRoot } from '../lib/folder-gate.js'
 import { recordHookInstall } from '../lib/hook-runs.js'
 import { unsafeComponentUnder } from '../lib/no-follow-write.js'
 import {
-  resolveFolderPolicy, loadFolderMap, setFolderEntry, folderMapPath, canonicalize,
+  isDirectoryTrusted, trustCommand, resolveFolderPolicy, loadFolderMap, setFolderEntry, folderMapPath, canonicalize,
   credentialFileMode, upsertInstructionSection, isShippedText, hasStandaloneMarker, writeWithBackup, backupFile, registerClaudeUserMcp,
   SHIPPED_PLUR_SECTIONS, SHIPPED_CURSOR_RULES,
 } from '@plur-ai/core'
@@ -1665,7 +1665,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
   outputInfo('', flags)
   outputInfo('Enforcement hooks fire from any subdirectory; they silent-pass when plur is not configured.', flags)
-  if (projectConfigPath) {
+  if (projectConfigPath && !isDirectoryTrusted(process.cwd(), plurRoot(flags))) {
+    // Until then the file is ignored, also where the folder is already on.
+    outputInfo('The .plur.yaml settings are not used yet: this folder is not trusted. To use them, run', flags)
+    outputInfo(`  ${trustCommand(process.cwd(), plurRoot(flags)) ?? 'plur trust, in this folder'}`, flags)
+    outputInfo('', flags)
+  } else if (projectConfigPath) {
     outputInfo('Project scoping configured. Engrams learned in this project will', flags)
     outputInfo('be tagged automatically. Run `plur init --domain X --scope Y` in', flags)
     outputInfo('other projects to set their defaults.', flags)

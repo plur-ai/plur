@@ -100,6 +100,14 @@
 - **A hand edit of `folders.yaml` made while PLUR writes it is kept**, and so
   are keys of your own (`note:`) in an entry. Where a folder and a pattern
   match equally well, the folder's entry wins, whatever their order.
+- **A relative path in `folders.yaml` grants nothing.** `proj/**` used to turn
+  memory on, or trust, whatever `proj` was next to the running program. A
+  relative `off` still holds, `plur folders list` marks such entries, and
+  `plur folders set 'proj/**'` now stores the full path.
+- **`plur untrust` says when a folder above still trusts the folder**, and
+  `plur init --scope` says when the `.plur.yaml` it wrote is not used yet.
+- **A link into a home folder that is itself a repository** no longer gets that
+  repository's team scope.
 - **Where memory is off, the `plur` command does nothing either.** Every
   command that reads, writes or moves memories refuses in an off folder and
   prints the command that turns memory on. It used to keep printing what is on

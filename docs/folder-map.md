@@ -17,7 +17,8 @@ repository's request.
 | `trusted: true` | This folder's `.plur.yaml` may set its scope and team server. |
 | `plur: remote-only` + `scope: <s>` | Memories go only to the team server, in scope `<s>`. Your personal memories are neither read nor written there. |
 
-An entry names a folder or a glob (`~/work/**`). A plain folder also covers
+An entry names a folder or a glob (`~/work/**`), by its full path or from `~`; a
+relative path grants nothing, though a relative `off` still holds. A plain folder also covers
 everything below it. The most specific entry for a folder wins, and `off` on a
 folder or on any folder above it always wins. A folder with no entry and no
 project setup is asked about once per session.
