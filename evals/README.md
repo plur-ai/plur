@@ -115,6 +115,22 @@ so a variable left on cannot weaken the gate.
   shared test fixtures under `packages/*/test/helpers/`
   (`scripts/check-eval-separation.py`).
 
+## Promise metadata: surfaces and threat models
+
+Promises in security and integrity capabilities (`privacy`, `folders`, `team`,
+`sync`, `packs`, `durability`, `provenance`, `extensions`, `security`) declare
+three fields checked by `scripts/check-promise-status.py`:
+
+- `surfaces`: every user-facing surface the promise's wording claims to cover
+  (`core`, `cli`, `mcp`, `hooks`, `dsh`, `claw`, `opencode`, `python`, `hermes`, `ui`).
+- `covered_surfaces`: the subset of `surfaces` actually driven by the current
+  eval. When `covered_surfaces` is smaller than `surfaces`, `check-promise-status.py`
+  reports the promise as **partial-surface** so gaps cannot hide behind a green
+  `holds` status.
+- `threat_model`: which adversary models apply (`benign`, `hostile-pack`,
+  `dishonest-server`, `untrusted-repo`, `multi-process`, `agent-misuse`,
+  `tampered-store`).
+
 ## Kinds
 
 | Kind | When | Where it runs |

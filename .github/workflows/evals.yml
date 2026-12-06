@@ -88,7 +88,9 @@ jobs:
         run: python3 scripts/test_evals_harness.py
       # The promises file says what the recorded results say; every planted bug still applies.
       - name: Promise statuses match the baseline
-        run: python3 scripts/check-promise-status.py
+        run: |
+          python3 scripts/test_check_promise_status.py
+          python3 scripts/check-promise-status.py
       # Install and build ran this change's package scripts; none of them may have
       # rewritten the judge or the test runner on the way to the gate.
       - name: The judge is as committed
