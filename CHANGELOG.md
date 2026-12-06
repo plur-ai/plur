@@ -36,9 +36,17 @@
 - **A config change is noticed even when the file's modification time did not
   move.** The check now compares time, size and file identity; a rewrite in the
   same timestamp tick as the last load used to be missed until restart.
+- **Python SDK: a memory containing a Unicode line separator (U+2028, U+2029,
+  U+0085) no longer breaks or empties the answer it is part of.**
 
 ### Changes
 
+- **`plur-langchain` works with LangChain 1.x.** New: `PlurMiddleware` (memory in
+  an agent, and the model the `plur-router` extension advises, when you map its
+  tiers), `PlurStore` (a LangGraph store), `PlurRetriever` and
+  `create_plur_tools`. `PlurChatMessageHistory` stays. `PlurMemory` is gone:
+  LangChain removed the class it was built on. Needs `langchain-core` 1.4.7 or
+  later; the versions it allowed before have known security advisories (#1782).
 - **A test kit for your own store (`@plur-ai/core/testing`).**
   `runPrimaryStoreContract` checks a primary store and its query adapter
   against the rules core relies on: writes, reads by id, locking, and that
