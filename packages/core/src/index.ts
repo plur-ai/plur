@@ -201,7 +201,7 @@ export type {
   WriteAdmission, WriteAdmitted, WriteChange, WriteChangeKind, WriteOperation, WritePolicy, WriteRefusalCode, WriteRefused, WriteRequest,
 } from './write-gate.js'
 export type { FindingKind, RecordFinding } from './secrets.js'
-export { buildSessionManifest, canonicalManifestBytes, computeRecordHash, RECORD_HASH_FIELDS, SESSION_MANIFEST_SCHEMA, verifySessionManifest, type ManifestCheck, type ManifestEntry, type ManifestRole, type ManifestVerification, type SessionManifest, type WormPutResult, type WormStore } from './session-manifest.js'
+export { buildSessionManifest, canonicalManifestBytes, computeRecordHash, computeRecordHashV1, RECORD_HASH_FIELDS, SESSION_MANIFEST_SCHEMA, SESSION_MANIFEST_SCHEMA_V1, verifySessionManifest, type ManifestCheck, type ManifestEntry, type ManifestRole, type ManifestVerification, type SessionManifest, type WormPutResult, type WormStore } from './session-manifest.js'
 export { resolveScopeTarget, ScopeConflictError, type ScopeTarget } from './store-resolver.js'
 export { RemoteHttpError, TOKEN_ENV_UNSET_RE, tokenEnvUnsetDetail, TokenEnvUnsetError, tokenEnvUnsetFix, tokenEnvUnsetMessage } from './store/remote-store.js'
 export { autoSummary, generateSummary, needsSummary } from './summary.js'

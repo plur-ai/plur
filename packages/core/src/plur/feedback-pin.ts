@@ -11,7 +11,7 @@ import { assertScopeNamesATarget, isLocalOnlyScope } from '../scope-target.js'
 import { isScopeWithin } from '../scope-util.js'
 import { applyRepairedFields, refusalError, WriteRefusedError, type WriteAdmission } from '../write-gate.js'
 import { randomUUID } from 'crypto'
-import { computeRecordHash } from '../session-manifest.js'
+import { computeRecordHashV1 } from '../session-manifest.js'
 import { resolveScopeTarget, ScopeConflictError } from '../store-resolver.js'
 import { FEEDBACK_SOURCE_CAPABILITY, RemoteStore } from '../store/remote-store.js'
 import { REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
@@ -594,7 +594,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       const engrams = await this._loadTargeted([updated.id])
       const idx = engrams.findIndex(e => e.id === updated.id)
       if (idx === -1) return null
-      const recordBefore = `${engrams[idx].status ?? 'active'}:${computeRecordHash(engrams[idx])}`
+      const recordBefore = `${engrams[idx].status ?? 'active'}:${computeRecordHashV1(engrams[idx])}`
       // A row still queued for a remote store that moves into a personal scope
       // takes the spelling a fresh write would (`_canonicalPersonalScope`, as
       // in learn), BEFORE the leak guard, so the guard scans the scope the
@@ -683,7 +683,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
             data: { reason: null, via: 'update' },
           })
         } catch { /* history is an audit trail, never a gate on the write */ }
-      } else if (`${toWrite.status ?? 'active'}:${computeRecordHash(toWrite)}` !== recordBefore) {
+      } else if (`${toWrite.status ?? 'active'}:${computeRecordHashV1(toWrite)}` !== recordBefore) {
         // A content edit through PLUR is recorded, so `plur verify` can tell it
         // from an edit made behind PLUR's back. Ids only; an update that moves only
         // usage counters writes nothing.
