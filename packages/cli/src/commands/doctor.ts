@@ -35,9 +35,10 @@ import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
 import { inspectExtensions } from '@plur-ai/core'
 import yaml from 'js-yaml'
-import { UPDATE_COMMAND, computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
+import { doubleHookWarnings, execHookWarnings, type InstallWarning } from '../lib/install-checks.js'
+import { UPDATE_COMMAND, embedderHome, embeddingLibrary, computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
-import { readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
+import { hookInstallInterrupted, readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
 import type { ServerStoreCheck } from '@plur-ai/core'
 import { repairAdvice, repairCommandFor } from './folders.js'
 import { repoFileIsTracked } from './init.js'
@@ -97,6 +98,10 @@ interface DoctorReport {
   /** Configured extensions, from their files: none is loaded. One that does not run is a warning, not a failure. */
   extensions?: Array<{ name: string; state: string; version?: string; note?: string }>
   serverStores?: ServerStoreCheck[]
+  /** Findings about the installed hooks, each with its fix (lib/install-checks.ts). */
+  installWarnings?: InstallWarning[]
+  /** Where the embedding library comes from; null: not installed, keyword search only. */
+  embeddingLibrary?: { source: 'package' | 'embedder'; path: string } | null
   hookTrust?: Array<{ tool: HookTool; label: string; ok: boolean; detail: string; fix?: string }>
   configs: ConfigFileReport[]
   hooksInstalled: boolean
@@ -429,7 +434,7 @@ function collectHookCommands(value: unknown, out: string[] = []): string[] {
 
 /**
  * The string-hook editors (Cursor, Codex, Antigravity) whose PLUR hook
- * launcher path still contains whitespace — the fallback `plur init` writes
+ * launcher path holds whitespace or a shell metacharacter — the fallback `plur init` writes
  * on Windows when no 8.3 short path exists. Such a hook relies
  * on PowerShell's `& "<path>"` (Codex, Cursor) or cannot run at all
  * (Antigravity, whose `cmd /C` escapes quotes).
@@ -448,8 +453,8 @@ function windowsHookFallbackEditors(configs: ConfigFileReport[]): string[] {
     try { parsed = JSON.parse(readFileSync(c.path, 'utf8')) } catch { continue }
     const fallback = collectHookCommands(parsed).some((cmd) => {
       if (!isPlurHookCommand(cmd)) return false
-      const launcher = cmd.slice(0, cmd.search(/\shook-[a-z0-9]/i)).replace(/^&\s+/, '').replace(/"/g, '')
-      return /\s/.test(launcher)
+      const launcher = cmd.slice(0, cmd.search(/\shook-[a-z0-9]/i))
+      return /^&\s/.test(launcher) || /[\s'()&$`;,{}%^!]/.test(launcher)
     })
     if (fallback) out.push(name)
   }
@@ -1128,7 +1133,7 @@ function inspectConfigs(): ConfigFileReport[] {
  * probing it on a configured install could hide a crashing server behind a
  * good npx copy, or time out a working local build.
  */
-function resolveProbeTarget(): { entry: McpServerEntry; source: string } {
+function resolveProbeTarget(): { entry: McpServerEntry | null; source: string; error?: string } {
   // Probe what Claude Code launches first: ~/.claude.json (user, then
   // this folder's local scope), then the other harnesses' files; a
   // settings.json entry, which nothing launches, only as a last resort.
@@ -1155,7 +1160,8 @@ function resolveProbeTarget(): { entry: McpServerEntry; source: string } {
     const declared = readPlurMcpEntry(readConfig(cf.path))
     if (declared) return { entry: declared, source: isClaudeSettingsFile(cf.path) ? `${cf.label} — not read by Claude Code` : cf.label }
   }
-  return { entry: buildMcpServerEntry(), source: 'recommended default (no config declares a plur server)' }
+  const source = 'recommended default (no config declares a plur server)'
+  try { return { entry: buildMcpServerEntry(), source } } catch (err) { return { entry: null, source, error: (err as Error).message } }
 }
 
 /**
@@ -1170,7 +1176,9 @@ async function mcpHandshake(
   envOverride?: Record<string, string>,
   target?: { entry: McpServerEntry; source: string; env: NodeJS.ProcessEnv; cwd?: string },
 ): Promise<{ ok: boolean; serverName?: string; serverVersion?: string; toolCount?: number; error?: string; probed?: string; command?: string }> {
-  const { entry, source } = target ?? resolveProbeTarget()
+  const probe: ReturnType<typeof resolveProbeTarget> = target ?? resolveProbeTarget()
+  const { entry, source } = probe
+  if (!entry) return { ok: false, probed: source, error: probe.error ?? 'no MCP server entry to start' }
   // The entry's own env matters: a config pinning PLUR_TOOL_PROFILE=full gets a
   // different tool surface, and probing without it would report a count the
   // user never sees. envOverride still wins — it is how the cursor-profile
@@ -1905,6 +1913,20 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
   // short name exists), name the editor: its hooks may not run.
   const windowsHookFallback = platform() === 'win32' ? windowsHookFallbackEditors(configs) : []
 
+  const userSettings = join(homedir(), '.claude', 'settings.json'), projectSettings = join(process.cwd(), '.claude', 'settings.json')
+  const installWarnings: InstallWarning[] = [
+    ...execHookWarnings([userSettings, projectSettings]),
+    ...doubleHookWarnings(userSettings, projectSettings),
+    ...(windowsHookFallback.includes('Antigravity') ? [{
+      result: 'warn' as const, check: 'antigravity-hooks' as const, broken: true,
+      detail: 'Antigravity\'s hooks will not run: the PLUR hook path needs quotes, and cmd /C takes none',
+      fix: 'enable 8.3 names on the volume (`fsutil 8dot3name set`), then run `plur init`',
+    }] : []),
+  ]
+  try { buildMcpServerEntry() } catch (err) {
+    installWarnings.push({ result: 'warn', check: 'mcp-entry', broken: false, detail: (err as Error).message, fix: 'reinstall PLUR (`npm install -g @plur-ai/plur`), then run `plur init`' })
+  }
+
   // Antigravity health, from agy's OWN two files only.
   const agyDetected = existsSync(join(homedir(), '.gemini', 'antigravity-cli'))
   const agyHooksReport = configs.find((c) => c.label === 'Antigravity (~/.gemini/config/hooks.json)')
@@ -1950,10 +1972,13 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       if (!wired) continue
       const installed = Date.parse(installs[tool] ?? ''), ran = Date.parse(runs[tool] ?? '')
       // No install record (hooks installed before install records were
-      // kept): any real run counts.
-      const ok = Number.isFinite(ran) && ran <= Date.now() && (!Number.isFinite(installed) || ran > installed)
-      hookTrust.push({ tool, label, ok, detail: ok ? `hooks ran ${runs[tool]}` : 'hooks have not run yet after installation',
-        ...(!ok ? { fix: tool === 'codex' ? 'run /hooks and trust PLUR, then start a new session in Codex' : `start a new session in ${label}` } : {}) })
+      // kept): any real run counts. An install that did not finish: none does.
+      const interrupted = hookInstallInterrupted(tool, plurRoot(flags))
+      const ok = !interrupted && Number.isFinite(ran) && ran <= Date.now() && (!Number.isFinite(installed) || ran > installed)
+      // Only init writes the record, so without one a new session alone may not clear this (#1719).
+      const first = Number.isFinite(installed) ? '' : 'run `plur init`, then '
+      hookTrust.push({ tool, label, ok, detail: ok ? `hooks ran ${runs[tool]}` : interrupted ? 'the last installation did not finish' : 'hooks have not run yet after installation',
+        ...(!ok ? { fix: first + (tool === 'codex' ? 'run /hooks and trust PLUR, then start a new session in Codex' : `start a new session in ${label}`) } : {}) })
     }
     // A broken folders.yaml pauses memory everywhere — a real failure.
     let folderMap: NonNullable<DoctorReport['folderMap']> | null = null
@@ -1977,7 +2002,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     const staticChecksPass =
       folderMap === null &&
       serverStores.every(s => s.ok) && hookTrust.every(h => h.ok) &&
-      hooksInstalled && mcpRegistered &&
+      hooksInstalled && mcpRegistered && !installWarnings.some(w => w.broken) &&
       (!claudeCodeHooks || claudeCodeMcp.registered) &&
       brokenNodeMcp.length === 0 &&
       (!cursorProjectDetected || cursorWired) &&
@@ -2040,7 +2065,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
-      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), folderMap, overall, serverStores, hookTrust,
+      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), folderMap, overall, serverStores, hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(),
     }
   })
 }
@@ -2167,6 +2192,10 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   for (const h of report.hookTrust ?? []) {
     outputText(`${tick(h.ok)} hooks — ${h.label}: ${h.detail}`)
     if (h.fix) outputText(`  ${h.fix}`)
+  }
+  for (const w of report.installWarnings ?? []) {
+    outputText(`${w.broken ? tick(false) : '⚠ '} ${w.detail}`)
+    outputText(`  Fix: ${w.fix}`)
   }
   for (const server of report.serverStores ?? []) for (const c of server.checks) {
     outputText(`${tick(c.result === 'ok')} ${server.url} — ${c.name}: ${c.result === 'could-not-check' ? 'could not check: ' : ''}${c.detail}`)
@@ -2329,7 +2358,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
 
   for (const editor of report.windowsHookFallback ?? []) {
     outputText('')
-    outputText(`✗ ${editor} hooks: the PLUR hook path contains a space and no 8.3 short name is available,`)
+    outputText(`✗ ${editor} hooks: the PLUR hook path has a space or a special character and no plain 8.3 short name,`)
     outputText(editor === 'Antigravity'
       ? '   and Antigravity runs hooks through cmd /C, where no quoted path works — its hooks will not run.'
       : '   so init wrote PowerShell\'s `& "<path>"` form, which runs only if the editor uses PowerShell.')
@@ -2511,8 +2540,13 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     outputText(`○ Embedding layer DISABLED — ${report.embedder.disabledReason ?? 'embeddings disabled'}`)
     outputText('  Hybrid recall is running in BM25-only mode (this is intentional).')
     outputText('  Re-enable: unset PLUR_DISABLE_EMBEDDINGS or set embeddings.enabled: true in ~/.plur/config.yaml')
+  } else if (report.embeddingLibrary === null && !report.embedder.modelLoaded) {
+    outputText('○ Embedding library not installed — search is keyword only')
+    outputText(`  Fix: run \`plur init\`, which installs it into ${embedderHome()} (about 75 MB), then \`plur doctor\` to download the model.`)
+    if (process.platform === 'linux' && existsSync('/etc/alpine-release')) outputText('  The runtime has no build for Alpine Linux; keyword search is what works there.')
   } else if (report.embedder.modelLoaded) {
     outputText('✓ Embedding model loaded — hybrid search is fully operational')
+    if (report.embeddingLibrary) outputText(`  Library: ${report.embeddingLibrary.source === 'embedder' ? embedderHome() : report.embeddingLibrary.path}`)
   } else {
     outputText('✗ Embedding model NOT loaded — hybrid search will silently degrade to BM25-only')
     if (report.embedder.lastError) {
@@ -2553,7 +2587,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   } else {
     outputText('✗ Issues detected.')
     if (!report.hooksInstalled || !report.mcpRegistered) {
-      outputText('  Fix: run `npx @plur-ai/cli init`')
+      outputText('  Fix: run `npx @plur-ai/plur init`')
     } else if (report.claudeCodeMcp && !report.claudeCodeMcp.registered && hookHarnesses(report.configs).includes('Claude Code')) {
       outputText(`  Fix: ${report.claudeCodeMcp.fix ?? 'run `plur init`'}`)
     }
@@ -2577,7 +2611,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     }
     if (report.embedder.vcRuntime) {
       outputText(`  Fix: ${report.embedder.vcRuntime.fix}`)
-    } else if (!report.embedder.modelLoaded && !report.embedder.disabled) {
+    } else if (!report.embedder.modelLoaded && !report.embedder.disabled && report.embeddingLibrary !== null) {
       outputText('  Fix: from the @plur-ai/core package directory, run a script that imports')
       outputText('       @huggingface/transformers and calls pipeline() once to trigger the')
       outputText('       BGE-small-en-v1.5 download (~130MB).')

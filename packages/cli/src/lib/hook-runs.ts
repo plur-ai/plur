@@ -20,6 +20,14 @@ function readTimes(file: string, root: string): HookRuns {
 export function readHookRuns(root = defaultRoot()): HookRuns { return readTimes('hook-runs.json', root) }
 export function readHookInstalls(root = defaultRoot()): HookRuns { return readTimes('hook-installs.json', root) }
 
+/** True when an install started and did not finish: its record is there but holds no date. */
+export function hookInstallInterrupted(tool: Tool, root = defaultRoot()): boolean {
+  try {
+    const value = JSON.parse(readFileSync(join(root, 'hook-installs.json'), 'utf8'))?.[tool]
+    return value !== undefined && !Number.isFinite(Date.parse(value))
+  } catch { return false }
+}
+
 /** Invalidate old evidence before replacing hooks, then record a successful install. */
 export function recordHookInstall(tool: Tool, root = defaultRoot(), changed = true, write: () => void = () => {}): void {
   try {

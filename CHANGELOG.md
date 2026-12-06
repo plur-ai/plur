@@ -310,6 +310,12 @@
   text. Something you changed inside a PLUR entry is listed, not deleted.
   Memories stay; `--purge-data` deletes them too, after listing them and asking
   you at the terminal. `--dry-run` shows the plan.
+- **`plur doctor` no longer calls broken hooks healthy.** It names hooks that
+  start a file that is gone (#1404), Antigravity hooks that cannot run on Windows
+  (#1481) and hooks installed twice (#1501), each with the command that fixes
+  it. An unfinished or unrecorded install now says to run `plur init` (#1719),
+  and a bad version no longer crashes the command (#1816). It also says where
+  the embedding library comes from.
 
 ## 0.24.1
 
