@@ -31,5 +31,6 @@ import PlurSpec.McpTools
 import PlurSpec.Properties
 import PlurSpec.Trace
 import PlurSpec.KernelLock
+import PlurSpec.SaveDurable
 
 /-! Root of the PlurSpec models. One file per component; R2* = second verification round. -/
