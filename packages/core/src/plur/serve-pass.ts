@@ -10,7 +10,7 @@ import type { RankingInfo } from '../hybrid-search.js'
 import { embedderStatus } from '../embeddings.js'
 import { scoresInOrder } from '../feedback-order.js'
 import { generateInjectionId } from '../history.js'
-import { getPackMetadata, isInjectVisible, primaryReplacements } from '../inject.js'
+import { getPackMetadata, isInjectVisible } from '../inject.js'
 import { buildInjectionQuery } from '../inject-unified.js'
 import type { ExtensionContextBlock, HookOperation, ServePlan } from '../extensions/runner.js'
 import type { ExtensionsResult, HookName, ServedItem, ServeOperation } from '../extensions/types.js'
@@ -27,6 +27,11 @@ export const SERVE_HOOKS: readonly HookName[] = ['beforeServe', 'rank', 'filterS
  * kept out of the package's exports, so no caller's arguments can carry it.
  */
 export const OWN_READ: unique symbol = Symbol('plur.ownRead')
+
+const sessionOf = (o: RecallOptions | InjectOptions | undefined): string | undefined => {
+  const { session, dial_session, session_id } = (o ?? {}) as { session?: string; dial_session?: string; session_id?: string }
+  return session ?? dial_session ?? session_id
+}
 
 type Candidate = ServedItem & { engram: Engram }
 
@@ -100,27 +105,10 @@ export class ServePass {
     const { plur } = this
     const found = new Map<string, Engram>()
     for (const row of await plur._rowsByIds(ids)) if (ids.includes(row.id) && !found.has(row.id)) found.set(row.id, row)
-    // What replaces them: their own links, and links only the replacing row carries.
-    const others = new Map<string, Engram>()
-    let told: Map<string, string[]> | undefined
-    if (plur._primaryQueryAdapter() && !plur._remoteOnly) {
-      const links = [...found.values()].flatMap(e => e.relations?.superseded_by ?? [])
-      for (const row of await plur._rowsByIds(links)) others.set(row.id, row)
-    } else {
-      const corpus = await plur._readCorpus()
-      for (const row of corpus) others.set(row.id, row)
-      told = primaryReplacements(corpus)
-    }
-    const decide = compileServe({
-      purpose: 'automatic',
-      nowMs: plur._now().getTime(),
-      ...(this.plan.scopes !== undefined ? { permittedScopes: this.plan.scopes } : {}),
-      context: {
-        resolve: id => (others.get(id) ?? found.get(id)) as ServableEngram | undefined,
-        replacedBy: id => { const by = told?.get(id); return by ? { ids: by, why: 'superseded' } : undefined },
-      },
-    })
-    let rows = ids.flatMap(id => found.get(id) ?? []).filter(e => decide(e as ServableEngram).serve && this.matches(e))
+    const asker = { scope: options?.scope, scopes: this.plan.scopes && [...this.plan.scopes], requester: options?.requester, session: sessionOf(options) }
+    const decide = compileServe({ ...plur._serveRequest('automatic', asker), options: {} })
+    const current = new Set((await plur._withoutReplaced([...found.values()], asker)).map(e => e.id))
+    let rows = ids.flatMap(id => found.get(id) ?? []).filter(e => decide(e as ServableEngram).serve && current.has(e.id) && this.matches(e))
     if (this.operation === 'recall') return plur._filterRemoteRows(rows, this.narrowed(options as RecallOptions))
     const onRequest = new Set(plur._loadInstalledPacks().filter(p => getPackMetadata(p.manifest).injection_policy === 'on_request').map(p => p.manifest.name))
     rows = rows.filter(e => isInjectVisible(e.scope, options?.scope, plur._grantedScopes()) && !onRequest.has((e as { _pack?: string })._pack ?? ''))

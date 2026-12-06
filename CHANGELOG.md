@@ -2,8 +2,77 @@
 
 ## 0.25.0
 
+### What your agent is given
+
+- **Facts about you from a conversation, if you turn it on.** With
+  `user_facts: true` in `config.yaml`, an app that embeds PLUR can call
+  `plur.learnUserFacts(turns, { llm, session_id })` with its own model: your
+  messages, not the assistant's, are read for lasting facts ("The user
+  commutes 40 minutes"), and each saved fact names its conversation. Hybrid
+  recall then also searches those facts when a question asks for advice.
+  From the command line: `plur ingest --session <id> < conversation`, with
+  the model named by `--llm-cmd` or `PLUR_LLM_CMD`. Off by default; PLUR
+  itself contacts no model. (#2022)
+- **A replaced memory is no longer returned.** Search, lists, similarity
+  search and lookup by id now leave out a memory a correction replaced, as
+  automatic loading already did. It is left out only when the correction can
+  be given to the same caller; otherwise you still get the old one. To see
+  replaced memories, marked: `--include-replaced` on `plur recall`,
+  `plur list` and `plur similarity-search`, `include_replaced: true` on
+  `plur_recall`, `plur_similarity_search` and `plur_get`, and
+  `include_replaced=True` in Python. `plur_get` on a replaced id names the
+  memory to read instead. In code, `plur.list()` still returns everything the
+  store holds; pass `include_replaced: false`. (#203)
+- **Words like "previously" or "was" in a prompt no longer load replaced
+  memories.** Use the option above.
+- **A confirmed contradiction gives your agent one side.** Between two of your
+  own memories the locked one wins, then the pinned one, then the one that
+  belongs to the project you asked in, then the newer one, then the better
+  rated one. Both are given when both are locked, when they are rules of two
+  different projects, and while a contradiction is only detected and nobody
+  confirmed it. `plur tensions` shows both sides; dismissing it brings the
+  other one back. The warning beside an injection no longer quotes a memory
+  that was not given.
+
 ### Privacy
 
+- **A memory can name who may read it.** `plur learn --readers` (and
+  `readers` on `plur_learn` and in Python) takes `author`, or names separated
+  by commas with a role as `role:driver`. Search, automatic loading, lists and
+  lookup by id then give it only to those people and its author, and results
+  show who it is for. Say who is asking with `--as` and `--roles` on
+  `plur recall`, `plur list` and `plur inject`, with `requester` and `roles`
+  in Python, or with `PLUR_AS` and `PLUR_ROLES`; otherwise it is your
+  configured identity. The MCP server takes it from its own settings, not
+  from a tool argument. A read by nobody in particular gets only memories
+  without readers. **On your machine this is a filter, not a lock:** whoever
+  can open the store files can read everything. Such a memory is not sent to
+  a team server, a shared repository or a pack, because none of them can keep
+  others out; you are told when that applies. (#2020)
+- **An agent is not given another agent's own memories.** Once a request
+  names an agent, the `agent:` memories of other agents are left out of
+  search, automatic loading, lists and lookup by id. An agent is named by an
+  `agent:<name>` scope in the request or as its session's default scope, by
+  `PLUR_AGENT`, by the subagent a Claude Code hook runs in, or by an OpenClaw
+  session key. With an identity set (`plur identity`), other people's `user:`
+  memories are left out as well. A request that names no agent reads as
+  before. `shared_agents: [name]` in `config.yaml` opens one agent's memories
+  to all. (PRV-12)
+- **Forget a thing, not a memory.** `plur forget --matching "555-0123"` (and
+  `plur_forget` with `matching`) lists every memory that carries a value,
+  however it is punctuated or spelled out, and changes nothing. Confirm the
+  ones to forget with `--ids`, or `--all` for the exact matches
+  (`confirm_ids` in the tool). An agent may confirm only a specific value
+  (two distinct words that are not common ones, or a number of five or more
+  digits) that at most 10 memories carry; the rest asks you in a terminal. From then on a save that contains the value is
+  refused, whoever makes it, and a copy that arrives from another device, a
+  pack or a server is not given to your agent. A long number from the value,
+  or a forgotten sentence in another word order, is saved with a warning;
+  other rewordings are not recognised later. PLUR keeps a fingerprint of the
+  value, not the value. `plur forget --suppressions` shows the list;
+  `plur forget --lift <id>`, in a terminal, allows the value again. The list
+  belongs to this machine and is not synced. An ordinary forget blocks
+  nothing. (#2021)
 - **A memory marked private stays on this machine, whichever way it could leave.**
   `plur upload`, a move to a team scope and the queue of waiting team saves
   now skip a memory whose row says `private`, and the team-store client
@@ -22,6 +91,21 @@
 - **A team save that waits for review is never sent as anything but a draft**, and
   only to a server that says it takes drafts. Otherwise it stays here until you
   approve it. The save's answer says it is waiting for review.
+- **Under `pinning.agents: request` or `deny`, your own key decides.** A trusted
+  project's `.plur.yaml` can no longer replace the key `config.yaml` has for a
+  server, and a server you remove from `config.yaml` is no longer reached by a
+  session that is still open (#1948).
+- **A server key is not shown in an error.** A failed key check names the status,
+  not the server's reply, and a key over 8 KiB is refused before it is sent
+  (#1288, #1500).
+- **A team save is not taken as already delivered because this process remembers
+  the memory.** The copy it remembers may be gone from the server, so the save is
+  sent and the server says whether it already had it (#1534).
+- **A personal save leaves a team's memory alone.** Saving text a team store (or a
+  save waiting for one) already has used to write your session into the team's
+  memory and, the second time, make a global copy. It is now kept as your own
+  memory. Automatic captures no longer raise or widen a memory, and a draft is
+  counted but not moved or copied to `global` (#1287, #1460, #1496).
 - **The private mark counts at the moment of sending.** A memory marked private
   while the queue is being sent is not sent. If its text was already on its way,
   the memory stays here and the server's copy is retired. Updating or evolving a
@@ -72,6 +156,8 @@
   thread; it is there to try against the "mutex lock failed" line some macOS
   processes print at exit (#904, #1014).
 - **A save that is queued prints one line about it, not two** (#1703).
+- **On Windows, `plur doctor` no longer leaves the server it tested running**
+  when that server was started through `npx` or a `.cmd` file (#1911).
 - **A project folder cannot bring its own git.** When PLUR asks git about the
   folder it is opened in, it starts git by absolute path from a `PATH`
   directory outside that folder, and the folder's settings start no program
@@ -93,7 +179,9 @@
   without blocking. `plur migrate` and the server now cover the store, the
   queued team saves in `outbox.yaml` and every local store in `config.yaml`,
   each after a backup (for a project store the backup is in the PLUR home). A
-  read-only store is reported and left as it is (#1171).
+  read-only store is reported and left as it is (#1171). The server does not
+  rewrite a project's `.plur/engrams.yaml` in a git folder: it works as it is,
+  `plur doctor` says it is waiting, and `plur migrate` migrates it.
 - **"Roll back above 1%" no longer swallows "roll back below 1%".** The
   duplicate check ignored `>`, `<`, `=`, `%`, signs and decimal points, so the
   second of two opposite rules was dropped as a repeat. It now keeps them, and

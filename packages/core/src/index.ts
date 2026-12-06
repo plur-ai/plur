@@ -31,6 +31,11 @@ import { tensionsMethods, type TensionsMethods } from './plur/tensions.js'
 import { consolidationMethods, type ConsolidationMethods } from './plur/consolidation.js'
 import { pinningMethods, type PinningMethods } from './plur/pinning.js'
 import { enrichmentMethods, type EnrichmentMethods } from './plur/enrichment.js'
+import { hasRestrictedReaders } from './readers.js'
+import type { Requester } from './serve-rule.js'
+import { requesterFromEnv, servingMethods, type ServingMethods } from './plur/serving.js'
+import { userFactsMethods, type UserFactsMethods } from './plur/user-facts.js'
+import { forgetMatchingMethods, type ForgetMatchingMethods } from './plur/forget-matching.js'
 import type { PinActor } from './pin-policy.js'
 import { type IndexSyncError } from './plur/types.js'
 import { type RerankerAdapter } from './rerankers/index.js'
@@ -234,6 +239,10 @@ export type {
   Readers, RefuseReason, Requester, ServableEngram, ServeAction, ServeColumns, ServeContext, ServeDecision,
   ServeMark, ServePredicate, ServePurpose, ServeRequest, SuppressedHash,
 } from './serve-rule.js'
+export { ForgetNeedsOwnerError, isForgetNeedsOwnerError } from './plur/forget-matching.js'
+export type { ForgetMatch, ForgetMatchingResult, SuppressionInfo } from './plur/forget-matching.js'
+export { hasRestrictedReaders, parseReaders, READERS_STAY_REASON, readersText } from './readers.js'
+export { asksForAdvice, extractUserFacts, USER_FACT_TAG, type ConversationTurn } from './user-facts.js'
 export { effectiveVisibility, isStoredPrivate, STORED_PRIVATE_REASON, type Visibility } from './visibility.js'
 export { detectPlurStorage, type PlurPaths } from './storage.js'
 export { pruneBackups, registerClaudeUserMcp, type RegisterClaudeUserMcpOptions, type RegisterClaudeUserMcpResult } from './claude-user-config.js'
@@ -759,6 +768,7 @@ export class Plur {
   /** @internal */ readonly _readonly: boolean = false
   /** Who this instance writes for when a call names no actor. */
   /** @internal */ _defaultActor: PinActor | undefined
+  /** @internal */ _defaultRequester: Requester | undefined
   /** Where the user acts on what this instance reports: next steps are worded for it (#1977). */
   /** @internal */ _remedyHost: RemedyHost = 'terminal'
   /** Unsubscribes this instance from its store's id-rename reports; see `close()`. */
@@ -819,6 +829,12 @@ export class Plur {
      */
     actor?: PinActor
     /**
+     * Who reads through this instance when a call names nobody: set by the
+     * surface from its own settings. Absent: `PLUR_AS`, `PLUR_ROLES` (comma
+     * separated) and `PLUR_AGENT`, then the configured identity.
+     */
+    requester?: Requester
+    /**
      * Where the user acts on this instance's next steps (queued writes,
      * needs-action): `terminal` (default) or `claude-desktop`, which the
      * Claude Desktop extension's server passes (#1977).
@@ -874,6 +890,7 @@ export class Plur {
     }
     if (options?.remedyHost) this._remedyHost = options.remedyHost
     this._readonly = options?.readonly === true
+    this._defaultRequester = options?.requester ?? requesterFromEnv()
     if (options?.actor !== undefined) this.setDefaultActor(options.actor)
     const baseStore = options?.store ?? new QueuedYamlStore(this.paths.engrams)
     if (baseStore instanceof QueuedYamlStore) this._queuedStore = baseStore
@@ -1308,7 +1325,7 @@ export class Plur {
     // An unreadable map / unresolvable folder writes NOTHING, an explicit team
     // scope included.
     if (ro.blocked) refuse('blocked')
-    if (context?.visibility === 'private') refuse('private')
+    if (context?.visibility === 'private' || hasRestrictedReaders(context)) refuse('private')
     const target = requested ?? ro.scope
     if (!target) refuse('no-scope')
     // A scope two servers claim is refused by the shared resolver's own error,
@@ -1324,9 +1341,9 @@ export class Plur {
   }
 }
 
-export interface Plur extends StoreIoMethods, RoutingMethods, ProvenanceIdentityMethods, LearnDedupMethods, ScopeGuardsMethods, LearnMethods, RecallMethods, OutboxMethods, RemoteResultsMethods, InjectionMethods, FeedbackPinMethods, ForgetRescopeMethods, MaintenanceMethods, StatusReportMethods, TensionsMethods, ConfigStoresMethods, FoldersPolicyMethods, DiscoveryMethods, ConsolidationMethods, PinningMethods, EnrichmentMethods, ExtensionMethods {}
+export interface Plur extends StoreIoMethods, RoutingMethods, ProvenanceIdentityMethods, LearnDedupMethods, ScopeGuardsMethods, LearnMethods, RecallMethods, OutboxMethods, RemoteResultsMethods, InjectionMethods, FeedbackPinMethods, ForgetRescopeMethods, MaintenanceMethods, StatusReportMethods, TensionsMethods, ConfigStoresMethods, FoldersPolicyMethods, DiscoveryMethods, ConsolidationMethods, PinningMethods, EnrichmentMethods, ExtensionMethods, ServingMethods, ForgetMatchingMethods, UserFactsMethods {}
 
-for (const methods of [storeIoMethods, routingMethods, provenanceIdentityMethods, learnDedupMethods, scopeGuardsMethods, learnMethods, recallMethods, outboxMethods, remoteResultsMethods, injectionMethods, feedbackPinMethods, forgetRescopeMethods, maintenanceMethods, statusReportMethods, tensionsMethods, configStoresMethods, foldersPolicyMethods, discoveryMethods, consolidationMethods, pinningMethods, enrichmentMethods, extensionMethods]) {
+for (const methods of [storeIoMethods, routingMethods, provenanceIdentityMethods, learnDedupMethods, scopeGuardsMethods, learnMethods, recallMethods, outboxMethods, remoteResultsMethods, injectionMethods, feedbackPinMethods, forgetRescopeMethods, maintenanceMethods, statusReportMethods, tensionsMethods, configStoresMethods, foldersPolicyMethods, discoveryMethods, consolidationMethods, pinningMethods, enrichmentMethods, extensionMethods, servingMethods, forgetMatchingMethods, userFactsMethods]) {
   for (const [name, fn] of Object.entries(methods)) {
     Object.defineProperty(Plur.prototype, name, { value: fn, writable: true, enumerable: false, configurable: true })
   }

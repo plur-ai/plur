@@ -24,7 +24,8 @@ describe('PR-1 claw scope routing (#353)', () => {
     dir = mkdtempSync(join(tmpdir(), 'plur-claw-pr1-'))
     engine = new PlurContextEngine({ path: dir })
   })
-  afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+  // A capture can still be writing when its test ends, so the removal retries.
+  afterEach(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) })
 
   it('_learnIfNew calls learnRouted (not learn) — spy', async () => {
     const routedSpy = vi.spyOn(engine.plur, 'learnRouted')

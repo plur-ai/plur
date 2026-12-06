@@ -439,6 +439,38 @@
       "additionalProperties": false,
       "description": "Who is answerable for this engram. All fields optional; omit rather than guess."
     },
+    "readers": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "author",
+            "named",
+            "scope"
+          ]
+        },
+        "principals": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false,
+      "description": "Who may read this engram inside its scope: its author, named principals and roles, or everyone in the scope. Absent means everyone in the scope. A reader that cannot interpret the value MUST NOT serve the engram. On a local store this is a filter, not access control."
+    },
     "claim_class": {
       "type": "string",
       "enum": [

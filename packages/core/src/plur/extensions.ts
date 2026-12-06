@@ -250,7 +250,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
   },
 
   async findForChange(query: string, options?: { limit?: number }): Promise<Engram[]> {
-    const own: RecallOptions & { [OWN_READ]: true } = { limit: options?.limit ?? 20, remote: false, [OWN_READ]: true }
+    const own: RecallOptions & { [OWN_READ]: true } = { limit: options?.limit ?? 20, remote: false, include_replaced: true, [OWN_READ]: true }
     return await this.recall(query, own)
   },
 

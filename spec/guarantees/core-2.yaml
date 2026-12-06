@@ -281,6 +281,14 @@ anchors:
       - >-
         packages/core/test/formal-inject-budget-sections.test.ts::pinned_ratio 1: pins fill the budget, the constraints
         floor gets nothing more
+  packages/core/src/inject.ts#currentGate:
+    kind: guarantee
+    rule: >-
+      A memory is not loaded automatically when a memory this injection could deliver replaced it or won a confirmed
+      contradiction against it, however the prompt is worded; with no such memory it stays.
+    tests:
+      - packages/core/test/replaced-hidden.test.ts
+      - packages/core/test/supersedes-inject.test.ts
   packages/core/src/inject.ts#automaticGate:
     kind: guarantee
     rule: >-

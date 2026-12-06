@@ -1,3 +1,4 @@
+import { hasRestrictedReaders } from '../readers.js'
 import type { Engram } from '../schemas/engram.js'
 import type { LlmFunction } from '../types.js'
 import type { MetaField } from '../schemas/meta-engram.js'
@@ -38,6 +39,8 @@ export async function extractMetaEngrams(
   llm: LlmFunction,
   options: ExtractOptions = {},
 ): Promise<ExtractionResult> {
+  // A meta memory is for everyone in its scope, so it is not made from memories that name their readers.
+  engrams = engrams.filter(e => !hasRestrictedReaders(e))
   const start = Date.now()
   const {
     run_validation = false,

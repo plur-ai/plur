@@ -46,8 +46,12 @@ export interface SchemaHealth {
   version: number | null
   latest: number
   pending: number
-  /** Other local stores with pending migrations. A `readonly` one stays as it is and does not make `ok` false. */
-  stores?: Array<{ path: string; scope: string; version: number; pending: number; readonly: boolean }>
+  /**
+   * Other local stores with pending migrations. A `readonly` one stays as it
+   * is; a `waiting` one, in a project's git work tree, changes only with
+   * `plur migrate` or a save. Both work as they are and leave `ok` true.
+   */
+  stores?: Array<{ path: string; scope: string; version: number; pending: number; readonly: boolean; waiting: boolean }>
   /** One line for a person, naming the command that fixes it. */
   detail: string
 }
@@ -158,14 +162,15 @@ function schemaHealth(storePath: string, configPath: string): SchemaHealth {
     for (const s of otherLocalStores(storePath, configPath)) {
       const at = recordedStoreVersion(configPath, s.path)
       if (at === latest || (at === undefined && !migrationsWouldChange(s.path, 0))) continue
-      stores.push({ path: s.path, scope: s.scope, version: at ?? 0, pending: latest - (at ?? 0), readonly: s.readonly || !writable(s.path) })
+      stores.push({ path: s.path, scope: s.scope, version: at ?? 0, pending: latest - (at ?? 0), readonly: s.readonly || !writable(s.path), waiting: s.committed })
     }
-    const behind = stores.filter(s => !s.readonly)
+    const behind = stores.filter(s => !s.readonly && !s.waiting)
     const parts = [
       ...(pending > 0 ? [`schema ${version} of ${latest} — ${pending} migration(s) pending`] : []),
       ...behind.map(s => `store ${s.path}: schema ${s.version} of ${latest}`),
     ]
     const kept = stores.filter(s => s.readonly).map(s => ` Read-only, left at schema ${s.version}: ${s.path}.`).join('')
+      + stores.filter(s => s.waiting && !s.readonly).map(s => ` Waiting, because it is in a project's git folder: ${s.path} (schema ${s.version}). It works as it is; to migrate it, run: plur migrate up.`).join('')
     return {
       ok: parts.length === 0, version, latest, pending, ...(stores.length > 0 ? { stores } : {}),
       detail: (parts.length === 0 ? 'up to date' : `${parts.join('; ')}. Run: plur migrate up`) + (kept && `${parts.length === 0 ? '.' : ''}${kept}`),

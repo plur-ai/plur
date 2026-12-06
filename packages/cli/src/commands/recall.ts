@@ -1,5 +1,6 @@
 import { serveMarkFields, serveMarkText } from '@plur-ai/core'
 import { WARM_REMOTE_RECALL_TIMEOUT_MS } from '@plur-ai/core'
+import { takeRequester } from '../lib/requester.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { folderReadContext } from '../lib/folder-gate.js'
@@ -14,9 +15,9 @@ import { hintsOption, takeHint } from '../lib/hints.js'
  * core recall has no filter for them, so the argv check refuses them instead
  * of ignoring them.
  */
-export const FLAGS_WITH_VALUES = ['--limit', '--scope', '--domain', '--hint']
+export const FLAGS_WITH_VALUES = ['--as', '--roles', '--limit', '--scope', '--domain', '--hint']
 
-export const FLAGS = ['--limit', '--scope', '--domain', '--hint']
+export const FLAGS = ['--limit', '--scope', '--domain', '--hint', '--include-replaced', '--as', '--roles']
 
 /**
  * Whether this process has already asked for a remote recall. The
@@ -35,14 +36,17 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let scope: string | undefined
   let domain: string | undefined
   const hints: Record<string, unknown> = {}
+  let include_replaced = false
 
   let i = 0
   while (i < args.length) {
     const arg = args[i]
     if (arg === '--limit' && i + 1 < args.length) { limit = parseInt(args[++i], 10); i++ }
+    else if ((arg === '--as' || arg === '--roles') && i + 1 < args.length) i += 2
     else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
     else if (arg === '--domain' && i + 1 < args.length) { domain = args[++i]; i++ }
     else if (arg === '--hint') { takeHint(args[++i], hints); i++ }
+    else if (arg === '--include-replaced') { include_replaced = true; i++ }
     // `--` ends flag parsing: the next token is the query, verbatim, even when
     // it starts with `-`.
     else if (arg === '--') { if (!query && i + 1 < args.length) query = args[i + 1]; break }
@@ -51,7 +55,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (!query) {
-    exit(1, 'Usage: plur recall <query> [--limit <n>] [--scope <scope>] [--domain <prefix>] [--hint key=value]')
+    exit(1, 'Usage: plur recall <query> [--limit <n>] [--scope <scope>] [--domain <prefix>] [--include-replaced] [--hint key=value]')
   }
 
   // An explicit scope is also the remote leg's dialing context. Without one,
@@ -64,8 +68,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // The *WithMeta forms: same results, plus what the server leg did on this
   // call and whether the results are complete.
   const meta = flags.fast
-    ? await plur.recallWithMeta(query, { limit, scope, domain, session, remote, remote_timeout_ms, ...hintsOption(hints) })
-    : await plur.recallHybridWithMeta(query, { limit, scope, domain, session, remote, remote_timeout_ms, ...hintsOption(hints) })
+    ? await plur.recallWithMeta(query, { limit, scope, domain, session, remote, remote_timeout_ms, include_replaced, requester: takeRequester(args), ...hintsOption(hints) })
+    : await plur.recallHybridWithMeta(query, { limit, scope, domain, session, remote, remote_timeout_ms, include_replaced, requester: takeRequester(args), ...hintsOption(hints) })
   // recallHybrid() slices to the limit; recall() does not.
   const engrams = flags.fast ? meta.engrams : meta.engrams.slice(0, limit ?? 20)
   const hybrid = meta as { mode?: string; degraded_reason?: string; embedderError?: string | null }

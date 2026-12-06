@@ -52,6 +52,7 @@ class Plur:
         rationale: str | None = None,
         claim_class: str | None = None,
         hints: dict[str, Any] | None = None,
+        readers: str | None = None,
     ) -> dict:
         """Store a correction, preference, or convention. Returns the engram.
 
@@ -77,30 +78,39 @@ class Plur:
             args += ["--tags", ",".join(tags)]
         if claim_class:
             args += ["--claim-class", claim_class]
+        if readers:
+            args += ["--readers", readers]
         args += _hints(hints)
         return self._run(args, input=statement if on_stdin else None) or {}
 
-    def recall(self, query: str, *, limit: int | None = None, hints: dict[str, Any] | None = None) -> list[dict]:
+    def recall(self, query: str, *, limit: int | None = None, include_replaced: bool = False,
+               requester: str | None = None, roles: list[str] | None = None,
+               hints: dict[str, Any] | None = None) -> list[dict]:
         """Fast lexical-only search. Returns engrams most relevant first.
 
         Use :meth:`recall_hybrid` for better quality at the cost of a slightly
-        longer first call while the embedder model loads.
+        longer first call while the embedder model loads. ``include_replaced`` also
+        returns memories a correction replaced, marked as such.
         """
-        args = _with_query(["recall", "--fast", *_hints(hints)], query, limit)
+        args = _with_query(["recall", "--fast", *_replaced(include_replaced), *_asking(requester, roles), *_hints(hints)], query, limit)
         res = self._run(args) or {}
         return res.get("results", [])
 
-    def recall_hybrid(self, query: str, *, limit: int | None = None, hints: dict[str, Any] | None = None) -> list[dict]:
+    def recall_hybrid(self, query: str, *, limit: int | None = None, include_replaced: bool = False,
+               requester: str | None = None, roles: list[str] | None = None,
+               hints: dict[str, Any] | None = None) -> list[dict]:
         """Hybrid search (BM25 + embeddings + RRF). Returns engrams most relevant first.
 
         Requires ``@plur-ai/cli`` >= 0.10.0. The first call may be slower while the
         BGE embedder model loads; subsequent calls are fast.
         """
-        args = _with_query(["recall", *_hints(hints)], query, limit)
+        args = _with_query(["recall", *_replaced(include_replaced), *_asking(requester, roles), *_hints(hints)], query, limit)
         res = self._run(args, timeout=max(self.timeout, 30)) or {}
         return res.get("results", [])
 
-    def inject(self, task: str, *, budget: int | None = None, hints: dict[str, Any] | None = None) -> dict:
+    def inject(self, task: str, *, budget: int | None = None,
+               requester: str | None = None, roles: list[str] | None = None,
+               hints: dict[str, Any] | None = None) -> dict:
         """Select engrams relevant to a task within a token budget.
 
         Returns a dict with ``directives``/``constraints``/``consider`` strings
@@ -113,6 +123,7 @@ class Plur:
         # it travels after ``--``. Every other task keeps its argv shape.
         flag_like = task.lstrip().startswith("-")
         args = ["inject"] if flag_like else ["inject", task]
+        args += _asking(requester, roles)
         if budget is not None:
             args += ["--budget", str(budget)]
         args += _hints(hints)
@@ -166,6 +177,15 @@ def _hints(hints: dict[str, Any] | None) -> list[str]:
                 text = value
         out += ["--hint", f"{key}={text}"]
     return out
+
+
+def _asking(requester: str | None, roles: list[str] | None) -> list[str]:
+    """Who is asking, for memories that name their readers."""
+    return (["--as", requester] if requester else []) + (["--roles", ",".join(roles)] if roles else [])
+
+
+def _replaced(include: bool) -> list[str]:
+    return ["--include-replaced"] if include else []
 
 
 def _with_query(head: list[str], query: str, limit: int | None) -> list[str]:

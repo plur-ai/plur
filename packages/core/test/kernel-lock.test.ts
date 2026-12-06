@@ -73,14 +73,19 @@ describe('abandoned locks', () => {
       for (let k = 0; k < 8; k++) writeFileSync(`${lock}.guard-${key}-${k}`, `${hostname()}:99999${k}:1:0`)
     }
     await withAsyncLock(file, async () => {}) // load the module outside the measurement
-    plant()
-    let t0 = performance.now()
-    expect(await withAsyncLock(file, async () => 'in', { acquireTimeout: 2_000 })).toBe('in')
-    expect(performance.now() - t0).toBeLessThan(100)
-    plant()
-    t0 = performance.now()
-    expect(withLock(file, () => 'in', { maxRetries: 3 })).toBe('in')
-    expect(performance.now() - t0).toBeLessThan(100)
+    // The best of five: a busy machine slows some runs, a wait in the code slows every one.
+    const fastest = async (acquire: () => unknown) => {
+      const times: number[] = []
+      for (let i = 0; i < 5; i++) {
+        plant()
+        const t0 = performance.now()
+        expect(await acquire()).toBe('in')
+        times.push(performance.now() - t0)
+      }
+      return Math.min(...times)
+    }
+    expect(await fastest(() => withAsyncLock(file, async () => 'in', { acquireTimeout: 2_000 }))).toBeLessThan(100)
+    expect(await fastest(() => withLock(file, () => 'in', { maxRetries: 3 }))).toBeLessThan(100)
     // #1440: the dead slots go with it.
     expect(readdirSync(dir).filter(f => f.includes('.guard-'))).toEqual([])
   })

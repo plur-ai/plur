@@ -87,7 +87,7 @@ describe('claw CLI — learn/recall/forget subcommands (item 5)', () => {
       let output = ''
       await runRecall(['greenhouse'], { plurPath, out: s => { output += s } })
       expect(output).toContain('Greenhouse vents open at dawn [waiting for review]\n')
-      expect(output).toContain(`Greenhouse lamps go off at nine [replaced by ${fix.id}]\n`)
+      expect(output).not.toContain('Greenhouse lamps go off at nine')
       expect(output).toContain('Greenhouse lamps go off at ten\n')
     })
 

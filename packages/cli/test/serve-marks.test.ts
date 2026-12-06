@@ -28,11 +28,11 @@ describe('the CLI shows what a memory must be read with', () => {
     return text
   }
 
-  for (const [name, run, args] of [['recall', recall, ['greenhouse']], ['list', list, []], ['similarity-search', similar, ['greenhouse']]] as const) {
+  for (const [name, run, args] of [['recall', recall, ['greenhouse', '--include-replaced']], ['list', list, ['--include-replaced']], ['similarity-search', similar, ['greenhouse', '--include-replaced']]] as const) {
     it(name, async () => {
       if (run === similar) {
-        vi.spyOn(Plur.prototype, 'similaritySearch').mockImplementation(async function (this: Plur) {
-          return (await this.list()).map(engram => ({ engram, score: 0.9 }))
+        vi.spyOn(Plur.prototype, 'similaritySearch').mockImplementation(async function (this: Plur, _q, o) {
+          return (await this.list({ include_replaced: o?.include_replaced })).map(engram => ({ engram, score: 0.9 }))
         })
       }
       const lines = (await output(run, [...args], false)).split('\n')
