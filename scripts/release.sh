@@ -1,6 +1,6 @@
 #!/bin/bash
 # PLUR Release Script
-# Usage: ./scripts/release.sh <version> [--claw <claw-version>] [--dsh <dsh-version>] [--opencode <opencode-version>] [--dry-run] [--skip-tweet] [--preview-tweet]
+# Usage: ./scripts/release.sh <version> [--claw <claw-version>] [--dsh <dsh-version>] [--opencode <opencode-version>] [--dry-run] [--skip-tweet] [--preview-tweet] [--trust-ci] [--no-website]
 #        ./scripts/release.sh <version> --tweet-only
 #
 # Modes:
@@ -14,9 +14,10 @@
 #   --opencode <ver> Publish @plur-ai/opencode at <ver> instead of <version>.
 #                    Every package keeps one version (owner decision, 0.24.0);
 #                    these overrides are for an exceptional release only.
-#   --dry-run        Bump + build + test + tweet preview, print the
-#                    `npm stage publish` command for every package (stages
-#                    nothing), then stop before commit.
+#   --dry-run        Every check up to and including step 3.8 (PyPI tools,
+#                    bump, build, test, tweet preview, free versions, website),
+#                    print the `npm stage publish` command for every package
+#                    (stages nothing), then stop before commit.
 #                    Files ARE mutated (versions bumped) — revert with git.
 #   --preview-tweet  Print the tweet that would be posted for <version>, exit.
 #                    No file mutations, no network. Use to iterate CHANGELOG
@@ -45,10 +46,11 @@
 #                    mode, the Windows real-editor checks (windows-editors,
 #                    #1605) must be green on HEAD, which must be origin/main.
 #   --no-website     Skip website pre-flight (Step 3.8) and deploy (Step 8).
-#                    Normally a missing $WEBSITE_DIR is a hard abort — this flag
-#                    makes the skip explicit. Use only from worktrees or machines
-#                    where the website repo is not checked out, and complete the
-#                    deploy manually afterwards.
+#                    Normally a missing website checkout, a stale version in
+#                    it, or (without a deploy key) a live site behind <version>
+#                    is a hard abort. This flag makes the skip explicit. The
+#                    pending deploy is named again before the tweet and in the
+#                    final summary; complete it manually.
 #
 # Tweet validation: tweet text is generated from CHANGELOG and validated
 # (length ≤ 270) BEFORE step 4 (git). A too-long tweet would fail at the X
@@ -59,6 +61,7 @@
 # Step order:
 #   0.5 Plugin core-range check: every plugin's @plur-ai/core requirement must
 #       include <version> (#1831; scripts/check-plugin-core-range.mjs)
+#   0.6 PyPI preflight: `build`, twine >= 6.1 and the upload token are present
 #   1.  Version bumps (core packages, then claw, dsh, opencode)
 #   2.  Build all packages
 #   3.  Run tests
@@ -67,7 +70,8 @@
 #   3.6 Manifest gate: abort if a user-facing PR merged since the last tag is
 #       undeclared in the CHANGELOG (issue #544; see RELEASING.md)
 #   3.7 Pre-flight: every target version must be publishable (not already taken)
-#   3.8 Website version pre-flight: index.html softwareVersion must == $VERSION
+#   3.8 Website version pre-flight: index.html softwareVersion must == $VERSION,
+#       and without a deploy key the live site must already serve $VERSION
 #   3.9 Packaged-artefact smoke: pack tarballs, install clean, drive the public API
 #   4.  Commit + tag + push
 #   5a. Stage npm to @next (canary): pack, `npm stage publish`, wait for
@@ -76,7 +80,7 @@
 #   5c. Promote @next → @latest
 #   6.  Publish PyPI (hermes)
 #   7.  GitHub release
-#   8.  Website deploy (rsync + curl verify softwareVersion)
+#   8.  Website deploy (rsync when there is a deploy key) + live version check
 #   9.  Post tweet
 #
 #   --preview-tweet and --tweet-only exit before step 0. --tweet-only runs only
@@ -99,6 +103,8 @@
 #   - X API credentials (PLUR_X_*), updated in
 #     .datacore/secrets/spaces/5-plur.env then `creds sync`.
 #     .datacore/env/.env is GENERATED — editing it there is lost.
+#   - python3 with `build` and twine >= 6.1 (a virtualenv first on PATH is fine
+#     once the token is fetched); checked at Step 0.6
 #   - gh CLI authenticated
 #   - pnpm installed
 #   - rsync + ssh available (for website deploy)
@@ -171,16 +177,21 @@ while [ $# -gt 0 ]; do
       exit 1
       ;;
     *)
-      if [ -z "$VERSION" ]; then
-        VERSION="$1"
+      # Fatal for the same reason as an unknown flag: `0.20.0 dry-run` (dashes
+      # lost) ran a full release when a rehearsal was asked for (#1255).
+      if [ -n "$VERSION" ]; then
+        echo "FAIL: unexpected argument '$1' after version '$VERSION' — nothing was run." >&2
+        echo "      Flags start with two dashes, e.g. --dry-run." >&2
+        exit 1
       fi
+      VERSION="$1"
       shift
       ;;
   esac
 done
 
 if [ -z "$VERSION" ] || [[ "$VERSION" == --* ]]; then
-  echo "Usage: ./scripts/release.sh <version> [--dry-run] [--skip-tweet] [--preview-tweet] [--tweet-only]"
+  echo "Usage: ./scripts/release.sh <version> [--dry-run] [--skip-tweet] [--preview-tweet] [--tweet-only] [--trust-ci] [--no-website] [--claw <ver>] [--dsh <ver>] [--opencode <ver>]"
   echo "Example: ./scripts/release.sh 0.9.4"
   exit 1
 fi
@@ -264,12 +275,26 @@ char_count() {
   printf '%s' "$1" | LC_ALL=C tr -d '\200-\277' | LC_ALL=C wc -c | tr -d ' '
 }
 
+# The CHANGELOG section of version $1, without its heading. The version is
+# compared as a whole word: a prefix match gave 0.9.1 the 0.9.11 section (#1543).
+changelog_section() {
+  awk -v v="$1" '$1 == "##" && $2 == v {p=1; next} /^## [0-9]/{if(p)exit} p' CHANGELOG.md
+}
+
+# The softwareVersion in the page on stdin; empty when there is none.
+page_version() {
+  grep -Eo '"softwareVersion":[[:space:]]*"[0-9.]+"' | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true
+}
+live_site_version() {
+  { curl -s --max-time 10 https://plur.ai/ || true; } | page_version
+}
+
 # --- Tweet generation (deterministic; called from multiple places) ---
 # Reads CHANGELOG.md for $VERSION, sets globals: TWEET, REPLY, TWEET_LEN, REPLY_LEN.
 # Returns 0 on success, 1 if CHANGELOG section is empty.
 generate_tweet() {
   local section features headline
-  section=$(awk -v v="$VERSION" '$0 ~ "^## "v{p=1; next} /^## [0-9]/{if(p)exit} p' CHANGELOG.md)
+  section=$(changelog_section "$VERSION")
   if [ -z "$section" ]; then
     return 1
   fi
@@ -580,6 +605,46 @@ elif [ "$CORE_RANGE_STATUS" -ne 0 ]; then
 fi
 echo ""
 
+# --- Step 0.6: PyPI preflight (#1087) ---
+# Step 6 runs after npm `latest` has moved. A missing `build` or an old twine is
+# a property of this machine, so it is checked here: 0.18.0 and 0.24.1 both
+# stopped at Step 6 half-published. Runs in --dry-run too.
+echo "--- Step 0.6: PyPI preflight ---"
+PYPI_OK=true
+if ! PYPI_TOOL_ERR=$(python3 -m build --version 2>&1); then
+  echo "  ✗ python3 cannot run 'build': $(printf '%s\n' "$PYPI_TOOL_ERR" | tail -n 1)"
+  echo "    Not installed? pip install build"
+  PYPI_OK=false
+fi
+if ! TWINE_OUT=$(python3 -m twine --version 2>&1); then
+  echo "  ✗ python3 cannot run 'twine': $(printf '%s\n' "$TWINE_OUT" | tail -n 1)"
+  echo "    Not installed? pip install 'twine>=6.1'"
+  PYPI_OK=false
+else
+  TWINE_VERSION=$(printf '%s\n' "$TWINE_OUT" | { grep -Eo 'twine version [0-9]+\.[0-9]+' || true; } | grep -Eo '[0-9]+\.[0-9]+' || true)
+  TWINE_MAJOR="${TWINE_VERSION%%.*}"
+  TWINE_MINOR="${TWINE_VERSION##*.}"
+  if [ -z "$TWINE_VERSION" ]; then
+    echo "  ✗ could not read twine's version from: $TWINE_OUT"
+    PYPI_OK=false
+  elif [ "$TWINE_MAJOR" -lt 6 ] || { [ "$TWINE_MAJOR" -eq 6 ] && [ "$TWINE_MINOR" -lt 1 ]; }; then
+    echo "  ✗ twine $TWINE_VERSION is too old (6.1 or newer is needed for Metadata-Version 2.4 and 2.5)"
+    echo "    pip install -U twine pkginfo"
+    PYPI_OK=false
+  fi
+fi
+if [ -z "${PYPI_TOKEN_PLUR_HERMES:-}" ]; then
+  echo "  ✗ PYPI_TOKEN_PLUR_HERMES is not set (creds get pypi-tokens --consumer plur-release; see RELEASING.md)"
+  PYPI_OK=false
+fi
+if [ "$PYPI_OK" != true ]; then
+  echo ""
+  echo "✗ PyPI preflight failed — nothing changed, committed, tagged, or published."
+  exit 1
+fi
+echo "  ✓ build, twine $TWINE_VERSION and the upload token are present"
+echo ""
+
 # --- 1. Version bump ---
 echo "--- Step 1: Version bump ---"
 
@@ -886,16 +951,20 @@ if [ "$TRUST_CI" = true ]; then
   echo "  ✓ all four required contexts green on $LOCAL_SHA"
 else
 TEST_OUTPUT=$(pnpm test 2>&1 || true)
-PASS_COUNT=$(echo "$TEST_OUTPUT" | grep -o '[0-9]* passed' | head -1)
-FAIL_COUNT=$(echo "$TEST_OUTPUT" | grep -o '[0-9]* failed' | head -1 || echo "0 failed")
-echo "Tests: $PASS_COUNT, $FAIL_COUNT"
-
 # Allow only the known openclaw integration failure
 # Exclude known environment-dependent tests:
 # - openclaw-integration: requires OpenClaw runtime
 # - real-extraction: calls Anthropic API, flaky in CI
 FAIL_LINES=$(echo "$TEST_OUTPUT" | { grep "FAIL " || true; } | { grep -v "openclaw-integration\|real-extraction\|Failed Suites" || true; })
 REAL_FAILS=$(echo "$FAIL_LINES" | grep -c "FAIL" || true)
+# One number, the one the gate below decides on (#1205). A run that stopped
+# before vitest's summary has no FAIL lines either, and is not a pass.
+if ! printf '%s\n' "$TEST_OUTPUT" | grep "Test Files" > /dev/null; then
+  echo "ERROR: the test run ended without a summary. Aborting. Its last lines:"
+  printf '%s\n' "$TEST_OUTPUT" | tail -n 20
+  exit 1
+fi
+echo "Tests: $REAL_FAILS unexpected failure(s)"
 if [ "$REAL_FAILS" -gt 0 ] 2>/dev/null; then
   echo "ERROR: $REAL_FAILS unexpected test failures. Aborting."
   echo "$FAIL_LINES"
@@ -1070,9 +1139,7 @@ MANIFEST_LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
 if [ -z "$MANIFEST_LAST_TAG" ]; then
   echo "  - No previous tag found -- skipping (first release)"
 else
-  # Anchor the version so a '.' is not a regex any-char; match "## X.Y.Z" and
-  # "## X.Y.Z (date)".
-  MANIFEST_CHANGELOG=$(awk -v v="$VERSION" '$0 ~ "^## "v"[ (]" || $0 == "## "v {p=1; next} /^## [0-9]/{if(p)exit} p' CHANGELOG.md)
+  MANIFEST_CHANGELOG=$(changelog_section "$VERSION")
 
   # PRs shipped since the last tag, EXCLUDING non-user-facing conventional-commit
   # types. Squash-merge subject format: "type(scope): subject (#N)".
@@ -1126,17 +1193,6 @@ else
 fi
 echo ""
 
-if [ "$DRY_RUN" = true ]; then
-  # Print the npm staging plan (#1904): every `npm stage publish` the real run
-  # would issue, in order. The helper runs neither npm nor pnpm in --dry-run.
-  bash "$REPO_ROOT/scripts/release-stage-publish.sh" --dry-run --version "$VERSION" \
-    --claw "$CLAW_VERSION" --dsh "$DSH_VERSION" --opencode "$OPENCODE_VERSION"
-  echo ""
-  echo "=== DRY RUN — stopping before publish ==="
-  echo "Would commit, tag v$VERSION, push, stage all packages for passkey approval, create GH release, post tweet."
-  exit 0
-fi
-
 # --- 3.7. Pre-flight: every target version must be publishable ---
 # npm permanently reserves a version number once published — even after
 # `npm unpublish`. Catch a taken/burned version HERE, before the irreversible
@@ -1188,31 +1244,63 @@ echo ""
 # of every release; silently dropping Step 8 is indistinguishable from running it.
 # Use --no-website if you are deliberately releasing from a machine where the
 # website repo is not checked out and will deploy manually afterwards.
-WEBSITE_PREFLIGHT_DIR="${WEBSITE_DIR:-$REPO_ROOT/../website}"
+#
+# A push to the website repo deploys the site, so a release machine needs no
+# deploy key. Without one, the live site is the evidence: it must already serve
+# $VERSION, or nothing would update it and the skip would be silent (#1012).
+WEBSITE_DIR="${WEBSITE_DIR:-$REPO_ROOT/../website}"
+DEPLOY_KEY="${DEPLOY_KEY:-$HOME/Data/.datacore/env/credentials/deploy_key}"
+DEPLOY_TARGET="${DEPLOY_TARGET:-deploy@209.38.243.88:/var/www/sites/plur.ai/}"
+# Set when the site still has to be deployed by hand; printed before the tweet
+# and in the final summary (#1089).
+WEBSITE_PENDING=""
 echo "--- Step 3.8: Website version pre-flight ---"
 if [ "$NO_WEBSITE" = true ]; then
   echo "  ⊘ Skipped (--no-website). Website deploy (Step 8) will also be skipped."
   echo "  Remember to deploy the website manually after this release."
-  echo ""
-elif [ ! -f "$WEBSITE_PREFLIGHT_DIR/index.html" ]; then
-  echo "✗ Website dir not found at $WEBSITE_PREFLIGHT_DIR"
-  echo "  The website is part of every release — a missing dir means Step 8 would silently"
-  echo "  be skipped and the live site would serve stale content next to a tweeted release."
-  echo "  Options:"
-  echo "    1. Check out the website repo at $WEBSITE_PREFLIGHT_DIR (or set WEBSITE_DIR)"
+elif [ ! -d "$WEBSITE_DIR" ]; then
+  echo "✗ Website dir not found at $WEBSITE_DIR"
+  echo "  The website is part of every release. Options:"
+  echo "    1. Check out the website repo there (or set WEBSITE_DIR)"
   echo "    2. Pass --no-website to skip explicitly and deploy manually afterwards"
   exit 1
+elif [ ! -f "$WEBSITE_DIR/index.html" ]; then
+  echo "✗ $WEBSITE_DIR exists but has no index.html — is WEBSITE_DIR the website repo?"
+  exit 1
 else
-  SITE_VERSION=$(grep -Eo '"softwareVersion":[[:space:]]*"[0-9.]+"' "$WEBSITE_PREFLIGHT_DIR/index.html" | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "")
+  SITE_VERSION=$(page_version < "$WEBSITE_DIR/index.html")
   if [ "$SITE_VERSION" != "$VERSION" ]; then
-    echo "✗ Website not bumped: $WEBSITE_PREFLIGHT_DIR/index.html softwareVersion=${SITE_VERSION:-none}, expected $VERSION"
+    echo "✗ Website not bumped: $WEBSITE_DIR/index.html softwareVersion=${SITE_VERSION:-none}, expected $VERSION"
     echo "  Update the website to $VERSION (softwareVersion + @plur-ai/cli@$VERSION install"
     echo "  commands, plus any spec.html feature changes) and commit it before releasing."
     echo "  Aborts BEFORE publish so a stale site can't ship. See ENG-2026-0422-052."
     exit 1
   fi
   echo "  ✓ website index.html at softwareVersion=$VERSION"
+  if [ ! -f "$DEPLOY_KEY" ]; then
+    LIVE_VERSION=$(live_site_version)
+    if [ "$LIVE_VERSION" != "$VERSION" ]; then
+      echo "✗ No deploy key at $DEPLOY_KEY, and plur.ai serves ${LIVE_VERSION:-no readable version}, not $VERSION."
+      echo "  Step 8 could not update it. Options:"
+      echo "    1. Push the website bump (the push deploys it), wait for the deploy, re-run"
+      echo "    2. Set DEPLOY_KEY"
+      echo "    3. Pass --no-website to skip explicitly and deploy manually afterwards"
+      exit 1
+    fi
+    echo "  ✓ no deploy key here; plur.ai already serves $VERSION"
+  fi
+fi
+echo ""
+
+if [ "$DRY_RUN" = true ]; then
+  # Print the npm staging plan (#1904): every `npm stage publish` the real run
+  # would issue, in order. The helper runs neither npm nor pnpm in --dry-run.
+  bash "$REPO_ROOT/scripts/release-stage-publish.sh" --dry-run --version "$VERSION" \
+    --claw "$CLAW_VERSION" --dsh "$DSH_VERSION" --opencode "$OPENCODE_VERSION"
   echo ""
+  echo "=== DRY RUN — stopping before publish ==="
+  echo "Would commit, tag v$VERSION, push, stage all packages for passkey approval, create GH release, post tweet."
+  exit 0
 fi
 
 # --- Step 3.9: Packaged-artefact smoke ---
@@ -1469,21 +1557,31 @@ echo ""
 # Past this point, @latest is updated. Users on @latest start receiving the
 # new version. PyPI publish + GH release + tweet follow.
 echo "--- Step 5c: Promote @next → @latest ---"
+# Names the package that failed (#1088): some are on the new `latest` by then
+# and the rest are not, and the command is safe to repeat.
+promote_latest() {
+  echo "  $1 → @latest"
+  if ! npm dist-tag add "$1" latest; then
+    echo ""
+    echo "✗ Step 5c: could not move $1 to @latest (npm's output is above)."
+    echo "  The packages listed before it are already on @latest. Finish with"
+    echo "    npm dist-tag add $1 latest"
+    echo "  and the same for every package of this release after it, then do"
+    echo "  PyPI (Step 6), GitHub release (7), website (8) and tweet (9)."
+    exit 1
+  fi
+}
 for pkg in core cli mcp migrate; do
-  echo -n "  @plur-ai/$pkg@$VERSION → @latest..."
-  npm dist-tag add "@plur-ai/$pkg@$VERSION" latest 2>&1 | tail -1
+  promote_latest "@plur-ai/$pkg@$VERSION"
 done
 if [ -n "$DSH_VERSION" ]; then
-  echo -n "  @plur-ai/dsh@$DSH_VERSION → @latest..."
-  npm dist-tag add "@plur-ai/dsh@$DSH_VERSION" latest 2>&1 | tail -1
+  promote_latest "@plur-ai/dsh@$DSH_VERSION"
 fi
 if [ -n "$CLAW_VERSION" ]; then
-  echo -n "  @plur-ai/claw@$CLAW_VERSION → @latest..."
-  npm dist-tag add "@plur-ai/claw@$CLAW_VERSION" latest 2>&1 | tail -1
+  promote_latest "@plur-ai/claw@$CLAW_VERSION"
 fi
 if [ -n "$OPENCODE_VERSION" ]; then
-  echo -n "  @plur-ai/opencode@$OPENCODE_VERSION → @latest..."
-  npm dist-tag add "@plur-ai/opencode@$OPENCODE_VERSION" latest 2>&1 | tail -1
+  promote_latest "@plur-ai/opencode@$OPENCODE_VERSION"
 fi
 echo ""
 
@@ -1550,12 +1648,18 @@ echo ""
 # --- 7. GitHub release ---
 echo "--- Step 7: GitHub release ---"
 # Extract current version section from CHANGELOG (stop at next ## heading)
-RELEASE_NOTES=$(awk -v v="$VERSION" '$0 ~ "^## "v{p=1; next} /^## [0-9]/{if(p)exit} p' CHANGELOG.md)
+RELEASE_NOTES=$(changelog_section "$VERSION")
 if [ -z "$RELEASE_NOTES" ]; then
   RELEASE_NOTES="Release v$VERSION — see CHANGELOG.md for details."
 fi
 # The Claude Desktop extension built at Step 3.95 is the release's one asset.
-gh release create "v$VERSION" --title "v$VERSION" --notes "$RELEASE_NOTES" "$MCPB_FILE" 2>&1 | tail -1
+if ! gh release create "v$VERSION" --title "v$VERSION" --notes "$RELEASE_NOTES" "$MCPB_FILE"; then
+  echo ""
+  echo "✗ Step 7: gh release create failed for v$VERSION (output above). npm and PyPI are published."
+  echo "  Create the release by hand with $MCPB_FILE attached, then do the MCP Registry"
+  echo "  dispatch (7b), website (8) and tweet (9)."
+  exit 1
+fi
 echo ""
 
 # --- 7b. Publish to the official MCP Registry ---
@@ -1569,7 +1673,7 @@ echo ""
 # release trigger has been removed). Non-fatal: a registry hiccup must never fail
 # an otherwise-good release.
 echo "--- Step 7b: MCP Registry publish ---"
-if gh workflow run "Publish to MCP Registry" --ref "v$VERSION" 2>&1 | tail -1; then
+if gh workflow run "Publish to MCP Registry" --ref "v$VERSION"; then
   echo "  Dispatched registry publish for v$VERSION → registry.modelcontextprotocol.io"
 else
   echo "  ⚠ Could not dispatch the registry publish. Run it manually:"
@@ -1579,48 +1683,45 @@ echo ""
 
 # --- 8. Website deploy ---
 # Closes engrams ENG-2026-0422-052/053 — plur.ai must be updated as part
-# of every release, not as a follow-up. Looks for the website repo at
-# $WEBSITE_DIR (default: ../website relative to plur monorepo) and the
-# deploy key at $DEPLOY_KEY (default per ENG-2026-0329-019). Skips
-# gracefully if either is missing.
-WEBSITE_DIR="${WEBSITE_DIR:-$REPO_ROOT/../website}"
-DEPLOY_KEY="${DEPLOY_KEY:-$HOME/Data/.datacore/env/credentials/deploy_key}"
-DEPLOY_TARGET="${DEPLOY_TARGET:-deploy@209.38.243.88:/var/www/sites/plur.ai/}"
-
+# of every release, not as a follow-up. Step 3.8 already refused a missing or
+# stale website checkout, and a stale live site when there is no deploy key.
+# With a key, rsync the checkout; either way, check what plur.ai serves. The
+# packages are out by now, so a problem here is reported, not fatal.
 echo "--- Step 8: Website deploy ---"
 if [ "$NO_WEBSITE" = true ]; then
-  echo "  ⊘ Skipped (--no-website). Deploy the website manually:"
+  WEBSITE_PENDING="plur.ai was not deployed (--no-website)"
+  echo "  ⊘ Skipped (--no-website). Push the website repo (the push deploys it), or:"
   echo "    rsync -avz -e \"ssh -i $DEPLOY_KEY -o IdentitiesOnly=yes\" $WEBSITE_DIR/ $DEPLOY_TARGET \\"
   echo "      --exclude='.git' --exclude='node_modules'"
-elif [ ! -d "$WEBSITE_DIR" ]; then
-  # Step 3.8 should have aborted before we get here. If we're here it's a bug in the script.
-  echo "✗ Step 8: Website dir not found at $WEBSITE_DIR"
-  echo "  Step 3.8 should have caught this. Pass --no-website to skip, or fix WEBSITE_DIR."
-  exit 1
-elif [ ! -f "$DEPLOY_KEY" ]; then
-  echo "  ⊘ Deploy key not found at $DEPLOY_KEY — skipped"
-  echo "    Set DEPLOY_KEY env var to override"
 else
-  echo "  Deploying $WEBSITE_DIR → $DEPLOY_TARGET"
-  # IdentitiesOnly: without it, an ssh-agent loaded with several keys offers
-  # them all before -i, and the server disconnects with "Too many
-  # authentication failures" — killed Step 8 of the 0.16.0 release on a
-  # machine whose agent carried a full keyring.
-  rsync -avz -e "ssh -i $DEPLOY_KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
-    "$WEBSITE_DIR/" "$DEPLOY_TARGET" \
-    --exclude='.git' --exclude='node_modules' --exclude='.DS_Store' \
-    --exclude='.gstack' --exclude='CLAUDE.md' --exclude='.github' \
-    --exclude='scripts' --exclude='blog-app' 2>&1 | tail -5
-  # Verify the live softwareVersion matches. Caddy auto-serves; cache TTL
-  # is short. A mismatch likely means we deployed to the wrong path
+  if [ -f "$DEPLOY_KEY" ]; then
+    echo "  Deploying $WEBSITE_DIR → $DEPLOY_TARGET"
+    # IdentitiesOnly: without it, an ssh-agent loaded with several keys offers
+    # them all before -i, and the server disconnects with "Too many
+    # authentication failures" — killed Step 8 of the 0.16.0 release on a
+    # machine whose agent carried a full keyring.
+    if ! rsync -az -e "ssh -i $DEPLOY_KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+      "$WEBSITE_DIR/" "$DEPLOY_TARGET" \
+      --exclude='.git' --exclude='node_modules' --exclude='.DS_Store' \
+      --exclude='.gstack' --exclude='CLAUDE.md' --exclude='.github' \
+      --exclude='scripts' --exclude='blog-app'; then
+      echo "  ✗ rsync failed (output above)"
+    fi
+  else
+    echo "  No deploy key here; a push to the website repo deploys plur.ai"
+  fi
+  # A lasting mismatch after an rsync likely means the wrong path
   # (engram ENG-2026-0402-048: must be /var/www/sites/plur.ai, not /var/www/plur.ai).
-  sleep 2
-  LIVE_VERSION=$(curl -s --max-time 10 https://plur.ai/ | grep -Eo '"softwareVersion":\s*"[0-9.]+"' | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "unreachable")
+  for _attempt in 1 2 3 4; do
+    LIVE_VERSION=$(live_site_version)
+    [ "$LIVE_VERSION" = "$VERSION" ] && break
+    sleep 10
+  done
   if [ "$LIVE_VERSION" = "$VERSION" ]; then
     echo "  ✓ plur.ai serving softwareVersion=$VERSION"
   else
-    echo "  ⚠️ plur.ai serving softwareVersion=$LIVE_VERSION (expected $VERSION)"
-    echo "     Likely cache delay; retry in 30s. If persistent, check:"
+    WEBSITE_PENDING="plur.ai serves ${LIVE_VERSION:-no readable version}, not $VERSION"
+    echo "  ✗ $WEBSITE_PENDING"
     echo "     - Deploy path: must be /var/www/sites/plur.ai/ (NOT /var/www/plur.ai/)"
     echo "     - Caddy config: confirm root pointing to /var/www/sites/plur.ai/"
   fi
@@ -1641,6 +1742,9 @@ else
   echo "$REPLY"
   echo ""
 
+  if [ -n "$WEBSITE_PENDING" ]; then
+    echo "  ⚠ WEBSITE PENDING: $WEBSITE_PENDING. The tweet below goes out before it is fixed."
+  fi
   post_tweet_pair
 fi
 
@@ -1741,6 +1845,18 @@ NPM_PUBLISHED="@plur-ai/core@$VERSION @plur-ai/mcp@$VERSION @plur-ai/cli@$VERSIO
 if [ -n "$CLAW_VERSION" ]; then
   NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/claw@$CLAW_VERSION"
 fi
+if [ -n "$DSH_VERSION" ]; then
+  NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/dsh@$DSH_VERSION"
+fi
+if [ -n "$OPENCODE_VERSION" ]; then
+  NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/opencode@$OPENCODE_VERSION"
+fi
 echo "  npm: $NPM_PUBLISHED"
 echo "  PyPI: plur-hermes==$VERSION"
 echo "  GitHub: https://github.com/plur-ai/plur/releases/tag/v$VERSION"
+if [ -n "$WEBSITE_PENDING" ]; then
+  echo ""
+  echo "⚠ STILL TO DO — website: $WEBSITE_PENDING. Deploy it now."
+else
+  echo "  Website: https://plur.ai ($VERSION)"
+fi
