@@ -121,6 +121,11 @@ capabilities:
     today: broken
     evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). Eval learn/test_promise_LRN10_statement_over_4096_bytes_refused.test.ts, measured 2026-12-06: red, 19 of 21 cases: nothing refuses a long statement. A 4,097-byte statement is saved by all 19 ways of saving (a 4,096-byte one is saved by all 19, as it should be). Green: a 10,000-byte memory already in the store loads whole and is found by keyword search. Cap set by the owner 2026-12-05 (issue 990). Measured on the owner''s store: 0 of 14,763 memories over 4 KiB, longest 3,527 bytes.'
     decide: 'The cap covers the statement only. The reason for it (issue 990) is the cost of a huge memory on every later retrieval, and a rationale of any size is still accepted and shown. Suggested: the same 4,096-byte cap on the rationale.'
+  - id: LRN-11
+    promise: 'Facts about me taken from a conversation are saved only when I turned that on, and each names the conversation it came from.'
+    kind: deterministic
+    today: unknown
+    evidence: 'DRAFT SENTENCE, waiting for the owner''s approval (2026-12-06). Planned for 0.25.0. Eval learn/test_promise_LRN11_facts_about_me_opt_in.test.ts; red on this branch, where it is not built.'
 - key: corrections
   name: Corrections and contradictions
   what_it_does: When I correct something, the correction wins; when two memories contradict, PLUR shows me and lets me choose.
@@ -151,6 +156,11 @@ capabilities:
     kind: deterministic
     today: holds
     evidence: tension-lifecycle.test.ts.
+  - id: COR-6
+    promise: 'A memory that was replaced is not given to my agent or returned by search when its replacement can be given to the same asker; when it cannot, I still get the old one.'
+    kind: deterministic
+    today: unknown
+    evidence: 'DRAFT SENTENCE, waiting for the owner''s approval (2026-12-06). Planned for 0.25.0. Eval corrections/test_promise_COR6_replaced_not_served.test.ts; red on this branch, where it is not built.'
 
 - key: forget
   name: Forgetting
@@ -181,6 +191,11 @@ capabilities:
     covered_surfaces: [core, mcp]
     threat_model: [agent-misuse]
     evidence: forget-namespaced-walk-order.test.ts.
+  - id: FGT-4
+    promise: 'Forgetting by content first shows what it would forget and changes nothing, forgets only what I confirm, and the value I named is not given to my agent or stored again until I lift that. My agent cannot use it to forget many memories at once with a common word.'
+    kind: deterministic
+    today: unknown
+    evidence: 'DRAFT SENTENCE, waiting for the owner''s approval (2026-12-06). Planned for 0.25.0. Eval forget/test_promise_FGT4_forget_by_content.test.ts; red on this branch, where it is not built.'
 
 - key: inject
   name: What my agent is given
@@ -356,6 +371,14 @@ capabilities:
     covered_surfaces: [core, cli, mcp, hooks]
     threat_model: [agent-misuse]
     evidence: 'Red eval privacy/test_promise_PRV12_agents_do_not_see_each_others_memories.test.ts (2026-12-06) drives every read path in the other agent''s scope, with an ordinary and a pinned memory. Red on every path: not built yet. The opt-out and reads that name no scope are not covered. Owner board B2 (agent isolation, with an opt-out).'
+  - id: PRV-13
+    promise: 'A memory with named readers is never given to anyone else, on any way of reading. On a local file store this is a filter, not a lock: whoever can open the store file can read everything.'
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [core, cli, mcp, hooks]
+    threat_model: [benign, agent-misuse]
+    evidence: 'DRAFT SENTENCE, waiting for the owner''s approval (2026-12-06). Planned for 0.25.0. Eval privacy/test_promise_PRV13_named_readers.test.ts; red on this branch, where it is not built.'
 - key: folders
   name: Folders where memory is off
   what_it_does: I can turn memory off for a folder; there, nothing is read or written and the agent is told so plainly.

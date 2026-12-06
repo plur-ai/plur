@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/plur/user-facts.ts b/packages/core/src/plur/user-facts.ts
+index a2c304b4..667f013f 100644
+--- a/packages/core/src/plur/user-facts.ts
++++ b/packages/core/src/plur/user-facts.ts
+@@ -26,7 +26,7 @@ export const userFactsMethods: UserFactsMethods & ThisType<Plur> = {
+   async learnUserFacts(turns: readonly ConversationTurn[], options: { llm: LlmFunction; session_id: string; scope?: string }): Promise<Engram[]> {
+     this._assertWritable()
+     this.reloadConfigIfChanged()
+-    if (this.config.user_facts !== true) return []
++    // MUTANT: facts are saved without the owner turning it on
+     const session = options.session_id.trim()
+     if (!session) throw new TypeError('plur.learnUserFacts: session_id is required, so that each fact names the conversation it came from')
+     const saved: Engram[] = []
