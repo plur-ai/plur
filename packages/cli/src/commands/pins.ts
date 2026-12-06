@@ -18,6 +18,7 @@
  * into requests. `plur pin <id>` / `plur unpin <id>` live in pin.ts/unpin.ts
  * and share {@link runPinToggle}.
  */
+import { withLockedConfirmation } from '../lib/locked-confirm.js'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { emitPlan } from '../lib/journal-cli.js'
@@ -250,7 +251,7 @@ async function apply(rest: string[], p: Parsed, flags: GlobalFlags): Promise<voi
   const plur = createPlur(flags)
   let result
   try {
-    result = await plur.applyPinAudit(proposal, { ...(p.limit !== undefined ? { limit: p.limit } : {}), actor: plur.defaultActor })
+    result = await withLockedConfirmation(ownerConfirmed => plur.applyPinAudit(proposal, { ...(p.limit !== undefined ? { limit: p.limit } : {}), actor: plur.defaultActor, ownerConfirmed }))
   } catch (err) {
     exit(1, `Apply failed, nothing was changed: ${(err as Error).message}`)
   }
@@ -277,7 +278,7 @@ async function undo(rest: string[], flags: GlobalFlags): Promise<void> {
   // H12: undoing an unpin pins the engram again (S1).
   await confirmUndoPins(plur, change)
   try {
-    const record = await plur.undoChange(id)
+    const record = await withLockedConfirmation(ownerConfirmed => plur.undoChange(id, { ownerConfirmed }))
     if (shouldOutputJson(flags)) outputJson({ undone: id, change_id: record.id, rows: record.rows.length })
     else outputInfo(`Undid ${id} (${record.rows.length} engram${record.rows.length === 1 ? '' : 's'} restored) as ${record.id}.`, flags)
   } catch (err) {

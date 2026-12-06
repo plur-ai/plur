@@ -1,3 +1,4 @@
+import { isLockedMemoryError, isOwnerLocked, lockedForgetError, meaningChange, type OwnerConfirmedOption } from '../locked.js'
 import * as fs from 'fs'
 import { Plur } from '../index.js'
 
@@ -22,7 +23,7 @@ export interface ConsolidationMethods {
    * them in one store write, and returns the {@link ChangeRecord}. A change
    * applies once.
    */
-  beginChange(kind: string, meta?: Record<string, unknown>): PendingChange
+  beginChange(kind: string, meta?: Record<string, unknown>, options?: OwnerConfirmedOption): PendingChange
 
   /**
    * Undo a journalled change: restore the before-snapshot of every row it
@@ -135,7 +136,7 @@ export interface ConsolidationMethods {
   consolidateApply(plan: ConsolidationPlan, options?: ConsolidateApplyOptions): Promise<ConsolidateApplyResult>
 
   /** @internal */
-  _applyConsolidationCluster(plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval'; detail?: string }>
+  _applyConsolidationCluster(plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date, options?: OwnerConfirmedOption): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval'; detail?: string }>
 
   /**
    * Store health for `plur status` (overhaul W6): size, the sampled near-copy
@@ -160,11 +161,11 @@ export interface ConsolidationMethods {
   _assertChangeRowLocal(row: Engram): void
 
   /** @internal */
-  _applyChange(id: string, kind: string, meta: Record<string, unknown>, fn: (tx: ChangeTx & { put(engram: Engram, index?: number): void }) => void | Promise<void>): Promise<ChangeRecord>
+  _applyChange(id: string, kind: string, meta: Record<string, unknown>, fn: (tx: ChangeTx & { put(engram: Engram, index?: number): void }) => void | Promise<void>, options?: OwnerConfirmedOption): Promise<ChangeRecord>
 }
 
 export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
-  beginChange(kind: string, meta: Record<string, unknown> = {}): PendingChange {
+  beginChange(kind: string, meta: Record<string, unknown> = {}, options: OwnerConfirmedOption = {}): PendingChange {
     const id = newChangeId(this._now())
     let used = false
     return {
@@ -174,7 +175,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       apply: async (fn) => {
         if (used) throw new ChangeJournalError(`Change ${id} was already applied.`)
         used = true
-        return await this._applyChange(id, kind, meta, fn)
+        return await this._applyChange(id, kind, meta, fn, options)
       },
     }
   },
@@ -205,7 +206,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
         if (now) carryIgnoredFields(restored, now, (row.after ?? undefined) as Record<string, unknown> | undefined, ignore)
         tx.put(restored as Engram, row.index ?? undefined)
       }
-    })
+    }, options)
   },
 
   async redactChangeJournal(ids: readonly string[]): Promise<number> {
@@ -522,7 +523,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       if (polarityOf({ statement, polarity: null }) !== cluster.polarity) { skip('polarity_changed'); continue }
       if (admission.offending.length > 0) { skip('sensitive'); continue }
       if (this._isRemoteBackedScope(cluster.scope)) { skip('not_local', cluster.scope); continue }
-      const outcome = await this._applyConsolidationCluster(plan, cluster, statement, options.now ?? this._now())
+      const outcome = await this._applyConsolidationCluster(plan, cluster, statement, options.now ?? this._now(), options)
       if ('skip' in outcome) skip(outcome.skip, outcome.detail)
       else result.applied.push(outcome)
     }
@@ -530,7 +531,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
   },
 
   async _applyConsolidationCluster(
-    plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date,
+    plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date, options: OwnerConfirmedOption = {},
   ): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval'; detail?: string }> {
     const now = nowDate.toISOString()
     const idsInUse = await this._idsInUse()
@@ -541,7 +542,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     class Skip extends Error { constructor(readonly reason: 'drifted' | 'needs_approval', readonly detail: string) { super(detail) } }
     const change = this.beginChange(CONSOLIDATE_CHANGE_KIND, {
       plan_id: plan.plan_id, cluster_id: cluster.id, members: memberIds, merged_statement: statement,
-    })
+    }, { ownerConfirmed: options.ownerConfirmed })
     let record: ChangeRecord
     try {
       record = await change.apply(tx => {
@@ -585,6 +586,8 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       })
     } catch (err) {
       if (err instanceof Skip) return { skip: err.reason, detail: err.detail }
+      // The plan file's approval is not the owner's confirmation: an agent can edit the file.
+      if (isLockedMemoryError(err)) return { skip: 'needs_approval', detail: `${err.id} is locked; the owner confirms the merge in a terminal: plur consolidate --apply <plan> --yes` }
       throw err
     }
     this._rememberMintedId(mergedId)
@@ -695,6 +698,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     kind: string,
     meta: Record<string, unknown>,
     fn: (tx: ChangeTx & { put(engram: Engram, index?: number): void }) => void | Promise<void>,
+    options: OwnerConfirmedOption = {},
   ): Promise<ChangeRecord> {
     this._assertChangeJournalSupported()
     this.reloadConfigIfChanged()
@@ -735,6 +739,20 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
         },
       }
       await fn(tx)
+
+      // A locked memory is changed or removed only with the owner's
+      // confirmation. The one removal let through is an undo taking back a row
+      // its change had created.
+      if (options.ownerConfirmed !== true) {
+        for (const rid of order) {
+          const i = position.get(rid)
+          if (i === undefined || !isOwnerLocked(corpus[i])) continue
+          const next = staged.get(rid)!.row
+          if (next === null && kind === 'undo') continue
+          const change = next === null ? 'status' : meaningChange(corpus[i], next)
+          if (change) throw lockedForgetError(rid, `changing its ${change}`, this.paths.root)
+        }
+      }
 
       // Agent pinning (overhaul D2): a staged row that turns into a pin
       // follows `pinning.agents` for the change's actor (`meta.actor`). An

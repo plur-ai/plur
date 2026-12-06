@@ -251,6 +251,8 @@ export interface RescopeOptions {
    * Ignored for local (in-place) rescopes — those move the row, nothing to keep.
    */
   keep_local?: boolean
+  /** The owner confirmed moving a locked memory; see locked.ts. Without it one is refused (`refused_locked`). */
+  ownerConfirmed?: boolean
   /** Report what WOULD happen without mutating anything, local or remote. */
   dry_run?: boolean
   /**
@@ -354,6 +356,8 @@ export interface RescopeResult {
   dry_run?: boolean
   /** The error is the stored-private refusal: `include_private` sends it. */
   refused_private?: true
+  /** Refused because the memory is locked and the owner has not confirmed the move. */
+  refused_locked?: true
   /**
    * Set when the source carried a PENDING outbox delivery that the rescope
    * cancelled.
@@ -399,6 +403,8 @@ export interface LearnRoutedOptions {
    * {@link DEFAULT_REMOTE_WRITE_TIMEOUT_MS}.
    */
   remoteTimeoutMs?: number
+  /** The owner confirmed that this memory replaces a locked one; see locked.ts. */
+  ownerConfirmed?: boolean
 }
 
 

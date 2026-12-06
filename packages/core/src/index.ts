@@ -102,6 +102,8 @@ export {
     type OwnerConfirmation, type OwnerRefusalReason, type OwnerTerminalIO, type OwnerTerminalPass, type OwnerTerminalRefusal,
     type OwnerTerminalRequest, type OwnerTerminalState,
 } from './owner-gate.js'
+// Locked memories: changed only with the owner's confirmation. See locked.ts.
+export { isLockedMemoryError, isOwnerLocked, LockedMemoryError, type OwnerConfirmedOption } from './locked.js'
 // Folder map — the user's on/off/ask, default scope and trust
 // decisions per folder, in <PLUR home>/folders.yaml. See folders.ts.
 export {

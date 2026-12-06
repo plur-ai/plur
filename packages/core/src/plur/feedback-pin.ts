@@ -1,3 +1,4 @@
+import { isLockedMemoryError, isOwnerLocked, lockedForgetError, meaningChange } from '../locked.js'
 import { computeContentHash, isHashable } from '../content-hash.js'
 import { namespaceEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
 import { applyFeedbackSignal, type FeedbackSource } from '../feedback.js'
@@ -81,17 +82,17 @@ export interface FeedbackPinMethods {
    * means the write happened. {@link updateEngramAsync} is the same operation
    * returning the written engram.
    */
-  updateEngram(updated: Engram, options?: { actor?: PinActor }): Promise<boolean>
+  updateEngram(updated: Engram, options?: { actor?: PinActor; ownerConfirmed?: boolean }): Promise<boolean>
 
   /**
    * @deprecated Use {@link updateEngram}, which also awaits the remote PATCH.
    * This differs only in returning the written engram (the server-authoritative
    * view for a remote hit) instead of a boolean.
    */
-  updateEngramAsync(updated: Engram, options?: { actor?: PinActor }): Promise<Engram | null>
+  updateEngramAsync(updated: Engram, options?: { actor?: PinActor; ownerConfirmed?: boolean }): Promise<Engram | null>
 
   /** @internal */
-  _updateEngramReturning(updated: Engram, options?: { actor?: PinActor }): Promise<Engram | null>
+  _updateEngramReturning(updated: Engram, options?: { actor?: PinActor; ownerConfirmed?: boolean }): Promise<Engram | null>
 
   /**
    * When an update changes the scope of a row still queued for a remote (`_outbox`):
@@ -546,15 +547,15 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     return { ...updated, ...admitted.fields, ...(textChanged ? { statement: admitted.statement! } : {}) } as Engram
   },
 
-  async updateEngram(updated: Engram, options?: { actor?: PinActor }): Promise<boolean> {
+  async updateEngram(updated: Engram, options?: { actor?: PinActor; ownerConfirmed?: boolean }): Promise<boolean> {
     return (await this._updateEngramReturning(updated, options)) !== null
   },
 
-  async updateEngramAsync(updated: Engram, options?: { actor?: PinActor }): Promise<Engram | null> {
+  async updateEngramAsync(updated: Engram, options?: { actor?: PinActor; ownerConfirmed?: boolean }): Promise<Engram | null> {
     return await this._updateEngramReturning(updated, options)
   },
 
-  async _updateEngramReturning(updated: Engram, options?: { actor?: PinActor }): Promise<Engram | null> {
+  async _updateEngramReturning(updated: Engram, options?: { actor?: PinActor; ownerConfirmed?: boolean }): Promise<Engram | null> {
     this._assertWritable()
     await this._remoteOnlyRefuseLocalRow(updated.id, 'Updating')
     // Guards and routing below read the current config.
@@ -622,6 +623,15 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       // The write gate, before anything else reads the new text. An
       // extension's write hook attaches after it and sees normalised text.
       updated = this._admitUpdate(updated, engrams[idx])
+      // A locked memory is reworded, moved, unlocked or retired only with the
+      // owner's confirmation, and an update cannot make another memory replace one.
+      if (options?.ownerConfirmed !== true) {
+        const change = isOwnerLocked(engrams[idx]) ? meaningChange(engrams[idx], updated) : null
+        if (change) throw lockedForgetError(updated.id, `changing its ${change}`, this.paths.root)
+        const had = engrams[idx].relations?.supersedes ?? []
+        const replaces = (updated.relations?.supersedes ?? []).filter(id => !had.includes(id))
+        if (replaces.length > 0) this._refuseLockedSupersede(replaces, await this._loadTargeted(replaces), options)
+      }
       // Leak guard: local-resident → demote a sensitive update in place.
       // Scans context fields too, not just the statement.
       const demote = this._guardExplicitUpdate(updated.statement, updated.scope, false, this._engramContextFields(updated))
@@ -773,8 +783,12 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           if (!prior || (prior as { pinned?: unknown }).pinned !== true) throw this._remotePinRefusal(updated.id, 'update')
         }
         let previous: { status?: string } | null | undefined
-        if (updated.status === 'retired') {
+        if (updated.status === 'retired' || isOwnerLocked(updated)) {
           try { previous = await driver.getById(serverId) } catch { previous = null }
+        }
+        if (options?.ownerConfirmed !== true && previous && isOwnerLocked(previous)
+          && (updated.status === 'retired' || updated.statement !== (previous as { statement?: string }).statement)) {
+          throw lockedForgetError(updated.id, updated.status === 'retired' ? 'retiring it' : 'changing its statement', this.paths.root, entry.scope)
         }
         const patched = await driver.patch(serverId, {
           pinned: updated.pinned,
@@ -800,7 +814,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         }
       } catch (err) {
         // A pin refusal is the answer, never "try the next store" (S3).
-        if (serverId !== updated.id || err instanceof PinDeniedError || err instanceof WriteRefusedError) throw err
+        if (serverId !== updated.id || err instanceof PinDeniedError || err instanceof WriteRefusedError || isLockedMemoryError(err)) throw err
         continue
       }
     }

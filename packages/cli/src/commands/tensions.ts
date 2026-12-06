@@ -1,3 +1,4 @@
+import { withLockedConfirmation } from '../lib/locked-confirm.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { remoteOnlyCommandRefusal } from '../lib/folder-gate.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
@@ -89,7 +90,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
           exit(1, `Usage: plur tensions resolve ${tensionId} --winner <engram-id>`)
           return
         }
-        const { record: resolved, retired_id } = await plur.resolveTension(tensionId, winner)
+        const { record: resolved, retired_id } = await withLockedConfirmation(ownerConfirmed => plur.resolveTension(tensionId!, winner!, { ownerConfirmed }))
         const [record] = await plur.tensionsForDisplay([resolved])
         if (shouldOutputJson(flags)) { outputJson({ record, retired: retired_id }) } else {
           outputInfo(`Resolved ${record.id}: ${winner} wins, ${retired_id} retired.`, flags)

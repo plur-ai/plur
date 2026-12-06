@@ -181,7 +181,13 @@ const plugin = {
           if (!ctx.args?.trim()) return { text: 'Usage: /forget <engram-id>' }
           // force: an explicit forget by the user, like `plur forget` and MCP plur_forget.
           // Without it a memory saved several times only loses one count and stays active.
-          await getEngine(path).plur.forget(ctx.args.trim(), undefined, { force: true })
+          try {
+            await getEngine(path).plur.forget(ctx.args.trim(), undefined, { force: true })
+          } catch (err) {
+            // A locked memory: the reply names the command the owner runs.
+            if ((err as { code?: unknown })?.code === 'memory-locked') return { text: (err as Error).message }
+            throw err
+          }
           return { text: `Retired: ${ctx.args.trim()}` }
         },
       })
