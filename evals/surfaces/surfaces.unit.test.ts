@@ -1,5 +1,5 @@
 // Self-test of the surfaces tools: the list of paths enumerated from the code
-// (helpers/surfaces.ts), the hand-maintained registry beside this file, and
+// (helpers/surface-registry.ts), the hand-maintained registry beside this file, and
 // the per-path adapters (helpers/surface-paths.ts). Not a promise eval.
 //
 //   pnpm exec vitest run --config evals/vitest.diagnostics.config.ts evals/helpers/surfaces-registry.unit.test.ts
@@ -23,7 +23,7 @@ import {
   checkRegistry, egressUsesIn, enumerateCliCommands, enumerateEgressSites, enumerateMcpTools, enumeratePlurMethods,
   enumerateSurfaces, forEachReadPath, forEachWritePath, loadRegistry, parseStatus, pathHarness, readPaths, statusOf,
   summarise, summaryTable, writePaths, REGISTRY_FILE, type PathHarness, type Registry,
-} from '../helpers/surfaces.js'
+} from '../helpers/surface-registry.js'
 import { tempStore, type TempStore } from '../helpers/store.js'
 
 const adapterIds = () => ({ write: writePaths().map(p => p.id), read: readPaths().map(p => p.id) })

@@ -2,7 +2,7 @@
 # and which "never / every / whichever way" promises are proven for it.
 #
 # The LIST of items is not written here by choice: it is enumerated from the
-# code by evals/helpers/surfaces.ts. This file CLASSIFIES each item, by hand.
+# code by evals/helpers/surface-registry.ts. This file CLASSIFIES each item, by hand.
 # evals/surfaces/surfaces.unit.test.ts fails, naming the item, when the code
 # has an item this file lacks (unclassified), or this file names one the code
 # no longer has (stale). Add or remove the entry; do not edit the enumerator
@@ -776,15 +776,6 @@ items:
       INJ-4: not-covered
       OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
       TEAM-5: not-covered
-  mcp.plur_recall_hybrid:
-    kind: read
-    what: "Deprecated alias of plur_recall."
-    adapter: yes
-    promises:
-      FGT-1/REC-4: not-covered
-      INJ-4: not-covered
-      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
-      TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
   mcp.plur_inject:
     kind: read
     what: "Choose the memories an agent is given for a task."

@@ -22,27 +22,89 @@ the evidence through them without touching an eval.
 """
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
 
-# A helper, the vitest config or evals.yaml (which names the baseline) can loosen a
-# verdict as surely as an eval can; leaving them out let a pull request point the
-# baseline at a missing file alongside the code change (audit E-03).
+# A helper, the vitest/tsup config, workspace manifest, or evals.yaml (which names the
+# baseline) can loosen a verdict as surely as an eval can; leaving them out let a pull
+# request point the baseline at a missing file alongside the code change (audit E-03).
 # The root package.json is the judge too: its `evals*` scripts were how CI reached the
 # gate, so a pull request could turn the gate into a no-op beside a source change
 # (second audit R-02). CI now calls .evals/gate.py directly, and the manifest stays here
 # because its install/build scripts still run before the gate.
-JUDGE = re.compile(r"^(?:package\.json|evals/.+|\.evals/.+|scripts/(?:check-eval-separation|check-promise-status|test_check_eval_separation"
-                   r"|test_evals_harness)\.py|scripts/(?:evals-local|judge-intact)\.sh|\.github/workflows/evals\.yml|\.github/CODEOWNERS"
-                   r"|packages/[^/]+/test/helpers/.+)$")
-CODE = re.compile(r"^packages/[^/]+/src/.+")
+# A sub-package's `package.json` is also treated as a judge file whenever its `"scripts"`
+# section changes (checked in `package_scripts_changed`), so build-script tampering is
+# caught alongside source changes without blocking routine dependency bumps.
+JUDGE = re.compile(
+    r"^(?:package\.json|pnpm-workspace\.yaml|vitest\.config\.ts"
+    r"|evals/.+|\.evals/.+"
+    r"|scripts/(?:check-eval-separation|check-promise-status|test_check_eval_separation"
+    r"|test_check_promise_status|test_evals_harness)\.py"
+    r"|scripts/(?:evals-local|judge-intact)\.sh"
+    r"|spec/formal/(?:formal_check|test_formal_check)\.py"
+    r"|\.github/workflows/evals\.yml|\.github/CODEOWNERS"
+    r"|packages/[^/]+/(?:vitest|tsup)\.config\.ts"
+    r"|packages/[^/]+/test/helpers/.+)$"
+)
+# Product code across TypeScript packages (`packages/*/src`) and Python/plugin packages
+# (`packages/python/plur_ai`, `packages/hermes/plur_hermes`, `packages/langchain/plur_langchain`,
+# plugin manifests).
+CODE = re.compile(
+    r"^(?:packages/[^/]+/src/.+"
+    r"|packages/python/plur_ai/.+"
+    r"|packages/hermes/(?:plur_hermes/.+|plugin\.yaml)"
+    r"|packages/langchain/plur_langchain/.+"
+    r"|packages/claw/openclaw\.plugin\.json)$"
+)
 # What a stacked pull request may change, and nothing else.
-STRICT_ALLOWED = re.compile(r"^packages/[^/]+/(?:src/.+|test/(?!helpers/).+)$")
+STRICT_ALLOWED = re.compile(
+    r"^(?:packages/[^/]+/(?:src/.+|test/(?!helpers/).+)"
+    r"|packages/python/(?:plur_ai|tests)/.+"
+    r"|packages/hermes/(?:plur_hermes|test)/.+|packages/hermes/plugin\.yaml"
+    r"|packages/langchain/(?:plur_langchain|tests)/.+"
+    r"|packages/claw/openclaw\.plugin\.json)$"
+)
+SUB_PACKAGE_JSON = re.compile(r"^packages/[^/]+/package\.json$")
 
 
 def classify(paths: list[str]) -> tuple[list[str], list[str]]:
     return [p for p in paths if JUDGE.match(p)], [p for p in paths if CODE.match(p)]
+
+
+def _read_git_json_scripts(rev: str, path: str) -> tuple[bool, object]:
+    """Return (ok, scripts_dict_or_None) for `path` at `rev`. Missing file is (True, None)."""
+    out = subprocess.run(["git", "show", f"{rev}:{path}"], capture_output=True, text=True)
+    if out.returncode != 0:
+        # Absent at this rev (newly added or deleted manifest)
+        if "does not exist" in out.stderr or "exists on disk, but not in" in out.stderr or "path" in out.stderr.lower():
+            return True, None
+        return False, None
+    try:
+        data = json.loads(out.stdout)
+    except json.JSONDecodeError:
+        return False, None
+    if not isinstance(data, dict):
+        return False, None
+    return True, data.get("scripts")
+
+
+def package_scripts_changed(base: str, paths: list[str]) -> list[str]:
+    """Sub-package manifests whose `scripts` section changed relative to `base`.
+
+    Fails closed when either revision cannot be parsed as JSON: an unreadable
+    manifest is treated as a judge edit.
+    """
+    flagged: list[str] = []
+    for p in paths:
+        if not SUB_PACKAGE_JSON.match(p):
+            continue
+        ok_base, base_scripts = _read_git_json_scripts(base, p)
+        ok_head, head_scripts = _read_git_json_scripts("HEAD", p)
+        if not ok_base or not ok_head or base_scripts != head_scripts:
+            flagged.append(p)
+    return flagged
 
 
 def strict_refused(paths: list[str]) -> list[str]:
@@ -78,10 +140,13 @@ def main(argv: list[str]) -> int:
         refused = strict_refused(paths)
         if refused:
             print("A stacked pull request may change only product source and product tests "
-                  "(packages/*/src, packages/*/test outside test/helpers). Refused:")
+                  "(packages/*/src, packages/*/test outside test/helpers, and Python/plugin sources). Refused:")
             print("  " + ", ".join(refused[:20]))
             return 1
     judge, code = classify(paths)
+    for manifest in package_scripts_changed(base, paths):
+        if manifest not in judge:
+            judge.append(manifest)
     if judge and code:
         print("This pull request changes evals AND the source they judge. Split it: eval changes go in their "
               "own pull request, approved by a code owner (evals/README.md).")

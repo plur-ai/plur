@@ -336,10 +336,6 @@ const READ_PATHS: ReadPath[] = [
     async read(h, q) { return mcpRead('plur_recall', await h.mcp('plur_recall', { query: q.query, ...(q.scope ? { scope: q.scope } : {}), limit: q.limit ?? 10 })) },
   },
   {
-    id: 'mcp.plur_recall_hybrid', surface: 'mcp', role: 'search',
-    async read(h, q) { return mcpRead('plur_recall_hybrid', await h.mcp('plur_recall_hybrid', { query: q.query, ...(q.scope ? { scope: q.scope } : {}), limit: q.limit ?? 10 })) },
-  },
-  {
     id: 'mcp.plur_inject', surface: 'mcp', role: 'give',
     async read(h, q) { return mcpRead('plur_inject', await h.mcp('plur_inject', { task: q.query, ...(q.scope ? { scope: q.scope } : {}) })) },
   },

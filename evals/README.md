@@ -106,7 +106,7 @@ now has a tool. They are for new and revised evals; no existing eval was changed
 | The reason an eval proved less than its sentence | The tool | Use it when |
 |---|---|---|
 | The team server stub is always honest, and "nothing was sent" was read off one counter of one route. | `helpers/hostile-server.ts`: the same stub behind one interception point. It records **every** request (method, path, query, headers, full body; refused, hung and child-process requests too) and can be scripted to lie with named, composable `lie.*` values: rows from a scope nobody asked for, pinned or locked rows, local-only markers and colliding ids, instruction text, a credential, a 1 MB statement, 10,000 rows, a widened `/api/v1/me`, a write acknowledged but not stored / stored twice / answered with another id, slow, hung, cut mid-body. | The promise is about what a team server may receive ("never sent", "nothing over the network"): assert over `requests` / `mentions(text)`, not over a counter. The promise is about what a server can do to the local store or the agent: script the lie, and assert `fired[name] > 0` as the precondition that it was told. |
-| Nobody had the list of paths, so "whichever way" meant the one or two ways the author thought of. | `helpers/surfaces.ts` enumerates every public `Plur` method, MCP tool, CLI command and network or process call site **from the code**. `surfaces/registry.yaml` classifies each by hand (write, read, egress, other) with one status per promise group. `forEachWritePath` / `forEachReadPath` (`helpers/surface-paths.ts`) drive every path that has an adapter through one loop, with `pathHarness(store)` supplying the MCP client and the CLI child process. | The promise says never, every, always or whichever way about saving, reading back or sending. |
+| Nobody had the list of paths, so "whichever way" meant the one or two ways the author thought of. | `helpers/surface-registry.ts` enumerates every public `Plur` method, MCP tool, CLI command and network or process call site **from the code**. `surfaces/registry.yaml` classifies each by hand (write, read, egress, other) with one status per promise group. `forEachWritePath` / `forEachReadPath` (`helpers/surface-paths.ts`) drive every path that has an adapter through one loop, with `pathHarness(store)` supplying the MCP client and the CLI child process. | The promise says never, every, always or whichever way about saving, reading back or sending. |
 | Every eval ran on the YAML store; a store past about 5,000 memories runs on the SQLite index. | `helpers/backends.ts`: `describeEachBackend(name, ({ backend, open }) => ...)` runs the suite once per embedded backend (`EVAL_BACKENDS`: yaml, sqlite, pglite), selected by `backend:` in config.yaml as an install does. `indexFacts(dir)` reads the index from outside the engine, for the precondition that the run used the backend it names. | The promise is about what is stored, found or given, unless it names one backend. PGLite costs about 3 seconds per store; an eval that leaves a backend out says why. |
 
 **The rule.** A promise that says *never*, *every* or *whichever way* is proven only
@@ -166,6 +166,22 @@ process are not enumerated yet (the registry header says which).
   the harness tests, the evals workflow, CODEOWNERS, the root `package.json` and
   shared test fixtures under `packages/*/test/helpers/`
   (`scripts/check-eval-separation.py`).
+
+## Promise metadata: surfaces and threat models
+
+Promises in security and integrity capabilities (`privacy`, `folders`, `team`,
+`sync`, `packs`, `durability`, `provenance`, `extensions`, `security`) declare
+three fields checked by `scripts/check-promise-status.py`:
+
+- `surfaces`: every user-facing surface the promise's wording claims to cover
+  (`core`, `cli`, `mcp`, `hooks`, `dsh`, `claw`, `opencode`, `python`, `hermes`, `ui`).
+- `covered_surfaces`: the subset of `surfaces` actually driven by the current
+  eval. When `covered_surfaces` is smaller than `surfaces`, `check-promise-status.py`
+  reports the promise as **partial-surface** so gaps cannot hide behind a green
+  `holds` status.
+- `threat_model`: which adversary models apply (`benign`, `hostile-pack`,
+  `dishonest-server`, `untrusted-repo`, `multi-process`, `agent-misuse`,
+  `tampered-store`).
 
 ## Kinds
 
