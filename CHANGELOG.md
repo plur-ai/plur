@@ -4,6 +4,35 @@
 
 ### What your agent is given
 
+- **Search finds short words and accented words in any encoding.** `je`, `بن`
+  and `Go` are found, as that word only and not inside longer ones; `café`
+  matches however its accent was typed. Stores that keep search words (shared
+  Postgres) refresh them in the background after the upgrade. `plur list`
+  keeps its columns with accents typed as separate characters, and shows the
+  ellipsis at the end of right-to-left text. A licence is recognised as
+  `CC BY 4.0`, `cc-by-4.0` or its web address. (#995)
+- **`PostgresAdapter` in `@plur-ai/core` is deprecated.** It still works and
+  logs one warning per process; a later release removes it. Your own store
+  can be checked with the contract kit in `@plur-ai/core/testing`. (#1917)
+- **A shared Postgres store: the search index only moves forward.** A client
+  no longer re-derives rows a newer version wrote. Clients of 0.23 and 0.24
+  still do, so upgrade every client of one store. (#1936)
+- **`plur recall --tags a,b`** finds only memories with one of the tags.
+- **A memory's last-used date is never empty.** One that was never used, or
+  only rated neutral, reads as the day it was made, so it fades like any
+  other. (#1928)
+- **A pin loads only where it belongs, with or without a session scope.** A
+  pinned memory loads in every session when its scope is `global` or `local`,
+  when it belongs to the session's scope, a scope above it (so a rule pinned
+  for the whole organisation reaches every team) or one within it, or when it
+  belongs to the agent or person the session is known to run for. Other pins
+  you can see (another agent's, another person's, an unrelated team's) are now
+  given only when they match the task. Before, they loaded in every session
+  that had a scope. (#1933)
+- **Keep a mounted store out of other scopes.** `grant: false` on a store in
+  `config.yaml` gives its memories only to requests in its own scope and to
+  requests without a scope. Without the setting a mounted store is seen in
+  every scope, as before. (#1885)
 - **Facts about you from a conversation, if you turn it on.** With
   `user_facts: true` in `config.yaml`, an app that embeds PLUR can call
   `plur.learnUserFacts(turns, { llm, session_id })` with its own model: your
@@ -146,6 +175,13 @@
 
 ### Store
 
+- **The store contract kit checks more.** A custom store or query adapter run
+  through `@plur-ai/core/testing` now also fails when it matches scopes by
+  their beginning, lets a grant widen the permitted scopes, writes its own
+  timestamps, drops a field it does not know, orders equal results by chance,
+  or lets two callers into exclusive access. The report names the method that
+  keeps `learn` or `recall` reading the whole store. A store that passed
+  before can fail now. (#1992, #1993, #1994)
 - **Git sync no longer empties a store larger than 1 MB.** When two machines
   had both saved memories before syncing, the merge read the store files
   through a 1 MB limit, took a file over it for an empty one, and committed and

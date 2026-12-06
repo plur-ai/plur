@@ -10,14 +10,13 @@ import { hintsOption, takeHint } from '../lib/hints.js'
 /**
  * Flags this command accepts.
  *
- * `--scope` and `--domain` are passed to core recall as filters, the same
- * semantics as MCP `plur_recall`. `--tags` and `--type` are not declared:
- * core recall has no filter for them, so the argv check refuses them instead
- * of ignoring them.
+ * `--scope`, `--domain` and `--tags` (any of them) are passed to core recall
+ * as filters. `--type` is not declared: core recall has no filter for it, so
+ * the argv check refuses it instead of ignoring it.
  */
-export const FLAGS_WITH_VALUES = ['--as', '--roles', '--limit', '--scope', '--domain', '--hint']
+export const FLAGS_WITH_VALUES = ['--as', '--roles', '--limit', '--scope', '--domain', '--tags', '--hint']
 
-export const FLAGS = ['--limit', '--scope', '--domain', '--hint', '--include-replaced', '--as', '--roles']
+export const FLAGS = ['--limit', '--scope', '--domain', '--tags', '--hint', '--include-replaced', '--as', '--roles']
 
 /**
  * Whether this process has already asked for a remote recall. The
@@ -35,6 +34,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let limit = 10
   let scope: string | undefined
   let domain: string | undefined
+  let tags: string[] | undefined
   const hints: Record<string, unknown> = {}
   let include_replaced = false
 
@@ -45,6 +45,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     else if ((arg === '--as' || arg === '--roles') && i + 1 < args.length) i += 2
     else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
     else if (arg === '--domain' && i + 1 < args.length) { domain = args[++i]; i++ }
+    else if (arg === '--tags' && i + 1 < args.length) { tags = args[++i].split(',').map(t => t.trim()).filter(Boolean); i++ }
     else if (arg === '--hint') { takeHint(args[++i], hints); i++ }
     else if (arg === '--include-replaced') { include_replaced = true; i++ }
     // `--` ends flag parsing: the next token is the query, verbatim, even when
@@ -55,7 +56,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (!query) {
-    exit(1, 'Usage: plur recall <query> [--limit <n>] [--scope <scope>] [--domain <prefix>] [--include-replaced] [--hint key=value]')
+    exit(1, 'Usage: plur recall <query> [--limit <n>] [--scope <scope>] [--domain <prefix>] [--tags a,b] [--include-replaced] [--hint key=value]')
   }
 
   // An explicit scope is also the remote leg's dialing context. Without one,
@@ -68,8 +69,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // The *WithMeta forms: same results, plus what the server leg did on this
   // call and whether the results are complete.
   const meta = flags.fast
-    ? await plur.recallWithMeta(query, { limit, scope, domain, session, remote, remote_timeout_ms, include_replaced, requester: takeRequester(args), ...hintsOption(hints) })
-    : await plur.recallHybridWithMeta(query, { limit, scope, domain, session, remote, remote_timeout_ms, include_replaced, requester: takeRequester(args), ...hintsOption(hints) })
+    ? await plur.recallWithMeta(query, { limit, scope, domain, tags, session, remote, remote_timeout_ms, include_replaced, requester: takeRequester(args), ...hintsOption(hints) })
+    : await plur.recallHybridWithMeta(query, { limit, scope, domain, tags, session, remote, remote_timeout_ms, include_replaced, requester: takeRequester(args), ...hintsOption(hints) })
   // recallHybrid() slices to the limit; recall() does not.
   const engrams = flags.fast ? meta.engrams : meta.engrams.slice(0, limit ?? 20)
   const hybrid = meta as { mode?: string; degraded_reason?: string; embedderError?: string | null }

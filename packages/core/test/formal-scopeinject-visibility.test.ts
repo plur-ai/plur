@@ -76,7 +76,8 @@ describe('inject visibility — no path revives a scope-excluded engram', () => 
   })
 
   it('good case: visible pinned, boosted and associated engrams still arrive', () => {
-    const pin = mk('ENG-2026-0920-009', 'group:acme/eng', 'granted pinned rule', { pinned: true })
+    // Of the session's own scope: a granted but unrelated team's pin no longer loads on its pin alone (#1933).
+    const pin = mk('ENG-2026-0920-009', 'project:a', 'an unmatched pinned rule', { pinned: true })
     const boosted = mk('ENG-2026-0920-010', 'user:me', 'unrelated text here')
     const assoc = mk('ENG-2026-0920-011', 'project:a:sub', 'associated visible rule')
     const src = mk('ENG-2026-0920-007', 'project:a', 'use the deploy script for releases', {

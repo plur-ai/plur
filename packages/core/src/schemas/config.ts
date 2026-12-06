@@ -53,6 +53,12 @@ export const StoreEntrySchema = z.object({
    *     still dial normally).
    */
   dial: z.enum(['always', 'never']).optional().catch(undefined),
+  /**
+   * `false`: this store's memories are given to requests in its own scope and
+   * to requests without a scope, not to other scopes. Absent: to every scope,
+   * because mounting a store is consent. A value that cannot be read closes it.
+   */
+  grant: z.boolean().optional().catch(false),
   description: z.string().optional()
     .describe('Human-readable explanation of what this scope is for. Surfaced in store/scope discovery.'),
   // `covers` and `sensitivity` are shape-tolerant: a malformed SHAPE
@@ -93,6 +99,7 @@ const stringList = (val: unknown) => (Array.isArray(val) ? val.filter((s) => typ
 // Same shape-tolerance as StoreEntrySchema's dial/description/covers/sensitivity fields.
 export const ScopeSettingsSchema = z.object({
   dial: z.enum(['always', 'never']).optional().catch(undefined),
+  grant: z.boolean().optional().catch(false),
   description: z.string().optional().catch(undefined),
   covers: z.preprocess(stringList, z.array(z.string()).optional()),
   sensitivity: z.preprocess(plainObjectOr(undefined), ScopeSensitivitySchema.optional()),

@@ -281,6 +281,14 @@ anchors:
       - >-
         packages/core/test/formal-inject-budget-sections.test.ts::pinned_ratio 1: pins fill the budget, the constraints
         floor gets nothing more
+  packages/core/src/inject.ts#pinAlwaysLoads:
+    kind: guarantee
+    rule: >-
+      A pin loads without matching the task only when it is global or local, of the session's scope, a scope
+      above or within it, or of the agent or person the session is known to run for; any other visible pin competes like an ordinary memory.
+    tests:
+      - packages/core/test/pins-and-grants.test.ts
+      - packages/core/test/inject-unified-scoped-pins.test.ts
   packages/core/src/inject.ts#currentGate:
     kind: guarantee
     rule: >-

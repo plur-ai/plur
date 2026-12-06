@@ -1393,6 +1393,10 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     // read path must never ignore it, and an empty list matches nothing.
     const mayServe = compileServe(this._serveRequest('search', options))
     out = out.filter(e => mayServe(e as ServableEngram).serve)
+    if (options?.tags?.length) {
+      const wanted = new Set(options.tags.map(t => t.toLowerCase()))
+      out = out.filter(e => e.tags?.some(t => wanted.has(t.toLowerCase())))
+    }
     if (options?.min_strength !== undefined) {
       out = out.filter(e => e.activation.retrieval_strength >= options.min_strength!)
     }
@@ -1400,7 +1404,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
   },
 
   _grantedScopes(): string[] {
-    return [...new Set((this.config.stores ?? []).map(s => s.scope))]
+    return [...new Set((this.config.stores ?? []).filter(s => s.grant !== false).map(s => s.scope))]
   },
 
   async _hybridCandidates(query: string, options?: RecallOptions & { include_expired?: boolean }): Promise<Engram[]> {

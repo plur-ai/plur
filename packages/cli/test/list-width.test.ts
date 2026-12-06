@@ -59,4 +59,15 @@ describe('clipping a statement for a fixed-width column', () => {
     expect(out).not.toContain('�')
     expect(widthOf(out)).toBeLessThanOrEqual(60)
   })
+
+  it('an accent written as its own character takes no cell, and stays with its letter', () => {
+    const text = 'é'.normalize('NFD').repeat(80)
+    expect(clipToWidth(text, 60)).toBe('é'.normalize('NFD').repeat(59) + '…')
+  })
+
+  it('right-to-left text keeps the mark at its end', () => {
+    // The right-to-left mark after the ellipsis makes a terminal draw it where the text was cut.
+    expect(clipToWidth('محمد بن راشد يعمل '.repeat(8), 60)).toMatch(/…\u200f$/)
+    expect(clipToWidth('a'.repeat(80), 60)).toMatch(/…$/)
+  })
 })

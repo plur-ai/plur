@@ -340,6 +340,22 @@ export function isWithheld(
   return !leaves && visibility !== 'public'
 }
 
+/** An address without what does not change the licence it names: scheme, `www.`, a translation or the legal text. */
+const licenceAddress = (url: string): string =>
+  url.toLowerCase().replace(/^https?:\/\/(?:www\.)?/, '').replace(/(?:deed(?:\.[a-z_-]+)?|legalcode(?:\.[a-z_-]+)?)$/, '').replace(/\.(?:html|txt)$/, '').replace(/\/+$/, '')
+
+/** The known licence a name or an address stands for: `CC BY 4.0`, `cc-by-4.0` and the licence's own page are one. */
+function licenceId(name: string): string | undefined {
+  const text = name.normalize('NFKC').trim()
+  if (/^https?:\/\//i.test(text)) {
+    const address = licenceAddress(text)
+    const spdx = /^spdx\.org\/licenses\/([^/]+)$/.exec(address)?.[1]
+    return Object.keys(LICENCE_POLICY).find(id => id === spdx || (LICENCE_POLICY[id].uid !== undefined && licenceAddress(LICENCE_POLICY[id].uid) === address))
+  }
+  const id = text.toLowerCase().replace(/[\s_-]+/g, '-')
+  return Object.hasOwn(LICENCE_POLICY, id) ? id : undefined
+}
+
 /**
  * The licence as a machine-readable policy.
  *
@@ -352,7 +368,8 @@ export function isWithheld(
  */
 function licencePolicy(name: string | undefined, withheld = false): Node | undefined {
   if (!name) return undefined
-  const spec = LICENCE_POLICY[name.trim().toLowerCase()]
+  const id = licenceId(name)
+  const spec = id === undefined ? undefined : LICENCE_POLICY[id]
   if (!spec) {
     // A licence we do not recognise gets a policy that GRANTS NOTHING, rather
     // than no policy at all: software checking policies reads a missing policy
