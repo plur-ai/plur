@@ -11,7 +11,7 @@ repository's request.
 | Setting | What it does |
 |---|---|
 | `plur: on` | Memory works here as usual: recall, inject and learn. |
-| `plur: off` | PLUR does nothing at all here. |
+| `plur: off` | PLUR does nothing at all here, the `plur` command included. |
 | `plur: ask` | Ask once per session what to do here. |
 | `scope: <s>` | The default scope for memories saved here. Implies `on`. |
 | `trusted: true` | This folder's `.plur.yaml` may set its scope and team server. |
@@ -81,6 +81,55 @@ edit the file by hand: every CLI write keeps your comments and the order of
 entries, and changes only the entry it is about. A `folders.yaml` PLUR cannot
 read is never overwritten; fix or remove it first.
 
+## The `plur` command
+
+The folder decision holds for commands too, by the folder you run them in.
+Every command that reads, writes or moves memories refuses, exits 1, changes
+nothing and contacts no server when:
+
+- **the folder is off**, for you at a terminal as well. The message names the
+  command that turns memory on. The map in `~/.plur` counts even when `--path`
+  or `PLUR_PATH` names another store;
+- **nobody has decided about the folder, and an agent or a script runs the
+  command** (no terminal on stdin and stdout, or an agent's variable is set:
+  the owner check above). The refusal carries the folder question's words. You,
+  typing at a terminal, are the one deciding, so the command works. The home
+  folder, a folder above it and a filesystem root are not asked about;
+- **`folders.yaml` cannot be read**, in every folder. The message names the
+  line and `plur folders repair`.
+
+Settings and diagnostics work everywhere: `folders`, `trust`, `untrust`,
+`status`, `doctor`, `verify`, `init`, `stores`, `scopes`, `remote`, `login`,
+`extensions`, `identity`, `keys`, `packs list`, `packs preview` and
+`migrate status`. `npx @plur-ai/claw learn|recall|forget` and `plur-mcp packs`
+follow the same rule.
+
+A script or CI job that uses memory needs the folder turned on first: run
+`plur folders set <folder> --on` once in a terminal, or write the entry into
+`folders.yaml` when you build the image. No environment variable switches the
+check off.
+
+With `--json` (or piped output) the refusal is
+`{"success": false, "code": "folder-off" | "folder-undecided" |
+"folder-map-unreadable" | "folder-unresolved", "error": "…"}`. The Python SDK
+and the Hermes plugin raise `PlurMemoryOffError` for it.
+
+A `$PWD` that names the same folder through a link is checked too, so
+`cd ~/work/link` follows an entry for `~/work/*`. A git worktree outside an
+`off` repository is a folder of its own. Like the owner check, this is
+friction, not a security boundary.
+
+## Team servers that list their repositories
+
+A company server tells PLUR which repositories its scopes belong to. In a git
+repository whose `origin` it does not list, PLUR sends that server nothing on
+its own, `dial: always` included: no search, no queued saves, no scope refresh.
+A call that names one of its scopes (`--scope group:acme/eng`) still works, and
+so do `plur outbox --flush` and `plur upload`. When the list is stale or git
+cannot be read, only the list itself is refreshed. A team store that lists no
+repositories is not affected. The MCP server refreshes the list when it starts,
+by the folder it was started in, before the editor has named its folders.
+
 ## A repository's `.plur.yaml`
 
 A `.plur.yaml` that requests nothing (no `scope`, `domain` or `remote_url`)
@@ -90,7 +139,8 @@ in the folder question).
 
 Until then, and when no entry of yours decides the folder, memory loads as if
 the file requested nothing: none of its scope, domain or team server is used,
-and nothing is sent to the server it names. The editor hooks add the folder
+and nothing is sent to the server it names, or to any other team server unless
+a call names its scope. The editor hooks add the folder
 question once per session so you can trust it, keep memory on without its
 settings, or turn memory off there. Your own entries still win: `off`,
 `remote-only`, an `ask` you set, or a scope you set. A `folders.yaml` PLUR
@@ -117,9 +167,11 @@ one with `plur remote` or `plur stores add` first).
   server cannot read the editor's workspace folders, that call reads and writes
   nothing and says so; the next call asks again.
 - **Not yet:** the opencode plugin follows the folder map once its folder-map
-  support (#1517) is in. The OpenClaw plugin and the Hermes plugin do not read
-  the folder map: in a remote-only folder they use your personal store as
-  usual. (Hermes calls the `plur` CLI, which binds to the folder that process
+  support (#1517) is in. The OpenClaw plugin follows `off` (for the agent's
+  workspace) and pauses when `folders.yaml` cannot be read, but not
+  remote-only: there it uses your personal store as usual. It works in a
+  workspace nobody decided about, because installing it is the decision.
+  The Hermes plugin reads no folder map of its own. (Hermes calls the `plur` CLI, which binds to the folder that process
   runs in — not necessarily your workspace.) Do not use those integrations for
   work that must stay off your personal store.
 
@@ -227,7 +279,7 @@ dropped at session end in a remote-only folder, not captured.
 A `folders.yaml` with a syntax error, or a value PLUR does not know, is never
 read as empty: every folder behaves like `ask`, PLUR reads and writes nothing
 (not even a save to an explicit team scope), and the first prompt of a session
-says so, naming the file and the line. A folder whose decision cannot be looked
+says so, naming the file and the line, in every editor. A folder whose decision cannot be looked
 up for another reason is treated the same way. A session that ends in such a
 folder captures nothing. Fix
 or remove the file to continue. (`plur folders set` refuses to overwrite it.)
