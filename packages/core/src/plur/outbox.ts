@@ -1551,6 +1551,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
           timestamp: this._now().toISOString(),
           data: { routed_to: 'remote', outbox_flush: true, scope: engram.scope },
         })
+        this._countHeldSent(engram)
       } catch (err) {
         // Cut at the caller's budget. Not a failure of the remote, so
         // the breaker is not fed. Recorded as an attempt so `plur outbox`

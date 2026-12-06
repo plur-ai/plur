@@ -255,7 +255,8 @@
   It cannot delete, retire, reword, move, pin, lock or share one through PLUR.
   Reading, saving and model calls each need the permission you approved.
 - **You decide about held drafts.** `plur extensions pending` lists them;
-  `release <id>` and `reject <id>` ask you at your terminal. A released one in
+  it also says when held team saves went to a team server, where they are
+  reviewed. `release <id>` and `reject <id>` ask you at your terminal. A released one in
   a team scope is then sent to the team.
 - **Hints and outcomes.** `--hint key=value` and the MCP argument `hints` pass
   values to extensions, also from Python (`hints=`). A rating can carry a
@@ -264,6 +265,8 @@
   starts and propose up to five drafts when one ends, label a served memory in
   at most 24 characters, and report its own checks to `plur doctor`
   and `plur extensions doctor`.
+- **Two new pages:** [using extensions](docs/extensions.md) and
+  [writing one](docs/writing-extensions.md), with a learning loop.
 - **On a team server** PLUR loads no extension from `config.yaml`: a server
   runs only the ones its own code passes in, and its admin decides which.
 

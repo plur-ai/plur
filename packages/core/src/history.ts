@@ -1267,7 +1267,7 @@ export function readExtensionActivity(root: string, opts: { now: Date; days?: nu
       const name = event.data.extension_id
       if (extensionNameProblem(name) !== null) continue
       let t = totals.get(name as string)
-      if (!t) totals.set(name as string, t = { refused: 0, held: 0, withheld: 0, added: 0, reordered: 0, failed: 0, saved: 0, changed: 0, ran: 0 })
+      if (!t) totals.set(name as string, t = { refused: 0, held: 0, sent_for_review: 0, withheld: 0, added: 0, reordered: 0, failed: 0, saved: 0, changed: 0, ran: 0 })
       for (const key of Object.keys(t) as Array<keyof ExtensionActivity>) {
         const n = event.data[key]
         if (typeof n === 'number' && Number.isSafeInteger(n) && n > 0) t[key] += n

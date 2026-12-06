@@ -469,6 +469,8 @@ export interface ExtensionActivity {
   refused: number
   /** Saves it held for review. */
   held: number
+  /** Drafts it holds that went to a team server, to be reviewed there. */
+  sent_for_review: number
   /** Memories it kept from being served. */
   withheld: number
   /** Memories served because it asked for them. */
