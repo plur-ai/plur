@@ -66,7 +66,7 @@ jobs:
       # folder, and doctor and init still recognise a folder's own repository
       # when git prints its path with forward slashes.
       - name: git probes of a project folder (#1944)
-        run: pnpm exec vitest run --reporter=verbose packages/core/test/git-probe.test.ts packages/cli/test/audit-024-f1-doctor-nongit.test.ts packages/cli/test/audit-024-f6-init-nongit.test.ts
+        run: pnpm exec vitest run --reporter=verbose packages/core/test/git-probe.test.ts packages/cli/test/audit-024-f1-doctor-nongit.test.ts packages/cli/test/audit-024-f6-init-nongit.test.ts packages/cli/test/process-tree-windows.test.ts
       - name: 8.3 short names on the temp volume (informational)
         shell: cmd
         run: fsutil 8dot3name query %TEMP:~0,2% || exit /b 0
