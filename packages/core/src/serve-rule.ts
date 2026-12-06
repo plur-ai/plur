@@ -61,6 +61,8 @@ export interface ServeContext {
   replacedBy?: (id: string) => { ids: readonly string[]; why: 'superseded' | 'tension' } | undefined
   /** Look a loaded row up by id, so the rule can tell whether a replacement can itself be served. */
   resolve?: (id: string) => ServableEngram | undefined
+  /** Scopes of stores the owner closed to this request (`grant: false`). */
+  withheld?: (scope: string) => boolean
   /** Agent scopes the owner opened to every agent. */
   sharedAgents?: readonly string[]
 }
@@ -321,6 +323,7 @@ export function compileServe(req: ServeRequest): (e: ServableEngram) => ServeDec
     const scope: unknown = e.scope
     if (!isString(scope)) return UNREADABLE
     if (permitted !== null && act.scope_not_permitted !== 'allow' && !permitted(scope)) return REFUSED.scope_not_permitted
+    if (ctx?.withheld?.(scope)) return REFUSED.scope_not_permitted
 
     // 2. Readers inside the scope.
     const stated: unknown = e.readers

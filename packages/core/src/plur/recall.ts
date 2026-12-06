@@ -1400,7 +1400,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
   },
 
   _grantedScopes(): string[] {
-    return [...new Set((this.config.stores ?? []).map(s => s.scope))]
+    return [...new Set((this.config.stores ?? []).filter(s => s.grant !== false).map(s => s.scope))]
   },
 
   async _hybridCandidates(query: string, options?: RecallOptions & { include_expired?: boolean }): Promise<Engram[]> {

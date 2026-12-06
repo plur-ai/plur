@@ -4,6 +4,17 @@
 
 ### What your agent is given
 
+- **A pin loads only where it belongs, with or without a session scope.** A
+  pinned memory loads in every session when its scope is `global` or `local`,
+  when it is within the session's scope, or when it belongs to the agent or
+  person the session is known to run for. Other pins you can see (another
+  agent's, another person's, a mounted team's) are now given only when they
+  match the task. Before, they loaded in every session that had a scope. To
+  load a team rule everywhere, save and pin your own copy. (#1933)
+- **Keep a mounted store out of other scopes.** `grant: false` on a store in
+  `config.yaml` gives its memories only to requests in its own scope and to
+  requests without a scope. Without the setting a mounted store is seen in
+  every scope, as before. (#1885)
 - **Facts about you from a conversation, if you turn it on.** With
   `user_facts: true` in `config.yaml`, an app that embeds PLUR can call
   `plur.learnUserFacts(turns, { llm, session_id })` with its own model: your

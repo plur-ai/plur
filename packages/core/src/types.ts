@@ -560,6 +560,8 @@ export interface InjectionResult {
    *
    * Absent when nothing was omitted.
    */
+  /** The pins among `injected_ids` that load whether or not they match the task ({@link pinAlwaysLoads}); a pin that was only found relevant is not one. */
+  always_on_ids?: string[]
   omitted_pinned?: Array<{ id: string; cost: number; reason: 'pinned-sub-budget' | 'total-budget' | 'hard-tier-cap' | 'soft-tier-budget' }>
   /** The query this injection searched with, exactly, when `query_context` extended it (overhaul W5). */
   query?: string
