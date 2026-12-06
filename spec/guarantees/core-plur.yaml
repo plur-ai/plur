@@ -570,7 +570,7 @@ anchors:
         not erased
     promises:
       - FGT-1
-  packages/core/src/plur/forget-rescope.ts#hash:
+  packages/core/src/plur/forget-rescope.ts#same:
     kind: guarantee
     rule: >-
       Rescoping a memory whose identical content already exists at the target scope succeeds without creating a
@@ -599,7 +599,7 @@ anchors:
         packages/core/test/walk-cannot-tell.test.ts::forget records an unreachable store instead of claiming plain
         absence
       - packages/core/test/remote-routing.test.ts::forget(namespaced-id) with unreachable remote throws actionable error
-  packages/core/src/plur/forget-rescope.ts#retired:
+  packages/core/src/plur/forget-rescope.ts#forgetRescopeMethods.change:
     kind: guarantee
     rule: A rescope whose source vanished or was already retired during the push records no retirement in history.
     lean:
@@ -1156,6 +1156,13 @@ anchors:
     rule: Only the writer that took a push claim can release it; another instance in the same process cannot remove it.
     tests:
       - packages/core/test/outbox-claim-ownership.test.ts::another instance in the same process cannot remove the claim
+  packages/core/src/plur/outbox.ts#outboxMethods._wireSupersedes:
+    kind: guarantee
+    rule: A correction of our memory never replaces a memory the server already had from somebody else.
+    tests:
+      - >-
+        packages/core/test/outbox-withdrawn.test.ts::a memory the server already had (answered to a %s) is not replaced
+        by a correction of ours
   packages/core/src/plur/outbox.ts#patterns:
     kind: guarantee
     rule: >-

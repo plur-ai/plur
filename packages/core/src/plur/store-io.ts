@@ -1,6 +1,6 @@
 import { SharedFileStore } from '../extensions/shared-file-store.js'
 import * as fs from 'fs'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { resolveBackendTier, type BackendSelection } from '../backend-selection.js'
 import { maybeDailyBackup } from '../backup.js'
 import { loadAllPacks, namespaceEngramId, namespacePackEngrams, packEngramId, type LoadedPack } from '../engrams.js'
@@ -28,6 +28,9 @@ import { REMOTE_GUARD_BUDGET_MS, REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 import { type CollisionProbe } from './types.js'
 import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 import { scopeArg } from '../shell.js'
+import { tidyStoreFiles } from '../store-upkeep.js'
+import { runMigrationsAsync } from '../migrations/runner.js'
+import { resolveFolderPolicy as _resolveFolderPolicy } from '../folders.js'
 
 export interface StoreIoMethods {
   /**
@@ -76,6 +79,14 @@ export interface StoreIoMethods {
 
   /** @internal */
   _autoPurgeLegacyTensions(startDir: string): Promise<void>
+
+  /** Apply pending schema migrations to every local store (option `autoMigrate`). Never throws. */
+  /** @internal */
+  _migrateOnOpen(startDir: string): Promise<void>
+
+  /** Tidy the files around the local stores this instance may write. Never throws. */
+  /** @internal */
+  _openingUpkeep(startDir: string): Promise<void>
 
   /**
    * Load engrams from primary store + all configured stores, with mtime-based caching.
@@ -353,6 +364,41 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
 
   backendSelection(): BackendSelection {
     return this._backendSelection
+  },
+
+  async _openingUpkeep(startDir: string): Promise<void> {
+    if (this._readonly) return
+    try {
+      // As for the purge below: no memory is touched from a folder where it is
+      // off, nor by an instance its caller binds to a remote-only folder.
+      if (this._startFolderOff(startDir)) return
+      await Promise.resolve()
+      if (this._boundFolder) return
+      if (this._autoMigrate) await this._migrateOnOpen(startDir)
+      await tidyStoreFiles(this.paths.engrams, { home: true })
+      for (const s of this.config.stores ?? []) {
+        if (s.path && !s.url && !s.readonly && fs.existsSync(s.path)) await tidyStoreFiles(s.path)
+      }
+    } catch (err) {
+      logger.warning(`[plur] opening clean-up failed: ${(err as Error).message}`)
+    }
+  },
+
+  async _migrateOnOpen(startDir: string): Promise<void> {
+    // A remote-only folder does not use the personal store, and a store that
+    // is not a YAML file here is migrated by whoever runs it.
+    if (_resolveFolderPolicy(resolve(startDir), { root: this.paths.root, readOnly: true }).mode === 'remote-only') return
+    if (this._primaryStore.kind !== 'yaml') return
+    // Nothing saved yet: a new home is not given files just for opening it.
+    if (!fs.existsSync(this._primaryStore.location ?? this.paths.engrams) && !this.config.stores?.some(s => s.path)) return
+    try {
+      const { applied, schema_version, backup_path, stores } = await runMigrationsAsync(this._primaryStore.location ?? this.paths.engrams, this.paths.config)
+      if (applied.length > 0) logger.info(`[plur] store migrated to schema ${schema_version}${backup_path ? `; the previous version is in ${backup_path}` : ''}`)
+      for (const s of stores) if (s.status === 'migrated') logger.info(`[plur] store ${s.path} migrated to schema ${schema_version}`)
+      if (applied.length > 0 || stores.some(s => s.status === 'migrated')) await this._syncIndex()
+    } catch (err) {
+      logger.warning(`[plur] the store was not migrated and is used as it is: ${(err as Error).message}. \`plur migrate status\` shows its state.`)
+    }
   },
 
   async _autoPurgeLegacyTensions(startDir: string): Promise<void> {

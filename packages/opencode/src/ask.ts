@@ -65,6 +65,6 @@ export function plurOnPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJ
 export const PLUR_CLI_MISSING =
   '[PLUR Memory — no decision for this folder yet, so no memories were loaded] ' +
   'The plur command-line tool is not installed here, so this folder cannot be switched on from this session. ' +
-  'Tell the user once: to use PLUR memory in this folder, install it with `npm install -g @plur-ai/cli`, ' +
+  'Tell the user once: to use PLUR memory in this folder, install it with `npm install -g @plur-ai/plur`, ' +
   'then decide in a terminal with `plur folders set . --on` (or `--off`), or start a new message here after installing. ' +
   'Run no plur command for it. Memory stays off here until then.'

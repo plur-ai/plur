@@ -334,3 +334,18 @@ export function withoutContent(row: Engram, statement: string): Engram {
     structured_data: { _retireRemote: r.structured_data?._retireRemote },
   } as unknown as Engram
 }
+
+/**
+ * A send got no usable answer, and its write is no longer the one queued: the
+ * memory was withdrawn meanwhile. The removal is listed (again): one settled
+ * while the request was on the wire proves nothing. Mutates `row`.
+ */
+export function withdrawUnheard(row: Engram, sent: Omit<SentCopy, 'id' | 'maybeTheirs'>, at: string): boolean {
+  const sd = { ...(row as { structured_data?: Record<string, unknown> }).structured_data }
+  const write = row.status === 'retired' ? undefined : sd._outbox as QueuedWrite | undefined
+  // Still this write, or an edit that will look the old key up.
+  if (!sent.key || write?.idempotency_key === sent.key || write?.unsettled?.some(u => u.key === sent.key)) return false
+  if (!addRemoval(sd, { url: sent.url, scope: sent.scope, ids: [], keys: [{ key: sent.key, text: sent.text ?? '' }] }, at)) return false
+  ;(row as { structured_data?: unknown }).structured_data = sd
+  return true
+}

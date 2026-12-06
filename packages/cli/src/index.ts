@@ -108,6 +108,8 @@ const COMMANDS: Record<string, string> = {
   'reindex-hashes': './commands/reindex-hashes.js',
   migrate: './commands/migrate.js',
   init: './commands/init.js',
+  uninstall: './commands/uninstall.js',
+  mcp: './commands/mcp.js',
   // Hidden alias of `remote`; `--verify` is bare `plur remote`.
   'init-remote': './commands/init-remote.js',
   // `login --status` (token validity per host) and `login <host>`, the

@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import {
   Plur, allowBackgroundModelLoad, renderMemoryBlock, folderAskOnce,
   findProjectConfigPath, readProjectConfigFromPath, resolveProjectRemoteFromConfig, projectRemoteWithheldNotice,
-  sessionSettings, skippedStoreNotice, loadConfig, withDeadline, DEADLINE_MISSED,
+  sessionSettings, skippedStoreNotice, semanticSearchNotice, loadConfig, withDeadline, DEADLINE_MISSED,
 } from '@plur-ai/core'
 import { folderPolicy, resolveTrustedScope, projectRemoteRefusalNotice } from './scope.js'
 import { learnFromTurn, learnFromUserText } from './learn.js'
@@ -89,7 +89,7 @@ export const setupV2: Plugin.Plugin['setup'] = async ctx => {
       // Host storage contains identifiers only, never conversation text.
       const saved = await ctx.storage.get(storageKey(id))
       const seen = new Set(Array.isArray(saved) ? saved.filter((v): v is string => typeof v === 'string') : [])
-      const plur = new Plur({ path: process.env.PLUR_PATH, cwd: dir, autoDiscover: false })
+      const plur = new Plur({ cwd: dir, autoDiscover: false })
       s = { id, folder: dir, plur, seen, fingerprint: '', cacheKey: '', block: '', asked: false,
         cliMissing: false, texts: new Map(), steps: new Set(), activatedAt: Date.now(), jobs: Promise.resolve(), epoch: 0 }
       states.set(id, s)
@@ -130,8 +130,8 @@ export const setupV2: Plugin.Plugin['setup'] = async ctx => {
     void pending.finally(() => pendingRecall.delete(pending)).catch(debug)
     const raced = await withDeadline(pending, INJECT_TIMEOUT_MS)
     const result = raced === DEADLINE_MISSED ? undefined : raced
-    const hint = skippedStoreNotice(s.plur, s.id, s.folder)
-    if (!result) { warn(`recall exceeded ${INJECT_TIMEOUT_MS} ms; continuing without memory`); return hint ?? '' }
+    const hint = [skippedStoreNotice(s.plur, s.id, s.folder, 'opencode'), semanticSearchNotice(s.id)].filter(Boolean).join('\n\n')
+    if (!result) { warn(`recall exceeded ${INJECT_TIMEOUT_MS} ms; continuing without memory`); return hint }
     const block = renderMemoryBlock({ injection: result })
     return [hint, block].filter(Boolean).join('\n\n')
   }

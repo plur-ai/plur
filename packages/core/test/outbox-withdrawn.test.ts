@@ -8,9 +8,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { Plur } from '../src/index.js'
+import { MemoryPrimaryStore, Plur } from '../src/index.js'
 import { mayHaveLanded } from '../src/outbox-write.js'
-import { storeRows } from './queued-rows.js'
+import { backgroundPushesSettled } from './helpers/background-pushes.js'
+import { storeRows, writeStoreRows } from './queued-rows.js'
 import { recordingStubServer, type RecordingStubServer } from './recording-stub-server.js'
 
 const KEY = 'withdrawn-fixture-key', SCOPE = 'group:test'
@@ -114,6 +115,30 @@ it('a server that keeps no keys: an identical memory is not deleted, and the rem
   expect(await removals()).toEqual([])
 })
 
+it('the owner can dismiss a removal that cannot be settled; nothing is sent, and nobody else can', async () => {
+  const id = await landedUnheard()
+  delete (stub.getEngram('ENG-SRV-001')!.data as any).idempotency_key
+  await WITHDRAW['a forget'](id)
+  await expect(plur.dismissRemoval(id, { ownerConfirmed: true })).rejects.toThrow(/no removal that waits/)
+  await plur.flushOutbox({ force: true })
+  expect(await plur.pendingRemoval(id)).toMatchObject({ scope: SCOPE, rows: [{ id: 'ENG-SRV-001', statement: 'A fact to withdraw' }] })
+  await expect(plur.dismissRemoval(id)).rejects.toThrow(/owner/)
+  stub.requestLog = []
+  expect(await plur.dismissRemoval(id, { ownerConfirmed: true })).toEqual(['ENG-SRV-001'])
+  expect(stub.requestLog).toEqual([])
+  expect(await plur.listOutbox()).toEqual([])
+  expect(stub.getEngram('ENG-SRV-001')?.status).toBe('active')
+  expect((await plur.getEngramHistory(id)).map(e => e.event)).toContain('removal_dismissed')
+})
+
+it.each(['a move to a local scope', 'a status update to retired'])('a store passed in: %s queues the removal too', async how => {
+  plur.close()
+  plur = new Plur({ path: root, autoDiscover: false, store: new MemoryPrimaryStore() })
+  const id = await landedUnheard()
+  await WITHDRAW[how](id)
+  expect(await removals()).toHaveLength(1)
+})
+
 describe('two flushes at once', () => {
   it('a refusal recorded from an older read does not erase the mark of the send that follows', async () => {
     stub.appendErrorResponse = { status: 401, body: 'no' }
@@ -166,4 +191,71 @@ describe('two flushes at once', () => {
     go(); await theirs
     expect(mayHaveLanded(storeRows(root)[0].structured_data._outbox)).toBe(true)
   }, 20_000)
+})
+
+describe('withdrawn while another process is sending it', () => {
+  it.each(['a forget', 'a private mark'])('%s: the copy that lands unheard is still removed', async how => {
+    stub.appendErrorResponse = { status: 401, body: 'no' }
+    const s = await plur.learnRouted('A fact to withdraw', { scope: SCOPE })
+    stub.appendErrorResponse = null
+    other = new Plur({ path: root, autoDiscover: false })
+    let once = false
+    stub.appendHook = async () => {
+      if (once) return
+      once = true
+      // On the wire, not stored yet: withdrawn, and the server asked, by another process.
+      if (how === 'a forget') await other!.forget(s.id, 'wrong', { scope: 'primary', force: true })
+      else await update(other!, s.id, { visibility: 'private' })
+      await other!.flushOutbox({ force: true })
+      stub.holdNextAppend()
+    }
+    await plur.flushOutbox({ force: true, timeoutMs: 2_500 })
+    expect(stub.getEngram('ENG-SRV-001')?.status).toBe('active')
+    expect(await removals()).toHaveLength(1)
+    await other.flushOutbox({ force: true })
+    expect(stub.getEngram('ENG-SRV-001')?.status).toBe('retired')
+    expect(await removals()).toEqual([])
+  }, 20_000)
+
+  it('a sender that loses its answer lists the removal again if it was settled meanwhile', async () => {
+    stub.appendErrorResponse = { status: 401, body: 'no' }
+    const s = await plur.learnRouted('A fact to withdraw', { scope: SCOPE })
+    stub.appendErrorResponse = null
+    let once = false
+    stub.appendHook = async () => {
+      if (once) return
+      once = true
+      await plur.forget(s.id, 'wrong', { scope: 'primary', force: true })
+      writeStoreRows(root, storeRows(root).map(r => ({ ...r, structured_data: undefined })))
+      stub.holdNextAppend()
+    }
+    await plur.flushOutbox({ force: true, timeoutMs: 2_500 })
+    expect(await removals()).toHaveLength(1)
+  }, 20_000)
+})
+
+it.each(['flush', 'learn'] as const)('a memory the server already had (answered to a %s) is not replaced by a correction of ours', async via => {
+  stub.seedEngram({ id: 'ENG-SRV-800', scope: SCOPE, status: 'active', data: { statement: 'A shared fact', idempotency_key: 'a-teammates-key' } })
+  const inner = stub as unknown as { handleRequest(q: any, r: any): void }
+  const handle = inner.handleRequest.bind(stub)
+  let answer = via === 'learn' ? 1 : 0
+  inner.handleRequest = (q, r) => {
+    if (q.method !== 'POST' || answer-- !== 1) return handle(q, r)
+    r.writeHead(200); r.end(JSON.stringify({ id: 'ENG-SRV-800', deduplicated: true }))
+  }
+  let first: { id: string }
+  if (via === 'flush') {
+    stub.appendErrorResponse = { status: 503, body: 'down' }
+    first = await plur.learnRouted('A shared fact', { scope: SCOPE })
+    await plur.learnRouted('My correction of it', { scope: SCOPE, supersedes: [first.id] })
+    stub.appendErrorResponse = null
+    answer = 1
+  } else {
+    first = await plur.learn('A shared fact', { scope: SCOPE })
+    await backgroundPushesSettled(root)
+    await plur.learnRouted('My correction of it', { scope: SCOPE, supersedes: [first.id] })
+  }
+  await plur.flushOutbox({ force: true })
+  expect(stub.lastAppendBody).toMatchObject({ statement: 'My correction of it' })
+  expect(stub.lastAppendBody).not.toHaveProperty('supersedes')
 })

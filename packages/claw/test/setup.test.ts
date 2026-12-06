@@ -1,8 +1,15 @@
-import { describe, it, expect, beforeEach, afterAll } from 'vitest'
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
+import { describe, it, expect, beforeEach, afterAll, afterEach } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runDoctor, runRepair, runSetup } from '../src/setup.js'
+import { CLAW_VERSION } from '../src/version.js'
+
+// Setup looks for an installed PLUR server under the home folder: give it an empty one.
+const emptyHome = mkdtempSync(join(tmpdir(), 'plur-setup-home-'))
+process.env.HOME = emptyHome
+process.env.USERPROFILE = emptyHome
+afterAll(() => rmSync(emptyHome, { recursive: true, force: true }))
 
 function newDir(): string {
   return mkdtempSync(join(tmpdir(), 'plur-setup-'))
@@ -119,7 +126,7 @@ describe('claw setup command', () => {
         slots: { memory: 'plur-claw' },
         allow: ['plur-claw'],
       },
-      mcp: { servers: { plur: { command: 'npx', args: ['-y', '@plur-ai/mcp'] } } },
+      mcp: { servers: { plur: { command: 'npx', args: ['-y', `@plur-ai/mcp@${CLAW_VERSION}`] } } },
     }
     writeFileSync(cfgPath, JSON.stringify(prior), 'utf8')
     const r = runSetup({ configPath: cfgPath })
@@ -768,5 +775,53 @@ describe('claw setup --repair mode', () => {
     const written = JSON.parse(readFileSync(cfgPath, 'utf8'))
     expect(written.plugins.entries['other-plugin']).toEqual({ enabled: true, config: { foo: 'bar' } })
     expect(written.plugins.entries['plur-claw'].config.injection_budget).toBe(1500)
+  })
+})
+
+describe('the MCP entry setup writes (#1848)', () => {
+  let home: string
+  let cfgPath: string
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'claw-mcp-entry-'))
+    process.env.HOME = home
+    process.env.USERPROFILE = home
+    cfgPath = join(home, 'openclaw.json')
+  })
+  afterEach(() => {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    rmSync(home, { recursive: true, force: true })
+  })
+  const PINNED = { command: 'npx', args: ['-y', `@plur-ai/mcp@${CLAW_VERSION}`] }
+  const setup = (plur?: unknown) => {
+    writeFileSync(cfgPath, JSON.stringify(plur ? { mcp: { servers: { plur } } } : {}))
+    runSetup({ configPath: cfgPath })
+    return JSON.parse(readFileSync(cfgPath, 'utf8')).mcp.servers.plur
+  }
+  const installServer = (entrypoint: string) => {
+    const bin = join(home, '.plur', 'bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'plur-mcp'), '')
+    writeFileSync(join(bin, 'plur-mcp.meta.json'), JSON.stringify({ entrypoint }))
+    return join(bin, 'plur-mcp')
+  }
+
+  it('nothing installed: npx, pinned to this plugin\'s version', () => {
+    expect(setup()).toMatchObject(PINNED)
+  })
+
+  it.skipIf(process.platform === 'win32')('an installed server is started directly; a launcher whose server is gone is not', () => {
+    const shim = installServer(cfgPath)
+    expect(setup()).toMatchObject({ command: shim, args: [] })
+    installServer('/gone/index.js')
+    expect(setup()).toMatchObject(PINNED)
+  })
+
+  it.each(['@plur-ai/mcp', '@plur-ai/mcp@latest', '@plur-ai/mcp@0.19.4'])('an older entry (%s) is re-pinned, its env kept', (spec) => {
+    expect(setup({ command: 'npx', args: ['-y', spec], env: { PLUR_PATH: '/mine' } })).toEqual({ ...PINNED, env: { PLUR_PATH: '/mine' } })
+  })
+
+  it('a newer pin and a custom entry stay', () => {
+    for (const plur of [{ command: 'npx', args: ['-y', '@plur-ai/mcp@999.0.0'] }, { command: '/opt/plur', args: [] }]) expect(setup(plur)).toEqual(plur)
   })
 })

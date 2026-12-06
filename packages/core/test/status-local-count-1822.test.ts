@@ -45,8 +45,8 @@ describe('status() local and remote-cached engram counts (#1822)', () => {
     const warm = await plur.status()
     expect(warm.local_engram_count).toBe(0)
     expect(warm.remote_cached_engram_count).toBe(5)
-    // engram_count keeps its meaning for existing callers: everything loaded.
-    expect(warm.engram_count).toBe(5)
+    // Since 0.25 engram_count is the local count too (#1827).
+    expect(warm.engram_count).toBe(0)
     plur.close()
   })
 
@@ -61,7 +61,7 @@ describe('status() local and remote-cached engram counts (#1822)', () => {
 
     const s = await plur.status()
     expect(s.remote_cached_engram_count).toBe(3)
-    expect(s.local_engram_count).toBe(s.engram_count - 3)
+    expect(s.engram_count).toBe(s.local_engram_count)
     expect(s.local_engram_count).toBe(2)
     plur.close()
   })

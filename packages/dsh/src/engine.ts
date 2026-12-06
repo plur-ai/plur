@@ -53,12 +53,18 @@ export interface Engine extends PlurClient {
   injectionBudget(): Promise<number>
   /** Can the embedding leg answer now? Core's `semanticModelState`; `unknown` when it cannot say. */
   semanticModelState(): Promise<'ready' | 'cached' | 'missing' | 'unknown'>
+  /** Core's one-per-machine line that semantic search is off, for this agent; null otherwise. */
+  semanticSearchNotice(agentId: string): Promise<string | null>
+  /** Why search is keyword only for want of the embedding library, or null. */
+  semanticSearchProblem(): Promise<string | null>
 }
 
 /** What core exports that this module uses. */
 interface CoreModule {
   Plur?: PlurCtor
   semanticModelState?: () => Promise<'ready' | 'cached' | 'missing' | 'unknown'>
+  semanticSearchNotice?: (agentId: string) => string | null
+  semanticSearchProblem?: () => string | null
   DEFAULT_INJECTION_BUDGET?: number
   isStorelessScope?: (scope: string) => boolean
   readOperatorScope?: () => string | null
@@ -188,6 +194,12 @@ export function createEngine(
       } catch {
         return 'unknown'
       }
+    },
+    semanticSearchNotice: async (agentId) => {
+      try { return (await loaded())?.core.semanticSearchNotice?.(agentId) ?? null } catch { return null }
+    },
+    semanticSearchProblem: async () => {
+      try { return (await loaded())?.core.semanticSearchProblem?.() ?? null } catch { return null }
     },
     trusts: async (dir) => {
       try {

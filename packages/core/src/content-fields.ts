@@ -114,6 +114,8 @@ export const PLUR_BOOKKEEPING_KEYS: ReadonlySet<string> = new Set([
   EXTENSION_SLOT_KEY,
   // Both of them, when they belong to another machine's queue.
   '_queuedElsewhere',
+  // A team save that waits here for review: queued when it is approved.
+  '_awaitsReview',
 ])
 
 /** `structured_data` with PLUR's own bookkeeping removed, or undefined if nothing else is in it. */

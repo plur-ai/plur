@@ -109,11 +109,11 @@ Skipping this step means deciding on a number alone, which the next point explai
 
 ### 3. Judge on content — `score` orders the list, it does not decide
 
-**Do not use a similarity threshold as a decision boundary.** The measurements behind #878 are the reason:
+**Do not use a similarity threshold as a decision boundary.** These measurements are the reason:
 
 | Pair | Score |
 |---|---|
-| the real #854 duplicate, as actually written | 0.8339 |
+| a real duplicate, as actually written | 0.8339 |
 | "always rebase" vs "never rebase" — opposite meanings | 0.8826 |
 
 A genuine duplicate scored *below* two statements that contradict each other. Any fixed cut-off puts the founding case on the wrong side. Treat `score` as the order to inspect in, then read the statements and decide whether they assert the same fact.
@@ -131,6 +131,6 @@ plur_learn({ "statement": "<statement>", "supersedes": ["<original-id>"] })
 
 **Do not try to attach `supersedes` by re-learning the same statement.** That path hits exact content-hash dedup, which increments `write_count` and appends a source — it never writes `relations`. The edge is applied only when a *new* engram is created. So re-learning silently does nothing, and if you then forget the original you are left with a superseded fact archived and no record of what replaced it: worse than leaving it alone.
 
-Retiring first is what makes the re-learn work — retired engrams are excluded from hash dedup (#107), so the second call creates a fresh engram and the edge lands on it.
+Retiring first is what makes the re-learn work — retired engrams are excluded from hash dedup, so the second call creates a fresh engram and the edge lands on it.
 
 If the two statements are genuinely distinct, the write stands and there is nothing to do.

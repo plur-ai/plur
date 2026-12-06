@@ -7,7 +7,7 @@ import { createPlur, type GlobalFlags } from '../plur.js'
 import { cleanupStaleSessionFiles } from '../lib/codex-hook-io.js'
 import { checkpointRoot } from './hook-learn-check.js'
 import { hookFolderPolicy, payloadDir, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
-import { skippedStoreNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
+import { skippedStoreNotice, semanticSearchNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
 import type { FolderPolicy } from '@plur-ai/core'
 import { safeSessionKey } from '../lib/session-key.js'
 import { injectWithFallback, hybridEnabled, effectiveInjectMode, type Injectable, type InjectOutcome, type InjectFallbackHooks } from '../lib/codex-hook-io.js'
@@ -1312,6 +1312,8 @@ async function injectSession(
     // one line, once per session and folder, with the paste-safe command.
     const hint = skippedStoreNotice(plur, typeof input.session_id === 'string' ? input.session_id : '', dir)
     if (hint) parts.push(hint)
+    const semantic = semanticSearchNotice(typeof input.session_id === 'string' ? input.session_id : '')
+    if (semantic) parts.push(semantic)
 
     // An untrusted .plur.yaml: memories are loaded without its settings, and
     // the trust question rides along, once per session (owner, 2026-11-14).
