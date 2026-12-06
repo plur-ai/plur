@@ -105,6 +105,10 @@
   Queued saves wait for another folder. Naming the team scope still works.
 - **A cloned repository's untrusted `.plur.yaml` gets no team server dialled.**
 - `plur import --path <file>` works without `--store` again.
+- **`plur ui` needs a token when it can be reached from the network.** With
+  `--host` beyond this machine, or an `--allow-host` network name, the printed
+  address holds a new random token at every start; a request without it gets
+  401. Plain `plur ui` works as before (#1016).
 
 ### Team servers
 

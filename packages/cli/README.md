@@ -90,7 +90,8 @@ path such as decay. Available in English and 中文; it follows your browser's
 `Accept-Language`, or force it with `?lang=zh`.
 
 Binds `127.0.0.1` by default and deliberately: the viewer serves your entire
-memory store with **no authentication**.
+memory store. On loopback it asks for no token, so other users of the same
+machine can open it too.
 
 ### Serving it to your network
 
@@ -116,11 +117,17 @@ the viewer does not know — an mDNS name on a `0.0.0.0` bind, a reverse proxy's
 hostname — is refused until you vouch for the name with `--allow-host`. The
 names in effect are printed at startup.
 
-It is not authentication. Widening the bind carries two risks:
+**Access token.** When the viewer answers to a network name (a `--host` that is
+not loopback, or a non-loopback `--allow-host`), it makes a new random token at
+every start and prints it in the address. Open that address once; a cookie keeps
+the browser signed in until the viewer stops. Every request without the token
+gets **401**. From another device, put this machine's address in place of the
+host and keep `?token=…`.
 
-- **Direct access** — anyone on your network can reach the port and read every
-  engram. No credentials. No rate limit. The `Host` check does nothing against
-  a client that simply sends an allowed name.
+Two risks remain:
+
+- **Plain http** — someone who can watch the network can read the token and the
+  pages. Share the printed address only with people who may read every memory.
 - **DNS rebinding** — closed by the `Host` check for every browser that sends
   the header, which is all of them. A network you do not control, or a browser
   vulnerability, can still defeat it.
@@ -130,7 +137,7 @@ served only on a loopback bind with no non-loopback `--allow-host`, and only to
 connections from this machine.
 
 Only run widened on a network you fully control, and stop the viewer when you
-are done. Token authentication for the widened case is tracked in #1016.
+are done.
 
 ## Importing from other memory systems
 
