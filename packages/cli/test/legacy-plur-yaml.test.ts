@@ -116,8 +116,26 @@ it('nested unrelated YAML survives without being mistaken for installer fields',
 // project's link to a different one.
 it('leaves a link to a different server untouched', () => {
   writeFileSync(join(root, 'config.yaml'), JSON.stringify({ stores: [{ url: 'https://other.example.test/sse', scope: 'user:example:fixture', enterprise: {} }] }))
+  const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
   expect(cleanupLegacyProjectAtSessionStart(repo, root)).toEqual([])
   expect(readFileSync(file, 'utf8')).toBe(old); expect(existsSync(backupRoot)).toBe(false)
+  // #1717: one line says so, without the file's contents.
+  expect(stderr.mock.calls.flat().join('')).toMatch(/^\[plur\] The \.plur\.yaml here names a team server that is not registered on this machine[^\n]*\n$/)
+})
+// #1735: a trusted project's own server is no longer searched once a company
+// server is registered that does not list the repository. It says so.
+it('says when the repository\'s git origin keeps a trusted link from being searched, until the folder has a scope', () => {
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+  writeFileSync(join(root, 'config.yaml'), JSON.stringify({ stores: [{ url: 'https://other.example.test', scope: 'user:example:fixture', enterprise: {} }] }))
+  const trust = (extra: string) => writeFileSync(join(root, 'folders.yaml'), `version: 1\nfolders:\n  - path: ${JSON.stringify(repo)}\n    trusted: true\n${extra}`)
+  trust('')
+  const lines = cleanupLegacyProjectAtSessionStart(repo, root)
+  expect(lines).toHaveLength(1)
+  expect(lines[0]).toContain('is not searched here')
+  expect(lines[0]).toContain(`folders set ${repo} --scope <scope>`)
+  expect(lines[0]).not.toContain('fixture-private-key')
+  trust('    scope: group:example/eng\n')
+  expect(cleanupLegacyProjectAtSessionStart(repo, root)).toEqual([])
 })
 it('cleans up a link to the registered server even when the paths differ', () => {
   writeFileSync(join(root, 'config.yaml'), JSON.stringify({ stores: [{ url: 'https://memory.example.test/sse', scope: 'user:example:fixture', enterprise: {} }] }))
