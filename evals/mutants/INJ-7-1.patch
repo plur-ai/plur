@@ -1,0 +1,13 @@
+diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
+index fb9c182a..3d4b84eb 100644
+--- a/packages/mcp/src/tools.ts
++++ b/packages/mcp/src/tools.ts
+@@ -1260,7 +1260,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
+     // The constraints section is part of what injected_ids lists (and
+     // what the store records as injected), so it must be in the reply.
+     // First, as in plur_session_start: prohibitions are read first.
+-    constraints: result.constraints,
++    // MUTANT: the constraints section is left out of the reply
+     directives: result.directives,
+     consider: result.consider,
+     count: result.count,
