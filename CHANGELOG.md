@@ -37,6 +37,14 @@
   memory and, the second time, make a global copy. It is now kept as your own
   memory. Automatic captures no longer raise or widen a memory, and a draft is
   counted but not moved or copied to `global` (#1287, #1460, #1496).
+- **Clearer answers about team saves.** A correction waiting behind a refused save
+  is listed as needing action and names that save (#1722). `plur upload` says when
+  a memory was already waiting for review (#1760). With several servers, each
+  session line names its own (#1706); folders that save to different places are
+  named, and you are asked for a scope (#1714). Remote recall you turned off is no
+  longer called unreachable (#1683).
+- **`plur stores add --url … --readonly` works on a store that is already
+  registered** (#1289).
 - **The private mark counts at the moment of sending.** A memory marked private
   while the queue is being sent is not sent. If its text was already on its way,
   the memory stays here and the server's copy is retired. Updating or evolving a
