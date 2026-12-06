@@ -134,7 +134,7 @@ function readQueue(path: string): QueueFile {
   }
 }
 
-function writeQueue(path: string, queue: QueueFile): void {
+function writeQueue(path: string, queue: QueueFile, engramsPath: string): void {
   // atomicWrite keeps an existing file's mode: tighten one somebody opened up.
   if (_atomicWriteAcl.platform !== 'win32' && fs.existsSync(path)) {
     try { fs.chmodSync(path, 0o600) } catch { /* the write still lands; the mode stays as it was */ }
@@ -142,7 +142,7 @@ function writeQueue(path: string, queue: QueueFile): void {
   atomicWrite(path, yaml.dump(
     { version: 1, entries: queue.entries, ...(queue.delivered.length > 0 ? { delivered: queue.delivered } : {}) },
     { lineWidth: 120, noRefs: true, quotingType: '"' },
-  ), { mode: 0o600 })
+  ), { mode: 0o600, lockedBy: engramsPath })
 }
 
 /** Why this machine's queue file cannot be read, or undefined. While set, its writes are neither listed nor sent, and the file is not touched. */
@@ -434,7 +434,7 @@ export class QueuedYamlStore extends YamlPrimaryStore {
       const changed = JSON.stringify(target) !== JSON.stringify({ entries: disk.entries, delivered: disk.delivered })
 
       // First the queue, still holding what is about to leave it; then the store; then the queue without it.
-      if (changed) writeQueue(queuePath, leaving.length > 0 ? { ...target, entries: [...next, ...leaving] } : target)
+      if (changed) writeQueue(queuePath, leaving.length > 0 ? { ...target, entries: [...next, ...leaving] } : target, this.location)
       const left = [...moved, ...(this.last?.superseded ?? [])]
       if (left.length > 0 && !opts?.allowShrink) {
         // These rows are in the queue, or were delivered from it: not a loss.
@@ -443,7 +443,7 @@ export class QueuedYamlStore extends YamlPrimaryStore {
       } else {
         saveEngrams(this.location, stored, opts)
       }
-      if (leaving.length > 0) writeQueue(queuePath, target)
+      if (leaving.length > 0) writeQueue(queuePath, target, this.location)
 
       const root = dirname(this.location)
       if (basename(this.location) === 'engrams.yaml' && fs.existsSync(join(root, 'history'))) {

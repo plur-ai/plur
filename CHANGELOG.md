@@ -136,6 +136,9 @@
   entry** in `config.yaml` (#709).
 - **A retried team save sends exactly what the first attempt sent**, so a server
   that checks its retry key no longer refuses the retry.
+- **A process that was paused for over a minute no longer overwrites a save made
+  meanwhile by an older PLUR on another machine or in another container.** It
+  notices that its lock was taken before it writes; a save is then made again.
 - **A team save edited after a send that got no answer never becomes two
   memories on the server.** PLUR first asks the server what it stored, and waits
   when it cannot ask.

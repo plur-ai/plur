@@ -1,4 +1,12 @@
 anchors:
+  packages/core/src/store/async-lock.ts#assertOurs:
+    kind: guarantee
+    rule: >-
+      A process whose lock file was taken over while it was stalled does not replace the file that lock protects, so the
+      other process's save is kept.
+    tests:
+      - "packages/core/test/lock-lost.test.ts::its save is kept (the stalled one tries again: %s)"
+      - packages/core/test/lock-lost.test.ts::stops a write under either lock, and one of another file goes through
   packages/core/src/store/async-fs.ts#asyncAtomicWrite:
     kind: guarantee
     rule: A completed write replaces the file in one step, and a failed write never leaves its temp file behind.

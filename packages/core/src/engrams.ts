@@ -4,6 +4,7 @@ import * as path from 'path'
 import * as yaml from 'js-yaml'
 import { EngramSchemaPassthrough, type Engram } from './schemas/engram.js'
 import { PackManifestSchema, type PackManifest } from './schemas/pack.js'
+import { heartbeatHeldLocks } from './store/async-lock.js'
 import { logger } from './logger.js'
 import { atomicWrite, fsyncDir, _atomicWriteAcl } from './atomic-write.js'
 import { recordLastWritten } from './backup.js'
@@ -561,6 +562,8 @@ export function parseRecordArrayFile<T>(
  * A caller that wants "unreadable means empty" must catch the error and say so at the call site.
  */
 export function loadEngrams(filePath: string): Engram[] {
+  // Parsing a large store blocks the timer that keeps a held lock fresh.
+  heartbeatHeldLocks()
   if (!fs.existsSync(filePath)) return []
   // A directory is a misconfiguration (`stores[].path` must name an
   // engrams.yaml, since it is handed straight to this function) — but NOT a

@@ -527,7 +527,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, engram.id)
       this._maybeWriteProvenance(engram.id)
       return engram
-    })
+    }, { retryIfLost: true })
   },
 
   async nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<{ mode: 'cosine' | 'hash-only'; near_duplicates?: Array<{ id: string; score: number }> }> {
@@ -817,7 +817,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         logger.warning(`[plur:outbox] remote write failed for ${localPlaceholder.id}, queued for retry: ${(err as Error).message}`)
         return localPlaceholder
       }
-      return lockHeld ? await saveFallback() : await this._withStoreLock(this.paths.engrams, saveFallback)
+      return lockHeld ? await saveFallback() : await this._withStoreLock(this.paths.engrams, saveFallback, { retryIfLost: true })
     }
 
     // History is appended OUTSIDE the try that guards the remote write: a

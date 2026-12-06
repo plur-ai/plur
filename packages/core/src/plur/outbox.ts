@@ -1494,7 +1494,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         // The dropped engrams are the ones the remote accepted — a deliberate
         // handoff, not a loss (for the shrink guard).
         await this._writeEngrams(this.paths.engrams, merged, { allowShrink: true })
-      })
+      }, { retryIfLost: true })
       await this._syncIndex()
     }
 
@@ -1576,7 +1576,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       row.structured_data._outbox = { ...write }
       await this._updateEngrams(fresh, [row])
       return true
-    })
+    }, { retryIfLost: true })
   },
 
   async _markStoreChanged(scope: string, url: string): Promise<number> {

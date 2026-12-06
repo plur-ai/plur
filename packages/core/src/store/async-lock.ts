@@ -14,6 +14,15 @@
  * be told apart. A folder synced by copying (Dropbox, Syncthing) has no lock
  * that works between machines.
  *
+ * A holder stalled past the threshold (a suspended laptop, a paused container)
+ * can so lose its lock file to a 0.24 client that cannot check whether it lives.
+ * It finds out before it writes: `atomicWrite` refreshes and re-reads the lock
+ * file of the file it replaces, right before the rename, and throws
+ * {@link LockLostError} when the file is no longer its own. What remains is a
+ * stall of a full threshold between that check and the rename. In a sync, git
+ * itself replaces files; there the check runs before each git command, so what
+ * remains is a stall that long inside one command.
+ *
  * Callers in one process queue FIFO (KeyedAsyncMutex) before `withAsyncLock`
  * touches either layer. Waiting sleeps, it does not spin. NOT REENTRANT: an
  * async `fn` that acquires the same path again deadlocks; a sync acquire of a
@@ -50,6 +59,19 @@ export interface AsyncLockOptions {
    * still considers legitimate (see {@link DEFAULT_ACQUIRE_TIMEOUT}).
    */
   acquireTimeout?: number
+  /**
+   * Run `fn` again, from the start, when it throws {@link LockLostError}. Only
+   * for an `fn` that loads what it writes and can be repeated.
+   */
+  retryIfLost?: boolean
+}
+
+/** This process lost the lock it was writing under. The write was not made. */
+export class LockLostError extends Error {
+  constructor(lockPath: string) {
+    super(`The lock ${lockPath} was taken over by another process while this one was stalled, so nothing was written.`)
+    this.name = 'LockLostError'
+  }
 }
 
 /**
@@ -269,8 +291,8 @@ export function holderIsAlive(token: string): boolean | undefined {
  * legacy bare-pid token) steals by age after `staleThreshold`, which a
  * legitimate hold like `Plur.sync()` can outlast. So a holder re-touches its
  * own lock (token-checked `utimes`) every `staleThreshold / 3`: from a timer,
- * and from {@link heartbeatHeldLocks} at synchronous touch points (sync.ts calls
- * it before every blocking git command). Both lock implementations register
+ * and from {@link heartbeatHeldLocks} at synchronous touch points (before every
+ * blocking git command, store load and file replacement). Both lock implementations register
  * here; the heartbeat stops on release and on throw.
  */
 const heldLocks = new Map<string, { lockPath: string; lastTouch: number; interval: number }>()
@@ -303,6 +325,31 @@ export function heartbeatHeldLocks(): void {
     if (now - h.lastTouch < h.interval) continue
     if (touchIfOurs(h.lockPath, token)) h.lastTouch = now
   }
+}
+
+/** Refresh a held lock, or throw if its file is gone or another's. A file that cannot be read is no evidence. */
+function assertOurs(token: string, h: { lockPath: string; lastTouch: number }): void {
+  let now: string
+  try {
+    now = fs.readFileSync(h.lockPath, 'utf8').trim()
+  } catch (err: any) {
+    if (err?.code !== 'ENOENT') return
+    now = ''
+  }
+  if (now !== token) throw new LockLostError(h.lockPath)
+  if (touchIfOurs(h.lockPath, token)) h.lastTouch = Date.now()
+}
+
+/** Called right before `filePath` is replaced: if this process holds its lock, the lock must still be its own. */
+export function assertLockHeld(filePath: string): void {
+  if (heldLocks.size === 0) return
+  const lockPath = path.resolve(filePath) + '.lock'
+  for (const [token, h] of heldLocks) if (path.resolve(h.lockPath) === lockPath) assertOurs(token, h)
+}
+
+/** {@link assertLockHeld} for every lock this process holds: before a command that replaces files itself. */
+export function assertLocksHeld(): void {
+  for (const [token, h] of heldLocks) assertOurs(token, h)
 }
 
 /**
@@ -767,7 +814,16 @@ export async function withAsyncLock<T>(
     // Resolve so `./a/engrams.yaml` and `/abs/a/engrams.yaml` share one queue.
     // The file lock gets that for free — the kernel resolves the path for
     // O_EXCL — but the in-process key is a plain string and has to do it itself.
-    return await processLocks.run(path.resolve(filePath), () => withFileLock(filePath, fn, options))
+    return await processLocks.run(path.resolve(filePath), async () => {
+      for (let left = options?.retryIfLost ? 3 : 0; ; left--) {
+        try {
+          return await withFileLock(filePath, fn, options)
+        } catch (err) {
+          if (!(err instanceof LockLostError) || left === 0) throw err
+          logger.warning(`[plur] ${err.message} Trying again.`)
+        }
+      }
+    })
   } finally {
     pendingOps--
   }
