@@ -9,6 +9,7 @@ import { RemoteOnlyWriteError, remoteOnlySessionLine, remoteOnlyUnservedNotice, 
 import { PinDeniedError, pinRequestOf } from '@plur-ai/core'
 import { enterpriseRecoveryHint } from '@plur-ai/core'
 import { emitCheckpoint, signWithActorKey, keysDirFor } from '@plur-ai/core'
+import { escapedText, plurCommand, trustCommand, SCOPE_GRAMMAR } from '@plur-ai/core'
 import { anchorManifest, notaryClaim, EXPERIMENTAL_NOTE } from '@plur-ai/gateway'
 import { makeHttpLlm, llmFromEnv } from '@plur-ai/gateway/harness'
 import { recordTelemetry } from './telemetry.js'
@@ -851,37 +852,12 @@ function _estimatePinnedCost(
 }
 
 /**
- * One argument of a command printed for the user or the agent to run, or null
- * when it cannot be quoted safely (the same rule as the folder question).
- * POSIX: single quotes. Windows: double quotes, which PowerShell and cmd still
- * expand for $, backtick, %, ! and the curly double quotes, so a path holding
- * one gets no command. A line break, bidi or zero-width character never gets
- * one.
+ * The trust command the warning names: core's, built with core's one shell
+ * module. The server checks `<its store root>/trust.yaml`, so a store that is
+ * not the default one is named with `--path`. Re-exported for this package's
+ * callers and tests.
  */
-function _shellWord(s: string, platform: NodeJS.Platform = process.platform): string | null {
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(s)) return null
-  if (/^[A-Za-z0-9_@+=:,./~-]+$/.test(s)) return s
-  if (platform === 'win32') {
-    if (/[$`%!"\u201c\u201d\u201e]/.test(s) || s.endsWith('\\')) return null
-    return `"${s}"`
-  }
-  return `'${s.replace(/'/g, `'\\''`)}'`
-}
-
-/**
- * The trust command the warning names. The server checks
- * `<its store root>/trust.yaml`; a bare `plur trust <dir>` writes the store the
- * user's SHELL resolves (`PLUR_PATH` or `~/.plur`), which is not this one when
- * the MCP config gives the server its own `PLUR_PATH`. A non-default store is
- * therefore named with `--path`.
- */
-export function trustCommand(dir: string | null, storageRoot?: string, platform: NodeJS.Platform = process.platform): string | null {
-  const target = dir === null ? '<dir>' : _shellWord(dir, platform)
-  if (target === null) return null
-  if (!storageRoot || resolve(storageRoot) === resolve(join(homedir(), '.plur'))) return `plur trust ${target}`
-  const store = _shellWord(resolve(storageRoot), platform)
-  return store === null ? null : `plur --path ${store} trust ${target}`
-}
+export { trustCommand }
 
 /** plur_status's `folder_map` field: present only when the map is broken. */
 function folderMapStatus(root: string): { folder_map?: Record<string, unknown> } {
@@ -912,12 +888,7 @@ function folderMapStatus(root: string): { folder_map?: Record<string, unknown> }
  * be quoted safely.
  */
 export function folderOnCommand(entry: string, storageRoot?: string, platform: NodeJS.Platform = process.platform): string | null {
-  if (_UNSAFE_PATH_CHARS.test(entry)) return null
-  const target = _shellWord(entry, platform)
-  if (target === null) return null
-  if (!storageRoot || resolve(storageRoot) === resolve(join(homedir(), '.plur'))) return `plur folders set ${target} --on`
-  const store = _shellWord(resolve(storageRoot), platform)
-  return store === null ? null : `plur --path ${store} folders set ${target} --on`
+  return plurCommand(['folders', 'set', entry, '--on'], { platform, ...(storageRoot ? { store: storageRoot } : {}) })
 }
 
 /**
@@ -930,15 +901,12 @@ export function redactStoreErrors(errors: Record<string, string>): Record<string
   return Object.fromEntries(Object.entries(errors).map(([k, v]) => [k, String(v).split('\n', 1)[0].slice(0, 300)]))
 }
 
-/** Same grammar as the folder question's (core folder-ask.ts): bounded, no spaces or controls. */
-const UNTRUSTED_SCOPE_GRAMMAR = /^(?:global|[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._@/:-]{0,199})$/
+/** The scope grammar is core's (shell.ts). The domain one matches the folder question's (core folder-ask.ts): bounded, no spaces or controls. */
+const UNTRUSTED_SCOPE_GRAMMAR = SCOPE_GRAMMAR
 const UNTRUSTED_DOMAIN_GRAMMAR = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/
-/** Characters that break a line, reorder text or hide in a path printed to the model. */
-const _UNSAFE_PATH_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/
-/** JSON-quote untrusted text and escape what JSON.stringify leaves raw (line separators, bidi, zero-width). */
+/** Untrusted text as quoted data: core's escapedText, cut at 1024 characters. */
 function _escapedText(s: string): string {
-  return JSON.stringify(s.length > 1024 ? s.slice(0, 1024) + '…' : s)
-    .replace(/[\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  return escapedText(s, { max: 1024 })
 }
 
 /**
@@ -1017,7 +985,7 @@ export function readTrustedProjectConfig(
     raw.scope ? (UNTRUSTED_SCOPE_GRAMMAR.test(raw.scope) ? `scope ${_escapedText(raw.scope)}` : 'an invalid scope') : null,
     raw.domain ? (UNTRUSTED_DOMAIN_GRAMMAR.test(raw.domain) ? `domain ${_escapedText(raw.domain)}` : 'an invalid domain') : null,
   ].filter(Boolean).join(' / ')
-  const cmd = configDir !== null && _UNSAFE_PATH_CHARS.test(configDir) ? null : trustCommand(configDir, trust.storageRoot)
+  const cmd = trustCommand(configDir, trust.storageRoot)
   const warning =
     `${configPath ? _escapedText(configPath) : '.plur.yaml'} declares ${declared}, but ` +
     `${configDir ? _escapedText(configDir) : 'its directory'} is not a trusted ` +

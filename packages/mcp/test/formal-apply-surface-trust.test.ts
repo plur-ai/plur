@@ -77,7 +77,10 @@ describe('MCP .plur.yaml scope/domain needs directory trust (E3)', () => {
     expect(trustCommand("C:/r/x'; ni CANARY; #", undefined, 'win32')).toBe(`plur trust "C:/r/x'; ni CANARY; #"`)
     expect(trustCommand('C:/r/x$(ni CANARY)', undefined, 'win32')).toBeNull()
     expect(trustCommand('C:/r/%PATH%', undefined, 'win32')).toBeNull()
-    expect(trustCommand("/r/x'; touch CANARY; #", undefined, 'darwin')).toBe(`plur trust '/r/x'\\''; touch CANARY; #'`)
+    // 0.25.0 (#1498): the sh form of a single quote runs something else in
+    // PowerShell, so a POSIX path holding one gets no command.
+    expect(trustCommand("/r/x'; touch CANARY; #", undefined, 'darwin')).toBeNull()
+    expect(trustCommand('/r/x$(touch CANARY)', undefined, 'darwin')).toBe(`plur trust '/r/x$(touch CANARY)'`)
     expect(trustCommand('/r/x\u2028y', undefined, 'darwin')).toBeNull()
   })
 
