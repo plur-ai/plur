@@ -37,6 +37,7 @@ import { collapseLineTerminators } from './sanitize.js'
 import type { LlmFunction } from './types.js'
 import { buildPinRequest, asPinRequested, pinRequestOf } from './pin-policy.js'
 import { cosineSimilarity } from './embeddings.js'
+import { effectiveVisibility, isStoredPrivate } from './visibility.js'
 
 /** Near-paraphrases written by `learn` are queued here for the next plan (D8). */
 export const CONSOLIDATE_QUEUE_FILE = 'consolidate-queue.jsonl'
@@ -701,9 +702,15 @@ export function mergeEngrams(
   const ids = new Set(members.map(e => e.id))
   const base = mergeBase(members)
   const out = structuredClone(base) as Engram & Record<string, unknown>
-  // The most restrictive visibility of any member: a merge never publishes a private row.
-  out.visibility = members.map(e => e.visibility ?? 'private')
-    .sort((x, y) => visibilityRank(y) - visibilityRank(x))[0] as Engram['visibility']
+  // The most restrictive visibility of any member: a merge never publishes a
+  // private row, and a member with no visibility field counts as private.
+  // `private` is WRITTEN only when a member's own row says so (the user's
+  // mark, or the old default — kept, as the safe reading); when the merge is
+  // private only because a member said nothing, it says nothing either.
+  const strictest = members.map(e => effectiveVisibility(e))
+    .sort((x, y) => visibilityRank(y) - visibilityRank(x))[0]
+  if (strictest !== 'private' || members.some(isStoredPrivate)) out.visibility = strictest
+  else delete out.visibility
   out.id = m.id
   out.statement = m.statement
   out.status = 'active'

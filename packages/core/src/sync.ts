@@ -8,6 +8,7 @@ import { ENGRAM_ID_TOKEN, engramStoreEntries, freshDuplicateId, heldRecoveryPath
 import { recordStoreSync, storeRecordMap } from './history.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import { isSharedScope } from './scope-util.js'
+import { effectiveVisibility } from './visibility.js'
 import {
     GIT_COMMAND_TIMEOUT_MS,
     heartbeatHeldLocks
@@ -330,15 +331,16 @@ function readEngramList(root: string): { raw: unknown; list: EngramRecord[] } | 
  * it is their backup). `shared`: ONLY shared-family scopes (`isSharedScope`)
  * with a non-private visibility — personal-family (`local`/`global`/`user:*`/
  * `agent:*`) and private-visibility engrams are excluded by construction.
- * NOTE the default visibility is 'private', so a shared remote receives
- * only engrams whose visibility was set deliberately — conservative on purpose,
- * consistent with the "private stays local" write-path semantics.
+ * NOTE an engram with no visibility field counts as private
+ * (`effectiveVisibility`), so a shared remote receives only engrams whose
+ * visibility was set to `public` or `template` deliberately — conservative on
+ * purpose, consistent with the "private stays local" write-path semantics.
  */
 function pushKeep(remoteType: SyncRemoteType): (e: EngramRecord) => boolean {
   // A queued remote-only save is never committed or pushed, whatever the remote:
   // history would keep it after delivery.
   if (remoteType === 'shared') {
-    return e => !isRemoteOnlyQueued(e) && isSharedScope(e?.scope ?? '') && (e?.visibility ?? 'private') !== 'private'
+    return e => !isRemoteOnlyQueued(e) && isSharedScope(e?.scope ?? '') && effectiveVisibility(e) !== 'private'
   }
   return e => !isRemoteOnlyQueued(e) && e?.scope !== 'local'
 }
@@ -432,7 +434,7 @@ function stripWarning(root: string, remoteType: SyncRemoteType): string | undefi
   // warning that overstates coverage is worse than none: it is read exactly
   // once, when deciding whether other backups are needed.
   const privateCount = parsed.list.filter(
-    e => e?.scope !== 'local' && (e?.visibility ?? 'private') === 'private',
+    e => e?.scope !== 'local' && effectiveVisibility(e) === 'private',
   ).length
   const localCount = parsed.list.filter(e => e?.scope === 'local').length
   const strippedSiblings = droppedSiblingCount(root, 'personal')

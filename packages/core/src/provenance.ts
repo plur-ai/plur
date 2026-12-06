@@ -11,6 +11,7 @@
 import type { Engram } from './schemas/engram.js'
 import type { HistoryEvent } from './history.js'
 import { isSharedScope } from './scope-util.js'
+import { effectiveVisibility } from './visibility.js'
 
 const PROV = 'http://www.w3.org/ns/prov#'
 const ENGRAM_NS = 'https://plur.ai/ns/engram#'
@@ -321,7 +322,8 @@ function bornAt(engram: Engram): string | undefined {
 
 /**
  * Has this memory NOT been cleared to leave this machine? Withheld when its
- * visibility is `private`, OR when its scope does not leave the machine (not
+ * visibility is `private` — stored, or absent, which reads as private
+ * (`effectiveVisibility`) — OR when its scope does not leave the machine (not
  * `isSharedScope`, not `remoteBacked`) and visibility is not explicitly
  * `public` — `public` is the share act that clears a personal-family engram.
  * A missing scope counts as one that does not leave (fail closed).
@@ -331,10 +333,11 @@ export function isWithheld(
   engram: { scope?: unknown; visibility?: unknown },
   remoteBacked = false,
 ): boolean {
-  if (engram.visibility === 'private') return true
+  const visibility = effectiveVisibility(engram)
+  if (visibility === 'private') return true
   const scope = typeof engram.scope === 'string' ? engram.scope : undefined
   const leaves = scope !== undefined && (isSharedScope(scope) || remoteBacked)
-  return !leaves && engram.visibility !== 'public'
+  return !leaves && visibility !== 'public'
 }
 
 /**

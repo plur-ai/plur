@@ -484,8 +484,8 @@ function assertLooksLikeAPack(source: string): void {
 
 /**
  * The ids of engrams whose shipped `engrams.yaml` says `visibility: private`
- * in so many words. Read from the raw document, because the parsed engram
- * cannot tell a declared value from the default the schema filled in.
+ * in so many words. Read from the raw document, so the answer is what the
+ * producer shipped and does not depend on how the loader fills or drops fields.
  *
  * Defensive on every axis: the file was already size-capped and refused as a
  * link by the caller, the YAML load is js-yaml's safe default, and nothing but
@@ -519,9 +519,10 @@ function _previewPackDir(source: string): PreviewResult {
   const pack = loadPack(source)
   const security = scanPrivacy(pack.engrams)
   // A private engram the producer DECLARED is not the same finding as one the
-  // consumer's default assigned. `visibility` defaults to `private` (§4.4), so
-  // a hand-written pack that says nothing about visibility loads as private
-  // here: that is this side's conservative assignment, and it means only that
+  // consumer's default assigned. An absent `visibility` reads as `private`
+  // (§4.4, `effectiveVisibility`), so a hand-written pack that says nothing
+  // about visibility is held as private here: that is this side's
+  // conservative reading, and it means only that
   // the engram will not be re-exported. `visibility: private` written INTO the
   // shipped file is the producer's own record that the engram was not cleared
   // to leave, shipped anyway; §5.6.1 step 2 refuses that, and the scan marks

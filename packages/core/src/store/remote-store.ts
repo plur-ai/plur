@@ -5,6 +5,7 @@ import { normalizeEngramInput } from '../normalize-engram.js'
 import { ScopeMetadataSchema, type ScopeMetadata } from '../schemas/scope-metadata.js'
 import type { ScopeSource } from '../scope-routing.js'
 import { redactToken } from '../redact-token.js'
+import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 
 export interface WriteCheckResult { scope: string; writable: boolean; review_held: boolean; reason?: string }
 
@@ -163,6 +164,18 @@ export class RemoteAbortedError extends Error {
   constructor(url: string) {
     super(`request to ${url} was cut at the caller's time budget`)
     this.name = 'RemoteAbortedError'
+  }
+}
+
+/**
+ * A write was asked to send an engram whose stored visibility is `private`.
+ * Nothing was sent. Not a server answer and not retryable: the row stays on
+ * this machine until the user chooses to share it.
+ */
+export class PrivateEngramNotSentError extends Error {
+  constructor(id: string) {
+    super(`Engram ${id} was not sent: ${STORED_PRIVATE_REASON}, so it stays on this machine.`)
+    this.name = 'PrivateEngramNotSentError'
   }
 }
 
@@ -987,6 +1000,12 @@ export class RemoteStore {
     engram: Engram,
     opts?: { signal?: AbortSignal; idempotencyKey?: string },
   ): Promise<{ id: string; review_required?: true; deduplicated?: true }> {
+    // The last gate before the wire: an engram that says `private` is never
+    // POSTed. Every caller already keeps such a row back (learn, learnRouted,
+    // upload, rescope, the outbox flush) or removes the mark on the user's
+    // explicit say-so; this holds if one of them is changed or a new caller
+    // forgets. Thrown before any request is built.
+    if (isStoredPrivate(engram)) throw new PrivateEngramNotSentError(engram.id)
     // Transmit the full engram, not just the core four, so pins, validity
     // windows, supersedes etc. round-trip. Optional fields are included only
     // when set, so older servers that ignore unknown keys see no change.

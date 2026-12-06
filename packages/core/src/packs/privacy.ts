@@ -1,6 +1,7 @@
 import { userStructuredData } from '../content-fields.js'
 import type { Engram } from '../schemas/engram.js'
 import { detectPromptInjection, detectSensitive, truncateToScanLimit } from '../secrets.js'
+import { effectiveVisibility } from '../visibility.js'
 
 
 export interface PrivacyScanResult {
@@ -143,7 +144,8 @@ export function scanPrivacy(engrams: Engram[]): PrivacyScanResult {
     // DON'T skip the rest of the scan: the refusal names every finding at once,
     // and a pack must not be able to use visibility:private to keep secrets or
     // injection text out of the report.
-    if (e.visibility === 'private') {
+    // An engram with no visibility field counts as private: nobody cleared it.
+    if (effectiveVisibility(e) === 'private') {
       issues.push({
         engram_id: e.id,
         type: 'private_visibility',

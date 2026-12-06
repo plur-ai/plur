@@ -2,6 +2,33 @@
 
 ## 0.25.0
 
+### Privacy
+
+- **A memory marked private stays on this machine, whichever way it could leave.**
+  `plur upload`, a move to a team scope and the queue of waiting team saves
+  now skip a memory whose row says `private`, and the team-store client
+  refuses to post one. Each can be told to send it for that one call:
+  `plur upload --include-private`, `plur rescope … --include-private`,
+  `plur outbox --flush --include-private`.
+- **Visibility is stored only when you state it.** A save with no visibility
+  writes no `visibility` field; every rule still treats it as private (packs,
+  shared sync, provenance). Memories saved by earlier versions all carry
+  `private`, and nothing on them says whether you asked for it, so they are
+  treated as possibly marked.
+  **After upgrading:** `plur upload` lists such memories apart and skips them,
+  and team saves that were already waiting in the queue are held and shown as
+  needing action. Send them with the `--include-private` forms above.
+
+### Fixed
+
+- **`plur verify` no longer accepts an edited history whose hashes were
+  removed.** An event with no hash after the chain began is a break
+  (`unchained_after_chain`). If an older PLUR wrote to the store, accept those
+  events once with `plur checkpoint --accept-unchained`. A history in which no
+  event carries a hash answers "cannot verify".
+- **One forget removes a memory however many times it was saved**, through
+  Claw's `/forget`, `claw forget` and the dsh `plur_forget` tool too.
+
 ### Changes
 
 - **A test kit for your own store (`@plur-ai/core/testing`).**

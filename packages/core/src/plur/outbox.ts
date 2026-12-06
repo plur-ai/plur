@@ -7,6 +7,7 @@ import { logger } from '../logger.js'
 import { classifyOutboxFailure, credentialChanged, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxState, type OutboxSummary } from '../outbox-health.js'
 import { orderBySupersedes } from '../outbox-order.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
+import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import {
     isHostInCooldown, recordWriteOutcome,
     tokenHealthKey
@@ -199,11 +200,21 @@ export interface OutboxMethods {
    *   time (docs/remote-store-contract.md). Each entry is claimed before push; claims are released when the flush ends.
    * - `skipped`: host circuit breaker open. `held`: `needs_action` entries (401/403/404/422, write refusal) retried at
    *   most once per NEEDS_ACTION_RETRY_MS unless `force: true`. Nothing is dropped or rescoped for `needs_action`.
+   * - A queued row whose stored visibility is `private` is never pushed: it is reported in `expired_warnings`,
+   *   counted in `failed`, and left queued and unchanged. `includePrivate: true` is the caller's explicit choice
+   *   to send those rows on this call: their private mark is removed first, then they are flushed like any other.
    */
-  flushOutbox(options?: { timeoutMs?: number; force?: boolean }): Promise<{ flushed: number; failed: number; deferred: number; held: number; skipped: number; expired_warnings: string[] }>
+  flushOutbox(options?: { timeoutMs?: number; force?: boolean; includePrivate?: boolean }): Promise<{ flushed: number; failed: number; deferred: number; held: number; skipped: number; expired_warnings: string[] }>
 
   /** @internal */
-  _runOutboxFlush(options: { timeoutMs?: number; force?: boolean }, upload?: { ids: Set<string>; results: Map<string, UploadLocalResult> }): Promise<{ flushed: number; failed: number; deferred: number; held: number; skipped: number; expired_warnings: string[] }>
+  _runOutboxFlush(options: { timeoutMs?: number; force?: boolean; includePrivate?: boolean }, upload?: { ids: Set<string>; results: Map<string, UploadLocalResult> }): Promise<{ flushed: number; failed: number; deferred: number; held: number; skipped: number; expired_warnings: string[] }>
+
+  /**
+   * Remove the private mark from every row still queued for a store — the
+   * step `flushOutbox({ includePrivate: true })` takes before flushing.
+   */
+  /** @internal */
+  _unmarkQueuedPrivate(): Promise<void>
 
   /** @internal */
   _flushOutboxClaimed(claimed: Set<string>, budget: AbortSignal, force: boolean, startBudget: () => void, entryClaims: Set<string>, upload?: { ids: Set<string>; results: Map<string, UploadLocalResult> }): Promise<{ flushed: number; failed: number; deferred: number; held: number; skipped: number; expired_warnings: string[] }>
@@ -557,7 +568,21 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       // says the entry is being pushed now.
       const claimUntil = sd ? this._outboxClaimUntil(e.id, now) : undefined
       const leased = claimUntil ? { leased_until: claimUntil } : {}
-      if (sd?._outbox && e.status !== 'retired') out.push({ ...toEntry(e.id, 'push', sd._outbox), ...leased })
+      if (sd?._outbox && e.status !== 'retired') {
+        const entry = toEntry(e.id, 'push', sd._outbox)
+        if (isStoredPrivate(e)) {
+          // The flush holds this row whatever the store answers: retrying
+          // cannot deliver it, only the user's choice can. Listed as such, so
+          // `plur outbox`, status, doctor and the session start say why.
+          const { next_retry_at: _never, ...rest } = entry
+          out.push({
+            ...rest, ...leased, state: 'needs_action' as const,
+            reason: STORED_PRIVATE_REASON,
+            // The same words for every such row, so summaries group them.
+            next_step: 'in a terminal, send them with `plur outbox --flush --include-private`, or drop one with `plur forget <id>`',
+          })
+        } else out.push({ ...entry, ...leased })
+      }
       // Selected exactly as flushOutbox selects them (any status).
       if (sd?._retireRemote) out.push({ ...toEntry(e.id, 'retire', sd._retireRemote), ...leased })
     }
@@ -587,12 +612,26 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     return Number.isFinite(last) ? last + NEEDS_ACTION_RETRY_MS : undefined
   },
 
-  async flushOutbox(options: { timeoutMs?: number; force?: boolean } = {}): Promise<{ flushed: number; failed: number; deferred: number; held: number; skipped: number; expired_warnings: string[] }> {
+  async flushOutbox(options: { timeoutMs?: number; force?: boolean; includePrivate?: boolean } = {}): Promise<{ flushed: number; failed: number; deferred: number; held: number; skipped: number; expired_warnings: string[] }> {
     return this._runOutboxFlush(options)
   },
 
-  async _runOutboxFlush(options: { timeoutMs?: number; force?: boolean }, upload?: { ids: Set<string>; results: Map<string, UploadLocalResult> }): Promise<{ flushed: number; failed: number; deferred: number; held: number; skipped: number; expired_warnings: string[] }> {
+  async _unmarkQueuedPrivate(): Promise<void> {
+    await this._withStoreLock(this.paths.engrams, async () => {
+      const corpus = await this._primaryStore.load()
+      const marked = corpus.filter(e => Plur._stillQueued(e) && isStoredPrivate(e))
+      if (marked.length === 0) return
+      for (const e of marked) delete (e as { visibility?: unknown }).visibility
+      await this._updateEngrams(corpus, marked)
+    })
+  },
+
+  async _runOutboxFlush(options: { timeoutMs?: number; force?: boolean; includePrivate?: boolean }, upload?: { ids: Set<string>; results: Map<string, UploadLocalResult> }): Promise<{ flushed: number; failed: number; deferred: number; held: number; skipped: number; expired_warnings: string[] }> {
     this._assertWritable()
+    // The caller said to send the queued rows that are marked private: the
+    // mark comes off the rows first, durably, so the flush below (which holds
+    // any row still marked) and every later retry treat them as shared.
+    if (options.includePrivate === true) await this._unmarkQueuedPrivate()
     // The network budget. Started by the flush itself once the local load is
     // done, so a large store does not spend it on disk.
     const budget = new AbortController()
@@ -679,6 +718,23 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
      */
     const routeFor = (engram: Engram, outbox: OutboxEntry):
       { storeEntry: StoreEntry } | { skip: 'failed' | 'skipped'; warning?: string } => {
+      // A queued row whose stored visibility is `private` is held, never
+      // pushed. A save made private is never queued, so this is a row queued
+      // by a version that wrote `private` on every row (and that could queue
+      // one the user HAD marked), a row marked private after it was queued, or
+      // a hand edit. PLUR cannot tell which, so it stays here: nothing is
+      // dialled, nothing is written, the entry stays queued. The explicit
+      // opt-ins (`flushOutbox({ includePrivate: true })`, `uploadLocal`'s
+      // `includePrivate`) remove the mark BEFORE the flush, so a row that
+      // still carries it here was never opted in.
+      if (isStoredPrivate(engram)) {
+        return {
+          skip: 'failed',
+          warning: `${engram.id}: NOT pushed — ${STORED_PRIVATE_REASON}. It stays on this machine, still queued; `
+            + `\`plur outbox --flush --include-private\` sends every queued memory marked private, `
+            + `\`plur forget ${engram.id}\` drops it.`,
+        }
+      }
       // Invariant `_outbox ⇒ scope === _outbox.target_scope`. Every in-process
       // writer keeps it (rescope() and updateEngram() cancel or retarget, and
       // cross-scope recurrence never widens a queued row). Kept as DEFENCE: a

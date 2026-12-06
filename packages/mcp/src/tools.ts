@@ -5050,7 +5050,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
     {
       name: 'plur_rescope',
-      description: 'Move existing engram(s) to a different scope — e.g. promote a personal/local engram into a team scope so it reaches the shared store. Bypasses the content-hash dedup that makes a plur_learn re-emit a silent no-op: rescope matches by id and moves the engram. Remote targets (a configured writable store scope): a copy is pushed via the routed write path (the server assigns the id, provenance is kept in the copy\'s source field) and the local original is soft-retired with a superseded_by link — set keep_local:true to keep it active. Local targets (local, global, project:*): the scope is rewritten in place, preserving id and activation. The target must be local/global/project:* or a scope with a configured writable store — anything else fails early (typo protection). Content is re-scanned for secrets/sensitive material before any shared/remote target and a hit blocks the move. Batch via ids; dry_run:true previews every decision without mutating anything. NOT candidate activation — that is plur_promote.',
+      description: 'Move existing engram(s) to a different scope — e.g. promote a personal/local engram into a team scope so it reaches the shared store. Bypasses the content-hash dedup that makes a plur_learn re-emit a silent no-op: rescope matches by id and moves the engram. Remote targets (a configured writable store scope): a copy is pushed via the routed write path (the server assigns the id, provenance is kept in the copy\'s source field) and the local original is soft-retired with a superseded_by link — set keep_local:true to keep it active. Local targets (local, global, project:*): the scope is rewritten in place, preserving id and activation. The target must be local/global/project:* or a scope with a configured writable store — anything else fails early (typo protection). Content is re-scanned for secrets/sensitive material before any shared/remote target and a hit blocks the move. A memory whose stored visibility is "private" is NOT sent to a remote target: the move is refused (dry_run says so too) unless include_private:true is passed, which is the user\'s decision. Batch via ids; dry_run:true previews every decision without mutating anything. NOT candidate activation — that is plur_promote.',
       // NOT destructive: a rescope never removes content. A local target
       // rewrites the scope in place (same id, same activation); a remote
       // target retires the local original only after the copy was pushed, and
@@ -5067,6 +5067,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           target_scope: { type: 'string', description: 'Destination scope: local, global, project:<name>, or a scope with a configured writable store (e.g. group:org/team)' },
           keep_local: { type: 'boolean', description: 'Remote targets only: keep the local original active after the push (default false — it is retired with a superseded_by link so it stops injecting)' },
           dry_run: { type: 'boolean', description: 'Preview the per-engram outcome without mutating anything, local or remote' },
+          include_private: { type: 'boolean', description: 'Remote targets only: also send a memory whose stored visibility is "private" (default false — such a move is refused, because the memory is marked private or was saved before visibility stopped being defaulted, and PLUR cannot tell which). Set true only when the user has said this memory may be shared with that team — it is their decision, not yours.' },
         },
         required: ['target_scope'],
       },
@@ -5076,6 +5077,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         const { results, success } = await plur.rescope(targetIds, args.target_scope as string, {
           keep_local: args.keep_local as boolean | undefined,
           dry_run: args.dry_run as boolean | undefined,
+          include_private: args.include_private === true,
         })
         return {
           results,

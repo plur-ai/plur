@@ -318,8 +318,12 @@ export const EngramSchema = z.object({
     .describe('Top-level classification of the knowledge.'),
   scope: z.string()
     .describe("Hierarchical namespace, e.g. 'global', 'project:my-app', 'group:plur/test'. Free-form string; ':' separates scope kind from path."),
-  visibility: z.enum(['private', 'public', 'template']).default('private')
-    .describe("Sharing posture. 'private' engrams MUST NOT be exported in packs."),
+  // OPTIONAL, not defaulted: a stored value is one somebody stated. A default
+  // would write `private` onto every row and make "the user marked this
+  // private" indistinguishable from "nobody said anything". Read it through
+  // `effectiveVisibility()` (visibility.ts), where absent means private.
+  visibility: z.enum(['private', 'public', 'template']).optional()
+    .describe("Sharing posture. Absent means private. 'private' engrams, and engrams with no visibility, MUST NOT be exported in packs."),
 
   // Provenance timestamps.
   //

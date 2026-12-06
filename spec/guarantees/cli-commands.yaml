@@ -1,4 +1,14 @@
 anchors:
+  packages/cli/src/commands/upload.ts#heldPrivate:
+    kind: guarantee
+    rule: plur upload never sends a memory whose row says private unless --include-private is given.
+    tests:
+      - >-
+        packages/cli/test/private-not-sent.test.ts::--yes sends the plain memory, does not send the private ones, and
+        names them as skipped
+      - packages/cli/test/private-not-sent.test.ts::--only cannot pull a private memory in without --include-private
+    promises:
+      - PRV-1
   packages/cli/src/commands/audit.ts#detectEntityConflict:
     kind: note
     why: Describes how the conflict heuristic matches negation phrases; it states no rule the code must keep.

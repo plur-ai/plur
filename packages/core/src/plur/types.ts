@@ -251,6 +251,15 @@ export interface RescopeOptions {
   keep_local?: boolean
   /** Report what WOULD happen without mutating anything, local or remote. */
   dry_run?: boolean
+  /**
+   * Send a row whose stored visibility is `private` to a REMOTE target.
+   * Default false: such a row is refused, because stored `private` is either
+   * the user's own mark or the default an earlier version wrote on every row,
+   * and nothing tells the two apart. With true, the copy that is pushed (and a
+   * kept local original) no longer carries the private mark. Ignored for
+   * local targets, where nothing leaves this machine.
+   */
+  include_private?: boolean
 }
 
 
@@ -341,6 +350,8 @@ export interface RescopeResult {
   kept_local?: boolean
   /** Echoed when options.dry_run was set — nothing was mutated. */
   dry_run?: boolean
+  /** The error is the stored-private refusal: `include_private` sends it. */
+  refused_private?: true
   /**
    * Set when the source carried a PENDING outbox delivery that the rescope
    * cancelled.

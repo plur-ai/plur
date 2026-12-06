@@ -888,8 +888,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     }
     const urlStores = urlGroupsForScope(scope, stores).flat()
     let why: string
-    // `visibility` defaults to 'private' on every engram, so it cannot tell an
-    // explicitly private write apart here; the store config can.
+    // A stored `private` does not say why the row stayed here: rows written
+    // before visibility stopped being defaulted all carry it, and a duplicate
+    // match returns the existing row. The store config tells the cases apart.
     if (urlStores.length > 0 && urlStores.every(s => s.readonly === true)) {
       why = 'the store registered for it is read-only, so this engram was saved on this machine only'
     } else if (urlStores.length > 0) {
@@ -984,11 +985,13 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       consolidated: false,
       type,
       scope,
-      // Default visibility to 'private'. This constructor serves the PRIMARY
-      // production write path (plur_learn / CLI both go through learnRouted),
-      // where `visibility` is never supplied and `domain` usually is; deriving
-      // 'public' from `domain` would ship ordinary learns as public.
-      visibility: context?.visibility ?? 'private',
+      // Stored only when the caller stated it. A save that names no
+      // visibility writes no field, and every rule reads the absence as
+      // private (`effectiveVisibility`) — so nothing is derived from `domain`
+      // either, which would ship ordinary learns as public. Writing the
+      // default here would make it impossible to tell a memory the user
+      // marked private from one nobody said anything about.
+      ...(context?.visibility !== undefined ? { visibility: context.visibility } : {}),
       statement,
       rationale: context?.rationale,
       source: context?.source,

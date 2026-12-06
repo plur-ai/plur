@@ -2,8 +2,21 @@ import { formatSaveDestination, resolveScopeTarget, type Plur } from '@plur-ai/c
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 
-export const FLAGS = ['--yes', '--only']
+export const FLAGS = ['--yes', '--only', '--include-private']
 export const FLAGS_WITH_VALUES = ['--only']
+
+/**
+ * A row whose stored visibility is `private` is listed apart and not sent
+ * unless `--include-private` is given. Stored `private` is either the user's
+ * own mark or the default earlier versions wrote on every row, and nothing on
+ * the row tells the two apart — so the command says exactly that, once.
+ */
+const PRIVATE_REASON = 'marked private, or saved before this version (PLUR cannot tell which) — skipped unless --include-private is given'
+function privateSentence(count: number): string {
+  return count === 1
+    ? '1 memory is marked private or was saved before this version (PLUR cannot tell which); it is skipped unless --include-private is given.'
+    : `${count} memories are marked private or were saved before this version (PLUR cannot tell which); they are skipped unless --include-private is given.`
+}
 
 /** Init refreshes discovery before asking how many primary rows can be offered. */
 export async function countUploadCandidates(plur: Plur, scopes: string[]): Promise<number> {
@@ -12,13 +25,15 @@ export async function countUploadCandidates(plur: Plur, scopes: string[]): Promi
     const target = resolveScopeTarget(scope, stores)
     return target.kind === 'remote' && target.writable
   })
-  return (await plur.listUploadCandidates(writable)).filter(row => row.proposed !== null).length
+  // What a plain `plur upload` would send: a row marked private is not part of it.
+  return (await plur.listUploadCandidates(writable)).filter(row => row.proposed !== null && row.private !== true).length
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  let yes = false, only: string[] | undefined
+  let yes = false, includePrivate = false, only: string[] | undefined
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--yes') yes = true
+    else if (args[i] === '--include-private') includePrivate = true
     else if (args[i] === '--only' && only === undefined) {
       const value = args[++i]
       if (!value || value.split(',').some(id => !id.trim() || id.trim().startsWith('-'))) exit(1, '--only needs a comma-separated list of memory ids')
@@ -39,14 +54,19 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     throw new Error('Could not read local upload candidates; check the primary store, configuration and folder policy')
   }
   if (only?.some(id => !candidates.some(row => row.id === id))) exit(1, '--only includes an id that is not an active primary-store memory')
-  const proposals = candidates.filter(row => row.proposed !== null && (!only || only.includes(row.id)))
-  const notSent = candidates.filter(row => !proposals.includes(row)).map(row => ({ id: row.id,
+  const eligible = candidates.filter(row => row.proposed !== null && (!only || only.includes(row.id)))
+  // Held back unless this run opts in: never passed to uploadLocal otherwise.
+  const heldPrivate = includePrivate ? [] : eligible.filter(row => row.private === true)
+  const proposals = eligible.filter(row => !heldPrivate.includes(row))
+  const notSent = candidates.filter(row => !eligible.includes(row)).map(row => ({ id: row.id,
     reason: row.proposed === null ? 'stays local — no authorized scope' : 'not selected' }))
+  for (const row of heldPrivate) notSent.push({ id: row.id, reason: PRIVATE_REASON })
   const counts = { sent: 0, queued: 0, already_on_server: 0, held_for_review: 0, demoted_secret: 0, failed: 0 }
-  const results = (yes ? (await plur.uploadLocal(proposals.map(row => row.id))).results : []).map(result => {
+  const results = (yes ? (await plur.uploadLocal(proposals.map(row => row.id), { includePrivate })).results : []).map(result => {
     const scope = candidates.find(row => row.id === result.id)!.scope
     const destination = result.outcome === 'held_for_review' ? `received by ${scope} — held for review, not active yet`
       : result.outcome === 'failed' ? 'upload not confirmed — inspect the outbox before retrying'
+      : result.outcome === 'skipped_private' ? 'kept on this machine — marked private'
       : formatSaveDestination({ scope, shared: true,
         delivery: result.outcome === 'queued' ? 'outbox' : result.outcome === 'demoted_secret' ? 'local' : 'remote',
         ...(result.outcome === 'demoted_secret' ? { localReason: 'sensitive content was kept local' } : {}),
@@ -54,6 +74,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     return { ...result, destination }
   })
   for (const result of results) {
+    // The row became private after it was listed: core refused it, nothing was sent.
+    if (result.outcome === 'skipped_private') { notSent.push({ id: result.id, reason: PRIVATE_REASON }); continue }
     counts[result.outcome]++
     if (result.outcome !== 'sent' && result.outcome !== 'already_on_server') {
       const reason = { queued: 'queued — not delivered yet', held_for_review: 'held for review — not active yet',
@@ -62,14 +84,22 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     }
   }
   const summary = `${proposals.length} of ${candidates.length} memories can go to a team scope`
-  if (shouldOutputJson(flags)) outputJson({ preview: !yes, summary, proposals, results, counts, not_sent: notSent })
-  else {
+  const skippedPrivate = heldPrivate.map(row => ({ id: row.id, scope: row.scope, statement: row.statement }))
+  if (shouldOutputJson(flags)) {
+    outputJson({ preview: !yes, summary, proposals, results, counts, not_sent: notSent,
+      skipped_private: skippedPrivate, ...(heldPrivate.length ? { skipped_private_note: privateSentence(heldPrivate.length) } : {}) })
+  } else {
     outputText(summary)
     for (const row of proposals) outputText(`${row.id} → ${row.proposed}: ${row.statement}`)
+    if (heldPrivate.length) {
+      outputText(privateSentence(heldPrivate.length))
+      for (const row of heldPrivate) outputText(`${row.id} (private, not sent) → ${row.proposed}: ${row.statement}`)
+    }
     for (const result of results) outputText(`${result.id}: ${result.destination}`)
     if (!yes) outputText('Preview only. Run plur upload --yes to send these memories; --only <id,…> limits the selection.')
     outputText(Object.entries(counts).map(([name, count]) => `${name}: ${count}`).join(', '))
-    for (const row of notSent) outputText(`${row.id}: ${row.reason}`)
+    // The private rows were listed above, with the sentence that explains them.
+    for (const row of notSent) if (!heldPrivate.some(held => held.id === row.id)) outputText(`${row.id}: ${row.reason}`)
   }
   if (counts.failed) process.exitCode = 1
 }

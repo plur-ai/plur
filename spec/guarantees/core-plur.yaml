@@ -948,15 +948,48 @@ anchors:
         a draft, not an active replacement
     promises:
       - LRN-9
-  packages/core/src/plur/learn.ts#shape.visibility:
+  packages/core/src/visibility.ts#(module):
     kind: guarantee
-    rule: A memory saved without a visibility is private; a domain never makes it public.
+    rule: >-
+      A memory saved without a visibility stores none and is treated as private by every rule; a memory whose row says
+      private is not sent to a team server unless the caller opts in for that call, and rows are never migrated.
     lean:
       - PlurSpec/WritePath.lean:default_private_diverges
     tests:
+      - packages/core/test/visibility-asserted-not-defaulted.test.ts::a plain team-scope learn stores no visibility field
+      - packages/core/test/visibility-asserted-not-defaulted.test.ts::reads an absent field as private and a stored value as itself
       - >-
-        packages/core/test/plur.test.ts::_buildEngramShape (the learnRouted remote constructor) defaults visibility
-        private with a domain
+        packages/core/test/visibility-asserted-not-defaulted.test.ts::a row already on disk with visibility: private
+        keeps it (no migration)
+    promises:
+      - PRV-1
+  packages/core/src/consolidate.ts#strictest:
+    kind: guarantee
+    rule: A merge takes the most restrictive visibility of its members and never publishes a private memory.
+    tests:
+      - >-
+        packages/core/test/visibility-asserted-not-defaulted.test.ts::a merge of memories with no visibility field
+        stores none; one stored private makes the merge private
+  packages/core/src/plur/types.ts#RescopeOptions:
+    kind: guarantee
+    rule: >-
+      Moving a memory whose row says private to a team server is refused, in a dry run too, unless the caller opts in
+      for that call.
+    tests:
+      - >-
+        packages/core/test/private-stays-on-this-machine.test.ts::refuses a stored-private row: nothing sent, file
+        unchanged, and a dry run says the same
+    promises:
+      - PRV-1
+  packages/core/src/store/remote-store.ts#RemoteStore.appendAndGetServerId:
+    kind: guarantee
+    rule: A memory whose row says private is never posted to a team server, whichever caller asks.
+    tests:
+      - >-
+        packages/core/test/private-stays-on-this-machine.test.ts::refuses to POST an engram whose visibility is
+        private, before any request
+    promises:
+      - PRV-1
   packages/core/src/plur/learn.ts#signal:
     kind: note
     why: >-
