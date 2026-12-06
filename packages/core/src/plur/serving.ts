@@ -30,8 +30,14 @@ export interface ServingMethods {
   /** The request the serving rule is asked with, for a read with these options. Every read starts from it. */
   /** @internal */ _serveRequest(purpose: ServePurpose, options?: ServingOptions): ServeRequest
 
+  /** For a request in `scope`: is a memory of this scope one of a store with `grant: false`, and outside the request? */
+  /** @internal */ _withheldFrom(scope: string): (rowScope: string) => boolean
+
   /** Who is asking. An agent is named by the caller, by the instance, by an `agent:` scope in the request, or by its session's scope, in that order. */
   /** @internal */ _requester(options?: ServingOptions): Requester | undefined
+
+  /** The personal scopes known to be the asker's: the named agent's, the named person's, and personal stores mounted here. */
+  /** @internal */ _knownOwnScopes(requester?: Requester): string[]
 
   /** May this memory's text be shown to whoever is asking? Looks at who may read it, not at whether it is current. */
   mayRead(engram: Engram, options?: ServingOptions): boolean
@@ -141,11 +147,17 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
       ...(requester ? { requester } : {}),
       context: {
         sharedAgents: (this.config.shared_agents ?? []).map(agentScope),
+        ...(options?.scope ? { withheld: this._withheldFrom(options.scope) } : {}),
         ...(hidden ? { suppressed: (_scope, _hash, e) => hidden(e) } : {}),
       },
       ...(options?.scopes !== undefined ? { permittedScopes: options.scopes } : {}),
       options: { includeReplaced: options?.include_replaced === true, includeExpired: options?.include_expired === true },
     }
+  },
+
+  _withheldFrom(scope: string): (rowScope: string) => boolean {
+    const closed = (this.config.stores ?? []).filter(s => s.grant === false).map(s => s.scope)
+    return rowScope => closed.some(c => isScopeWithin(rowScope, c)) && !isScopeWithin(rowScope, scope)
   },
 
   _requester(options?: ServingOptions): Requester | undefined {
@@ -157,7 +169,7 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
       ?? AGENT_SCOPE.exec(options?.scope ?? '')?.[0] ?? AGENT_SCOPE.exec(this._sessionScopes.get(options?.session) ?? '')?.[0]
     if (!stated && !identity && !asked) return undefined
     const principal = stated?.principal ?? identity
-    const ownScopes = [...(stated?.ownScopes ?? []), ...(this.config.stores ?? []).map(s => s.scope).filter(s => /^user:/i.test(s))]
+    const ownScopes = [...(stated?.ownScopes ?? []), ...this._knownOwnScopes()]
     return {
       ...stated,
       ...(principal ? { principal } : {}),
@@ -165,6 +177,12 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
       // Nobody said whom the agent acts for, so no person's memories are known to be somebody else's.
       ownScopes: principal || stated?.ownScopes ? ownScopes : ['user'],
     }
+  },
+
+  _knownOwnScopes(requester?: Requester): string[] {
+    const mounted = (this.config.stores ?? []).map(s => s.scope).filter(s => /^user:/i.test(s))
+    const { agent, principal } = requester ?? {}
+    return [...mounted, ...(agent ? [agent] : []), ...(principal ? [/^(?:user|agent):/i.test(principal) ? principal : `user:${principal}`] : [])]
   },
 
   mayRead(engram: Engram, options?: ServingOptions): boolean {
@@ -213,9 +231,10 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
 
   _loadContext(rows: readonly Engram[], options?: InjectOptions): LoadContext {
     const request = this._serveRequest('automatic', { scope: options?.scope, requester: options?.requester, session: options?.dial_session ?? options?.session_id })
-    if (this._decidedTensions().length === 0) return { request }
+    const ownScopes = this._knownOwnScopes(request.requester)
+    if (this._decidedTensions().length === 0) return { request, ownScopes }
     const byId = new Map(rows.map(e => [e.id, e]))
-    return { request, lost: this._lostContradictions(id => byId.get(id), options?.scope) }
+    return { request, ownScopes, lost: this._lostContradictions(id => byId.get(id), options?.scope) }
   },
 
   _decidedTensions(): readonly TensionRecord[] {

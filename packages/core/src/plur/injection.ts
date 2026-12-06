@@ -4,7 +4,7 @@ import { embedderStatus, embeddingSearchWithScores, semanticModelState, type Sim
 import { computeQueryHash, generateInjectionId, isRecentDuplicateInjection } from '../history.js'
 import { Plur } from '../index.js'
 import { BOOKKEEPING_RESERVE_MS } from './helpers.js'
-import { assignLayer, EXTENSION_LABEL, automaticGate, DEFAULT_GRACE_DAYS, estimateTokens, formatWithLayer, isInjectVisible, selectAndSpread, splitWireSections, stripAssociations, stripScoring, type InternalInjectionResult, type ScoredEngram, type WireEngram } from '../inject.js'
+import { assignLayer, EXTENSION_LABEL, automaticGate, DEFAULT_GRACE_DAYS, estimateTokens, formatWithLayer, isInjectVisible, pinAlwaysLoads, selectAndSpread, splitWireSections, stripAssociations, stripScoring, type InternalInjectionResult, type ScoredEngram, type WireEngram } from '../inject.js'
 import { AFTER_SERVE_RESERVE_TOKENS, CONTEXT_BUDGET_SHARE, renderContext, textTokens } from '../extensions/context-block.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import type { ServedItem } from '../extensions/types.js'
@@ -642,6 +642,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       this._spreadDrops.dropped_retired += result.spread_drops.dropped_retired
     }
 
+    const load = this._loadContext([], options)
     const renderAt = { nowMs: this._now().getTime() }
     const directivesStr = formatWithLayer(result.directives, assignLayer('directives'), renderAt)
     const constraintsStr = formatWithLayer(result.constraints, assignLayer('constraints'), renderAt)
@@ -846,6 +847,8 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       ...(injected_packs ? { injected_packs } : {}),
       // Pinned engrams that did not make it, carried into the public result so
       // a caller can see what it did not get.
+      always_on_ids: [...result.directives, ...result.constraints, ...result.consider]
+        .filter(e => e.pinned === true && pinAlwaysLoads(e.scope, options?.scope, load.ownScopes)).map(e => e.id),
       ...(result.omitted_pinned?.length ? { omitted_pinned: result.omitted_pinned } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
       selection,

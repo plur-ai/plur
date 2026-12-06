@@ -6,6 +6,7 @@
  * mutation (no I/O, no locking, no history), so a server-side deployment can
  * reuse it without the file-backed machinery that surrounds it in `Plur`.
  */
+import { creationDay, lacksLastUse } from './normalize-engram.js'
 import type { Engram } from './schemas/engram.js'
 
 export type FeedbackSignal = 'positive' | 'negative' | 'neutral'
@@ -111,5 +112,7 @@ export function applyFeedbackSignal(
   // opinion" act as a liveness ping.
   if (signal !== 'neutral') {
     engram.activation.last_accessed = today
+  } else if (lacksLastUse(engram)) {
+    engram.activation.last_accessed = creationDay(engram)
   }
 }

@@ -8,6 +8,9 @@ export const FLAGS_WITH_VALUES = ['--as', '--roles', '--scope', '--domain', '--t
 
 export const FLAGS = ['--scope', '--domain', '--type', '--limit', '--meta', '--include-replaced', '--as', '--roles']
 
+/** Text whose last letter is Hebrew, Arabic or another right-to-left script. */
+const RTL = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}][^\p{L}]*$/u
+
 /**
  * Shorten a statement to a display WIDTH, never splitting a character.
  *
@@ -32,8 +35,9 @@ export function clipToWidth(text: string, maxWidth: number): string {
   let width = 0
   let out = ''
   for (const ch of text) {
-    const w = wide(ch) ? 2 : 1
-    if (width + w > maxWidth - 1) return `${out}…`
+    const w = /\p{M}/u.test(ch) ? 0 : wide(ch) ? 2 : 1
+    // Right-to-left text: the mark after the ellipsis keeps it at the end that was cut.
+    if (width + w > maxWidth - 1) return `${out}…${RTL.test(out) ? '\u200f' : ''}`
     width += w
     out += ch
   }
