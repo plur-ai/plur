@@ -26,6 +26,9 @@
   project's `.plur.yaml` can no longer replace the key `config.yaml` has for a
   server, and a server you remove from `config.yaml` is no longer reached by a
   session that is still open (#1948).
+- **A server key is not shown in an error.** A failed key check names the status,
+  not the server's reply, and a key over 8 KiB is refused before it is sent
+  (#1288, #1500).
 - **The private mark counts at the moment of sending.** A memory marked private
   while the queue is being sent is not sent. If its text was already on its way,
   the memory stays here and the server's copy is retired. Updating or evolving a
