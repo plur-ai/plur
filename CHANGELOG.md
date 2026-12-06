@@ -6,11 +6,12 @@
 
 - **A pin loads only where it belongs, with or without a session scope.** A
   pinned memory loads in every session when its scope is `global` or `local`,
-  when it is within the session's scope, or when it belongs to the agent or
-  person the session is known to run for. Other pins you can see (another
-  agent's, another person's, a mounted team's) are now given only when they
-  match the task. Before, they loaded in every session that had a scope. To
-  load a team rule everywhere, save and pin your own copy. (#1933)
+  when it belongs to the session's scope, a scope above it (so a rule pinned
+  for the whole organisation reaches every team) or one within it, or when it
+  belongs to the agent or person the session is known to run for. Other pins
+  you can see (another agent's, another person's, an unrelated team's) are now
+  given only when they match the task. Before, they loaded in every session
+  that had a scope. (#1933)
 - **Keep a mounted store out of other scopes.** `grant: false` on a store in
   `config.yaml` gives its memories only to requests in its own scope and to
   requests without a scope. Without the setting a mounted store is seen in

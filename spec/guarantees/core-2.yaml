@@ -284,8 +284,8 @@ anchors:
   packages/core/src/inject.ts#pinAlwaysLoads:
     kind: guarantee
     rule: >-
-      A pin loads without matching the task only when it is global or local, within the session's scope, or of the
-      agent or person the session is known to run for; any other visible pin competes like an ordinary memory.
+      A pin loads without matching the task only when it is global or local, of the session's scope, a scope
+      above or within it, or of the agent or person the session is known to run for; any other visible pin competes like an ordinary memory.
     tests:
       - packages/core/test/pins-and-grants.test.ts
       - packages/core/test/inject-unified-scoped-pins.test.ts

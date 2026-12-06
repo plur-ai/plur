@@ -41,6 +41,39 @@ describe('which pins load without matching the task', () => {
       })
     }
 
+    const ORG = (grant = '') => `stores:\n  - path: /nonexistent/org.yaml\n    scope: group:acme\n${grant}  - path: /nonexistent/other.yaml\n    scope: group:other\n`
+    const orgPins = async (plur: Plur) => {
+      const ids: Record<string, string> = {}
+      for (const [scope, text] of Object.entries({ 'group:acme': 'Alpacas hum', 'group:acme/eng': 'Badgers dig', 'group:acme/eng/web': 'Camels kneel', 'group:acme/sales': 'Ducks dabble', 'group:other': 'Eagles soar' })) {
+        ids[scope] = (await plur.learn(text, { scope, pinned: true, visibility: 'private' })).id
+      }
+      return ids
+    }
+    it(`${mode}: a team's session loads the pins of the teams above it, not a sibling's; without a scope none of them`, async () => {
+      const plur = open(ORG(), mode); const ids = await orgPins(plur)
+      const always = async (options: object) => (await plur.inject('quartz tariff', options)).always_on_ids!.sort()
+      expect(await always({ scope: 'group:acme/eng/web' })).toEqual([ids['group:acme'], ids['group:acme/eng'], ids['group:acme/eng/web']].sort())
+      expect(await always({})).toEqual([])
+    })
+
+    it(`${mode}: not when the memories above are not visible here, or their store has grant: false`, async () => {
+      for (const config of ['', ORG('    grant: false\n')]) {
+        const plur = open(config, mode); const ids = await orgPins(plur)
+        expect((await plur.inject('quartz tariff', { scope: 'group:acme/eng/web' })).injected_ids).toEqual([ids['group:acme/eng/web']])
+      }
+    })
+
+    it(`${mode}: many pins of a large parent team stay within the pins' share, and the rest are named`, async () => {
+      const plur = open(ORG(), mode); const pins: string[] = []
+      for (let n = 0; n < 40; n++) pins.push((await plur.learn(`Company rule ${n}: ${'abcdefghij'[n % 10]} ${'klmnopqrst'[Math.floor(n / 10)]} forms are filed in binder ${n}`, { scope: 'group:acme', pinned: true, visibility: 'private' })).id)
+      const task = await plur.learn('Quartz tariff ledger entries are rounded up', { scope: 'group:acme/eng/web', visibility: 'private' })
+      const r = await plur.inject('quartz tariff ledger entries', { scope: 'group:acme/eng/web', budget: 400 })
+      expect(r.tokens_used).toBeLessThanOrEqual(400)
+      expect(r.injected_ids).toContain(task.id)
+      expect(r.always_on_ids!.length).toBeGreaterThan(0)
+      expect([...r.always_on_ids!, ...r.omitted_pinned!.map(o => o.id)].sort()).toEqual([...pins].sort())
+    })
+
     it(`${mode}: a pin from elsewhere still comes in when it matches the task, and does not count as always on`, async () => {
       const plur = open(TEAM, mode)
       const pin = await plur.learn('Ibexes climb the quarry wall', { scope: 'group:team/x', pinned: true })
