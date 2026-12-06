@@ -183,7 +183,7 @@ describe('MCP memory tools in an undecided (`ask`) folder', () => {
     vi.spyOn(process, 'cwd').mockReturnValue(s.workspace)
     const client = await connect(s.plur)
     hits = []
-    for (const tool of ['plur_recall', 'plur_recall_hybrid', 'plur_inject', 'plur_session_start']) {
+    for (const tool of ['plur_recall', 'plur_inject', 'plur_session_start']) {
       const args = tool === 'plur_inject' || tool === 'plur_session_start' ? { task: 'zebra deploy target' } : { query: 'zebra deploy target', scope: SCOPE }
       const r = await call(client, tool, args)
       expectAsk(r, s.workspace)

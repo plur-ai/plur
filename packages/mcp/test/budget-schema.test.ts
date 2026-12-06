@@ -1,8 +1,8 @@
 /**
  * #703 — every field the `budget` schema advertises must do something.
  *
- * `budget.ttl_seconds` was declared on `plur_recall` (and its deprecated alias
- * `plur_recall_hybrid`) and never read by any handler. That is worse than an
+ * `budget.ttl_seconds` was declared on `plur_recall` (and its since-removed
+ * alias) and never read by any handler. That is worse than an
  * undocumented field: an agent inspecting the schema reads it as "response
  * caching is configurable here", sets it, and gets no caching and no error. The
  * tool lies about itself, quietly, to exactly the audience that reads schemas.
@@ -36,7 +36,7 @@ function budgetProperties(toolName: string): string[] {
 }
 
 describe('the budget schema advertises only fields that are read (#703)', () => {
-  it.each(['plur_recall', 'plur_recall_hybrid'])('%s', name => {
+  it.each(['plur_recall'])('%s', name => {
     expect(budgetProperties(name)).toEqual([...WIRED_BUDGET_FIELDS].sort())
   })
 
@@ -49,9 +49,4 @@ describe('the budget schema advertises only fields that are read (#703)', () => 
     }
   })
 
-  it('the deprecated alias keeps the same budget contract as plur_recall', () => {
-    // They share one handler. A schema that drifts between them means the
-    // alias documents behaviour the handler does not have for it.
-    expect(budgetProperties('plur_recall_hybrid')).toEqual(budgetProperties('plur_recall'))
-  })
 })

@@ -103,6 +103,7 @@ export default defineConfig({
             'test/postgres-*.test.ts',
             'test/embedding-staleness-812.test.ts',
             'test/packs-url.test.ts',
+            'test/primary-store-contract-kit.test.ts',
           ],
           // The whole point: one file at a time, so no two WASM Postgres
           // instances are booting concurrently.

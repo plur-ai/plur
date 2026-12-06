@@ -44,7 +44,6 @@ export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
   // read engrams
   'plur_recall',
   'plur_get',
-  'plur_recall_hybrid',
   'plur_inject',
   'plur_inject_hybrid',
   'plur_similarity_search',
