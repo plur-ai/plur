@@ -310,6 +310,10 @@ interface DoctorReport {
    * machine. Not folded into `overall`: like Codex, it is machine-level.
    */
   opencode: OpencodeReport | null
+  /** Memories not read because their record is not valid. Any fails `overall`. */
+  quarantined?: { count: number; files: string[]; sample: string[] }
+  /** Registered scopes whose server describes them and whose entry here has no covers (#1173). Any fails `overall`. */
+  scopesMissingCovers?: string[]
   /**
    * Queued team writes. `ok` is false when any entry is
    * `needs_action` — refused in a way retrying cannot fix (401/403/404/422, a
@@ -647,6 +651,22 @@ function checkExtensions(flags: GlobalFlags): DoctorReport['extensions'] {
   } catch {
     return undefined
   }
+}
+
+/** Quarantined memories, and (with a server check) scopes without covers. An unreadable store is reported by its own check. */
+async function checkHeldBack(flags: GlobalFlags, skip: boolean): Promise<Pick<DoctorReport, 'quarantined' | 'scopesMissingCovers'>> {
+  let plur: ReturnType<typeof createPlur> | undefined
+  const out: Pick<DoctorReport, 'quarantined' | 'scopesMissingCovers'> = {}
+  try {
+    plur = createPlur(flags, { readonly: true, autoDiscover: false })
+    if (!skip) {
+      const missing = plur.scopesMissingCovers(await plur.discoverRemoteScopes({ timeoutMs: 5000 }))
+      if (missing.length) out.scopesMissingCovers = missing
+    }
+    const held = await plur.quarantinedEngrams()
+    if (held.length) out.quarantined = { count: held.length, files: [...new Set(held.map(q => q.file))], sample: held.slice(0, 5).map(q => `${q.id ?? '(no id)'}: ${q.reason}`) }
+  } catch { /* see above */ } finally { plur?.close() }
+  return out
 }
 
 /** Classify the outbox. Local read only; never throws. */
@@ -1985,7 +2005,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     const outbox = await checkOutbox(flags)
     const extensions = checkExtensions(flags)
     const rawStores = readRawStores(flags)
-    const [serverStores, remoteStores] = await Promise.all([checkServers(flags), checkScopeStores(flags, rawStores, skipHandshake)])
+    const [serverStores, remoteStores, heldBack] = await Promise.all([checkServers(flags), checkScopeStores(flags, rawStores, skipHandshake), checkHeldBack(flags, skipHandshake)])
     const installs = readHookInstalls(plurRoot(flags)), runs = readHookRuns(plurRoot(flags))
     const hookTrust: NonNullable<DoctorReport['hookTrust']> = []
     for (const [tool, label, wired] of [
@@ -2034,6 +2054,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       (!cursorProjectDetected || cursorWired) &&
       // A queued write no retry will deliver is a real failure.
       (outbox?.ok ?? true) &&
+      !heldBack.quarantined && !heldBack.scopesMissingCovers &&
       // A team store with no token cannot work; MCP plur_doctor says not ok too.
       tokenEnvUnset.length === 0 &&
       // A per-scope remote store whose key was refused or has expired.
@@ -2087,7 +2108,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
 
     return {
       configs, hooksInstalled, mcpRegistered, claudeCodeMcp, datacoreCollision, staleNpxHooks, ...(staleEventTimeouts.length ? { staleEventTimeouts } : {}), staleNpxMcp, brokenNodeMcp,
-      legacyScopeEntries, heldServerClaims: findHeldServerClaims(flags), storeProblems, versionSplit, remoteStores,
+      legacyScopeEntries, heldServerClaims: findHeldServerClaims(flags), storeProblems, versionSplit, remoteStores, ...heldBack,
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
@@ -2228,6 +2249,15 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   }
   for (const e of report.extensions ?? []) {
     outputText(`${e.state === 'approved' ? tick(true) : '!'} Extension ${e.name}${e.version ? ` ${e.version}` : ''}: ${e.state === 'approved' ? 'approved' : 'not running'}${e.note ? `, ${e.note}` : ''}`)
+  }
+  if (report.quarantined) {
+    outputText(`${tick(false)} quarantined: ${report.quarantined.count} memories are not read because their record is not valid (${report.quarantined.sample.join('; ')})`)
+    outputText(`   They are kept in ${report.quarantined.files.join(', ')}. Fix: correct those fields there.`)
+  }
+  if (report.scopesMissingCovers) {
+    outputText(`${tick(false)} scope covers: the server describes ${quoted(report.scopesMissingCovers)}, config.yaml does not, so saves without a scope cannot be matched to them`)
+    outputText('   Fix: copy what the server says:')
+    command('plur scopes refresh')
   }
   // Queued team writes.
   if (report.outbox?.file_problem) {

@@ -17,7 +17,7 @@ export interface UploadLocalResult {
    * user, or written by a version that defaulted it) and the call did not pass
    * `includePrivate`. Nothing was sent, queued or changed.
    */
-  outcome: 'sent' | 'queued' | 'already_on_server' | 'held_for_review' | 'demoted_secret' | 'failed' | 'skipped_private'
+  outcome: 'sent' | 'queued' | 'already_on_server' | 'held_for_review' | 'already_waiting_for_review' | 'demoted_secret' | 'failed' | 'skipped_private'
   new_id?: string
   error?: string
   /** Planned outcome only: no mutation or network request was made. */
@@ -236,11 +236,12 @@ export interface LearnAsyncResult {
    *
    *  - 'llm'       — an LLM judged it
    *  - 'cosine'    — local embeddings judged it, no API call
+   *  - 'lexical' — no model: scored by shared words (1 the same words, 0 none)
    *  - 'hash-only' — neither was available; only exact content-hash ran, so an
    *                  ADD here means "not identical", NOT "not a duplicate"
    */
   dedup?: {
-    mode: 'llm' | 'cosine' | 'hash-only'
+    mode: 'llm' | 'cosine' | 'lexical' | 'hash-only'
     /**
      * Closest candidates and their scores — present whenever similarity ran.
      *

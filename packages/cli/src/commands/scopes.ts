@@ -8,6 +8,7 @@ import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
  *   plur scopes                 list them
  *   plur scopes register <s>    register one scope
  *   plur scopes dismiss  <s>    stop offering it (persisted; also hides it from the session-start hint)
+ *   plur scopes refresh         copy what the servers say about registered scopes into config.yaml
  *   plur scopes --reoffer       clear all dismissals
  *   plur scopes accept          accept the repositories and scopes a team server added after sign-in (owner only)
  * Personal-family scopes are never offered. A refused `register` exits 1 in text and JSON mode; JSON still goes
@@ -54,6 +55,18 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     }
   }
 
+  if (subcommand === 'refresh') {
+    const discoveries = await plur.discoverRemoteScopes()
+    const missing = plur.scopesMissingCovers(discoveries)
+    plur.persistScopeMetadata(discoveries)
+    const failed = discoveries.filter(d => !d.ok).map(d => d.url)
+    if (failed.length) process.exitCode = 1
+    if (json) return outputJson({ success: failed.length === 0, action: 'refresh', updated: missing, failed })
+    outputInfo(missing.length ? `Updated ${missing.join(', ')}.` : 'Every reachable scope was up to date.', flags)
+    if (failed.length) outputText(`Could not ask: ${failed.join(', ')}`)
+    return
+  }
+
   if (subcommand === 'accept') {
     const held = plur.heldServerClaims()
     if (held.length === 0) {
@@ -92,7 +105,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   // Default (or `list`): show the offerable set.
   if (subcommand && subcommand !== 'list') {
-    exit(1, `Unknown subcommand "${subcommand}". Usage: plur scopes [list] | register <scope> | dismiss <scope> | accept | --reoffer`)
+    exit(1, `Unknown subcommand "${subcommand}". Usage: plur scopes [list] | register <scope> | dismiss <scope> | refresh | accept | --reoffer`)
   }
 
   const { scopes: offered, failures } = await plur.offerableScopes()

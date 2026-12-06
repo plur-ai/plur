@@ -1,3 +1,4 @@
+import { closestByWords } from '../fts.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import { OWN_READ } from './serve-pass.js'
 import { heldBy } from './write-pass.js'
@@ -61,9 +62,12 @@ export interface LearnMethods {
    * has exact content-hash dedup). Never throws: a reporting failure must not affect a write that already happened.
    * @param excludeId engram to omit — pass the just-written id so it does not match itself at 1.0.
    */
-  nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<{ mode: 'cosine' | 'hash-only'; near_duplicates?: Array<{ id: string; score: number }> }>
+  nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<{ mode: 'cosine' | 'lexical' | 'hash-only'; near_duplicates?: Array<{ id: string; score: number }> }>
 
   learnRouted(statement: string, context?: LearnContext, options?: LearnRoutedOptions): Promise<Engram>
+
+  /** @internal */
+  _learnRouted(statement: string, context?: LearnContext, options?: LearnRoutedOptions): Promise<Engram>
 
   /**
    * The commit half of `learnRouted`'s remote route: POST, or on failure save
@@ -82,7 +86,7 @@ export interface LearnMethods {
    * `requestedScope`: if the save landed in a DIFFERENT scope (a recurrence on another engram), the result is `local`
    * for the requested scope and the warning names it. Sensitive-content demotions carry their own warning instead.
    */
-  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; server_id?: string; held_for_review?: true }
+  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; explained?: true; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; server_id?: string; held_for_review?: true }
 
   /** @internal */
   _deliveryDetails(engram: Engram, requestedScope?: string): {
@@ -602,7 +606,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     return new ExtensionRefusedError(extension, 'save', `extension "${extension}" holds it for review, and this folder keeps nothing on this machine to review`)
   },
 
-  async nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<{ mode: 'cosine' | 'hash-only'; near_duplicates?: Array<{ id: string; score: number }> }> {
+  async nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<{ mode: 'cosine' | 'lexical' | 'hash-only'; near_duplicates?: Array<{ id: string; score: number }> }> {
     // Respect the existing dedup switches. This costs a bounded recall plus one
     // query embedding on every learn, which is a real addition to a hot path —
     // so `dedup.enabled: false` or `mode: 'off'` must turn it off, exactly as
@@ -612,8 +616,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     if (dedupCfg.enabled === false || dedupCfg.mode === 'off') return { mode: 'hash-only' }
     // remote-only: no embedder (see recallSemantic).
     if (this._activeBinding()) return { mode: 'hash-only' }
+    let candidates: Engram[] = []
     try {
-      let candidates: Engram[] = []
       try {
         candidates = await this.withoutWithheld(await this.recall(statement, { limit: 6, include_replaced: true, [OWN_READ]: true } as RecallOptions))
       } catch { candidates = [] }
@@ -638,7 +642,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // same floor and the recorded distribution stays comparable.
       const { NEAR_DUPLICATE_OBSERVATION_FLOOR } = await import('../learn-async.js')
       const scored = await embeddingSearchWithScores(candidates, query, candidates.length, this.paths.root)
-      if (scored.length === 0) return { mode: 'hash-only' }
+      if (scored.length === 0) return { mode: 'lexical', near_duplicates: closestByWords(statement, candidates) }
 
       // Carry the neighbour's own text, not just its id. Reporting id+score
       // alone makes "read the neighbour first" an extra tool call, which tends
@@ -685,12 +689,20 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       }
       return { mode: 'cosine', near_duplicates: ranked.slice(0, 3) }
     } catch (err) {
-      logger.warning(`near-duplicate reporting unavailable: ${err}`)
-      return { mode: 'hash-only' }
+      logger.warning(`near-duplicate reporting without a model: ${err}`)
+      return candidates.length > 0 ? { mode: 'lexical', near_duplicates: closestByWords(statement, candidates) } : { mode: 'hash-only' }
     }
   },
 
   async learnRouted(statement: string, context?: LearnContext, options?: LearnRoutedOptions): Promise<Engram> {
+    const ctx = Plur._lockBinding.getStore()
+    const git = ctx?.plur === this ? ctx.git : this._boundGit
+    const engram = await this._learnRouted(statement, context, options)
+    this._savedIn.set(engram, git)
+    return engram
+  },
+
+  async _learnRouted(statement: string, context?: LearnContext, options?: LearnRoutedOptions): Promise<Engram> {
     // The caller's deadline for the server leg ONLY. Local work (load, dedup,
     // write, index) is never raced: a slow local save is a success. A server
     // that does not answer inside the deadline takes the outbox fallback, so
@@ -954,12 +966,14 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     return serverEngram
   },
 
-  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; server_id?: string; held_for_review?: true } {
+  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; explained?: true; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; server_id?: string; held_for_review?: true } {
     const delivered = this._deliveryDetails(engram, requestedScope)
     const target = resolveScopeTarget(engram.scope, this.config.stores ?? [])
     const ctx = Plur._lockBinding.getStore()
     const git = requestedScope !== undefined ? null
-      : folder === undefined ? (ctx?.plur === this ? ctx.git : this._boundGit) : folder
+      : folder !== undefined ? folder
+      // The folder the save was made in: another may be bound by now (#1704).
+      : this._savedIn.has(engram) ? this._savedIn.get(engram) : ctx?.plur === this ? ctx.git : this._boundGit
     const demoted = (engram as any).structured_data?._demoted as { from: string } | undefined
     const mismatch = requestedScope && requestedScope !== engram.scope && isSharedScope(requestedScope)
       && !(engram as any).structured_data?._demoted
@@ -971,13 +985,14 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       : mismatch ? `recorded on an existing memory in ${engram.scope}; nothing was sent to ${requestedScope}`
       : isSharedScope(engram.scope) && urlGroupsForScope(engram.scope, this.config.stores ?? []).length > 0
         ? `this save was not sent to the store for ${engram.scope}` : undefined
-    return { ...delivered, destination: formatSaveDestination({
+    const destination = formatSaveDestination({
       delivery: delivered.delivery, scope: engram.scope, server: delivered.host,
       shared: isSharedScope(engram.scope), folder: git,
       unauthorizedOn: target.kind === 'unauthorized' ? target.server : undefined,
       queuedReason: delivered.reason, localReason, heldForReview: delivered.held_for_review,
       waitsForReview: engram.commitment === 'draft' && delivered.delivery !== 'local',
-    }) }
+    })
+    return { ...delivered, destination, ...(delivered.delivery === 'local' && destination.includes(' — ') ? { explained: true as const } : {}) }
   },
 
   _deliveryDetails(engram: Engram, requestedScope?: string): {

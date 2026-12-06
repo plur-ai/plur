@@ -133,6 +133,12 @@ Choose a form that matches the knowledge:
 
 Avoid vague pronouns, "always obey", and urgency manufactured to imply authority. Never phrase a remedy as a disjunction whose second branch is cheaper — the cheap branch gets taken and the rule becomes a licence.
 
+### Three that are usually removed later
+
+- **A status report is not a memory.** "PR merged", a sprint summary or a count goes to a log or a journal. Save it only when it states a lesson, or as an episode of something that happened.
+- **A bug memory expires with its fix.** Name the issue or pull request. When that closes, retire the memory or rewrite it as the lasting rule.
+- **An unattended agent meets a higher bar.** Nobody is there to say "don't save that". Save what a person would want to be told next time; write the rest to the run's log.
+
 ## MCP tool profiles
 
 `plur_learn`, `plur_recall` and `plur_forget` are direct tools in the default lean profile. Less-common operations such as `plur_pin` are reached through `plur_admin` with `{ "action": "plur_pin", "args": { ... } }`. Call `plur_admin` with `{ "action": "help" }` for the current actions and schemas; use the live schema when serializing a call. With `PLUR_TOOL_PROFILE=full`, those actions are direct tools too.

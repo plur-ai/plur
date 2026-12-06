@@ -61,10 +61,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const notSent = candidates.filter(row => !eligible.includes(row)).map(row => ({ id: row.id,
     reason: row.proposed === null ? 'stays local — no authorized scope' : 'not selected' }))
   for (const row of heldPrivate) notSent.push({ id: row.id, reason: PRIVATE_REASON })
-  const counts = { sent: 0, queued: 0, already_on_server: 0, held_for_review: 0, demoted_secret: 0, failed: 0 }
+  const counts = { sent: 0, queued: 0, already_on_server: 0, held_for_review: 0, already_waiting_for_review: 0, demoted_secret: 0, failed: 0 }
   const results = (yes ? (await plur.uploadLocal(proposals.map(row => row.id), { includePrivate })).results : []).map(result => {
     const scope = candidates.find(row => row.id === result.id)!.scope
     const destination = result.outcome === 'held_for_review' ? `received by ${scope} — held for review, not active yet`
+      : result.outcome === 'already_waiting_for_review' ? `already waiting for review in ${scope} — nothing new was added`
       : result.outcome === 'failed' ? 'upload not confirmed — inspect the outbox before retrying'
       : result.outcome === 'skipped_private' ? 'kept on this machine — marked private'
       : formatSaveDestination({ scope, shared: true,
@@ -79,6 +80,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     counts[result.outcome]++
     if (result.outcome !== 'sent' && result.outcome !== 'already_on_server') {
       const reason = { queued: 'queued — not delivered yet', held_for_review: 'held for review — not active yet',
+        already_waiting_for_review: 'already waiting for review — not active yet',
         demoted_secret: 'kept local — sensitive content', failed: 'failed — inspect the outbox before retrying' }[result.outcome]
       notSent.push({ id: result.id, reason })
     }

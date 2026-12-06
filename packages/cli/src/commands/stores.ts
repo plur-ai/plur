@@ -66,11 +66,10 @@ async function addRemote(args: string[], plur: ReturnType<typeof createPlur>, fl
     // addStore scope conflict, a write failure) is scrubbed here as well —
     // every encoding of the token, not only the exact string.
     const raw = err instanceof Error ? err.message : String(err)
-    let msg = redactToken(raw, token)
     // Core names its option; a CLI user needs the flag.
-    if (err instanceof AddRemoteStoreError && err.code === 'scope_conflict') {
-      msg = msg.replace('pass overwriteScope to replace that entry', 're-run with --overwrite-scope to replace that entry')
-    }
+    const msg = redactToken(err instanceof AddRemoteStoreError && err.holder
+      ? `scope "${scope}" is already registered to a different store (${err.holder}); re-run with --overwrite-scope to replace that entry`
+      : raw, token).replace(/\.$/, '')
     const code = err instanceof AddRemoteStoreError ? err.code : 'error'
     if (shouldOutputJson(flags)) {
       outputJson(redactTokenDeep({
@@ -78,13 +77,14 @@ async function addRemote(args: string[], plur: ReturnType<typeof createPlur>, fl
         ...(err instanceof AddRemoteStoreError && err.authorised.length ? { authorised: err.authorised } : {}),
       }, token))
     }
-    exit(1, redactToken(`Not registered: ${msg}. Nothing was written.`, token))
+    exit(1, redactToken(`Not registered: ${msg}.${/Nothing was/i.test(msg) ? '' : ' Nothing was written.'}`, token))
   }
 
   const kept = tokenEnv ? ` config.yaml records only the variable name (${tokenEnv}); it must be set wherever PLUR runs.` : ''
   const message = {
     added: `Added store: ${url} (scope: ${result.scope})`,
     already_registered: `Already registered: ${url} (scope: ${result.scope}) — nothing changed.`,
+    updated: `Updated: ${url} (scope: ${result.scope}) is now read-only.`,
     token_rotated: `Updated the token for ${url} (scope: ${result.scope}) after it verified.`,
     overwritten: `Reassigned scope ${result.scope} to ${url}.`,
   }[result.status] + (result.status === 'already_registered' ? '' : kept) +
@@ -163,6 +163,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     } else {
       const verb = {
         already_registered: 'Already registered',
+        updated: 'Now read-only',
         overwritten: 'Reassigned',
         token_rotated: 'Rotated token for',
         added: 'Added',

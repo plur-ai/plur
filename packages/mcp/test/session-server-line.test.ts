@@ -61,7 +61,7 @@ it('does not report the mapped process cwd as the local workspace destination', 
 it('an ambiguous workspace never advertises the first root as its destination', async () => {
   const result = await start(home, [mapped, local])
   expect(result.server_status).toHaveLength(1)
-  expect(result.server_status[0]).toContain('saving on this laptop only')
+  expect(result.server_status[0]).toContain('name a scope with each save')
   expect(result.server_status[0]).not.toContain(`saving to ${scope}`)
 })
 it('an explicit session default is reflected in the status', async () => {
