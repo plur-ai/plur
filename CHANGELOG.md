@@ -199,6 +199,21 @@
 
 ### Fixed
 
+- **A fresh install brings no package with an advisory known on 2026-12-06.** Packs
+  from a URL are now unpacked with node-tar 8 (#1995), which fixes four
+  high-severity advisories that cover every 7.x release. Core's minimum
+  `@huggingface/transformers` is 4.3.2, so an upgrade also replaces the older
+  image and zip packages below it.
+- **Two more pack archives are refused:** one that is compressed twice (its
+  inner layer could grow past the 64 MB limit), and one with a control
+  character, such as a line break, in a file name.
+- **A model reached over HTTP is bounded (#1939).** A call through
+  `--llm-base-url`, an API key from the environment or a tool's `llm_base_url`
+  stops after 10 minutes (the CLI follows `PLUR_LLM_TIMEOUT_MS`) or at a 4 MB
+  reply, with an error that says which. A pin-audit answer over 200,000
+  characters is dropped and its pins are kept.
+- **`plur ui` keeps running when there is no file manager.** On a Linux
+  machine without `xdg-open`, "Open folder" stopped the viewer.
 - **Two PLUR processes on one machine can no longer hold the store lock at once, and
   a crashed one no longer blocks the next.** The lock is now held by the
   operating system (through Node's built-in SQLite) and ends with the process.

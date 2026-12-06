@@ -100,6 +100,8 @@ describe('pin audit (W3)', () => {
     const parsed = parsePinAuditResponse('Sure!\n```json\n[{"id":"ENG-1","class":"every-task","short_form":"No pushes to main."}]\n```')
     expect(parsed).toEqual([{ id: 'ENG-1', class: 'every-task', short_form: 'No pushes to main.' }])
     expect(parsePinAuditResponse('no json here')).toEqual([])
+    // Over 200,000 characters the whole reply is refused, valid array included (#1939).
+    expect(parsePinAuditResponse('[{"id":"ENG-1","class":"situational"}]' + ' '.repeat(200_000))).toEqual([])
   })
 
   async function fixture() {

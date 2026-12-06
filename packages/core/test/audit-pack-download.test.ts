@@ -38,7 +38,7 @@ it('rejects link entries before unpacking any file', async () => {
     writeFileSync(join(root, 'outside'), 'unchanged')
     symlinkSync('outside', join(root, 'linked'))
     const file = join(root, 'test.tar.gz')
-    tar.create({ file, cwd: root, gzip: true, sync: true }, ['linked'])
+    tar.createSync({ file, cwd: root, gzip: true }, ['linked'])
     vi.stubGlobal('fetch', vi.fn(async () => new Response(readFileSync(file))))
     await expect(downloadAndExtractPack('https://audit.example/signed-secret')).rejects.toThrow(/link/)
     expect(readFileSync(join(root, 'outside'), 'utf8')).toBe('unchanged')
@@ -190,4 +190,69 @@ it('still accepts the ./-prefixed names that `tar -czf pack.tgz .` writes', asyn
   try {
     expect(readFileSync(join(packDir, 'SKILL.md'), 'utf8')).toBe('# dot\n')
   } finally { rmSync(tmpRoot, { recursive: true, force: true }) }
+})
+
+// A ustar header written byte by byte: node-tar's own writer refuses to
+// produce these archives, and the types below are not ones rawTar offers.
+function block(path: string, typeflag: string, body = '', linkpath = ''): Buffer {
+  const data = Buffer.from(body)
+  const h = Buffer.alloc(512)
+  h.write(path, 0)
+  h.write('0000644\0', 100)
+  h.write('0000000\0', 108)
+  h.write('0000000\0', 116)
+  h.write(data.length.toString(8).padStart(11, '0') + '\0', 124)
+  h.write('00000000000\0', 136)
+  h.write('        ', 148)
+  h.write(typeflag, 156)
+  h.write(linkpath, 157)
+  h.write('ustar\x0000', 257)
+  h.write(h.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, '0') + '\0 ', 148)
+  return Buffer.concat([h, data, Buffer.alloc((512 - (data.length % 512)) % 512)])
+}
+/** One PAX record, "<length> <key>=<value>\\n", the length counting itself. */
+function pax(key: string, value: string): string {
+  const rest = ` ${key}=${value}\n`
+  let length = rest.length + 1
+  while (String(length).length + rest.length !== length) length = String(length).length + rest.length
+  return `${length}${rest}`
+}
+const craft = (...blocks: Buffer[]) => gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]))
+
+it('refuses a crafted archive: a nested symlink and a newline in a PAX header (#1995)', async () => {
+  const before = tmpRootsNow()
+  serve(craft(
+    block('pack/SKILL.md', '0', '# ok\n'),
+    block('PaxHeader', 'x', pax('comment', `x\n${pax('path', 'pack/forged.md')}`)),
+    block('pack/a/b', '2', '', '../../../outside'),
+    block('pack/a/b/escaped.md', '0', 'x'),
+  ))
+  await expect(downloadAndExtractPack('https://audit.example/p.tgz')).rejects.toThrow(/link/)
+  expect(tmpRootsNow()).toEqual(before)
+})
+
+it('refuses an entry name with a newline, which only a PAX header can carry (#1995)', async () => {
+  serve(craft(
+    block('pack/SKILL.md', '0', '# ok\n'),
+    block('PaxHeader', 'x', pax('path', 'pack/a.md\nforged.md')),
+    block('pack/a.md', '0', 'x'),
+  ))
+  await expect(downloadAndExtractPack('https://audit.example/p.tgz')).rejects.toThrow(/control character/)
+})
+
+it('does not let a newline in a PAX value rename an entry (#1995)', async () => {
+  serve(craft(
+    block('pack/SKILL.md', '0', '# ok\n'),
+    block('PaxHeader', 'x', pax('comment', `x\n${pax('path', 'pack/forged.md')}`)),
+    block('pack/real.md', '0', 'x'),
+  ))
+  const { packDir, tmpRoot } = await downloadAndExtractPack('https://audit.example/p.tgz')
+  try {
+    expect(readdirSync(packDir).sort()).toEqual(['SKILL.md', 'real.md'])
+  } finally { rmSync(tmpRoot, { recursive: true, force: true }) }
+})
+
+it('refuses an archive compressed twice, whose inner layer would expand past the bound', async () => {
+  serve(gzipSync(rawTar([{ path: 'SKILL.md', body: Buffer.from('# ok\n') }, { path: 'pad.md', body: Buffer.alloc(1024 * 1024) }])))
+  await expect(downloadAndExtractPack('https://audit.example/p.tgz')).rejects.toThrow(/Failed to fetch or extract pack/)
 })

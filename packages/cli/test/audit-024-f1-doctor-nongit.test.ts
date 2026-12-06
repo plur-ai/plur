@@ -11,7 +11,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, symlinkSync, realpathSync } from 'fs'
-import { join } from 'path'
+import { join, delimiter } from 'path'
 import { tmpdir } from 'os'
 import { execFileSync, execSync } from 'child_process'
 import { builtCliPath } from './helpers/built-cli.js'
@@ -27,6 +27,11 @@ beforeEach(() => {
   home = join(base, 'home')
   mkdirSync(join(home, '.plur'), { recursive: true })
   writeFileSync(join(home, '.claude.json'), '{}')
+  // Doctor probes `npx @plur-ai/mcp` when no server is approved. The real npx
+  // installs the package into this temp home: up to 16 s per run, a network
+  // dependency, and a process still writing while the cleanup deletes (#1937).
+  mkdirSync(join(base, 'bin'))
+  writeFileSync(join(base, 'bin', 'npx'), '#!/bin/sh\nexec /bin/sleep 1\n', { mode: 0o755 })
 })
 afterEach(() => { rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) })
 
@@ -36,7 +41,7 @@ function doctorJsonIn(cwd: string, extraEnv: NodeJS.ProcessEnv = {}): any {
   try {
     stdout = execSync(`"${process.execPath}" ${CLI} doctor --json`, {
       encoding: 'utf-8', timeout: 50000, cwd, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...isolatedHomeEnv(home), PLUR_DISABLE_EMBEDDINGS: '1', PLUR_DOCTOR_TIMEOUT: '5000', ...extraEnv },
+      env: { ...isolatedHomeEnv(home), PATH: `${join(base, 'bin')}${delimiter}${process.env.PATH}`, PLUR_DISABLE_EMBEDDINGS: '1', PLUR_DOCTOR_TIMEOUT: '5000', ...extraEnv },
     })
   } catch (err: any) { stdout = err.stdout?.toString() ?? ''; stderr = err.stderr?.toString() ?? String(err) }
   if (!stdout.trim()) throw new Error(`doctor printed no report:\n${stderr}`)
