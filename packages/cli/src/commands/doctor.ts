@@ -910,6 +910,8 @@ async function checkScopeStores(flags: GlobalFlags, rawStores: unknown[], skip: 
       else if (h.status === 'auth_expired') rows.push({ ...row, result: 'fail', detail: h.tokenEnvUnset
         ? `its key variable ${h.tokenEnvUnset} is unset`
         : typeof h.tokenExpiresInDays === 'number' && h.tokenExpiresInDays < 0 ? 'the key has expired' : 'the server refused the key' })
+      // Core's own wording (authenticated-fetch.ts): origins only.
+      else if (h.misconfigured) rows.push({ ...row, result: 'fail', detail: h.reason ?? 'its address or key has to be changed in config.yaml' })
       else rows.push({ ...row, result: 'could-not-check', detail: 'the server could not be reached or did not answer in time' })
     }
     for (const [key, r] of endpoints) {

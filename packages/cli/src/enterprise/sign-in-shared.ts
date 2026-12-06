@@ -7,7 +7,7 @@
  */
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { currentWindowsAccount, redactToken, type OwnerOnlyExec, type PersonalScopeTakenError, type ScopeHolder } from '@plur-ai/core'
+import { authenticatedFetch, currentWindowsAccount, redactToken, RemoteConfigurationError, type OwnerOnlyExec, type PersonalScopeTakenError, type ScopeHolder } from '@plur-ai/core'
 import { backupWriter } from './backup.js'
 
 // The origin rule and the JSON reader belong to the device sign-in client in
@@ -30,10 +30,10 @@ export async function fetchMe(origin: string, key: string, opts: { fetch?: Fetch
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 5_000)
   try {
-    const r = await f(`${origin}/api/v1/me`, {
+    const r = await authenticatedFetch(`${origin}/api/v1/me`, {
       signal: ctrl.signal,
       headers: { 'authorization': `Bearer ${key}`, 'accept': 'application/json' },
-    })
+    }, f)
     if (r.status === 401 || r.status === 403) return { status: 'rejected', httpStatus: r.status }
     if (!r.ok) return { status: 'unknown', reason: `HTTP ${r.status}` }
     const data = await readJson(r)
@@ -45,6 +45,7 @@ export async function fetchMe(origin: string, key: string, opts: { fetch?: Fetch
     const scopes = Array.isArray(data!.scopes) ? (data!.scopes as unknown[]).filter((s): s is string => typeof s === 'string') : []
     return { status: 'ok', username, orgId, scopes }
   } catch (err) {
+    if (err instanceof RemoteConfigurationError) return { status: 'unknown', reason: err.message }
     if ((err as Error)?.name === 'AbortError') return { status: 'unknown', reason: 'timed out' }
     const code = errorCode(err)
     return { status: 'unknown', reason: code ? `network error (${code})` : 'network error' }

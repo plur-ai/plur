@@ -44,7 +44,7 @@ describe('pinned origin priority across section passes', () => {
 
   it('good case: both pins arrive when they fit the pinned sub-budget', () => {
     const P = sized('ENG-2026-0920-103', 300, { pinned: true, polarity: 'dont' })
-    const Q = sized('ENG-2026-0920-104', 150, { pinned: true, polarity: 'do' })
+    const Q = sized('ENG-2026-0920-104', 150, { pinned: true, polarity: 'do', _pack: 'pk' }) // the rendered entry names the pack
     const r = selectAndSpread({ prompt: 'anything', maxTokens: 1000 }, [P], [pack('pk', [Q])])
     expect(r.constraints.map(e => e.id)).toEqual([P.id])
     expect(r.directives.map(e => e.id)).toEqual([Q.id])

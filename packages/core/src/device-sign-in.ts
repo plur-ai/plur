@@ -9,13 +9,12 @@
  * re-exports every name it had.
  */
 import { urlOpener } from './open-url.js'
+import { authenticatedFetch, isLoopback, RemoteConfigurationError } from './store/authenticated-fetch.js'
+
+export { isLoopback }
 
 export type FetchFn = typeof fetch
 
-/** True for a loopback host, the only place http:// is allowed. */
-export function isLoopback(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
-}
 
 /**
  * Normalise the host to an origin URL (strips trailing slashes and paths).
@@ -124,12 +123,12 @@ async function postJson(f: FetchFn, url: string, body: unknown, timeoutMs: numbe
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
-    const r = await f(url, {
+    const r = await authenticatedFetch(url, {
       method: 'POST',
       signal: ctrl.signal,
       headers: { 'content-type': 'application/json', 'accept': 'application/json' },
       body: JSON.stringify(body),
-    })
+    }, f)
     return { r, data: await readJson(r) }
   } finally {
     clearTimeout(timer)
@@ -155,6 +154,7 @@ export async function requestDeviceCode(
     try {
       ({ r, data } = await postJson(f, url, body, opts.requestTimeoutMs))
     } catch (err) {
+      if (err instanceof RemoteConfigurationError) throw err
       throw new Error(`Could not reach ${origin} (${(err as Error)?.name === 'AbortError' ? 'timed out' : 'network error'}).`)
     }
     if (r.status === 429) {
@@ -224,7 +224,8 @@ export async function pollForToken(
     try {
       ({ r, data } = await postJson(f, url, { grant_type: DEVICE_GRANT, device_code: deviceCode, client_id: DEVICE_CLIENT_ID },
         Math.max(1, Math.min(REQUEST_TIMEOUT_MS, remaining()))))
-    } catch {
+    } catch (err) {
+      if (err instanceof RemoteConfigurationError) throw err
       if (late(sent)) throw expired()
       if (++transient > TRANSIENT_MAX) throw new Error(`Could not reach ${origin} while waiting for the sign-in. ${rerun}`)
       continue
