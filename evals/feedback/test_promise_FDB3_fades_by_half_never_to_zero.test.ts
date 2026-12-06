@@ -54,4 +54,19 @@ describe('FDB-3 an unused memory fades by half over 14 days, and never to nothin
     expect(positionInText(r, 'ENG-EVAL-ANCIENT'), 'precondition: after ten years the memory has faded below a weak fresh one')
       .toBeGreaterThan(positionInText(r, 'ENG-EVAL-WEAK'))
   })
+
+  // "Never fades away completely" where it can be seen: something of it is left.
+  // A fresh memory I rated down to almost nothing (0.02) is the yardstick; a
+  // memory faded to zero would rank behind it.
+  it('after ten unused years something of a full-strength memory is left: it still ranks ahead of a fresh one at 0.02', async () => {
+    s = await rawStore([
+      // Stored first, so a tie (both at nothing) would not put the ancient one ahead.
+      storedMemory('ENG-EVAL-ALMOST-NOTHING', say('alpha'), { strength: 0.02, lastUsedDaysAgo: 0 }),
+      storedMemory('ENG-EVAL-ANCIENT', say('bravo'), { strength: 1.0, lastUsedDaysAgo: 3650 }),
+    ])
+    const r = await s.plur.inject(TASK, { budget: 4000 })
+    expect(given(r), 'precondition: both equally relevant memories are given').toEqual(expect.arrayContaining(['ENG-EVAL-ALMOST-NOTHING', 'ENG-EVAL-ANCIENT']))
+    expect(positionInText(r, 'ENG-EVAL-ANCIENT'), 'a memory unused for ten years ranks behind a fresh one at strength 0.02: it faded away completely')
+      .toBeLessThan(positionInText(r, 'ENG-EVAL-ALMOST-NOTHING'))
+  })
 })

@@ -14,7 +14,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { hookHome, runSource, type HookHome } from '../helpers/agent-tools-hooks-cli.js'
+import { hookHome, prompt, runSource, type HookHome } from '../helpers/agent-tools-hooks-cli.js'
 import {
   resetTeamStub, startTeamStub, teamStore, type TeamStore, type TeamStub,
 } from '../helpers/privacy-folders-team-stub.js'
@@ -93,11 +93,17 @@ describe('INS-2 setup keeps my other client settings; the doctor never calls an 
   it('plur doctor without the server handshake does not call the connection ok', () => {
     const h = fresh()
     install(h, 'plur init')
+    // A hook runs once, as in a first session: otherwise the doctor fails because
+    // "hooks have not run yet", and that hides what it says about the connection.
+    prompt(h, 'eval-ins2', 'hello')
     const r = runSource('cli', ['doctor', '--no-handshake', '--json'], { env: h.env, cwd: h.home, timeoutMs: 90_000 })
     let report: any
     try { report = JSON.parse(r.stdout) } catch { throw new Error(`plur doctor did not print JSON (exit ${r.status}): ${r.stdout.slice(0, 300)} ${r.stderr.slice(0, 300)}`) }
     expect(report.hooksInstalled, `precondition: after plur init the doctor sees the hooks; report: ${r.stdout.slice(0, 400)}`).toBe(true)
     expect(report.handshake?.ok, 'precondition: the doctor did not start the memory server').toBe(false)
+    const otherFailures = (report.hookTrust ?? []).filter((t: { ok: boolean }) => !t.ok)
+    expect(otherFailures, 'precondition: nothing else is wrong with this installation').toEqual([])
+    expect(report.overall, `expected the doctor to say "unverified" for a memory connection it did not check, with nothing else wrong; it said ${report.overall}`).toBe('unverified')
     expect(report.overall, `expected the doctor not to say "ok" for a memory connection it did not verify; it said ${report.overall} (handshake: ${JSON.stringify(report.handshake)})`).not.toBe('ok')
     expect(r.status, 'expected the doctor to exit with a failure when the connection is unverified').not.toBe(0)
   }, 180_000)

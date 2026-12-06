@@ -1,0 +1,13 @@
+diff --git a/packages/cli/src/commands/doctor.ts b/packages/cli/src/commands/doctor.ts
+index f56041d3..d7463ffb 100644
+--- a/packages/cli/src/commands/doctor.ts
++++ b/packages/cli/src/commands/doctor.ts
+@@ -1950,7 +1950,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
+     // connection the doctor did not check is never reported as ok.
+     const staticChecksPass =
+       folderMap === null &&
+-      serverStores.every(s => s.ok) && hookTrust.every(h => h.ok) &&
++      hookTrust.every(h => h.ok) && // MUTANT: what the server check found does not count
+       hooksInstalled && mcpRegistered &&
+       (!claudeCodeHooks || claudeCodeMcp.registered) &&
+       brokenNodeMcp.length === 0 &&
