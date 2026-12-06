@@ -2672,7 +2672,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         required: ['source'],
       },
       handler: async (args, plur) => {
-        const result = await plur.installPack(args.source as string)
+        const result = await plur.installPack(args.source as string, { requireIntegrity: true })
         return {
           installed: result.installed,
           name: result.name,

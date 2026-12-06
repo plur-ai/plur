@@ -235,7 +235,7 @@ const plugin = {
             return { text: packs.map((p: any) => `${p.name} v${p.manifest?.version ?? '?'} (${p.engram_count} engrams)${p.integrity ? ` [${shortPackIntegrity(p.integrity)}]` : ''}${p.baseline === 'carried-from-v1' ? ' (baseline carried from v1, not checked again against its source)' : ''}`).join('\n') }
           }
           if (sub === 'install' && args[1]) {
-            const result = await e.plur.installPack(args[1])
+            const result = await e.plur.installPack(args[1], { requireIntegrity: true })
             let text = `Installed "${result.name}": ${result.installed} engrams`
             if (result.conflicts?.length) text += `\n${result.conflicts.length} conflicts detected — use /recall to review`
             return { text }

@@ -990,6 +990,8 @@ export function initFilesystemStore(filePath: string): void {
 export interface LoadedPack {
   manifest: PackManifest
   engrams: Engram[]
+  /** The directory's name under the packs directory, when the pack was loaded from there. */
+  dir?: string
 }
 
 function parseSkillMdFrontmatter(filePath: string): Record<string, any> {
@@ -1063,7 +1065,7 @@ export function loadAllPacks(packsDir: string): LoadedPack[] {
     if (!isDir) continue
     if (!fs.existsSync(`${packDir}/SKILL.md`) && !fs.existsSync(`${packDir}/manifest.yaml`)) continue
     try {
-      packs.push(loadPack(packDir))
+      packs.push({ ...loadPack(packDir), dir: entry })
     } catch (err) {
       logger.warning(`Failed to load pack ${entry}: ${err}`)
     }

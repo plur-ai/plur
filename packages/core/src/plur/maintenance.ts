@@ -130,7 +130,7 @@ export interface MaintenanceMethods {
    * and on prompt-injection text unless opts.allowInjection), clamps host-
    * overriding fields (pinned / locked), detects conflicts, records in registry.
    */
-  installPack(source: string, opts?: { allowInjection?: boolean; allowModified?: boolean }): Promise<ReturnType<typeof installPack>>
+  installPack(source: string, opts?: { allowInjection?: boolean; allowModified?: boolean; requireIntegrity?: boolean }): Promise<ReturnType<typeof installPack>>
 
   /** Uninstall a pack by name. */
   uninstallPack(name: string): ReturnType<typeof uninstallPack>
@@ -579,7 +579,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
 
   // `allowModified` lets a corrected pack be installed after a false-positive
   // scan: correcting a pack moves the hash it shipped.
-  async installPack(source: string, opts?: { allowInjection?: boolean; allowModified?: boolean }): Promise<ReturnType<typeof installPack>> {
+  async installPack(source: string, opts?: { allowInjection?: boolean; allowModified?: boolean; requireIntegrity?: boolean }): Promise<ReturnType<typeof installPack>> {
     const existing = await this._loadAllEngrams()
     return installPack(this.paths.packs, source, existing, opts)
   },
