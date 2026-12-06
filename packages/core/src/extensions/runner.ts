@@ -1,0 +1,584 @@
+/**
+ * Runs extension hooks and combines what they answer.
+ *
+ * One `HookRunner` per engine holds the registered extensions in the order
+ * they were listed. An operation that has extensions to ask calls `begin()`
+ * once and then the hook kinds it reaches; `result()` is what it returns to the
+ * caller as `result.extensions`. An engine with no extension has no runner at
+ * all, so nothing here runs for it.
+ *
+ * Extensions are trusted code running in this process. What follows is what
+ * the runner does around a hook, not a sandbox: a hook that blocks the thread
+ * without yielding cannot be interrupted, so its time limit is only applied
+ * once it returns.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { DEADLINE_MISSED, withDeadline } from '../deadline.js'
+import { logger } from '../logger.js'
+import { boundedReason, OperationReport } from './report.js'
+import type {
+  AfterServeEvent, AfterServeResult, AfterWriteEvent, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent, BeforeWriteResult,
+  ExtensionOperation, ExtensionRecords, ExtensionRegistration, ExtensionsResult, FilterServedResult, HookContext, HookName,
+  ObserverResult, OutcomeEvent, PlurExtension, RankItem, RankResult, ServeCriteria, ServedItem,
+} from './types.js'
+
+/** The time limits of each hook kind, in milliseconds. */
+export const HOOK_LIMITS = {
+  /** `beforeServe`, `rank`, `filterServed`, `afterServe` when the operation has no deadline of its own. */
+  serveDefaultMs: 250,
+  /** `beforeWrite`, unless the extension's registration sets another. */
+  beforeWriteMs: 1000,
+  /** The longest `beforeWrite` limit a registration may ask for. */
+  beforeWriteMaxMs: 5000,
+  /** `afterWrite`, `outcome`, and `setup`. */
+  observerMs: 5000,
+}
+
+/** How far a `rank` hook may move an item when its registration names no cap. */
+export const DEFAULT_RANK_CAP = 0.5
+
+/** The longest context block one extension may add for the model, in characters. */
+export const CONTEXT_MAX_CHARS = 1000
+
+/** Names are a path segment (records) and a result key, and `report` is taken. */
+const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+
+export interface RunnerLog { warning(msg: string): void; info(msg: string): void; debug(msg: string): void }
+
+export interface HookRunnerOptions {
+  /** The caller-context storages every hook is run outside of. */
+  detachFrom?: ReadonlyArray<AsyncLocalStorage<any>> // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** The records an extension gets as `ctx.records`. Absent: records that keep nothing. */
+  records?: (extension: string) => ExtensionRecords
+  log?: RunnerLog
+  /** Overrides of `HOOK_LIMITS`, for tests. */
+  limits?: Partial<typeof HOOK_LIMITS>
+}
+
+/** What an operation tells the runner about itself. */
+export interface OperationInput {
+  operation: ExtensionOperation
+  scopes?: readonly string[]
+  actor?: string
+  hints?: Record<string, unknown>
+  remoteOnly?: boolean
+  /** The operation's own deadline (epoch milliseconds), when it has one. */
+  deadlineAt?: number
+}
+
+/** What the `beforeWrite` hooks decided together. */
+export type WriteDecision =
+  | { decision: 'allow' }
+  | { decision: 'hold'; extension: string; reason: string }
+  | { decision: 'refuse'; extension: string; reason: string }
+
+/** A block of text an extension wants the model to read, under its name. */
+export interface ExtensionContextBlock { extension: string; text: string }
+
+/** What the `beforeServe` hooks made of a request. */
+export interface ServePlan {
+  /** Set when a policy hook refused the call. Nothing may be served. */
+  refused?: { extension: string; reason: string }
+  /** The search text to use in place of the task. */
+  query?: string
+  expansions: string[]
+  criteria: ServeCriteria
+  /** The scopes the call may read now. An empty list means none, not all. */
+  scopes?: readonly string[]
+  limit?: number
+  budget?: number
+  context: ExtensionContextBlock[]
+}
+
+/** The actor an extension's own writes are stamped with. */
+export function extensionActor(name: string): `extension:${string}` {
+  return `extension:${name}`
+}
+
+const EMPTY_HINTS: Readonly<Record<string, unknown>> = Object.freeze({})
+
+/** Records that keep nothing: what an extension gets until a records sink is attached. */
+const NO_RECORDS: ExtensionRecords = { append: async () => {}, list: async () => [] }
+
+interface Registered {
+  extension: PlurExtension
+  name: string
+  options: Record<string, unknown>
+  rankCap: number
+  beforeWriteMs: number
+  records: ExtensionRecords
+}
+
+type Outcome<R> = { ok: true; value: R } | { ok: false; late: boolean; reason: string }
+
+function errorText(err: unknown): string {
+  return boundedReason(err instanceof Error ? err.message : String(err), 'no message')
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null
+}
+
+/** The part of an item a hook is shown. */
+function servedView(item: ServedItem): ServedItem {
+  const view: ServedItem = { id: item.id, statement: item.statement, kind: item.kind, score: item.score }
+  if (item.closeness !== undefined) view.closeness = item.closeness
+  return view
+}
+
+function stringsOf(v: unknown): string[] | undefined {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined
+}
+
+/**
+ * Build the runner for a list of extensions, or null for an empty list: an
+ * engine without extensions holds no runner and never takes a hook code path.
+ */
+export function createHookRunner(extensions: ReadonlyArray<PlurExtension | ExtensionRegistration>, options?: HookRunnerOptions): HookRunner | null {
+  return extensions.length ? new HookRunner(extensions, options) : null
+}
+
+export class HookRunner {
+  /** @internal */ readonly _registered: Registered[] = []
+  /** @internal */ readonly _log: RunnerLog
+  /** @internal */ readonly _limits: typeof HOOK_LIMITS
+  private readonly detachFrom: ReadonlyArray<AsyncLocalStorage<unknown>>
+  /** The extensions whose own write is in flight in this async context. */
+  private readonly writing = new AsyncLocalStorage<readonly string[]>()
+  /** Extensions whose `setup` failed: none of their hooks run. */
+  private readonly failed = new Set<string>()
+  private setups: Promise<void> | null = null
+
+  /**
+   * Refuses a registration core could not run safely: an unknown
+   * `apiVersion`, a name that is not a plain path segment, the reserved name
+   * `report`, a name listed twice, or a `rank_cap` outside 0 to 1.
+   */
+  constructor(extensions: ReadonlyArray<PlurExtension | ExtensionRegistration>, options?: HookRunnerOptions) {
+    this._log = options?.log ?? logger
+    this._limits = { ...HOOK_LIMITS, ...options?.limits }
+    this.detachFrom = options?.detachFrom ?? []
+    const names = new Set<string>()
+    for (const entry of extensions) {
+      const reg: ExtensionRegistration = isObject(entry) && 'extension' in entry ? entry as ExtensionRegistration : { extension: entry as PlurExtension }
+      const extension = reg.extension
+      const name = extension?.name
+      if (typeof name !== 'string' || !NAME_PATTERN.test(name)) {
+        throw new Error(`[plur] extension name ${JSON.stringify(name)} is not usable: a name is 1 to 64 letters, digits, ".", "_" or "-", starting with a letter or digit`)
+      }
+      if (name === 'report') throw new Error('[plur] an extension cannot be named "report": that key of result.extensions holds the report')
+      if (names.has(name)) throw new Error(`[plur] extension "${name}" is listed twice; names are unique`)
+      if (extension.apiVersion !== 1) throw new Error(`[plur] extension "${name}" declares apiVersion ${JSON.stringify(extension.apiVersion)}; this core runs apiVersion 1`)
+      const cap = reg.rank_cap ?? DEFAULT_RANK_CAP
+      if (typeof cap !== 'number' || !(cap >= 0 && cap <= 1)) throw new Error(`[plur] extension "${name}": rank_cap must be a number from 0 to 1, got ${JSON.stringify(reg.rank_cap)}`)
+      const asked = reg.before_write_timeout_ms
+      if (asked !== undefined && !(typeof asked === 'number' && asked > 0)) throw new Error(`[plur] extension "${name}": before_write_timeout_ms must be a positive number, got ${JSON.stringify(asked)}`)
+      names.add(name)
+      this._registered.push({
+        extension,
+        name,
+        options: reg.options ?? {},
+        rankCap: cap,
+        beforeWriteMs: Math.min(asked ?? this._limits.beforeWriteMs, this._limits.beforeWriteMaxMs),
+        records: options?.records?.(name) ?? NO_RECORDS,
+      })
+    }
+    void this._ready()
+  }
+
+  /** Start one operation's pass over the hooks. */
+  begin(input: OperationInput): HookOperation {
+    return new HookOperation(this, input)
+  }
+
+  /**
+   * Run `fn` outside the caller-context storages this runner was given, so
+   * what it starts, now or from a timer later, never inherits the caller's
+   * context. Every hook and every `setup` is started this way, including a
+   * hook that outlives its deadline; a job runner uses it for jobs.
+   */
+  detached<T>(fn: () => T): T {
+    let run = fn
+    for (const storage of this.detachFrom) {
+      const inner = run
+      run = () => storage.exit(inner)
+    }
+    return run()
+  }
+
+  /**
+   * The re-entry guard. Run `fn`, a write the named extension is making, so
+   * that the extension's own hooks never run on that write; other extensions'
+   * hooks still do. Hooks keep the guard of the write they run on, so a write
+   * made from inside another extension's write skips both, and two extensions
+   * cannot call each other without end.
+   */
+  asExtension<T>(name: string, fn: () => T): T {
+    if (!this._registered.some(r => r.name === name)) throw new Error(`[plur] "${name}" is not a registered extension`)
+    return this.writing.run([...this.inFlight(), name], fn)
+  }
+
+  /** The extensions whose own write is in flight here, outermost first. */
+  inFlight(): readonly string[] {
+    return this.writing.getStore() ?? []
+  }
+
+  /**
+   * Run each extension's `setup` once, in order, before any of its hooks. An
+   * extension whose `setup` throws or takes longer than the observer limit is
+   * not loaded: it is logged by name and none of its hooks run.
+   * @internal
+   */
+  _ready(): Promise<void> {
+    return (this.setups ??= (async () => {
+      for (const reg of this._registered) {
+        const setup = reg.extension.setup
+        if (typeof setup !== 'function') continue
+        const log = this._hookLog(reg.name)
+        const started = this.detached(() => new Promise<void>(resolve => resolve(setup.call(reg.extension, { extension: { name: reg.name, version: reg.extension.version, options: reg.options }, log }))))
+        started.catch(() => {})
+        try {
+          if (await withDeadline(started, this._limits.observerMs) === DEADLINE_MISSED) throw new Error(`setup missed its ${this._limits.observerMs} ms time limit`)
+        } catch (err) {
+          this.failed.add(reg.name)
+          this._log.warning(`[plur] extension "${reg.name}" was not loaded: ${errorText(err)}`)
+        }
+      }
+    })())
+  }
+
+  /** The extensions that have this hook and may run now, in registration order. @internal */
+  _eligible(hook: HookName): Registered[] {
+    const writing = this.inFlight()
+    return this._registered.filter(r => typeof r.extension.hooks?.[hook] === 'function' && !this.failed.has(r.name) && !writing.includes(r.name))
+  }
+
+  /** @internal */
+  _hookLog(name: string): HookContext['log'] {
+    return {
+      warn: msg => this._log.warning(`[plur] extension "${name}": ${msg}`),
+      info: msg => this._log.info(`[plur] extension "${name}": ${msg}`),
+    }
+  }
+}
+
+/** One operation's pass over the hooks, and the report of what they did. */
+export class HookOperation {
+  private readonly report = new OperationReport()
+  private readonly hints: Readonly<Record<string, unknown>>
+  private readonly scopes: readonly string[] | undefined
+
+  constructor(private readonly runner: HookRunner, private readonly input: OperationInput) {
+    this.hints = input.hints ? Object.freeze({ ...input.hints }) : EMPTY_HINTS
+    this.scopes = input.scopes ? Object.freeze([...input.scopes]) : undefined
+  }
+
+  /** `result.extensions` for this operation; undefined when there is nothing to return. */
+  result(): ExtensionsResult | undefined {
+    return this.report.result()
+  }
+
+  /**
+   * Call one hook of one extension under a time limit. The hook gets its own
+   * copy of the event, so changing it changes nothing core holds. A hook still
+   * running at its deadline is abandoned: whatever it answers later is always
+   * ignored.
+   */
+  private async call<R>(reg: Registered, hook: HookName, event: unknown, limit: number | { at: number }): Promise<Outcome<R>> {
+    const now = Date.now()
+    const limitAt = typeof limit === 'number' ? now + limit : limit.at
+    const limitMs = limitAt - now
+    const late: Outcome<R> = {
+      ok: false,
+      late: true,
+      reason: typeof limit === 'number'
+        ? `extension "${reg.name}": ${hook} missed its ${limit} ms time limit`
+        : `extension "${reg.name}": ${hook} missed the operation's time limit`,
+    }
+    if (limitMs <= 0) return { ...late, reason: `extension "${reg.name}": ${hook} was not run, the operation's time limit had passed` }
+    const { input } = this
+    const ctx: HookContext = {
+      extension: { name: reg.name, version: reg.extension.version, options: reg.options },
+      operation: input.operation,
+      scopes: this.scopes,
+      actor: input.actor,
+      hints: this.hints,
+      remoteOnly: input.remoteOnly === true,
+      records: reg.records,
+      deadline: { at: limitAt, remainingMs: () => Math.max(0, limitAt - Date.now()) },
+      log: this.runner._hookLog(reg.name),
+    }
+    const hooks = reg.extension.hooks as Record<HookName, (event: unknown, ctx: HookContext) => unknown>
+    const started = this.runner.detached(() => new Promise<R>(resolve => resolve(hooks[hook](structuredClone(event), ctx) as R)))
+    started.catch(() => {})
+    try {
+      const value = await withDeadline(started, limitMs)
+      if (value === DEADLINE_MISSED || Date.now() > limitAt) return late
+      return { ok: true, value }
+    } catch (err) {
+      return { ok: false, late: false, reason: `extension "${reg.name}": ${hook} threw: ${errorText(err)}` }
+    }
+  }
+
+  /** The limit of a serve hook: the operation's own deadline, or the default for each hook. */
+  private serveLimit(): number | { at: number } {
+    return this.input.deadlineAt !== undefined ? { at: this.input.deadlineAt } : this.runner._limits.serveDefaultMs
+  }
+
+  // ── Writes ──────────────────────────────────────────────────────────────
+
+  /**
+   * Ask every `beforeWrite` hook, in order. The first refusal ends it. A hook
+   * that throws, misses its time limit or gives no usable answer refuses the
+   * write, with a reason naming the extension. A hold keeps a learn or an
+   * update as a draft; on a pin or a promote, which have no draft form, a hold
+   * refuses.
+   */
+  async beforeWrite(event: BeforeWriteEvent): Promise<WriteDecision> {
+    await this.runner._ready()
+    let held: WriteDecision | undefined
+    for (const reg of this.runner._eligible('beforeWrite')) {
+      const out = await this.call<BeforeWriteResult>(reg, 'beforeWrite', event, reg.beforeWriteMs)
+      const refuse = (reason: string): WriteDecision => {
+        this.report.add('refused', { extension: reg.name, hook: 'beforeWrite', reason })
+        return { decision: 'refuse', extension: reg.name, reason: boundedReason(reason) }
+      }
+      if (!out.ok) return refuse(out.reason)
+      const answer = out.value as Record<string, unknown> | undefined
+      if (!isObject(answer)) return refuse(`extension "${reg.name}": beforeWrite gave no decision`)
+      this.report.addData(reg.name, answer.data)
+      if (answer.allow === true) continue
+      if (answer.allow === false) return refuse(boundedReason(answer.reason))
+      if (answer.hold === true) {
+        const reason = boundedReason(answer.reason)
+        if (event.operation !== 'learn' && event.operation !== 'update') return refuse(`extension "${reg.name}" asked to hold a ${event.operation}, which cannot be held: ${reason}`)
+        this.report.add('held', { extension: reg.name, hook: 'beforeWrite', reason })
+        held ??= { decision: 'hold', extension: reg.name, reason }
+        continue
+      }
+      return refuse(`extension "${reg.name}": beforeWrite gave no decision`)
+    }
+    return held ?? { decision: 'allow' }
+  }
+
+  /** Run the observers of one kind, in order. An observer that throws or is late is logged by name and changes nothing. */
+  private async observe<R>(hook: 'afterWrite' | 'afterServe' | 'outcome', event: unknown, limit: number | { at: number }, onValue?: (reg: Registered, value: R) => void): Promise<void> {
+    await this.runner._ready()
+    for (const reg of this.runner._eligible(hook)) {
+      const out = await this.call<R>(reg, hook, event, limit)
+      if (out.ok) {
+        if (onValue && isObject(out.value)) onValue(reg, out.value as R)
+        continue
+      }
+      this.runner._log.warning(`[plur] ${out.reason}`)
+      // A late afterServe was awaited for its data, so the caller is told it returned nothing.
+      if (out.late && hook === 'afterServe') this.report.add('skipped', { extension: reg.name, hook, reason: out.reason })
+    }
+  }
+
+  /**
+   * Tell the `afterWrite` observers about a committed write. The promise
+   * settles when each has finished or reached its limit, and never rejects;
+   * the write path need not wait for it.
+   */
+  afterWrite(event: AfterWriteEvent): Promise<void> {
+    return this.observe<ObserverResult>('afterWrite', event, this.runner._limits.observerMs, (reg, value) => this.report.addData(reg.name, value.data))
+  }
+
+  /** Tell the `outcome` observers that feedback arrived for something served. Never rejects. */
+  outcome(event: OutcomeEvent): Promise<void> {
+    return this.observe<void>('outcome', event, this.runner._limits.observerMs)
+  }
+
+  /**
+   * Tell the `afterServe` observers what is being served, and collect the data
+   * and the context for the model they return. Never rejects.
+   */
+  async afterServe(event: AfterServeEvent): Promise<ExtensionContextBlock[]> {
+    const context: ExtensionContextBlock[] = []
+    await this.observe<AfterServeResult>('afterServe', event, this.serveLimit(), (reg, value) => {
+      this.report.addData(reg.name, value.data)
+      this.addContext(context, reg.name, 'afterServe', value.context)
+    })
+    return context
+  }
+
+  private addContext(into: ExtensionContextBlock[], extension: string, hook: HookName, text: unknown): void {
+    if (typeof text !== 'string' || !text) return
+    const chars = [...text]
+    if (chars.length > CONTEXT_MAX_CHARS) this.report.add('warnings', { extension, hook, reason: `context of ${chars.length} characters was cut to ${CONTEXT_MAX_CHARS}` })
+    into.push({ extension, text: chars.length > CONTEXT_MAX_CHARS ? chars.slice(0, CONTEXT_MAX_CHARS).join('') : text })
+  }
+
+  // ── What is served ──────────────────────────────────────────────────────
+
+  /**
+   * Ask every `beforeServe` hook, in order, and combine their answers. A hook
+   * can only narrow: the scopes it returns are intersected with the scopes
+   * still permitted, so a scope outside them cannot be added, and a limit is
+   * only ever lowered. Each later hook sees the request as narrowed so far.
+   * What was dropped is reported. A failing hook is skipped when it shapes the
+   * query and refuses the call when the extension registered it as policy.
+   */
+  async beforeServe(request: BeforeServeRequest): Promise<ServePlan> {
+    await this.runner._ready()
+    const limit = this.serveLimit()
+    const plan: ServePlan = { expansions: [], criteria: {}, context: [] }
+    if (request.scopes !== undefined) plan.scopes = [...request.scopes]
+    if (request.limit !== undefined) plan.limit = request.limit
+    if (request.budget !== undefined) plan.budget = request.budget
+    for (const reg of this.runner._eligible('beforeServe')) {
+      const narrowed: BeforeServeRequest = { operation: request.operation, task: request.task }
+      if (plan.scopes !== undefined) narrowed.scopes = plan.scopes
+      if (plan.limit !== undefined) narrowed.limit = plan.limit
+      if (plan.budget !== undefined) narrowed.budget = plan.budget
+      const out = await this.call<BeforeServeResult | void>(reg, 'beforeServe', narrowed, limit)
+      if (!out.ok) {
+        if (reg.extension.beforeServeMode === 'policy') {
+          this.report.add('refused', { extension: reg.name, hook: 'beforeServe', reason: out.reason })
+          return { expansions: [], criteria: {}, context: [], refused: { extension: reg.name, reason: boundedReason(out.reason) } }
+        }
+        this.report.add('skipped', { extension: reg.name, hook: 'beforeServe', reason: out.reason })
+        continue
+      }
+      const answer = out.value
+      if (!isObject(answer)) continue
+      const warn = (reason: string) => this.report.add('warnings', { extension: reg.name, hook: 'beforeServe', reason })
+      this.report.addData(reg.name, answer.data)
+      if (typeof answer.query === 'string' && answer.query) plan.query = answer.query
+      for (const phrase of stringsOf(answer.expansions) ?? []) if (phrase && !plan.expansions.includes(phrase)) plan.expansions.push(phrase)
+      const wanted = stringsOf(answer.scopes)
+      if (wanted) {
+        const permitted = plan.scopes
+        if (permitted === undefined) plan.scopes = [...new Set(wanted)]
+        else {
+          plan.scopes = permitted.filter(scope => wanted.includes(scope))
+          const outside = wanted.filter(scope => !permitted.includes(scope))
+          if (outside.length) warn(`scopes outside what the call may read were ignored: ${outside.join(', ')}`)
+        }
+      }
+      if (answer.limit !== undefined) {
+        const limit = answer.limit
+        if (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 0) warn(`a limit of ${String(limit)} is not usable and was ignored`)
+        else if (plan.limit !== undefined && limit > plan.limit) warn(`a limit of ${limit} would raise the limit of ${plan.limit} and was ignored`)
+        else plan.limit = Math.min(plan.limit ?? limit, limit)
+      }
+      if (isObject(answer.criteria)) this.narrowCriteria(plan.criteria, answer.criteria)
+      this.addContext(plan.context, reg.name, 'beforeServe', answer.context)
+    }
+    return plan
+  }
+
+  /** Criteria only remove candidates: lists are intersected and the closeness floor only rises. */
+  private narrowCriteria(into: ServeCriteria, more: ServeCriteria): void {
+    for (const key of ['domains', 'kinds'] as const) {
+      const wanted = stringsOf(more[key])
+      if (!wanted) continue
+      const current = into[key]
+      into[key] = current ? current.filter(v => wanted.includes(v)) : [...new Set(wanted)]
+    }
+    const floor = more.minCloseness
+    if (typeof floor === 'number' && Number.isFinite(floor)) into.minCloseness = Math.max(into.minCloseness ?? floor, floor)
+  }
+
+  /**
+   * Let the `rank` hooks nudge scores. An adjustment is a share of the pool's
+   * score range. Each extension's adjustment is clamped to its own `rank_cap`,
+   * the adjustments are summed, and the sum is clamped to the highest cap among
+   * the extensions that answered. An item is never added or removed: the pool
+   * comes back with the same items, ordered by the new scores; items that tie keep their
+   * earlier order, so at a cap of 0.5 the weakest match cannot pass the
+   * strongest. An id outside the pool is ignored and reported. A hook that
+   * throws or is late is skipped and reported.
+   */
+  async rank<T extends RankItem>(pool: readonly T[]): Promise<T[]> {
+    await this.runner._ready()
+    const handed: RankItem[] = pool.map(item => ({ id: item.id, score: item.score }))
+    const limit = this.serveLimit()
+    const index = new Map(pool.map((item, i) => [item.id, i]))
+    const total = new Array<number>(pool.length).fill(0)
+    let highestCap = 0
+    let moved = false
+    for (const reg of this.runner._eligible('rank')) {
+      const out = await this.call<RankResult | void>(reg, 'rank', handed, limit)
+      if (!out.ok) {
+        this.report.add('skipped', { extension: reg.name, hook: 'rank', reason: out.reason })
+        continue
+      }
+      const answer = out.value
+      if (!isObject(answer)) continue
+      this.report.addData(reg.name, answer.data)
+      highestCap = Math.max(highestCap, reg.rankCap)
+      if (!isObject(answer.adjustments)) continue
+      let applied = 0
+      let ignored = 0
+      for (const [id, raw] of Object.entries(answer.adjustments)) {
+        const at = index.get(id)
+        if (at === undefined || typeof raw !== 'number' || !Number.isFinite(raw)) { ignored++; continue }
+        const share = Math.max(-reg.rankCap, Math.min(reg.rankCap, raw))
+        if (share === 0) continue
+        total[at] += share
+        applied++
+      }
+      if (ignored) this.report.add('warnings', { extension: reg.name, hook: 'rank', reason: 'adjustments for ids not in the list, or that are not numbers, were ignored', count: ignored })
+      if (applied) {
+        moved = true
+        this.report.add('adjusted', { extension: reg.name, hook: 'rank', reason: `adjusted ${applied} item(s) within a cap of ${reg.rankCap}`, count: applied })
+      }
+    }
+    if (!moved) return [...pool]
+    let low = Infinity
+    let high = -Infinity
+    for (const item of pool) {
+      if (!Number.isFinite(item.score)) continue
+      low = Math.min(low, item.score)
+      high = Math.max(high, item.score)
+    }
+    const range = high > low ? high - low : 0
+    const applied: string[] = []
+    // A new score is worked out from the item's place in the range (0 for the
+    // weakest, 1 for the strongest), so the weakest lifted by a share and the
+    // strongest lowered by the same share meet at exactly the same number.
+    const ranked = pool.map((item, i) => {
+      const share = Math.max(-highestCap, Math.min(highestCap, total[i]))
+      if (share === 0 || range === 0 || !Number.isFinite(item.score)) return { item: { ...item }, was: item.score, i }
+      applied.push(`${item.id} ${share > 0 ? '+' : ''}${share}`)
+      return { item: { ...item, score: low + ((item.score - low) / range + share) * range }, was: item.score, i }
+    })
+    if (applied.length) this.runner._log.debug(`[plur] extension rank adjustments (share of the score range): ${applied.join(', ')}`)
+    return ranked.sort((a, b) => (b.item.score - a.item.score) || (b.was - a.was) || (a.i - b.i)).map(r => r.item)
+  }
+
+  /**
+   * Let the `filterServed` hooks remove items. The list that comes back is
+   * built only by dropping items from the list that went in, so an item is
+   * never added; an id it names that is not in the list is ignored and reported.
+   * A hook that throws, is late or answers with something unusable withholds
+   * every item for this call.
+   */
+  async filterServed<T extends ServedItem>(items: readonly T[]): Promise<T[]> {
+    await this.runner._ready()
+    const limit = this.serveLimit()
+    let kept = [...items]
+    for (const reg of this.runner._eligible('filterServed')) {
+      const out = await this.call<FilterServedResult | void>(reg, 'filterServed', kept.map(servedView), limit)
+      const answer = out.ok ? out.value : undefined
+      const remove = isObject(answer) && answer.remove !== undefined ? stringsOf(answer.remove) : []
+      if (!out.ok || remove === undefined) {
+        const reason = out.ok ? `extension "${reg.name}": filterServed gave no usable list of ids` : out.reason
+        this.report.add('refused', { extension: reg.name, hook: 'filterServed', reason: `${reason}; every item was withheld`, count: kept.length })
+        return []
+      }
+      if (isObject(answer)) this.report.addData(reg.name, answer.data)
+      if (!remove.length) continue
+      const present = new Set(kept.map(item => item.id))
+      const known = new Set(remove.filter(id => present.has(id)))
+      const unknown = new Set(remove.filter(id => !present.has(id)))
+      if (unknown.size) this.report.add('warnings', { extension: reg.name, hook: 'filterServed', reason: 'ids not in the list it was given were ignored', count: unknown.size })
+      if (!known.size) continue
+      kept = kept.filter(item => !known.has(item.id))
+      this.report.add('removed', { extension: reg.name, hook: 'filterServed', reason: boundedReason(isObject(answer) ? answer.reason : undefined), count: known.size })
+    }
+    return kept
+  }
+}
