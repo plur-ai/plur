@@ -11,7 +11,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
-import { checkOwnerTerminal, issueFolderNonce, findPlurMarker, safeSessionKey as coreSafeSessionKey } from '@plur-ai/core'
+import { checkOwnerTerminal, issueFolderNonce, setFolderEntry, findPlurMarker, safeSessionKey as coreSafeSessionKey } from '@plur-ai/core'
 import { isPlurConfigured } from '../src/lib/plur-configured.js'
 import { ownerShellEnv } from './owner-shell-env.js'
 import { spawnSync, spawn } from 'child_process'
@@ -190,7 +190,7 @@ describe('plur folders (#1347)', () => {
     const u0 = run(['untrust', sub, '--nonce', nonceFor(sub, { trusted: false })])
     expect(u0.out).toEqual({ success: true, removed: false, still_trusted: true, covering_ancestor: target })
 
-    expect(run(['untrust', target, '--nonce', nonceFor(target, { trusted: false })]).out).toEqual({ success: true, removed: true })
+    expect(run(['untrust', target, '--nonce', nonceFor(target, { trusted: false })]).out).toEqual({ success: true, removed: true, still_trusted: false })
     expect(run(['untrust', target, '--nonce', nonceFor(target, { trusted: false })]).out).toMatchObject({ removed: false, still_trusted: false })
     // Dual-write: the grant and revocation of target passed through trust.yaml; the legacy entry is untouched.
     expect(yaml.load(readFileSync(join(plurHome, 'trust.yaml'), 'utf8'))).toEqual({ version: 1, trusted: [legacyDir] })
@@ -242,7 +242,7 @@ describe('plur folders (#1347)', () => {
     // no nonce and no terminal, in folders.yaml and in trust.yaml (dual-write).
     const u = run(['untrust', target])
     expect(u.status, u.stderr).toBe(0)
-    expect(u.out).toEqual({ success: true, removed: true })
+    expect(u.out).toEqual({ success: true, removed: true, still_trusted: false })
     expect(readFileSync(join(plurHome, 'folders.yaml'), 'utf8')).not.toContain('trusted: true')
     expect(yaml.load(readFileSync(join(plurHome, 'trust.yaml'), 'utf8'))).toEqual({ version: 1, trusted: [] })
     // Listing stays open: it writes nothing.
@@ -255,7 +255,7 @@ describe('plur folders (#1347)', () => {
     expect(t2.status).toBe(0)
     const u2 = run(['untrust', target, '--nonce', grant])
     expect(u2.status, u2.stderr).toBe(0)
-    expect(u2.out).toEqual({ success: true, removed: true })
+    expect(u2.out).toEqual({ success: true, removed: true, still_trusted: false })
     expect(run(['untrust', target, '--nonce', 'not-a-nonce']).status).toBe(0)
     expect(run(['trust', target, '--nonce', grant]).status).toBe(0)
   }, 60_000)
@@ -295,6 +295,8 @@ describe('plur folders (#1347)', () => {
     const ok = runIn(['folders', 'set', '~/victim', '--on', '--nonce', forHome])
     expect(ok.status).toBe(0)
     expect(ok.out.entry).toEqual({ path: victim, plur: 'on' })
+    // Back to undecided: a nonce answers only an open question, under this spelling too.
+    setFolderEntry(plurHome, victim, { mode: 'ask' }, { configuredScopes: [], home: dir })
     const okRm = runIn(['folders', 'rm', '~/victim', '--nonce', issueFolderNonce(plurHome, 'session-h', victim, { remove: true })])
     expect(okRm.out).toEqual({ success: true, removed: true })
   }, 60_000)
