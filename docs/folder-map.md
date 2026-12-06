@@ -94,7 +94,8 @@ nothing and contacts no server when:
   command** (no terminal on stdin and stdout, or an agent's variable is set:
   the owner check above). The refusal carries the folder question's words. You,
   typing at a terminal, are the one deciding, so the command works. The home
-  folder, a folder above it and a filesystem root are not asked about;
+  folder, a folder above it, a filesystem root and the PLUR home itself are not
+  asked about;
 - **`folders.yaml` cannot be read**, in every folder. The message names the
   line and `plur folders repair`.
 

@@ -203,6 +203,20 @@ describe('nobody decided about this folder', { timeout: 180_000 }, () => {
     expect(dials).toBe(0)
   })
 
+  it('an untrusted .plur.yaml loads memory as a plain folder does: its scope filters nothing and no server is dialled', async () => {
+    map(entry(work, 'on'))
+    const plain = await run(['recall', 'okapi-local', '--fast', '--json'])
+    dials = 0
+    rmSync(join(store, 'folders.yaml'))
+    for (const text of [`scope: ${TEAM}\n`, 'scope: project:other\n', `remote_url: http://127.0.0.1:${port}\nremote_token: x\n`]) {
+      writeFileSync(join(work, '.plur.yaml'), text)
+      const r = await run(['recall', 'okapi-local', '--fast', '--json'])
+      expect(r.json.results.map((e: any) => e.id)).toEqual(plain.json.results.map((e: any) => e.id))
+      for (const args of [['inject', 'okapi-local'], ['list'], ['similarity-search', 'okapi-local'], ['recall', 'okapi-local', '--scope', 'global']]) await run(args)
+    }
+    expect(dials).toBe(0)
+  })
+
   it('PLUR_ACTOR=owner is no answer', async () => {
     await expectRefused(await run(['recall', 'okapi-local'], { env: { PLUR_ACTOR: 'owner' } }), 'folder-undecided')
   })
@@ -220,6 +234,13 @@ describe('nobody decided about this folder', { timeout: 180_000 }, () => {
     expect((await run(['recall', 'okapi-local', '--fast'], { cwd: home })).stdout).toContain(LOCAL)
     map(entry(work, 'on'))
     expect((await run(['recall', 'okapi-local', '--fast'])).stdout).toContain(LOCAL)
+  })
+
+  it('a store outside the home folder can be maintained from inside it, unless it is off', async () => {
+    const other = join(root, 'other-store'); mkdirSync(other)
+    expect((await run(['migrate', '--path', other], { cwd: other })).status).toBe(0)
+    map(entry(other, 'off'))
+    await expectRefused(await run(['migrate', '--path', other], { cwd: other }), 'folder-off')
   })
 
   it('a git worktree of a decided repository is a folder of its own', async () => {

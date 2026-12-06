@@ -87,7 +87,8 @@ export interface MemoryRefusalOptions {
  *    names, so `--path` and PLUR_PATH do not lead around an `off`.
  *  - Nobody decided about the folder: refused unless the owner is typing at a
  *    terminal (the owner check). The home folder, a folder above it and a
- *    filesystem root are not asked about, so memory runs there.
+ *    filesystem root are not asked about, so memory runs there; nor is the
+ *    PLUR home itself, where maintenance is run from.
  * Reads only: no nonce is issued, no file is written and no server is asked.
  */
 export function memoryRefusal(opts: MemoryRefusalOptions): MemoryRefusal | null {
@@ -112,7 +113,7 @@ export function memoryRefusal(opts: MemoryRefusalOptions): MemoryRefusal | null 
     if (off) return off
     const gitScopes = loadGitScopeSources(root)
     const { dir, policy } = commandFolderPolicy(d => resolveFolderPolicy(d, { root, readOnly: true, gitScopes }), dirs)
-    if (policy.mode !== 'ask' || coversHomeOrRoot(dir)) return null
+    if (policy.mode !== 'ask' || coversHomeOrRoot(dir) || canonicalize(dir) === canonicalize(root)) return null
     if (env.PLUR_ACTOR !== 'agent' && checkOwnerTerminal({ what: 'Memory', io: { env, ...opts.io } }).ok) return null
     return undecidedRefusal(dir, root)
   } catch (err) {

@@ -50,6 +50,7 @@
   Queued saves wait for another folder. Naming the team scope still works.
 - **A cloned repository's untrusted `.plur.yaml` gets no team server dialled.**
 - `plur import --path <file>` works without `--store` again.
+
 ### Team servers
 
 - **Your team key is sent over https only.** A store whose url is plain
