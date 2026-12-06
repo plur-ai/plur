@@ -64,6 +64,9 @@ export interface LearnMethods {
 
   learnRouted(statement: string, context?: LearnContext, options?: LearnRoutedOptions): Promise<Engram>
 
+  /** @internal */
+  _learnRouted(statement: string, context?: LearnContext, options?: LearnRoutedOptions): Promise<Engram>
+
   /**
    * The commit half of `learnRouted`'s remote route: POST, or on failure save
    * locally with an outbox marker. `lockHeld` says whether the caller already
@@ -81,7 +84,7 @@ export interface LearnMethods {
    * `requestedScope`: if the save landed in a DIFFERENT scope (a recurrence on another engram), the result is `local`
    * for the requested scope and the warning names it. Sensitive-content demotions carry their own warning instead.
    */
-  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; }
+  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; explained?: true; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; }
 
   /** @internal */
   _deliveryDetails(engram: Engram, requestedScope?: string): {
@@ -681,6 +684,14 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
   },
 
   async learnRouted(statement: string, context?: LearnContext, options?: LearnRoutedOptions): Promise<Engram> {
+    const ctx = Plur._lockBinding.getStore()
+    const git = ctx?.plur === this ? ctx.git : this._boundGit
+    const engram = await this._learnRouted(statement, context, options)
+    this._savedIn.set(engram, git)
+    return engram
+  },
+
+  async _learnRouted(statement: string, context?: LearnContext, options?: LearnRoutedOptions): Promise<Engram> {
     // The caller's deadline for the server leg ONLY. Local work (load, dedup,
     // write, index) is never raced: a slow local save is a success. A server
     // that does not answer inside the deadline takes the outbox fallback, so
@@ -943,12 +954,14 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     return serverEngram
   },
 
-  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; } {
+  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; explained?: true; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; } {
     const delivered = this._deliveryDetails(engram, requestedScope)
     const target = resolveScopeTarget(engram.scope, this.config.stores ?? [])
     const ctx = Plur._lockBinding.getStore()
     const git = requestedScope !== undefined ? null
-      : folder === undefined ? (ctx?.plur === this ? ctx.git : this._boundGit) : folder
+      : folder !== undefined ? folder
+      // The folder the save was made in: another may be bound by now (#1704).
+      : this._savedIn.has(engram) ? this._savedIn.get(engram) : ctx?.plur === this ? ctx.git : this._boundGit
     const demoted = (engram as any).structured_data?._demoted as { from: string } | undefined
     const mismatch = requestedScope && requestedScope !== engram.scope && isSharedScope(requestedScope)
       && !(engram as any).structured_data?._demoted
@@ -960,13 +973,14 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       : mismatch ? `recorded on an existing memory in ${engram.scope}; nothing was sent to ${requestedScope}`
       : isSharedScope(engram.scope) && urlGroupsForScope(engram.scope, this.config.stores ?? []).length > 0
         ? `this save was not sent to the store for ${engram.scope}` : undefined
-    return { ...delivered, destination: formatSaveDestination({
+    const destination = formatSaveDestination({
       delivery: delivered.delivery, scope: engram.scope, server: delivered.host,
       shared: isSharedScope(engram.scope), folder: git,
       unauthorizedOn: target.kind === 'unauthorized' ? target.server : undefined,
       queuedReason: delivered.reason, localReason,
       waitsForReview: engram.commitment === 'draft' && delivered.delivery !== 'local',
-    }) }
+    })
+    return { ...delivered, destination, ...(delivered.delivery === 'local' && destination.includes(' — ') ? { explained: true as const } : {}) }
   },
 
   _deliveryDetails(engram: Engram, requestedScope?: string): {

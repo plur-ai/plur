@@ -45,7 +45,7 @@ export { SyncJoinNeededError } from './sync-join.js'
 export { shutdownModels } from './shutdown-models.js'
 export { plurRoot } from './plur-home.js'
 export { probeGit, samePath, type GitProbeResult } from './git-probe.js'
-export { gitDefaultScope, loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from './git-origin.js'
+export { disagreeingRoots, gitDefaultScope, loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from './git-origin.js'
 export { AddRemoteStoreError, BOOKKEEPING_RESERVE_MS, DEFAULT_REMOTE_WRITE_TIMEOUT_MS, sanitizeClientRuntime } from './plur/helpers.js'
 export type { CheckResult, IndexSyncError, IngestCandidate, IngestOptions, LearnDelivery, LearnRoutedOptions, MutationOutcome, OutboxReasonCode, RegisterDiscoveredResult, RemoteHealth, RemoteScopeDiscovery, RescopeOptions, RescopeResult, RescopePlan, RescopePlanItem, RescopeApplyResult, EnrichPlan, EnrichPlanItem, EnrichApplyResult, ServerDiscoveryOutcome, ServerStoreCheck, StatusResult, StoreSummary } from './plur/types.js'
 export { formatSaveDestination, formatServerSessionLine, type SaveDestinationInput, type ServerSessionState } from './save-destination.js'
@@ -467,6 +467,8 @@ export {
 export class Plur {
   /** Engrams a url store confirmed on write — the only evidence a write left the machine; per object, never persisted. */
   /** @internal */ _remoteDelivered = new WeakSet<object>()
+  /** The folder default each routed save was made under. */
+  /** @internal */ _savedIn = new WeakMap<object, GitScopeOutcome | undefined>()
   /** Which server holds a returned engram, kept per object, never on the row (row fields are content-scanned). */
   /** @internal */ _heldBy = new WeakMap<object, string>()
   /** @internal */ paths: PlurPaths

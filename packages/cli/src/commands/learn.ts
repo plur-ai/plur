@@ -322,7 +322,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       // Not where a reader assumes a team save went — never suppressed.
       // The reason names the scope and the cause, so there is no "Saved:" line.
       outputText(`  Queued in the outbox: ${delivered.reason ?? `saved on this machine and queued for ${engram.scope}.`}`)
-    } else if (delivered.destination.startsWith('saved on this laptop only —')) {
+    } else if (delivered.explained) {
       outputText(`  Saved: ${delivered.destination}`)
     } else outputInfo(`  Saved: ${delivered.destination}`, flags)
     if (demoted) {

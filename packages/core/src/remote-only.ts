@@ -120,6 +120,10 @@ export function remoteOnlyUnservedNotice(status: RemoteOnlyStatus): string {
     return `[PLUR Memory — remote-only folder: no team server serves ${status.scope ? name(status.scope) : 'this folder'}` +
       ` (${status.reason}), so this session starts without memory. Fix the folder entry with plur folders set.]`
   }
+  if (status.reason === 'disabled') {
+    return '[PLUR Memory — remote-only folder: remote recall is turned off (PLUR_REMOTE_RECALL), so this session starts without memory. ' +
+      'Unset PLUR_REMOTE_RECALL to turn it back on. Nothing is read from or kept in your personal store.]'
+  }
   return `[PLUR Memory — remote-only folder: the team server${host} could not be reached (${status.reason ?? 'unknown'}), ` +
     'so this session starts without memory. Memories you save here are queued and sent when it is back; ' +
     'nothing is read from or kept in your personal store.]'

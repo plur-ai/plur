@@ -176,11 +176,12 @@ export interface GitScopeSource {
 }
 
 export type LocalReason = 'no-remote' | 'not-company-gitlab' | 'no-scope-for-project' | 'untrusted-origin'
-export type UnknownReason = 'git-unreadable' | 'scopes-unavailable' | 'cache-stale' | 'ambiguous-mapping'
+export type UnknownReason = 'git-unreadable' | 'scopes-unavailable' | 'cache-stale' | 'ambiguous-mapping' | 'disagreeing-roots'
 export type GitScopeOutcome =
   | { kind: 'scope'; scope: string; server: string }
   | { kind: 'local'; reason: LocalReason }
-  | { kind: 'unknown'; reason: UnknownReason }
+  /** `choices`: where the open folders would save, for `disagreeing-roots`. */
+  | { kind: 'unknown'; reason: UnknownReason; choices?: string[] }
   | { kind: 'not-git' }
 
 /** A discovery cache older than this is stale (the same limit `plur doctor` uses). */
@@ -325,4 +326,9 @@ export function loadGitScopeSources(plurRoot: string): GitScopeSource[] {
     out.push(src)
   }
   return out
+}
+
+/** The open folders' defaults disagree: no default, and the places they name. */
+export function disagreeingRoots(defaults: ReadonlyArray<GitScopeOutcome | undefined>): GitScopeOutcome {
+  return { kind: 'unknown', reason: 'disagreeing-roots', choices: [...new Set(defaults.map(d => d?.kind === 'scope' ? d.scope : 'this laptop'))] }
 }

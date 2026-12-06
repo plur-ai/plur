@@ -17,6 +17,7 @@ import {
   commandFolderPolicy,
   mergeWithheld,
   folderEscapedPath,
+  disagreeingRoots,
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 
@@ -315,7 +316,7 @@ export function cursorHookFolder(
   const gitKey = (git: FolderPolicy['git']) => git?.kind === 'scope' ? `scope:${git.scope}`
     : git?.kind === 'local' || git?.kind === 'unknown' ? 'local' : 'absent'
   const git = defaults.every(d => gitKey(d) === gitKey(defaults[0])) ? defaults[0]
-    : defaults.some(Boolean) ? { kind: 'unknown' as const, reason: 'ambiguous-mapping' as const } : undefined
+    : defaults.some(Boolean) ? disagreeingRoots(defaults) : undefined
   const { scope: _own, ...ownRest } = on
   const withheld = mergeWithheld(roots.map(r => hookFolderPolicy(r.real ?? r.given, flags).withheld))
   const rest = { ...ownRest, git, withheld }
