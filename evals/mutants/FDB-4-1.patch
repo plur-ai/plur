@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/feedback-order.ts b/packages/core/src/feedback-order.ts
+index 3d91668e..fcfb8652 100644
+--- a/packages/core/src/feedback-order.ts
++++ b/packages/core/src/feedback-order.ts
+@@ -39,7 +39,7 @@ export function fadedStrength(engram: Engram): number {
+   const isPack = (engram as { _pack?: string })._pack !== undefined
+   const locked = (engram as { commitment?: string }).commitment === 'locked'
+   const stored = engram.activation?.retrieval_strength ?? 1
+-  let rs = isPack || locked ? stored : decayedStrength(stored, daysSince(engram.activation?.last_accessed ?? ''))
++  let rs = isPack ? stored : decayedStrength(stored, daysSince(engram.activation?.last_accessed ?? ''))
+   if (!isPack) {
+     const fb = engram.feedback_signals
+     const lastPositive = fb && fb.positive > 0 ? engram.activation?.last_accessed ?? null : null
