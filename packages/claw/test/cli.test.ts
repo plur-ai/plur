@@ -129,6 +129,24 @@ describe('claw CLI — learn/recall/forget subcommands (item 5)', () => {
       expect(lines.join('')).toContain(`Forgot: ${engId}`)
     })
 
+    it('one forget removes a memory that was saved several times', async () => {
+      const fact = 'Staging deploys go through the blue pipeline'
+      let engId = ''
+      for (let i = 0; i < 3; i++) {
+        await runLearn([fact], { plurPath, out: (s) => { const m = s.match(/Learned: (ENG-\S+)/); if (m) engId = m[1] } })
+      }
+      expect(engId, 'precondition: the memory was saved').toBeTruthy()
+      const before: string[] = []
+      await runRecall(['blue pipeline'], { plurPath, out: (s) => before.push(s) })
+      expect(before.join(''), 'precondition: the memory is found before the forget').toContain('blue pipeline')
+
+      expect(await runForget([engId], { plurPath, out: () => {} })).toBe(0)
+
+      const after: string[] = []
+      await runRecall(['blue pipeline'], { plurPath, out: (s) => after.push(s) })
+      expect(after.join(''), 'the memory is still found after one forget').not.toContain('blue pipeline')
+    })
+
     it('returns exit code 1 with usage message when no id provided', async () => {
       const errLines: string[] = []
       const code = await runForget([], {

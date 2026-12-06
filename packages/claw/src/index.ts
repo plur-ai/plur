@@ -179,7 +179,9 @@ const plugin = {
         acceptsArgs: true,
         handler: async (ctx: any) => {
           if (!ctx.args?.trim()) return { text: 'Usage: /forget <engram-id>' }
-          await getEngine(path).plur.forget(ctx.args.trim())
+          // force: an explicit forget by the user, like `plur forget` and MCP plur_forget.
+          // Without it a memory saved several times only loses one count and stays active.
+          await getEngine(path).plur.forget(ctx.args.trim(), undefined, { force: true })
           return { text: `Retired: ${ctx.args.trim()}` }
         },
       })

@@ -80,7 +80,9 @@ export async function runForget(
   const { Plur } = await import('@plur-ai/core')
   const plurPath = opts.plurPath ?? process.env.PLUR_PATH ?? join(homedir(), '.plur')
   const plur = new Plur({ path: plurPath })
-  await plur.forget(id)
+  // force: an explicit forget by the user, like `plur forget` and MCP plur_forget.
+  // Without it a memory saved several times only loses one count and stays active.
+  await plur.forget(id, undefined, { force: true })
   out(`Forgot: ${id}\n`)
   return 0
 }
