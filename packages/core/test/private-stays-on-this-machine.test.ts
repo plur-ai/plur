@@ -17,16 +17,16 @@ import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
 import { RemoteStore } from '../src/store/remote-store.js'
-import { StubServer } from './helpers/stub-server.js'
+import { recordingStubServer, type RecordingStubServer } from './recording-stub-server.js'
 
 const TOKEN = 'private-egress-token'
 const TEAM = 'group:test'
 const SECRET = 'PRIVATE-MARKER the merger closes in March'
 const CONTROL = 'CONTROL-MARKER deploys go out on Tuesdays'
 
-let server: StubServer
+let server: RecordingStubServer
 let baseUrl: string
-beforeAll(async () => { server = new StubServer(TOKEN); baseUrl = (await server.start()).url })
+beforeAll(async () => { server = recordingStubServer(TOKEN); baseUrl = (await server.start()).url })
 afterAll(async () => { await server.stop() })
 
 let dir: string

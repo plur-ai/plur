@@ -25,7 +25,8 @@ export async function countUploadCandidates(plur: Plur, scopes: string[]): Promi
     const target = resolveScopeTarget(scope, stores)
     return target.kind === 'remote' && target.writable
   })
-  return (await plur.listUploadCandidates(writable)).filter(row => row.proposed !== null).length
+  // What a plain `plur upload` would send: a row marked private is not part of it.
+  return (await plur.listUploadCandidates(writable)).filter(row => row.proposed !== null && row.private !== true).length
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
