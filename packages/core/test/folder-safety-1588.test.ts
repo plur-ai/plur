@@ -501,7 +501,9 @@ describe('#1589 audit round 2, R2-M1: the command that adds a skipped store is s
   it('quotes the folder and offers nothing for a folder the folder question refuses', () => {
     expect(folderSetOnCommand('/w/proj', defaultRoot(), 'linux')).toBe('plur folders set /w/proj --on')
     expect(folderSetOnCommand('/w/x$(touch C)', defaultRoot(), 'linux')).toBe(`plur folders set '/w/x$(touch C)' --on`)
-    expect(folderSetOnCommand("/w/it's here", defaultRoot(), 'linux')).toBe(`plur folders set '/w/it'\\''s here' --on`)
+    // 0.25.0 (#1498): the sh form of a single quote runs something else in
+    // PowerShell, so a POSIX folder holding one gets no command.
+    expect(folderSetOnCommand("/w/it's here", defaultRoot(), 'linux')).toBeNull()
     expect(folderSetOnCommand('/w/a\nb', defaultRoot(), 'linux')).toBeNull()
     expect(folderSetOnCommand('/w/a\u202eb', defaultRoot(), 'linux')).toBeNull()
     expect(folderSetOnCommand('/w/x*', defaultRoot(), 'linux')).toBeNull()

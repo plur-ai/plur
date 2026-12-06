@@ -33,6 +33,7 @@ import { type LearnDelivery, type LearnRoutedOptions, type OutboxReasonCode, typ
 
 import { KIND_TO_MEMORY_CLASS, validateLearnStructuredData } from '../enrich.js'
 import { buildPinRequest } from '../pin-policy.js'
+import { scopeArg } from '../shell.js'
 export interface LearnMethods {
   learn(statement: string, context?: LearnContext): Promise<Engram>
 
@@ -903,7 +904,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       delivery,
       warning: `Scope "${scope}" is shared, but ${why}. No one else will see it. ` +
         `To share this scope, register a writable store for "${scope}" ` +
-        `(\`plur stores add --url <server> --scope ${scope}\` in a terminal, or plur_stores_add when that server is already configured). ` +
+        `(\`plur stores add --url <server> --scope ${scopeArg(scope) ?? '<scope>'}\` in a terminal, or plur_stores_add when that server is already configured). ` +
         `Engrams already saved here are not moved automatically.`,
     }
   },

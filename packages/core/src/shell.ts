@@ -111,6 +111,16 @@ export function shellArgProblem(
   return null
 }
 
+/**
+ * True when `text` holds no line-breaking, control, bidi or zero-width
+ * character: shown raw, it reads as what it is and stays on its line. Text
+ * that fails goes through {@link escapedText} before a model or a person
+ * sees it.
+ */
+export function isDisplaySafeText(text: string): boolean {
+  return !LINE_UNSAFE.test(text) && !INVISIBLE.test(text)
+}
+
 /** True when `value` needs no quoting in any supported shell. */
 export function isBareShellWord(value: string): boolean {
   return BARE.test(value)
@@ -198,7 +208,7 @@ export function isDefaultStore(store: string): boolean {
  * and the invisible characters escaped as well (JSON.stringify leaves those
  * raw). `$`, backtick, `'` and the curly quotes U+2018-U+201E are escaped
  * too, so a line holding the quoted text runs no command if an agent pastes
- * it into bash or PowerShell, and the text cannot start a line of its own.
+ * it into bash or PowerShell, and the text never starts a line of its own.
  * Every mention of such text outside a command uses this form. With `max`,
  * longer text is cut there and ends in an ellipsis.
  */

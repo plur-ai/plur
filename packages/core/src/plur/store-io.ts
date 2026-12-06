@@ -25,6 +25,7 @@ import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import { REMOTE_GUARD_BUDGET_MS, REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 import { type CollisionProbe } from './types.js'
 import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
+import { scopeArg } from '../shell.js'
 
 export interface StoreIoMethods {
   /**
@@ -632,7 +633,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
           `Ambiguous engram ID "${id}": exists in both the local store and remote scope "${p.scope}". `
           + `Retiring is destructive and irreversible from here, so it will not guess. `
           + `To retire the local engram: \`plur forget ${id} --scope primary\` (MCP: scope: "primary"). `
-          + `To retire the remote one: --scope ${p.scope} (MCP: scope: "${p.scope}").`,
+          + `To retire the remote one: --scope ${scopeArg(p.scope) ?? '<scope>'} (MCP: scope: "${p.scope}").`,
         )
       }
       if (p.outcome === 'unreachable') {
@@ -657,7 +658,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
         throw new Error(
           `Ambiguous engram ID "${id}": exists in both the local store and remote scope "${p.scope}". `
           + `To rate the local engram: \`plur feedback ${id} <signal> --scope primary\` (MCP: scope: "primary"). `
-          + `To rate the remote one: --scope ${p.scope} (MCP: scope: "${p.scope}").`,
+          + `To rate the remote one: --scope ${scopeArg(p.scope) ?? '<scope>'} (MCP: scope: "${p.scope}").`,
         )
       }
       if (p.outcome === 'auth_rejected') {
@@ -670,7 +671,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
       if (p.outcome === 'unreachable') {
         const w = `Remote scope "${p.scope}" could not be reached to rule out another engram with id ${id} `
           + `(${p.detail ?? 'no answer'}) — rated the LOCAL engram unverified. Pass --scope primary (MCP: scope: "primary") `
-          + `to skip this check, or --scope ${p.scope} if you meant the remote one.`
+          + `to skip this check, or --scope ${scopeArg(p.scope) ?? '<scope>'} if you meant the remote one.`
         warnings.push(w)
         logger.warning(`[plur] ${w}`)
       }

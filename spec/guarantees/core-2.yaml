@@ -926,9 +926,29 @@ anchors:
       - packages/core/test/project-config.test.ts::stops at .git boundary — never escapes to parent dirs
   packages/core/src/project-remote.ts#projectRemoteRefusalNotice:
     kind: guarantee
-    rule: The notice for refused remote settings always names the directory and the command to trust it.
+    rule: >-
+      The notice for refused remote settings names the directory, as escaped data on one line, and the trust command
+      for the store the adapter checks, or words when the directory has no safe command.
     tests:
-      - packages/cli/test/formal-audit-1228c.test.ts::the remote-refusal notice keeps core
+      - packages/core/test/shell-callers.test.ts::names the folder as escaped data, on one line
+      - "packages/core/test/shell-callers.test.ts::names a store that is not ~/.plur, so the grant lands where the hook reads it"
+  packages/core/src/project-remote.ts#trustCommand:
+    kind: guarantee
+    rule: >-
+      The trust command a notice prints names the store when it is not the default, so the grant lands where the hook,
+      plugin or server checks it; a directory or store with no safe form gets no command.
+    lean:
+      - PlurSpec/Adapters.lean:notice_reaches_checked_store
+    tests:
+      - "packages/core/test/shell-callers.test.ts::is the line plurCommand gives, for a folder or the <dir> placeholder"
+      - packages/cli/test/formal-audit-1228c.test.ts::any other store is named with --path, quoted when it needs it
+      - >-
+        packages/cli/test/formal-audit-1228c.test.ts::the offered command, run from a shell without PLUR_PATH, makes the
+        hook honour the directory
+      - >-
+        packages/cli/test/formal-audit-1228c.test.ts::a line-breaking, bidi or zero-width character never gets a
+        command, on any platform
+      - packages/cli/test/formal-audit-1228c.test.ts::a path a Windows shell would expand gets no command
   packages/core/src/project-remote.ts#registeredWhenRestricted:
     kind: guarantee
     rule: >-

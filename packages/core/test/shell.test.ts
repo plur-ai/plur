@@ -14,7 +14,7 @@ import { spawnSync } from 'child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { join } from 'path'
-import { shellArg, shellArgProblem, isBareShellWord, plurCommand, escapedText, SCOPE_GRAMMAR } from '../src/shell.js'
+import { shellArg, shellArgProblem, isBareShellWord, isDisplaySafeText, plurCommand, escapedText, SCOPE_GRAMMAR } from '../src/shell.js'
 
 const RLO = '\u202e'
 const ZWSP = '\u200b'
@@ -175,6 +175,13 @@ describe('escapedText: text named in a sentence, never runnable and never a seco
     const out = escapedText(hostile)
     expect(out).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff$`'\u2018-\u201e]/)
     expect(JSON.parse(out)).toBe(hostile)
+  })
+
+  it('isDisplaySafeText is false exactly for text that would break a line or hide what it is', () => {
+    for (const ok of ['/home/x/my proj', `O'Brien $(x) \`y\``, 'C:\\Users\\x', '/tmp/\u00fcn\u00ef']) expect(isDisplaySafeText(ok)).toBe(true)
+    for (const bad of ['a\nb', 'a\rb', 'a\u0000b', 'a\u007fb', 'a\u0085b', 'a\u2028b', 'a\u2029b', `a${RLO}b`, `a${ZWSP}b`, 'a\ufeffb', 'a\u2066b']) {
+      expect(isDisplaySafeText(bad)).toBe(false)
+    }
   })
 
   it('cuts text longer than max and says so', () => {
