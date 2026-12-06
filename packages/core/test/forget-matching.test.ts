@@ -72,7 +72,7 @@ describe('forget by content', () => {
     const plur = open()
     await rosa(plur)
     const { suppression } = await plur.forgetMatching(VALUE, { ids: [] })
-    const err = await plur.learn('Rosa can be reached at 555 0123', g).catch(e => e as Error)
+    const err = await plur.learn('Rosa can be reached at 555 0123', g).then(() => new Error('saved'), e => e as Error)
     expect(err.message).toContain(suppression!)
     expect(err.message).toContain('lift')
     expect(err.message).not.toMatch(/0123/)
