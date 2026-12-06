@@ -126,6 +126,13 @@ function attachRemoteStoreDegradation(response: Record<string, unknown>, plur: P
     : line
 }
 
+/** The `visibility` input of the tools that save through plur_learn's path; plur_learn itself explains it in full. */
+const VISIBILITY_INPUT = {
+  type: 'string',
+  enum: ['private', 'public', 'template'],
+  description: 'As on plur_learn. An explicit "private" keeps the memory on this machine, also in a team scope; omitted, a team-scope memory goes to the team store. "public" only when the user said it may be shared.',
+}
+
 /** Most ids plur_get takes in one call. */
 const GET_MAX_IDS = 50
 
@@ -1980,10 +1987,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
         'Each item is written through the same routed path as plur_learn (learnRouted), resolves the same ' +
         'session default scope (pass `session_id` when several sessions are open) and the same .plur.yaml domain ' +
         'default, and a `pinned` item is refused with pinned_quota_exceeded when the pinned set has no room — ' +
-        'reported in `failures`, the rest of the batch still written. Items take no `visibility`: each gets the ' +
-        'default ("private" — excluded from packs and shared git sync), and an item whose scope is a team store ' +
-        'still goes to that team store; to keep a team-scope memory local, use plur_learn with an explicit ' +
-        'visibility: "private".',
+        'reported in `failures`, the rest of the batch still written. Each item takes `visibility` as plur_learn ' +
+        'does: omitted, an item whose scope is a team store still goes to that team store; an explicit "private" keeps ' +
+        'it on this machine.',
       // A batch never overwrites or deletes an existing memory (see the
       // description), so it is not destructive and stays behind plur_admin.
       annotations: { title: 'Learn (batch)', destructiveHint: false, idempotentHint: false },
@@ -2007,6 +2013,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
                 commitment: { type: 'string', enum: ['exploring', 'leaning', 'decided', 'locked', 'draft'], description: 'How firmly the user has committed (default: leaning). `draft` marks the engram as pending human approval: core stores and RECALLS it normally but NEVER injects it, so an unapproved rule cannot shape agent behaviour. Retrieval stays open because reviewing something requires reading it.' },
                 valid_from: { type: 'string', description: 'ISO date (YYYY-MM-DD) the knowledge becomes valid' },
                 valid_until: { type: 'string', description: 'ISO date (YYYY-MM-DD) the knowledge expires' },
+                visibility: VISIBILITY_INPUT,
                 measured_under: {
                   type: 'object',
                   description: 'Measurement context for numeric/benchmark claims. Fields: model, source_type, hardware, dataset, date.',
@@ -2062,6 +2069,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             rationale: e.rationale as string | undefined,
             commitment: e.commitment,
             pinned: e.pinned as boolean | undefined,
+            visibility: e.visibility as LearnContext['visibility'],
             // Overhaul D2: an MCP caller is an agent; core applies pinning.agents.
             actor: 'agent' as const,
             valid_from: e.valid_from as string | undefined,
@@ -2622,6 +2630,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           },
           scope: { type: 'string', description: 'Scope to assign to saved engrams' },
           domain: { type: 'string', description: 'Domain to assign to saved engrams' },
+          visibility: VISIBILITY_INPUT,
         },
         required: ['content'],
       },
@@ -2631,6 +2640,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           extract_only: args.extract_only as boolean | undefined,
           scope: args.scope as string | undefined,
           domain: args.domain as string | undefined,
+          visibility: args.visibility as LearnContext['visibility'],
         })
         return {
           candidates: candidates.map(c => ({
@@ -4501,6 +4511,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
                     statement: { type: 'string', description: 'A concise, reusable assertion. Write it as advice to your future self.' },
                     type: { type: 'string', enum: ['behavioral', 'terminological', 'procedural', 'architectural'] },
                     scope: { type: 'string', description: 'Explicit destination; required when workspace roots disagree.' },
+                    visibility: VISIBILITY_INPUT,
                   },
                   required: ['statement'],
                 },
@@ -4521,7 +4532,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         // {statement} objects. The episode is captured below and the learns
         // point at it, so a malformed item found halfway through would leave an
         // episode and some engrams behind with the call reported as failed.
-        const items: Array<{ statement: string; type?: string; scope?: string; refused?: string }> = []
+        const items: Array<{ statement: string; type?: string; scope?: string; visibility?: LearnContext['visibility']; refused?: string }> = []
         // What the write gate repaired in the suggestions. Never blocking.
         const gateWarnings: string[] = []
         if (Array.isArray(suggestions) && suggestions.length) {
@@ -4530,12 +4541,14 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
             let statement: string | undefined
             let type: string | undefined
             let scope: string | undefined
+            let visibility: LearnContext['visibility']
             if (typeof s === 'string') {
               statement = s
             } else if (s && typeof s === 'object') {
               statement = (s as any).statement
               type = (s as any).type
               scope = (s as any).scope
+              visibility = (s as any).visibility
             }
             if (typeof statement !== 'string' || statement.length === 0) {
               throw new Error(
@@ -4551,7 +4564,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
             const admission = plur.admitWrite({ operation: 'learn', caller: 'plur_session_end', statement, toolSupplied: true, inferred: true })
             if (!admission.ok) { items.push({ statement, type, scope, refused: admission.reason }); continue }
             for (const w of changeWarnings(admission.changes)) gateWarnings.push(`engram_suggestions[${i}]: ${w}`)
-            items.push({ statement: admission.statement!, type, scope })
+            items.push({ statement: admission.statement!, type, scope, visibility })
           }
         }
 
@@ -4585,7 +4598,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         const engrams_failed: Array<{ index: number; statement: string; error: string }> = []
         const unsaved: Array<{ index: number; statement: string } & RootsDisagreeError['refusal']> = []
         for (let i = 0; i < items.length; i++) {
-          const { statement, type, scope, refused } = items[i]
+          const { statement, type, scope, visibility, refused } = items[i]
           if (refused !== undefined) {
             engrams_failed.push({ index: i, statement: statement.slice(0, 80), error: refused })
             continue
@@ -4599,6 +4612,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
               // server, the workspace's answer.
               session: await _writeSession({ ...args, scope }, plur, endSession),
               scope,
+              visibility,
               domain: projectDomain,
               // Link the engram back to the session that produced it, and
               // record that session in sources[].session_id like plur_learn

@@ -10,6 +10,10 @@
   refuses to post one. Each can be told to send it for that one call:
   `plur upload --include-private`, `plur rescope … --include-private`,
   `plur outbox --flush --include-private`.
+- **`visibility: "private"` works in every tool that saves.** `plur_learn_batch`,
+  `plur_session_end` and `plur_ingest` ignored it, so such a memory could be sent
+  to a team. `plur ingest` has `--visibility`, and an imported row that says
+  `private` keeps the mark.
 - **The private mark counts at the moment of sending.** A memory marked private
   while the queue is being sent is not sent. If its text was already on its way,
   the memory stays here and the server's copy is retired. Updating or evolving a
