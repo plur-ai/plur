@@ -132,9 +132,11 @@ export function _resetRemoteHostBreaker(): void {
  * never strip them (that would turn a fail-closed check into fail-open):
  *   - `visibility`: the pack-export privacy gate; an unvalidated row must DROP.
  *   - `pinned`: stripping silently un-pins a team engram.
+ *   - `commitment`: stripping turns a draft into an approved memory. (The other
+ *     half, a replacement link, is checked by `replacementLinkReadable`.)
  * Other optional fields only remove content or privilege when absent.
  */
-const NEVER_STRIP = new Set(['visibility', 'pinned'])
+const NEVER_STRIP = new Set(['visibility', 'pinned', 'commitment'])
 
 /** Per-process dedupe for salvage warnings: one line per (store, field-set), on BOTH read paths. */
 const warnedSalvages = new Set<string>()
@@ -364,6 +366,42 @@ function normalizeRemoteRowShape(candidate: Record<string, unknown>): Record<str
 }
 
 /**
+ * Can the row's replacement link be read? A malformed one must drop the row:
+ * cleaned away, a replaced memory would come back as current. Absent and null
+ * mean "not replaced".
+ */
+function replacementLinkReadable(candidate: Record<string, unknown>): boolean {
+  const relations = candidate.relations
+  if (relations === undefined || relations === null) return true
+  if (!isPlainObject(relations)) return false
+  const links = relations.superseded_by
+  return links === undefined || links === null || (Array.isArray(links) && links.every(v => typeof v === 'string'))
+}
+
+/**
+ * A server keeps the validity window FLAT in row data (valid_from /
+ * valid_until), while every local consumer reads the nested `temporal` block.
+ * Map flat → nested so a remote window drives local expiry, on the cached and
+ * the live leg alike. Nested values win; only text is mapped. Changes `row`.
+ */
+export function nestValidity(row: Record<string, unknown>, createdAt?: unknown): void {
+  const nested = isPlainObject(row.temporal) ? row.temporal : {}
+  const from = typeof row.valid_from === 'string' && typeof nested.valid_from !== 'string' ? row.valid_from : undefined
+  const until = typeof row.valid_until === 'string' && typeof nested.valid_until !== 'string' ? row.valid_until : undefined
+  if (from === undefined && until === undefined) return
+  row.temporal = {
+    ...nested,
+    // `temporal.learned_at` is required by the schema — prefer what the
+    // row carries, then the row's created_at, then "now" as a last resort.
+    learned_at: typeof nested.learned_at === 'string' ? nested.learned_at
+      : typeof createdAt === 'string' ? createdAt
+      : new Date().toISOString(),
+    ...(from !== undefined ? { valid_from: from } : {}),
+    ...(until !== undefined ? { valid_until: until } : {}),
+  }
+}
+
+/**
  * Validate a remote row against RemoteRowSchema, salvaging schema drift: on failure
  * strip exactly the top-level fields the issues name and re-parse ONCE, so an older
  * or newer server's drifted value does not hide the whole engram. A missing required
@@ -374,7 +412,10 @@ export function salvageRemoteRow(
   rawCandidate: Record<string, unknown>,
   logContext?: { url: string; rowId?: unknown },
 ): { data: Record<string, unknown>; salvagedFields: string[] } | null {
+  if (!replacementLinkReadable(rawCandidate)) return null
   const candidate = normalizeRemoteRowShape(withoutLoaderMarkers(rawCandidate))
+  // An explicit null is "no commitment", not a drifted one.
+  if (candidate.commitment === null) delete candidate.commitment
   const first = RemoteRowSchema.safeParse(candidate)
   if (first.success) return { data: first.data as Record<string, unknown>, salvagedFields: [] }
   const failing = [...new Set(first.error.issues.map(i => String(i.path[0] ?? '')).filter(Boolean))]
@@ -631,31 +672,8 @@ export class RemoteStore {
       return null
     }
     const parsed = { data: salvaged.data }
-    // The server stores the validity window FLAT in row data
-    // (valid_from / valid_until), while every local consumer
-    // reads the nested `temporal` block (inject's expiry gate, decay). Map
-    // flat → nested on ingest so remote validity windows actually drive local
-    // expiry. Nested values win; only well-typed strings are mapped.
     const out = parsed.data as Record<string, unknown>
-    const nested = out.temporal && typeof out.temporal === 'object'
-      ? out.temporal as Record<string, unknown>
-      : {}
-    const flatFrom  = typeof out.valid_from  === 'string' ? out.valid_from  : undefined
-    const flatUntil = typeof out.valid_until === 'string' ? out.valid_until : undefined
-    const mapFrom  = flatFrom  !== undefined && typeof nested.valid_from  !== 'string'
-    const mapUntil = flatUntil !== undefined && typeof nested.valid_until !== 'string'
-    if (mapFrom || mapUntil) {
-      out.temporal = {
-        ...nested,
-        // `temporal.learned_at` is required by the schema — prefer what the
-        // row carries, then the row's created_at, then "now" as a last resort.
-        learned_at: typeof nested.learned_at === 'string' ? nested.learned_at
-          : typeof raw.created_at === 'string' ? raw.created_at
-          : new Date().toISOString(),
-        ...(mapFrom  ? { valid_from: flatFrom }   : {}),
-        ...(mapUntil ? { valid_until: flatUntil } : {}),
-      }
-    }
+    nestValidity(out, raw.created_at)
     // Rows stored without `tags` or `activation` get what a local engram gets
     // by default: inject walks `tags` and recall reads `activation`, so one
     // such row would otherwise fail session start, inject and recall for

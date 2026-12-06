@@ -15,7 +15,7 @@ import { homedir } from 'os'
 import { join, dirname } from 'path'
 import { z } from 'zod'
 import type { Engram } from './schemas/engram.js'
-import { normalizeEndpointUrl, salvageRemoteRow, safeOrigin, readBodyCapped } from './store/remote-store.js'
+import { normalizeEndpointUrl, nestValidity, salvageRemoteRow, safeOrigin, readBodyCapped } from './store/remote-store.js'
 import { isScopeWithin, isSharedScope } from './scope-util.js'
 import { namespaceEngramId } from './engrams.js'
 import { logger } from './logger.js'
@@ -874,6 +874,7 @@ function processHostRows(
       logger.debug(`[plur:remote-recall] ${safeOrigin(host.url)} returned a malformed row (id="${safeId}") — dropped`)
       continue
     }
+    nestValidity(salvaged.data, r.created_at)
     const e = salvaged.data as unknown as Engram
     // Scope guard with explicit global admission.
     const entry = e.scope === 'global'
