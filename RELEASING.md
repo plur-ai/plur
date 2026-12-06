@@ -10,6 +10,7 @@ This repo publishes four npm packages and three Python/PyPI packages from `packa
 | `mcp` | `@plur-ai/mcp` |
 | `claw` | `@plur-ai/claw` |
 | `cli` | `@plur-ai/cli` |
+| `langchain-js` | `@plur-ai/langchain` |
 
 **Python/PyPI** (separate pipeline — build + twine, not pnpm):
 
@@ -265,7 +266,8 @@ Installing it in Claude Desktop on macOS and Windows is a manual check; see
 
 Every PLUR package ships at the release version (owner decision, 0.24.0):
 `core` / `mcp` / `cli` / `migrate` / `hermes` / `python` and the adapters
-`@plur-ai/claw`, `@plur-ai/dsh` and `@plur-ai/opencode`. `release.sh` bumps,
+`@plur-ai/claw`, `@plur-ai/dsh`, `@plur-ai/opencode` and `@plur-ai/langchain`
+(`packages/langchain-js`). `release.sh` bumps,
 stages and promotes the adapters with every release. `--claw`, `--dsh` and
 `--opencode` still override one adapter's version, for an exceptional release
 only. `plur-langchain` ships on its own schedule (manual).

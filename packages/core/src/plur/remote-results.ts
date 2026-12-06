@@ -237,7 +237,9 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     for (const g of groups.values()) {
       const dialable = g.entries.filter(e => e.dial !== 'never')
       if (dialable.length === 0) continue
-      const always = dialable.filter(e => e.dial === 'always')
+      // Not a reason by itself for a server this folder sends nothing to;
+      // a scope the call or its session names is.
+      const always = this._withholdsServer(g.url) ? [] : dialable.filter(e => e.dial === 'always')
       const shared = dialable.filter(e => isSharedScope(e.scope))
       const personal = dialable.filter(e => !isSharedScope(e.scope))
       const orgAffine = shared.filter(e => contextOrgs.has(scopeOrg(e.scope)))

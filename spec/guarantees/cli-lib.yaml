@@ -265,6 +265,11 @@ anchors:
     kind: guarantee
     rule: Reminders are written to their own rule file and never overwrite the recalled memory rule.
     none: no test writes a reminder and checks the context rule is unchanged
+  packages/cli/src/lib/folder-gate.ts#agyHookFolder:
+    kind: guarantee
+    rule: A broken folder map pauses the Antigravity hooks, with or without a workspace in the payload, and they say so.
+    tests:
+      - packages/cli/test/off-folder-cli.test.ts::%s says the map is broken, with the line and the repair command
   packages/cli/src/lib/folder-gate.ts#allKnownRoots:
     kind: guarantee
     rule: A folder map that cannot be read turns memory off for every Cursor root and removes every root's generated rule.
@@ -306,11 +311,11 @@ anchors:
   packages/cli/src/lib/folder-gate.ts#folderReadContext:
     kind: guarantee
     rule: >-
-      plur recall and inject contact no store in an off folder or under a broken folder map, whatever --scope says;
-      local memory is always read.
+      plur recall and inject print no memory and contact no store in an off folder, an undecided one (without a
+      terminal) or under a broken folder map, whatever --scope says.
     tests:
-      - "packages/cli/test/recall-folder-off-remote.test.ts::off folder: an explicit --scope contacts no store either"
-      - packages/cli/test/recall-folder-off-remote.test.ts::no store is contacted, with or without --scope
+      - "packages/cli/test/recall-folder-off-remote.test.ts::${name}: a read prints no memory and contacts no store, with or without --scope"
+      - packages/cli/test/off-folder-cli.test.ts::every memory command refuses, changes nothing and dials nothing
   packages/cli/src/lib/folder-gate.ts#hookFolderPolicy:
     kind: guarantee
     rule: A folder resolver failure never breaks a hook and never switches memory on; it fails safe to asking.

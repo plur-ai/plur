@@ -19,7 +19,8 @@
   `plur list` and `plur similarity-search`, `include_replaced: true` on
   `plur_recall`, `plur_similarity_search` and `plur_get`, and
   `include_replaced=True` in Python. `plur_get` on a replaced id names the
-  memory to read instead. (#203)
+  memory to read instead. In code, `plur.list()` still returns everything the
+  store holds; pass `include_replaced: false`. (#203)
 - **Words like "previously" or "was" in a prompt no longer load replaced
   memories.** Use the option above.
 - **A confirmed contradiction gives your agent one side.** Between two of your
@@ -130,6 +131,28 @@
 - **An injection that was not used is not counted.** When a prompt hook falls
   back to keyword search, the abandoned search records nothing (#1394), so
   receipt and status counts can be lower than before.
+### Folders
+
+- **Where memory is off, the `plur` command does nothing either.** Every
+  command that reads, writes or moves memories refuses in an off folder and
+  prints the command that turns memory on. It used to keep printing what is on
+  this machine. `folders`, `status`, `doctor`, `init`, `stores`, `verify`,
+  `login` and the other settings commands keep working.
+- **In a folder nobody decided about, an agent or a script gets the folder
+  question instead of memory.** You at a terminal work as before, and so does
+  everything run from the home folder.
+  **After upgrading:** a script or CI job that uses `plur` (or the Python SDK)
+  needs its folder turned on once: `plur folders set <folder> --on`.
+- **A `folders.yaml` that cannot be read pauses memory everywhere**, with the
+  line and `plur folders repair` in the message: the `plur` command, the Cursor
+  and Antigravity hooks and the OpenClaw plugin now do this too.
+- **The Python SDK and the Hermes plugin say "memory is off here"**
+  (`PlurMemoryOffError`) instead of "exited with code 1".
+- **A company server gets nothing from a repository it does not list**, also
+  with `dial: always` and also when the call names a personal scope (#1716).
+  Queued saves wait for another folder. Naming the team scope still works.
+- **A cloned repository's untrusted `.plur.yaml` gets no team server dialled.**
+- `plur import --path <file>` works without `--store` again.
 
 ### Team servers
 
@@ -400,6 +423,14 @@
   `create_plur_tools`. `PlurChatMessageHistory` stays. `PlurMemory` is gone:
   LangChain removed the class it was built on. Needs `langchain-core` 1.4.7 or
   later; the versions it allowed before have known security advisories (#1782).
+- **New: `@plur-ai/langchain`, the same for JavaScript and TypeScript.**
+  `plurMiddleware`, `PlurStore`, `PlurRetriever` and `createPlurTools`, for
+  LangChain 1.6.10 or later. It runs PLUR in your app's process, with no
+  command to install, and follows your decision for the folder the app runs
+  in: where memory is off or undecided it adds nothing and saves nothing. A
+  PLUR problem is logged and the agent goes on; a `PlurStore` write that cannot
+  be kept is an error, as in Python. Both packages read each
+  other's store items.
 - **A test kit for your own store (`@plur-ai/core/testing`).**
   `runPrimaryStoreContract` checks a primary store and its query adapter
   against the rules core relies on: writes, reads by id, locking, and that

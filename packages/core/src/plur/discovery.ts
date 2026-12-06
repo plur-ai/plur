@@ -331,7 +331,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     const ro = this._activeBinding()
     const additional = await Promise.all(stores.map(async s => {
       let count = 0
-      if (s.url && ro && !(s.scope === ro.scope && !ro.blocked && this._isDeliverableTeamScope(s.scope))) {
+      if (s.url && (this._withholdsServer(s.url) || (ro && !(s.scope === ro.scope && !ro.blocked && this._isDeliverableTeamScope(s.scope))))) {
         // not contacted
       } else if (s.url) {
         try {
@@ -375,7 +375,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     const stores = this.config.stores ?? []
     // remote-only: only the folder's own team store.
     const ro = this._activeBinding()
-    const remoteStores = stores.filter(s => s.url && (!ro || (!ro.blocked && !!ro.scope && s.scope === ro.scope && this._isDeliverableTeamScope(s.scope))))
+    const remoteStores = stores.filter(s => s.url && !this._withholdsServer(s.url) && (!ro || (!ro.blocked && !!ro.scope && s.scope === ro.scope && this._isDeliverableTeamScope(s.scope))))
     const REMOTE_LOAD_TIMEOUT_MS = 5000
     await Promise.all(
       remoteStores.map(s => {

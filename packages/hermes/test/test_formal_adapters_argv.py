@@ -63,6 +63,9 @@ def test_end_to_end_flag_like_statement_is_stored_verbatim():
     try:
         with open(os.path.join(d, "config.yaml"), "w") as f:
             f.write("index: false\n")
+        # Memory is on in the folder this test runs in (no terminal here).
+        with open(os.path.join(d, "folders.yaml"), "w") as f:
+            f.write(f"version: 1\nfolders:\n  - path: {json.dumps(os.path.realpath(os.getcwd()))}\n    plur: on\n")
         wrapper = os.path.join(d, "plur")
         with open(wrapper, "w") as f:
             f.write(f'#!/bin/sh\nexec node "{CLI}" "$@"\n')

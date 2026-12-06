@@ -326,12 +326,14 @@ anchors:
     rule: Primary command output is always written, even under --quiet.
     tests:
       - packages/cli/test/output.test.ts::outputText always writes, even under global quiet
-  packages/cli/src/plur.ts#cwd:
+  packages/cli/src/plur.ts#dirs:
     kind: guarantee
     rule: >-
-      When the folder map cannot be read the CLI command stays unbound and contacts no store, and binding never imports
-      a legacy trust.yaml.
-    none: no test checks the unbound path or that binding imports nothing
+      When the folder map cannot be read, memory commands were refused already, hooks are bound closed, and binding
+      never imports a legacy trust.yaml.
+    tests:
+      - "packages/cli/test/off-folder-cli.test.ts::%s: no hook prints, saves or captures memory, or dials"
+      - packages/cli/test/off-folder-cli.test.ts::a logical path into an off folder registers no store
   packages/cli/src/plur.ts#parseGlobalFlags:
     kind: guarantee
     rule: >-

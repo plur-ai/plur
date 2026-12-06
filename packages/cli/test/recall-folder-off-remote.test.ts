@@ -1,17 +1,8 @@
 /**
- * Where the folder map says memory must not reach a team store, an unscoped
- * `plur recall` / `plur inject` contacts no remote store at all, not even one
- * configured `dial: always` (finding L1 of the PR #1579 audit). Over MCP an
- * `off` folder, an undecided folder and a broken folder map refuse the read
- * outright; the CLI keeps printing what is on this machine, but sends nothing.
- *
- *  - `off` folder: no store is contacted, with or without `--scope` (MCP
- *    refuses an `off` folder whatever scope the call names).
- *  - undecided folder: no store is contacted for an unscoped read; an explicit
- *    `--scope` is the user's own choice and is still honoured.
- *  - broken folders.yaml: no store is contacted, with or without `--scope`,
- *    and stderr says so truthfully (finding L2): it used to say "memory is
- *    paused in every folder" while the same run printed local memory.
+ * Where the folder map says memory must not run, `plur recall` / `plur inject`
+ * print no memory and contact no remote store, not even one configured
+ * `dial: always`, with or without `--scope` (owner decision 2026-12-06: the
+ * CLI used to keep printing what is on this machine).
  *
  * The dial counter is a raw TCP server behind every store URL: it counts
  * connections of any kind, so no request path can slip past it.
@@ -92,49 +83,23 @@ describe('no remote store is contacted where the folder map says no (L1, L2)', {
     ]
   }
 
-  it('off folder: an unscoped read contacts no store, and local memory still prints', async () => {
-    mapWork(`    plur: off\n`)
-    const [fast, hybrid, inject] = await readAll()
-    expect(dials).toBe(0)
-    expect(fast.stdout).toContain(LOCAL)
-    expect(hybrid.stdout).toContain(LOCAL)
-    expect(inject.status).toBe(0)
-  })
-
-  it('off folder: an explicit --scope contacts no store either (as MCP refuses it)', async () => {
-    mapWork(`    plur: off\n`)
-    await readAll(['--scope', TEAM])
-    expect(dials).toBe(0)
-  })
-
-  it('undecided folder: an unscoped read contacts no store, and local memory still prints', async () => {
-    const [fast, hybrid] = await readAll()
-    expect(dials).toBe(0)
-    expect(fast.stdout).toContain(LOCAL)
-    expect(hybrid.stdout).toContain(LOCAL)
-  })
-
-  it('undecided folder: an explicit --scope is honoured and contacts the store', async () => {
-    await run(['recall', 'okapi-local linker', '--fast', '--scope', TEAM])
-    expect(dials).toBeGreaterThan(0)
-  })
-
-  for (const [form, text] of [
-    ['an unclosed list', (w: string) => `version: 1\nfolders:\n  - path: "${w}"\n    plur: on\n    scope: [unclosed\n`],
-    ['a wrong shape', () => `version: 1\nfolders: "nope"\n`],
-  ] as const) {
-    it(`broken folders.yaml (${form}): no store is contacted, with or without --scope; stderr is truthful`, async () => {
-      writeFileSync(join(store, 'folders.yaml'), text(work))
-      const plain = await readAll()
-      const scoped = await readAll(['--scope', TEAM])
-      expect(dials).toBe(0)
-      expect(plain[0].stdout).toContain(LOCAL)
-      for (const r of [...plain, ...scoped]) {
-        expect(r.stderr).not.toMatch(/paused in every folder/)
-        expect(r.stderr).toMatch(/folders\.yaml/)
-        expect(r.stderr).toMatch(/team memory/i)
-        expect(r.stderr).toMatch(/plur (--path \S+ )?folders repair/)
+  for (const [name, setup] of [
+    ['off folder', () => mapWork(`    plur: off\n`)],
+    ['undecided folder (no terminal)', () => {}],
+    ['broken folders.yaml (an unclosed list)', () => writeFileSync(join(store, 'folders.yaml'), `version: 1\nfolders:\n  - path: "${work}"\n    plur: on\n    scope: [unclosed\n`)],
+    ['broken folders.yaml (a wrong shape)', () => writeFileSync(join(store, 'folders.yaml'), `version: 1\nfolders: "nope"\n`)],
+  ] as Array<[string, () => void]>) {
+    it(`${name}: a read prints no memory and contacts no store, with or without --scope`, async () => {
+      setup()
+      for (const r of [...await readAll(), ...await readAll(['--scope', TEAM])]) {
+        expect(r.status).toBe(1)
+        expect(r.stdout + r.stderr).not.toContain(LOCAL)
+        if (name.startsWith('broken')) {
+          expect(r.stderr).toMatch(/folders\.yaml/)
+          expect(r.stderr).toMatch(/plur (--path \S+ )?folders repair/)
+        }
       }
+      expect(dials).toBe(0)
     })
   }
 
