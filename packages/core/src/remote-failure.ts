@@ -11,7 +11,7 @@
  */
 import { RemoteConfigurationError } from './store/authenticated-fetch.js'
 import {
-  PrivateEngramNotSentError, RemoteAbortedError, RemoteHttpError, RemoteProtocolError, RemoteRequestError,
+  FileStoreEngramNotSentError, PrivateEngramNotSentError, RemoteAbortedError, RemoteHttpError, RemoteProtocolError, RemoteRequestError,
   RemoteTimeoutError, TokenEnvUnsetError,
 } from './store/remote-store.js'
 
@@ -102,7 +102,7 @@ export function classifyRemoteFailure(err: unknown): RemoteFailure {
   if (err instanceof RemoteAbortedError) return { kind: 'cut' }
   if (err instanceof RemoteTimeoutError) return { kind: 'timeout' }
   if (err instanceof RemoteProtocolError) return { kind: 'protocol' }
-  if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError || err instanceof TokenEnvUnsetError || err instanceof PrivateEngramNotSentError) return { kind: 'local' }
+  if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError || err instanceof TokenEnvUnsetError || err instanceof PrivateEngramNotSentError || err instanceof FileStoreEngramNotSentError) return { kind: 'local' }
   return { kind: 'transport' }
 }
 

@@ -771,6 +771,11 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         ...cleanSd,
         _rescoped_from: { id, scope: source.scope, at: now },
       }
+      // The checks above read the row a while ago: its mark counts now.
+      if (!opts.includePrivate && isStoredPrivate((await this._loadCached(this.paths.engrams)).find(e => e.id === id))) {
+        return { id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,
+          error: `Not sent: ${id} was marked private while it was being moved, so it stays on this machine.` }
+      }
       let serverId: string
       try {
         ;({ id: serverId } = await remoteDriver!.appendAndGetServerId(copy))

@@ -1,3 +1,4 @@
+import { isFileStoreRow } from '../store/remote-store.js'
 import { computeContentHash } from '../content-hash.js'
 import { legacyStorePrefix, parseNamespacedId, storePrefix } from '../engrams.js'
 import { queryTimeline } from '../episodes.js'
@@ -259,6 +260,9 @@ Generate an improved version of the procedure that prevents this failure. Return
           })
           if (localResult) return localResult
 
+          // A procedure of a local file store is nobody's on a server: its text
+          // is not offered to one. The failure is still linked below.
+          if (isFileStoreRow(engram, this.config.stores ?? [])) return { engram, episode, evolved: false }
           // Remote routing: the engram lives on a remote store. PATCH the new
           // statement; history stays local.
           let blockedRemote = false
@@ -288,7 +292,7 @@ Generate an improved version of the procedure that prevents this failure. Return
             // The team store's host may also hold personal rows under the same token:
             // act on a bare id only when its row there is in a team scope.
             if (this._remoteOnly && !(await this._remoteRowOwnedByTeam(driver, this._stripRemotePrefix(engramId, entry.scope)))) continue
-            const patched = await driver.patch(serverId, { statement: improved })
+            const patched = await driver.patch(serverId, { statement: improved }, engram)
             if (patched) {
               this._appendHistory({
                 event: 'procedure_evolved',

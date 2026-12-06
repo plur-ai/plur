@@ -7,7 +7,7 @@ import { logger } from '../logger.js'
 import { classifyOutboxFailure, credentialChanged, NEEDS_ACTION_RETRY_MS, OUTBOX_CLAIM_ERROR_PREFIX, recordedFailureKind, summarizeOutbox, type OutboxState, type OutboxSummary } from '../outbox-health.js'
 import { orderBySupersedes } from '../outbox-order.js'
 import { outboxFileProblem } from '../outbox-store.js'
-import { correctsDelivered, freezeBody, frozenBody, recordAttempt, reviseWrite, sameServer, type QueuedWrite } from '../outbox-write.js'
+import { correctsDelivered, freezeBody, holdsMarkedRow, frozenBody, recordAttempt, reviseWrite, sameServer, type QueuedWrite } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
@@ -24,6 +24,19 @@ import { withLock } from '../file-lock.js'
 import { getSyncStatus, sync as gitSync, type SyncRemoteType, type SyncResult, type SyncStatus } from '../sync.js'
 import type { UploadLocalResult } from '../types.js'
 import { OUTBOX_CLAIM_LEASE_MS, OUTBOX_CLAIM_MAX_AGE_MS, OUTBOX_ID_MAP_MAX, OUTBOX_TAKEOVER_MAX_DEPTH, outboxClaimTag, pidAlive, queuedOutboxKeys } from './helpers.js'
+
+/** The newest read of the queued rows, with the stamp of the files it came from. */
+export interface RowsSeen {
+  stamp: string | undefined
+  keys: Map<string, string | undefined>
+  /** Rows that say `private`. */
+  marked: Set<string>
+}
+
+function noteRows(seen: RowsSeen, rows: Engram[]): void {
+  seen.keys = queuedOutboxKeys(rows)
+  seen.marked = new Set(rows.filter(isStoredPrivate).map(e => e.id))
+}
 
 export interface OutboxMethods {
   /** Where breaker/cooldown/unsupported state persists across processes.
@@ -260,7 +273,7 @@ export interface OutboxMethods {
    * have no stamp and are read every time.
    */
   /** @internal */
-  _outboxRowStillQueued(id: string, key: string, seen: { stamp: string | undefined; keys: Map<string, string | undefined> }): Promise<boolean>
+  _outboxRowStillQueued(id: string, key: string, seen: RowsSeen): Promise<boolean>
 
   /**
    * A write's supersedes edges as ids on the server at `url`: mapped ones,
@@ -927,14 +940,14 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     // Stamped BEFORE the load, so the rows are at least as new as the stamp:
     // the re-read after claiming trusts this read while
     // the store file is unchanged.
-    const rowsSeen = { stamp: this._engramsFileStamp(), keys: new Map<string, string | undefined>() }
+    const rowsSeen: RowsSeen = { stamp: this._engramsFileStamp(), keys: new Map(), marked: new Set() }
     let engrams: Engram[] = await this._primaryStore.load()
     if (this._queuedStore?.hasLegacyQueue) {
       await this._withStoreLock(this.paths.engrams, () => this._moveLegacyQueue())
       rowsSeen.stamp = this._engramsFileStamp()
       engrams = await this._primaryStore.load()
     }
-    rowsSeen.keys = queuedOutboxKeys(engrams)
+    noteRows(rowsSeen, engrams)
     now = new Date()
     // A row this process is pushing right now (`_outboxInFlight`: learn()'s
     // immediate push, a concurrent flush) is not ours to push; another
@@ -1124,6 +1137,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         leftToOthers.add(engram.id)
         continue
       }
+      // Marked private since the snapshot: `routeFor` below holds it.
+      if (rowsSeen.marked.has(engram.id)) engram.visibility = 'private'
 
       // A row still owing a retire of an older
       // remote copy is delivered only once that retire is done. Pushing first
@@ -1260,6 +1275,14 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
           + `represented on ${storeEntry.url} and was dropped from the pushed copy. The local record keeps it.`,
         )
       }
+      // The last look, right before the send: the look-ups and waits above
+      // took time, and a cancel or a private mark made meanwhile counts.
+      if (!(await this._outboxRowStillQueued(engram.id, outbox.idempotency_key!, rowsSeen))) { leftToOthers.add(engram.id); continue }
+      if (rowsSeen.marked.has(engram.id)) {
+        engram.visibility = 'private'
+        holdBack(routeFor(engram, outbox) as { skip: 'failed'; warning?: string })
+        continue
+      }
       try {
         // The same key on every retry of this write.
         admittedWrites.set(engram.id, {
@@ -1348,6 +1371,10 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
             // original identity survives; cancellation, rescope and requeue
             // still preserve the fresh row and retire the actual remote copy.
             const admitted = admittedWrites.get(e.id)
+            if (dest && holdsMarkedRow(e, { ...dest, id: localToServer.get(e.id) }, retiredAt)) {
+              expired_warnings.push(`${e.id}: marked private while its text was on the wire. The row stays on this machine, and the copy the server stored is queued for retirement (next flush).`)
+              return true
+            }
             if (admitted && e.scope === admitted.scope && Plur._stillQueuedFor(e, admitted)
               && (e as any).structured_data._outbox.idempotency_key === admitted.key) return false
             const serverId = localToServer.get(e.id)
@@ -1441,16 +1468,18 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     }
   },
 
-  async _outboxRowStillQueued(id: string, key: string, seen: { stamp: string | undefined; keys: Map<string, string | undefined> }): Promise<boolean> {
+  async _outboxRowStillQueued(id: string, key: string, seen: RowsSeen): Promise<boolean> {
     try {
       const stamp = this._engramsFileStamp()
       if (stamp === undefined) {
         const row = (await this._loadTargeted([id])).find(e => e.id === id)
+        if (isStoredPrivate(row)) seen.marked.add(id)
+        else seen.marked.delete(id)
         return row !== undefined && queuedOutboxKeys([row]).get(id) === key
       }
       if (stamp !== seen.stamp) {
         seen.stamp = stamp
-        seen.keys = queuedOutboxKeys(await this._primaryStore.load())
+        noteRows(seen, await this._primaryStore.load())
       }
       return seen.keys.get(id) === key
     } catch (err) {

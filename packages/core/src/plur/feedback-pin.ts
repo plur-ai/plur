@@ -1,3 +1,4 @@
+import { isStoredPrivate } from '../visibility.js'
 import { computeContentHash, isHashable } from '../content-hash.js'
 import { namespaceEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
 import { applyFeedbackSignal, type FeedbackSource } from '../feedback.js'
@@ -12,7 +13,7 @@ import { applyRepairedFields, refusalError, WriteRefusedError, type WriteAdmissi
 import { randomUUID } from 'crypto'
 import { computeRecordHash } from '../session-manifest.js'
 import { resolveScopeTarget, ScopeConflictError } from '../store-resolver.js'
-import { FEEDBACK_SOURCE_CAPABILITY, RemoteStore } from '../store/remote-store.js'
+import { FEEDBACK_SOURCE_CAPABILITY, isFileStoreRow, PrivateEngramNotSentError, RemoteStore } from '../store/remote-store.js'
 import { REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 import { type MutationOutcome } from './types.js'
 
@@ -736,6 +737,8 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       : null
     if (remoteGate && !remoteGate.ok && remoteGate.code !== 'too_long') throw refusalError(remoteGate)
     if (remoteGate?.ok && remoteGate.statement !== updated.statement) updated = { ...updated, statement: remoteGate.statement! }
+    // A row of a local file store is not a server's, whatever its bare id is.
+    if (isFileStoreRow(updated, this.config.stores ?? [])) return null
     for (const entry of walk) {
       // Leak guard: remote-resident, explicit update → THROW on a
       // forbidden hit (no coherent demotion for a remote engram).
@@ -776,11 +779,20 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         if (updated.status === 'retired') {
           try { previous = await driver.getById(serverId) } catch { previous = null }
         }
+        // The text of a private row is not sent. A pin or a status change is,
+        // when the server's own memory has that text already.
+        let sendsText = true
+        if (isStoredPrivate(updated)) {
+          const held = await driver.getById(serverId)
+          if (!held) continue
+          if (held.statement !== updated.statement) throw new PrivateEngramNotSentError(updated.id)
+          sendsText = false
+        }
         const patched = await driver.patch(serverId, {
           pinned: updated.pinned,
           status: updated.status,
-          statement: updated.statement,
-        })
+          ...(sendsText ? { statement: updated.statement } : {}),
+        }, updated)
         // `null` is a 404 — this remote does not hold it, so keep looking.
         if (patched) {
           if (updated.status === 'retired' && previous?.status !== 'retired') {
@@ -800,7 +812,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         }
       } catch (err) {
         // A pin refusal is the answer, never "try the next store" (S3).
-        if (serverId !== updated.id || err instanceof PinDeniedError || err instanceof WriteRefusedError) throw err
+        if (serverId !== updated.id || err instanceof PinDeniedError || err instanceof PrivateEngramNotSentError || err instanceof WriteRefusedError) throw err
         continue
       }
     }

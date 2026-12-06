@@ -10,6 +10,11 @@
   refuses to post one. Each can be told to send it for that one call:
   `plur upload --include-private`, `plur rescope … --include-private`,
   `plur outbox --flush --include-private`.
+- **The private mark counts at the moment of sending.** A memory marked private
+  while the queue is being sent is not sent. If its text was already on its way,
+  the memory stays here and the server's copy is retired. Updating or evolving a
+  memory no longer sends the text of a private one, or of one kept in a local
+  store file, to a team server.
 - **Visibility is stored only when you state it.** A save with no visibility
   writes no `visibility` field; every rule still treats it as private (packs,
   shared sync, provenance). Memories saved by earlier versions all carry

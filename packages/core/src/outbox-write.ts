@@ -9,6 +9,7 @@ import { parseEngramEntry } from './engrams.js'
 import { FAILURE_POLICY, recordFailure, type FailureRecord, type RemoteFailure } from './remote-failure.js'
 import type { Engram } from './schemas/engram.js'
 import { buildWireBody, normalizeEndpointUrl } from './store/remote-store.js'
+import { isStoredPrivate } from './visibility.js'
 
 /** The delivery state on a queued row (`structured_data._outbox`). */
 export interface QueuedWrite extends FailureRecord {
@@ -121,5 +122,18 @@ export function correctsDelivered(row: Engram, sent: { url: string; scope: strin
   write.corrects = { id: sent.id, url: sent.url }
   delete write.unsettled_keys
   delete write.body
+  return true
+}
+
+/**
+ * The row was marked private while its text was on the wire. It stays here,
+ * held in the queue under a new key, and the copy the server just stored is
+ * queued for retirement. False: not marked.
+ */
+export function holdsMarkedRow(row: Engram, sent: { url: string; scope: string; id: string | undefined }, at: string): boolean {
+  const sd = (row as { structured_data?: { _outbox?: QueuedWrite; _retireRemote?: unknown } }).structured_data
+  if (!isStoredPrivate(row) || !sd?._outbox || !sent.id) return false
+  sd._outbox = reviseWrite(sd._outbox, true)
+  sd._retireRemote ??= { target_url: sent.url, target_scope: sent.scope, server_id: sent.id, queued_at: at, last_attempt: '', attempt_count: 0, last_error: '' }
   return true
 }

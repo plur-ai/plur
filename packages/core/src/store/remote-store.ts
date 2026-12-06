@@ -177,6 +177,37 @@ export class PrivateEngramNotSentError extends Error {
 }
 
 /**
+ * Text from a local file store was about to go to a server. Nothing was sent:
+ * such a row belongs to that file, whatever id it shares with a server's.
+ */
+export class FileStoreEngramNotSentError extends Error {
+  constructor(id: string) {
+    super(`Engram ${id} was not sent: it belongs to a local file store, not to this server.`)
+    this.name = 'FileStoreEngramNotSentError'
+  }
+}
+
+/**
+ * A row the loader read from a `stores[].path` file: stamped with a store, and
+ * not as a server's. With `stores`, the stamp must name a configured file store.
+ */
+export function isFileStoreRow(row: unknown, stores?: ReadonlyArray<{ path?: string; scope?: string }>): boolean {
+  const r = row as { _storeScope?: unknown; _fromRemoteStore?: unknown } | null | undefined
+  return typeof r?._storeScope === 'string' && r._fromRemoteStore !== true
+    && (!stores || stores.some(s => !!s.path && s.scope === r._storeScope))
+}
+
+/** The last gate before the wire, for every request that carries a memory's text. */
+function assertMaySend(row: { id?: unknown; visibility?: unknown }, scope: string): void {
+  if (isStoredPrivate(row)) throw new PrivateEngramNotSentError(String(row.id))
+  // A stamp naming this store's own scope is no evidence of a file; the engine, which knows the config, decides that one.
+  if (isFileStoreRow(row) && (row as { _storeScope?: unknown })._storeScope !== scope) throw new FileStoreEngramNotSentError(String(row.id))
+}
+
+/** PATCH fields that say nothing about a memory's content. */
+const PATCH_STATE_FIELDS: ReadonlySet<string> = new Set(['pinned', 'status'])
+
+/**
  * The remote answered a write with a non-2xx status.
  *
  * The status is carried as a field so the outbox can record it and
@@ -1151,7 +1182,7 @@ export class RemoteStore {
     // upload, rescope, the outbox flush) or removes the mark on the user's
     // explicit say-so; this holds if one of them is changed or a new caller
     // forgets. Thrown before any request is built.
-    if (isStoredPrivate(engram)) throw new PrivateEngramNotSentError(engram.id)
+    assertMaySend(engram, this.scope)
     const idempotencyKey = opts?.idempotencyKey
     const body = opts?.body ?? buildWireBody(engram, idempotencyKey)
     const r = await this.fetchBounded(`${this.apiBase}/engrams`, {
@@ -1377,9 +1408,16 @@ export class RemoteStore {
    * Used by setPinned, promote, reportFailure for remote routing.
    * `structured_data` is left out, as in append: it holds PLUR's bookkeeping
    * and extension slots, which stay on this machine.
+   *
+   * @param row the local row the text comes from. Text of a private row, or of
+   *   one read from a file store, is refused before any request.
    */
-  async patch(id: string, changes: Partial<Engram>): Promise<Engram | null> {
+  async patch(id: string, changes: Partial<Engram>, row?: Engram): Promise<Engram | null> {
     const { structured_data: _local, ...updates } = changes
+    if (Object.entries(updates).some(([k, v]) => v !== undefined && !PATCH_STATE_FIELDS.has(k))) {
+      assertMaySend({ ...updates, id }, this.scope)
+      if (row) assertMaySend(row, this.scope)
+    }
     const r = await this.fetchBounded(`${this.apiBase}/engrams/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: this.headers({ 'Content-Type': 'application/json' }),

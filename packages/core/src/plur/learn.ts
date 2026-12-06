@@ -19,7 +19,8 @@ import { type ScopeSource } from '../scope-routing.js'
 import { isSharedScope } from '../scope-util.js'
 import type { SecretMatch } from '../secrets.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
-import { correctsDelivered, freezeBody, recordAttempt, type QueuedWrite } from '../outbox-write.js'
+import type { RowsSeen } from './outbox.js'
+import { correctsDelivered, freezeBody, holdsMarkedRow, recordAttempt, type QueuedWrite } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY } from '../remote-failure.js'
 import { normalizeEndpointUrl, RemoteAbortedError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
 import { autoSummary } from '../summary.js'
@@ -363,6 +364,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         await this._syncIndex()
 
         const body = write?.body
+        const rowsSeen: RowsSeen = { stamp: this._engramsFileStamp(), keys: new Map([[engram.id, pushKey]]), marked: new Set() }
         // Fire-and-forget push, started only after the local write commits (a transactional store would otherwise
         // hand over a dead connection). Push failure and local cleanup failure are caught SEPARATELY, so a cleanup
         // error is never recorded as a failed push (that would duplicate on retry). The trailing `.catch()` is
@@ -373,6 +375,11 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
             // One pusher per entry: a flush that started
             // between the local write and this push must not POST it too.
             if (this._claimOutboxEntry(engram.id, () => pushKey).status === 'busy') return
+            // Forgotten, moved or marked private since the save: not sent.
+            if (write && (!(await this._outboxRowStillQueued(engram.id, pushKey, rowsSeen)) || rowsSeen.marked.has(engram.id))) {
+              this._releaseOutboxClaim(engram.id)
+              return
+            }
             let pushed = false
             // Keep the id the server assigned — if a forget/rescope
             // cancels the delivery while this POST is on the wire, the accepted
@@ -426,6 +433,10 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                 // but for a store that has not received it. Deleting the row in
                 // either case loses a decision; keep it and say so.
                 const pushedTarget = storeEntry ? { url: storeEntry.url!, scope } : undefined
+                if (idx !== -1 && pushedTarget && holdsMarkedRow(fresh[idx], { ...pushedTarget, id: serverId }, now)) {
+                  await this._updateEngrams(fresh, [fresh[idx]])
+                  return
+                }
                 // Edited during the push: the edit stays queued, as a correction
                 // of the version the server just stored.
                 if (idx !== -1 && pushedTarget && (fresh[idx] as any).structured_data?._outbox?.idempotency_key !== pushKey
