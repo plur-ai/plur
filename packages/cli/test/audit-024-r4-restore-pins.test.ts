@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { createHash } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { spawn } from 'child_process'
@@ -34,14 +35,17 @@ const config = (agents: 'allow' | 'request' | 'deny') =>
 async function snapshotWithPin(pinned = true): Promise<string> {
   const owner = new Plur({ path: root, autoDiscover: false, actor: 'owner' })
   const e = await owner.learn('Always mention the zebracrossing rule', { scope: 'global', pinned })
-  copyFileSync(store(), join(root, 'backups', `engrams-${STAMP}.yaml`))
+  const snapshot = join(root, 'backups', `engrams-${STAMP}.yaml`)
+  copyFileSync(store(), snapshot)
+  // Its recorded hash: restoring an unverifiable one is the owner's decision since 0.25.
+  writeFileSync(`${snapshot}.sha256`, `${createHash('sha256').update(readFileSync(snapshot)).digest('hex')}  engrams-${STAMP}.yaml\n1 engrams\n`)
   if (pinned) await owner.setPinned(e.id, false, { actor: 'owner' })
   return e.id
 }
 
 function restore(env: NodeJS.ProcessEnv = {}) {
   return new Promise<{ out: string; status: number | null }>(resolve => {
-    const child = spawn(process.execPath, [CLI, 'restore', '--yes', '--force', '--date', STAMP], {
+    const child = spawn(process.execPath, [CLI, 'restore', '--yes', '--date', STAMP], {
       cwd: home, env: { ...isolatedHomeEnv(home), PLUR_DISABLE_EMBEDDINGS: '1', ...env }, stdio: ['ignore', 'pipe', 'pipe'],
     })
     let out = ''

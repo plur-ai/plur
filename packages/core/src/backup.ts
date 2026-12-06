@@ -15,8 +15,9 @@ import * as yaml from 'js-yaml'
 import { parseEngramEntry } from './engrams.js'
 import { logger } from './logger.js'
 import { atomicWrite } from './atomic-write.js'
-import { withLock } from './file-lock.js'
 import { storeFileMode } from './sync.js'
+
+export { planRestore, restoreBackup, type RestorePlan, type RestoreResult } from './restore.js'
 
 /** Directory under the plur root holding snapshots and their state. */
 export const BACKUP_DIR = 'backups'
@@ -141,7 +142,7 @@ export function validateStore(filePath: string, lastGoodCount?: number): StoreVa
   return validateStoreBytes(raw, lastGoodCount)
 }
 
-function validateStoreBytes(raw: Buffer, lastGoodCount?: number): StoreValidity {
+export function validateStoreBytes(raw: Buffer, lastGoodCount?: number): StoreValidity {
   const failures: string[] = []
   const reasons: string[] = []
   if (raw.length === 0) {
@@ -444,193 +445,6 @@ function isoWeek(d: Date): string {
   const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1))
   const week = Math.ceil(((t.getTime() - yearStart.getTime()) / 86400000 + 1) / 7)
   return `${t.getUTCFullYear()}-W${week}`
-}
-
-export interface RestorePlan {
-  backup: BackupEntry
-  validity: StoreValidity
-  /** sha256 of the backup as it is on disk right now. */
-  actualSha256: string
-  /** True when the sidecar hash matches the bytes. */
-  integrityOk: boolean
-  /** Engram ids present in the CURRENT store but absent from the backup — restoring loses these. */
-  wouldLose: string[]
-  /** Engram ids the history log records as created (`engram_created`) after the
-   *  backup's instant, not retired since, and absent from the backup. */
-  unrecoverable: string[]
-}
-
-/**
- * Work out what restoring a given snapshot would actually do, without doing it.
- *
- * A restore is itself a whole-corpus overwrite, so it must be at least as
- * careful as a write: verify the backup independently, and NAME what the user is about to
- * lose rather than rolling them back silently.
- */
-export function planRestore(root: string, storePath: string, stamp?: string): RestorePlan {
-  return readRestoreSnapshot(root, storePath, stamp).plan
-}
-
-function readRestoreSnapshot(root: string, storePath: string, stamp?: string): { plan: RestorePlan; bytes: Buffer } {
-  const all = listBackups(root)
-  if (all.length === 0) throw new Error(`[plur] no backups found in ${path.join(root, BACKUP_DIR)}`)
-  const backup = stamp ? all.find(b => b.stamp === stamp) : all[0]
-  if (!backup) throw new Error(`[plur] no backup for ${stamp}. Available: ${all.map(b => b.stamp).join(', ')}`)
-
-  const bytes = fs.readFileSync(backup.path)
-  const actualSha256 = sha256(bytes)
-  const integrityOk = backup.sha256 === undefined ? false : backup.sha256 === actualSha256
-  // No lastGoodCount here on purpose: the question is whether the BACKUP is
-  // internally sound, not whether it matches today's (possibly ruined) corpus.
-  const validity = validateStoreBytes(bytes)
-
-  const backupIds = new Set(idsFromBytes(bytes))
-  const currentIds = idsIn(storePath)
-  const wouldLose = currentIds.filter(id => !backupIds.has(id))
-
-  return { bytes, plan: {
-    backup,
-    validity,
-    actualSha256,
-    integrityOk,
-    wouldLose,
-    // Compare against the snapshot's INSTANT where known. Falling back to the
-    // end of its day (sidecar without `taken_at`) under-reports rather than
-    // inventing losses.
-    unrecoverable: idsCreatedAfter(root, backup.takenAt ?? `${backup.stamp}T23:59:59.999Z`)
-      .filter(id => !backupIds.has(id)),
-  } }
-}
-
-function idsIn(filePath: string): string[] {
-  try {
-    return idsFromBytes(fs.readFileSync(filePath))
-  } catch { return [] }
-}
-
-function idsFromBytes(bytes: Buffer): string[] {
-  try {
-    const doc: any = yaml.load(bytes.toString('utf8'))
-    if (!doc || !Array.isArray(doc.engrams)) return []
-    return doc.engrams.map((e: any) => e?.id).filter((id: unknown): id is string => typeof id === 'string')
-  } catch {
-    return []
-  }
-}
-
-/**
- * Engram ids the append-only history records as created (`engram_created`) after
- * `since` (full ISO instant, compared lexically) and not retired since. History
- * JSONL loses no lines under concurrency, so it names what a same-day restore loses.
- */
-/** Canonical engram id shape (schemas/engram.ts: `^(ENG|ABS|META)-[A-Za-z0-9-]+$`). */
-const ENGRAM_ID = /^(?:ENG|ABS|META)-[A-Za-z0-9-]+$/
-
-function idsCreatedAfter(root: string, since: string): string[] {
-  const dir = path.join(root, 'history')
-  if (!fs.existsSync(dir)) return []
-  const ids: string[] = []
-  const retired = new Set<string>()
-  for (const name of fs.readdirSync(dir)) {
-    if (!name.endsWith('.jsonl')) continue
-    let lines: string[]
-    try {
-      lines = fs.readFileSync(path.join(dir, name), 'utf8').split('\n')
-    } catch { continue }
-    for (const line of lines) {
-      if (!line.trim()) continue
-      try {
-        const ev = JSON.parse(line)
-        if (typeof ev?.timestamp !== 'string' || ev.timestamp <= since) continue
-        // Engram ids only: co_injection rows put an injection id (INJ-…) in
-        // `engram_id` and session-level events put ''. Naming those as
-        // "engrams this restore loses" would be a false alarm.
-        if (typeof ev?.engram_id !== 'string' || !ENGRAM_ID.test(ev.engram_id)) continue
-        // CREATED only, minus later retirements.
-        // Feedback, updates or injections of an engram that predates the
-        // snapshot do not make it "created after" it, and an engram created and
-        // then retired after the snapshot is not something a restore loses.
-        if (ev.event === 'engram_created') ids.push(ev.engram_id)
-        else if (ev.event === 'engram_retired') retired.add(ev.engram_id)
-      } catch { /* a partial trailing line is expected in an append-only log */ }
-    }
-  }
-  return [...new Set(ids)].filter(id => !retired.has(id))
-}
-
-export interface RestoreResult extends RestorePlan {
-  restored: true
-  /** Where the pre-restore store was moved, so a mistaken restore is itself reversible. */
-  supersededPath: string
-}
-
-/**
- * Restore a snapshot over the live store.
- *
- * Refuses unless the backup verifies, unless `force` is set. The current store
- * is never deleted — it is moved aside first, because a restore performed on a
- * wrong assumption must not be the end of the line.
- */
-export function restoreBackup(
-  root: string,
-  storePath: string,
-  opts: { stamp?: string; force?: boolean } = {},
-): RestoreResult {
-  // Under the store lock (a concurrent commit would land in NEITHER file) and atomic
-  // (a partial corpus is refused). `withLock` shares the `<path>.lock` protocol with
-  // `withAsyncLock`, so a CLI restore waits for an MCP server. Planning and refusal
-  // checks run inside the lock too, against the exact corpus being replaced.
-  let plan!: RestorePlan
-  const superseded = `${storePath}.superseded-${Date.now()}-${randomUUID()}`
-  withLock(storePath, () => {
-    const snapshot = readRestoreSnapshot(root, storePath, opts.stamp)
-    plan = snapshot.plan
-    if (!opts.force) {
-      const problems: string[] = []
-      if (!plan.validity.ok) problems.push(...plan.validity.reasons)
-      if (!plan.integrityOk) {
-        problems.push(
-          plan.backup.sha256 === undefined
-            ? 'no sha256 sidecar — cannot verify the backup is intact'
-            : 'sha256 does not match the sidecar — the backup itself is damaged',
-        )
-      }
-      if (problems.length > 0) {
-        throw new Error(
-          `[plur] refusing to restore ${plan.backup.path}: ${problems.join('; ')}.\n` +
-          `Restoring is a whole-corpus overwrite; doing it from a backup that does not verify would ` +
-          `replace a damaged store with a differently damaged one.\n` +
-          `Pass force to override if you have inspected the file yourself.`,
-        )
-      }
-    }
-    if (fs.existsSync(storePath)) {
-      // Same mode as the store it copies: it holds the whole corpus,
-      // including scope:local engrams.
-      atomicWrite(superseded, fs.readFileSync(storePath), { mode: storeFileMode(storePath) })
-    }
-    // tmp + fsync + rename, rather than truncating the live file in place.
-    atomicWrite(storePath, snapshot.bytes)
-    // A restore is a PLUR write: record its count so the backup gate does not
-    // read the (often smaller) restored corpus as a truncation.
-    if (typeof plan.validity.count === 'number') recordLastWritten(storePath, plan.validity.count)
-  })
-
-  if (plan.wouldLose.length > 0) {
-    logger.warning(
-      `[plur:restore] ${plan.wouldLose.length} engram(s) present before the restore are not in this ` +
-      `backup: ${plan.wouldLose.slice(0, 10).join(', ')}${plan.wouldLose.length > 10 ? ', …' : ''}. ` +
-      `The pre-restore store was kept at ${superseded}.`,
-    )
-  }
-  if (plan.unrecoverable.length > 0) {
-    logger.warning(
-      `[plur:restore] history records ${plan.unrecoverable.length} engram(s) created after this ` +
-      `backup that it does not contain: ${plan.unrecoverable.slice(0, 10).join(', ')}` +
-      `${plan.unrecoverable.length > 10 ? ', …' : ''}.`,
-    )
-  }
-  return { ...plan, restored: true, supersededPath: superseded }
 }
 
 /** Test seam — forget which roots this process has snapshotted. */

@@ -9,7 +9,7 @@
 import type { GlobalFlags } from '../plur.js'
 import { readFileSync } from 'fs'
 import yaml from 'js-yaml'
-import { detectPlurStorage, listBackups, loadConfig, pinDecision, planRestore, restoreBackup, resolveFolderPolicy, RemoteOnlyWriteError, type PinActor } from '@plur-ai/core'
+import { detectPlurStorage, listBackups, loadConfig, pinDecision, planRestore, restoreBackup, restoreFolderRefusal, checkOwnerTerminal, confirmOwner, resolveFolderPolicy, RemoteOnlyWriteError, type PinActor, type RestorePlan } from '@plur-ai/core'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
 
@@ -34,6 +34,23 @@ export function restorePutsPinsBack(snapshot: string, current: string): number {
   return [...livePinIds(snapshot)].filter(id => !now.has(id)).length
 }
 
+/** Memories forgotten since the snapshot, as lines to read before deciding. Only the owner's terminal shows their text. */
+function forgottenLines(plan: RestorePlan): string[] {
+  const n = plan.forgotten.length
+  if (n === 0) return []
+  const text = checkOwnerTerminal({ what: 'plur restore' }).ok
+  return [
+    `${n} memor${n === 1 ? 'y' : 'ies'} in this snapshot ${n === 1 ? 'was' : 'were'} forgotten since:`,
+    ...plan.forgotten.slice(0, 20).map(f => `  ${f.id}${text ? `  ${f.statement.replace(/\s+/g, ' ').slice(0, 70)}` : ''}`),
+    ...(n > 20 ? [`  … and ${n - 20} more`] : []),
+  ]
+}
+
+/** A forgotten memory's text is not printed for a program to read. */
+const withoutForgotten = <T extends RestorePlan>(plan: T) => ({ ...plan, forgotten: plan.forgotten.map(({ statement: _text, ...f }) => f) })
+
+const verifies = (plan: RestorePlan) => plan.integrityOk && plan.validity.ok
+
 function usage(): never {
   exit(1, [
     'Usage:',
@@ -42,7 +59,10 @@ function usage(): never {
     '  plur restore --yes [--date <D>]     Actually restore',
     '',
     'Options:',
-    '  --force   Restore even if the snapshot fails verification (inspect it first)',
+    '  --keep-forgotten        Memories forgotten since the snapshot stay forgotten (no question)',
+    '  --bring-back-forgotten  Bring them back (asks you at a terminal)',
+    '  --queue                 Also put back the queued team saves of that day that were never sent',
+    '  --force                 Restore a snapshot that fails verification (asks you at a terminal; inspect it first)',
   ].join('\n'))
 }
 
@@ -57,6 +77,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let list = false
   let confirm = false
   let force = false
+  let keepForgotten = false
+  let bringBack = false
+  let queue = false
   let date: string | undefined
 
   for (let i = 0; i < args.length; i++) {
@@ -64,9 +87,19 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     if (arg === '--list') list = true
     else if (arg === '--yes') confirm = true
     else if (arg === '--force') force = true
+    else if (arg === '--keep-forgotten') keepForgotten = true
+    else if (arg === '--bring-back-forgotten') bringBack = true
+    else if (arg === '--queue') queue = true
     else if (arg === '--date' && i + 1 < args.length) date = args[++i]
     else if (arg === '--help' || arg === '-h') usage()
     else usage()
+  }
+
+  if (keepForgotten && bringBack) return exit(1, '--keep-forgotten and --bring-back-forgotten exclude each other.')
+
+  // Where memory is off, not even the list is read.
+  if (restoreFolderRefusal(root) === 'off') {
+    return exit(1, `Memory is off in this folder (${process.cwd()}), so plur restore does nothing here. Run it from another folder.`)
   }
 
   // A remote-only folder never uses the personal store: restoring it from
@@ -103,7 +136,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (!confirm) {
-    if (shouldOutputJson(flags)) return outputJson({ dry_run: true, ...plan })
+    if (shouldOutputJson(flags)) return outputJson({ dry_run: true, ...withoutForgotten(plan) })
     const lines = [
       `Would restore: ${plan.backup.path}`,
       `  taken:     ${plan.backup.stamp}`,
@@ -126,8 +159,35 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
         ...plan.unrecoverable.slice(0, 20).map(id => `  ${id}`),
       )
     }
+    if (plan.forgotten.length > 0) lines.push('', ...forgottenLines(plan), 'They stay forgotten unless you bring them back.')
+    if (plan.queued.length > 0) lines.push('', `${plan.queued.length} team save(s) were queued that day and nothing shows them as sent or cancelled. --queue puts them back in the queue.`)
     lines.push('', 'Nothing has been changed. Re-run with --yes to restore.')
     return outputText(lines.join('\n'))
+  }
+
+  // Only the owner overrides a failed check, or brings a forgotten memory back.
+  if (force && !verifies(plan)) {
+    const answer = await confirmOwner({
+      what: `Restoring ${plan.backup.path} although it fails verification`,
+      question: `${plan.backup.path} fails verification: ${[...(plan.integrityOk ? [] : ['its bytes do not match the recorded hash']), ...plan.validity.reasons].join('; ')}.\nRestore it anyway? Type "yes": `,
+    })
+    if (!answer.confirmed) return exit(1, answer.reason === 'refused' ? answer.refusal.message : 'Not restored. Nothing was changed.')
+  }
+  if (plan.forgotten.length > 0 && !keepForgotten) {
+    const listed = forgottenLines(plan).join('\n')
+    const what = 'Bringing back forgotten memories'
+    const terminal = checkOwnerTerminal({ what })
+    if (!terminal.ok) {
+      return exit(1, `${listed}\n${bringBack ? `${terminal.message}\n` : ''}Nothing was changed. To restore and leave them forgotten, add --keep-forgotten.`)
+    }
+    const answer = await confirmOwner({ what, question: `${listed}\nBring them back too? Type "yes"; anything else restores the rest and leaves them forgotten: ` })
+    bringBack = answer.confirmed
+  }
+  if (plan.queued.length > 0 && !queue && checkOwnerTerminal({ what: 'plur restore' }).ok) {
+    const answer = await confirmOwner({
+      what: 'plur restore', question: `${plan.queued.length} team save(s) were queued that day and nothing shows them as sent or cancelled.\nPut them back in the queue? Type "yes": `,
+    })
+    queue = answer.confirmed
   }
 
   // A restore that pins engrams again asks what an undo that puts pins back
@@ -140,8 +200,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   try {
-    const result = restoreBackup(root, storePath, { stamp: date, force })
-    if (shouldOutputJson(flags)) return outputJson(result)
+    const result = restoreBackup(root, storePath, {
+      // The snapshot that was shown and confirmed, also when a newer one is taken meanwhile.
+      stamp: plan.backup.stamp, force, queue, bringBack: bringBack ? plan.forgotten.map(f => f.id) : [],
+    })
+    if (shouldOutputJson(flags)) return outputJson(withoutForgotten(result))
     outputText(
       [
         `Restored ${result.backup.path} (${result.validity.count} engrams).`,
@@ -149,6 +212,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
         ...(result.wouldLose.length > 0
           ? [`${result.wouldLose.length} engram(s) from the previous store are not in this snapshot — see that file.`]
           : []),
+        ...(result.forgotten.length > 0 ? [`${result.forgotten.length} memor${result.forgotten.length === 1 ? 'y' : 'ies'} forgotten since the snapshot: ${bringBack ? 'brought back' : 'still forgotten'}.`] : []),
+        ...(result.requeued > 0 ? [`${result.requeued} team save(s) put back in the queue. \`plur outbox\` lists them.`] : []),
       ].join('\n'),
     )
   } catch (err) {

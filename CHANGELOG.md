@@ -59,6 +59,13 @@
   migration recomputes the stored hashes; memories and their texts do not
   change. A PLUR 0.24 process on the same store keeps working. Until it is
   upgraded it may save a rule with such a sign a second time.
+- **`plur restore` is safer.** It does nothing in a folder where memory is off.
+  A snapshot that fails its check is restored only when you confirm it at a
+  terminal (`--force` alone no longer does it). Memories forgotten since the
+  snapshot are listed and stay forgotten unless you say otherwise; a script
+  passes `--keep-forgotten`. The team saves queued that day can be put back
+  (`--queue`), without those already sent. Search, `plur verify` and the
+  schema version follow the restored store.
 - **`engram_count` is the number of memories on this machine**, in
   `plur_status`, `plur status` and `status()`. Rows cached from team servers
   are in `remote_cached_engram_count` (#1827).

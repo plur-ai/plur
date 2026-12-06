@@ -225,7 +225,7 @@ anchors:
     kind: guarantee
     rule: A backup failure never makes the triggering write fail, and a store that fails the gate is reported.
     none: no test makes the snapshot itself throw and checks the write still succeeds
-  packages/core/src/backup.ts#plan:
+  packages/core/src/restore.ts#plan:
     kind: guarantee
     rule: A restore runs under the store lock and replaces the store atomically, refusing a backup that does not verify.
     tests:
@@ -234,12 +234,15 @@ anchors:
   packages/core/src/backup.ts#recordLastWritten:
     kind: note
     why: Describes a best-effort bookkeeping helper that swallows its own errors; no user-facing rule.
-  packages/core/src/backup.ts#restoreBackup:
+  packages/core/src/restore.ts#restoreBackup:
     kind: guarantee
     rule: >-
-      A restore is refused unless the backup verifies (unless forced), and the current store is moved aside, never
-      deleted.
+      A restore is refused from a folder where memory is off or remote-only, and unless the backup verifies (unless
+      forced); the current store is kept aside, never deleted; a memory forgotten since the snapshot stays forgotten
+      unless it is named.
     tests:
+      - packages/core/test/restore.test.ts::from a folder where memory is off or remote-only, also with force
+      - packages/core/test/restore.test.ts::is listed, and stays forgotten
       - packages/core/test/backup.test.ts::restores and keeps the pre-restore store aside
       - packages/core/test/backup.test.ts::refuses to restore a backup whose bytes do not match its sidecar
   packages/core/src/backup.ts#sameDay:
@@ -1900,3 +1903,8 @@ anchors:
   packages/core/src/store-upkeep.ts#migrationsWouldChange:
     kind: note
     why: Explains why a store this version created counts as up to date although nobody ran a migration.
+  packages/core/src/restore.ts#restoreFolderRefusal:
+    kind: guarantee
+    rule: A store is not restored from a folder where memory is off or remote-only; a folder map that cannot be read does not block a recovery.
+    tests:
+      - packages/core/test/restore.test.ts::from a folder where memory is off or remote-only, also with force
