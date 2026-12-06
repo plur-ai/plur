@@ -370,6 +370,9 @@
   - `@plur-ai/core/shell` exports the functions (`shellArg`, `plurCommand`,
     `escapedText`). `folderQuoted` is removed from `@plur-ai/core`; use
     `shellArg`, which returns null instead of a best-effort string.
+- **A long pasted line no longer stalls learning from your messages.** A 1 MiB
+  sentence took minutes in the "X, not Y" check; sentences over 2,000
+  characters are now skipped (#1619).
 
 ### Changes
 
