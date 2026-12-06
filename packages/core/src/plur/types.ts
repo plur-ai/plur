@@ -15,6 +15,8 @@ export interface IngestOptions {
   extract_only?: boolean
   scope?: string
   domain?: string
+  /** Visibility of every saved candidate, as on `learn`. */
+  visibility?: 'private' | 'public' | 'template'
 }
 
 

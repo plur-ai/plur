@@ -195,6 +195,7 @@ function importContext(record: ImportRecord, scope: string | undefined, opts: Ru
   if (record.valid_from) context.valid_from = record.valid_from.slice(0, 10)
   if (record.valid_until) context.valid_until = record.valid_until.slice(0, 10)
   if (record.pinned) context.pinned = true
+  if (record.visibility === 'private') context.visibility = 'private'
   if (opts.actor) context.actor = opts.actor
   return context
 }

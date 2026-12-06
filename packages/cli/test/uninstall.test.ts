@@ -15,10 +15,16 @@ import { ptyAvailable, runInPty } from './helpers/pty.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 let root: string, home: string, project: string
+const memoryOn = (store: string) => {
+  mkdirSync(store, { recursive: true })
+  writeFileSync(join(store, 'folders.yaml'), JSON.stringify({ version: 1, folders: [{ path: home, plur: 'on' }] }))
+}
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'plur-uninst-')))
   home = join(root, 'home'); project = join(home, 'work', 'app')
   mkdirSync(project, { recursive: true })
+  // Memory commands refuse in an undecided folder.
+  memoryOn(join(home, '.plur'))
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
@@ -240,6 +246,7 @@ describe('--purge-data', { timeout: 120_000 }, () => {
   it.skipIf(!ptyAvailable)('a store in a folder of its own choosing: files that are not PLUR\'s stay', async () => {
     const other = join(root, 'shared')
     put(join(other, 'thesis.txt'), 'mine')
+    memoryOn(other)
     cli(['--path', other, 'learn', 'kept elsewhere'])
     const r = await ask('yes', ['--path', other])
     expect(r.status).toBe(0)
@@ -251,7 +258,7 @@ describe('--purge-data', { timeout: 120_000 }, () => {
   it.skipIf(!ptyAvailable)('a ~/.plur that is a symlink: the memories behind it are deleted, not only the link', async () => {
     const real = join(root, 'dotplur')
     rmSync(store(), { recursive: true })
-    mkdirSync(real); symlinkSync(real, store())
+    memoryOn(real); symlinkSync(real, store())
     cli(['learn', 'behind a link'])
     expect(statSync(join(real, 'engrams.yaml')).size).toBeGreaterThan(0)
     expect((await ask('yes')).status).toBe(0)

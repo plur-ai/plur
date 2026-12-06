@@ -164,5 +164,6 @@ export function mapRow(row: Record<string, unknown>, mapping?: FieldMapping): Im
   const validUntil = str(get('valid_until'))
   if (validUntil) record.valid_until = validUntil
   if (pinnedRaw === true || pinnedRaw === 1 || pinnedRaw === '1' || pinnedRaw === 'true') record.pinned = true
+  if (str(get('visibility'))?.toLowerCase() === 'private') record.visibility = 'private'
   return record
 }

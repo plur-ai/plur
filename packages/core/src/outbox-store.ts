@@ -33,6 +33,7 @@ import { appendHistory, readHistoryForEngram } from './history.js'
 import { logger } from './logger.js'
 import type { Engram } from './schemas/engram.js'
 import type { SaveOptions } from './store/primary-store.js'
+import { withdrawSent, type QueuedWrite } from './outbox-write.js'
 import { normalizeEndpointUrl } from './store/remote-store.js'
 import { YamlPrimaryStore } from './store/yaml-primary-store.js'
 import { isStoredPrivate } from './visibility.js'
@@ -134,7 +135,7 @@ function readQueue(path: string): QueueFile {
   }
 }
 
-function writeQueue(path: string, queue: QueueFile): void {
+function writeQueue(path: string, queue: QueueFile, engramsPath: string): void {
   // atomicWrite keeps an existing file's mode: tighten one somebody opened up.
   if (_atomicWriteAcl.platform !== 'win32' && fs.existsSync(path)) {
     try { fs.chmodSync(path, 0o600) } catch { /* the write still lands; the mode stays as it was */ }
@@ -142,7 +143,7 @@ function writeQueue(path: string, queue: QueueFile): void {
   atomicWrite(path, yaml.dump(
     { version: 1, entries: queue.entries, ...(queue.delivered.length > 0 ? { delivered: queue.delivered } : {}) },
     { lineWidth: 120, noRefs: true, quotingType: '"' },
-  ), { mode: 0o600 })
+  ), { mode: 0o600, lockedBy: engramsPath })
 }
 
 /** Why this machine's queue file cannot be read, or undefined. While set, its writes are neither listed nor sent, and the file is not touched. */
@@ -414,6 +415,19 @@ export class QueuedYamlStore extends YamlPrimaryStore {
           `Nothing was written. Repair the file, or move it away to start an empty queue.`)
       }
       const renamed = new Map((this.last?.renames ?? []).map(r => [r.from, r.to]))
+      // A queued write that leaves for any other reason than delivery, or turns
+      // into one for another place, may have been sent: what a server may hold
+      // of it is removed there.
+      for (const entry of disk.entries) {
+        const id = renamed.get(entry?.id) ?? entry?.id
+        if (entry?.op !== 'push' || !this.last?.shown.has(`push:${entry.id}`) || !present.has(id)) continue
+        const now = wanted.get(`push:${id}`)
+        const before = markerFor(entry) as unknown as QueuedWrite
+        if (now && (now.key === before.idempotency_key || now.target?.scope === before.target_scope)) continue
+        const row = engrams.find(e => e.id === id)!
+        const sd: Record<string, unknown> = { _retireRemote: markersOf(row)._retireRemote }
+        if (withdrawSent(sd, before, new Date().toISOString())) wanted.set(`retire:${id}`, entryFor('retire', row, sd._retireRemote as Marker))
+      }
       const next: QueueEntry[] = []
       const leaving: QueueEntry[] = []
       const delivered = [...disk.delivered]
@@ -434,7 +448,7 @@ export class QueuedYamlStore extends YamlPrimaryStore {
       const changed = JSON.stringify(target) !== JSON.stringify({ entries: disk.entries, delivered: disk.delivered })
 
       // First the queue, still holding what is about to leave it; then the store; then the queue without it.
-      if (changed) writeQueue(queuePath, leaving.length > 0 ? { ...target, entries: [...next, ...leaving] } : target)
+      if (changed) writeQueue(queuePath, leaving.length > 0 ? { ...target, entries: [...next, ...leaving] } : target, this.location)
       const left = [...moved, ...(this.last?.superseded ?? [])]
       if (left.length > 0 && !opts?.allowShrink) {
         // These rows are in the queue, or were delivered from it: not a loss.
@@ -443,7 +457,7 @@ export class QueuedYamlStore extends YamlPrimaryStore {
       } else {
         saveEngrams(this.location, stored, opts)
       }
-      if (leaving.length > 0) writeQueue(queuePath, target)
+      if (leaving.length > 0) writeQueue(queuePath, target, this.location)
 
       const root = dirname(this.location)
       if (basename(this.location) === 'engrams.yaml' && fs.existsSync(join(root, 'history'))) {

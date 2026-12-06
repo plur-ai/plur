@@ -123,8 +123,9 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     // under. The project's remote settings are passed so team memory reaches
     // Antigravity; the helper applies the trust gate with the capability.
     const projectRemote = resolveProjectRemote(plur, workspace ?? process.cwd())
-    // With a workspace, the session scope is the folder policy's.
-    const projectConfig = policy ? sessionSettings(policy, projectRemote.config) : projectRemote.config
+    // The session scope is the folder policy's. Without a workspace there is
+    // none: a .plur.yaml near the hooks folder is nobody's decision.
+    const projectConfig = policy ? sessionSettings(policy, projectRemote.config) : {}
     // Pins with EVERY block (#2001): Antigravity keeps only the last
     // ephemeral message, so the previous turn's copy of the pins is gone when
     // this one is built. Once-per-context would leave the model without them.

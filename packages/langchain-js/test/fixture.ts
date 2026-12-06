@@ -6,12 +6,22 @@ import { fakeModel } from '@langchain/core/testing'
 import { Plur, type FolderChange } from '@plur-ai/core'
 import { onTestFinished, vi } from 'vitest'
 
-/** A temporary PLUR home whose folder map decides about the folder the tests run in. */
+/**
+ * A temporary PLUR home whose folder map decides about the folder the tests
+ * run in. With null, the test runs in a folder nobody decided about (the test
+ * setup starts in one that a marker file turns on).
+ */
 export function tempStore(decision: FolderChange | null = { mode: 'on' }) {
   const plurPath = mkdtempSync(join(tmpdir(), 'plur-langchain-'))
   onTestFinished(() => rmSync(plurPath, { recursive: true, force: true }))
   const plur = new Plur({ path: plurPath, autoDiscover: false })
   if (decision) plur.setFolder(process.cwd(), decision)
+  else {
+    const before = process.cwd()
+    const undecided = mkdtempSync(join(tmpdir(), 'plur-langchain-undecided-'))
+    process.chdir(undecided)
+    onTestFinished(() => { process.chdir(before); rmSync(undecided, { recursive: true, force: true }) })
+  }
   return { plurPath, plur }
 }
 

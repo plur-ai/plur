@@ -42,6 +42,14 @@ describe('the memory tools and extensions', () => {
     expect(held.warning).toContain('review')
   })
 
+  it('with one session open, a save that names no session is counted in its receipt', async () => {
+    const plur = engine({ beforeWrite: () => ({ allow: false, reason: 'no' }) })
+    const { session_id } = await call(plur, 'plur_session_start', { task: 'otters' })
+    await expect(call(plur, 'plur_learn', { statement: 'Refused fact about otters', scope: 'global' })).rejects.toThrow()
+    expect((await call(plur, 'plur_receipt', {})).extensions.gate.refused).toBe(1)
+    await call(plur, 'plur_session_end', { session_id, summary: 'done' })
+  })
+
   it('a withheld memory is not handed over by id, can still be forgotten by search, and the receipt counts it', async () => {
     const { id } = await engine().learn('Secret plan about walruses', { scope: 'global' })
     const plur = engine({ filterServed: items => ({ remove: items.map(i => i.id) }), afterServe: () => ({ data: { tier: 'fast' } }) })

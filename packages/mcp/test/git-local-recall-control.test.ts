@@ -11,7 +11,7 @@ import { StubServer } from '../../core/test/helpers/stub-server.js'
 const cleanups: Array<() => void | Promise<void>> = []
 afterEach(async () => { for (const cleanup of cleanups.reverse()) await cleanup(); cleanups.length = 0 })
 
-it('successfully recalls locally for an unmatched editor root while the explicit always-dial control reaches the server', async () => {
+it('successfully recalls locally for an unmatched editor root also with a personal scope, while a call naming the team scope reaches the server (#1716)', async () => {
   const home = mkdtempSync(join(tmpdir(), 'plur-mcp-git-local-control-'))
   cleanups.push(() => rmSync(home, { recursive: true, force: true }))
   const store = join(home, 'store'), repo = join(home, 'repo')
@@ -43,14 +43,14 @@ it('successfully recalls locally for an unmatched editor root while the explicit
       CODEX_HOME: join(home, 'codex'), XDG_CONFIG_HOME: join(home, 'config'), PLUR_TOOL_PROFILE: 'full' },
     stderr: 'ignore',
   }))
-  for (const explicit of [false, true]) {
+  for (const named of [undefined, 'global', scope]) {
     const result = await client.callTool({ name: 'plur_recall',
-      arguments: { query: 'canary releases', mode: 'keyword', ...(explicit ? { scope: 'global' } : {}) } })
+      arguments: { query: 'canary releases', mode: 'keyword', ...(named ? { scope: named } : {}) } })
     expect(result.isError).not.toBe(true)
     const block = result.content[0]
     expect(block.type).toBe('text')
     if (block.type !== 'text') throw Error('Expected recall text')
     expect(JSON.parse(block.text).results).toBeInstanceOf(Array)
-    expect(server.recallCalls).toBe(explicit ? 1 : 0)
+    expect(server.recallCalls).toBe(named === scope ? 1 : 0)
   }
 })

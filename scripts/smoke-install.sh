@@ -78,6 +78,9 @@ opencode_entry() { node -p 'JSON.parse(require("fs").readFileSync(".config/openc
 ask_entry() { local argv=() word; while IFS= read -r word; do argv+=("$word"); done < <("$1"); ask "${argv[@]}"; }
 hook() { on sh -c '"$HOME/.plur/bin/plur-hook" --version'; }
 
+# The owner's decision that memory is on in this home; without it memory commands refuse.
+memory_on() { printf 'version: 1\nfolders:\n  - path: %s\n    plur: "on"\n' "$M/home" > .plur/folders.yaml; }
+
 say "1. Fresh: npm install -g @plur-ai/plur ($NEW)"
 machine fresh
 on npm install -g @plur-ai/plur >/dev/null
@@ -96,6 +99,7 @@ if [ -n "${PLUR_SMOKE_MODEL:-}" ]; then
   mkdir -p .plur/embedder/models && cp -rL "$PLUR_SMOKE_MODEL/." .plur/embedder/models/
   is "semantic search loads from ~/.plur/embedder" "$(on env PLUR_INTERNAL_PROBE=1 HF_HUB_OFFLINE=1 plur _embedder-probe 2>/dev/null | node -p 'const r = JSON.parse(require("fs").readFileSync(0)); r.modelLoaded || r.lastError')" true
 fi
+memory_on
 on plur learn 'the smoke test was here' --scope global >/dev/null
 on plur uninstall >/dev/null
 is "plur uninstall leaves no hook, server or launcher" "$(grep -rlE 'plur-hook|plur-mcp|@plur-ai' .claude .claude.json .config 2>/dev/null | grep -vc plur-backup || true)$(ls .plur/bin 2>/dev/null || true)" 0
@@ -113,7 +117,7 @@ is "without init: the server Claude Code starts" "$(ask_entry claude_entry)" "$N
 is "without init: the server opencode starts" "$(ask_entry opencode_entry)" "$NEW"
 is "without init: the hook launcher" "$(hook)" "$NEW"
 is "without init: plur status names the command for semantic search" "$(on plur status | grep -c 'npx @plur-ai/plur init')" 1
-printf 'version: 1\nfolders:\n  - path: %s\n    plur: "on"\n' "$M/home" > .plur/folders.yaml
+memory_on
 first_message() { echo "{\"session_id\":\"$1\",\"cwd\":\"$M/home\",\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"how do we deploy\"}" | on sh -c '"$HOME/.plur/bin/plur-hook" hook-inject' | grep -c 'npx @plur-ai/plur init' || true; }
 is "without init: the first conversation says so" "$(first_message s1)" 1
 is "and the next one does not" "$(first_message s2)" 0

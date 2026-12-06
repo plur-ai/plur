@@ -65,6 +65,26 @@ export interface FolderMapFault {
 
 export type FolderPolicySource = 'map' | 'plur-yaml' | 'mcp-config' | 'default' | 'git'
 
+/**
+ * Team servers a folder sends nothing to on its own (`dial: always` does not
+ * count for them; a call that names one of their scopes does):
+ *  - `servers: 'all'` under an untrusted `.plur.yaml`: the file is what turned
+ *    memory on, so no server is dialled because of it;
+ *  - the company servers that list their repositories and do not list this
+ *    one's git origin. A store that lists no repositories is never in here.
+ * `certain` is false when the origin or the list could not be read or is
+ * stale: the list may then be refreshed from here, and nothing else.
+ */
+export interface WithheldServers { servers: 'all' | string[]; certain: boolean }
+
+/** The servers withheld from a window with several folders: those any of them withholds. */
+export function mergeWithheld(all: ReadonlyArray<WithheldServers | undefined>): WithheldServers | undefined {
+  const some = all.filter((w): w is WithheldServers => w !== undefined)
+  if (some.length === 0) return undefined
+  const servers = some.some(w => w.servers === 'all') ? 'all' : [...new Set(some.flatMap(w => w.servers))]
+  return { servers, certain: some.some(w => w.certain) }
+}
+
 export interface FolderPolicy {
   mode: FolderMode
   git?: GitScopeOutcome
@@ -88,6 +108,8 @@ export interface FolderPolicy {
    *    be read; no memory (fail safe).
    */
   reason?: 'untrusted-plur-yaml' | 'malformed-map' | 'resolver-error'
+  /** The team servers that get no request from here unless a call names one of their scopes. */
+  withheld?: WithheldServers
   /**
    * For `malformed-map`: the folder map that could not be read, the line and
    * column of the problem when there is one (1-based), the problem in plain
@@ -772,7 +794,7 @@ function findOffEntries(entries: FolderEntry[], dir: string, home: string): Fold
  * name them in their "how to turn it back on" text.
  */
 export function folderOffEntries(dir: string, opts: FolderPolicyOptions): FolderEntry[] {
-  return findOffEntries(loadFolderMap(opts.root).folders, dir, opts.home ?? homedir())
+  return findOffEntries(loadFolderMap(opts.root, opts.readOnly === true).folders, dir, opts.home ?? homedir())
 }
 
 /**
@@ -849,7 +871,30 @@ function configuredStores(root: string): readonly StoreEntry[] {
 }
 
 function resolveMappedFolderPolicy(dir: string, opts: FolderPolicyOptions): FolderPolicy {
-  const policy = resolveExplicitFolderPolicy(dir, opts)
+  return withWithheldServers(dir, opts, withGitDefault(dir, opts, resolveExplicitFolderPolicy(dir, opts)))
+}
+
+/**
+ * Says which team servers get nothing from `dir` on its own (WithheldServers).
+ * A repository counts as listed by a server only when that server maps its
+ * origin to a scope, and the repository is trusted or already uses that
+ * scope: the origin is a line in the repository's own .git/config.
+ */
+function withWithheldServers(dir: string, opts: FolderPolicyOptions, policy: FolderPolicy): FolderPolicy {
+  if (policy.reason === 'untrusted-plur-yaml') return { ...policy, withheld: { servers: 'all', certain: true } }
+  if (policy.mode !== 'on' || !opts.gitScopes?.length) return policy
+  const home = opts.home ?? homedir()
+  const gitRoot = findGitRoot(dir)
+  if (gitRoot === null || coversHomeOrRoot(gitRoot, home)) return policy
+  const git = gitDefaultScope(dir, opts.gitScopes, { read: opts.readOrigin })
+  if (git.kind === 'not-git') return policy
+  const listed = git.kind === 'scope' &&
+    (policy.scope === git.scope || isTrustedInMap(load(opts.root, true).map.folders, gitRoot, home)) ? git.server : null
+  const servers = [...new Set(opts.gitScopes.map(s => s.server))].filter(s => s !== listed)
+  return servers.length ? { ...policy, withheld: { servers, certain: git.kind !== 'unknown' } } : policy
+}
+
+function withGitDefault(dir: string, opts: FolderPolicyOptions, policy: FolderPolicy): FolderPolicy {
   // Only fill an absent default. Never bypass a refusal, a user's explicit
   // ask, or a remote-only choice; legacy trusted settings keep precedence.
   if (!opts.gitScopes?.length || policy.scope || policy.reason ||

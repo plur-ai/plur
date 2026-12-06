@@ -5,6 +5,7 @@
 import { existsSync } from 'fs'
 import { open, rename, mkdir, unlink } from 'fs/promises'
 import { dirname } from 'path'
+import { assertLockHeld } from './async-lock.js'
 
 /** Options for {@link asyncAtomicWrite}. */
 export interface AsyncAtomicWriteOptions {
@@ -44,6 +45,7 @@ export async function asyncAtomicWrite(
     } finally {
       await handle.close()
     }
+    assertLockHeld(filePath)
     await rename(tmp, filePath)
     if (durable) await fsyncDir(dir)
   } catch (err) {
