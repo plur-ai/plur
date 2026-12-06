@@ -1424,7 +1424,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     // before the store write-back would leave a mapping for an engram whose
     // local removal had not landed; writing it unconditionally would rewrite
     // the file on every no-op flush.
-    if (idMapDirty) this._writeOutboxIdMap(persistedIdMap)
+    // Over a fresh read: a save's own push may have recorded one meanwhile.
+    if (idMapDirty) this._writeOutboxIdMap({ ...this._readOutboxIdMap(), ...persistedIdMap })
 
     return { flushed, failed, deferred, held, skipped, expired_warnings }
   },
