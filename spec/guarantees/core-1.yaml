@@ -1633,6 +1633,27 @@ anchors:
       onto it.
     tests:
       - packages/core/test/verify-review-0.23.test.ts::a fragment left by a dead writer is still dropped
+  packages/core/src/history.ts#CheckpointData:
+    kind: guarantee
+    rule: >-
+      A checkpoint accepts events that carry no hash only when the owner asked for it, and then exactly the number
+      present at that moment; a session-end checkpoint never accepts them.
+    tests:
+      - packages/core/test/verify-chain.test.ts::an ordinary checkpoint does not accept them
+      - >-
+        packages/core/test/verify-chain.test.ts::a checkpoint that accepts them by count clears the break, and only for
+        that count
+    promises:
+      - PROOF-1
+  packages/core/src/history.ts#countUnchainedAfterChain:
+    kind: guarantee
+    rule: >-
+      Events with no hash are counted only after the first hashed event; an event before the chain began is never
+      counted.
+    tests:
+      - >-
+        packages/core/test/verify-chain.test.ts::a checkpoint that accepts them by count clears the break, and only for
+        that count
   packages/core/src/history.ts#emitCheckpoint.event_hash:
     kind: guarantee
     rule: A checkpoint whose history line was not written returns no hash to anchor.
