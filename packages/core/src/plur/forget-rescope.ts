@@ -928,6 +928,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       const ob = nextSd._outbox as { target_url?: string; target_scope?: string } | undefined
       if (ob?.target_url) {
         cancelledOutbox = { target_url: ob.target_url, target_scope: ob.target_scope ?? from }
+        withdrawSent(nextSd, nextSd._outbox as QueuedWrite, this._now().toISOString())
         delete nextSd._outbox
       }
       ;(t as any).structured_data = nextSd

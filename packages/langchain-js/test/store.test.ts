@@ -110,7 +110,7 @@ describe('PlurStore', () => {
   it('where memory is off or PLUR fails, put and delete are errors, and reads are empty', async () => {
     const said = warnings()
     const list = vi.spyOn(Plur.prototype, 'list')
-    const cases = [[tempStore({ mode: 'off' }), 'memory is off'], [tempStore(null), 'memory is off'], [tempStore(), 'disk is gone']] as const
+    const cases = [[tempStore(null), 'memory is off'], [tempStore({ mode: 'off' }), 'memory is off'], [tempStore(), 'disk is gone']] as const
     for (const [{ plurPath }, why] of cases) {
       if (why === 'disk is gone') list.mockRejectedValue(new Error(why))
       const store = new PlurStore('project:app', { plurPath })

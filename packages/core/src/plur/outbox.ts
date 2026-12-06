@@ -1,3 +1,4 @@
+import type { OwnerConfirmedOption } from '../locked.js'
 import { randomUUID } from 'crypto'
 import * as fs from 'fs'
 import { hostname } from 'os'
@@ -9,10 +10,10 @@ import { orderBySupersedes } from '../outbox-order.js'
 import { outboxFileProblem } from '../outbox-store.js'
 import {
   addressCorrected, correctAlso, correctsDelivered, freezeBody, frozenBody, hasOpenSends, holdsMarkedRow, markSend, openSends, recordAttempt, removalIds,
-  reviseWrite, sameServer, sameServerCorrected, sendsSameBody, settleRemoval, textHash, unmarkSend, withdrawForPrivate, withoutContent,
+  reviseWrite, sameServer, sameServerCorrected, sendsSameBody, settleRemoval, textHash, unmarkSend, withdrawForPrivate, withdrawUnheard, withoutContent,
   type QueuedWrite, type Removal, type WireEdges,
 } from '../outbox-write.js'
-import { classifyRemoteFailure, FAILURE_POLICY, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
+import { classifyRemoteFailure, FAILURE_POLICY, mayHaveStored, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import {
@@ -22,7 +23,7 @@ import {
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
-import { normalizeEndpointUrl, safeOrigin } from '../store/remote-store.js'
+import { DRAFT_CAPABILITY, normalizeEndpointUrl, safeOrigin } from '../store/remote-store.js'
 import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import { withLock } from '../file-lock.js'
 import { getSyncStatus, sync as gitSync, type SyncRemoteType, type SyncResult, type SyncStatus } from '../sync.js'
@@ -116,7 +117,7 @@ export interface OutboxMethods {
 
   /** Read the persisted local→server map. Never throws; `{}` on any problem. */
   /** @internal */
-  _readOutboxIdMap(): Record<string, { server_id: string; url: string; at: number }>
+  _readOutboxIdMap(): Record<string, { server_id: string; url: string; at: number; shared?: true }>
 
   /**
    * Persist local→server mappings recorded during a flush. Never throws.
@@ -128,7 +129,7 @@ export interface OutboxMethods {
    * resolved within a flush or two of the target.
    */
   /** @internal */
-  _writeOutboxIdMap(entries: Record<string, { server_id: string; url: string; at: number }>): void
+  _writeOutboxIdMap(entries: Record<string, { server_id: string; url: string; at: number; shared?: true }>): void
 
   /**
    * Sync engrams to git AND refresh the derived index from YAML.
@@ -224,6 +225,22 @@ export interface OutboxMethods {
   /** @internal */
   _hasWritableStoreFor(scope: string): boolean
 
+  /** Is the scope's server known, without asking it, to take drafts? */
+  /** @internal */
+  _draftsKnownTaken(scope: string): boolean
+
+  /**
+   * A removal that waits for the owner: the server has rows with the withdrawn
+   * text and does not say whose they are. With their text as the server has it. Reads only.
+   */
+  pendingRemoval(id: string): Promise<{ scope: string; server: string; rows: Array<{ id: string; statement?: string }> } | null>
+
+  /**
+   * The owner says those rows are not theirs: the removal is dropped here and
+   * recorded in history. Nothing is sent. Only with `ownerConfirmed`, which the CLI sets after asking.
+   */
+  dismissRemoval(id: string, options?: OwnerConfirmedOption): Promise<string[]>
+
   /** The store entry the flush would push this scope's writes to. */
   /** @internal */
   _writableStoreFor(scope: string): StoreEntry | undefined
@@ -289,11 +306,11 @@ export interface OutboxMethods {
    * gave it; `serverKnows` are the ids passed through when the write was saved.
    */
   /** @internal */
-  _wireSupersedes(engram: Engram, url: string, rows: readonly Engram[], opts?: { idMap?: Record<string, { server_id: string; url: string; at: number }>; keepUnknown?: boolean; serverKnows?: string[] }): WireEdges
+  _wireSupersedes(engram: Engram, url: string, rows: readonly Engram[], opts?: { idMap?: Record<string, { server_id: string; url: string; at: number; shared?: true }>; keepUnknown?: boolean; serverKnows?: string[] }): WireEdges
 
-  /** Remember the server's id for a write just delivered, for the corrections that name it. */
+  /** Remember the server's id for a write just delivered, for the corrections that name it. `shared`: it named a memory it already had. */
   /** @internal */
-  _noteDelivered(id: string, serverId: string, url: string): void
+  _noteDelivered(id: string, serverId: string, url: string, shared: boolean): void
 
   /** Change a queued write's entry on disk, under the lock, while it is still queued under `key`. Null: another writer changed it. */
   /** @internal */
@@ -487,17 +504,17 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     } catch { /* best effort */ }
   },
 
-  _readOutboxIdMap(): Record<string, { server_id: string; url: string; at: number }> {
+  _readOutboxIdMap(): Record<string, { server_id: string; url: string; at: number; shared?: true }> {
     try {
       const raw = JSON.parse(fs.readFileSync(this.outboxIdMapPath(), 'utf8')) as unknown
       if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        return raw as Record<string, { server_id: string; url: string; at: number }>
+        return raw as Record<string, { server_id: string; url: string; at: number; shared?: true }>
       }
     } catch { /* absent or corrupt — a cache miss, not an error */ }
     return {}
   },
 
-  _writeOutboxIdMap(entries: Record<string, { server_id: string; url: string; at: number }>): void {
+  _writeOutboxIdMap(entries: Record<string, { server_id: string; url: string; at: number; shared?: true }>): void {
     try {
       const ids = Object.keys(entries)
       if (ids.length > OUTBOX_ID_MAP_MAX) {
@@ -705,6 +722,12 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
             // The same words for every such row, so summaries group them.
             next_step: 'in a terminal, send them with `plur outbox --flush --include-private`, or drop one with `plur forget <id>`',
           })
+        } else if (e.commitment === 'draft' && !this._draftsKnownTaken(entry.target_scope)) {
+          out.push({
+            ...entry, ...leased, state: 'needs_action' as const,
+            reason: 'it is a draft waiting for review, and its server does not take drafts',
+            next_step: 'approve it by giving it another commitment, then `plur outbox --flush`; or drop it with `plur forget <id>`',
+          })
         } else out.push({ ...entry, ...leased })
       }
       // Selected exactly as flushOutbox selects them (any status).
@@ -713,7 +736,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         out.push({ ...toEntry(e.id, 'retire', sd._retireRemote), ...leased, ...(maybe?.length ? {
           state: 'needs_action' as const,
           reason: `${maybe.join(', ')} on the server has the text that was withdrawn here, and the server does not say who sent it`,
-          next_step: 'if it is yours, retire it on the server, then `plur outbox --flush`',
+          next_step: 'if it is yours, retire it on the server, then `plur outbox --flush`; if it is not, `plur outbox --dismiss <id>` in a terminal',
         } : {}) })
       }
     }
@@ -740,6 +763,44 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
 
   _writableStoreFor(scope: string): StoreEntry | undefined {
     return (this.config.stores ?? []).find(s => s.url && s.scope === scope && !s.readonly)
+  },
+
+  _draftsKnownTaken(scope: string): boolean {
+    const s = this._writableStoreFor(scope)
+    return !!s?.url && this._getRemoteDriver({ url: s.url, token: s.token, scope: s.scope }).knownCapability(DRAFT_CAPABILITY)
+  },
+
+  async pendingRemoval(id: string): Promise<{ scope: string; server: string; rows: Array<{ id: string; statement?: string }> } | null> {
+    const row = (await this._loadCached(this.paths.engrams)).find(e => e.id === id)
+    const entry = (row as any)?.structured_data?._retireRemote as Removal | undefined
+    if (!entry?.maybe_ids?.length) return null
+    const s = (this.config.stores ?? []).find(x => x.url && x.scope === entry.target_scope && sameServerCorrected(entry.target_url, x.url))
+    const driver = s && this._getRemoteDriver({ url: s.url!, token: s.token, scope: s.scope })
+    const rows = []
+    for (const rid of entry.maybe_ids) rows.push({ id: rid, statement: (await driver?.getById(rid).catch(() => null))?.statement })
+    return { scope: entry.target_scope, server: safeOrigin(entry.target_url), rows }
+  },
+
+  async dismissRemoval(id: string, options?: OwnerConfirmedOption): Promise<string[]> {
+    this._assertWritable()
+    if (options?.ownerConfirmed !== true) throw new Error('Dismissing a pending removal is the owner\'s decision: run `plur outbox --dismiss <id>` in a terminal.')
+    const dismissed = await this._withStoreLock(this.paths.engrams, async () => {
+      const corpus = await this._primaryStore.load()
+      const row = corpus.find(e => e.id === id) as any
+      const entry = row?.structured_data?._retireRemote as Removal | undefined
+      if (!entry?.maybe_ids?.length) throw new Error(`${id} has no removal that waits for a decision.`)
+      const { maybe_ids, ...rest } = entry
+      const { _retireRemote: _was, ...sd } = row.structured_data
+      const left = settleRemoval(rest, { ids: [], keys: (entry.sends ?? []).map(x => x.key) })
+      row.structured_data = { ...sd, ...(left ? { _retireRemote: left } : {}) }
+      await this._updateEngrams(corpus, [row])
+      return { ids: maybe_ids, scope: entry.target_scope }
+    })
+    this._appendHistory({
+      event: 'removal_dismissed', engram_id: id, timestamp: this._now().toISOString(),
+      data: { server_ids: dismissed.ids, scope: dismissed.scope },
+    })
+    return dismissed.ids
   },
 
   _needsActionRetryAt(ob: { last_attempt?: string }): number | undefined {
@@ -1143,6 +1204,14 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       try {
         for (const id of removalIds(entry)) { await remove(id); done.ids.push(id) }
         if (entry.sends?.length) {
+          // A request that may still carry it is on the wire: "not there" would
+          // prove nothing yet. The claim is held for as long as that lasts.
+          if (this._outboxClaimUntil(row.id, Date.now())) {
+            retireOutcome.set(row.id, { done, note: () => {} })
+            if (removed) metadataDirty = true
+            deferred++
+            continue
+          }
           // Only a row stored under one of our keys is ours to remove.
           const found = await driver.findWrites(entry.sends)
           for (const id of found.ours) await remove(id)
@@ -1175,6 +1244,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     /** Pushes the server answered with a memory it already had. */
     const maybeTheirs = new Set<string>()
     const sentText = new Map<string, string>()
+    /** Sends that got no usable answer. */
+    const unheard = new Map<string, Parameters<typeof withdrawUnheard>[1]>()
     // A configuration-only server replacement changes the endpoint, not the
     // queued write. Keep its admitted identity separate from the actual
     // receipt endpoint so acknowledgment cannot erase a newer queued write.
@@ -1260,6 +1331,11 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       const attemptedTokenFp = storeEntry.token ? tokenHealthKey(storeEntry.token) : undefined
 
       const driver = this._getRemoteDriver({ url: storeEntry.url!, token: storeEntry.token, scope: storeEntry.scope })
+      if (engram.commitment === 'draft' && !(await this._takesDrafts(driver))) {
+        expired_warnings.push(`${engram.id}: NOT pushed — it is a draft waiting for review, and ${safeOrigin(storeEntry.url!)} does not take drafts. Approve it and it is sent.`)
+        held++
+        continue
+      }
 
       // Clean copy without outbox metadata for the remote.
       const cleanEngram = { ...engram } as any
@@ -1397,7 +1473,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
 
       for (const t of outbox.dropped_edges ?? []) {
         expired_warnings.push(
-          `${engram.id}: supersedes ${t}, which lives only in the local store — that edge cannot be `
+          `${engram.id}: supersedes ${t}, which lives only in the local store, or which the server already had from somebody else — that edge cannot be `
           + `represented on ${storeEntry.url} and was dropped from the pushed copy. The local record keeps it.`,
         )
       }
@@ -1423,7 +1499,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         if (pushed?.id) {
           localToServer.set(engram.id, pushed.id)
           if (pushed.deduplicated && !pushed.by_key) maybeTheirs.add(engram.id)
-          persistedIdMap[engram.id] = { server_id: pushed.id, url: storeEntry.url!, at: Date.now() }
+          persistedIdMap[engram.id] = { server_id: pushed.id, url: storeEntry.url!, ...(maybeTheirs.has(engram.id) ? { shared: true as const } : {}), at: Date.now() }
           // Also in the seen-on-server record: the id map
           // is capped and lives under cache/, so it can drop this evidence.
           this._noteSeenOnServer([{ id: pushed.id, scope: outbox.target_scope }])
@@ -1452,6 +1528,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         // Replaces what the attempt before left: an older 403 must not keep
         // classifying an entry whose last attempt got no answer.
         change(engram, w => recordAttempt(w, failure, now.toISOString(), attemptedTokenFp, storeEntry.url))
+        if (mayHaveStored(failure)) unheard.set(engram.id, { url: storeEntry.url!, scope: outbox.target_scope, key: outbox.idempotency_key, text: textHash(engram.statement) })
         if (failure.kind === 'cut') {
           change(engram, w => { w.last_error = 'cut at the flush time budget before the remote answered — retried on the next flush' })
           metadataDirty = true
@@ -1563,6 +1640,11 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
             for (const c of changes.get(e.id) ?? []) if (ob.idempotency_key === c.key) c.apply(ob)
             return { ...e, structured_data: { ...(e as any).structured_data, _outbox: ob } } as Engram
           })
+          .map(e => {
+            const lost = unheard.get(e.id)
+            const row = { ...e }
+            return lost && withdrawUnheard(row, lost, retiredAt) ? row : e
+          })
           // Apply the removal outcomes to what is still to be removed.
           .map(e => {
             const r = retireOutcome.get(e.id)
@@ -1633,7 +1715,12 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     const idMap = opts.idMap ?? this._readOutboxIdMap()
     for (const t of targets) {
       const known = idMap[t]
-      if (known?.url !== undefined && sameServer(known.url, url)) { ids.push(known.server_id); continue }
+      if (known?.url !== undefined && sameServer(known.url, url)) {
+        // The server had that memory from somebody else: never replaced by a correction of ours.
+        if (known.shared) dropped.push(t)
+        else ids.push(known.server_id)
+        continue
+      }
       // Rows of other stores and packs are not this machine's own.
       const row = rows.find(e => e.id === t && (e as any)._storeScope === undefined && !(e as any)._pack)
       if (row && Plur._stillQueued(row)) return { ids, dropped, kept, waits_for: t }
@@ -1647,8 +1734,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     return { ids, dropped, kept }
   },
 
-  _noteDelivered(id: string, serverId: string, url: string): void {
-    this._writeOutboxIdMap({ ...this._readOutboxIdMap(), [id]: { server_id: serverId, url, at: Date.now() } })
+  _noteDelivered(id: string, serverId: string, url: string, shared: boolean): void {
+    this._writeOutboxIdMap({ ...this._readOutboxIdMap(), [id]: { server_id: serverId, url, ...(shared ? { shared: true as const } : {}), at: Date.now() } })
   },
 
   async _editQueuedWrite(id: string, key: string | undefined, edit: (write: QueuedWrite) => void): Promise<QueuedWrite | null> {

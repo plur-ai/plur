@@ -228,16 +228,19 @@ describe('outbox flush from hooks and plur sync (#1269)', () => {
   it('a hook abandoned after its POST landed is retried with the same key; a key-honouring server keeps one row', async () => {
     server.honourIdempotency = true
     await queue(1)
-    // Another writer holds the store lock, so the flush's merge-back waits and
-    // the Codex hook's outer timer gives up and force-exits — after the POST
-    // already reached the server.
+    // Another writer takes the store lock once the POST has arrived (the flush
+    // needs the lock itself before it, to count the send), so the merge-back
+    // waits and the Codex hook's outer timer gives up and force-exits.
     const lock = join(store, 'engrams.yaml.lock')
-    writeFileSync(lock, `${hostname()}:${process.pid}:${Date.now()}:0`)
+    server.appendHook = async () => { writeFileSync(lock, `${hostname()}:${process.pid}:${Date.now()}:0`) }
     try {
       const r = await runCli(HOOKS[1].args, { cwd: project, env, input: HOOKS[1].input })
       expect(r.code, r.stderr).toBe(0)
       expect(server.engramCount).toBe(1)
+      // Abandoned before the merge-back: still queued here.
+      expect(await pending()).toBe(1)
     } finally {
+      server.appendHook = null
       rmSync(lock, { force: true })
     }
 

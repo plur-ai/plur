@@ -1,12 +1,14 @@
 /-!
 # OutboxQueue — a waiting team save: two files, one server, edits, crashes
 
-Three questions about one memory on its way to a team server, each with its property first.
+Four questions about one memory on its way to a team server, each with its property first.
 1. **The move between `engrams.yaml` and `outbox.yaml`.** Wherever a crash falls, a reader sees
    the memory as it was before the move or as it is after it, never zero times and never twice.
 2. **Delivery.** On a server that honours idempotency keys: never two live copies; one key always
    carries one body; the save leaves the queue only when the server holds its latest text.
-3. **Progress.** If the server eventually answers, the save is delivered or a person is told.
+3. **Withdrawal.** After it, the server copy is gone or the removal is still listed. Only a row
+   stored under our own key is ever corrected or removed.
+4. **Progress.** If the server eventually answers, the save is delivered or a person is told.
 
 Covers `outbox-store.ts`, `outbox-write.ts`, `remote-failure.ts`, `plur/outbox.ts` and the push in
 `plur/learn.ts`.
@@ -21,15 +23,19 @@ Replayed on real code:
   "a write forgotten on another machine is not sent from this one");
 * part 2: `outbox-stable-write.test.ts` (a lost answer and two retries; an edit on the wire; an
   edit after a lost answer), `outbox-retry-decisions.test.ts`, `outbox-claim-races.test.ts`;
-* part 3: `outbox-needs-action.test.ts`.
+* part 3: `outbox-withdrawn.test.ts`;
+* part 4: `outbox-needs-action.test.ts`.
 
 * the steps added in December: `outbox-unknown-outcome.test.ts` (a retry is marked, a kill after
   the send, a failed or short look-up, two versions that both landed, an edited correction, a target
   that is gone, a host alternating between 500 and no answer).
 
 Not tied to code: that flushes keep running, that a lapsed claim's push has ended, a change of
-scope or server, a pin or commitment change (it keeps its key), and the look-up by text on a server
-that records no keys, and two queued saves that correct each other. `oneFlush` in `Env` is a finding: the code does not ensure it.
+scope or server, a pin or commitment change (it keeps its key), and two queued saves that correct
+each other. A 429, 408, 425 or 503 is taken to mean the server did not store the request.
+Part 3 takes the server's list as complete and final: a copy held for review and left out of the
+list, and a request that lands after the look-up, are outside it. So are a move, and a retirement
+by update, in a store that is not PLUR's own file store.
 -/
 
 namespace PlurSpec.OutboxQueue
@@ -137,13 +143,12 @@ structure Env where
   noLateLanding : Bool := true
   /-- An edit takes a new key. A protection of the code. -/
   editTakesNewKey : Bool := true
-  /-- The mark "may have landed" is on disk before a retry is sent. A protection of the code. -/
-  marksRetry : Bool := true
+  /-- A send is counted on disk before it is made. A protection of the code. -/
+  countsFirst : Bool := true
   /-- A failed look-up keeps the save waiting. A protection of the code. -/
   lookupOrWait : Bool := true
-  /-- No second flush, started before the mark, writes its older copy of the entry back over it.
-  **Finding:** the code does not ensure this when two flushes overlap. -/
-  oneFlush : Bool := true
+  /-- A flush adds its result to the entry on disk, not to the copy it read. A protection of the code. -/
+  addsOnDisk : Bool := true
 
 structure S where
   rows      : List Row          -- on the server, newest first
@@ -151,36 +156,39 @@ structure S where
   ver       : Nat
   key       : Nat
   body      : Option Body       -- frozen with the key
-  unknown   : Bool              -- `outcome_unknown`, on disk
-  ready     : Bool              -- a flush holds it and is about to send
-  earlier   : Bool              -- that flush's `earlierSend`: the mark it found, before its own
+  sends     : Nat               -- sends counted under this key, on disk
+  notStored : Nat               -- of those, known not to have been stored
+  hands     : Nat               -- counted by a flush (any number of them) and not made yet
   unsettled : List Nat
   corrects  : List Nat
   wire      : Option Nat        -- stored by the server, answer on its way
   late      : List Row          -- given up by the client, may still arrive
   sent      : List (Nat × Body) -- every request ever made
 
-def init : S := ⟨[], true, 0, 0, none, false, false, false, [], [], none, [], []⟩
+def init : S := ⟨[], true, 0, 0, none, 0, 0, 0, [], [], none, [], []⟩
 
 def store (e : Env) (rows : List Row) (r : Row) : List Row :=
   if e.honours = true ∧ r.key ∈ rows.map (·.key) then rows else r :: rows
 
-/-- Which of the unsettled versions the server holds. -/
+/-- `mayHaveLanded`. -/
+def S.open_ (s : S) : Bool := decide (s.notStored < s.sends)
+
+/-- Which of the unsettled versions the server holds. Found by key, never by text. -/
 def landed (s : S) : List Nat := s.unsettled.filter fun u => decide (u ∈ s.rows.map (·.key))
 
 inductive Act where
-  | prepare    -- a first attempt: look up, build the body, write it and the mark beside the key
+  | prepare    -- a first attempt: look up, build the body, write it beside the key, count the send
   | lookupFails
-  | retry      -- a later attempt: write the mark
-  | skip       -- held back after all: its own mark comes off
+  | count      -- a later attempt, by this flush or another one: count the send
+  | skip       -- held back after all: its count is taken back
   | send       -- the server stores it; the answer is on its way
   | answer
-  | lose       -- no answer comes, and the flush says so on the entry
+  | lose       -- no answer comes, or the sender died
   | miss       -- sent, not stored, no answer
   | refuse     -- sent and refused
-  | crash      -- the sender dies, before, during or after the send; nothing is recorded
+  | crash      -- a flush dies between its count and its send
   | edit
-  | overwrite  -- an overlapping flush writes back the entry as it was before the mark
+  | overwrite  -- a flush writes back the counts as it read them, before the last one
   | arrive     -- a late request lands
   deriving DecidableEq, Repr
 
@@ -188,24 +196,25 @@ def step (e : Env) (s : S) : Act → Option S
   | .prepare =>
     if s.queued = true ∧ s.body = none ∧ s.wire = none then
       let c := landed s ++ s.corrects
-      some { s with body := some ⟨s.ver, c⟩, corrects := c, unsettled := [],
-                    unknown := true, ready := true, earlier := false }
+      some { s with body := some ⟨s.ver, c⟩, corrects := c, unsettled := [], sends := 1, notStored := 0, hands := 1 }
     else none
   | .lookupFails =>
     if s.queued = true ∧ s.body = none ∧ s.wire = none then
       if e.lookupOrWait then some s
-      else some { s with body := some ⟨s.ver, s.corrects⟩, unsettled := [],
-                         unknown := true, ready := true, earlier := false }
+      else some { s with body := some ⟨s.ver, s.corrects⟩, unsettled := [], sends := 1, notStored := 0, hands := 1 }
     else none
-  | .retry =>
-    if s.queued = true ∧ s.body ≠ none ∧ s.wire = none ∧ s.ready = false then
-      some { s with earlier := s.unknown, unknown := s.unknown || e.marksRetry, ready := true }
+  | .count =>
+    if s.queued = true ∧ s.body ≠ none then
+      some { s with sends := if e.countsFirst then s.sends + 1 else s.sends, hands := s.hands + 1 }
     else none
-  | .skip => if s.ready then some { s with ready := false, unknown := s.earlier } else none
-  | .send => match s.ready, s.body with
-    | true, some b =>
-      some { s with rows := store e s.rows ⟨s.key, b⟩, wire := some s.key, sent := (s.key, b) :: s.sent,
-                    ready := false }
+  | .skip => if 0 < s.hands then some { s with hands := s.hands - 1, sends := s.sends - 1 } else none
+  -- One push at a time: the claim.
+  | .send => match s.body, s.wire with
+    | some b, none =>
+      if s.queued = true ∧ 0 < s.hands then
+        some { s with rows := store e s.rows ⟨s.key, b⟩, wire := some s.key, sent := (s.key, b) :: s.sent,
+                      hands := s.hands - 1 }
+      else none
     | _, _ => none
   | .answer => match s.wire with
     | some k =>
@@ -214,27 +223,32 @@ def step (e : Env) (s : S) : Act → Option S
       else some { s with corrects := k :: s.corrects, unsettled := s.unsettled.filter (· != k),
                          body := none, wire := none }
     | none => none
-  -- What the flush records goes to the write it sent; an edit meanwhile is another write.
+  -- The count stays, so nothing needs to be recorded.
   | .lose => match s.wire with
-    | some k => some { s with wire := none, unknown := if k = s.key then true else s.unknown }
+    | some _ => some { s with wire := none }
     | none => none
-  | .miss => match s.ready, s.body with
-    | true, some b =>
-      some { s with sent := (s.key, b) :: s.sent, ready := false, unknown := true,
-                    late := if e.noLateLanding then s.late else ⟨s.key, b⟩ :: s.late }
+  | .miss => match s.body, s.wire with
+    | some b, none =>
+      if s.queued = true ∧ 0 < s.hands then
+        some { s with sent := (s.key, b) :: s.sent, hands := s.hands - 1,
+                      late := if e.noLateLanding then s.late else ⟨s.key, b⟩ :: s.late }
+      else none
     | _, _ => none
-  -- A refusal says this send did not land, and nothing about the ones before it.
-  | .refuse => match s.ready, s.body with
-    | true, some b => some { s with sent := (s.key, b) :: s.sent, ready := false, unknown := s.earlier }
+  -- A refusal says this send did not land, and nothing about the others.
+  | .refuse => match s.body, s.wire with
+    | some b, none =>
+      if s.queued = true ∧ 0 < s.hands then
+        some { s with sent := (s.key, b) :: s.sent, hands := s.hands - 1, notStored := s.notStored + 1 }
+      else none
     | _, _ => none
-  | .crash => some { s with ready := false, wire := none }
+  | .crash => if 0 < s.hands then some { s with hands := s.hands - 1 } else none
   | .edit =>
     if s.queued then
       some { s with ver := s.ver + 1, key := if e.editTakesNewKey then s.key + 1 else s.key,
-                    unsettled := if s.unknown then s.key :: s.unsettled else s.unsettled,
-                    body := none, unknown := false, ready := false }
+                    unsettled := if s.open_ then s.key :: s.unsettled else s.unsettled,
+                    body := none, sends := 0, notStored := 0, hands := 0 }
     else none
-  | .overwrite => if e.oneFlush then none else some { s with unknown := false }
+  | .overwrite => if e.addsOnDisk then none else some { s with sends := s.sends - 1 }
   | .arrive => match s.late with
     | r :: rest => some { s with rows := store e s.rows r, late := rest }
     | [] => none
@@ -255,9 +269,9 @@ structure Sound (e : Env) : Prop where
   honours : e.honours = true
   noLateLanding : e.noLateLanding = true
   editTakesNewKey : e.editTakesNewKey = true
-  marksRetry : e.marksRetry = true
+  countsFirst : e.countsFirst = true
   lookupOrWait : e.lookupOrWait = true
-  oneFlush : e.oneFlush = true
+  addsOnDisk : e.addsOnDisk = true
 
 def top (rows : List Row) : Option Nat := rows.head?.map (·.key)
 
@@ -273,34 +287,57 @@ structure Inv (s : S) : Prop where
   sups   : ∀ r ∈ s.rows, ∀ u ∈ r.body.sup, u < r.key
   late   : s.late = []
   older  : ∀ u, u ∈ s.unsettled ∨ u ∈ s.corrects → u < s.key
-  /-- The newest row is one the client still knows about. -/
-  linked : ∀ h, top s.rows = some h → (h = s.key ∧ s.unknown = true) ∨ h ∈ s.unsettled ∨ h ∈ s.corrects
-  noBody : s.body = none → NotThere s ∧ s.unknown = false ∧ s.ready = false ∧ ∀ b, (s.key, b) ∉ s.sent
+  /-- Counts in hand and counts of a stored send are never written off. -/
+  counts : s.notStored + s.hands ≤ s.sends
+  landed : ∀ r ∈ s.rows, r.key = s.key → s.notStored + s.hands < s.sends
+  /-- The client knows about every row of this memory on the server. -/
+  known  : ∀ r ∈ s.rows, r.key = s.key ∨ r.key ∈ s.unsettled ∨ r.key ∈ s.corrects
+  noBody : s.body = none → NotThere s ∧ s.sends = 0 ∧ ∀ b, (s.key, b) ∉ s.sent
   body   : ∀ b, s.body = some b → b.ver = s.ver ∧ (∀ u ∈ b.sup, u < s.key) ∧
              (NotThere s ∧ (∀ h, top s.rows = some h → h ∈ b.sup) ∨ s.rows.head? = some ⟨s.key, b⟩)
   wire   : ∀ k, s.wire = some k → top s.rows = some k ∧ (k = s.key ∨ s.body = none)
-  ready  : s.ready = true → s.queued = true ∧ s.wire = none ∧ s.unknown = true ∧ (s.earlier = true ∨ NotThere s)
   done   : s.queued = false → s.wire = none ∧ ∃ b, s.body = some b ∧ s.rows.head? = some ⟨s.key, b⟩
   sentLe : ∀ k b, (k, b) ∈ s.sent → k ≤ s.key
   sentB  : ∀ b, (s.key, b) ∈ s.sent → s.body = some b
   sent   : OneKeyOneBody s.sent
+  /-- What a body corrects was stored under a key of this client. -/
+  ownC   : ∀ u ∈ s.corrects, ∃ r ∈ s.rows, r.key = u
+  ownB   : ∀ b, s.body = some b → ∀ u ∈ b.sup, ∃ r ∈ s.rows, r.key = u
+  ownR   : ∀ r ∈ s.rows, ∀ u ∈ r.body.sup, ∃ r' ∈ s.rows, r'.key = u
 
 theorem top_mem (rows : List Row) (h : Nat) (ht : top rows = some h) : ∃ r ∈ rows, r.key = h := by
   cases rows with
   | nil => simp [top] at ht
   | cons r t => exact ⟨r, by simp, by simpa [top] using ht⟩
 
+/-- Steps that touch only the counts and the log of requests. -/
+theorem inv_counts (s : S) (hi : Inv s) (sends notStored hands : Nat) (sent : List (Nat × Body))
+    (hc : notStored + hands ≤ sends)
+    (hl : ∀ r ∈ s.rows, r.key = s.key → notStored + hands < sends)
+    (hb : s.body ≠ none)
+    (hs : sent = s.sent ∨ ∃ b, s.body = some b ∧ sent = (s.key, b) :: s.sent) :
+    Inv { s with sends := sends, notStored := notStored, hands := hands, sent := sent } := by
+  obtain ⟨chain, keys, sups, late, older, _, _, known, noBody, body, wire, done, sentLe, sentB, sent0, ownC, ownB, ownR⟩ := hi
+  refine ⟨chain, keys, sups, late, older, hc, hl, known, fun h => absurd h hb, body, wire, done, ?_, ?_, ?_, ownC, ownB, ownR⟩
+  · intro k b; have := sentLe k b; simp only; grind
+  · intro b; have := sentB b; simp only; grind
+  · rcases hs with rfl | ⟨b, hb', rfl⟩
+    · exact sent0
+    · intro k c c' h h'; have := sent0 k c c'; have := sentB c; have := sentB c'; grind
+
 theorem inv_step (e : Env) (he : Sound e) (s s' : S) (a : Act) (hi : Inv s)
     (h : step e s a = some s') : Inv s' := by
   have e1 := he.honours
   have e2 := he.noLateLanding
   have e3 := he.editTakesNewKey
-  have e4 := he.marksRetry
+  have e4 := he.countsFirst
   have e5 := he.lookupOrWait
-  have e6 := he.oneFlush
+  have e6 := he.addsOnDisk
   have tm := top_mem s.rows
   have hi0 := hi
-  obtain ⟨chain, keys, sups, late, older, linked, noBody, body, wire, ready, done, sentLe, sentB, sent⟩ := hi
+  have hbz : 0 < s.hands → s.body ≠ none := by
+    intro h0 hb; have := (hi.noBody hb).2.1; have := hi.counts; omega
+  obtain ⟨chain, keys, sups, late, older, counts, landed_, known, noBody, body, wire, done, sentLe, sentB, sent, ownC, ownB, ownR⟩ := hi
   cases a with
   | prepare =>
     simp only [step] at h
@@ -308,119 +345,138 @@ theorem inv_step (e : Env) (he : Sound e) (s s' : S) (a : Act) (hi : Inv s)
     · rename_i hc; cases h
       obtain ⟨hq, hb, hw⟩ := hc
       have hn := noBody hb
-      have hc : ∀ h, top s.rows = some h → h ∈ landed s ++ s.corrects := by
-        intro x hx
-        obtain ⟨r, hr, hk⟩ := tm x hx
-        rcases linked x hx with h | h | h
-        · rw [hn.2.1] at h; simp at h
-        · exact List.mem_append.mpr (Or.inl (List.mem_filter.mpr ⟨h, by simpa using ⟨r, hr, hk⟩⟩))
+      have hc : ∀ r ∈ s.rows, r.key ∈ landed s ++ s.corrects := by
+        intro r hr
+        rcases known r hr with h | h | h
+        · exact absurd h (hn.1 r hr)
+        · exact List.mem_append.mpr (Or.inl (List.mem_filter.mpr ⟨h, by simpa using ⟨r, hr, rfl⟩⟩))
         · exact List.mem_append.mpr (Or.inr h)
       have ho : ∀ u ∈ landed s ++ s.corrects, u < s.key := by
         intro u hu; rcases List.mem_append.mp hu with h | h
         · exact older u (Or.inl (List.mem_filter.mp h).1)
         · exact older u (Or.inr h)
-      refine ⟨chain, keys, sups, late, ?_, ?_, ?_, ?_, ?_, ?_, ?_, sentLe, ?_, sent⟩
+      have hown : ∀ u ∈ landed s ++ s.corrects, ∃ r ∈ s.rows, r.key = u := by
+        intro u hu; rcases List.mem_append.mp hu with h | h
+        · simpa using (List.mem_filter.mp h).2
+        · exact ownC u h
+      refine ⟨chain, keys, sups, late, ?_, by simp, ?_, ?_, by simp, ?_, ?_, ?_, sentLe, ?_, sent, hown, ?_, ownR⟩
       · intro u hu; rcases hu with h | h
         · simp at h
         · exact ho u h
-      · intro x hx; exact Or.inr (Or.inr (hc x hx))
-      · simp
-      · intro b hb'; cases hb'; exact ⟨rfl, ho, Or.inl ⟨hn.1, hc⟩⟩
+      · intro r hr hk; exact absurd hk (hn.1 r hr)
+      · intro r hr; exact Or.inr (Or.inr (hc r hr))
+      · intro b hb'; cases hb'
+        refine ⟨rfl, ho, Or.inl ⟨hn.1, fun x hx => ?_⟩⟩
+        obtain ⟨r, hr, hk⟩ := tm x hx; exact hk ▸ hc r hr
       · simp [hw]
-      · intro _; exact ⟨hq, hw, rfl, Or.inr hn.1⟩
       · simp [hq]
-      · intro b hb'; exact absurd hb' (hn.2.2.2 b)
+      · intro b hb'; exact absurd hb' (hn.2.2 b)
+      · intro b hb'; cases hb'; exact hown
     · cases h
   | lookupFails =>
     simp only [step, e5, ite_true] at h
     split at h
     · cases h; exact hi0
     · cases h
-  | retry =>
-    simp only [step, e4] at h
+  | count =>
+    simp only [step, e4, ite_true] at h
     split at h
     · rename_i hc; cases h
-      obtain ⟨hq, hb, hw, hr⟩ := hc
-      refine ⟨chain, keys, sups, late, older, ?_, ?_, body, wire, ?_, done, sentLe, sentB, sent⟩
-      · intro x hx; have := linked x hx; simp; grind
-      · intro h; exact absurd h hb
-      · intro _; refine ⟨hq, hw, by simp, ?_⟩
-        cases hB : s.body with
-        | none => exact absurd hB hb
-        | some b =>
-          rcases (body b hB).2.2 with h | h
-          · exact Or.inr h.1
-          · left
-            have ht : top s.rows = some s.key := by simp [top, h]
-            rcases linked _ ht with h' | h' | h'
-            · exact h'.2
-            · have := older _ (Or.inl h'); omega
-            · have := older _ (Or.inr h'); omega
+      exact inv_counts s hi0 _ _ _ _ (by omega) (fun r hr hk => by have := landed_ r hr hk; omega) hc.2 (Or.inl rfl)
     · cases h
   | skip =>
     simp only [step] at h
     split at h
-    · rename_i hr; cases h
-      have hR := ready hr
-      refine ⟨chain, keys, sups, late, older, ?_, ?_, body, wire, by simp, done, sentLe, sentB, sent⟩
-      · intro x hx
-        obtain ⟨r, hr, hk⟩ := tm x hx
-        have := linked x hx
-        have := hR.2.2.2
-        simp only [NotThere] at this
-        grind
-      · intro hb; rw [(noBody hb).2.2.1] at hr; cases hr
+    · rename_i h0; cases h
+      exact inv_counts s hi0 _ _ _ _ (by omega) (fun r hr hk => by have := landed_ r hr hk; omega) (hbz h0) (Or.inl rfl)
+    · cases h
+  | crash =>
+    simp only [step] at h
+    split at h
+    · rename_i h0; cases h
+      exact inv_counts s hi0 _ _ _ _ (by omega) (fun r hr hk => by have := landed_ r hr hk; omega) (hbz h0) (Or.inl rfl)
+    · cases h
+  | miss =>
+    simp only [step, e2, ite_true] at h
+    split at h
+    · rename_i b hb hw
+      split at h
+      · rename_i h0; cases h
+        exact inv_counts s hi0 _ _ _ _ (by omega) (fun r hr hk => by have := landed_ r hr hk; omega) (hbz h0.2) (Or.inr ⟨b, hb, rfl⟩)
+      · cases h
+    · cases h
+  | refuse =>
+    simp only [step] at h
+    split at h
+    · rename_i b hb hw
+      split at h
+      · rename_i h0; cases h
+        exact inv_counts s hi0 _ _ _ _ (by omega) (fun r hr hk => by have := landed_ r hr hk; omega) (hbz h0.2) (Or.inr ⟨b, hb, rfl⟩)
+      · cases h
     · cases h
   | send =>
     simp only [step] at h
     split at h
-    · rename_i b hr hb; cases h
-      have hR := ready hr
-      have hB := body b hb
-      rcases hB.2.2 with ⟨hno, hsup⟩ | hhead
-      · have hst : store e s.rows ⟨s.key, b⟩ = ⟨s.key, b⟩ :: s.rows := by
-          simp only [store]; rw [ite_eq_right]; rintro ⟨_, hm⟩
-          obtain ⟨r, hr, hk⟩ := List.mem_map.mp hm; exact hno r hr hk
-        refine ⟨?_, ?_, ?_, late, older, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp only [hst]
-        · exact ⟨hsup, chain⟩
-        · grind
-        · grind
-        · intro x hx; left; exact ⟨by simpa [top] using hx.symm, hR.2.2.1⟩
-        · grind
-        · grind
-        · simp [top]
-        · simp
-        · grind
-        · grind
-        · grind
-        · grind [OneKeyOneBody]
-      · have hst : store e s.rows ⟨s.key, b⟩ = s.rows := by
-          simp only [store]; rw [ite_eq_left]; refine ⟨e1, List.mem_map.mpr ⟨⟨s.key, b⟩, ?_, rfl⟩⟩
-          exact List.mem_of_mem_head? hhead
-        have ht : top s.rows = some s.key := by simp [top, hhead]
-        refine ⟨?_, ?_, ?_, late, older, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp only [hst]
-        · exact chain
-        · exact keys
-        · exact sups
-        · exact linked
-        · grind
-        · exact body
-        · intro k hk; cases hk; exact ⟨ht, Or.inl rfl⟩
-        · simp
-        · grind
-        · grind
-        · grind
-        · grind [OneKeyOneBody]
+    · rename_i b hb hw
+      split at h
+      · rename_i h0; cases h
+        have hB := body b hb
+        have hb0 := ownB b hb
+        rcases hB.2.2 with ⟨hno, hsup⟩ | hhead
+        · have hst : store e s.rows ⟨s.key, b⟩ = ⟨s.key, b⟩ :: s.rows := by
+            simp only [store]; rw [ite_eq_right]; rintro ⟨_, hm⟩
+            obtain ⟨r, hr, hk⟩ := List.mem_map.mp hm; exact hno r hr hk
+          have up : ∀ u, (∃ r ∈ s.rows, r.key = u) → ∃ r ∈ (⟨s.key, b⟩ :: s.rows : List Row), r.key = u :=
+            fun u ⟨r, hr, hk⟩ => ⟨r, List.mem_cons_of_mem _ hr, hk⟩
+          refine ⟨?_, ?_, ?_, late, older, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp only [hst]
+          · exact ⟨hsup, chain⟩
+          · grind
+          · grind
+          · omega
+          · intro _ _ _; omega
+          · intro r hr; rcases List.mem_cons.mp hr with rfl | hr
+            · exact Or.inl rfl
+            · exact known r hr
+          · intro h; rw [hb] at h; cases h
+          · intro b' hb'; rw [hb] at hb'; cases hb'; exact ⟨hB.1, hB.2.1, Or.inr rfl⟩
+          · simp [top]
+          · intro hq; rw [h0.1] at hq; cases hq
+          · grind
+          · grind
+          · grind [OneKeyOneBody]
+          · exact fun u hu => up u (ownC u hu)
+          · exact fun b' hb' u hu => up u (ownB b' hb' u hu)
+          · intro r hr u hu; rcases List.mem_cons.mp hr with rfl | hr
+            · exact up u (hb0 u hu)
+            · exact up u (ownR r hr u hu)
+        · have hst : store e s.rows ⟨s.key, b⟩ = s.rows := by
+            simp only [store]; rw [ite_eq_left]; refine ⟨e1, List.mem_map.mpr ⟨⟨s.key, b⟩, ?_, rfl⟩⟩
+            exact List.mem_of_mem_head? hhead
+          have ht : top s.rows = some s.key := by simp [top, hhead]
+          refine ⟨?_, ?_, ?_, late, older, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp only [hst]
+          · exact chain
+          · exact keys
+          · exact sups
+          · omega
+          · intro _ _ _; omega
+          · exact known
+          · intro h; rw [hb] at h; cases h
+          · exact body
+          · intro k hk; cases hk; exact ⟨ht, Or.inl rfl⟩
+          · intro hq; rw [h0.1] at hq; cases hq
+          · grind
+          · grind
+          · grind [OneKeyOneBody]
+          · exact ownC
+          · exact ownB
+          · exact ownR
+      · cases h
     · cases h
   | answer =>
     simp only [step] at h
     split at h
     · rename_i k hw
       have hW := wire k hw
-      have hnr : s.ready = false := by
-        cases hr : s.ready with
-        | false => rfl
-        | true => have := (ready hr).2.1; rw [hw] at this; cases this
       split at h
       · rename_i hk; cases h
         have hbody : ∃ b, s.body = some b ∧ s.rows.head? = some ⟨s.key, b⟩ := by
@@ -432,82 +488,45 @@ theorem inv_step (e : Env) (he : Sound e) (s s' : S) (a : Act) (hi : Inv s)
             rcases (body b hb).2.2 with h | h
             · exact absurd (hrk.trans hk) (h.1 r hr)
             · exact h
-        refine ⟨chain, keys, sups, late, older, linked, noBody, body, by simp, ?_, ?_, sentLe, sentB, sent⟩
-        · simp [hnr]
-        · intro _; exact ⟨rfl, hbody⟩
+        exact ⟨chain, keys, sups, late, older, counts, landed_, known, noBody, body, by simp,
+          fun _ => ⟨rfl, hbody⟩, sentLe, sentB, sent, ownC, ownB, ownR⟩
       · rename_i hk; cases h
         have hb : s.body = none := by grind
         have hn := noBody hb
         have hlt : k < s.key := by
           obtain ⟨r, hr, hrk⟩ := tm k hW.1
           have := keys r hr; omega
-        refine ⟨chain, keys, sups, late, ?_, ?_, ?_, by simp, by simp, ?_, ?_, sentLe, ?_, sent⟩
+        refine ⟨chain, keys, sups, late, ?_, counts, landed_, ?_, fun _ => hn, by simp, by simp, ?_, sentLe, ?_, sent, ?_, by simp, ownR⟩
         · intro u hu; have := older u; grind
-        · intro x hx; right; right; rw [hW.1] at hx; cases hx; simp
-        · intro _; exact hn
-        · simp [hnr]
+        · intro r hr; have := known r hr; grind
         · intro hq; obtain ⟨_, b, h, _⟩ := done hq; rw [hb] at h; cases h
-        · intro b hb'; exact absurd hb' (hn.2.2.2 b)
+        · intro b hb'; exact absurd hb' (hn.2.2 b)
+        · intro u hu; rcases List.mem_cons.mp hu with rfl | hu
+          · exact tm u hW.1
+          · exact ownC u hu
     · cases h
   | lose =>
     simp only [step] at h
     split at h
-    · rename_i k hw; cases h
-      have hW := wire k hw
-      refine ⟨chain, keys, sups, late, older, ?_, ?_, body, by simp, ?_, ?_, sentLe, sentB, sent⟩
-      · intro x hx; have := linked x hx; grind
-      · intro hb
-        obtain ⟨r, hr, hrk⟩ := tm k hW.1
-        have hn := noBody hb
-        have : k ≠ s.key := fun h => hn.1 r hr (hrk.trans h)
-        simpa [this, NotThere] using hn
-      · intro hr; have := (ready hr).2.1; rw [hw] at this; cases this
-      · intro hq; exact ⟨rfl, (done hq).2⟩
     · cases h
-  | miss =>
-    simp only [step] at h
-    split at h
-    · rename_i b hr hb; cases h
-      have hR := ready hr
-      refine ⟨chain, keys, sups, ?_, older, ?_, ?_, body, wire, by simp, done, ?_, ?_, ?_⟩
-      · simp [e2, late]
-      · intro x hx; have := linked x hx; grind
-      · intro h; rw [hb] at h; cases h
-      · grind
-      · grind
-      · grind [OneKeyOneBody]
+      exact ⟨chain, keys, sups, late, older, counts, landed_, known, noBody, body, by simp,
+        fun hq => ⟨rfl, (done hq).2⟩, sentLe, sentB, sent, ownC, ownB, ownR⟩
     · cases h
-  | refuse =>
-    simp only [step] at h
-    split at h
-    · rename_i b hr hb; cases h
-      have hR := ready hr
-      refine ⟨chain, keys, sups, late, older, ?_, ?_, body, wire, by simp, done, ?_, ?_, ?_⟩
-      · intro x hx
-        obtain ⟨r, hr, hk⟩ := tm x hx
-        have := linked x hx
-        have := hR.2.2.2
-        simp only [NotThere] at this
-        grind
-      · intro h; rw [hb] at h; cases h
-      · grind
-      · grind
-      · grind [OneKeyOneBody]
-    · cases h
-  | crash =>
-    cases h
-    refine ⟨chain, keys, sups, late, older, linked, ?_, body, by simp, by simp, ?_, sentLe, sentB, sent⟩
-    · intro hb; have := noBody hb; exact ⟨this.1, this.2.1, rfl, this.2.2.2⟩
-    · intro hq; exact ⟨rfl, (done hq).2⟩
   | edit =>
     simp only [step, e3, ite_true] at h
     split at h
     · rename_i hq; cases h
-      refine ⟨chain, ?_, sups, late, ?_, ?_, ?_, by simp, ?_, by simp, ?_, ?_, ?_, sent⟩
+      refine ⟨chain, ?_, sups, late, ?_, by simp, ?_, ?_, ?_, by simp, ?_, ?_, ?_, ?_, sent, ownC, by simp, ownR⟩
       · intro r hr; have := keys r hr; simp only; omega
       · intro u hu; have := older u; simp only at hu ⊢; split at hu <;> grind
-      · intro x hx; have := linked x hx; simp only; split <;> grind
-      · intro _; refine ⟨?_, rfl, rfl, ?_⟩
+      · intro r hr hk; have := keys r hr; simp only at hk; omega
+      · intro r hr
+        have := known r hr
+        by_cases hk : r.key = s.key
+        · have : s.open_ = true := by have := landed_ r hr hk; simp only [S.open_, decide_eq_true_eq]; omega
+          right; left; simp [this, hk]
+        · right; simp only; split <;> grind
+      · intro _; refine ⟨?_, rfl, ?_⟩
         · intro r hr; have := keys r hr; simp only; omega
         · intro b hb; have := sentLe _ _ hb; simp only at this; omega
       · intro k hk; exact ⟨(wire k hk).1, Or.inr rfl⟩
@@ -558,6 +577,11 @@ theorem off_the_queue_is_delivered (e : Env) (he : Sound e) (s : S) (hr : Reach 
   have h2 := hi.keys r' hr'
   simp only at h1; omega
 
+/-- **Only our own is corrected.** Every row a stored version corrects was stored under a key of
+this client. A row that merely has the same text is a teammate's, and is left alone. -/
+theorem corrects_only_own (e : Env) (he : Sound e) (s : S) (hr : Reach e s) :
+    ∀ r ∈ s.rows, ∀ u ∈ r.body.sup, ∃ r' ∈ s.rows, r'.key = u := (inv_reach e he s hr).ownR
+
 /-! ### Not vacuous, and every switch is needed
 
 `see` gives the server's rows as (key, version, corrects), newest first, and whether it is still
@@ -570,31 +594,34 @@ def see (e : Env) (as : List Act) : Option (List (Nat × Nat × List Nat) × Boo
 attempt that never landed, then an edit. Two versions that both landed unheard. -/
 theorem delivers :
     see {} [.prepare, .send, .lose, .edit, .prepare, .send, .answer] = some ([(1, 1, [0]), (0, 0, [])], false) ∧
-    see {} [.prepare, .send, .crash, .retry, .send, .crash, .retry, .send, .answer] = some ([(0, 0, [])], false) ∧
+    see {} [.prepare, .send, .lose, .count, .send, .lose, .count, .send, .answer] = some ([(0, 0, [])], false) ∧
     see {} [.prepare, .send, .edit, .answer, .prepare, .send, .answer] = some ([(1, 1, [0]), (0, 0, [])], false) ∧
     see {} [.prepare, .miss, .edit, .prepare, .send, .answer] = some ([(1, 1, [])], false) ∧
     see {} [.prepare, .send, .lose, .edit, .prepare, .send, .lose, .edit, .lookupFails, .prepare, .send, .answer] =
       some ([(2, 2, [1, 0]), (1, 1, [0]), (0, 0, [])], false) := by
   refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide
 
-/-- The two gaps of the first 0.25 model, closed: refused, then stored unheard, then edited; and
-killed after the send, then refused, then edited. The edit corrects what landed. -/
+/-- The gaps of the first two rounds, closed. Refused, then stored unheard, then edited; killed
+after the send, then refused, then edited; and two overlapping flushes: both count, one is refused,
+the other lands unheard while the save is edited. The edit corrects what landed. -/
 theorem closed_gaps :
-    see {} [.prepare, .refuse, .retry, .send, .lose, .edit, .prepare, .send, .answer] =
+    see {} [.prepare, .refuse, .count, .send, .lose, .edit, .prepare, .send, .answer] =
       some ([(1, 1, [0]), (0, 0, [])], false) ∧
-    see {} [.prepare, .send, .crash, .retry, .refuse, .edit, .prepare, .send, .answer] =
+    see {} [.prepare, .send, .lose, .count, .refuse, .edit, .prepare, .send, .answer] =
+      some ([(1, 1, [0]), (0, 0, [])], false) ∧
+    see {} [.prepare, .refuse, .count, .count, .refuse, .send, .edit, .lose, .prepare, .send, .answer] =
       some ([(1, 1, [0]), (0, 0, [])], false) := by
-  refine ⟨?_, ?_⟩ <;> decide
+  refine ⟨?_, ?_, ?_⟩ <;> decide
 
-/-- Needed: the mark before a retry. Refused, sent again, edited while the answer is out, lost. -/
-theorem unmarked_retry_doubles :
-    see { marksRetry := false } [.prepare, .refuse, .retry, .send, .edit, .lose, .prepare, .send, .answer] =
+/-- Needed: the count before the send. -/
+theorem uncounted_retry_doubles :
+    see { countsFirst := false } [.prepare, .refuse, .count, .send, .edit, .lose, .prepare, .send, .answer] =
       some ([(1, 1, []), (0, 0, [])], false) := by decide
 
-/-- **Finding (replayed on real code).** Two flushes overlap on a save that was refused before. The
-second writes its older copy back over the first one's mark. Then as above: two live copies. -/
-theorem overlapping_flush_doubles :
-    see { oneFlush := false } [.prepare, .refuse, .retry, .send, .overwrite, .edit, .lose, .prepare, .send, .answer] =
+/-- Needed: results are added to the entry on disk. A flush that writes back what it read takes
+another one's count away. -/
+theorem written_back_count_doubles :
+    see { addsOnDisk := false } [.prepare, .refuse, .count, .send, .overwrite, .edit, .lose, .prepare, .send, .answer] =
       some ([(1, 1, []), (0, 0, [])], false) := by decide
 
 /-- Needed: a failed look-up is not "nothing there". -/
@@ -609,7 +636,7 @@ theorem late_landing_doubles :
 
 /-- A server that ignores keys keeps one row per request. -/
 theorem ignoring_server_doubles :
-    see { honours := false } [.prepare, .send, .lose, .retry, .send, .answer] =
+    see { honours := false } [.prepare, .send, .lose, .count, .send, .answer] =
       some ([(0, 0, []), (0, 0, [])], false) := by decide
 
 /-- An edit under the old key: the server keeps the old text, and the edit is lost. -/
@@ -617,7 +644,184 @@ theorem same_key_edit_lost :
     (run { editTakesNewKey := false } init [.prepare, .send, .lose, .edit, .prepare, .send, .answer]).map
       (fun s => (s.queued, s.ver, s.rows.map (·.body.ver))) = some (false, 1, [0]) := by decide
 
-/-! ## 3. Progress
+/-! ## 3. Withdrawal
+
+The memory is forgotten, marked private, moved away or retired while a server may hold a copy of it.
+
+**Property:** after a withdrawal, the server copy is gone or the removal is still listed. -/
+
+namespace Withdraw
+
+/-- What the client knows it may have on the server: rows by id, sends by key (`openSends`). -/
+def known (s : S) : List Nat := (if s.open_ then [s.key] else []) ++ s.unsettled ++ s.corrects
+
+/-- Nothing is missed at the start: every version that is on the server, the corrected ones too,
+goes into the removal. -/
+theorem removal_covers (e : Env) (he : Sound e) (s : S) (hr : Reach e s) : ∀ r ∈ s.rows, r.key ∈ known s := by
+  intro r h
+  have hi := inv_reach e he s hr
+  rcases hi.known r h with hk | hk | hk
+  · have := hi.landed r h hk
+    have ho : s.open_ = true := by simp only [S.open_, decide_eq_true_eq]; omega
+    simp [known, ho, hk]
+  · simp [known, hk]
+  · simp [known, hk]
+
+/-- A row in the server's list. `mine` is the truth about who sent it, which the client cannot
+see; it sees the id, the key if the server records one, and whether the text is the withdrawn one. -/
+structure SRow where
+  id : Nat
+  key : Option Nat
+  sameText : Bool
+  mine : Bool
+  deriving DecidableEq, Repr
+
+/-- The listed removal: rows known by id, sends to look up by key. -/
+structure W where
+  rows : List SRow
+  ids  : List Nat
+  keys : List Nat
+
+def Listed (w : W) : Prop := w.ids ≠ [] ∨ w.keys ≠ []
+
+def GoneOrListed (w : W) : Prop := (∀ r ∈ w.rows, r.mine = false) ∨ Listed w
+
+/-- `K` holds every key this client ever sent the memory under. -/
+def hit (keys : List Nat) (r : SRow) : Bool := match r.key with | some k => decide (k ∈ keys) | none => false
+
+/-- A row without a key and with the withdrawn text: nobody can tell whose it is. -/
+def unclear (r : SRow) : Bool := r.key == none && r.sameText
+
+inductive Step (K : List Nat) (w : W) : W → Prop
+  /-- The server confirmed that the row is gone. -/
+  | removed (i : Nat) : i ∈ w.ids →
+      Step K w { w with rows := w.rows.filter (·.id != i), ids := w.ids.filter (· != i) }
+  /-- The whole list was read and every row under one of our keys removed. While an unclear row
+  is there the removal stays, for a person to decide. A failed look-up is no step at all. -/
+  | looked : Step K w { w with rows := w.rows.filter (!hit w.keys ·),
+                               keys := if w.rows.any unclear then w.keys else [] }
+  /-- The answer to a send that was on the wire names the row it stored. -/
+  | answered (r : SRow) : r ∈ w.rows → r.mine = true → Step K w { w with ids := r.id :: w.ids }
+  /-- It names a row the server already had, without saying that our key stored it. -/
+  | maybeTheirs (k : Nat) : k ∈ K → Step K w { w with keys := k :: w.keys }
+  /-- A teammate saves something, the same text perhaps. -/
+  | teammate (r : SRow) : r.mine = false → hit K r = false → r.id ∉ w.ids →
+      Step K w { w with rows := r :: w.rows }
+
+structure Inv (K : List Nat) (w : W) : Prop where
+  cover : ∀ r ∈ w.rows, r.mine = true → r.id ∈ w.ids ∨ hit w.keys r = true ∨ (unclear r = true ∧ w.keys ≠ [])
+  own   : ∀ r ∈ w.rows, r.mine = false → r.id ∉ w.ids ∧ hit K r = false
+  keys  : ∀ k ∈ w.keys, k ∈ K
+
+theorem hit_mono (K keys : List Nat) (h : ∀ k ∈ keys, k ∈ K) (r : SRow) (hr : hit keys r = true) : hit K r = true := by
+  unfold hit at *; split <;> simp_all
+
+/-- Ids name one row each. -/
+def Distinct (w : W) : Prop := ∀ r ∈ w.rows, ∀ r' ∈ w.rows, r.id = r'.id → r.mine = r'.mine
+
+theorem inv_step (K : List Nat) (w w' : W) (hd : Distinct w) (hi : Inv K w) (h : Step K w w') : Inv K w' := by
+  obtain ⟨cover, own, keys⟩ := hi
+  cases h with
+  | removed i _ =>
+    refine ⟨?_, ?_, keys⟩
+    · intro r hr hm; have := cover r; simp at hr ⊢; grind
+    · intro r hr hm; have := own r; simp at hr ⊢; grind
+  | looked =>
+    refine ⟨?_, ?_, ?_⟩
+    · intro r hr hm
+      simp only [List.mem_filter] at hr
+      rcases cover r hr.1 hm with h | h | h
+      · exact Or.inl h
+      · simp [h] at hr
+      · have : w.rows.any unclear = true := List.any_eq_true.mpr ⟨r, hr.1, h.1⟩
+        simp only [this, ite_true]; exact Or.inr (Or.inr h)
+    · intro r hr hm; exact own r (List.mem_filter.mp hr).1 hm
+    · intro k hk; simp only at hk; split at hk
+      · exact keys k hk
+      · simp at hk
+  | answered r0 h0 hm0 =>
+    refine ⟨?_, ?_, keys⟩
+    · intro r hr hm; rcases cover r hr hm with h | h
+      · exact Or.inl (List.mem_cons_of_mem _ h)
+      · exact Or.inr h
+    · intro r hr hm
+      refine ⟨fun h => ?_, (own r hr hm).2⟩
+      rcases List.mem_cons.mp h with h | h
+      · have := hd r hr r0 h0 h; rw [hm, hm0] at this; cases this
+      · exact (own r hr hm).1 h
+  | maybeTheirs k hk =>
+    refine ⟨?_, own, ?_⟩
+    · intro r hr hm; rcases cover r hr hm with h | h | h
+      · exact Or.inl h
+      · exact Or.inr (Or.inl (hit_mono _ _ (fun x hx => List.mem_cons_of_mem _ hx) r h))
+      · exact Or.inr (Or.inr ⟨h.1, by simp⟩)
+    · intro x hx; rcases List.mem_cons.mp hx with rfl | hx
+      · exact hk
+      · exact keys x hx
+  | teammate r0 hm0 hh0 hid =>
+    refine ⟨?_, ?_, keys⟩
+    · intro r hr hm; rcases List.mem_cons.mp hr with rfl | hr
+      · rw [hm0] at hm; cases hm
+      · exact cover r hr hm
+    · intro r hr hm; rcases List.mem_cons.mp hr with rfl | hr
+      · exact ⟨hid, hh0⟩
+      · exact own r hr hm
+
+inductive Reach (K : List Nat) (w0 : W) : W → Prop
+  | start : Reach K w0 w0
+  | step (w w' : W) : Reach K w0 w → Step K w w' → Distinct w → Reach K w0 w'
+
+theorem inv_reach (K : List Nat) (w0 w : W) (h0 : Inv K w0) (hr : Reach K w0 w) : Inv K w := by
+  induction hr with
+  | start => exact h0
+  | step w w' _ h hd ih => exact inv_step K w w' hd ih h
+
+/-- **After a withdrawal, the server copy is gone or the removal is still listed.** At every moment,
+whatever fails or is retried, and on a server that records no keys too. -/
+theorem gone_or_listed (K : List Nat) (w0 w : W) (h0 : Inv K w0) (hr : Reach K w0 w) : GoneOrListed w := by
+  have hi := inv_reach K w0 w h0 hr
+  by_cases h : ∀ r ∈ w.rows, r.mine = false
+  · exact Or.inl h
+  · simp only [Classical.not_forall] at h
+    obtain ⟨r, hr, hm⟩ := h
+    right
+    rcases hi.cover r hr (by simpa using hm) with h | h | h
+    · left; intro h'; rw [h'] at h; simp at h
+    · right; intro h'; simp only [hit, h'] at h; split at h <;> simp at h
+    · exact Or.inr h.2
+
+/-- **A teammate's memory is never removed**, whatever its text. -/
+theorem teammate_untouched (K : List Nat) (w0 w w' : W) (h0 : Inv K w0) (hr : Reach K w0 w) (h : Step K w w')
+    (r : SRow) (hm : r ∈ w.rows) (ht : r.mine = false) : r ∈ w'.rows := by
+  have hi := inv_reach K w0 w h0 hr
+  have ho := hi.own r hm ht
+  cases h with
+  | removed i hin =>
+    refine List.mem_filter.mpr ⟨hm, ?_⟩
+    simp only [bne_iff_ne]; rintro rfl; exact ho.1 hin
+  | looked =>
+    refine List.mem_filter.mpr ⟨hm, ?_⟩
+    cases hh : hit w.keys r with
+    | false => rfl
+    | true => have := hit_mono K w.keys hi.keys r hh; rw [ho.2] at this; cases this
+  | answered => exact hm
+  | maybeTheirs => exact hm
+  | teammate => exact List.mem_cons_of_mem _ hm
+
+/-- Not vacuous: one look-up removes our copy and ends the removal; the teammate's row with the
+same text under another key stays. -/
+theorem look_settles : ∃ w, Reach [7] ⟨[⟨1, some 7, true, true⟩, ⟨2, some 9, true, false⟩], [], [7]⟩ w ∧
+    w.rows = [⟨2, some 9, true, false⟩] ∧ ¬ Listed w :=
+  ⟨_, .step _ _ .start .looked (by simp [Distinct]), rfl, by simp [Listed, unclear]⟩
+
+/-- Needed: a complete and final list. This is what is left when a look-up did not see the copy: it
+is there and nothing is listed. -/
+theorem unseen_copy_breaks : ¬ GoneOrListed ⟨[⟨1, some 7, true, true⟩], [], []⟩ := by
+  simp [GoneOrListed, Listed]
+
+end Withdraw
+
+/-! ## 4. Progress
 
 One entry over the attempts made on it. `FAILURE_POLICY` sorts every failure into these classes. -/
 

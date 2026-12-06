@@ -16,7 +16,12 @@
   `private` keeps the mark.
 - **Forgetting a team save, or marking it private, also removes a copy the server
   stored without PLUR hearing back.** The removal stays listed in `plur outbox`
-  until the server confirms that the copy is gone or was never there.
+  until the server confirms that the copy is gone or was never there. When the
+  server cannot say whose memory it found, `plur outbox --dismiss <id>` lets you
+  leave it there.
+- **A team save that waits for review is never sent as anything but a draft**, and
+  only to a server that says it takes drafts. Otherwise it stays here until you
+  approve it. The save's answer says it is waiting for review.
 - **The private mark counts at the moment of sending.** A memory marked private
   while the queue is being sent is not sent. If its text was already on its way,
   the memory stays here and the server's copy is retired. Updating or evolving a
