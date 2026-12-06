@@ -48,7 +48,7 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
     ["remote", "Show this folder's team-store connection and check it"],
     ["remote --url <u> --token <t> --scope <s>", "Connect this folder to a team store (verified; [--scopes a,b])"],
     ["scopes", "List authorized-but-unregistered shared scopes"],
-    ["scopes register <scope>", "Register one; scopes dismiss <scope>; scopes --reoffer"],
+    ["scopes register <scope>", "Register one; scopes dismiss <scope>; scopes accept; scopes --reoffer"],
     ["outbox", "Show team-scoped writes queued for an unreachable store", "[--flush] to retry them now"],
     ["login <host>", "Sign this device in to a PLUR server and save it (device flow)"],
     ["login --status", "Enterprise token validity per host (probe + expiry)"],

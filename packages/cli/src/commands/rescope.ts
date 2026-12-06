@@ -1,8 +1,9 @@
+import { confirmLockedChange } from '../lib/locked-confirm.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { emitPlan, readPlan, parseLimit, undoCommand } from '../lib/journal-cli.js'
-import type { RescopePlan } from '@plur-ai/core'
+import { checkOwnerTerminal, type RescopePlan } from '@plur-ai/core'
 
 const USAGE =
   'Usage: plur rescope <engram-id> [<engram-id> ...] --to <scope> [--keep-local] [--dry-run] [--include-private]\n' +
@@ -89,7 +90,16 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   const plur = createPlur(flags)
-  const { results, success } = await plur.rescope(ids, to!, { keep_local: keepLocal, dry_run: dryRun, include_private: includePrivate })
+  const options = { keep_local: keepLocal, dry_run: dryRun, include_private: includePrivate }
+  let { results, success } = await plur.rescope(ids, to!, options)
+  // A locked memory moves once the owner says yes here; the others have moved already.
+  const locked = results.filter(r => r.refused_locked)
+  if (locked.length > 0 && !dryRun && checkOwnerTerminal({ what: 'Moving a locked memory' }).ok) {
+    await confirmLockedChange(locked.map(r => r.id).join(', '), `moving it to ${to}`, `plur rescope ${locked.map(r => r.id).join(' ')} --to ${to}`)
+    const moved = await plur.rescope(locked.map(r => r.id), to!, { ...options, ownerConfirmed: true })
+    results = results.map(r => r.refused_locked ? moved.results.find(m => m.id === r.id) ?? r : r)
+    success = results.every(r => r.status !== 'error')
+  }
 
   if (shouldOutputJson(flags)) {
     outputJson({ success, dry_run: dryRun || undefined, results })

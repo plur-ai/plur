@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { installClaudeMd } from '../src/index.js'
+import { installClaudeMd } from '../src/init-lib.js'
 
 let home = ''
 afterEach(() => { vi.restoreAllMocks(); if (home) rmSync(home, { recursive: true, force: true }) })

@@ -96,8 +96,9 @@ export function containsEmail(text: string): boolean {
 // reported: exportPack strips these (relations/associations/knowledge_anchors
 // never reach an exported pack), or they are internal bookkeeping that would
 // only cause false rejections (local paths inside knowledge_anchors, the id).
-// A credential is reported in every field, these included, and so is a walk
-// that stopped at the size cap.
+// A credential and instruction-override text are reported in every field,
+// these included (an anchor's snippet is shown to the agent), and so is a
+// walk that stopped at the size cap.
 export const SECRET_SCAN_EXCLUDE = new Set<string>([
   'relations', 'associations', 'knowledge_anchors', 'activation',
   'embedding', 'id', 'created', 'updated', 'last_accessed',
@@ -129,7 +130,7 @@ export function privacyIssueFor(label: string, f: RecordFinding): PrivacyIssue |
     case 'sensitive':
       return excluded ? null : { ...base, type: 'secret', detail: `${f.pattern}: ${f.match} (in ${where(f)})` }
     case 'injection':
-      return excluded ? null : { ...base, type: 'prompt_injection', detail: `${f.pattern}: "${f.match}" (in ${where(f)})` }
+      return { ...base, type: 'prompt_injection', detail: `${f.pattern}: "${f.match}" (in ${where(f)})` }
     case 'names_people':
       return { ...base, type: 'names_people', detail: `Names a person: ${f.match} (in ${where(f)})` }
     case 'pii':

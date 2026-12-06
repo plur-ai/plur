@@ -9,6 +9,7 @@ import { ENGRAM_ID_TOKEN, engramStoreEntries, freshDuplicateId, heldRecoveryPath
 import { recordStoreSync, storeRecordMap } from './history.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import { isSharedScope } from './scope-util.js'
+import { escapedText, plurCommand } from './shell.js'
 import { effectiveVisibility } from './visibility.js'
 import {
     GIT_COMMAND_TIMEOUT_MS,
@@ -74,6 +75,9 @@ exchange/
 
 # PLUR — lock databases (always empty; they only carry a kernel lock)
 *.lockdb
+
+# PLUR — the shrink guard's mark for this machine
+*.shrink
 
 # PLUR — local backups. Machine-local by design: a snapshot is a
 # whole-corpus copy INCLUDING scope:local engrams, so pushing one would leak
@@ -153,7 +157,7 @@ function getRemote(root: string): string | null {
 
 function isDirty(root: string): boolean {
   // Lock databases stay on disk, and a .gitignore written before 0.25 does not name them.
-  const status = gitSafe(['status', '--porcelain', '--', '.', ':(exclude,glob)**/*.lockdb'], root)
+  const status = gitSafe(['status', '--porcelain', '--', '.', ':(exclude,glob)**/*.lockdb', ':(exclude,glob)**/*.shrink'], root)
   return status !== null && status.length > 0
 }
 
@@ -202,7 +206,7 @@ function stageStoreFiles(root: string): number {
   if (gitSafe(['check-ignore', '--quiet', '--no-index', 'outbox.yaml'], root) === null) {
     try {
       mkdirSync(join(root, '.git', 'info'), { recursive: true })
-      appendFileSync(join(root, '.git', 'info', 'exclude'), '\noutbox.yaml\noutbox.yaml.*\n*.lockdb\n')
+      appendFileSync(join(root, '.git', 'info', 'exclude'), '\noutbox.yaml\noutbox.yaml.*\n*.lockdb\n*.shrink\n')
     } catch { /* it is outside the allowlist below either way */ }
   }
   // Root store files (allowlist), EXCEPT `packs` which is staged by its own
@@ -1248,21 +1252,229 @@ function recordPulledCount(storePath: string, before: string | null): void {
   recordLastWritten(storePath, count)
 }
 
-export function sync(root: string, remote?: string, options?: { remoteType?: SyncRemoteType }): SyncResult {
+/** A shared remote would receive commits that hold more than may be shared. Nothing was pushed. */
+export class SyncSharedHistoryError extends Error {
+  constructor(readonly root: string, commit: string, what: string, remote?: string) {
+    // A credential in the address is not repeated.
+    const address = remote === undefined ? [] : /:\/\/[^/]*@/.test(remote) ? [{ placeholder: '<remote>' }] : [remote]
+    const command = plurCommand(['sync', ...address, '--fresh-history'], { store: root }) ?? 'plur sync <remote> --fresh-history'
+    super(
+      `[plur] refusing to push to a shared remote: the git history of this store holds content that may not be shared ` +
+      `(${what}, in commit ${commit.slice(0, 10)}). Pushing a branch pushes its whole history. Nothing was pushed.\n` +
+      `To share from a clean start, run: ${command}\n` +
+      `It pushes one new commit with only what may be shared. The old history stays on this machine, on a branch of its own, and your memories are not changed.`,
+    )
+    this.name = 'SyncSharedHistoryError'
+  }
+}
+
+/** A git object's content, whatever its size, untrimmed. */
+function gitRaw(args: string[], cwd: string): string {
+  heartbeatHeldLocks()
+  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS, maxBuffer: 1 << 30 })
+}
+
+/** path -> [mode, blob] of every file in a commit. */
+function treeOf(root: string, commit: string): Map<string, [string, string]> {
+  return new Map(gitRaw(['ls-tree', '-r', '-z', commit], root).split('\0').filter(Boolean).map(line => {
+    const tab = line.indexOf('\t')
+    const [mode, , blob] = line.slice(0, tab).split(' ')
+    return [line.slice(tab + 1), [mode, blob]] as const
+  }))
+}
+
+function syncablePath(file: string): boolean {
+  return (SYNC_PATHS as readonly string[]).includes(file) ||
+    (file.startsWith('packs/') && (PACK_ALLOW_NAMES as readonly string[]).includes(basename(file)))
+}
+
+/** The remote branch a sync pushes to. */
+function pushBranch(root: string): string {
+  const upstream = gitSafe(['rev-parse', '--abbrev-ref', '@{u}'], root)
+  return upstream?.startsWith('origin/') ? upstream.slice('origin/'.length) : git(['rev-parse', '--abbrev-ref', 'HEAD'], root)
+}
+
+/**
+ * The commits the push address has now, by ref, of those this repository
+ * knows. Asked of the remote itself: the tracking refs can describe another
+ * repository (origin was given a new address, or pushes elsewhere). Throws
+ * when the remote does not answer.
+ */
+function remoteTips(root: string): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const line of gitRaw(['ls-remote', git(['remote', 'get-url', '--push', 'origin'], root)], root).split('\n').filter(Boolean)) {
+    const [sha, ref] = line.split('\t')
+    if (gitSafe(['cat-file', '-e', `${sha}^{commit}`], root) !== null) out.set(ref, sha)
+  }
+  return out
+}
+
+/**
+ * The first commit a push to a shared remote would send that holds something
+ * the shared push set does not, or null. Every commit reachable from HEAD that
+ * the remote does not have is read, with its whole tree, so content removed
+ * since counts too. A record or file the remote branch already carries is not
+ * news to it. Anything unreadable counts as not shareable.
+ *
+ * Sharing is judged as of now, too: a memory committed while public and since
+ * made private, forgotten, removed or reworded is `withdrawn`. That is
+ * reported only when no commit holds something that was not shareable to
+ * begin with.
+ */
+function unshareableCommit(root: string, tips: ReadonlyMap<string, string>): { commit: string; what: string; withdrawn?: true } | null {
+  const commits = gitRaw(['rev-list', 'HEAD', '--not', ...new Set(tips.values())], root).split('\n').filter(Boolean)
+  if (commits.length === 0) return null
+  const tip = tips.get(`refs/heads/${pushBranch(root)}`)
+  const theirs = tip ? treeOf(root, tip) : new Map<string, [string, string]>()
+  const records = (file: string, blob: string): unknown[] => {
+    const text = gitRaw(['cat-file', 'blob', blob], root)
+    if (file === 'engrams.yaml') return engramStoreEntries(file, text, Buffer.byteLength(text))
+    const list = yaml.load(text)
+    if (!Array.isArray(list)) throw new Error(`${file} is not a list`)
+    return list
+  }
+  const theirRecords = new Map<string, Set<string>>()
+  const known = (file: string, record: unknown): boolean => {
+    let set = theirRecords.get(file)
+    if (!set) {
+      set = new Set()
+      const entry = theirs.get(file)
+      if (entry) try { for (const x of records(file, entry[1])) set.add(JSON.stringify(x)) } catch { /* unreadable there: nothing is known */ }
+      theirRecords.set(file, set)
+    }
+    return set.has(JSON.stringify(record))
+  }
+  const keep = pushKeep('shared')
+  const extensions = knownExtensionNames(root)
+  const textNow = new Map((readEngramList(root)?.list ?? []).filter(keep).map(e => [String(e?.id ?? ''), sharedText(withoutExtensionSlots(e, extensions))]))
+  const idsNow = new Set(textNow.keys())
+  let withdrawn: { commit: string; what: string; withdrawn: true } | null = null
+  const checked = new Set<string>()
+  for (const commit of commits) {
+    const tree = treeOf(root, commit)
+    const store = tree.get('engrams.yaml')?.[1] ?? ''
+    let shared: Set<string> | null = null
+    for (const [file, [mode, blob]] of tree) {
+      const sibling = (SIBLING_STRIP_FILES as readonly string[]).includes(file)
+      // A side record is judged by the memories of its own commit.
+      const key = `${file}\0${mode}\0${blob}\0${sibling ? store : ''}`
+      if (checked.has(key)) continue
+      checked.add(key)
+      if (theirs.get(file)?.[1] === blob) continue
+      if (!syncablePath(file) || (mode !== '100644' && mode !== '100755')) return { commit, what: `the file ${escapedText(file, { max: 80 })}` }
+      if (file !== 'engrams.yaml' && !sibling) continue
+      try {
+        if (file === 'engrams.yaml') {
+          const rows = records(file, blob) as EngramRecord[]
+          const bad = rows.filter(e => (!keep(e) || withoutExtensionSlots(e, extensions) !== e) && !known(file, e))
+          if (bad.length > 0) return { commit, what: `${bad.length} private, personal or forgotten memor${bad.length === 1 ? 'y' : 'ies'}` }
+          if (!withdrawn && rows.some(e => textNow.get(String(e?.id ?? '')) !== sharedText(e) && !known(file, e))) {
+            withdrawn = { commit, what: 'a memory no longer shared in that form', withdrawn: true }
+          }
+        } else {
+          shared ??= new Set((store ? records('engrams.yaml', store) as EngramRecord[] : []).filter(keep).map(e => String(e?.id ?? '')))
+          const keepRecord = siblingKeep(shared)
+          const list = records(file, blob)
+          const bad = list.filter(x => !keepRecord(x) && !known(file, x))
+          if (bad.length > 0) return { commit, what: `${bad.length} record(s) in ${file} about memories that are not shared` }
+          const keepNow = siblingKeep(idsNow)
+          if (!withdrawn && list.some(x => !keepNow(x) && !known(file, x))) {
+            withdrawn = { commit, what: `a record in ${file} about a memory no longer shared`, withdrawn: true }
+          }
+        }
+      } catch {
+        return { commit, what: `a version of ${file} that cannot be read` }
+      }
+    }
+  }
+  return withdrawn
+}
+
+/** What a memory says, without the counters and ratings that move on their own. */
+function sharedText(e: EngramRecord): string {
+  return JSON.stringify(['statement', 'rationale', 'summary', 'source', 'domain', 'tags', 'contraindications', 'dual_coding', 'knowledge_anchors', 'structured_data'].map(k => e?.[k] ?? null))
+}
+
+/**
+ * Replace the commits a shared remote does not have with one commit holding
+ * the shared push set, built on what the remote and this branch have in
+ * common (nothing, on a first connection). The old commits stay on a local
+ * branch, whose name is returned. The working files are not touched.
+ */
+function startFreshHistory(root: string, tips: ReadonlyMap<string, string>): string {
+  const old = git(['rev-parse', 'HEAD'], root)
+  const ref = git(['symbolic-ref', 'HEAD'], root)
+  const tip = tips.get(`refs/heads/${pushBranch(root)}`)
+  const base = tip ? gitSafe(['merge-base', old, tip], root) : null
+  const inBase = base ? treeOf(root, base) : new Map<string, [string, string]>()
+  stageStoreFiles(root)
+  stageStripped(root, 'shared')
+  for (const file of gitRaw(['ls-files', '-z'], root).split('\0').filter(Boolean)) {
+    if (!syncablePath(file) && !inBase.has(file)) git(['rm', '--cached', '--quiet', '--', file], root)
+  }
+  const tree = git(['write-tree'], root)
+  const kept = `plur-history-${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14)}-${old.slice(0, 7)}`
+  // Nothing left to share beyond what both have: no commit of its own.
+  const clean = base && git(['rev-parse', `${base}^{tree}`], root) === tree
+    ? base
+    : git(['commit-tree', tree, ...(base ? ['-p', base] : []), '-m', 'plur sync: what may be shared'], root)
+  git(['branch', '--no-track', kept, old], root)
+  git(['update-ref', '-m', 'plur sync --fresh-history', ref, clean, old], root)
+  return kept
+}
+
+/**
+ * Before a push to a shared remote: nothing that may not be shared is in what
+ * it would send. With `fresh`, or when it only holds memories withdrawn since
+ * they were committed, a history that fails is set aside for a clean
+ * one. Returns the branch the old history was kept on, if any. Throws a plain
+ * error when the remote does not answer.
+ */
+function assertShareableHistory(root: string, fresh: boolean, remote?: string): string | undefined {
+  const tips = remoteTips(root)
+  const found = unshareableCommit(root, tips)
+  if (!found) return undefined
+  // Commits whose only fault is a memory withdrawn before they could be pushed
+  // (offline, say) are replaced without asking, and the result says so:
+  // refusing would stop a team's sync after every offline forget.
+  if (!fresh && !found.withdrawn) throw new SyncSharedHistoryError(root, found.commit, found.what, remote)
+  const kept = startFreshHistory(root, tips)
+  const still = unshareableCommit(root, tips)
+  if (still) throw new SyncSharedHistoryError(root, still.commit, still.what, remote)
+  return kept
+}
+
+/**
+ * The push. To a shared remote it names exactly one branch, so that no push
+ * setting (followTags, a push refspec, `matching`) adds one that was not checked.
+ */
+function push(root: string, remoteType: SyncRemoteType, first: boolean): void {
+  if (remoteType !== 'shared') {
+    git(first ? ['push', '-u', 'origin', git(['rev-parse', '--abbrev-ref', 'HEAD'], root)] : ['push', 'origin'], root)
+    return
+  }
+  git(['push', '--no-follow-tags', ...(first ? ['-u'] : []), 'origin', `HEAD:refs/heads/${pushBranch(root)}`], root)
+}
+
+const keptNote = (kept: string | undefined): string => kept ? `. The earlier history stays on this machine, on the branch ${kept}.` : ''
+
+export function sync(root: string, remote?: string, options?: { remoteType?: SyncRemoteType; freshHistory?: boolean }): SyncResult {
   if (!hasGitCli()) {
     throw new Error('git is not installed. Install git to enable sync.')
   }
   // Default `personal` mirrors everything; `shared` is an explicit opt-in.
   const remoteType: SyncRemoteType = options?.remoteType ?? 'personal'
+  const fresh = options?.freshHistory === true
+  if (fresh && remoteType !== 'shared') {
+    throw new Error('A fresh history is only for a shared remote (sync.remote_type: shared in config.yaml); a personal remote gets the whole history.')
+  }
 
   // State 1: No git repo — initialize
   if (!isGitRepo(root)) {
     initRepo(root, remoteType)
     if (remote) {
       git(['remote', 'add', 'origin', remote], root)
-      // Detect default branch name
-      const branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], root)
-      git(['push', '-u', 'origin', branch], root)
+      push(root, remoteType, true)
       return { action: 'initialized', message: `Initialized and pushed to ${remote}`, remote, files_changed: 0, warning: stripWarning(root, remoteType) }
     }
     return {
@@ -1282,9 +1494,20 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
   if (remote && !existingRemote) {
     git(['remote', 'add', 'origin', remote], root)
     const filesChanged = commitChanges(root, remoteType)
-    const branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], root)
-    git(['push', '-u', 'origin', branch], root)
-    return { action: 'synced', message: `Remote added and pushed to ${remote}`, remote, files_changed: filesChanged, warning: stripWarning(root, remoteType) }
+    let kept: string | undefined
+    if (remoteType === 'shared') {
+      // What the remote already has is not news to it.
+      gitSafe(['fetch', 'origin', '--quiet'], root)
+      try {
+        kept = assertShareableHistory(root, fresh, remote)
+      } catch (err) {
+        // Refused: the store is as unconnected as it was.
+        gitSafe(['remote', 'remove', 'origin'], root)
+        throw err
+      }
+    }
+    push(root, remoteType, true)
+    return { action: 'synced', message: `Remote added and pushed to ${remote}${keptNote(kept)}`, remote, files_changed: filesChanged, warning: stripWarning(root, remoteType) }
   }
 
   // State 2: Git repo, no remote
@@ -1301,6 +1524,16 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
 
   // Fetch to check if we need to pull/push
   gitSafe(['fetch', 'origin', '--quiet'], root)
+  // Before the pull, which would build merge commits on top of it.
+  let kept: string | undefined
+  if (remoteType === 'shared') {
+    try {
+      kept = assertShareableHistory(root, fresh)
+    } catch (err) {
+      // A remote that does not answer is reported by the push below.
+      if (err instanceof SyncSharedHistoryError) throw err
+    }
+  }
   const behind = countDiff(root, 'behind')
   const aheadBefore = countDiff(root, 'ahead')
 
@@ -1333,8 +1566,10 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
   const aheadAfter = countDiff(root, 'ahead')
   if (aheadAfter > 0) {
     try {
-      git(['push', 'origin'], root)
+      if (remoteType === 'shared') kept = assertShareableHistory(root, false) ?? kept
+      push(root, remoteType, false)
     } catch (err) {
+      if (err instanceof SyncSharedHistoryError) throw err
       pushError = ((err as Error).message || '').trim() || 'git push failed'
     }
   }
@@ -1369,7 +1604,7 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
 
   return {
     action: 'synced',
-    message: `Synced. ${parts.join(', ')}.`,
+    message: `Synced. ${parts.join(', ')}${keptNote(kept) || '.'}`,
     remote: existingRemote,
     files_changed: filesChanged,
     warning: warn(),

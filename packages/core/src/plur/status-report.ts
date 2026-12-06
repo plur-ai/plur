@@ -1,3 +1,4 @@
+import { isOwnerLocked } from '../locked.js'
 import { computeContentHash } from '../content-hash.js'
 import { legacyStorePrefix, parseNamespacedId, storePrefix } from '../engrams.js'
 import { queryTimeline } from '../episodes.js'
@@ -170,6 +171,12 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
     // is still linked below; then the refusal is thrown, so the caller learns
     // why the procedure was not rewritten.
     let refusal: Error | null = null
+    // A locked procedure is not reworded by a failure report; the report is
+    // still linked to it below.
+    if (isOwnerLocked(engram)) {
+      logger.warning(`[plur] ${engramId} is locked, so the failure report was recorded without rewriting it.`)
+      llm = undefined
+    }
     if (llm) {
       try {
         const prompt = `You are improving a procedural memory based on a failure report.
@@ -201,6 +208,7 @@ Generate an improved version of the procedure that prevents this failure. Return
             const raw = engrams[idx] as any
             // A save queued from a remote-only folder is not evolved: it is
             // delivered or forgotten as it was saved.
+            if (isOwnerLocked(raw)) return { engram: engrams[idx], episode, evolved: false }
             if (Plur._isRemoteOnlyQueued(raw)) {
               logger.warning(`[plur] ${engramId} is a save queued from a remote-only folder; procedure evolution skips it until it is delivered.`)
               return { engram: engrams[idx], episode, evolved: false }
@@ -459,6 +467,10 @@ Generate an improved version of the procedure that prevents this failure. Return
           ...(this.outboxFileProblem() ? { outbox_file_problem: this.outboxFileProblem() } : {}),
         }
       })()),
+      ...(() => {
+        const held = this.heldServerClaims()
+        return held.length ? { held_server_claims: held } : {}
+      })(),
       history_events: readOr('history', () => countInjectionEvents(this.paths.root), undefined as any),
       ...(this._lastIndexError ? { index_error: this._lastIndexError } : {}),
       ...(Object.keys(storeErrors).length > 0 ? { store_errors: storeErrors } : {}),

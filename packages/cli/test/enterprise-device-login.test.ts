@@ -17,7 +17,7 @@
  *
  * Refs plur-ai/plur#1638
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -235,8 +235,12 @@ describe('deviceSignIn', () => {
 
     it('the time spent opening the browser counts against the code\'s expiry', async () => {
       const h = harness({ '/api/v1/auth/device': [{ status: 200, body: { ...DEVICE, expires_in: 2, interval: 1 } }], '/api/v1/auth/token': [ok] },
-        { openBrowser: async () => { await new Promise(r => setTimeout(r, 1100)); return true } })
-      await expect(signIn(h)).rejects.toThrow(/expired before it was entered/)
+        { openBrowser: async () => { vi.setSystemTime(Date.now() + 1100); return true } })
+      // Only Date is faked, and only openBrowser moves it (#1843).
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        await expect(signIn(h)).rejects.toThrow(/expired before it was entered/)
+      } finally { vi.useRealTimers() }
       expect(h.calls.filter(c => c.path === '/api/v1/auth/token')).toHaveLength(0)
     })
 

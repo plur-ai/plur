@@ -1552,6 +1552,11 @@ anchors:
   packages/core/src/fts.ts#engramSearchText:
     kind: note
     why: Explains a defensive read of tags; 'always has it' is a schema fact.
+  packages/core/src/server-claims.ts#acceptedClaims:
+    kind: guarantee
+    rule: A record of what the owner accepted from a team server that cannot be read accepts nothing.
+    tests:
+      - packages/core/test/server-claims.test.ts::a damaged record accepts nothing
   packages/core/src/git-origin.ts#GitScopeSource:
     kind: guarantee
     rule: Only scopes the server listed are used for a git default, never its pinned scopes.

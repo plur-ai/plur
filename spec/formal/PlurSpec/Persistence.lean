@@ -13,6 +13,16 @@ Checked against #1349 (merged into #1228 on 2026-09-30): still holds.
 `withAsyncLock` now increments and decrements a per-process counter
 (`pendingStoreLockOps`) around the same `processLocks.run(… withFileLock …)`
 call. The counter only observes. Acquire, steal and release are unchanged.
+
+Checked against integration/0.25.0 (2026-12-06), by reading the diff since 0.24.1:
+* §1, sync: the order hold, recovery file, reset, pull, restore, delete is unchanged, so
+  `crash_safe` and `recover_no_loss` hold. New: a held record also carries its extension slots,
+  and a pulled row gets its slots back; that changes fields of a record, not which records exist.
+  A shared remote no longer receives retired rows; `keep` is any predicate, so nothing changes.
+* §2, migrations: the version stamp goes through `updateConfigFile` (same lock, atomic write).
+* §3, the lock: replaced. See `KernelLock.lean`.
+* §3b, the heartbeat: unchanged. It is what `KernelLock.Env.heartbeatInTime` rests on, and its
+  bound assumes no pause of the holder longer than one git command (30 s).
 -/
 
 namespace PlurSpec.Persistence
@@ -511,17 +521,8 @@ process is `dead` (liveness probe = false) forever and never acts. `hold p` = p 
 the critical section. `claim p = some (h, x)`: p renamed the lock aside, having judged
 `h` stale; the moved file actually carried `x`.
 
-Checked against round 2 (2026-09-27): SUPERSEDED (verdict b). This is the ROUND-1
-model of the ROUND-1 code: ONE steal guard file (`<lock>.steal`), in a model where a
-process holding the guard never dies (`gAcq` needs `dead p = false` and nothing ever
-removes a guard it does not own). The round-1 code did remove a guard abandoned by a
-crashed stealer, by an unguarded read-then-unlink, and that double fault reopened the
-two-holder race — outside this model. Round 2 replaced the guard with a ladder of
-slots keyed by the judged token (`acquireStealSlot`, `clearStealSlots`, sync twin
-`stealLockSync`); the current code, crashes included, is
-`R2Persist.Guard.ladder_mutex` / `ladder_guard_excl` / `ladder_recovers`.
-`fixed_mutex` below is a claim about the single-guard protocol only; `old_two_holders`
-stays as the record of the pre-guard race. -/
+This section keeps only the record of the race before any guard (`old_two_holders`). The lock
+of 0.25, with 0.24 clients beside it, is `KernelLock.lean`. -/
 namespace Lock
 
 def upd {β : Type} (f : Nat → β) (p : Nat) (v : β) : Nat → β :=
@@ -579,169 +580,8 @@ theorem old_two_holders :
       [.judge 1 9, .judge 2 9, .rename 1, .finish 1, .acq 1, .rename 2, .acq 3, .finish 2]).map
       (fun s => (s.hold 1, s.hold 3)) = some (true, true) := by decide
 
-/-! ### The round-1 fix (single guard, no crash inside it): a guard serializes stealers,
-and the lock is re-read under it. Superseded by the round-2 ladder, `R2Persist` §1. -/
-
-inductive FStep (dead : Nat → Bool) : LS → LS → Prop
-  | acq (p : Nat) (s : LS) : dead p = false → s.lock = none →
-      FStep dead s { s with lock := some p, hold := upd s.hold p true }
-  | rel (p : Nat) (s : LS) : s.hold p = true →
-      FStep dead s { s with hold := upd s.hold p false,
-                            lock := if s.lock = some p then none else s.lock }
-  | gAcq (p : Nat) (s : LS) : dead p = false → s.guard = none →
-      FStep dead s { s with guard := some p, seen := upd s.seen p none }
-  /-- `now === expected` under the guard; `expected` came from a liveness=false probe. -/
-  | gRead (p h : Nat) (s : LS) : dead p = false → s.guard = some p → dead h = true →
-      FStep dead s { s with seen := upd s.seen p (if s.lock = some h then some h else none) }
-  | gRename (p h x : Nat) (s : LS) : dead p = false → s.guard = some p → s.seen p = some h →
-      s.lock = some x →
-      FStep dead s { s with claim := upd s.claim p (some (h, x)), lock := none,
-                            seen := upd s.seen p none }
-  | gFinish (p h x : Nat) (s : LS) : dead p = false → s.claim p = some (h, x) →
-      FStep dead s { s with lock := finishLock s h x, claim := upd s.claim p none }
-  | gRel (p : Nat) (s : LS) : dead p = false → s.guard = some p → s.claim p = none →
-      FStep dead s { s with guard := none, seen := upd s.seen p none }
-
-structure Inv (dead : Nat → Bool) (s : LS) : Prop where
-  holders : ∀ q, s.hold q = true → s.lock = some q ∧ dead q = false
-  seen    : ∀ p h, s.seen p = some h → s.guard = some p ∧ s.lock = some h ∧ dead h = true
-  claims  : ∀ p h x, s.claim p = some (h, x) → x = h
-
-set_option linter.deprecated false in
-theorem inv_step (dead : Nat → Bool) (s s' : LS) (hi : Inv dead s) (hs : FStep dead s s') :
-    Inv dead s' := by
-  cases hs with
-  | acq p s hd hl =>
-    refine ⟨?_, ?_, ?_⟩
-    · intro q hq
-      simp only [upd] at hq ⊢
-      by_cases hqp : q = p
-      · subst hqp; exact ⟨rfl, hd⟩
-      · rw [if_neg hqp] at hq
-        have := (hi.holders q hq).1; rw [hl] at this; cases this
-    · intro p' h hh
-      have := (hi.seen p' h hh).2.1; rw [hl] at this; cases this
-    · exact hi.claims
-  | rel p s hp =>
-    have ⟨hlp, hdp⟩ := hi.holders p hp
-    refine ⟨?_, ?_, ?_⟩
-    · intro q hq
-      simp only [upd] at hq ⊢
-      by_cases hqp : q = p
-      · rw [if_pos hqp] at hq; cases hq
-      · rw [if_neg hqp] at hq
-        have ⟨hlq, hdq⟩ := hi.holders q hq
-        rw [hlp] at hlq; cases hlq; exact absurd rfl hqp
-    · intro p' h hh
-      have ⟨_, hl, hdh⟩ := hi.seen p' h hh
-      rw [hlp] at hl; cases hl; rw [hdp] at hdh; cases hdh
-    · exact hi.claims
-  | gAcq p s hd hg =>
-    refine ⟨hi.holders, ?_, hi.claims⟩
-    intro p' h hh
-    simp only [upd] at hh ⊢
-    by_cases hq : p' = p
-    · rw [if_pos hq] at hh; cases hh
-    · rw [if_neg hq] at hh
-      have := (hi.seen p' h hh).1; rw [hg] at this; cases this
-  | gRead p h s hd hg hdh =>
-    refine ⟨hi.holders, ?_, hi.claims⟩
-    intro p' h' hh
-    simp only [upd] at hh ⊢
-    by_cases hq : p' = p
-    · rw [if_pos hq] at hh
-      by_cases hl : s.lock = some h
-      · rw [if_pos hl] at hh; cases hh; exact ⟨hq ▸ hg, hl, hdh⟩
-      · rw [if_neg hl] at hh; cases hh
-    · rw [if_neg hq] at hh; exact hi.seen p' h' hh
-  | gRename p h x s hd hg hsp hl =>
-    have ⟨_, hlh, hdh⟩ := hi.seen p h hsp
-    rw [hl] at hlh; cases hlh
-    refine ⟨?_, ?_, ?_⟩
-    · intro q hq
-      have ⟨hlq, hdq⟩ := hi.holders q hq
-      rw [hl] at hlq; cases hlq; rw [hdh] at hdq; cases hdq
-    · intro p' h' hh
-      simp only [upd] at hh ⊢
-      by_cases hq : p' = p
-      · rw [if_pos hq] at hh; cases hh
-      · rw [if_neg hq] at hh
-        have ⟨hg', _, _⟩ := hi.seen p' h' hh
-        rw [hg] at hg'; cases hg'; exact absurd rfl hq
-    · intro p' h' x' hc
-      simp only [upd] at hc
-      by_cases hq : p' = p
-      · rw [if_pos hq] at hc; cases hc; rfl
-      · rw [if_neg hq] at hc; exact hi.claims p' h' x' hc
-  | gFinish p h x s hd hc =>
-    have hxh := hi.claims p h x hc
-    have hfl : finishLock s h x = s.lock := by simp [finishLock, hxh]
-    refine ⟨?_, ?_, ?_⟩
-    · intro q hq; rw [hfl]; exact hi.holders q hq
-    · intro p' h' hh; rw [hfl]; exact hi.seen p' h' hh
-    · intro p' h' x' hc'
-      simp only [upd] at hc'
-      by_cases hq : p' = p
-      · rw [if_pos hq] at hc'; cases hc'
-      · rw [if_neg hq] at hc'; exact hi.claims p' h' x' hc'
-  | gRel p s hd hg hc =>
-    refine ⟨hi.holders, ?_, hi.claims⟩
-    intro p' h hh
-    simp only [upd] at hh ⊢
-    by_cases hq : p' = p
-    · rw [if_pos hq] at hh; cases hh
-    · rw [if_neg hq] at hh
-      have ⟨hg', hl, hd'⟩ := hi.seen p' h hh
-      rw [hg] at hg'; cases hg'; exact absurd rfl hq
-
-inductive Reach (dead : Nat → Bool) (s0 : LS) : LS → Prop
-  | refl : Reach dead s0 s0
-  | step (s s' : LS) : Reach dead s0 s → FStep dead s s' → Reach dead s0 s'
-
-/-- **Mutual exclusion (fixed protocol):** from any state satisfying the invariant —
-in particular a dead holder's lock and nobody inside — at most one process is ever in
-the critical section. -/
-theorem reach_inv (dead : Nat → Bool) (s0 s : LS) (h0 : Inv dead s0) (hr : Reach dead s0 s) :
-    Inv dead s := by
-  induction hr with
-  | refl => exact h0
-  | step s s' _ hs ih => exact inv_step dead s s' ih hs
-
-/-- **Mutual exclusion (round-1 single-guard protocol, no crash inside the guard):**
-from any state satisfying the invariant — in particular a dead holder's lock and nobody
-inside — at most one process is ever in the critical section. Not a claim about the
-current code; see `R2Persist.Guard.ladder_mutex`. -/
-theorem fixed_mutex (dead : Nat → Bool) (s0 s : LS) (h0 : Inv dead s0) (hr : Reach dead s0 s)
-    (p q : Nat) (hp : s.hold p = true) (hq : s.hold q = true) : p = q := by
-  have hi := reach_inv dead s0 s h0 hr
-  have := (hi.holders p hp).1
-  rw [(hi.holders q hq).1] at this
-  cases this; rfl
-
-theorem init0_inv : Inv dead9 init0 := by
-  refine ⟨?_, ?_, ?_⟩
-  · intro q hq; exact absurd hq (by simp [init0])
-  · intro p h hh; exact absurd hh (by simp [init0])
-  · intro p h x hc; exact absurd hc (by simp [init0])
-
-/-- Non-vacuity (round-1 protocol): the dead holder's lock IS stolen and a live
-process gets in. -/
-theorem fixed_steal_reachable :
-    ∃ s, Reach dead9 init0 s ∧ s.hold 1 = true := by
-  let s1 : LS := { init0 with guard := some 1, seen := upd init0.seen 1 none }
-  let s2 : LS := { s1 with seen := upd s1.seen 1 (if s1.lock = some 9 then some 9 else none) }
-  let s3 : LS := { s2 with claim := upd s2.claim 1 (some (9, 9)), lock := none,
-                           seen := upd s2.seen 1 none }
-  let s4 : LS := { s3 with lock := finishLock s3 9 9, claim := upd s3.claim 1 none }
-  let s5 : LS := { s4 with guard := none, seen := upd s4.seen 1 none }
-  let s6 : LS := { s5 with lock := some 1, hold := upd s5.hold 1 true }
-  refine ⟨s6, ?_, rfl⟩
-  have r1 : Reach dead9 init0 s1 := .step _ _ .refl (.gAcq 1 init0 rfl rfl)
-  have r2 : Reach dead9 init0 s2 := .step _ _ r1 (.gRead 1 9 s1 rfl rfl rfl)
-  have r3 : Reach dead9 init0 s3 := .step _ _ r2 (.gRename 1 9 9 s2 rfl rfl rfl rfl)
-  have r4 : Reach dead9 init0 s4 := .step _ _ r3 (.gFinish 1 9 9 s3 rfl rfl)
-  have r5 : Reach dead9 init0 s5 := .step _ _ r4 (.gRel 1 s4 rfl rfl rfl)
-  exact .step _ _ r5 (.acq 1 s5 rfl rfl)
+/- The round-1 fix (one guard file) was modelled here until 0.25 (`fixed_mutex`). That code is
+gone. The lock that ships is `KernelLock.at_most_one_holder`; its guard is `R2Persist` §1. -/
 
 end Lock
 

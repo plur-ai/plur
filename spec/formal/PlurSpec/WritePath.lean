@@ -70,6 +70,20 @@ folder-policy admission and operation-captured default. Existing explicit scopes
 remote-only gates, store resolution, persistence and outbox delivery rules are
 unchanged. The remote recall change only suppresses calls for a local/unknown
 origin default; a deliberate call/session scope keeps the existing routing.
+
+Checked against integration/0.25.0 (2026-12-06), §1 and §2 only (the pinned theorems):
+* §1a: the merge-back still leaves a row alone once a forget or a local rescope cancelled it.
+  New: an EDIT during the push is neither a cancellation nor a hand-off, it becomes a correction
+  (`OutboxQueue.lean`).
+* §1b, §1c: the in-flight set, the per-entry claim and the re-read by key are unchanged. §1c takes
+  "one holder per claim" as given; the code lets a claim lapse (a dead process, 60 s for another
+  host, 15 minutes for a live one), and a push still running then can overlap with the next.
+* §2: the scope and target check is unchanged.
+* write-gate.ts is now the one place a save is judged. Its last step is the scanner oracle of §3.
+  Its other steps (normalise, size, credentials) are tested (`write-gate.test.ts`,
+  `write-gate-entry-points.test.ts`), not modelled.
+* §4 is the older statement about three save paths; every sending path is in `PrivateEgress.lean`.
+§3, §5 and §6 were not re-read for 0.25.
 -/
 
 namespace PlurSpec.WritePath

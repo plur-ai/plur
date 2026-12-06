@@ -18,7 +18,7 @@ import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, realpathSy
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { spawnSync } from 'child_process'
-import { hooksShapeProblem } from '../src/index.js'
+import { hooksShapeProblem } from '../src/init-lib.js'
 
 const MCP = join(__dirname, '..', 'dist', 'index.js')
 

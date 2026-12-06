@@ -168,7 +168,7 @@ anchors:
       - >-
         packages/mcp/test/folder-off.test.ts::a client without listChanged gets its own roots request per call, so a
         workspace switch is never shared
-  packages/mcp/src/index.ts#applyPlurHooks:
+  packages/mcp/src/init-lib.ts#applyPlurHooks:
     kind: guarantee
     rule: Installing hooks never removes or reorders a user's hooks and never replaces a fuller existing PLUR install.
     tests:
@@ -176,10 +176,10 @@ anchors:
       - >-
         packages/mcp/test/init-hooks.test.ts::arbitrary top-level keys and user hooks on any event survive a fresh
         install and a re-run
-  packages/mcp/src/index.ts#compareSemver:
+  packages/mcp/src/init-lib.ts#compareSemver:
     kind: note
     why: "A caveat: calendar versions would compare as far-future, and packs ship semver."
-  packages/mcp/src/index.ts#installClaudeUserMcp:
+  packages/mcp/src/init-lib.ts#installClaudeUserMcp:
     kind: guarantee
     rule: >-
       Registering the server backs up every file it changes, writes nothing when nothing changes, and refuses an
@@ -188,12 +188,12 @@ anchors:
       - >-
         packages/mcp/test/init-claude-user-mcp-1561.test.ts::an unparseable ~/.claude.json is refused; neither file is
         touched
-  packages/mcp/src/index.ts#isPlurCommandHook:
+  packages/mcp/src/init-lib.ts#isPlurCommandHook:
     kind: guarantee
     rule: A hook without a command (prompt or agent type) is never treated as PLUR's and never makes init throw.
     tests:
       - packages/mcp/test/init-hooks.test.ts::hooks without a command (type prompt / agent) do not make init throw
-  packages/mcp/src/index.ts#mcpServerConfig:
+  packages/mcp/src/init-lib.ts#mcpServerConfig:
     kind: guarantee
     rule: >-
       The registered server is the installed shim ~/.plur/bin/plur-mcp when it exists (not on Windows), otherwise npx
@@ -203,7 +203,7 @@ anchors:
       - "packages/mcp/test/init-follows-global-1832.test.ts::no installed server: a fresh entry is the pinned npx"
       - "packages/mcp/test/init-follows-global-1832.test.ts::an older pin is re-pinned to this version, env kept"
       - "packages/mcp/test/init-follows-global-1832.test.ts::@latest is still healed"
-  packages/mcp/src/index.ts#settingsRaw:
+  packages/mcp/src/init-lib.ts#settingsRaw:
     kind: guarantee
     rule: >-
       plur-mcp init writes ~/.claude/settings.json with a backup and an atomic replace, and never over a file that
@@ -216,7 +216,7 @@ anchors:
       - >-
         packages/core/test/instruction-section-write-failure.test.ts::a file that changed since the caller read it is
         not written at all
-  packages/mcp/src/index.ts#stripPlurHooks:
+  packages/mcp/src/init-lib.ts#stripPlurHooks:
     kind: guarantee
     rule: Removing PLUR's hooks never removes a user's hook.
     tests:

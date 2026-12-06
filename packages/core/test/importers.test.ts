@@ -286,7 +286,8 @@ describe('runImport engine', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'plur-import-test-'))
-    plur = new Plur({ path: dir })
+    // A fixed clock: the fixtures hold memories that expire at the end of 2026 (#1742).
+    plur = new Plur({ path: dir, now: '2026-06-01T12:00:00Z' })
   })
   afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
 
@@ -445,7 +446,8 @@ describe('importFrom end-to-end', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'plur-importfrom-test-'))
-    plur = new Plur({ path: dir })
+    // A fixed clock: the fixtures hold memories that expire at the end of 2026 (#1742).
+    plur = new Plur({ path: dir, now: '2026-06-01T12:00:00Z' })
   })
   afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
 

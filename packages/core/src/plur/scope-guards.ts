@@ -1,3 +1,4 @@
+import { heldClaims } from '../server-claims.js'
 import { engramContentFields, learnContextContent } from '../content-fields.js'
 import { computeContentHash, isHashable } from '../content-hash.js'
 import { Plur } from '../index.js'
@@ -296,7 +297,10 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
 
   // Synchronous: it does no async work.
   _writableScopeMetadata(): ScopeMetadata[] {
+    // A scope a server added after sign-in takes no unscoped save until the owner accepts it.
+    const held = new Set(this._hasUrlStore() ? heldClaims(this._readRawStores()).flatMap(h => h.scopes) : [])
     return this.listScopeMetadata().filter(md => {
+      if (held.has(md.scope)) return false
       const entry = (this.config.stores ?? []).find(s => s.scope === md.scope)
       return entry?.readonly !== true
     })

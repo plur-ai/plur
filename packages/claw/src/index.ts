@@ -188,7 +188,13 @@ const plugin = {
           if (paused) return { text: paused }
           // force: an explicit forget by the user, like `plur forget` and MCP plur_forget.
           // Without it a memory saved several times only loses one count and stays active.
-          await getEngine(path, workspacePath).plur.forget(ctx.args.trim(), undefined, { force: true })
+          try {
+            await getEngine(path, workspacePath).plur.forget(ctx.args.trim(), undefined, { force: true })
+          } catch (err) {
+            // A locked memory: the reply names the command the owner runs.
+            if ((err as { code?: unknown })?.code === 'memory-locked') return { text: (err as Error).message }
+            throw err
+          }
           return { text: `Retired: ${ctx.args.trim()}` }
         },
       })
@@ -240,7 +246,7 @@ const plugin = {
           const paused = e.paused()
           if (paused) return { text: paused }
           if (sub === 'install' && args[1]) {
-            const result = await e.plur.installPack(args[1])
+            const result = await e.plur.installPack(args[1], { requireIntegrity: true })
             let text = `Installed "${result.name}": ${result.installed} engrams`
             if (result.conflicts?.length) text += `\n${result.conflicts.length} conflicts detected — use /recall to review`
             return { text }
