@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/plur/store-io.ts b/packages/core/src/plur/store-io.ts
+index c6a20795..3ec7e825 100644
+--- a/packages/core/src/plur/store-io.ts
++++ b/packages/core/src/plur/store-io.ts
+@@ -361,7 +361,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
+     // Starting in a folder where memory is off touches no memory: the
+     // migration reads every store and stamps the sentinel, so it is left,
+     // unstamped, for the next start outside that folder.
+-    if (this._startFolderOff(startDir)) return
++    // MUTANT: the start folder is not checked; the migration runs wherever PLUR starts
+     // After the constructor's caller had its turn to bind the instance: a
+     // remote-only binding then refuses the purge, and it
+     // is left for the next unbound instance.
