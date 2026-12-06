@@ -18,7 +18,7 @@ import {
   type GetOperation, type Item, type ListNamespacesOperation, type Operation, type OperationResults, type PutOperation, type SearchOperation,
 } from '@langchain/langgraph'
 import { AsyncMutex, isLocalOnlyScope, type Engram, type Plur } from '@plur-ai/core'
-import { configOf, learn, Memory, recall } from './memory.js'
+import { configOf, learn, Memory, messageOf, recall } from './memory.js'
 
 const DOMAIN = 'langgraph.store'
 const PREFIX = 'langgraph store item '
@@ -29,6 +29,11 @@ const BASE_SCOPE = /^project:[A-Za-z0-9_-]+([:/.][A-Za-z0-9_-]+)*$/
 type Value = Record<string, any>
 interface Row { id: string; scope: string; key: string; value: Value; at: Date }
 
+/** PLUR could not save or delete the item. */
+export class PlurStoreError extends Error {
+  override name = 'PlurStoreError'
+}
+
 /**
  * LangGraph `BaseStore` on this machine's PLUR memory.
  * `new PlurStore('project:my-app')` keeps namespace `['memories', 'alice']` in
@@ -37,8 +42,8 @@ interface Row { id: string; scope: string; key: string; value: Value; at: Date }
  * - A namespace is exactly one scope: `search` does not descend into longer ones.
  * - Labels use letters, digits, `_` and `-`, so two namespaces cannot share a scope.
  * - The base is a `project:` scope: personal scopes are visible to every scoped recall.
- * - Where memory is off, or when PLUR fails or refuses a value, a warning is
- *   logged, reads are empty and nothing is saved.
+ * - A put or delete that fails or that PLUR refuses throws `PlurStoreError`. A read
+ *   that fails, or where memory is off, is empty and logs a warning.
  */
 export class PlurStore extends BaseStore {
   private memory: Memory
@@ -74,13 +79,15 @@ export class PlurStore extends BaseStore {
   private async write({ namespace, key, value }: PutOperation): Promise<void> {
     const scope = this.scopeOf(namespace)
     const text = value === null ? null : statementOf(scope, key, value)
-    await this.writes.run(() => this.memory.use(`store write of ${JSON.stringify(key)}`, undefined, async plur => {
-      const old = (await rowsIn(plur, scope)).filter(r => r.scope === scope && r.key === key)
-      const last = old.at(-1)
-      let keep: string | undefined
-      if (text !== null) keep = last && statementOf(scope, key, last.value) === text ? last.id : await save(plur, scope, key, text)
-      for (const row of old) if (row.id !== keep) await plur.forget(row.id, undefined, { force: true, scope: 'primary' })
-    }))
+    await this.writes.run(async () => {
+      try {
+        const plur = this.memory.open()
+        if (!plur) throw new Error('PLUR memory is off in this folder (see: plur folders list)')
+        await change(plur, scope, key, text)
+      } catch (err) {
+        throw new PlurStoreError(`${text === null ? 'delete' : 'put'} of ${JSON.stringify(key)} failed: ${messageOf(err)}`, { cause: err })
+      }
+    })
   }
 
   private async find({ namespacePrefix, query, filter = {}, limit = 10, offset = 0 }: SearchOperation): Promise<Item[]> {
@@ -138,6 +145,23 @@ const itemsOf = (rows: Row[], scope: string): Row[] =>
   [...new Map(rows.filter(r => r.scope === scope).map(r => [r.key, r])).values()]
 
 const toItem = (namespace: string[], { key, value, at }: Row): Item => ({ namespace, key, value, createdAt: at, updatedAt: at })
+
+/** Make `text` the only row of the key, or leave none when it is null. */
+async function change(plur: Plur, scope: string, key: string, text: string | null): Promise<void> {
+  const old = (await rowsIn(plur, scope)).filter(r => r.scope === scope && r.key === key)
+  const last = old.at(-1)
+  let keep: string | undefined
+  if (text !== null) keep = last && statementOf(scope, key, last.value) === text ? last.id : await save(plur, scope, key, text)
+  for (const { id } of old) {
+    if (id === keep) continue
+    try {
+      await plur.forget(id, undefined, { force: true, scope: 'primary' })
+    } catch (err) {
+      // Another writer may have removed it first.
+      if ((await rowsIn(plur, scope)).some(r => r.id === id)) throw err
+    }
+  }
+}
 
 async function save(plur: Plur, scope: string, key: string, text: string): Promise<string> {
   const tag = `langgraph-key:${sha(key)}`
