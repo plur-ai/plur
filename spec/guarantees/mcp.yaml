@@ -459,6 +459,23 @@ anchors:
     kind: guarantee
     rule: When a pin is refused for lack of room, the suggested unpins always free enough room.
     none: no test checks the suggested unpins cover the deficit
+  packages/mcp/src/tools.ts#REMOVED_TOOLS:
+    kind: guarantee
+    rule: >-
+      A call to a tool that was removed, directly or through plur_admin, is answered with the removal and exactly
+      what to call instead, never a bare unknown-tool error.
+    tests:
+      - >-
+        packages/mcp/test/recall-hybrid-removed.test.ts::plur_admin answers a call to it with the removal and what to
+        call instead
+    promises:
+      - TOOL-1
+  packages/mcp/src/tools.ts#removedToolAnswer:
+    kind: guarantee
+    rule: >-
+      Only a name that was really removed gets the removal answer; a name that merely matches a built-in object
+      property (such as constructor) does not.
+    none: no test calls a built-in property name; the removal answer itself is tested through plur_admin
   packages/mcp/src/tools.ts#CURSOR_CORE_TOOL_NAMES:
     kind: guarantee
     rule: >-

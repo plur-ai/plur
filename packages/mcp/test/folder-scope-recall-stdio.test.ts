@@ -131,14 +131,14 @@ describe.skipIf(!ready)('a folder\'s team scope is the default for unscoped read
     expect(statements(r)).toContain(fact)
   }, 60_000)
 
-  it('plur_recall in keyword mode and plur_recall_hybrid dial the team store too', async () => {
+  it('plur_recall in keyword and hybrid mode dials the team store too', async () => {
     const e = env([SCOPE], mapped(SCOPE))
     const client = await start(e)
     const fact = 'quokka-modes the release train leaves on tuesday'
     serve(fact, SCOPE)
     const kw = await call(client, 'plur_recall', { query: 'quokka-modes release train', mode: 'keyword' })
     expect(statements(kw), JSON.stringify(kw)).toContain(fact)
-    const hy = await call(client, 'plur_recall_hybrid', { query: 'quokka-modes release train' })
+    const hy = await call(client, 'plur_recall', { query: 'quokka-modes release train', mode: 'hybrid' })
     expect(statements(hy), JSON.stringify(hy)).toContain(fact)
   }, 60_000)
 

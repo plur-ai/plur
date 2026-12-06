@@ -149,12 +149,12 @@ describe('SP2 MCP Tools', () => {
     })
   })
 
-  describe('plur_recall_hybrid (include_episodes)', () => {
+  describe('plur_recall hybrid mode (include_episodes)', () => {
     it('includes episodes when requested', async () => {
       const episode = plur.capture('Test session for anchoring')
       await plur.learn('Port 3000 for dev', { session_episode_id: episode.id })
 
-      const result = await getTool('plur_recall_hybrid').handler(
+      const result = await getTool('plur_recall').handler(
         { query: 'port', include_episodes: true },
         plur,
       ) as any
