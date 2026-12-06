@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
+index a83c11b2..7c7790cb 100644
+--- a/packages/core/src/sync.ts
++++ b/packages/core/src/sync.ts
+@@ -937,7 +937,7 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  */
+ function mergeValue(base: unknown, ours: unknown, theirs: unknown, key?: string): unknown {
+   if (same(ours, theirs)) return ours
+-  if (same(ours, base)) return theirs
++  if (same(ours, base)) return ours // MUTANT: unchanged here, yet this device's value is kept over the other device's change
+   if (same(theirs, base)) return ours
+   if (key === 'status' && (ours === 'retired' || theirs === 'retired')) return 'retired'
+   if (Array.isArray(ours) && Array.isArray(theirs)) {
