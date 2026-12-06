@@ -96,7 +96,7 @@ function rrfMerge(resultSets: Engram[][], k = 60): Array<{ engram: Engram; score
  * sharing one incidental word does not tie with the answer. With one leg, the keyword
  * order is returned as BM25 ranked it.
  */
-export function fuseLegs(keyword: ScoredKeywordHit[], meaning: Engram[], k = 60): FusedHit[] {
+export function fuseLegs(keyword: ScoredKeywordHit[], meaning: Engram[], k = 60, now?: Date): FusedHit[] {
   const scores = new Map<string, FusedHit>()
   const entry = (engram: Engram): FusedHit => {
     let e = scores.get(engram.id)
@@ -121,7 +121,7 @@ export function fuseLegs(keyword: ScoredKeywordHit[], meaning: Engram[], k = 60)
   const strength = new Map<string, number>()
   const strengthOf = (h: FusedHit) => {
     let v = strength.get(h.engram.id)
-    if (v === undefined) { v = fadedStrength(h.engram); strength.set(h.engram.id, v) }
+    if (v === undefined) { v = fadedStrength(h.engram, now); strength.set(h.engram.id, v) }
     return v
   }
   return Array.from(scores.values()).sort((a, b) => b.score - a.score || strengthOf(b) - strengthOf(a))
@@ -210,6 +210,8 @@ export async function hybridSearchWithMeta(
     semantic?: boolean
     /** Override the lexical query rewrite (default: on unless PLUR_QUERY_REWRITE disables it). */
     queryRewrite?: boolean
+    /** The instant fading is measured to when equal matches are ordered by strength; the present moment when absent. */
+    now?: Date
   },
 ): Promise<HybridSearchResult> {
   if (engrams.length === 0) {
@@ -253,7 +255,7 @@ export async function hybridSearchWithMeta(
     mode = 'hybrid'
   }
 
-  const merged = fuseLegs(bm25Hits, embResults)
+  const merged = fuseLegs(bm25Hits, embResults, undefined, opts?.now)
   opts?.onRanking?.(merged)
   const ranked = merged.slice(0, effectiveLimit)
   // topScore is the plain RRF fusion score of the top candidate (both legs

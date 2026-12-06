@@ -258,6 +258,13 @@ export function skipForApproval(engram: Engram): boolean {
 }
 
 /**
+ * When a memory is rendered: the instant its expiry warning is judged at
+ * (epoch ms); the present moment when absent. An object, so a formatter handed
+ * to `Array.map` does not read the element index as a time.
+ */
+export interface RenderAt { nowMs?: number }
+
+/**
  * "⚠ EXPIRED <date> — verify before use: " prefix for an engram whose
  * `valid_until` is in the past. Only soft-expiry mode lets expired engrams
  * reach the formatters, so in hard mode this never fires.
@@ -265,9 +272,9 @@ export function skipForApproval(engram: Engram): boolean {
  * Uses the same evaluator as the filter that let it through, so a soft-mode
  * engram inside its grace window always carries the marker.
  */
-function expiredMarker(engram: WireEngram): string {
+function expiredMarker(engram: WireEngram, nowMs: number = Date.now()): string {
   const until = engram.temporal?.valid_until
-  if (until && isExpired(engram.temporal, Date.now())) {
+  if (until && isExpired(engram.temporal, nowMs)) {
     // security audit 2026-11-06: valid_until is row-controlled, so it is folded like every rendered value
     return `⚠ EXPIRED ${entrySafe(String(until))} — verify before use: `
   }
@@ -546,6 +553,8 @@ export function scoreEngram(
   isPack: boolean,
   // Trailing optional so the public signature stays non-breaking.
   grantedScopes?: readonly string[],
+  /** The instant fading is measured to; the present moment when absent. */
+  now?: Date,
 ): number {
   // Scope filtering: if scope is specified, only include matching engrams.
   // `isInjectVisible` below is the same decision as a boolean; selectAndSpread
@@ -611,12 +620,12 @@ export function scoreEngram(
   const isLocked = (engram as any).commitment === 'locked'
   let rs = isPack || isLocked
     ? engram.activation.retrieval_strength
-    : decayedStrength(engram.activation.retrieval_strength, daysSince(engram.activation.last_accessed))
+    : decayedStrength(engram.activation.retrieval_strength, daysSince(engram.activation.last_accessed, now))
   // Additional confidence decay for engrams without recent feedback
   if (!isPack) {
     const fb = engram.feedback_signals
     const lastPositive = fb && fb.positive > 0 ? engram.activation.last_accessed : null
-    rs = confidenceDecay(rs, lastPositive, (engram as any).commitment, undefined)
+    rs = confidenceDecay(rs, lastPositive, (engram as any).commitment, undefined, now)
   }
   let score = termHits * rs
 
@@ -865,6 +874,8 @@ export function selectAndSpread(
      * engram it supersedes.
      */
     include_pinned?: boolean
+    /** The instant validity windows, fading and the fresh boost are evaluated at; the present moment when absent. */
+    now?: Date
   },
   embeddingBoosts?: Map<string, number>,
 ): InternalInjectionResult {
@@ -876,7 +887,8 @@ export function selectAndSpread(
   const promptWords = new Set(promptLower.split(/\W+/).filter(w => w.length > 2))
   const maxTokens = ctx.maxTokens ?? DEFAULT_MAX_TOKENS
   const minRelevance = ctx.minRelevance ?? DEFAULT_MIN_RELEVANCE
-  const nowMs = Date.now()
+  const now = config?.now ?? new Date()
+  const nowMs = now.getTime()
   const expiryMode = config?.expiry?.mode ?? 'hard'
   const graceDays = config?.expiry?.grace_days ?? DEFAULT_GRACE_DAYS
 
@@ -925,7 +937,7 @@ export function selectAndSpread(
     // reachable by spreading either.
     if (!includePinned && (engram as { pinned?: boolean }).pinned === true) { scopeExcludedIds.add(engram.id); continue }
     engramMap.set(engram.id, engram)
-    let raw = scoreEngram(engram, promptLower, promptWords, [], ctx.scope, false, ctx.grantedScopes)
+    let raw = scoreEngram(engram, promptLower, promptWords, [], ctx.scope, false, ctx.grantedScopes, now)
     relevance.set(engram.id, raw + (embeddingBoosts?.get(engram.id) ?? 0))
     // Embedding boost: semantically similar engrams with zero keyword hits still get scored.
     // 0.5 is a typical BGE-small threshold for "actually related"; lower values
@@ -940,7 +952,7 @@ export function selectAndSpread(
     // Fresh tail boost: recently created engrams get a retrieval strength boost
     if (raw > 0) {
       const createdAt = engram.temporal?.learned_at ?? engram.activation.last_accessed
-      const ftBoost = freshTailBoost(createdAt, (engram as any).commitment, new Date())
+      const ftBoost = freshTailBoost(createdAt, (engram as any).commitment, now)
       if (ftBoost > 0) raw += ftBoost
     }
     // Pinned engrams enter the pool even at raw 0. "Always-load" is the whole
@@ -967,7 +979,7 @@ export function selectAndSpread(
       if (!deliverable) continue
       if (!includePinned && (engram as { pinned?: boolean }).pinned === true) { scopeExcludedIds.add(engram.id); continue }
       engramMap.set(engram.id, engram)
-      let raw = scoreEngram(engram, promptLower, promptWords, matchTerms, ctx.scope, true, ctx.grantedScopes)
+      let raw = scoreEngram(engram, promptLower, promptWords, matchTerms, ctx.scope, true, ctx.grantedScopes, now)
       relevance.set(engram.id, raw + (embeddingBoosts?.get(engram.id) ?? 0))
       const embBoost = embeddingBoosts?.get(engram.id) ?? 0
       if (raw === 0 && embBoost > EMBEDDING_RELEVANCE_FLOOR) {
@@ -1220,7 +1232,7 @@ export function selectAndSpread(
 
       // Apply decay to co_accessed associations at read time
       const effectiveStrength = assoc.type === 'co_accessed' && assoc.updated_at
-        ? decayedCoAccessStrength(assoc.strength, daysSince(assoc.updated_at))
+        ? decayedCoAccessStrength(assoc.strength, daysSince(assoc.updated_at, now))
         : assoc.strength
       if (effectiveStrength <= 0) continue
 
@@ -1333,9 +1345,9 @@ function originLines(engram: WireEngram, indent: string): string[] {
  * whole. The budget already charges for the rendered entry (`estimateTokens`
  * renders it), so a long statement costs what it delivers.
  */
-export function formatLayer1(engram: WireEngram): string {
+export function formatLayer1(engram: WireEngram, at?: RenderAt): string {
   return [
-    `[${engram.id}] ${expiredMarker(engram)}${inferredMark(engram)}${entrySafe(engram.statement)}`,
+    `[${engram.id}] ${expiredMarker(engram, at?.nowMs)}${inferredMark(engram)}${entrySafe(engram.statement)}`,
     ...originLines(engram, '  '),
   ].join('\n')
 }
@@ -1358,16 +1370,16 @@ function contraindicationLines(engram: WireEngram, indent: string): string[] {
   return [`${indent}Does NOT apply when: ${c.filter(x => typeof x === 'string').map(entrySafe).join('; ')}`]
 }
 
-export function formatLayer2(engram: WireEngram): string {
+export function formatLayer2(engram: WireEngram, at?: RenderAt): string {
   return [
-    `[${engram.id}] ${expiredMarker(engram)}${inferredMark(engram)}${entrySafe(engram.statement)}`,
+    `[${engram.id}] ${expiredMarker(engram, at?.nowMs)}${inferredMark(engram)}${entrySafe(engram.statement)}`,
     ...contraindicationLines(engram, '  '),
     ...originLines(engram, '  '),
   ].join('\n')
 }
 
-export function formatLayer3(engram: WireEngram): string {
-  const lines = [`[${engram.id}] ${expiredMarker(engram)}${entrySafe(engram.statement)}`]
+export function formatLayer3(engram: WireEngram, at?: RenderAt): string {
+  const lines = [`[${engram.id}] ${expiredMarker(engram, at?.nowMs)}${entrySafe(engram.statement)}`]
   lines.push(...contraindicationLines(engram, '  '))
   lines.push(...originLines(engram, '  '))
   if (engram.rationale) lines.push(`  Rationale: ${entrySafe(engram.rationale)}`)
@@ -1412,15 +1424,15 @@ export function assignLayer(bucket: 'directives' | 'constraints' | 'consider'): 
   }
 }
 
-export function formatWithLayer(engrams: WireEngram[], layer: InjectionLayer): string {
+export function formatWithLayer(engrams: WireEngram[], layer: InjectionLayer, at?: RenderAt): string {
   if (engrams.length === 0) return ''
   switch (layer) {
     // One entry per line, as layers 2 and 3 do. A `' | '` entry delimiter would
     // let a `summary` containing ` | [ENG-X] ...` mint a whole extra entry,
     // since dsh's `flatten()` splits entries on newlines only. `flatten()`
     // documents the contract: "core renders one per line as `[ID] statement`".
-    case 1: return engrams.map(formatLayer1).join('\n')
-    case 2: return engrams.map(formatLayer2).join('\n')
-    case 3: return engrams.map(formatLayer3).join('\n')
+    case 1: return engrams.map(e => formatLayer1(e, at)).join('\n')
+    case 2: return engrams.map(e => formatLayer2(e, at)).join('\n')
+    case 3: return engrams.map(e => formatLayer3(e, at)).join('\n')
   }
 }

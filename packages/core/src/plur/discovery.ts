@@ -1111,7 +1111,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     this._appendHistory({
       event: 'session_scope_changed',
       engram_id: '', // session-level event — no engram (see HistoryEvent doc)
-      timestamp: new Date().toISOString(),
+      timestamp: this._now().toISOString(),
       data: {
         previous,
         next: scope,

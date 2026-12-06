@@ -428,7 +428,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         if (intent.profile.recencyBoost !== 1.0) {
           const ts = e.activation?.last_accessed ?? e.temporal?.learned_at
           if (ts) {
-            const days = (Date.now() - Date.parse(ts)) / (1000 * 60 * 60 * 24)
+            const days = (this._now().getTime() - Date.parse(ts)) / (1000 * 60 * 60 * 24)
             if (Number.isFinite(days) && days >= 0) {
               const r = Math.exp(-days / 30) // half-life ~30 days
               mult *= 1.0 + r * (intent.profile.recencyBoost - 1.0)
@@ -560,6 +560,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         pinned_hard_ratio: this.config.injection?.pinned_hard_ratio,
         pinned_ratio: this.config.injection?.pinned_ratio,
         include_pinned: includePinned,
+        now: this._now(),
       },
       embeddingBoosts,
     )
@@ -569,9 +570,10 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       this._spreadDrops.dropped_retired += result.spread_drops.dropped_retired
     }
 
-    const directivesStr = formatWithLayer(result.directives, assignLayer('directives'))
-    const constraintsStr = formatWithLayer(result.constraints, assignLayer('constraints'))
-    const considerStr = formatWithLayer(result.consider, assignLayer('consider'))
+    const renderAt = { nowMs: this._now().getTime() }
+    const directivesStr = formatWithLayer(result.directives, assignLayer('directives'), renderAt)
+    const constraintsStr = formatWithLayer(result.constraints, assignLayer('constraints'), renderAt)
+    const considerStr = formatWithLayer(result.consider, assignLayer('consider'), renderAt)
     const count = result.directives.length + result.constraints.length + result.consider.length
     const tokensUsed = result.tokens_used.directives + result.tokens_used.consider
 
@@ -654,7 +656,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       const counterSkipped = !this._remoteOnly && (!(counterLeft > 0) || counterLeft < BOOKKEEPING_RESERVE_MS)
       const writeCoInjection = (): void => {
         if (dedupApplies
-          && isRecentDuplicateInjection(this.paths.root, queryHash, injected_ids, 5_000, options?.source, recordedSessionId)) return
+          && isRecentDuplicateInjection(this.paths.root, queryHash, injected_ids, 5_000, options?.source, recordedSessionId, this._now().getTime())) return
         const injection_id = generateInjectionId()
         try {
           // Use the returned flag to learn whether the write landed:
@@ -666,7 +668,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
           const wrote = this._appendHistory({
             event: 'co_injection',
             engram_id: injection_id,
-            timestamp: new Date().toISOString(),
+            timestamp: this._now().toISOString(),
             data: {
               ids: injected_ids,
               query_hash: queryHash,
@@ -812,6 +814,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       min_relevance_signal: s.min_relevance_signal,
       min_relevance: s.min_relevance,
       query_rewrite: queryRewrite,
+      now: this._now(),
     }
     // Session context (W5) widens the search, not the intent: historical
     // intent and the INJ-1 asked-word check read the user's own task.
@@ -942,12 +945,12 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // Recall's order on top of the fused list: intent routing, the reranker
     // (under the injection's cap), then feedback.
     const intent = this._resolveIntentProfile(query, options?.intentOverride)
-    if (intent) ranked = applyIntentRouting(ranked, intent.profile)
+    if (intent) ranked = applyIntentRouting(ranked, intent.profile, this._now())
     const { rerank, rerankByText } = await cappedInjectionReranker(this, options, deadlineAt)
     if (rerank) ranked = (await applyReranker(ranked, query, rerank)).engrams
     ranked = applyFeedbackOrder(ranked, e => e)
 
-    const fused = new Map(fuseLegs(searchEngramsScored(keyword, lexical, keyword.length), meaningHits.map(m => m.engram)).map(f => [f.engram.id, f]))
+    const fused = new Map(fuseLegs(searchEngramsScored(keyword, lexical, keyword.length), meaningHits.map(m => m.engram), undefined, this._now()).map(f => [f.engram.id, f]))
     const byId = new Map<string, Engram>()
     const add = (e: Engram): void => { if (!byId.has(e.id)) byId.set(e.id, e) }
     for (const e of ranked) add(e)

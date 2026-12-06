@@ -215,7 +215,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           this._appendHistory({
             event: 'feedback_received',
             engram_id: id,
-            timestamp: new Date().toISOString(),
+            timestamp: this._now().toISOString(),
             data: { signal, routed_to: 'remote', scope, ...sourceData },
           })
         } catch (err) {
@@ -267,7 +267,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         this._decideFeedbackProbes(id, await this._probeIdCollisions(id, { skipLive: auto }), warnings)
       }
 
-      applyFeedbackSignal(engram, signal, undefined, applyOpts)
+      applyFeedbackSignal(engram, signal, this._now().toISOString().slice(0, 10), applyOpts)
 
       // Incremental write: only the rated engram changed.
       await this._updateEngrams(engrams, [engram])
@@ -279,7 +279,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         this._appendHistory({
           event: 'feedback_received',
           engram_id: id,
-          timestamp: new Date().toISOString(),
+          timestamp: this._now().toISOString(),
           data: { signal, ...sourceData },
         })
       } catch (err) {
@@ -318,7 +318,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       const storeEngrams = await this._storeAt(storeInfo.path).load()
       const engram = storeEngrams.find(e => e.id === storeInfo.originalId)
       if (engram) {
-        applyFeedbackSignal(engram, signal, undefined, applyOpts)
+        applyFeedbackSignal(engram, signal, this._now().toISOString().slice(0, 10), applyOpts)
         await this._writeEngrams(storeInfo.path, storeEngrams)
         await this._syncIndex()
         this._logInjectionOutcome(asGiven, signal, options?.source)
@@ -400,7 +400,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           this._appendHistory({
             event: 'feedback_received',
             engram_id: id,
-            timestamp: new Date().toISOString(),
+            timestamp: this._now().toISOString(),
             data: { signal, routed_to: 'remote', ...sourceData },
           })
         } catch (err) {
@@ -424,12 +424,12 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     if (signal === 'neutral') return
     try {
       const injectionId = this._lastInjectionByEngram.get(engramId)
-        ?? findLatestInjectionFor(this.paths.root, engramId)?.injection_id
+        ?? findLatestInjectionFor(this.paths.root, engramId, undefined, this._now())?.injection_id
       if (!injectionId) return
       this._appendHistory({
         event: 'injection_outcome',
         engram_id: engramId,
-        timestamp: new Date().toISOString(),
+        timestamp: this._now().toISOString(),
         data: { injection_id: injectionId, signal, ...(source === 'auto' ? { source } : {}) },
       })
     } catch { /* best-effort — outcome logging must never break feedback */ }
@@ -590,7 +590,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       // Stamp `updated_at` on the mutation path, not only on creation and
       // retirement; otherwise it equals `created_at` for edited engrams and reads
       // as authoritative.
-      let toWrite = { ...(demote ? { ...updated, ...demote } : updated), updated_at: new Date().toISOString() }
+      let toWrite = { ...(demote ? { ...updated, ...demote } : updated), updated_at: this._now().toISOString() }
       // Agent pinning (overhaul D2): an update that turns the row into a pin
       // follows `pinning.agents` like learn does. Re-writing a row that is
       // already pinned is not a new pin and is never restricted.
@@ -608,6 +608,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           toWrite = asPinRequested(toWrite, buildPinRequest(options?.actor ?? this._defaultActor, 'update', {
             tier: (toWrite as { pinned_tier?: 'hard' | 'soft' }).pinned_tier,
             priority: (toWrite as { pinned_priority?: number }).pinned_priority,
+            requested_at: this._now().toISOString(),
           }))
         }
       }
@@ -734,7 +735,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
               this._appendHistory({
                 event: 'engram_retired',
                 engram_id: updated.id,
-                timestamp: new Date().toISOString(),
+                timestamp: this._now().toISOString(),
                 data: {
                   reason: null, via: 'update', routed_to: 'remote', scope: entry.scope,
                   ...(previous ? {} : { previous_status_unknown: true }),
@@ -882,8 +883,8 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       // refused (deny) or recorded as a request for the owner (request).
       if (pinned === true && e.pinned !== true && pinPolicy !== 'allow') {
         if (pinPolicy === 'deny') throw new PinDeniedError(e.id, 'pin')
-        const asked = asPinRequested({ ...e, updated_at: new Date().toISOString() } as Engram,
-          buildPinRequest(options?.actor ?? this._defaultActor, 'pin', { reason: options?.reason }))
+        const asked = asPinRequested({ ...e, updated_at: this._now().toISOString() } as Engram,
+          buildPinRequest(options?.actor ?? this._defaultActor, 'pin', { reason: options?.reason, requested_at: this._now().toISOString() }))
         engrams[idx] = asked
         await this._updateEngrams(engrams, [asked])
         await this._syncIndex()
@@ -894,7 +895,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       const updated: Engram = {
         ...(e.pinned !== true ? withoutPinRequest(e as unknown as Record<string, unknown>) as unknown as Engram : e),
         pinned: pinned === true ? true : undefined,
-        updated_at: new Date().toISOString(),
+        updated_at: this._now().toISOString(),
       }
       // Pinned two-tier model: an unpin clears the tier and the priority with
       // the flag. They describe a pin; left behind, a later re-pin would

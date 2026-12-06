@@ -4,6 +4,7 @@ import { setEmbeddingsEnabled } from './embeddings.js'
 import { createHookRunner, type HookRunner } from './extensions/runner.js'
 import type { ExtensionRegistration, PlurExtension } from './extensions/types.js'
 import { logger } from './logger.js'
+import { resolveClock, systemClock, type Clock, type ClockOption } from './clock.js'
 import { configStoresMethods, type ConfigStoresMethods } from './plur/config-stores.js'
 import { discoveryMethods, type DiscoveryMethods } from './plur/discovery.js'
 import { feedbackPinMethods, type FeedbackPinMethods } from './plur/feedback-pin.js'
@@ -151,6 +152,7 @@ export { computeContentHash, isHashable, normalizeStatement } from './content-ha
 export { buildBatchDedupPrompt, buildDedupPrompt, parseDedupResponse } from './dedup.js'
 export { bareEngramId, legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from './engrams.js'
 export { freshTailBoost } from './fresh-tail.js'
+export { resolveClock, type Clock, type ClockOption } from './clock.js'
 export { appendHistory, appendHistoryStamped, attestStore, canonicalEventBytes, clearChainHeadMemCache, computeEventHash, computeQueryHash, countEngramsInStore, countInjectionEvents, emitCheckpoint, findLatestInjectionFor, generateEventId, generateInjectionId, hashEngramsFile, listHistoryMonths, readChainHead, readCoInjections, readHistory, readHistoryForEngram, sortKeysDeep, tailSeekLastHash, type CheckpointData, type CheckpointSigningOptions, type CoInjectionData, type CoInjectionEvent, type CoInjectionReadResult, type HistoryEvent, type InjectionEventCounts, type InjectionSource } from './history.js'
 export { assignLayer, formatLayer1, formatLayer2, formatLayer3, formatWithLayer, type InjectionLayer } from './inject.js'
 export { selectUnified, buildUnifiedPool, buildInjectionQuery, rankForInjection, packUnified, type RelevanceSignals, type RelevanceSignalName, type UnifiedConfig, type UnifiedResult } from './inject-unified.js'
@@ -632,6 +634,14 @@ export class Plur {
   /** @internal */ _remedyHost: RemedyHost = 'terminal'
   /** Unsubscribes this instance from its store's id-rename reports; see `close()`. */
   /** @internal */ _unsubscribeRenames: (() => void) | null = null
+  /** The engine's clock (the `now` option); real time unless one was given. */
+  /** @internal */ _clock: Clock = systemClock
+  /**
+   * The engine's current time: what stamps memories and history events, dates
+   * new ids, and is "now" for decay and validity windows. Locks, leases,
+   * backups, deadlines and caches read the machine's clock instead.
+   */
+  /** @internal */ _now(): Date { return this._clock() }
 
   /**
    * Detach this instance from resources it subscribed to on a store it does
@@ -657,6 +667,7 @@ export class Plur {
    * @param options.extensions Extensions to run, in the order their hooks
    *   take effect (experimental). The caller has chosen the code, so there is
    *   no approval step. Absent or empty: no hook machinery exists.
+   * @param options.now The engine's clock; see the option's own note.
    */
   constructor(options?: {
     path?: string
@@ -690,7 +701,21 @@ export class Plur {
      * cannot use, or an unknown `apiVersion` throws here.
      */
     extensions?: ReadonlyArray<PlurExtension | ExtensionRegistration>
+    /**
+     * The engine's clock, for tests and replays: a function returning the
+     * current `Date`, or a fixed instant (a `Date`, `YYYY-MM-DD`, or an RFC 3339
+     * string) returned on every reading. Absent or an empty string: real time.
+     * A string that is not empty and not a date or instant throws a
+     * `RangeError` naming it ({@link resolveClock}).
+     *
+     * It drives the timestamps written on memories and history events, the
+     * date in new memory ids, decay and recency in ranking, and validity
+     * windows. Locks, outbox delivery, backups, deadlines and caches keep the
+     * machine's clock.
+     */
+    now?: ClockOption
   }) {
+    this._clock = resolveClock(options?.now)
     // Hooks run outside the request's client-runtime scope, so a write an
     // extension starts later is not recorded as the calling client's. They keep
     // the folder binding of the call they run in: what an extension derives
@@ -714,7 +739,7 @@ export class Plur {
           this._appendHistory({
             event: 'engram_rekeyed',
             engram_id: r.to,
-            timestamp: new Date().toISOString(),
+            timestamp: this._now().toISOString(),
             data: { from: r.from, to: r.to, store: this._primaryStore.kind, cause: 'store-save' },
             reason: 'duplicate id: a later, different engram in a save batch was given a fresh id',
           })

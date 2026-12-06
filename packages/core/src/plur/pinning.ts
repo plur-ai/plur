@@ -194,6 +194,7 @@ export const pinningMethods: PinningMethods & ThisType<Plur> = {
       // write before it replaces a statement (S8).
       outcomes = planPinApply(proposal, id => tx.get(id), {
         limit: options?.limit,
+        now: this._now().toISOString(),
         sensitive: (text, scope) => detectSecrets(text).length > 0 || this._offendingHitsForScope(text, scope).length > 0,
       })
       for (const o of outcomes) if (o.row) tx.put(o.row)

@@ -531,10 +531,11 @@ export function redactChangeJournalDetailed(root: string, ids: Iterable<string>,
 /**
  * Append the `committed` line of a change. `after` carries rows whose stored
  * form differs from the staged one (the loader's normalisation), so undo
- * compares against what is really on disk.
+ * compares against what is really on disk. `at` is when the change was
+ * committed; the present moment when absent.
  */
-export function journalCommit(root: string, id: string, after?: Record<string, Engram | null>): void {
-  appendLine(root, { v: 1, state: 'committed', id, at: new Date().toISOString(), ...(after && Object.keys(after).length > 0 ? { after } : {}) })
+export function journalCommit(root: string, id: string, after?: Record<string, Engram | null>, at: string = new Date().toISOString()): void {
+  appendLine(root, { v: 1, state: 'committed', id, at, ...(after && Object.keys(after).length > 0 ? { after } : {}) })
 }
 
 /**

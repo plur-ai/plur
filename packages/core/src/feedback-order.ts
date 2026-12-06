@@ -34,16 +34,17 @@ export function applyFeedbackOrder<T>(ranked: T[], engramOf: (item: T) => Pick<E
  * row or a locked memory keeps its stored strength; any other fades with
  * disuse, plus the confidence decay for memories without recent positive
  * feedback.
+ * @param now the instant disuse is measured to; the present moment when absent.
  */
-export function fadedStrength(engram: Engram): number {
+export function fadedStrength(engram: Engram, now?: Date): number {
   const isPack = (engram as { _pack?: string })._pack !== undefined
   const locked = (engram as { commitment?: string }).commitment === 'locked'
   const stored = engram.activation?.retrieval_strength ?? 1
-  let rs = isPack || locked ? stored : decayedStrength(stored, daysSince(engram.activation?.last_accessed ?? ''))
+  let rs = isPack || locked ? stored : decayedStrength(stored, daysSince(engram.activation?.last_accessed ?? '', now))
   if (!isPack) {
     const fb = engram.feedback_signals
     const lastPositive = fb && fb.positive > 0 ? engram.activation?.last_accessed ?? null : null
-    rs = confidenceDecay(rs, lastPositive, (engram as { commitment?: string }).commitment as never, undefined)
+    rs = confidenceDecay(rs, lastPositive, (engram as { commitment?: string }).commitment as never, undefined, now)
   }
   return rs
 }

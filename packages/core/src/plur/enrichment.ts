@@ -68,7 +68,7 @@ export const enrichmentMethods: EnrichmentMethods & ThisType<Plur> = {
     return {
       version: 1,
       kind: 'plur.enrich-plan',
-      created_at: new Date().toISOString(),
+      created_at: this._now().toISOString(),
       enricher: { model, version: ENRICHER_VERSION },
       items,
       skipped: { already_enriched: alreadyEnriched, unlabelled },

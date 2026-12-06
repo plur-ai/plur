@@ -188,7 +188,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
           this._appendHistory({
             event: 'store_compacted',
             engram_id: '',
-            timestamp: new Date().toISOString(),
+            timestamp: this._now().toISOString(),
             data: { engram_ids: [...new Set(engrams.filter(e => !kept.has(e)).map(e => e.id))] },
           })
         } catch { /* history is an audit trail, never a gate on the write */ }
@@ -475,7 +475,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
           ?? engrams.find(e => e.id === id)
         if (!engram) return false
 
-        applyFeedbackSignal(engram, signal, undefined, applyOpts)
+        applyFeedbackSignal(engram, signal, this._now().toISOString().slice(0, 10), applyOpts)
 
         await packStore.save(engrams)
         return true

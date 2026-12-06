@@ -253,7 +253,7 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
       session_id: present(sessionId) ? sessionId
         : present(context?.session_episode_id) ? context!.session_episode_id!
         : null,
-      stored_at: new Date().toISOString(),
+      stored_at: this._now().toISOString(),
     }
   },
 }
