@@ -6,6 +6,7 @@ import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
+import { storeRows } from './queued-rows.js'
 
 const TOKEN = 'rekey-token'
 const A = 'group:test'
@@ -44,7 +45,7 @@ describe('outbox re-key (security audit 2026-11-06)', () => {
   })
 
   const rowOf = (id: string): any =>
-    ((yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as any)?.engrams ?? []).find((e: any) => e.id === id)
+    storeRows(dir).find((e: any) => e.id === id)
   const keyOf = (id: string): string | undefined => rowOf(id)?.structured_data?._outbox?.idempotency_key
 
   async function queue(plur: Plur, statement: string): Promise<string> {

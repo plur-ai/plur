@@ -22,6 +22,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows } from './queued-rows.js'
 
 const REMOTE_A = 'https://a.example.com/sse'
 const REMOTE_B = 'https://b.example.com/sse'
@@ -97,10 +98,7 @@ describe('audit #1228 finding 1 — a D4 retarget during an in-flight push is no
   })
 
   const rowOf = (id: string): any => {
-    const p = join(dir, 'engrams.yaml')
-    if (!existsSync(p)) return undefined
-    const doc = yaml.load(readFileSync(p, 'utf8')) as { engrams?: any[] } | null
-    return (doc?.engrams ?? []).find(e => e.id === id)
+    return storeRows(dir).find(e => e.id === id)
   }
 
   async function retargetToB(plur: Plur, id: string) {

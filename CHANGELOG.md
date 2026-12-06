@@ -19,8 +19,23 @@
   and team saves that were already waiting in the queue are held and shown as
   needing action. Send them with the `--include-private` forms above.
 
+### Changed
+
+- **Waiting team saves belong to the machine that made them.** They are kept in
+  `outbox.yaml` in the PLUR folder (owner-only, in the local daily backup, left
+  out of `plur sync`) instead of in `engrams.yaml`, so a second machine no longer
+  inherits, retries or warns about them. They are still found by recall and
+  loaded at session start here. Saves an older version left waiting move over on
+  the first write, sync or retry. On a synced store, a machine takes over the
+  ones it saved itself and the ones it has a store for; `plur doctor` lists the
+  rest as queued on another machine.
+  **If you go back to 0.24:** saves waiting in `outbox.yaml` are not lost and not
+  sent twice, but 0.24 neither sends nor recalls them until you upgrade again.
+
 ### Fixed
 
+- **`plur sync` sends waiting team saves even when the git step fails**, and
+  reports both.
 - **One bad team save no longer blocks the others.** A 500 counts against that
   save, not against the server: the rest of the queue is sent, the save is
   retried with growing pauses, and after five in a row it is shown as needing

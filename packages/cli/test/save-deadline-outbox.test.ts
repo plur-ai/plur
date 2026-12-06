@@ -144,8 +144,7 @@ describe('save deadline, outbox fallback and remote probes (0.21.1)', () => {
   }
 
   const yamlText = (): string => {
-    const p = join(plurDir, 'engrams.yaml')
-    return existsSync(p) ? readFileSync(p, 'utf8') : ''
+    return ['engrams.yaml', 'outbox.yaml'].map(f => join(plurDir, f)).filter(existsSync).map(p => readFileSync(p, 'utf8')).join('\n')
   }
   const lockLeft = (): boolean => existsSync(join(plurDir, 'engrams.yaml.lock'))
 
@@ -172,7 +171,7 @@ describe('save deadline, outbox fallback and remote probes (0.21.1)', () => {
     // Written locally, with the outbox marker, under the id reported.
     const yaml = yamlText()
     expect(yaml).toContain(statement)
-    expect(yaml).toContain('_outbox')
+    expect(yaml).toContain('op: push')
     expect(yaml).toContain(out.id)
     expect(hang.requests.some(q => q.startsWith('POST'))).toBe(true)
     expect(lockLeft()).toBe(false)

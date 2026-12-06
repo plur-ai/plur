@@ -23,6 +23,7 @@ import { createServer, type Server } from 'http'
 import type { Socket } from 'net'
 import { Plur } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
+import { storeText } from './queued-rows.js'
 
 const TEAM = 'group:test'
 const TOKEN = 'probe-token'
@@ -82,7 +83,7 @@ describe('save deadline and remote probes (core)', () => {
     const p = await open()
     return (await p.learn(statement, { scope: 'global' })).id
   }
-  const yaml = (): string => readFileSync(join(dir, 'engrams.yaml'), 'utf8')
+  const yaml = (): string => storeText(dir)
 
   // --- learnRouted deadline -------------------------------------------------
 

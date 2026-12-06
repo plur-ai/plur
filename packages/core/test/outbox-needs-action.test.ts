@@ -18,6 +18,7 @@ import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur, classifyOutboxFailure, summarizeOutbox, NEEDS_ACTION_RETRY_MS } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
+import { storeRows } from './queued-rows.js'
 
 const TOKEN = 'outbox-needs-action-token'
 const SCOPE = 'group:example/eng'
@@ -129,9 +130,7 @@ describe('outbox needs_action end to end (#1299)', () => {
 
   /** The persisted engram rows, minus the outbox's retry bookkeeping. */
   function rowsWithoutBookkeeping(): unknown[] {
-    const raw = yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as any
-    const list = (Array.isArray(raw) ? raw : raw?.engrams ?? []) as any[]
-    return list.map(e => {
+    return storeRows(dir).map(e => {
       const copy = JSON.parse(JSON.stringify(e))
       const ob = copy.structured_data?._outbox
       if (ob) {
@@ -226,7 +225,7 @@ describe('outbox needs_action end to end (#1299)', () => {
     const plur = new Plur({ path: dir })
     await queue(plur, 403, `Cannot write to scope ${SCOPE}`, 'refused engram')
     // Age the last attempt past the window by editing the file directly.
-    const file = join(dir, 'engrams.yaml')
+    const file = join(dir, 'outbox.yaml')
     const old = new Date(Date.now() - NEEDS_ACTION_RETRY_MS - 60_000).toISOString()
     const text = readFileSync(file, 'utf8').replace(/last_attempt: .*/g, `last_attempt: '${old}'`)
     writeFileSync(file, text)

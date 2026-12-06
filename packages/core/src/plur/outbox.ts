@@ -6,6 +6,7 @@ import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { classifyOutboxFailure, credentialChanged, NEEDS_ACTION_RETRY_MS, OUTBOX_CLAIM_ERROR_PREFIX, recordedFailureKind, summarizeOutbox, type OutboxState, type OutboxSummary } from '../outbox-health.js'
 import { orderBySupersedes } from '../outbox-order.js'
+import { outboxFileProblem } from '../outbox-store.js'
 import { classifyRemoteFailure, FAILURE_POLICY, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
@@ -131,7 +132,7 @@ export interface OutboxMethods {
   outboxCount(): Promise<number>
 
   /**
-   * The outbox (`structured_data._outbox` inside engrams in `engrams.yaml`) as inspectable entries.
+   * The outbox (this machine's `outbox.yaml`) as inspectable entries.
    * `target_url` is DELIBERATELY not returned: it identifies a credentialed endpoint and these entries reach agent
    * context and CLI output; `target_scope` answers "which store is behind?".
    */
@@ -179,6 +180,19 @@ export interface OutboxMethods {
    * missing (it is PLUR's own cache), and writes nothing else.
    */
   outboxClaimsProblem(): string | undefined
+
+  /** Why outbox.yaml cannot be read, or undefined. Its queued writes are then neither listed nor sent. */
+  outboxFileProblem(): string | undefined
+
+  /**
+   * Team writes found in a synced engrams.yaml that an older version queued on
+   * another machine, per scope. They are not this machine's to send.
+   */
+  queuedElsewhere(): Promise<Array<{ scope: string; count: number }>>
+
+  /** Move a queue an older version left in engrams.yaml into outbox.yaml. Call under the store lock. */
+  /** @internal */
+  _moveLegacyQueue(): Promise<void>
 
   /** Counts by state plus one line per needs_action scope. */
   outboxSummary(): Promise<OutboxSummary>
@@ -468,6 +482,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     // has no timeout, so nesting hangs.
     // security audit 2026-11-06: the pull rewrites the sibling stores too, so their own locks are held (fixed order, no deadlock)
     const result = await this._withStoreLock(this.paths.engrams, async () => {
+      // What is still queued in engrams.yaml leaves it before it is committed.
+      await this._moveLegacyQueue()
       return withLock(this.paths.tensions, () =>
         withLock(this.paths.episodes, () =>
           withLock(this.paths.candidates, () =>
@@ -659,6 +675,26 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     return this._runOutboxFlush(options)
   },
 
+  async _moveLegacyQueue(): Promise<void> {
+    const store = this._queuedStore
+    if (!store || this._readonly) return
+    const rows = await store.load()
+    if (store.hasLegacyQueue) await store.save(rows)
+  },
+
+  outboxFileProblem(): string | undefined {
+    return this._queuedStore ? outboxFileProblem(this.paths.engrams) : undefined
+  },
+
+  async queuedElsewhere(): Promise<Array<{ scope: string; count: number }>> {
+    const counts = new Map<string, number>()
+    for (const e of await this._loadCached(this.paths.engrams)) {
+      const markers = (e as any).structured_data?._queuedElsewhere as Record<string, { target_scope?: string }> | undefined
+      for (const m of Object.values(markers ?? {})) counts.set(m.target_scope ?? e.scope, (counts.get(m.target_scope ?? e.scope) ?? 0) + 1)
+    }
+    return [...counts].map(([scope, count]) => ({ scope, count }))
+  },
+
   async _unmarkQueuedPrivate(): Promise<void> {
     await this._withStoreLock(this.paths.engrams, async () => {
       const corpus = await this._primaryStore.load()
@@ -671,6 +707,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
 
   async _runOutboxFlush(options: { timeoutMs?: number; force?: boolean; includePrivate?: boolean }, upload?: { ids: Set<string>; results: Map<string, UploadLocalResult> }): Promise<{ flushed: number; failed: number; deferred: number; held: number; skipped: number; expired_warnings: string[] }> {
     this._assertWritable()
+    const problem = this.outboxFileProblem()
+    if (problem) throw new Error(`outbox.yaml cannot be read, so queued team writes were not sent: ${problem}`)
     // The caller said to send the queued rows that are marked private: the
     // mark comes off the rows first, durably, so the flush below (which holds
     // any row still marked) and every later retry treat them as shared.
@@ -856,6 +894,11 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     // the store file is unchanged.
     const rowsSeen = { stamp: this._engramsFileStamp(), keys: new Map<string, string | undefined>() }
     let engrams: Engram[] = await this._primaryStore.load()
+    if (this._queuedStore?.hasLegacyQueue) {
+      await this._withStoreLock(this.paths.engrams, () => this._moveLegacyQueue())
+      rowsSeen.stamp = this._engramsFileStamp()
+      engrams = await this._primaryStore.load()
+    }
     rowsSeen.keys = queuedOutboxKeys(engrams)
     now = new Date()
     // A row this process is pushing right now (`_outboxInFlight`: learn()'s
@@ -1357,6 +1400,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
   },
 
   _engramsFileStamp(): string | undefined {
+    if (this._queuedStore) return this._queuedStore.contentStamp()
     if (!(this._basePrimaryStore instanceof YamlPrimaryStore)) return undefined
     try {
       const st = fs.statSync(this._basePrimaryStore.location!, { bigint: true })

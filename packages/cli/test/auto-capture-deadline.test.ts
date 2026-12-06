@@ -84,8 +84,8 @@ describe('auto-capture team save is bounded below the inline watchdog (#1532 F3)
     const ms = Date.now() - t0
     expect(outcome.captured).toBe(4)
     expect(ms).toBeLessThan(INLINE_WATCHDOG_MS - 2_000)
-    const yaml = readFileSync(join(plurPath, 'engrams.yaml'), 'utf8')
-    expect((yaml.match(/_outbox:/g) ?? []).length).toBe(4)
+    const yaml = readFileSync(join(plurPath, 'outbox.yaml'), 'utf8')
+    expect((yaml.match(/op: push/g) ?? []).length).toBe(4)
   }, 60_000)
 
   it('S5: several queued turns drained in one hook run share ONE server budget', async () => {
@@ -109,8 +109,8 @@ describe('auto-capture team save is bounded below the inline watchdog (#1532 F3)
     const ms = Date.now() - t0
     expect(total.captured).toBe(4)
     expect(ms).toBeLessThan(INLINE_WATCHDOG_MS - 2_000)
-    const yaml = readFileSync(join(plurPath, 'engrams.yaml'), 'utf8')
-    expect((yaml.match(/_outbox:/g) ?? []).length).toBe(4)
+    const yaml = readFileSync(join(plurPath, 'outbox.yaml'), 'utf8')
+    expect((yaml.match(/op: push/g) ?? []).length).toBe(4)
   }, 60_000)
 
   it('the deadline is shorter than the watchdog', () => {
@@ -134,8 +134,8 @@ describe('auto-capture team save is bounded below the inline watchdog (#1532 F3)
     const ms = Date.now() - t0
     expect(outcome.captured).toBe(1)
     expect(ms).toBeLessThan(INLINE_WATCHDOG_MS - 2_000)
-    const yaml = readFileSync(join(plurPath, 'engrams.yaml'), 'utf8')
+    const yaml = readFileSync(join(plurPath, 'outbox.yaml'), 'utf8')
     expect(yaml).toContain('sprint number')
-    expect(yaml).toContain('_outbox')
+    expect(yaml).toContain('op: push')
   }, 60_000)
 })

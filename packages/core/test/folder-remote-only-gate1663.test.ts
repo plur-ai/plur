@@ -22,6 +22,7 @@ import { Plur, resolveFolderPolicy, namespaceEngramId } from '../src/index.js'
 import { RemoteOnlyStoreGuard } from '../src/store/remote-only-store-guard.js'
 import { StubServer } from './helpers/stub-server.js'
 import { backgroundPushesSettled } from './helpers/background-pushes.js'
+import { storeRows } from './queued-rows.js'
 
 const TOKEN = 'gate-1663-token'
 const TEAM = 'group:acme/client'
@@ -434,7 +435,7 @@ describe('Codex round 8 on #1663', () => {
       release()
       const saved = await saving
       await backgroundPushesSettled(root).catch(() => {})
-      const rows = () => ((yaml.load(readFileSync(join(root, 'engrams.yaml'), 'utf8')) as any).engrams as any[])
+      const rows = () => storeRows(root)
       const row = rows().find(e => e.id === saved.id)
       expect(row?.structured_data?._outbox?.remote_only).toBe(true)
       await new Plur({ path: root }).updateEngram({ ...row, scope: 'local' }).catch(() => null)

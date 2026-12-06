@@ -26,6 +26,7 @@ import { loadTensions, saveTensions } from '../src/tension-store.js'
 import { Plur, RemoteOnlyWriteError } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
 import { backgroundPushesSettled } from './helpers/background-pushes.js'
+import { storeRows } from './queued-rows.js'
 
 const TOKEN = 'reaudit2-token'
 const TEAM = 'group:acme/client'
@@ -46,9 +47,7 @@ function map(): void {
   writeFileSync(join(root, 'folders.yaml'), yaml.dump({ version: 1, folders: [{ path: work, plur: 'remote-only', scope: TEAM }] }))
 }
 function rows(): any[] {
-  const f = join(root, 'engrams.yaml')
-  if (!existsSync(f)) return []
-  return ((yaml.load(readFileSync(f, 'utf8')) as { engrams?: any[] } | null)?.engrams) ?? []
+  return storeRows(root)
 }
 const row = (id: string) => rows().find(r => r.id === id)
 async function refused(fn: () => unknown): Promise<unknown> { try { await fn() } catch (e) { return e } return null }

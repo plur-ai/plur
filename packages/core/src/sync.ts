@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process'
-import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'fs'
 import * as yaml from 'js-yaml'
 import { basename, join, relative } from 'path'
 import { atomicWrite } from './atomic-write.js'
@@ -56,6 +56,7 @@ const GITIGNORE = `# PLUR — secrets (machine-local, NEVER synced)
 config.yaml
 secrets.yaml
 agent-keystore.json
+outbox.yaml
 *.token
 keys/
 
@@ -88,11 +89,11 @@ const SYNC_PATHS = ['engrams.yaml', 'episodes.yaml', 'candidates.yaml', 'tension
 /**
  * Secret-bearing files that must never be tracked. Untracked on every sync, so a
  * repo where an older client already committed one stops carrying it forward.
- * Includes `agent-keystore.json` (an encrypted agent key). (Rotating an exposed
+ * Includes `agent-keystore.json` (an encrypted agent key) and `outbox.yaml` (this machine's queue). (Rotating an exposed
  * token/key and purging git history remain manual, operational steps — code
  * can only stop the bleeding.)
  */
-const SECRET_PATHS = ['config.yaml', 'secrets.yaml', 'agent-keystore.json'] as const
+const SECRET_PATHS = ['config.yaml', 'secrets.yaml', 'agent-keystore.json', 'outbox.yaml'] as const
 
 /**
  * Files inside a pack that are syncable — an explicit ALLOWLIST, mirroring the
@@ -184,6 +185,13 @@ function stageStoreFiles(root: string): number {
   assertNoUnmergedStoreFiles(root)
   for (const secret of SECRET_PATHS) {
     gitSafe(['rm', '--cached', '--ignore-unmatch', '--quiet', '--', secret], root)
+  }
+  // A repository set up before outbox.yaml existed does not ignore it.
+  if (gitSafe(['check-ignore', '--quiet', '--no-index', 'outbox.yaml'], root) === null) {
+    try {
+      mkdirSync(join(root, '.git', 'info'), { recursive: true })
+      appendFileSync(join(root, '.git', 'info', 'exclude'), '\noutbox.yaml\noutbox.yaml.*\n')
+    } catch { /* it is outside the allowlist below either way */ }
   }
   // Root store files (allowlist), EXCEPT `packs` which is staged by its own
   // file-level allowlist below — never as a whole force-added directory.

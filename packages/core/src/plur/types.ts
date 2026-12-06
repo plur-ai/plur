@@ -86,6 +86,8 @@ export interface StatusResult {
   /** Queued writes held on this machine for a stated reason, e.g. a push claim
    *  that could not be recorded. Present only when there are some. */
   outbox_held?: OutboxSummary['held']
+  /** Set when outbox.yaml does not parse: why. Its queued writes are not counted above. */
+  outbox_file_problem?: string
   /** Present when the most recent background index pass failed. */
   index_error?: IndexSyncError
   /** Injection-provenance event/label counts. */

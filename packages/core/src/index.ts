@@ -63,7 +63,7 @@ import type { AsyncPrimaryStore } from './store/primary-store.js'
 import { ReadonlyStoreError, ReadonlyStoreGuard } from './store/readonly-store-guard.js'
 import { QueueHoldStore, RemoteOnlyStoreGuard } from './store/remote-only-store-guard.js'
 import { normalizeEndpointUrl, RemoteStore } from './store/remote-store.js'
-import { YamlPrimaryStore } from './store/yaml-primary-store.js'
+import { QueuedYamlStore } from './outbox-store.js'
 import type {
     LearnContext
 } from './types.js'
@@ -162,10 +162,11 @@ export { scanForInversions, type InversionSuspect } from './inversion-scan.js'
 export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, setSchemaVersion, type Migration, type MigrationResult } from './migrations/index.js'
 export { resolveOperationTier, selectModel, selectModelForOperation, type LlmTierConfig, type ModelTier } from './model-routing.js'
 export {
-    classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict, type RemedyHost
+    classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, flushAfterFailedSync, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict, type RemedyHost
 } from './outbox-health.js'
 import type { RemedyHost } from './outbox-health.js'
 export { orderBySupersedes } from './outbox-order.js'
+export { OUTBOX_FILE } from './outbox-store.js'
 export { generateProfile, getProfileForInjection, loadProfileCache, markProfileDirty, profileNeedsRegeneration, saveProfileCache, type ProfileCache } from './profile.js'
 export { computeReceipt } from './receipt.js'
 export type { Receipt, ReceiptInput, ReceiptTopEntry } from './receipt.js'
@@ -675,7 +676,7 @@ export class Plur {
   /**
    * @param options.path  Root directory (defaults to `PLUR_PATH` or `~/.plur`).
    * @param options.store Source of truth for primary engram state (default
-   *   `YamlPrimaryStore(paths.engrams)`); nothing touches `engrams.yaml` directly.
+   *   `QueuedYamlStore(paths.engrams)`); nothing touches `engrams.yaml` directly.
    * @param options.autoDiscover Run cwd project-store discovery in the
    *   constructor (default true; `PLUR_AUTO_DISCOVER=0` flips it).
    * @param options.cwd Directory discovery walks up from (default cwd).
@@ -742,7 +743,8 @@ export class Plur {
     if (options?.remedyHost) this._remedyHost = options.remedyHost
     this._readonly = options?.readonly === true
     if (options?.actor !== undefined) this.setDefaultActor(options.actor)
-    const baseStore = options?.store ?? new YamlPrimaryStore(this.paths.engrams)
+    const baseStore = options?.store ?? new QueuedYamlStore(this.paths.engrams)
+    if (baseStore instanceof QueuedYamlStore) this._queuedStore = baseStore
     this._basePrimaryStore = this._readonly ? new ReadonlyStoreGuard(baseStore) : baseStore
     // A store that renames a clashing id on write (Postgres `save`) reports the
     // rename here, and it is recorded in THIS instance's history like every
@@ -952,6 +954,9 @@ export class Plur {
    * per-entry claim file does the same job (`_claimOutboxEntry`).
    */
   /** @internal */ _outboxInFlight = new Set<string>()
+
+  /** The default store, which keeps the queue in outbox.yaml. Unset for an injected store, which keeps it on its rows. */
+  /** @internal */ _queuedStore?: QueuedYamlStore
   /** Write-time reinforcements, keyed by the engram object `learn` returned. */
   /** @internal */ _reinforced = new WeakMap<object, { decision: 'REINFORCE'; existing_id: string; existing_statement: string; swallowed: string }>()
 

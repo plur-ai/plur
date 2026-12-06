@@ -336,11 +336,35 @@ export function maybeDailyBackup(root: string, storePath: string, now = new Date
       last_good_count: validity.count ?? undefined,
       last_good_sha256: sha256(bytes),
     }, fileMode)
+    snapshotQueue(root, storePath, stamp)
     rotate(root, now)
+    rotateQueue(root)
     return { taken: true, path: dest, validity }
   } catch (err) {
     logger.warning(`[plur:backup] snapshot failed (the write itself was unaffected): ${err}`)
     return { taken: false, skipped: 'invalid' }
+  }
+}
+
+/** Queue snapshots, kept for as long as the store snapshot of the same day. */
+const QUEUE_SNAPSHOT = /^outbox-(\d{4}-\d{2}-\d{2})\.yaml$/
+
+/**
+ * Copy this machine's queued team writes beside the store's snapshot. They are
+ * not in engrams.yaml or in git, so this is their only second copy.
+ */
+function snapshotQueue(root: string, storePath: string, stamp: string): void {
+  const queue = path.join(path.dirname(storePath), 'outbox.yaml')
+  if (!fs.existsSync(queue)) return
+  writeFileDurable(path.join(root, BACKUP_DIR, `outbox-${stamp}.yaml`), fs.readFileSync(queue), 0o600)
+}
+
+/** Remove queue snapshots whose store snapshot is gone. */
+function rotateQueue(root: string): void {
+  const kept = new Set(listBackups(root).map(b => b.stamp))
+  for (const name of fs.readdirSync(path.join(root, BACKUP_DIR))) {
+    const m = QUEUE_SNAPSHOT.exec(name)
+    if (m && !kept.has(m[1])) fs.rmSync(path.join(root, BACKUP_DIR, name), { force: true })
   }
 }
 

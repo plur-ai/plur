@@ -15,6 +15,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows } from './queued-rows.js'
 
 const REMOTE = 'https://plur.example.com/sse'
 const SCOPE = 'group:acme/team'
@@ -50,10 +51,7 @@ describe('formal WritePath — a queued row is only delivered under its target s
   })
 
   const rowOf = (id: string): any => {
-    const p = join(dir, 'engrams.yaml')
-    if (!existsSync(p)) return undefined
-    const doc = yaml.load(readFileSync(p, 'utf8')) as { engrams?: any[] } | null
-    return (doc?.engrams ?? []).find(e => e.id === id)
+    return storeRows(dir).find(e => e.id === id)
   }
 
   async function queued(plur: Plur, statement: string) {

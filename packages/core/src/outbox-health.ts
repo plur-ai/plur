@@ -191,6 +191,26 @@ function classifyForTerminal(input: OutboxFailureInput): OutboxVerdict {
   }
 }
 
+/**
+ * A failed git step, with what became of the queue in the same sync: the two
+ * are independent, and the caller asked for both.
+ */
+export async function flushAfterFailedSync(
+  gitError: unknown,
+  plur: { flushOutbox(): Promise<{ flushed: number }>; outboxCount(): Promise<number> },
+): Promise<Error> {
+  const message = gitError instanceof Error ? gitError.message : String(gitError)
+  let queue: string
+  try {
+    const { flushed } = await plur.flushOutbox()
+    const left = await plur.outboxCount()
+    queue = flushed === 0 && left === 0 ? '' : `\nThe git step failed; ${flushed} queued team write(s) were delivered, ${left} still queued.`
+  } catch (err) {
+    queue = `\nThe queued team writes were not sent either: ${(err as Error).message}`
+  }
+  return new Error(message + queue, { cause: gitError })
+}
+
 export interface OutboxEntryLike {
   id: string
   target_scope: string

@@ -298,7 +298,7 @@ describe('outbox flush from hooks and plur sync (#1269)', () => {
   it('plur sync reports writes skipped behind an open circuit breaker, and why', async () => {
     await queue(1)
     // Fail until the host's breaker opens.
-    server.appendErrorResponse = { status: 500, body: 'still broken' }
+    server.appendErrorResponse = { status: 503, body: 'still broken' }
     const plur = new Plur({ path: store })
     for (let i = 0; i < 5; i++) {
       const res = await plur.flushOutbox()

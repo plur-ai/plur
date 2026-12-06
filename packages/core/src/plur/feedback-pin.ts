@@ -760,7 +760,16 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     let changed = false
     if (storedSd && '_retireRemote' in storedSd) { sd._retireRemote = storedSd._retireRemote; changed = true }
     else if ('_retireRemote' in sd) { delete sd._retireRemote; changed = true }
+    // Queue bookkeeping is PLUR's own, like the flag above: a caller's version
+    // would be sent as the idempotency key without a scan.
     const pending = storedSd?._outbox as { target_url?: string; target_scope?: string } | undefined
+    if (pending) { if (sd._outbox !== pending) { sd._outbox = pending; changed = true } }
+    else if ('_outbox' in sd) { delete sd._outbox; changed = true }
+    if (storedSd?._queuedElsewhere !== sd._queuedElsewhere) {
+      if (storedSd?._queuedElsewhere) sd._queuedElsewhere = storedSd._queuedElsewhere
+      else delete sd._queuedElsewhere
+      changed = true
+    }
     // A queued remote-only save keeps its queue entry through a same-scope
     // update: it is read from the STORED row, so a
     // caller's object without `_outbox` cannot turn it into a local row.

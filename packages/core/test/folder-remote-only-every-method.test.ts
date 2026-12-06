@@ -19,6 +19,7 @@ import yaml from 'js-yaml'
 import { Plur, RemoteOnlyWriteError, YamlPrimaryStore } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
 import { backgroundPushesSettled } from './helpers/background-pushes.js'
+import { storeRows } from './queued-rows.js'
 
 const TOKEN = 'every-method-token'
 const TEAM = 'group:acme/client'
@@ -170,7 +171,7 @@ describe('every public Plur method in a remote-only folder', () => {
       reofferScopes: [], getDismissedScopes: [], persistScopeMetadata: [[]], setSessionScope: [null], adjustSessionScope: [null],
       getSessionScope: [], clearSessionScope: [], trackedSessionScopes: [],
       // Added on development after #1521 (merge of #1521 onto development):
-      recallWithMeta: ['dentist PERSONALZEBRA'], outboxClaimsProblem: [], skippedProjectStores: [work], pendingProjectStores: [work],
+      recallWithMeta: ['dentist PERSONALZEBRA'], outboxClaimsProblem: [], outboxFileProblem: [], queuedElsewhere: [], skippedProjectStores: [work], pendingProjectStores: [work],
       refreshServerScopes: [], notNowFolder: [join(base, 'elsewhere'), { nonce: 'not-a-nonce' }],
       // Shared change journal (overhaul W0): beginChange only builds a handle; the rest touch the personal store.
       beginChange: ['test.kind'], undoChange: ['CHG-none'], listChanges: [], getChange: ['CHG-none'], redactChangeJournal: [[pid]],
@@ -311,7 +312,7 @@ describe('a queued remote-only save, acted on from outside the folder', () => {
     await backgroundPushesSettled(root)
     const outside = new Plur({ path: root })
     const personal = await outside.learn('a personal winner', { scope: 'global' })
-    const row = () => primaryRows().find(r => r.id === q.id)
+    const row = () => storeRows(root).find(r => r.id === q.id)
     const tries: Array<[string, () => Promise<unknown>]> = [
       ['update to global', () => outside.updateEngram({ ...row(), scope: 'global' })],
       ['update to local', () => outside.updateEngram({ ...row(), scope: 'local' })],

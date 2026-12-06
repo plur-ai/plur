@@ -29,6 +29,7 @@ import {
 } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
 import { backgroundPushesSettled } from './helpers/background-pushes.js'
+import { storeRows, storeText } from './queued-rows.js'
 
 const TOKEN = 'remote-only-token'
 const TEAM = 'group:acme/client'
@@ -66,9 +67,7 @@ function mapRemoteOnly(folder: string, scope = TEAM): void {
 }
 
 function primaryRows(): any[] {
-  const file = join(root, 'engrams.yaml')
-  if (!existsSync(file)) return []
-  return ((yaml.load(readFileSync(file, 'utf8')) as { engrams?: any[] } | null)?.engrams) ?? []
+  return storeRows(root)
 }
 
 async function installPack(plur: Plur, name: string, statement: string): Promise<void> {
@@ -346,7 +345,7 @@ describe('outbox in a remote-only folder', () => {
 // #1977: the local store file a queued save is written to holds team memory,
 // so in a remote-only folder it is owner-only (0600) on macOS and Linux.
 describe.skipIf(process.platform === 'win32')('the queued save file in a remote-only folder is owner-only (#1977)', () => {
-  const mode = () => statSync(join(root, 'engrams.yaml')).mode & 0o777
+  const mode = () => Math.max(...['engrams.yaml', 'outbox.yaml'].map(f => statSync(join(root, f)).mode & 0o777))
   it('a new store file is created 0600', async () => {
     mapRemoteOnly(work)
     const plur = new Plur({ path: root })
@@ -354,7 +353,7 @@ describe.skipIf(process.platform === 'win32')('the queued save file in a remote-
     server.appendErrorResponse = { status: 503, body: 'down for the test' }
     await plur.learnRouted('queued team note OWNERONLYNEW')
     await backgroundPushesSettled(root)
-    expect(readFileSync(join(root, 'engrams.yaml'), 'utf8')).toContain('OWNERONLYNEW')
+    expect(storeText(root)).toContain('OWNERONLYNEW')
     expect(mode()).toBe(0o600)
   })
   it('an existing group-readable store file is tightened to 0600 before the queued save is written', async () => {
@@ -366,7 +365,7 @@ describe.skipIf(process.platform === 'win32')('the queued save file in a remote-
     server.appendErrorResponse = { status: 503, body: 'down for the test' }
     await plur.learnRouted('queued team note OWNERONLYOLD')
     await backgroundPushesSettled(root)
-    expect(readFileSync(join(root, 'engrams.yaml'), 'utf8')).toContain('OWNERONLYOLD')
+    expect(storeText(root)).toContain('OWNERONLYOLD')
     expect(mode()).toBe(0o600)
   })
 })

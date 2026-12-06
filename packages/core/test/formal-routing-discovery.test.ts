@@ -20,6 +20,7 @@ import { Plur, ScopeConflictError } from '../src/index.js'
 import { resolveScopeTarget } from '../src/store-resolver.js'
 import { acceptDiscoveredScopes } from '../src/server-discovery.js'
 import type { MeResponse } from '../src/store/remote-store.js'
+import { storeRows } from './queued-rows.js'
 
 const SERVER = 'https://plur.example.com'
 
@@ -92,7 +93,7 @@ describe('updateEngram moving a queued row into a scope two servers claim (D6)',
     }) as any
   })
   afterEach(() => { globalThis.fetch = originalFetch; rmSync(dir, { recursive: true, force: true }) })
-  const rows = (): any[] => ((yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as any)?.engrams ?? [])
+  const rows = (): any[] => storeRows(dir)
 
   it('is refused, and the row stays queued for its old server and scope', async () => {
     writeFileSync(join(dir, 'config.yaml'), yaml.dump({ index: false, stores: [
