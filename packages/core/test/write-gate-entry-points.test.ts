@@ -22,6 +22,7 @@ import { _setCachedEmbedder, resetEmbedder, setEmbeddingsEnabled } from '../src/
 import { PIN_AUDIT_PROPOSAL_KIND, PIN_AUDIT_PROPOSAL_VERSION, type PinAuditProposal } from '../src/pin-audit.js'
 import { MAX_STATEMENT_BYTES, type WriteAdmission, type WriteRequest } from '../src/write-gate.js'
 import { axis, near } from './fixtures/consolidate-vectors.js'
+import { storeRows } from './queued-rows.js'
 
 const REMOTE_SCOPE = 'group:acme/eng'
 const bytes = (s: string) => Buffer.byteLength(s, 'utf8')
@@ -109,8 +110,7 @@ async function open(config = ''): Promise<Bench> {
 }
 
 function rowsOnDisk(dir: string): Map<string, string> {
-  const doc = yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as Engram[] | { engrams: Engram[] } | null
-  const rows = Array.isArray(doc) ? doc : doc?.engrams ?? []
+  const rows = storeRows(dir) as Engram[]
   return new Map(rows.filter(r => r.status !== 'retired').map(r => [r.id, r.statement]))
 }
 

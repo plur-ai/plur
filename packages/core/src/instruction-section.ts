@@ -4,6 +4,7 @@ import {
   writeFileSync,
 } from 'fs'
 import { randomBytes } from 'crypto'
+import { credentialFileMode } from './credential-mode.js'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'path'
 
 /**
@@ -451,6 +452,9 @@ export class InstructionWriteRefused extends Error {
   }
 }
 
+/** A tool's settings, which can hold a key; instruction files are text meant to be shared. */
+const isToolConfig = (path: string): boolean => /\.(json|jsonc|toml)$/i.test(path)
+
 /**
  * Write `content` to `path`, backing up any existing file beside it first.
  * Returns the backup path, or null when the file is new.
@@ -477,7 +481,7 @@ export function writeWithBackup(
   if (!exists) {
     if (expected != null) throw new InstructionWriteRefused('it was removed while PLUR was updating it — run again')
     try {
-      writeFileSync(path, content, { flag: 'wx' })
+      writeFileSync(path, content, { flag: 'wx', ...(isToolConfig(path) ? { mode: credentialFileMode(path, content) } : {}) })
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
         throw new InstructionWriteRefused('it was created while PLUR was updating it — run again')
@@ -498,6 +502,8 @@ export function writeWithBackup(
   }
   accessSync(target, constants.W_OK)
   const original = readFileSync(target)
+  // Ahead of the stat whose mode the new file and the backup take.
+  if (isToolConfig(target)) credentialFileMode(target, `${original}\n${content}`)
   const st = statSync(target)
   if (!Buffer.from(original.toString('utf8'), 'utf8').equals(original)) {
     // The caller worked on a decoded copy; writing it back would replace the

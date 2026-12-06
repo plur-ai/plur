@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'fs'
 import { join } from 'path'
 import { homedir, platform } from 'os'
-import { atomicWrite } from '@plur-ai/core'
+import { atomicWrite, credentialFileMode } from '@plur-ai/core'
 import { buildMcpServerEntry, findMcpJsEntry, findMcpShim, isOwnWin32NodeEntry, isPathResolvedCommand, missingNodeEntryPaths } from './mcp-config.js'
 import { parseJsonc } from './lib/jsonc.js'
 import { olderOrEqual } from './lib/semver-order.js'
@@ -481,7 +481,8 @@ export function writeOpencodeConfig(
     // keeps this a write-through when configPath is itself a symlink.
     let output = created ? JSON.stringify(cfg, null, 2) + '\n' : source
     if (!created) for (const edit of edits) output = applyEdits(output, modify(output, edit.path, edit.value, {}))
-    atomicWrite(resolveWriteTarget(configPath), bom + output)
+    const target = resolveWriteTarget(configPath)
+    atomicWrite(target, bom + output, { mode: credentialFileMode(target, output) })
   }
   return {
     created, changed, ok: true, mcpPlurPreserved, mcpPlurUpgraded, mcpPlurRepaired,

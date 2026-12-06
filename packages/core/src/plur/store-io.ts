@@ -9,7 +9,7 @@ import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { withoutRemoteOnlyQueued } from '../remote-only-rows.js'
 import {
-    stampStoreRow
+    admitServerRow, stampStoreRow, withoutShadowingRows
 } from '../remote-recall.js'
 import { collapseLineTerminators } from '../sanitize.js'
 import { RENDERED_FIELDS } from '../content-fields.js'
@@ -389,7 +389,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     // Unbound, a queued remote-only save is not read at all: it is another folder's team memory, waiting to be delivered, and
     // reading it would hand it to recall, dedup, tensions or a model here.
     // The outbox, flush, forget and update reach it through the primary store.
-    return withoutRemoteOnlyQueued([...primary, ...(await this._loadSecondaryAndPacks())])
+    return withoutShadowingRows(withoutRemoteOnlyQueued([...primary, ...(await this._loadSecondaryAndPacks())]))
   },
 
   async _writeDedupCorpus(scope: string): Promise<Engram[]> {
@@ -444,17 +444,14 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
         // row ships (a forged `_pack` would make a store row pass as pack
         // content), narrow `global` to the store scope, and namespace the id
         // IDEMPOTENTLY, so one row gets the same id here as on the recall leg.
-        const cloned = stampStoreRow(e, store.scope) as any
+        // A server's row also loses the authority only the owner gives.
+        const cloned = (store.url ? admitServerRow(e, store.scope) : stampStoreRow(e, store.scope)) as any
         // Which store served the row, not just its scope: several stores may
         // share one scope (a url store and a path store both load), and
         // delivery reporting must classify by the one that held the row. A
-        // boolean, not the url: every field of a loaded row is content-scanned
-        // on the explicit-update path, and a url is not content. Set AFTER the
-        // stamp, which drops `_`-prefixed keys a row ships.
-        if (store.url) {
-          cloned._fromRemoteStore = true
-          this._heldBy.set(cloned, store.url)
-        }
+        // boolean (`_fromRemoteStore`), not the url: every field of a loaded row is
+        // content-scanned on the explicit-update path, and a url is not content.
+        if (store.url) this._heldBy.set(cloned, store.url)
         all.push(cloned)
       }
     }

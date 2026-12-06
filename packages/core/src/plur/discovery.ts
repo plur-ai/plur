@@ -14,6 +14,7 @@ import { isSafeScopeName, safeOrigin, withCompatScope } from '../store-expand.js
 import type { MeResponse } from '../store/remote-store.js'
 import { classifyRemoteFailure, isAuthFailure } from '../remote-failure.js'
 import { normalizeEndpointUrl, RemoteHttpError, RemoteStore, tokenEnvUnsetMessage } from '../store/remote-store.js'
+import { RemoteConfigurationError, RemoteRequestError } from '../store/authenticated-fetch.js'
 import { checkStoreWrite, StoreWriteConflictError, type StoreWriteAuthority } from '../store-additions.js'
 import { type PinActor, PinDeniedError } from '../pin-policy.js'
 import { DISCOVERY_SNAPSHOT_KEYS, discoveryChanged, isEnterpriseServerEntry, isPlainObject, outboxEntryKeys, sanitizeForbidCategories, scopesServedElsewhere, serverCredential, stableJson, stringList } from './helpers.js'
@@ -837,8 +838,9 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         this._noteMeIdentity(url, token, null)
         const msg = err instanceof Error ? err.message : String(err)
         const isAuth = isAuthFailure(classifyRemoteFailure(err))
+        const misconfigured = err instanceof RemoteConfigurationError || err instanceof RemoteRequestError
         return { url, scopes, status: (isAuth ? 'auth_expired' : 'unreachable') as RemoteHealth['status'],
-          ok: false, reason: msg, ...expiryFields }
+          ok: false, reason: msg, ...(misconfigured ? { misconfigured: true as const } : {}), ...expiryFields }
       }
     }))
   },

@@ -232,7 +232,7 @@ export function buildStatusReport(
             ? { probed: true, reachable: true, ...(h.reason ? { reason: h.reason } : {}) }
             : { probed: true, reachable: false, ...(h.reason ? { reason: h.reason } : {}) }
     // An unset token_env variable is fixed by setting it, not by re-authenticating.
-    const remediation = h.tokenEnvUnset
+    const remediation = h.misconfigured ? `${h.reason}.` : h.tokenEnvUnset
       ? `Set the environment variable ${h.tokenEnvUnset} where PLUR runs — it holds the token for ${normalizeEndpointUrl(h.url)}.`
       : remediationFor(status, h.url, h.tokenExpiresInDays)
     return {

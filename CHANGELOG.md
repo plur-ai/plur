@@ -50,6 +50,31 @@
   Queued saves wait for another folder. Naming the team scope still works.
 - **A cloned repository's untrusted `.plur.yaml` gets no team server dialled.**
 - `plur import --path <file>` works without `--store` again.
+### Team servers
+
+- **Your team key is sent over https only.** A store whose url is plain
+  `http://` to another machine is no longer contacted, on any path (reading,
+  saving, sign-in, health checks); `http://localhost` still works. The entry
+  and its queued saves are kept and shown as needing action. **After
+  upgrading:** change such a url to `https://` in `config.yaml`, then run
+  `plur outbox --flush`.
+- **A redirect is reported, not followed.** If a server answers with a
+  redirect, PLUR names the new address and leaves it to you to change the url.
+- **A server's pins and locks have no effect on your machine.** A memory
+  pinned or locked on a team server is given when it fits the task, like any
+  other. `plur pins` no longer lists it; `plur_get` shows the server's values
+  under `server_marks`. To load a team rule in every session, save and pin
+  your own copy.
+- **A server's memory cannot replace one of yours.** Its "replaces" and
+  "conflicts" links only reach memories of the same team store, where a
+  correction now hides the memory it corrects. A server memory with the id of
+  a local one is left out.
+- **Given memories say when they are not your own.** A memory from a team
+  server or a pack is marked so beside its scope in the injected text.
+- **Memories from a scope that was not asked for are dropped**, with a warning
+  that counts them.
+- **A tool's config file that holds a key is made owner-only** when
+  `plur init`, `plur-mcp init` or the OpenClaw setup writes it.
 
 ### Owner-only commands
 

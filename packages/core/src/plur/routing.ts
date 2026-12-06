@@ -226,7 +226,12 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
       // A `token_env` store whose variable is unset gets a driver that refuses
       // every request, naming the variable.
       const tokenEnv = entry.token ? undefined : this._tokenEnvFor(entry.url, entry.scope)
-      driver = new RemoteStore(entry.url, entry.token ?? '', entry.scope, tokenEnv ? { tokenEnv } : {})
+      const endpoint = normalizeEndpointUrl(entry.url)
+      driver = new RemoteStore(entry.url, entry.token ?? '', entry.scope, {
+        ...(tokenEnv ? { tokenEnv } : {}),
+        acceptsScope: scope => isScopeWithin(scope, entry.scope) || (this.config.stores ?? []).some(s =>
+          !!s.url && (s.token ?? '') === (entry.token ?? '') && normalizeEndpointUrl(s.url) === endpoint && isScopeWithin(scope, s.scope)),
+      })
       this._remoteStores.set(key, driver)
     }
     return driver
