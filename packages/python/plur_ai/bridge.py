@@ -46,6 +46,30 @@ class PlurNotInstalledError(PlurError):
     """Neither a `plur` binary nor Node/npx could be found."""
 
 
+class PlurMemoryOffError(PlurError):
+    """Memory is off in the folder this process runs in, so the CLI did nothing.
+
+    Not a failure: the folder map turns memory off here (``code`` is
+    ``folder-off``), nobody has decided about the folder yet
+    (``folder-undecided``), or the map cannot be read
+    (``folder-map-unreadable``, ``folder-unresolved``). The message says what
+    the user can run to change it.
+    """
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _memory_off(stdout: str) -> "PlurMemoryOffError | None":
+    """The CLI's folder refusal (``{"success": false, "code": "folder-…"}``), or None."""
+    payload = _parse_json_tail(stdout)
+    code = payload.get("code") if isinstance(payload, dict) else None
+    if not isinstance(code, str) or not code.startswith("folder-"):
+        return None
+    return PlurMemoryOffError(f"PLUR memory is off here: {payload.get('error') or code}", code)
+
+
 def _resolve_base_command(explicit_bin: str | None = None) -> list[str]:
     if explicit_bin:
         return [explicit_bin]
@@ -197,6 +221,9 @@ def run_json(
         return parsed if parsed is not None else {"results": [], "count": 0}
 
     if proc.returncode != 0:
+        off = _memory_off(proc.stdout)
+        if off is not None:
+            raise off
         raise PlurError(
             proc.stderr.strip() or f"PLUR CLI exited with code {proc.returncode}"
         )

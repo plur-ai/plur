@@ -111,6 +111,15 @@ async function main(argv: string[]): Promise<number> {
     return runSetupCli()
   }
   if (cmd === 'doctor') return runDoctorCli()
+  if (cmd === 'learn' || cmd === 'recall' || cmd === 'forget') {
+    // The folder decision, as for the `plur` command.
+    const { memoryRefusal } = await import('@plur-ai/core')
+    const refusal = memoryRefusal({ root: process.env.PLUR_PATH || join(homedir(), '.plur') })
+    if (refusal) {
+      process.stderr.write(refusal.message + '\n')
+      return 1
+    }
+  }
   if (cmd === 'learn') return runLearn(argv.slice(3))
   if (cmd === 'recall') return runRecall(argv.slice(3))
   if (cmd === 'forget') return runForget(argv.slice(3))

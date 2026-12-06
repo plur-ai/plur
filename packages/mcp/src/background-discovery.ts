@@ -89,6 +89,9 @@ function markAllFailed(plur: Plur, st: DiscoveryState, launchKeys: ReadonlySet<s
 export function startBackgroundDiscovery(plur: Plur): boolean {
   const st = stateOf(plur)
   if (!st.enabled || st.inFlight) return false
+  // A repository the server certainly does not list sends it nothing. A stale
+  // or missing list is refreshed, or no repository could ever be listed.
+  try { if ([...plur._serverDiscoveryEndpoints().values()].some(e => plur._withholdsServer(e.url, { certain: true }))) return false } catch { /* the refresh reports it */ }
   // An outcome is dated by when its check started — never later than the
   // checked_at core writes for it — so a status another process writes after
   // that is seen as newer (discoverySummary).

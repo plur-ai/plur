@@ -509,6 +509,13 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
       const peek = this._remoteCacheAnswer(entry, serverId)
       if (peek !== 'unknown') { out.push({ scope, url: entry.url, outcome: peek }); continue }
       if (opts?.skipLive) { out.push({ scope, url: entry.url, outcome: 'absent' }); continue }
+      // A server this folder sends nothing to on its own is not asked about a
+      // bare id either: what this machine already knows decides.
+      if (this._withholdsServer(entry.url)) {
+        const seen = this._idSeenRemotely(id)
+        out.push(seen ? { scope, url: entry.url, outcome: 'unreachable', detail: `not contacted from this folder, and ${seen}` } : { scope, url: entry.url, outcome: 'absent' })
+        continue
+      }
       const left = deadline - Date.now()
       if (left <= 0) {
         out.push({ scope, url: entry.url, outcome: 'unreachable', detail: `the ${REMOTE_GUARD_BUDGET_MS}ms probe budget was spent before reaching it` })

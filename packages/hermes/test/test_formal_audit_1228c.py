@@ -103,6 +103,8 @@ def test_real_cli_inject_does_not_follow_a_path_in_the_text(tmp_path):
     store = home / ".plur"
     store.mkdir(parents=True)
     (store / "config.yaml").write_text("embeddings:\n  enabled: false\nindex: false\n")
+    # Memory is on in the folder this test runs in (no terminal here).
+    (store / "folders.yaml").write_text(f"version: 1\nfolders:\n  - path: {json.dumps(os.path.realpath(os.getcwd()))}\n    plur: on\n")
     elsewhere = tmp_path / "elsewhere"
     wrapper = tmp_path / "plur"
     wrapper.write_text(f"#!/bin/sh\nexec node {_CLI} \"$@\"\n")

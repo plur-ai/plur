@@ -48,6 +48,7 @@ const ALWAYS_ASYNC = new Set([
   // New in 0.25 and async from the start: extension data, rows on another
   // machine's queue, and the raw-row and display readers.
   'countExtensionSlots', 'purgeExtensionSlots', 'queuedElsewhere',
+  'withoutWithheld', 'findForChange', 'extensionsSettled',
   'rowForChange', 'forgottenAmong', 'tensionsForDisplay',
   // Network / index plumbing.
   'checkRemoteHealth', 'discoverRemoteScopes', 'registerDiscoveredScopes',
