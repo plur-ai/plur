@@ -66,7 +66,7 @@ _PLUR_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "visibility": {
                     "type": "string",
                     "enum": ["private", "public", "template"],
-                    "default": "private",
+                    "description": "Who this memory is shared with beyond its scope. Omit it unless the user has said: with nothing set the memory is treated as private for packs and shared git sync, and a team-scope save still goes to its team store. An explicit \"private\" keeps a team-scope save on this machine and stops it being uploaded later.",
                 },
                 "knowledge_anchors": {
                     "type": "array",

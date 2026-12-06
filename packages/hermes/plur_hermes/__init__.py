@@ -254,7 +254,7 @@ def register(ctx):
                     "domain": {"type": "string"},
                     "tags": {"type": "array", "items": {"type": "string"}, "description": "Classification tags"},
                     "rationale": {"type": "string", "description": "Why this knowledge matters"},
-                    "visibility": {"type": "string", "enum": ["private", "public", "template"], "default": "private"},
+                    "visibility": {"type": "string", "enum": ["private", "public", "template"], "description": "Who this memory is shared with beyond its scope. Omit it unless the user has said: with nothing set the memory is treated as private for packs and shared git sync, and a team-scope save still goes to its team store. An explicit \"private\" keeps a team-scope save on this machine and stops it being uploaded later."},
                     "knowledge_anchors": {"type": "array", "items": {"type": "object", "properties": {"path": {"type": "string"}, "relevance": {"type": "number"}, "snippet": {"type": "string"}}}, "description": "Related file references"},
                     "dual_coding": {"type": "object", "properties": {"example": {"type": "string"}, "analogy": {"type": "string"}}, "description": "Concrete example and analogy"},
                     "abstract": {"type": "string", "description": "One-line abstract"},

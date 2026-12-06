@@ -5,7 +5,7 @@ import { emitPlan, readPlan, parseLimit, undoCommand } from '../lib/journal-cli.
 import type { RescopePlan } from '@plur-ai/core'
 
 const USAGE =
-  'Usage: plur rescope <engram-id> [<engram-id> ...] --to <scope> [--keep-local] [--dry-run]\n' +
+  'Usage: plur rescope <engram-id> [<engram-id> ...] --to <scope> [--keep-local] [--dry-run] [--include-private]\n' +
   '       plur rescope --plan [--out <file>]\n' +
   '       plur rescope --apply <file> [--limit N] --yes\n' +
   '       plur rescope --undo <change-id>\n' +
@@ -15,6 +15,10 @@ const USAGE =
   '  project:*) are rewritten in place, preserving id and activation.\n' +
   '  --keep-local  keep the local original active after a remote push\n' +
   '  --dry-run     preview every decision without changing anything\n' +
+  '  --include-private  send a memory marked private to a team server anyway.\n' +
+  '                Without it such a move is refused: the memory is marked\n' +
+  '                private, or was saved before this version (PLUR cannot tell\n' +
+  '                which).\n' +
   '  --plan        propose a scope for every global engram from its domain, tags\n' +
   '                and wording, using the scopes\' covers (the router learn uses).\n' +
   '                Unplaced engrams stay global and are counted. Changes nothing;\n' +
@@ -30,6 +34,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let to: string | undefined
   let keepLocal = false
   let dryRun = false
+  let includePrivate = false
   let plan = false
   let out: string | undefined
   let applyFile: string | undefined
@@ -45,6 +50,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       keepLocal = true
     } else if (a === '--dry-run') {
       dryRun = true
+    } else if (a === '--include-private') {
+      includePrivate = true
     } else if (a === '--plan') {
       plan = true
     } else if (a === '--out') {
@@ -82,7 +89,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   const plur = createPlur(flags)
-  const { results, success } = await plur.rescope(ids, to!, { keep_local: keepLocal, dry_run: dryRun })
+  const { results, success } = await plur.rescope(ids, to!, { keep_local: keepLocal, dry_run: dryRun, include_private: includePrivate })
 
   if (shouldOutputJson(flags)) {
     outputJson({ success, dry_run: dryRun || undefined, results })

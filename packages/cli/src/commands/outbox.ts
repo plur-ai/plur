@@ -13,6 +13,10 @@ function usage(): never {
     'Usage:',
     '  plur outbox             Show team-scoped writes queued for an unreachable store',
     '  plur outbox --flush     Retry them now (including ones marked "needs action")',
+    '  plur outbox --flush --include-private',
+    '                          Also send queued writes that are marked private. Without it',
+    '                          they stay queued: a write marked private, or saved before',
+    '                          this version (PLUR cannot tell which), is never sent.',
     '',
     'Writes to a remote scope queue locally when their store cannot be reached.',
     'They also retry automatically on session start and end, and on `plur sync`.',
@@ -25,6 +29,8 @@ function usage(): never {
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   if (args.includes('--help') || args.includes('-h')) usage()
   const flush = args.includes('--flush')
+  const includePrivate = args.includes('--include-private')
+  if (includePrivate && !flush) exit(1, '--include-private only applies to `plur outbox --flush`')
 
   // Read-only unless flushing — a command people run to LOOK at a queue must
   // not be able to modify the store it is reporting on.
@@ -59,7 +65,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   // Explicit: retries needs_action entries too — the user may just have
   // fixed the cause, and should not wait out the daily back-off.
-  const result = await plur.flushOutbox({ force: true })
+  const result = await plur.flushOutbox({ force: true, includePrivate })
   const stillPending = await plur.outboxCount()
 
   if (shouldOutputJson(flags)) {
