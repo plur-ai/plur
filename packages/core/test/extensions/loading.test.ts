@@ -12,6 +12,7 @@ import { updateConfigFile } from '../../src/config.js'
 import { approvalsPath, readApprovals } from '../../src/extensions/approvals.js'
 import type { HookRunner } from '../../src/extensions/runner.js'
 import { approveFake, extensionCode, installFake, ran } from './installed-fixture.js'
+import { writeOf } from './events.js'
 
 let home: string
 let folder: string
@@ -259,7 +260,7 @@ describe('a policy extension that is approved but cannot run', () => {
   const policy = extensionCode('guard', '1.0.0', 'hooks: { beforeWrite: () => ({ allow: true }), filterServed: () => ({}) }')
   const refuses = async (plur: ReturnType<typeof open>) => {
     const runner = await plur.hooks()
-    const write = await runner!.begin({ operation: 'learn' }).beforeWrite({ operation: 'learn', engram })
+    const write = await runner!.begin({ operation: 'learn' }).beforeWrite(writeOf(engram))
     expect(write).toMatchObject({ decision: 'refuse', extension: 'guard', reason: expect.stringContaining('plur extensions disable guard') })
     const serve = await runner!.begin({ operation: 'recall' }).beforeServe({ operation: 'recall', task: 't' })
     expect(serve.refused).toMatchObject({ extension: 'guard', reason: expect.stringContaining('plur extensions disable guard') })
@@ -297,7 +298,7 @@ describe('a policy extension that is approved but cannot run', () => {
     approveFake(home, 'guard')
     appendFileSync(join(dir, 'node_modules/guard/index.js'), ' ')
     const runner = await open().hooks()
-    expect(await runner!.begin({ operation: 'learn' }).beforeWrite({ operation: 'learn', engram, store: 'primary' }))
+    expect(await runner!.begin({ operation: 'learn' }).beforeWrite(writeOf(engram)))
       .toMatchObject({ decision: 'refuse', reason: expect.stringMatching(/plur extensions approve guard.*plur extensions disable guard.*files changed/) })
   })
 
@@ -315,7 +316,7 @@ describe('a policy extension that is approved but cannot run', () => {
       const item = { id: 'a', statement: 's', kind: 'behavioral', store: 'primary', score: 1 }
       const op = runner?.begin({ operation: 'recall' })
       return [
-        (await runner?.begin({ operation: 'learn' }).beforeWrite({ operation: 'learn', engram, store: 'primary' }))?.decision === 'refuse',
+        (await runner?.begin({ operation: 'learn' }).beforeWrite(writeOf(engram)))?.decision === 'refuse',
         (await op?.beforeServe({ operation: 'recall', task: 't' }))?.refused !== undefined || (await op?.filterServed([item]))?.length === 0,
       ]
     }
@@ -357,7 +358,7 @@ describe('migrate', () => {
 
   it('runs once when the version changed, before setup, on the extension\'s own records', async () => {
     const log: string[] = []
-    await (await start(at('1.0.0', log))).begin({ operation: 'learn' }).afterWrite({ operation: 'learn', engram })
+    await (await start(at('1.0.0', log))).begin({ operation: 'learn' }).afterWrite(writeOf(engram))
     await start(at('2.0.0', log))
     await start(at('2.0.0', log))
     expect(log).toEqual(['setup 1.0.0', '1.0.0 to 2.0.0', 'setup 2.0.0', 'setup 2.0.0'])

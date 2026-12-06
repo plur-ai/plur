@@ -8,6 +8,7 @@ import { describe, it, expect } from 'vitest'
 import { createHookRunner, extensionActor, HOOK_LIMITS, type HookRunnerOptions, type RunnerLog } from '../../src/extensions/runner.js'
 import type { Engram } from '../../src/schemas/engram.js'
 import type { ExtensionRegistration, HookContext, PlurExtension, RankItem, ServedItem } from '../../src/extensions/types.js'
+import { servedOf, writeOf } from './events.js'
 
 function collectLog(): RunnerLog & { lines: string[] } {
   const lines: string[] = []
@@ -32,7 +33,7 @@ function runnerOf(list: Array<PlurExtension | ExtensionRegistration>, options: H
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 const never = () => new Promise<never>(() => {})
 
-const item = (id: string, score: number): ServedItem => ({ id, statement: `statement of ${id}`, kind: 'behavioral', score })
+const item = (id: string, score: number): ServedItem => ({ id, statement: `statement of ${id}`, kind: 'behavioral', store: 'primary', score })
 
 describe('rule 5: observers fail open', () => {
   it('an observer that throws leaves the result unchanged and the log names the extension', async () => {
@@ -42,7 +43,7 @@ describe('rule 5: observers fail open', () => {
       ext('watches', { afterWrite(event) { seen.push(event.engram.id) } }),
     ])
     const op = runner.begin({ operation: 'learn' })
-    await expect(op.afterWrite({ operation: 'learn', engram })).resolves.toBeUndefined()
+    await expect(op.afterWrite(writeOf(engram))).resolves.toBeUndefined()
     expect(op.result()).toBeUndefined()
     expect(seen).toEqual([engram.id])
     expect(log.lines.filter(l => l.includes('"breaks"') && l.includes('afterWrite') && l.includes('boom'))).toHaveLength(1)
@@ -53,7 +54,7 @@ describe('rule 5: observers fail open', () => {
       ext('breaks', { async afterServe() { throw new Error('async boom') }, outcome() { throw new Error('outcome boom') } }),
     ])
     const op = runner.begin({ operation: 'recall' })
-    await op.afterServe({ operation: 'recall', task: 't', items: [item('a', 1)] })
+    await op.afterServe(servedOf('recall', [item('a', 1)]))
     await op.outcome({ injectionId: 'INJ-1', engramId: 'a', signal: 'positive', source: 'explicit' })
     // The caller waited for afterServe, so it is told; an outcome runs after the answer.
     expect(op.result()!.report.skipped.map(s => s.hook)).toEqual(['afterServe'])
@@ -64,7 +65,7 @@ describe('rule 5: observers fail open', () => {
   it('a late afterWrite is logged with the limit it missed and the result is unchanged', async () => {
     const { runner, log } = runnerOf([ext('slow', { afterWrite: never })], { limits: { ...ROOMY, observerMs: 30 } })
     const op = runner.begin({ operation: 'learn' })
-    await op.afterWrite({ operation: 'learn', engram })
+    await op.afterWrite(writeOf(engram))
     expect(op.result()).toBeUndefined()
     expect(log.lines.some(l => l.includes('"slow"') && l.includes('afterWrite') && l.includes('30 ms'))).toBe(true)
   })
@@ -77,7 +78,7 @@ describe('rule 5: observers fail open', () => {
       ext('router', { async afterServe() { await gate; return { data: { tier: 'late' } } } }),
     ])
     const op = runner.begin({ operation: 'inject', deadlineAt: Date.now() + 40 })
-    await op.afterServe({ operation: 'inject', task: 't', items: [item('a', 1)] })
+    await op.afterServe(servedOf('inject', [item('a', 1)]))
     const first = op.result()!
     expect(first.quick).toEqual({ ok: true })
     expect(first.router).toBeUndefined()
@@ -93,7 +94,7 @@ describe('rule 4: policy hooks fail closed', () => {
   it('a beforeWrite that throws refuses the write with a reason naming the extension', async () => {
     const { runner } = runnerOf([ext('gate', { beforeWrite() { throw new Error('rule file missing') } })])
     const op = runner.begin({ operation: 'learn' })
-    const decision = await op.beforeWrite({ operation: 'learn', engram })
+    const decision = await op.beforeWrite(writeOf(engram))
     expect(decision).toMatchObject({ decision: 'refuse', extension: 'gate' })
     expect(decision.decision === 'refuse' && decision.reason).toMatch(/"gate".*beforeWrite.*rule file missing/)
     expect(op.result()!.report.refused).toEqual([expect.objectContaining({ extension: 'gate', hook: 'beforeWrite' })])
@@ -104,7 +105,7 @@ describe('rule 4: policy hooks fail closed', () => {
     const gate = new Promise<void>(resolve => { release = resolve })
     const { runner } = runnerOf([{ extension: ext('slow-gate', { async beforeWrite() { await gate; return { allow: true, data: { late: true } } } }), before_write_timeout_ms: 30 }])
     const op = runner.begin({ operation: 'learn' })
-    const decision = await op.beforeWrite({ operation: 'learn', engram })
+    const decision = await op.beforeWrite(writeOf(engram))
     expect(decision).toMatchObject({ decision: 'refuse', extension: 'slow-gate' })
     expect(decision.decision === 'refuse' && decision.reason).toMatch(/30 ms/)
     release()
@@ -120,14 +121,14 @@ describe('rule 4: policy hooks fail closed', () => {
       before_write_timeout_ms: 10,
     }])
     const started = Date.now()
-    const decision = await runner.begin({ operation: 'learn' }).beforeWrite({ operation: 'learn', engram })
+    const decision = await runner.begin({ operation: 'learn' }).beforeWrite(writeOf(engram))
     expect(Date.now() - started).toBeGreaterThanOrEqual(55)
     expect(decision).toMatchObject({ decision: 'refuse', extension: 'blocker' })
   })
 
   it('a beforeWrite that answers nothing usable refuses the write', async () => {
     const { runner } = runnerOf([ext('vague', { beforeWrite: (() => ({ maybe: true })) as never })])
-    const decision = await runner.begin({ operation: 'learn' }).beforeWrite({ operation: 'learn', engram })
+    const decision = await runner.begin({ operation: 'learn' }).beforeWrite(writeOf(engram))
     expect(decision).toMatchObject({ decision: 'refuse', extension: 'vague' })
   })
 
@@ -137,25 +138,25 @@ describe('rule 4: policy hooks fail closed', () => {
       ext('first', { beforeWrite() { asked.push('first'); return { allow: false, reason: 'contains a customer name' } } }),
       ext('second', { beforeWrite() { asked.push('second'); return { allow: true } } }),
     ])
-    const decision = await runner.begin({ operation: 'learn' }).beforeWrite({ operation: 'learn', engram })
+    const decision = await runner.begin({ operation: 'learn' }).beforeWrite(writeOf(engram))
     expect(decision).toEqual({ decision: 'refuse', extension: 'first', reason: 'contains a customer name' })
     expect(asked).toEqual(['first'])
     const open = runnerOf([ext('ok', { beforeWrite: () => ({ allow: true }) })]).runner.begin({ operation: 'learn' })
-    expect(await open.beforeWrite({ operation: 'learn', engram })).toEqual({ decision: 'allow' })
+    expect(await open.beforeWrite(writeOf(engram))).toEqual({ decision: 'allow' })
     expect(open.result()).toBeUndefined()
   })
 
   it('a hold keeps a learn as a draft, a later refusal still wins, and a hold on a pin refuses it', async () => {
     const holder = ext('reviewer', { beforeWrite: () => ({ hold: true, reason: 'needs review' }) })
     const op = runnerOf([holder, ext('ok', { beforeWrite: () => ({ allow: true }) })]).runner.begin({ operation: 'learn' })
-    expect(await op.beforeWrite({ operation: 'learn', engram })).toEqual({ decision: 'hold', extension: 'reviewer', reason: 'needs review' })
+    expect(await op.beforeWrite(writeOf(engram))).toEqual({ decision: 'hold', extension: 'reviewer', reason: 'needs review' })
     expect(op.result()!.report.held).toEqual([{ extension: 'reviewer', hook: 'beforeWrite', reason: 'needs review' }])
 
     const refusing = runnerOf([holder, ext('gate', { beforeWrite: () => ({ allow: false, reason: 'no' }) })]).runner.begin({ operation: 'update' })
-    expect(await refusing.beforeWrite({ operation: 'update', engram })).toMatchObject({ decision: 'refuse', extension: 'gate' })
+    expect(await refusing.beforeWrite(writeOf(engram, 'update'))).toMatchObject({ decision: 'refuse', extension: 'gate' })
 
     const pin = runnerOf([holder]).runner.begin({ operation: 'pin' })
-    expect(await pin.beforeWrite({ operation: 'pin', engram })).toMatchObject({ decision: 'refuse', extension: 'reviewer' })
+    expect(await pin.beforeWrite(writeOf(engram, 'pin'))).toMatchObject({ decision: 'refuse', extension: 'reviewer' })
   })
 
   it('a filterServed that throws withholds every item for that call', async () => {
@@ -277,7 +278,7 @@ describe('rule 1: a hook narrows, it does not widen', () => {
       filterServed(items) { (items as ServedItem[]).push(item('smuggled', 9)) },
     })])
     const op = runner.begin({ operation: 'learn' })
-    await op.beforeWrite({ operation: 'learn', engram })
+    await op.beforeWrite(writeOf(engram))
     expect(engram).toEqual(original)
     expect(await op.rank(pool)).toEqual([{ id: 'a', score: 2 }, { id: 'b', score: 1 }])
     expect((await op.filterServed(served)).map(i => i.id)).toEqual(['a'])
@@ -370,9 +371,9 @@ describe('section 5: data an extension returns', () => {
   it('the result is absent when no extension returned anything', async () => {
     const { runner } = runnerOf([ext('quiet', { afterServe() {}, beforeWrite: () => ({ allow: true }), filterServed: () => ({}) })])
     const op = runner.begin({ operation: 'recall' })
-    await op.beforeWrite({ operation: 'learn', engram })
+    await op.beforeWrite(writeOf(engram))
     await op.filterServed([item('a', 1)])
-    await op.afterServe({ operation: 'recall', task: 't', items: [item('a', 1)] })
+    await op.afterServe(servedOf('recall', [item('a', 1)]))
     expect(op.result()).toBeUndefined()
   })
 
@@ -383,7 +384,7 @@ describe('section 5: data an extension returns', () => {
     })])
     const op = runner.begin({ operation: 'inject' })
     await op.beforeServe({ operation: 'inject', task: 't' })
-    await op.afterServe({ operation: 'inject', task: 't', items: [] })
+    await op.afterServe(servedOf('inject'))
     expect(op.result()).toEqual({
       'plur-router': { tier: 'balanced', seen: 'beforeServe', reason: 'open task' },
       report: { skipped: [], refused: [], warnings: [] },
@@ -399,7 +400,7 @@ describe('section 5: data an extension returns', () => {
       ext('wide', { afterServe: () => ({ data: { blob: 'é'.repeat(5000) } }) }),
     ])
     const op = runner.begin({ operation: 'recall' })
-    await op.afterServe({ operation: 'recall', task: 't', items: [] })
+    await op.afterServe(servedOf('recall'))
     const result = op.result()!
     expect(result.big).toBeUndefined()
     expect(result.wide).toBeUndefined()
@@ -418,7 +419,7 @@ describe('section 5: data an extension returns', () => {
       ext('mutator', { afterServe: () => ({ data: live }) }),
     ])
     const op = runner.begin({ operation: 'recall' })
-    await op.afterServe({ operation: 'recall', task: 't', items: [] })
+    await op.afterServe(servedOf('recall'))
     live.count = 99
     const result = op.result()!
     expect(result.cyclic).toBeUndefined()
@@ -443,7 +444,7 @@ describe('isolation: an extension outside the caller\'s async context', () => {
     await callerContext.run({ client: 'claude-code' }, async () => {
       // The control: a timer started in the caller's own context does inherit it.
       await new Promise<void>(resolve => setTimeout(() => { control = callerContext.getStore(); resolve() }, 1))
-      await runner.begin({ operation: 'learn' }).afterWrite({ operation: 'learn', engram })
+      await runner.begin({ operation: 'learn' }).afterWrite(writeOf(engram))
       expect(callerContext.getStore()).toEqual({ client: 'claude-code' })
     })
     await later
@@ -459,7 +460,7 @@ describe('isolation: an extension outside the caller\'s async context', () => {
       extension: ext('slow-gate', { beforeWrite() { finished = sleep(60).then(() => { lateSaw = callerContext.getStore() }); return finished.then(() => ({ allow: true as const })) } }),
       before_write_timeout_ms: 20,
     }], { detachFrom: [callerContext] })
-    const decision = await callerContext.run('mcp-client', () => runner.begin({ operation: 'learn' }).beforeWrite({ operation: 'learn', engram }))
+    const decision = await callerContext.run('mcp-client', () => runner.begin({ operation: 'learn' }).beforeWrite(writeOf(engram)))
     expect(decision.decision).toBe('refuse')
     await finished
     expect(lateSaw).toBeUndefined()
@@ -489,14 +490,14 @@ describe('the re-entry guard', () => {
     await runner.asExtension('loop', async () => {
       expect(runner.inFlight()).toEqual(['loop'])
       const op = runner.begin({ operation: 'learn', actor: extensionActor('loop') })
-      await op.beforeWrite({ operation: 'learn', engram })
-      await op.afterWrite({ operation: 'learn', engram })
+      await op.beforeWrite(writeOf(engram))
+      await op.afterWrite(writeOf(engram))
     })
     expect(ran).toEqual(['audit.beforeWrite', 'audit.afterWrite'])
 
     ran.length = 0
     const op = runner.begin({ operation: 'learn' })
-    await op.beforeWrite({ operation: 'learn', engram })
+    await op.beforeWrite(writeOf(engram))
     expect(ran).toEqual(['loop.beforeWrite', 'audit.beforeWrite'])
     expect(runner.inFlight()).toEqual([])
   })
@@ -507,7 +508,7 @@ describe('the re-entry guard', () => {
     const writeAs = async (name: string): Promise<void> => {
       await runner.asExtension(name, async () => {
         depth++
-        await runner.begin({ operation: 'learn' }).afterWrite({ operation: 'learn', engram })
+        await runner.begin({ operation: 'learn' }).afterWrite(writeOf(engram))
       })
     }
     const { runner } = runnerOf([
@@ -530,7 +531,7 @@ describe('what a hook is handed', () => {
     let got!: HookContext
     const { runner } = runnerOf([{ extension: ext('reader', { beforeWrite(_e, ctx) { got = ctx; ctx.log.warn('careful'); return { allow: true } } }), options: { strict: true } }])
     const before = Date.now()
-    await runner.begin({ operation: 'learn', scopes: ['global'], actor: 'agent', hints: { ticket: 'T-1' }, remoteOnly: true }).beforeWrite({ operation: 'learn', engram })
+    await runner.begin({ operation: 'learn', scopes: ['global'], actor: 'agent', hints: { ticket: 'T-1' }, remoteOnly: true }).beforeWrite(writeOf(engram))
     expect(got.extension).toEqual({ name: 'reader', version: '1.0.0', options: { strict: true } })
     expect(got.operation).toBe('learn')
     expect(got.scopes).toEqual(['global'])
@@ -554,9 +555,9 @@ describe('what a hook is handed', () => {
     })
     const runner = createHookRunner([probe('plain'), { extension: probe('long'), before_write_timeout_ms: 60_000 }], { log: collectLog() })!
     const op = runner.begin({ operation: 'learn' })
-    await op.beforeWrite({ operation: 'learn', engram })
+    await op.beforeWrite(writeOf(engram))
     await op.rank([{ id: 'a', score: 1 }])
-    await op.afterWrite({ operation: 'learn', engram })
+    await op.afterWrite(writeOf(engram))
     const within = (v: number, limit: number) => v <= limit && v > limit - 200
     expect(within(limits['plain.beforeWrite'], 1000)).toBe(true)
     expect(within(limits['long.beforeWrite'], 5000)).toBe(true)
@@ -577,8 +578,8 @@ describe('loading', () => {
   it('setup runs once, before the extension\'s first hook', async () => {
     const order: string[] = []
     const { runner } = runnerOf([{ extension: ext('prepared', { beforeWrite() { order.push('hook'); return { allow: true } } }, { async setup(ctx) { await sleep(5); order.push(`setup ${JSON.stringify(ctx.extension.options)}`) } }), options: { a: 1 } }])
-    await runner.begin({ operation: 'learn' }).beforeWrite({ operation: 'learn', engram })
-    await runner.begin({ operation: 'learn' }).beforeWrite({ operation: 'learn', engram })
+    await runner.begin({ operation: 'learn' }).beforeWrite(writeOf(engram))
+    await runner.begin({ operation: 'learn' }).beforeWrite(writeOf(engram))
     expect(order).toEqual(['setup {"a":1}', 'hook', 'hook'])
   })
 
@@ -588,7 +589,7 @@ describe('loading', () => {
       ext('broken', { afterWrite() { ran.push('broken') } }, { setup() { throw new Error('bad options') } }),
       ext('fine', { afterWrite() { ran.push('fine') } }),
     ])
-    await runner.begin({ operation: 'learn' }).afterWrite({ operation: 'learn', engram })
+    await runner.begin({ operation: 'learn' }).afterWrite(writeOf(engram))
     expect(ran).toEqual(['fine'])
     expect(log.lines.some(l => l.includes('"broken"') && l.includes('bad options'))).toBe(true)
   })
