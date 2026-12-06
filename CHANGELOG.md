@@ -155,8 +155,12 @@
   Now a store file git cannot read stops the sync, with nothing written and
   nothing pushed. A sync that would remove more than a tenth of your memories,
   with no record that they were forgotten, is refused
-  (`PLUR_SYNC_ACCEPT_REMOVALS=1` accepts it once). If a store was emptied, the
+  (`PLUR_SYNC_ACCEPT_REMOVALS=1` accepts it once), on the machine that would
+  push it and on the one that would pull it. If a store was emptied, the
   earlier versions are in its git history and in `backups/` on each machine.
+- **Sync keeps both of two memories under one id**, and when two machines
+  changed who may see a memory, the more private setting wins. A draft is no
+  longer pushed to a shared remote.
 - **A new machine can join your existing store: `plur sync --join <remote>`.**
   It takes over the remote's history and adds this machine's memories as one
   commit on top. Memories marked local stay here, a copy of the previous files
@@ -451,6 +455,10 @@
   leave `tensions.yaml`; the ids and the resolution stay. Quotes older versions
   left go with `plur migrate`, `plur sync`, `plur compact`, or when the MCP
   server starts. Commits already in your sync repository keep them.
+- **The history log stores fewer words.** A repeated save, a near copy, a
+  replacement and a contradiction are now logged with ids and a content hash,
+  not their text. Failure reports and evolved procedures keep theirs, and
+  events already in the log are not rewritten.
 - **Who wrote a memory is cleaned on every way in.** Names and addresses a
   caller or a client sends are one line, without hidden characters, and
   bounded; a summary cannot be given forged lines (#1597). A client that calls

@@ -666,7 +666,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
             engram_id: top.id,
             timestamp: this._now().toISOString(),
             data: {
-              statement: statement.slice(0, 200),
+              content_hash: computeContentHash(statement),
               top_score: Number(top.score.toFixed(4)),
               scope: context?.scope ?? null,
               incoming_has_domain: Boolean(context?.domain),
