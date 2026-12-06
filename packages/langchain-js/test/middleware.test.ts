@@ -1,4 +1,6 @@
 // plurMiddleware in a real createAgent loop, with fake chat models and a real store.
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages'
 import { fakeModel } from '@langchain/core/testing'
 import { tool } from '@langchain/core/tools'
@@ -110,6 +112,21 @@ describe('where memory is not on', () => {
     expect((await new Plur({ path: plurPath, autoDiscover: false }).list())).toHaveLength(before)
     expect(said).toHaveLength(1)
     expect(said[0]).toMatch(/plur .*folders/)
+  })
+
+  it.each([
+    ['an unreadable folder map', 'folders: [', 'cannot be read'],
+    ['a remote-only folder whose server does not answer', `folders:\n  - path: ${JSON.stringify(process.cwd())}\n    plur: remote-only\n    scope: group:acme/eng\n`, ''],
+  ])('%s: no personal memory reaches the model', async (_name, map, warning) => {
+    const { plurPath, plur } = tempStore()
+    await plur.learn(RULE)
+    writeFileSync(join(plurPath, 'folders.yaml'), map)
+    const said = warnings()
+    const model = replies(LEARNED)
+    await createAgent({ model, middleware: [plurMiddleware({ plurPath, capture: true })] }).invoke(ask())
+    expect(systems(model)[0]).not.toContain(RULE)
+    expect((await plur.list()).map(e => e.statement)).toEqual([RULE])
+    expect(said.join()).toContain(warning)
   })
 
   it('a decision made while the app runs counts from the next message', async () => {
