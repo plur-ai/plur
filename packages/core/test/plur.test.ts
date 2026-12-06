@@ -757,12 +757,11 @@ describe('Plur', () => {
     expect(found!.status).toBe('active')
   })
 
-  it('getById finds retired engrams', async () => {
+  it('getById does not find a forgotten engram; rowForChange does', async () => {
     const engram = await plur.learn('Will be retired', { scope: 'global' })
     await plur.forget(engram.id, 'test')
-    const found = await plur.getById(engram.id)
-    expect(found).not.toBeNull()
-    expect(found!.status).toBe('retired')
+    expect(await plur.getById(engram.id)).toBeNull()
+    expect((await plur.rowForChange(engram.id))!.status).toBe('retired')
   })
 
   it('getById returns null for missing id', async () => {

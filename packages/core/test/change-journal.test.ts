@@ -69,7 +69,7 @@ describe('change journal', () => {
     expect(snapA.before).toMatchObject({ id: a.id, statement: a.statement })
     expect(snapA.after).toMatchObject({ statement: 'Use pnpm in this repository (merged)' })
     expect(storeBytes()).not.toBe(before)
-    expect((await plur.getById(b.id))?.status).toBe('retired')
+    expect((await plur.rowForChange(b.id))?.status).toBe('retired')
 
     await plur.undoChange(change.id)
     expect(storeBytes()).toBe(before)

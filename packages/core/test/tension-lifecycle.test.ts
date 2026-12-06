@@ -232,7 +232,7 @@ describe('confirm / dismiss / resolve (#181)', () => {
     expect(record.resolved_at).toBeTruthy()
     expect(retired_id).toBe(a.id)
 
-    const loser = await new Plur({ path: dir }).getById(a.id)
+    const loser = await new Plur({ path: dir }).rowForChange(a.id)
     expect(loser?.status).toBe('retired')
     expect(loser?.rationale).toContain(id)
     // Winner untouched
@@ -248,7 +248,7 @@ describe('confirm / dismiss / resolve (#181)', () => {
     const { records } = await plur.recordTensions([pairOf(aStored, b)])
 
     await plur.resolveTension(records[0].id, b.id)
-    expect((await plur.getById(a.id))?.status).toBe('retired')
+    expect((await plur.rowForChange(a.id))?.status).toBe('retired')
   })
 
   it('resolve rejects a winner outside the pair', async () => {

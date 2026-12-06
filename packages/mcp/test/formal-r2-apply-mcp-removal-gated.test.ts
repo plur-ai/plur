@@ -89,7 +89,7 @@ describe('decision I replay: plur_admin refuses removal, the direct call still w
 
     const direct = await lean('plur_tensions').handler({ action: 'resolve', id: records[0].id, winner: a.id }, plur) as any
     expect(direct.retired).toBe(b.id)
-    expect((await plur.getById(b.id))?.status).toBe('retired')
+    expect((await plur.rowForChange(b.id))?.status).toBe('retired')
   })
 
   it('plur_validate_meta: a third failed validation retires the meta-engram — refused via plur_admin, works directly', async () => {
@@ -133,7 +133,7 @@ describe('decision I replay: plur_admin refuses removal, the direct call still w
     expect((await plur.getById(meta.id))?.status).toBe('active')
 
     const direct = await lean('plur_validate_meta').handler(args, plur) as any
-    expect((await plur.getById(meta.id))?.status).toBe('retired')
+    expect((await plur.rowForChange(meta.id))?.status).toBe('retired')
     // Never silent (coordinator gap closure, 2026-09-27): the response says so.
     expect(direct.retired).toBe(true)
     expect(String(direct.note ?? '')).toMatch(/retired/i)
