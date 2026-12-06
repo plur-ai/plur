@@ -1,7 +1,4 @@
-import * as fs from 'fs'
-import yaml from 'js-yaml'
-import { writeConfigFile } from '../config-file.js'
-import { loadConfig } from '../config.js'
+import { readConfig, readConfigDocument, updateConfigFile } from '../config.js'
 import { DISCOVERY_FUTURE_SKEW_MS, DISCOVERY_MAX_AGE_MS } from '../git-origin.js'
 import { Plur } from '../index.js'
 import { decodeJwtExpiry, decodeJwtPayload } from '../jwt.js'
@@ -16,7 +13,6 @@ import { acceptDiscoveredScopes } from '../server-discovery.js'
 import { isSafeScopeName, safeOrigin, withCompatScope } from '../store-expand.js'
 import type { MeResponse } from '../store/remote-store.js'
 import { normalizeEndpointUrl, RemoteHttpError, RemoteStore, tokenEnvUnsetMessage } from '../store/remote-store.js'
-import { withLock } from '../file-lock.js'
 import { checkStoreWrite, StoreWriteConflictError, type StoreWriteAuthority } from '../store-additions.js'
 import { type PinActor, PinDeniedError } from '../pin-policy.js'
 import { DISCOVERY_SNAPSHOT_KEYS, discoveryChanged, isEnterpriseServerEntry, isPlainObject, outboxEntryKeys, sanitizeForbidCategories, scopesServedElsewhere, serverCredential, stableJson, stringList } from './helpers.js'
@@ -219,14 +215,17 @@ export interface DiscoveryMethods {
   /**
    * Persist `dismissed_scopes` to config.yaml, preserving every other top-level
    * key, then refresh the in-memory config + mtime. Mirrors {@link persistStores}:
-   * a transient read error on an EXISTING config aborts rather than truncating,
-   * and the read-modify-write runs under {@link withLock} so a concurrent
-   * config persist path can't be last-writer-wins'd away. Dedup is
-   * case-insensitive (first spelling wins) so case variants of one scope
-   * never accumulate.
+   * a config that exists but cannot be read aborts rather than truncating,
+   * and the read-modify-write runs under the config lock
+   * ({@link updateConfigFile}) so a concurrent config persist path can't be
+   * last-writer-wins'd away. Dedup is case-insensitive (first spelling wins)
+   * so case variants of one scope never accumulate.
    */
   /** @internal */
   persistDismissedScopes(list: string[]): void
+
+  /** @internal The dismissed list, changed from what is on disk now; `null` from `next` writes nothing. */
+  _updateDismissedScopes(next: (current: string[]) => string[] | null): void
 
   /**
    * Sync server scope metadata (covers/description/sensitivity) from /me into
@@ -643,41 +642,23 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
   },
 
   _readRawStores(strict = false): unknown[] {
-    try {
-      const data = yaml.load(fs.readFileSync(this.paths.config, 'utf8')) as Record<string, unknown> | null
-      if (strict && data != null && (!isPlainObject(data) || (data.stores !== undefined && !Array.isArray(data.stores)))) throw new Error('invalid configuration structure')
-      return Array.isArray(data?.stores) ? data!.stores as unknown[] : []
-    } catch (err) {
-      if (strict && (err as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('configuration could not be read')
-      return []
-    }
+    const d = readConfigDocument(this.paths.config)
+    const stores = d.status === 'unreadable' ? undefined : d.doc.stores
+    if (strict && (d.status === 'unreadable' || (stores !== undefined && !Array.isArray(stores)))) throw new Error('configuration could not be read')
+    return Array.isArray(stores) ? stores : []
   },
 
   _updateRawStores(mutate: (rawStores: unknown[]) => boolean, authority: StoreWriteAuthority, onConfigWrite?: (before: string | null, after: string) => void): void {
-    let wrote = false
-    withLock(this.paths.config, () => {
-      let configData: Record<string, unknown> = {}
-      let before: string | null = null
-      try {
-        const raw = fs.readFileSync(this.paths.config, 'utf8')
-        before = raw
-        if (raw) configData = (yaml.load(raw) as Record<string, unknown>) ?? {}
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
-      }
+    const { wrote } = updateConfigFile(this.paths.config, (configData) => {
       const onDisk = Array.isArray(configData.stores) ? (configData.stores as unknown[]) : []
       // A copy for the check: `mutate` may change entries in place.
       const beforeStores = structuredClone(onDisk)
       const rawStores = [...onDisk]
-      if (!mutate(rawStores)) return
+      if (!mutate(rawStores)) return false
       // The one store-registration rule (0.24 review round 6).
       checkStoreWrite(beforeStores, rawStores, authority, actor => this._pinDecisionFor(actor))
       configData.stores = rawStores
-      const after = yaml.dump(configData, { lineWidth: 120, noRefs: true })
-      writeConfigFile(this.paths.config, after)
-      onConfigWrite?.(before, after)
-      wrote = true
-    })
+    }, { onWrite: onConfigWrite })
     if (!wrote) return
     this.config = this._loadConfig()
     this.configMtimeMs = this.statConfigMtime()
@@ -981,11 +962,10 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
   },
 
   dismissScope(scope: string): void {
-    const current = this.config.dismissed_scopes ?? []
-    // Case-insensitive membership: dismissing `Group:x` when `group:x` is
-    // already recorded must stay a no-op, not a duplicate.
-    if (current.some(s => s.toLowerCase() === scope.toLowerCase())) return
-    this.persistDismissedScopes([...current, scope])
+    // Added to the list as it is on disk now, under the config lock, so
+    // another instance's dismissal is kept. Case-insensitive membership:
+    // dismissing `Group:x` when `group:x` is already recorded stays a no-op.
+    this._updateDismissedScopes(current => (current.some(s => s.toLowerCase() === scope.toLowerCase()) ? null : [...current, scope]))
   },
 
   _dismissedScopeKeys(): Set<string> {
@@ -1001,29 +981,28 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
   },
 
   persistDismissedScopes(list: string[]): void {
-    const seen = new Set<string>()
-    const deduped: string[] = []
-    for (const s of list) {
-      const key = s.toLowerCase()
-      if (seen.has(key)) continue
-      seen.add(key)
-      deduped.push(s)
-    }
-    withLock(this.paths.config, () => {
-      let configData: Record<string, unknown> = {}
-      try {
-        const raw = fs.readFileSync(this.paths.config, 'utf8')
-        if (raw) configData = (yaml.load(raw) as Record<string, unknown>) ?? {}
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
+    this._updateDismissedScopes(() => list)
+  },
+
+  _updateDismissedScopes(next: (current: string[]) => string[] | null): void {
+    // Through the one config writer: the list is changed from what is on disk
+    // now, and config.yaml is replaced atomically, so a crash mid-write leaves
+    // the previous complete config.
+    updateConfigFile(this.paths.config, (configData) => {
+      const onDisk = Array.isArray(configData.dismissed_scopes)
+        ? (configData.dismissed_scopes as unknown[]).filter((s): s is string => typeof s === 'string')
+        : []
+      const list = next(onDisk)
+      if (list === null) return false
+      const seen = new Set<string>()
+      const deduped: string[] = []
+      for (const s of list) {
+        const key = s.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        deduped.push(s)
       }
       configData.dismissed_scopes = deduped.sort()
-      // Atomic + fsynced. A plain writeFileSync truncates in place, and
-      // loadConfig turns a parse failure into DEFAULT config — so a crash
-      // mid-write would silently erase store registrations and route later
-      // writes to the local default store. atomicWrite is tmp + fsync +
-      // rename, so a crash leaves the previous complete config.
-      writeConfigFile(this.paths.config, yaml.dump(configData, { lineWidth: 120, noRefs: true }))
     })
     this.config = this._loadConfig()
     this.configMtimeMs = this.statConfigMtime()
@@ -1032,7 +1011,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
   persistScopeMetadata(discoveries: RemoteScopeDiscovery[], onConfigWrite?: (before: string | null, after: string) => void): void {
     // Raw config, not this.config: the in-memory list drops ignored duplicate
     // local entries, and writing it back would delete them from disk.
-    const stores = loadConfig(this.paths.config).stores ?? []
+    const stores = readConfig(this.paths.config).config.stores ?? []
     if (!stores.length) return
 
     let changed = false
