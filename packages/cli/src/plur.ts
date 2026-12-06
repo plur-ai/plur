@@ -169,6 +169,7 @@ export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; a
     path,
     readonly: options?.readonly,
     actor: resolveCliActor(),
+    configExtensions: true,
     ...(options?.autoDiscover !== undefined ? { autoDiscover: options.autoDiscover } : {}),
   })
   // Every command is bound to the folder it runs in, so

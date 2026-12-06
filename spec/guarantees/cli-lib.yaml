@@ -651,3 +651,10 @@ anchors:
     tests:
       - "packages/cli/test/doctor.test.ts::stops the whole server tree it started, not just the launcher (#1911)"
       - packages/cli/test/llm-bridge.test.ts::the timeout stops what the command started, not only the shell
+  packages/cli/src/lib/extension-owner.ts#(module):
+    kind: guarantee
+    rule: >-
+      A plur extensions command that changes something is refused when the owner check does not pass or does not exist.
+    tests:
+      - >-
+        packages/cli/test/extensions-command.test.ts::the adapter refuses when core has no owner check, and passes on what core's answers

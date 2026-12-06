@@ -33,6 +33,7 @@ import { codexHome, missingNodeEntryPaths, readCodexPlurMcpCommand, isOwnWin32Cm
 import { opencodeConfigDir, opencodeConfigPath, readOpencodeConfig, PLUR_OPENCODE_PLUGIN } from '../opencode-config.js'
 import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
+import { inspectExtensions } from '@plur-ai/core'
 import yaml from 'js-yaml'
 import { computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
@@ -93,6 +94,8 @@ export interface ClaudeCodeMcpReport {
 }
 
 interface DoctorReport {
+  /** Configured extensions, from their files: none is loaded. One that does not run is a warning, not a failure. */
+  extensions?: Array<{ name: string; state: string; version?: string; note?: string }>
   serverStores?: ServerStoreCheck[]
   hookTrust?: Array<{ tool: HookTool; label: string; ok: boolean; detail: string; fix?: string }>
   configs: ConfigFileReport[]
@@ -603,6 +606,19 @@ export async function readPinOverflow(flags: GlobalFlags): Promise<{ pinOverflow
     }
   } catch (err: unknown) {
     return { pinOverflow: null, error: (err as Error)?.message ?? String(err) }
+  }
+}
+
+/** The configured extensions and why one does not run. Reads files only. */
+function checkExtensions(flags: GlobalFlags): DoctorReport['extensions'] {
+  try {
+    const found = inspectExtensions(flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')).map(e => ({
+      name: e.name, state: e.state, ...(e.manifest ? { version: e.manifest.version } : {}),
+      ...(e.reason ? { note: e.reason } : e.manifest?.needsLocalRecords ? { note: 'needs records on this machine, so it is not loaded in a remote-only folder' } : {}),
+    }))
+    return found.length > 0 ? found : undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -1912,6 +1928,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // the overall doctor check (BM25 still works); it just signals semantic
     // recall is disabled until the model loads.
     const outbox = await checkOutbox(flags)
+    const extensions = checkExtensions(flags)
     const rawStores = readRawStores(flags)
     const [serverStores, remoteStores] = await Promise.all([checkServers(flags), checkScopeStores(flags, rawStores, skipHandshake)])
     const installs = readHookInstalls(plurRoot(flags)), runs = readHookRuns(plurRoot(flags))
@@ -2014,7 +2031,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
-      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, folderMap, overall, serverStores, hookTrust,
+      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), folderMap, overall, serverStores, hookTrust,
     }
   })
 }
@@ -2144,6 +2161,9 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   }
   for (const server of report.serverStores ?? []) for (const c of server.checks) {
     outputText(`${tick(c.result === 'ok')} ${server.url} — ${c.name}: ${c.result === 'could-not-check' ? 'could not check: ' : ''}${c.detail}`)
+  }
+  for (const e of report.extensions ?? []) {
+    outputText(`${e.state === 'approved' ? tick(true) : '!'} Extension ${e.name}${e.version ? ` ${e.version}` : ''}: ${e.state === 'approved' ? 'approved' : 'not running'}${e.note ? `, ${e.note}` : ''}`)
   }
   // Queued team writes.
   if (report.outbox && report.outbox.pending > 0) {
