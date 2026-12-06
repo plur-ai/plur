@@ -37,6 +37,8 @@ models:
       - PlurSpec.OutboxQueue.one_key_one_body
       - PlurSpec.OutboxQueue.off_the_queue_is_delivered
       - PlurSpec.OutboxQueue.Progress.eventually_settled
+      - PlurSpec.OutboxQueue.Withdraw.gone_or_listed
+      - PlurSpec.OutboxQueue.Withdraw.teammate_untouched
     covers:
       - packages/core/src/outbox-store.ts
       - packages/core/src/outbox-write.ts
