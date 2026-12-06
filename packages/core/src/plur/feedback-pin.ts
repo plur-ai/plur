@@ -39,13 +39,15 @@ import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 export interface FeedbackPinMethods {
   /**
    * Update feedback_signals and adjust retrieval_strength. Searches primary, stores, then packs.
-   * `scope` routes directly ("primary" or a remote scope); without it, an id present both
+   * `options.store` routes directly ("primary" or a remote scope); without it, an id present both
    * locally and in a warmed remote cache is an error — the caller must disambiguate.
    * `options.source: 'auto'` (hook-inferred) adjusts ranking only, never `commitment`; it is
    * sent only to remotes advertising `feedback.source` in `/me`, and never dials a cold remote.
    * `options.injectionId` is the `injection_id` of the recall or injection the rating is about:
    * the outcome is recorded against that one, not the latest that held the memory.
    */
+  feedback(id: string, signal: 'positive' | 'negative' | 'neutral', options?: FeedbackOptions): Promise<MutationOutcome>
+  /** @deprecated Name the store in the options: `{ store }`. */
   feedback(id: string, signal: 'positive' | 'negative' | 'neutral', scope?: string, options?: FeedbackOptions): Promise<MutationOutcome>
 
   /** @internal */
@@ -200,7 +202,22 @@ function outcomePayload(value: unknown): unknown {
   return JSON.parse(json)
 }
 
-export interface FeedbackOptions {
+/** Which store holds the memory: "primary", or the scope of a configured store. */
+export interface StoreOption {
+  store?: string
+  /** @deprecated Use `store`. */
+  scope?: string
+}
+
+/** The store a call names, under either name. */
+export function namedStore(options: StoreOption | undefined, call: string): string | undefined {
+  if (options?.store !== undefined && options.scope !== undefined && options.store !== options.scope) {
+    throw new TypeError(`${call}: store and scope name two different stores. Pass store only.`)
+  }
+  return options?.store ?? options?.scope
+}
+
+export interface FeedbackOptions extends StoreOption {
   source?: FeedbackSource
   /** The `injection_id` of the recall or injection this rating is about. */
   injectionId?: string
@@ -211,8 +228,10 @@ export interface FeedbackOptions {
 }
 
 export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
-  async feedback(id: string, signal: 'positive' | 'negative' | 'neutral', scope?: string, options?: FeedbackOptions): Promise<MutationOutcome> {
+  async feedback(id: string, signal: 'positive' | 'negative' | 'neutral', scopeOrOptions?: string | FeedbackOptions, more?: FeedbackOptions): Promise<MutationOutcome> {
     this._assertWritable()
+    const options = typeof scopeOrOptions === 'object' && scopeOrOptions !== null ? scopeOrOptions : more
+    const scope = scopeOrOptions === undefined || scopeOrOptions === options ? namedStore(options, 'plur.feedback') : scopeOrOptions as string
     const warnings: string[] = []
     const rated: { injectionId?: string } = {}
     const payload = options?.payload === undefined ? undefined : outcomePayload(options.payload)
@@ -465,6 +484,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       const found = await driver.getById(serverId)
       // Another store's row on the same server is not this store's to rate.
       if (found && !this._rowInStore(found, entry)) continue
+      if (found && !scope && serverId === id && this._inReadonlyStore(found, entry)) throw new Error('Engram is in a readonly store')
       if (found) {
         await driver.feedback(serverId, signal, remoteOpts)
         // Same reasoning as the local path: the remote already counted it.
@@ -1152,18 +1172,19 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       // The team store's host may also hold personal rows under the same token:
       // act on a bare id only when its row there is in a team scope.
       if (this._remoteOnly && !(await this._remoteRowOwnedByTeam(driver, this._stripRemotePrefix(id, entry.scope)))) continue
+      // A bare id must be this store's row: a readonly store's row must not be pinned here.
+      if (!scopedEntry && serverId === id) {
+        const current = typeof driver.getById === 'function'
+          ? await driver.getById(serverId).catch(() => null)
+          : null
+        if (current && !this._rowInStore(current, entry)) continue
+        if (current && this._inReadonlyStore(current, entry)) throw new Error(`Cannot ${pinned ? 'pin' : 'unpin'} ${id}: it is in a readonly store`)
+      }
       try {
         // Awaited; the server's engram is returned and a refusal reaches the `catch`.
         // Send the BOOLEAN, including `false`: a PATCH omits `undefined`, so an unpin would
         // change nothing. Record the prior pin state first (cache, else one GET; pins only)
-        // so a refused pin reverts correctly and re-pinning is never refused.
-        // A bare id must be this store's row: a readonly store's row must not be pinned here.
-        if (!scopedEntry && serverId === id) {
-          const current = typeof driver.getById === 'function'
-            ? await driver.getById(serverId).catch(() => null)
-            : null
-          if (current && !this._rowInStore(current, entry)) continue
-        }
+        // so a refused pin reverts correctly and pinning it again goes through.
         let priorPinned: boolean | null = null
         if (pinned === true) {
           const cachedRow = ((driver as unknown as { cache?: { engrams?: Engram[] } | null }).cache?.engrams ?? [])

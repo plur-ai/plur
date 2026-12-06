@@ -1,6 +1,7 @@
 /**
  * Async learning with LLM-driven deduplication.
  */
+import { WriteRefusedError } from './write-gate.js'
 import { closestByWords } from './fts.js'
 import { buildDedupPrompt, parseDedupResponse } from './dedup.js'
 import { appendHistory } from './history.js'
@@ -708,7 +709,7 @@ export async function learnBatch(
       }
     } catch (err) {
       stats.failed++
-      failures.push({ index: i, statement, error: err instanceof Error ? err.message : String(err) })
+      failures.push({ index: i, statement, error: err instanceof Error ? err.message : String(err), ...(err instanceof WriteRefusedError ? { refused: err.code } : {}) })
       logger.warning(`learnBatch: statement ${i} failed — ${err instanceof Error ? err.message : String(err)}`)
     }
   }

@@ -1,3 +1,4 @@
+import { namedStore, type StoreOption } from './feedback-pin.js'
 import { heldBy } from './write-pass.js'
 import { withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
@@ -39,6 +40,15 @@ export interface RescopeStep {
 /** An engram this batch already moved to the target. */
 export interface MovedInBatch { id: string; statement: string; newId: string }
 
+export interface ForgetOptions extends StoreOption {
+  /** Recorded in the history and on the memory. */
+  reason?: string
+  /** Retire it now, however often it was saved. */
+  force?: boolean
+  /** The owner confirmed it, which a locked memory needs. */
+  ownerConfirmed?: boolean
+}
+
 export interface ForgetRescopeMethods {
   /** Set engram status to 'retired'. Supports primary and store engrams.
    *
@@ -51,7 +61,9 @@ export interface ForgetRescopeMethods {
    *
    * A memory the owner locked is refused (`LockedMemoryError`) unless
    * `ownerConfirmed` is true; see locked.ts. */
-  forget(id: string, reason?: string, options?: { force?: boolean; scope?: string; ownerConfirmed?: boolean }): Promise<MutationOutcome>
+  forget(id: string, options?: ForgetOptions): Promise<MutationOutcome>
+  /** @deprecated Give the reason and the store in the options: `{ reason, store }`. */
+  forget(id: string, reason?: string, options?: ForgetOptions): Promise<MutationOutcome>
 
   /**
    * Active primary-store rows eligible for an explicit upload proposal.
@@ -148,7 +160,11 @@ export interface ForgetRescopeMethods {
 }
 
 export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
-  async forget(id: string, reason?: string, options?: { force?: boolean; scope?: string; ownerConfirmed?: boolean }): Promise<MutationOutcome> {
+  async forget(id: string, reasonOrOptions?: string | ForgetOptions, more?: ForgetOptions): Promise<MutationOutcome> {
+    const given = typeof reasonOrOptions === 'object' && reasonOrOptions !== null ? reasonOrOptions : more
+    const reason = typeof reasonOrOptions === 'string' ? reasonOrOptions : given?.reason
+    const scope = namedStore(given, 'plur.forget')
+    const options = { force: given?.force, ownerConfirmed: given?.ownerConfirmed, ...(scope !== undefined ? { scope } : {}) }
     // Extensions are told about a forget and cannot stop one: whatever
     // happens to them, the memory is forgotten.
     let pass: WritePass | null = null
@@ -466,7 +482,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // owner. Throwing immediately would abort the walk and prevent a later
     // reachable store (same prefix, actual owner) from retiring the engram.
     // Record and defer: fire only after the walk completes without a retirement.
-    let pendingUnreachableError: string | null = null
+    const unreachedNamed: string[] = []
     for (const entry of (this.config.stores ?? [])) {
       if (!entry.url) continue
       // Remote-only mode: a personal or non-team url store is out of reach.
@@ -502,13 +518,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       if (ownership === 'unknown') {
         const isNamespaced = id !== serverId
         if (isNamespaced) {
-          // Record and continue; do not throw yet. If a subsequent
-          // store retires the engram, this error is silently discarded.
-          pendingUnreachableError = (
-            `Cannot reach "${entry.scope ?? entry.url}" to retire "${id}" — `
-            + `the token may be expired or the server unavailable. `
-            + `Retry once access is restored, or pass scope: "${entry.scope ?? entry.url}" to target this store directly.`
-          )
+          // Record and continue; do not throw yet.
+          unreachedNamed.push(entry.scope ?? entry.url!)
           continue
         }
         unreachedStores.push(entry.scope ?? entry.url!)
@@ -522,6 +533,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       const found = await driver.getById(serverId)
       // Another store's row on the same server is not this store's to retire.
       if (found && !this._rowInStore(found, entry)) continue
+      if (found && !targetScope && serverId === id && this._inReadonlyStore(found, entry)) throw new Error('Cannot retire engram from readonly store')
       // Remote-only mode: a team store's host can also hold personal rows under
       // the same token; only a row in a team scope is retired from the folder.
       if (found && this._remoteOnly && !this._isDeliverableTeamScope(found.scope)) continue
@@ -536,6 +548,11 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
             timestamp: this._now().toISOString(),
             data: { reason: reason ?? null, routed_to: 'remote' },
           })
+          // A namespaced id names its store: the others do not matter.
+          const unreached = serverId !== id ? unreachedNamed : unreachedStores
+          if (unreached.length > 0) {
+            warnings.push(`Retired in ${entry.scope ?? entry.url}. ${unreached.map(u => `"${u}"`).join(' and ')} could not be reached, so a memory with this id there, if any, was not looked at.`)
+          }
           return { warnings }
         }
         // Found it, and the server declined to remove it. Remember where, so
@@ -544,12 +561,6 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       }
     }
 
-    // Namespaced-id unreachable: fire now that the walk is complete and nothing
-    // was retired. Sits above "Engram not found" because "cannot reach" is
-    // actionable (the engram may exist) while "not found" falsely claims
-    // absence. Sits below `refusedBy` because a refused DELETE proves presence.
-    if (pendingUnreachableError) throw new Error(pendingUnreachableError)
-
     // A refused DELETE is not a missing engram and must not be reported as one:
     // a user told their engram does not exist stops looking, and it is still
     // there.
@@ -557,6 +568,15 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       throw new Error(
         `Engram ${id} exists in ${refusedBy} but the server refused to retire it — it was NOT removed. `
         + `Check that the token has delete rights for that scope.`,
+      )
+    }
+    // Sits above "Engram not found" because "cannot reach" is actionable (the
+    // engram may exist) while "not found" falsely claims absence.
+    if (unreachedNamed.length > 0) {
+      throw new Error(
+        `Cannot reach ${unreachedNamed.map(u => `"${u}"`).join(' or ')} to retire "${id}" — `
+        + `the token may be expired or the server unavailable. `
+        + `Retry once access is restored, or pass scope: "${unreachedNamed[0]}" to target that store directly.`,
       )
     }
     // Still "Engram not found" (callers and tests depend on that phrase),

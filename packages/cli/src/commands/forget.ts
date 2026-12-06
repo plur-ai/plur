@@ -8,16 +8,16 @@ import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../o
  * `exit(1)`s on any unlisted flag rather than going ahead with a silent
  * misunderstanding. Every flag the parser below handles must be listed here.
  */
-export const FLAGS_WITH_VALUES = ['--reason', '--scope', '--matching', '--ids', '--lift']
+export const FLAGS_WITH_VALUES = ['--reason', '--store', '--scope', '--matching', '--ids', '--lift']
 
-export const FLAGS = ['--search', '--reason', '--force', '--scope', '--matching', '--ids', '--all', '--suppressions', '--lift']
+export const FLAGS = ['--search', '--reason', '--force', '--store', '--scope', '--matching', '--ids', '--all', '--suppressions', '--lift']
 
 /** `warnings` only when there are any, so an ordinary retire prints what it always did. */
 const withWarnings = (w: string[]): { warnings?: string[] } => w.length > 0 ? { warnings: w } : {}
 /** A warning changes what the reader should do next — never suppressed by --quiet. */
 const printWarnings = (w: string[]): void => { for (const line of w) outputText(`  Warning: ${line}`) }
 
-const USAGE = `Usage: plur forget <id-or-search> [--search] [--reason <reason>] [--scope <scope>]
+const USAGE = `Usage: plur forget <id-or-search> [--search] [--reason <reason>] [--store <store>]
        plur forget --matching <value>                          list every memory that carries a value; changes nothing
        plur forget --matching <value> --ids <id,id> | --all    forget those (--all: the exact matches), and refuse the value from now on
        plur forget --suppressions | --lift <id>                show, or lift, what is refused`
@@ -89,11 +89,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   while (i < args.length) {
     const arg = args[i]
     if (arg === '--reason' && i + 1 < args.length) { reason = args[++i]; i++ }
-    else if (arg === '--scope') {
+    else if (arg === '--store' || arg === '--scope') {
       // A dangling `--scope` must not become the target or be dropped: an
       // operator who typed it meant to disambiguate, and silently forgetting
       // that is how a scope-targeted retire turns into a first-match-wins one.
-      if (i + 1 >= args.length || args[i + 1].trim() === '') exit(1, `--scope requires a value\n${USAGE}`)
+      if (i + 1 >= args.length || args[i + 1].trim() === '') exit(1, `${arg} requires a value\n${USAGE}`)
+      if (scope !== undefined && scope !== args[i + 1]) exit(1, `--store and --scope name two different stores. Pass --store only.\n${USAGE}`)
       scope = args[++i]; i++
     }
     else if (arg === '--search') { isSearch = true; i++ }

@@ -177,6 +177,10 @@ export interface RoutingMethods {
   /** @internal */
   _rowInStore(row: { scope?: unknown } | null | undefined, entry: StoreEntry): boolean
 
+  /** Is this row, found through `entry`, inside a readonly store on the same server? Then a bare id does not act on it, whichever store is listed first. */
+  /** @internal */
+  _inReadonlyStore(row: { scope?: unknown }, entry: StoreEntry): boolean
+
   /** @internal */
   _sharedPrefixRefusal(id: string, verb: string, prefix: string, scopes: string[]): Error
 
@@ -390,6 +394,12 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
   _rowInStore(row: { scope?: unknown } | null | undefined, entry: StoreEntry): boolean {
     const sc = row?.scope
     return typeof sc !== 'string' || sc === '' || sc === 'global' || isScopeWithin(sc, entry.scope)
+  },
+
+  _inReadonlyStore(row: { scope?: unknown }, entry: StoreEntry): boolean {
+    const sc = row.scope
+    return typeof sc === 'string' && (this.config.stores ?? []).some(s =>
+      s.readonly === true && !!s.url && normalizeEndpointUrl(s.url) === normalizeEndpointUrl(entry.url!) && isScopeWithin(sc, s.scope))
   },
 
   _sharedPrefixRefusal(id: string, verb: string, prefix: string, scopes: string[]): Error {

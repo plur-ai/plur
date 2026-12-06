@@ -36,6 +36,8 @@
 
 ### Privacy
 
+- **A refused save is not repeated in the reply.** `plur_session_end` and
+  `plur_learn_batch` name it by its position and the reason (#1320).
 - **A memory can name who may read it.** `plur learn --readers` (and
   `readers` on `plur_learn` and in Python) takes `author`, or names separated
   by commas with a role as `role:driver`. Search, automatic loading, lists and
@@ -281,6 +283,12 @@
 
 ### Ratings
 
+- **Name the store with `store`.** `plur_feedback`, `plur_forget`, `plur
+  feedback --store` and `plur forget --store` take it; in code,
+  `feedback(id, signal, { store })` and `forget(id, { store, reason })`.
+  `scope` still works as the older name. A batch rating uses the top-level
+  store for every signal without its own (#1887). `plur feedback --source auto`
+  marks a rating nobody gave by hand (#1421).
 - **Ratings order results in every search.** Keyword and meaning search now
   use them too, as hybrid search and injection did. A rating moves a result by
   a share of the gap between the best and the weakest match, not by places:
@@ -297,6 +305,9 @@
   receipt and status counts can be lower than before.
 ### Folders
 
+- **In a window whose folders save to different places**, a default scope you
+  set for the session counts as your choice (#1712), and a blank scope is
+  refused (#1713).
 - **One answer to the folder question closes the question.** After "yes,
   without its settings", the same question's code for "yes, and trust" no
   longer works; nor do the others. Codes are kept only in a folder that is
@@ -352,6 +363,12 @@
 
 ### Team servers
 
+- **A read-only team store stays read-only for a bare id.** Forgetting, rating
+  or pinning by a bare id no longer reaches its rows through a writable parent
+  store on the same server, whichever is listed first (#1577).
+- **Forget says which stores it could not reach**, also when it succeeded, and
+  a server's refusal is reported before a store that did not answer (#1217,
+  #1218).
 - **Your team key is sent over https only.** A store whose url is plain
   `http://` to another machine is no longer contacted, on any path (reading,
   saving, sign-in, health checks); `http://localhost` still works. The entry
