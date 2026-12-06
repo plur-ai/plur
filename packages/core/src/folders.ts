@@ -259,6 +259,31 @@ function entryCovers(entry: FolderEntry, targets: string[], home: string, lax: b
   return forms.some(f => targets.some(t => folderPatternMatches(f, t, process.platform, lit)))
 }
 
+/**
+ * True when what the entry covers depends on the working folder of whichever
+ * process reads it: a relative path, or a pattern whose leading folders are.
+ * `**` and the like start with the pattern itself and cover the same anywhere.
+ */
+export function folderEntryIsRelative(e: Pick<FolderEntry, 'path' | 'literal'>): boolean {
+  const p = e.path
+  if (p === '~' || p.startsWith('~/') || p.startsWith('~\\') || isAbsolute(p)) return false
+  return e.literal === true || !/^[*?]/.test(p)
+}
+
+/**
+ * The entries as they count. A relative one (written by hand, or by an older
+ * PLUR) grants nothing: no `on`, no scope, no trust. What it restricts still
+ * holds, matched as before, because dropping it would switch memory on.
+ */
+function counted(entries: FolderEntry[]): FolderEntry[] {
+  if (!entries.some(folderEntryIsRelative)) return entries
+  return entries.flatMap(e => {
+    if (!folderEntryIsRelative(e)) return [e]
+    const { trusted: _t, scope, ...rest } = e
+    return e.plur === undefined || e.plur === 'on' ? [] : [{ ...rest, ...(e.plur === 'remote-only' && scope ? { scope } : {}) }]
+  })
+}
+
 /** True when the entry's path is read as a glob. */
 function entryIsGlob(e: FolderEntry): boolean {
   return e.literal !== true && hasGlob(e.path)
@@ -783,7 +808,7 @@ export function hasOwnFolderDecision(dir: string, opts: FolderPolicyOptions): bo
 /** A non-pattern folder-map entry that names exactly `dir` and turns it on (or trusts / scopes it). */
 function hasExactOnEntry(dir: string, root: string, home: string, readOnly: boolean): boolean {
   const targets = [...new Set([canonicalize(dir), ...canonicalSpellings(dir)])]
-  return load(root, readOnly).map.folders.some(e =>
+  return counted(load(root, readOnly).map.folders).some(e =>
     (e.plur === 'on' || (e.plur === undefined && (e.scope !== undefined || e.trusted === true))) &&
     !entryIsGlob(e) &&
     entryForms(e.path, home, false, e.literal === true).some(f => targets.some(t => sameFolderPath(f, t))))
@@ -810,7 +835,7 @@ export interface FolderPolicyOptions {
 /** True when a `trusted: true` entry covers `dir` (canonical target, fail-closed entry forms). */
 export function isTrustedInMap(entries: FolderEntry[], dir: string, home: string = homedir()): boolean {
   const target = [canonicalize(dir)]
-  return entries.some(e => e.trusted === true && entryCovers(e, target, home, false))
+  return counted(entries).some(e => e.trusted === true && entryCovers(e, target, home, false))
 }
 
 function findOffEntries(entries: FolderEntry[], dir: string, home: string): FolderEntry[] {
@@ -877,7 +902,7 @@ function plainFolderBase(dir: string, root: string, home: string): string {
   const configPath = findProjectConfigPath(dir)
   if (configPath) return dirname(configPath)
   const target = canonicalize(dir)
-  const covering = load(root, true).map.folders.map((e, i) => ({ e, i }))
+  const covering = counted(load(root, true).map.folders).map((e, i) => ({ e, i }))
     .filter(c => c.e.plur === 'on' && entryCovers(c.e, [target], home, false))
   const best = mostSpecific(covering, home)
   if (!best) return dir
@@ -969,7 +994,7 @@ function resolveExplicitFolderPolicy(dir: string, opts: FolderPolicyOptions): Fo
       mapError: { file: folderMapPath(opts.root), ...(loaded.error ?? {}) },
     }
   }
-  const entries = loaded.map.folders
+  const entries = counted(loaded.map.folders)
   const strict = [canonicalize(dir)]
   // The spellings `off` matches (findOffEntries); remote-only uses them too.
   const lax = [...new Set([strict[0], ...canonicalSpellings(dir), resolve(dir)])]
@@ -1216,9 +1241,15 @@ function hasGlob(p: string): boolean {
   return firstGlobIndex(p) !== -1
 }
 
-/** The path a CLI write records: literal folders are canonicalised, globs kept as typed. */
+/**
+ * The path a CLI write records: literal folders are canonicalised, globs kept
+ * as typed. A relative glob is recorded from the folder it was typed in.
+ */
 export function folderEntryKey(folder: string, home: string = homedir(), literal = false): string {
-  return !literal && hasGlob(folder) ? folder : canonicalize(expandHome(folder, home))
+  if (literal || !hasGlob(folder)) return canonicalize(expandHome(folder, home))
+  if (!folderEntryIsRelative({ path: folder })) return folder
+  const cut = Math.max(folder.lastIndexOf('/', firstGlobIndex(folder)), folder.lastIndexOf(sep, firstGlobIndex(folder)))
+  return cut === -1 ? join(canonicalize('.'), folder) : canonicalize(folder.slice(0, cut)) + folder.slice(cut)
 }
 
 function entryIsFolder(e: FolderEntry, folder: string, raw: string, target: string, home: string): boolean {
@@ -1264,7 +1295,12 @@ function findEntryIndex(
   entries: FolderEntry[], folder: string, key: string, home: string, literal = false,
 ): { applied: number[]; nameOnly: number[] } {
   // A glob edit (not a literal one) names only the glob entry as typed.
-  if (!literal && hasGlob(folder)) return { applied: entries.flatMap((e, i) => (e.path === folder ? [i] : [])), nameOnly: [] }
+  // A relative one an older PLUR stored as typed is this pattern's too, but its
+  // grant counts for nothing, so it is not carried over.
+  if (!literal && hasGlob(folder)) {
+    const hits = (p: string) => entries.flatMap((e, i) => (e.path === p ? [i] : []))
+    return { applied: hits(key), nameOnly: key === folder ? [] : hits(folder) }
+  }
   const raw = resolve(expandHome(folder, home))
   // The folder as this write resolved it, once: a link in the typed path may
   // be swapped at any moment, and the nonce was checked against this one.

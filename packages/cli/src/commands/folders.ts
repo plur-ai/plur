@@ -2,7 +2,7 @@ import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { createInterface } from 'readline'
 import {
-  FolderMapError, folderMapProblem, repairFolderMap, plurCommand, isDefaultStore,
+  FolderMapError, folderEntryIsRelative, folderMapProblem, repairFolderMap, plurCommand, isDefaultStore,
   type FolderAnswer, type FolderChange, type FolderEntry, type FolderMapIssue, type FolderMapProblem, type OwnerTerminalPass,
 } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
@@ -285,6 +285,8 @@ function describe(f: FolderEntry): string {
   const parts = [mode]
   if (f.scope) parts.push(`scope ${f.scope}`)
   if (f.trusted) parts.push('trusted')
+  // Written by hand or by an older PLUR; see core's `folderEntryIsRelative`.
+  if (folderEntryIsRelative(f)) parts.push('relative path: it grants nothing; remove it and set the folder by its full path')
   return `${f.path}  ${parts.join(', ')}`
 }
 
