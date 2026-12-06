@@ -72,6 +72,8 @@ export const LEARN_CONTEXT_FIELD_ROLES = {
   // W10: the structured body (and its kind/outcome labels) lands in
   // `structured_data` and is indexed — caller text, so scanned.
   structured_data: 'content',
+  // For extensions; not stored.
+  hints: 'control',
 } as const satisfies Record<keyof LearnContext, 'content' | 'control'>
 
 /** The `LearnContext` keys the write-time hard scan reads. */

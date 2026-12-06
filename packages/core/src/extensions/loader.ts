@@ -128,6 +128,7 @@ const imports = new Map<string, { hash: string; extension: Promise<unknown> }>()
  */
 export async function loadConfiguredExtensions(root: string, options: { remoteOnly: boolean; timeoutMs: number }): Promise<LoadedExtensions> {
   const out: LoadedExtensions = { registrations: [], problems: [] }
+  const until = Date.now() + options.timeoutMs
   for (const seen of inspectExtensions(root)) {
     const { name, entry, manifest, tree } = seen
     if (seen.state === 'disabled') continue
@@ -144,8 +145,8 @@ export async function loadConfiguredExtensions(root: string, options: { remoteOn
           imports.set(dir, started)
         }
         if (started.hash !== tree!.hash) throw new Error('another version of it was already loaded in this process; restart to use this one')
-        const value = await withDeadline(started.extension, options.timeoutMs)
-        if (value === DEADLINE_MISSED) throw new Error(`loading it took longer than ${options.timeoutMs} ms`)
+        const value = await withDeadline(started.extension, Math.max(1, until - Date.now()))
+        if (value === DEADLINE_MISSED) throw new Error(`it had not loaded ${options.timeoutMs} ms after loading began (all extensions share that time)`)
         out.registrations.push({
           extension: checkAgainstManifest(value, manifest!),
           ...(entry!.options ? { options: entry!.options } : {}),

@@ -38,7 +38,7 @@ export interface StoreIoMethods {
    * the surfaces that answer an agent's recall (MCP, CLI), not by `recall()` itself.
    * Ids and a query hash only; never the query text. Best-effort: returns whether written.
    */
-  recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid' }): boolean
+  recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid'; injection_id?: string }): boolean
 
   /**
    * The session memory manifest: which engrams were in this session's
@@ -308,7 +308,7 @@ export interface StoreIoMethods {
 }
 
 export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
-  recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid' }): boolean {
+  recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid'; injection_id?: string }): boolean {
     if (!input.session_id || input.ids.length === 0) return false
     return this._appendHistory({
       event: 'recall_returned',
@@ -319,6 +319,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
         query_hash: computeQueryHash(input.query),
         source: input.source ?? 'recall',
         session_id: input.session_id,
+        ...(input.injection_id ? { injection_id: input.injection_id } : {}),
       },
     })
   },
@@ -554,6 +555,13 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
       const peek = this._remoteCacheAnswer(entry, serverId)
       if (peek !== 'unknown') { out.push({ scope, url: entry.url, outcome: peek }); continue }
       if (opts?.skipLive) { out.push({ scope, url: entry.url, outcome: 'absent' }); continue }
+      // A server this folder sends nothing to on its own is not asked about a
+      // bare id either: what this machine already knows decides.
+      if (this._withholdsServer(entry.url)) {
+        const seen = this._idSeenRemotely(id)
+        out.push(seen ? { scope, url: entry.url, outcome: 'unreachable', detail: `not contacted from this folder, and ${seen}` } : { scope, url: entry.url, outcome: 'absent' })
+        continue
+      }
       const left = deadline - Date.now()
       if (left <= 0) {
         out.push({ scope, url: entry.url, outcome: 'unreachable', detail: `the ${REMOTE_GUARD_BUDGET_MS}ms probe budget was spent before reaching it` })

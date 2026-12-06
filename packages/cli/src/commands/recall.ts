@@ -3,6 +3,7 @@ import { WARM_REMOTE_RECALL_TIMEOUT_MS } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { folderReadContext } from '../lib/folder-gate.js'
+import { extensionFields, extensionLines } from '../lib/extension-output.js'
 
 /**
  * Flags this command accepts.
@@ -51,9 +52,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   // An explicit scope is also the remote leg's dialing context. Without one,
-  // the folder's scope is, by the same rule as MCP. An off folder, an
-  // undecided one (unscoped) or a broken folder map contacts no store at all;
-  // local memory is read either way.
+  // the folder's scope is, by the same rule as MCP. An undecided
+  // folder (the owner at a terminal, unscoped) contacts no store.
   const { session, remote } = folderReadContext(plur, scope)
   // A call that contacts no store does not use up the warm-up.
   const remote_timeout_ms = remote !== false && !warmUpSpent ? WARM_REMOTE_RECALL_TIMEOUT_MS : undefined
@@ -74,6 +74,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     ...(hybrid.degraded_reason ? { degraded_reason: hybrid.degraded_reason } : {}),
     ...((hybrid.mode === 'hybrid-degraded' || hybrid.degraded_reason) && hybrid.embedderError ? { embedder_error: hybrid.embedderError } : {}),
   }
+  const fromExtensions = extensionFields(meta)
   // An incomplete answer is never presented as a plain "no results": say what
   // is missing, by cause (stderr, so piped text output stays the results only).
   const remoteMissing = report.remote.state !== 'ok' && report.remote.state !== 'not_dialed'
@@ -90,9 +91,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // (JSON consumers parse stdout only), and a person or a log still sees why.
   if (incompleteNote) process.stderr.write(`${incompleteNote}\n`)
 
+  // What extensions returned, one line each (stderr, beside the results).
+  if (!shouldOutputJson(flags)) for (const line of extensionLines(meta.extensions)) process.stderr.write(`${line}\n`)
+
   if (engrams.length === 0) {
     if (shouldOutputJson(flags)) {
-      outputJson({ results: [], count: 0, ...report })
+      outputJson({ results: [], count: 0, ...report, ...fromExtensions })
     } else {
       outputText(report.results_complete ? 'No results found.' : 'No results found — the search was incomplete.')
     }
@@ -115,6 +119,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       })),
       count: engrams.length,
       ...report,
+      ...fromExtensions,
     })
   } else {
     engrams.forEach((e, idx) => {

@@ -58,7 +58,8 @@ describe('plur_inject mode and the plur_inject_hybrid alias (#1894)', () => {
     errors.mockClear()
     const viaMode = await call('plur_inject', { task: TASK, budget: 1500, mode: 'hybrid' })
     expect(errors.mock.calls.map(c => c.join(' ')).join('\n')).not.toMatch(/deprecated/)
-    expect(viaAlias).toEqual(viaMode)
+    // Each injection has its own id.
+    expect({ ...viaAlias, injection_id: '' }).toEqual({ ...viaMode, injection_id: '' })
     expect((viaAlias.injected_ids as string[]).length).toBeGreaterThan(0)
   })
 

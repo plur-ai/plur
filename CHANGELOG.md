@@ -95,6 +95,67 @@
   `plur_status`, `plur status` and `status()`. Rows cached from team servers
   are in `remote_cached_engram_count` (#1827).
 
+### Extensions around saving and searching (experimental)
+
+- **Extensions take part in every save and search.** An extension can refuse
+  a save or hold it for review, shape a search, move results up or down within
+  its `rank_cap`, add a memory by id, withhold one, and return data. It cannot
+  make PLUR serve a memory your scopes, a forget or a review would keep back:
+  PLUR's own rule decides last. It cannot stop you forgetting or rating a
+  memory. Pack installs and sync do not ask extensions.
+- **A held save is a draft.** It is not loaded automatically, and the save's
+  answer names the extension (`held_by`). A held team save stays on this
+  machine, unsent.
+- **Extensions cannot hang PLUR.** Together they get 5 seconds per save and 1
+  second per search or injection, and an operation waits at most 5 seconds
+  for them to start. Past that, one that decides something refuses; any other
+  is skipped and the answer says so.
+- **Text an extension adds for your agent is labelled and quoted.** It stands
+  under "Note from the extension … (not a memory)", at most 1,000 characters
+  each, and all of them together at most a quarter of the injection budget.
+- **`plur receipt` names the extensions that acted**, with counts of what each
+  refused, held, withheld, added and reordered, and how often it failed.
+  `--session <id>` counts one session.
+
+### Ratings
+
+- **Ratings order results in every search.** Keyword and meaning search now
+  use them too, as hybrid search and injection did. A rating moves a result by
+  a share of the gap between the best and the weakest match, not by places:
+  one thumbs-down used to drop the best of 40 results to place 7, and now
+  drops it to place 3 (#1958, #1938).
+- **Automatic ratings only nudge the order.** A rating PLUR works out from a
+  reply counts half of one you give, and no longer changes a memory's
+  confidence, strength or fading (#1363).
+- **A rating can name what it is about.** Recall and inject return an
+  `injection_id`; pass it to `plur feedback … --injection-id` or
+  `plur_feedback`. `plur inject --json` also returns `injected_ids`.
+- **An injection that was not used is not counted.** When a prompt hook falls
+  back to keyword search, the abandoned search records nothing (#1394), so
+  receipt and status counts can be lower than before.
+### Folders
+
+- **Where memory is off, the `plur` command does nothing either.** Every
+  command that reads, writes or moves memories refuses in an off folder and
+  prints the command that turns memory on. It used to keep printing what is on
+  this machine. `folders`, `status`, `doctor`, `init`, `stores`, `verify`,
+  `login` and the other settings commands keep working.
+- **In a folder nobody decided about, an agent or a script gets the folder
+  question instead of memory.** You at a terminal work as before, and so does
+  everything run from the home folder.
+  **After upgrading:** a script or CI job that uses `plur` (or the Python SDK)
+  needs its folder turned on once: `plur folders set <folder> --on`.
+- **A `folders.yaml` that cannot be read pauses memory everywhere**, with the
+  line and `plur folders repair` in the message: the `plur` command, the Cursor
+  and Antigravity hooks and the OpenClaw plugin now do this too.
+- **The Python SDK and the Hermes plugin say "memory is off here"**
+  (`PlurMemoryOffError`) instead of "exited with code 1".
+- **A company server gets nothing from a repository it does not list**, also
+  with `dial: always` and also when the call names a personal scope (#1716).
+  Queued saves wait for another folder. Naming the team scope still works.
+- **A cloned repository's untrusted `.plur.yaml` gets no team server dialled.**
+- `plur import --path <file>` works without `--store` again.
+
 ### Team servers
 
 - **Your team key is sent over https only.** A store whose url is plain
@@ -356,8 +417,7 @@
   `PLUR_EXTENSIONS=off` starts PLUR without any. None is loaded in a folder
   where memory is off or undecided. An extension's records and its data on a
   memory stay out of packs, shared git remotes, project memory files and team
-  servers. Needs Node.js 22.15 or later. Saving and reading do not call
-  extensions yet.
+  servers. Needs Node.js 22.15 or later.
 - **An approved extension that decides about saves or searches and cannot run
   refuses them**, with a message naming it and the command to switch it off.
 - **`plur-langchain` works with LangChain 1.x.** New: `PlurMiddleware` (memory in
@@ -366,6 +426,14 @@
   `create_plur_tools`. `PlurChatMessageHistory` stays. `PlurMemory` is gone:
   LangChain removed the class it was built on. Needs `langchain-core` 1.4.7 or
   later; the versions it allowed before have known security advisories (#1782).
+- **New: `@plur-ai/langchain`, the same for JavaScript and TypeScript.**
+  `plurMiddleware`, `PlurStore`, `PlurRetriever` and `createPlurTools`, for
+  LangChain 1.6.10 or later. It runs PLUR in your app's process, with no
+  command to install, and follows your decision for the folder the app runs
+  in: where memory is off or undecided it adds nothing and saves nothing. A
+  PLUR problem is logged and the agent goes on; a `PlurStore` write that cannot
+  be kept is an error, as in Python. Both packages read each
+  other's store items.
 - **A test kit for your own store (`@plur-ai/core/testing`).**
   `runPrimaryStoreContract` checks a primary store and its query adapter
   against the rules core relies on: writes, reads by id, locking, and that

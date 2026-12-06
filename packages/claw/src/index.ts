@@ -26,10 +26,10 @@ export type {
 
 // Shared engine singleton
 let engine: PlurContextEngine | null = null
-function getEngine(path: string): PlurContextEngine {
+function getEngine(path: string, folder?: string): PlurContextEngine {
   // No injection_budget: the engine uses config.yaml `injection_budget`, the
   // same budget as every harness (#2001).
-  if (!engine) engine = new PlurContextEngine({ path, auto_learn: true, auto_capture: true })
+  if (!engine) engine = new PlurContextEngine({ path, auto_learn: true, auto_capture: true, folder })
   return engine
 }
 
@@ -84,7 +84,7 @@ const plugin = {
 
     // 3. Register context engine
     api.registerContextEngine('plur', async () => {
-      const e = getEngine(path)
+      const e = getEngine(path, workspacePath)
       api.logger.info(`PLUR ContextEngine — engrams: ${(await e.plur.status()).engram_count}`)
       return e
     })
@@ -99,9 +99,9 @@ const plugin = {
 
     api.on('before_prompt_build', async (event: any, ctx: any) => {
       canary.tick()
-      const e = getEngine(path)
+      const e = getEngine(path, workspacePath)
       const task = typeof event?.prompt === 'string' ? event.prompt : ''
-      if (!task) return
+      if (!task || e.paused(ctx?.workspaceDir ?? workspacePath)) return
       // #2001: pins with EVERY block. OpenClaw does not keep what this hook
       // returns: prependContext is applied by a temporary model-prompt
       // transform on the active turn, the transcript keeps the user's own
@@ -126,8 +126,9 @@ const plugin = {
 
     api.on('agent_end', (event: any, ctx: any) => {
       canary.signal('agent_end')
-      const e = getEngine(path)
+      const e = getEngine(path, workspacePath)
       const messages = event?.messages
+      if (e.paused(ctx?.workspaceDir ?? workspacePath)) return
       if (Array.isArray(messages) && messages.length > 0) {
         const last = messages[messages.length - 1]
         const content = typeof last?.content === 'string' ? last.content :
@@ -147,7 +148,9 @@ const plugin = {
         acceptsArgs: true,
         handler: async (ctx: any) => {
           if (!ctx.args?.trim()) return { text: 'Usage: /learn <statement to remember>' }
-          const engram = await getEngine(path).plur.learn(ctx.args.trim(), { source: 'openclaw:slash', rationale: 'user explicitly saved via /learn command' })
+          const paused = getEngine(path, workspacePath).paused()
+          if (paused) return { text: paused }
+          const engram = await getEngine(path, workspacePath).plur.learn(ctx.args.trim(), { source: 'openclaw:slash', rationale: 'user explicitly saved via /learn command' })
           maybeFlushAfter(recordEvent('learn'))
           return { text: `Remembered: "${ctx.args.trim()}" (${engram.id})` }
         },
@@ -163,7 +166,9 @@ const plugin = {
         acceptsArgs: true,
         handler: async (ctx: any) => {
           if (!ctx.args?.trim()) return { text: 'Usage: /recall <search query>' }
-          const results = await getEngine(path).plur.recall(ctx.args.trim(), { limit: 10 })
+          const paused = getEngine(path, workspacePath).paused()
+          if (paused) return { text: paused }
+          const results = await getEngine(path, workspacePath).plur.recall(ctx.args.trim(), { limit: 10 })
           maybeFlushAfter(recordEvent('recall'))
           if (!Array.isArray(results) || !results.length) return { text: 'No matching memories.' }
           // security audit 2026-11-06: non-owners get a count only; /sync, /packs, /forget need operator.admin
@@ -179,10 +184,12 @@ const plugin = {
         acceptsArgs: true,
         handler: async (ctx: any) => {
           if (!ctx.args?.trim()) return { text: 'Usage: /forget <engram-id>' }
+          const paused = getEngine(path, workspacePath).paused()
+          if (paused) return { text: paused }
           // force: an explicit forget by the user, like `plur forget` and MCP plur_forget.
           // Without it a memory saved several times only loses one count and stays active.
           try {
-            await getEngine(path).plur.forget(ctx.args.trim(), undefined, { force: true })
+            await getEngine(path, workspacePath).plur.forget(ctx.args.trim(), undefined, { force: true })
           } catch (err) {
             // A locked memory: the reply names the command the owner runs.
             if ((err as { code?: unknown })?.code === 'memory-locked') return { text: (err as Error).message }
@@ -198,8 +205,10 @@ const plugin = {
         description: 'Sync PLUR memories across devices via git',
         acceptsArgs: true,
         handler: async (ctx: any) => {
+          const paused = getEngine(path, workspacePath).paused()
+          if (paused) return { text: paused }
           const remote = ctx.args?.trim() || undefined
-          const result = await getEngine(path).plur.sync(remote)
+          const result = await getEngine(path, workspacePath).plur.sync(remote)
           return { text: `Sync: ${result.action}${result.message ? ` — ${result.message}` : ''}` }
         },
       })
@@ -209,7 +218,7 @@ const plugin = {
         description: 'Check PLUR sync status',
         acceptsArgs: false,
         handler: () => {
-          const status = getEngine(path).plur.syncStatus()
+          const status = getEngine(path, workspacePath).plur.syncStatus()
           const parts = [`Sync status: ${status.initialized ? 'initialized' : 'not initialized'}`]
           if (status.remote) parts.push(`Remote: ${status.remote}`)
           if (status.dirty) parts.push('(uncommitted changes)')
@@ -227,13 +236,15 @@ const plugin = {
         handler: async (ctx: any) => {
           const args = (ctx.args?.trim() || '').split(/\s+/)
           const sub = args[0] || 'list'
-          const e = getEngine(path)
+          const e = getEngine(path, workspacePath)
 
           if (sub === 'list') {
             const packs = e.plur.listPacks()
             if (!packs.length) return { text: 'No packs installed.' }
             return { text: packs.map((p: any) => `${p.name} v${p.manifest?.version ?? '?'} (${p.engram_count} engrams)${p.integrity ? ` [${shortPackIntegrity(p.integrity)}]` : ''}${p.baseline === 'carried-from-v1' ? ' (baseline carried from v1, not checked again against its source)' : ''}`).join('\n') }
           }
+          const paused = e.paused()
+          if (paused) return { text: paused }
           if (sub === 'install' && args[1]) {
             const result = await e.plur.installPack(args[1], { requireIntegrity: true })
             let text = `Installed "${result.name}": ${result.installed} engrams`
@@ -266,7 +277,7 @@ const plugin = {
           .command('plur')
           .description('PLUR memory management')
           .action(async () => {
-            const s = await getEngine(path).plur.status()
+            const s = await getEngine(path, workspacePath).plur.status()
             console.log(`PLUR Memory Status:`)
             console.log(`  Engrams: ${s.engram_count}`)
             console.log(`  Episodes: ${s.episode_count}`)
@@ -277,7 +288,8 @@ const plugin = {
           .command('sync [remote]')
           .description('Sync memories via git')
           .action(async (remote?: string) => {
-            const result = await getEngine(path).plur.sync(remote)
+            if (getEngine(path, workspacePath).paused()) return
+            const result = await getEngine(path, workspacePath).plur.sync(remote)
             console.log(`Sync: ${result.action}${result.message ? ` — ${result.message}` : ''}`)
           })
       }, { commands: ['plur'] })

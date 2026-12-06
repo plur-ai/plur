@@ -1,3 +1,5 @@
+import { ExtensionRefusedError } from '../extensions/refused.js'
+import type { WritePass } from './write-pass.js'
 import { dropProfileOf } from '../profile.js'
 import { randomUUID } from 'crypto'
 import { computeContentHash, legacyContentHash, sameContent } from '../content-hash.js'
@@ -24,8 +26,10 @@ import { isOwnerLocked, lockedForgetError, lockedMemoryError } from '../locked.j
 /** The local half of one engram's rescope, made later with the others. */
 export interface RescopeStep {
   id: string
+  /** Only once this other engram of the batch has moved: this one is its duplicate. */
+  after?: string
   /** Change the row as it is now, under the store lock. False: leave it. */
-  change(row: Engram): boolean
+  change(row: Engram): boolean | Promise<boolean>
   /** The result, once the write is done (`landed`) or has failed (`error`). */
   done(landed: boolean, error?: Error): RescopeResult
 }
@@ -143,7 +147,15 @@ export interface ForgetRescopeMethods {
 
 export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
   async forget(id: string, reason?: string, options?: { force?: boolean; scope?: string; ownerConfirmed?: boolean }): Promise<MutationOutcome> {
+    // Extensions are told about a forget and cannot stop one: whatever
+    // happens to them, the memory is forgotten.
+    const seen: { pass: WritePass | null; row: Engram | null } = { pass: null, row: null }
+    try {
+      seen.pass = await this._writePass()
+      if (seen.pass) seen.row = await this.rowForChange(id)
+    } catch (err) { logger.warning(`[plur] extensions are not told about forgetting ${id}: ${(err as Error).message}`) }
     const outcome = await this._forget(id, reason, options)
+    if (seen.pass && seen.row) seen.pass.committed('forget', { ...seen.row, status: 'retired' })
     // A row forget retired or deleted in the local store is redacted from the
     // change journal (S5); one still active (write_count above zero) is not.
     if (!this._remoteOnly && !this._readonly && !parseNamespacedId(id)) {
@@ -450,6 +462,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       // retires a row of a store that does not claim that scope.
       if (targetScope && entry.scope !== targetScope) continue
       const serverId = this._stripRemotePrefix(id, entry.scope)
+      // A bare id names no store: one this folder sends nothing to on its own is not asked.
+      if (!targetScope && serverId === id && this._withholdsServer(entry.url)) continue
       if (entry.readonly === true) {
         // Check if the engram exists here before throwing, so readonly
         // errors are specific ("cannot retire from readonly") not generic.
@@ -557,6 +571,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     this._assertWritable()
     this._remoteOnlyRefuseLocalStore('Uploading local memories')
     const results = new Map<string, UploadLocalResult>(), selected = new Set<string>()
+    const pass = await this._writePass()
     for (const id of new Set(ids)) {
       try {
         await this._withStoreLock(this.paths.engrams, async () => {
@@ -592,6 +607,12 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
             return
           }
           if (opts?.dryRun) { results.set(id, { id, outcome: 'sent', dry_run: true }); return }
+          if (pass) {
+            try { await pass.ask('update', row, { hold: false }) } catch (err) {
+              if (!(err instanceof ExtensionRefusedError)) throw err
+              results.set(id, { id, outcome: 'failed', error: err.message }); return
+            }
+          }
           sd._outbox = pending ?? { target_url: entry.url!, target_scope: row.scope, queued_at: new Date().toISOString(),
             last_attempt: '', attempt_count: 0, last_error: '', idempotency_key: randomUUID() }
           ;(row as any).structured_data = sd
@@ -689,8 +710,14 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           // Targeted read: only the rows being moved.
           const fresh = await this._loadTargeted(steps.map(s => s.id))
           for (const step of steps) {
-            const row = fresh.find(e => e.id === step.id)
-            if (row && step.change(row)) changed.add(step)
+            const at = fresh.findIndex(e => e.id === step.id)
+            if (at === -1) continue
+            if (step.after !== undefined && ![...changed].some(s => s.id === step.after)) continue
+            // On a copy: a change refused half-way leaves the row as it is.
+            const row = structuredClone(fresh[at])
+            if (!(await step.change(row))) continue
+            fresh[at] = row
+            changed.add(step)
           }
           if (changed.size === 0) return
           await this._updateEngrams(fresh, fresh.filter(e => [...changed].some(s => s.id === e.id)))
@@ -800,9 +827,15 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         ...(opts.dryRun ? { dry_run: true } : {}),
       }
       if (opts.dryRun || !retire) return deduped
-      return this._retireRescopedSource(id, target, targetId, error => error
+      const step = this._retireRescopedSource(id, target, targetId, error => error
         ? { ...deduped, status: 'error', error: `The same text is already at "${target}" (${targetId}), but the local copy could not be retired: ${error.message}` }
         : deduped)
+      if (!twin || route === 'remote') return step
+      return {
+        ...step, after: twin.id,
+        done: (landed, error) => landed || error ? step.done(landed, error)
+          : { ...deduped, status: 'error', error: `${twin.id}, which has the same text, was not moved, so ${id} was left as it is.` },
+      }
     }
 
     if (opts.dryRun) {
@@ -825,6 +858,15 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     }
 
     const now = this._now().toISOString()
+    const pass = await this._writePass()
+    /** A move is asked about as the memory in its new scope; a hold counts as a no. */
+    const refusal = async (moved: Engram): Promise<RescopeResult | null> => {
+      try { await pass?.ask('update', moved, { hold: false }) } catch (err) {
+        if (!(err instanceof ExtensionRefusedError)) throw err
+        return { id, status: 'error', action, from_scope: source.scope, to_scope: target, error: err.message }
+      }
+      return null
+    }
     if (route === 'remote') {
       // Build the pushed copy: scope rewritten, provenance in `source` (rides
       // the wire; see appendAndGetServerId) and in structured_data, with
@@ -847,6 +889,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         _rescoped_from: { id, scope: source.scope, at: now },
       }
       let serverId: string
+      const refusedBy = await refusal(copy)
+      if (refusedBy) return refusedBy
       try {
         ;({ id: serverId } = await remoteDriver!.appendAndGetServerId(copy))
         if (serverId) this._noteSeenOnServer([{ id: serverId, scope: target }])
@@ -871,6 +915,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           timestamp: now,
           data: { from_scope: source.scope, to_scope: target, new_id: serverId, routed_to: 'remote', kept_local: opts.keepLocal },
         })
+        pass?.committed('update', { ...copy, id: serverId })
         return {
           id, status: 'rescoped', action, from_scope: source.scope, to_scope: target,
           new_id: serverId, kept_local: opts.keepLocal,
@@ -913,10 +958,12 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // feedback, relations and history all stay attached to the same row.
     moved.push({ id, statement: source.statement, newId: id })
     let cancelledOutbox: { target_url: string; target_scope: string } | undefined
+    let refusedMove: RescopeResult | null = null
+    let movedRow: Engram | undefined
     let lockedMeanwhile: RescopeResult | null = null
     return {
       id,
-      change: t => {
+      change: async t => {
         if (t.status === 'retired') return false
         lockedMeanwhile = lockedRefusal(t)
         if (lockedMeanwhile) return false
@@ -933,9 +980,13 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           delete nextSd._outbox
         }
         ;(t as any).structured_data = nextSd
+        refusedMove = await refusal(t)
+        if (refusedMove) return false
+        movedRow = t
         return true
       },
       done: (landed, error) => {
+        if (refusedMove) return refusedMove
         if (lockedMeanwhile) return lockedMeanwhile
         if (!landed) {
           return {
@@ -954,6 +1005,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
             ...(cancelledOutbox ? { cancelled_outbox: cancelledOutbox } : {}),
           },
         })
+        if (movedRow) pass?.committed('update', movedRow)
         if (cancelledOutbox) {
           logger.warning(
             `[plur] rescope of ${id} cancelled a pending delivery to ${safeOrigin(cancelledOutbox.target_url)} ` +

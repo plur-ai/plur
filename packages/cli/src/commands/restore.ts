@@ -9,7 +9,7 @@
 import type { GlobalFlags } from '../plur.js'
 import { readFileSync } from 'fs'
 import yaml from 'js-yaml'
-import { detectPlurStorage, listBackups, loadConfig, pinDecision, planRestore, restoreBackup, restoreFolderRefusal, checkOwnerTerminal, confirmOwner, resolveFolderPolicy, RemoteOnlyWriteError, type PinActor, type RestorePlan } from '@plur-ai/core'
+import { detectPlurStorage, listBackups, loadConfig, pinDecision, planRestore, restoreBackup, checkOwnerTerminal, confirmOwner, resolveFolderPolicy, RemoteOnlyWriteError, type PinActor, type RestorePlan } from '@plur-ai/core'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
 
@@ -96,11 +96,6 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (keepForgotten && bringBack) return exit(1, '--keep-forgotten and --bring-back-forgotten exclude each other.')
-
-  // Where memory is off, not even the list is read.
-  if (restoreFolderRefusal(root) === 'off') {
-    return exit(1, `Memory is off in this folder (${process.cwd()}), so plur restore does nothing here. Run it from another folder.`)
-  }
 
   // A remote-only folder never uses the personal store: restoring it from
   // there is refused, as compact and sync are. A folder map that cannot be

@@ -85,7 +85,7 @@ it('does nothing in a folder where memory is off', () => {
   for (const args of [['--list'], [], ['--yes', '--keep-forgotten']]) {
     const r = restore(args, work)
     expect(r.status, r.out).toBe(1)
-    expect(r.out).toContain('Memory is off in this folder')
+    expect(r.out).toMatch(/memory is off in this folder/i)
     expect(r.out).not.toContain(FACT)
   }
 }, 60_000)

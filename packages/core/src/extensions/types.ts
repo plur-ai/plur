@@ -131,6 +131,12 @@ export interface BeforeServeResult {
   scopes?: string[]
   /** May only lower the limit. */
   limit?: number
+  /**
+   * Ids of memories to serve as well, at most 10 per call. Each one is served
+   * only if it could be loaded automatically for this caller: not forgotten,
+   * waiting for review, replaced, out of date or outside the caller's scopes.
+   */
+  include?: string[]
   /** A short block of text for the model, at most 1,000 characters. */
   context?: string
   data?: unknown
@@ -276,6 +282,26 @@ export interface ExtensionReport {
   removed?: ExtensionReportEntry[]
   /** Ranking nudges core applied. */
   adjusted?: ExtensionReportEntry[]
+  /** Memories served because an extension asked for them by id. */
+  added?: ExtensionReportEntry[]
+  /** Recall only: text extensions offered for the model. An injection puts it in its block instead. */
+  context?: Array<{ extension: string; text: string }>
+}
+
+/** What one extension did, as counts. What the session receipt adds up. */
+export interface ExtensionActivity {
+  /** Saves and searches it refused. */
+  refused: number
+  /** Saves it held for review. */
+  held: number
+  /** Memories it kept from being served. */
+  withheld: number
+  /** Memories served because it asked for them. */
+  added: number
+  /** Memories whose rank it adjusted. */
+  reordered: number
+  /** Times one of its hooks threw, was late or gave no usable answer. */
+  failed: number
 }
 
 /**

@@ -92,7 +92,7 @@ export interface TensionsMethods {
    * - a side that was forgotten: no warning, there is nothing left to resolve.
    */
   /** @internal */
-  _tensionWarningsFor(injectedIds: string[]): Promise<string[]>
+  _tensionWarningsFor(injectedIds: string[], bothGiven?: boolean): Promise<string[]>
 
   /**
    * Resolved tension-scan defaults from config. Consumers (MCP
@@ -366,6 +366,8 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
 
   async _retireEngramForResolution(id: string, reason: string): Promise<boolean> {
     id = await this._resolveNamespacedId(id, 'retire')
+    // Told, not asked: this takes a memory away.
+    const pass = await this._writePass()
     const stamp = (engram: Engram): void => {
       engram.status = 'retired'
       engram.updated_at = this._now().toISOString()
@@ -387,6 +389,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
         timestamp: this._now().toISOString(),
         data: { reason },
       })
+      pass?.committed('forget', engram)
       return true
     })
     if (foundInPrimary) return true
@@ -413,6 +416,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
           timestamp: this._now().toISOString(),
           data: { reason },
         })
+        pass?.committed('forget', engram)
         return true
       })
       if (handled) return true
@@ -442,7 +446,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     }
   },
 
-  async _tensionWarningsFor(injectedIds: string[]): Promise<string[]> {
+  async _tensionWarningsFor(injectedIds: string[], bothGiven = false): Promise<string[]> {
     if (injectedIds.length === 0) return []
     try {
       const unresolved = loadTensions(this.paths.tensions)
@@ -458,7 +462,8 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
         // remote-only: only when BOTH sides are in this
         // injection, so the warning never carries a statement the session
         // could not see — a personal one above all.
-        return r.status === 'confirmed' && !this._remoteOnly ? (aIn || bIn) : (aIn && bIn)
+        // The same where an extension may have withheld the other side.
+        return r.status === 'confirmed' && !this._remoteOnly && !bothGiven ? (aIn || bIn) : (aIn && bIn)
       })
       // Injected sides are served by definition; only the other side is looked up.
       const forgotten = await this.forgottenAmong(firing.flatMap(r => [r.engram_a, r.engram_b]).filter(id => !injected.has(id)))

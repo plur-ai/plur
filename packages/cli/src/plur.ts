@@ -1,5 +1,4 @@
-import { plurRoot, Plur, folderMapProblem, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type ProjectConfig } from '@plur-ai/core'
-import { resolve } from 'path'
+import { plurRoot, Plur, commandFolderPolicy, commandFolders, folderMapProblem, resolveFolderPolicy, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type ProjectConfig } from '@plur-ai/core'
 import type { OutputOptions } from './output.js'
 
 export interface GlobalFlags extends OutputOptions {
@@ -151,34 +150,45 @@ export function resolveCliActor(env: NodeJS.ProcessEnv = process.env, stdinIsTTY
 }
 
 export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; autoDiscover?: boolean }): Plur {
-  const path = plurRoot(flags.path)
-  const lastInstance = shared[LAST] = new Plur({
-    path,
+  const root = plurRoot(flags.path)
+  // Every command is bound to the folder it runs in, so `plur learn`,
+  // `recall`, `inject`, `capture`, `import` … obey a remote-only folder
+  // exactly as the hooks and the MCP server do. Hooks re-bind to the folder
+  // their payload names, failing closed (bindHookFolder).
+  //
+  // Only the commands that work in every folder get here where memory is off,
+  // or with a folder map that cannot be read (lib/command-access.ts): they
+  // run unbound, and register no store of that folder. A hook is bound
+  // closed instead: it may have no folder in its payload to re-bind to.
+  // Binding only looks: it never imports a legacy trust.yaml.
+  let dirs: string[] = []
+  let off = true
+  try {
+    dirs = commandFolders()
+    off = folderMapProblem(root) !== null || dirs.some(d => resolveFolderPolicy(d, { root, readOnly: true }).mode === 'off')
+  } catch { /* off: nothing of this folder is registered */ }
+  const autoDiscover = off ? false : options?.autoDiscover
+  const instance = shared[LAST] = new Plur({
+    path: root,
     readonly: options?.readonly,
     actor: resolveCliActor(),
     configExtensions: true,
-    ...(options?.autoDiscover !== undefined ? { autoDiscover: options.autoDiscover } : {}),
+    ...(autoDiscover !== undefined ? { autoDiscover } : {}),
   })
-  // Every command is bound to the folder it runs in, so
-  // `plur learn`, `recall`, `inject`, `capture`, `import` … obey a remote-only
-  // folder exactly as the hooks and the MCP server do. Hooks re-bind to the
-  // folder their payload names, failing closed (bindHookFolder).
-  //
-  // A folder map that cannot be read, or a folder that cannot be resolved,
-  // leaves a CLI command unbound: local memory still prints and
-  // folderReadContext contacts no store. Binding only looks: it never imports
-  // a legacy trust.yaml.
-  const cwd = process.cwd()
   try {
-    // Checked first, silently: the CLI's own notice about a broken map is
-    // folderReadContext's, said once.
-    if (folderMapProblem(lastInstance.storageRoot)) return lastInstance
-    const policy = lastInstance.resolveFolderPolicy(cwd, { readOnly: true })
-    if (policy.reason !== 'malformed-map' && policy.reason !== 'resolver-error') lastInstance.bindFolderPolicy(cwd, policy)
-  } catch { /* unbound, as above */ }
-  return lastInstance
+    const { dir, policy } = commandFolderPolicy(d => instance.resolveFolderPolicy(d, { readOnly: true }), dirs)
+    const unreadable = policy.reason === 'malformed-map' || policy.reason === 'resolver-error'
+    if (!unreadable || cliActor === 'agent') instance.bindFolderPolicy(dir, policy)
+  } catch (err) {
+    if (cliActor === 'agent') instance.bindFolderUnresolved(dirs[0] ?? '.', (err as Error)?.message ?? String(err))
+  }
+  return instance
 }
 
+/** Give extensions' observers a moment before a process that exits on its own terms ends. At once when none runs. */
+export async function settleExtensions(maxMs = 1_000): Promise<void> {
+  await getLastPlurInstance()?.extensionsSettled(maxMs)
+}
 
 // The trust command a notice tells the user to run is core's (project-remote.ts),
 // built with core's one shell module; re-exported here for the CLI's callers.

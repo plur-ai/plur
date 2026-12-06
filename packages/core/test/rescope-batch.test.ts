@@ -66,4 +66,19 @@ describe('rescope of several memories', () => {
     expect(r.results.map(x => x.status)).toEqual(['rescoped', 'noop', 'deduped'])
     expect(await statusOf('ENG-2026-1201-900')).toBe('retired')
   })
+
+  it('a memory an extension refuses to move stays as it was, and so does its duplicate', async () => {
+    const [a, b] = await save(2)
+    const rows = await plur.primaryStore.load()
+    await plur.primaryStore.save([...rows, { ...rows[0], id: 'ENG-2026-1201-901', scope: 'project:b' }])
+    const gated = new Plur({
+      path: dir, autoDiscover: false,
+      extensions: [{ name: 'gate', version: '1.0.0', apiVersion: 1, hooks: { beforeWrite: (e: any) => e.engram.id === a ? { allow: false, reason: 'no' } : { allow: true } } }] as any,
+    })
+    const r = await gated.rescope([a, 'ENG-2026-1201-901', b], 'project:x')
+    expect(r.results.map(x => x.status)).toEqual(['error', 'error', 'rescoped'])
+    const now = new Map((await plur.primaryStore.load()).map(e => [e.id, `${e.status} ${e.scope}`]))
+    expect([now.get(a), now.get('ENG-2026-1201-901'), now.get(b)]).toEqual(['active global', 'active project:b', 'active project:x'])
+    gated.close()
+  })
 })

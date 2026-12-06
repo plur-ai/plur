@@ -14,6 +14,7 @@ import { basename } from 'path'
 import { getImportSource, runImport, listImportSources, type FieldMapping, type ImportRecord, type MigrationReport } from '@plur-ai/core'
 import { askPinPolicyConfirmation } from '../lib/pin-confirm.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
+import { importStore } from '../lib/command-access.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 
 async function usage(): Promise<string> {
@@ -35,7 +36,6 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // The global flag parser consumed `--path <value>` into flags.path — for
   // import that value is the input file (see header comment).
   let file: string | undefined = flags.path
-  let store: string | undefined
   let scope: string | undefined
   let mappingPath: string | undefined
   let dryRun = false
@@ -45,7 +45,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const arg = args[i]
     if (arg === '--from' && i + 1 < args.length) { from = args[++i]; i++ }
     else if (arg === '--file' && i + 1 < args.length) { file = args[++i]; i++ }
-    else if (arg === '--store' && i + 1 < args.length) { store = args[++i]; i++ }
+    else if (arg === '--store' && i + 1 < args.length) { i += 2 } // read by importStore
     else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
     else if (arg === '--mapping' && i + 1 < args.length) { mappingPath = args[++i]; i++ }
     else if (arg === '--dry-run') { dryRun = true; i++ }
@@ -67,8 +67,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   // Via createPlur, not `new Plur` directly: the CLI entrypoint drains
   // background index work through getLastPlurInstance() before exiting, and
-  // only sees instances made by createPlur. --store is mapped onto flags.path.
-  const plur = createPlur({ ...flags, path: store || flags.path })
+  // only sees instances made by createPlur. The store is the one the folder
+  // decision was checked for.
+  const plur = createPlur(importStore(args, flags))
   // The importer is whoever runs the CLI (overhaul D2): the owner, unless PLUR_ACTOR=agent.
   // Parsed here rather than through core's importFrom (same parse, same
   // runImport) so the pinned records can be counted before anything is written.

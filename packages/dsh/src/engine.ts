@@ -10,7 +10,7 @@
  * @module
  */
 import { resolve } from 'node:path'
-import type { FolderPolicy, Plur } from '@plur-ai/core'
+import type { FolderMapProblem, FolderPolicy, Plur } from '@plur-ai/core'
 import type { Config } from './config.js'
 import type { PlurClient } from './client.js'
 
@@ -65,6 +65,8 @@ interface CoreModule {
   STORELESS_SCOPE_FAMILIES?: string
   folderSetOnCommand?: (folder: string, root: string) => string | null
   folderEscapedPath?: (p: string) => string
+  folderMapProblem?: (root: string) => FolderMapProblem | null
+  folderMapProblemText?: (problem: FolderMapProblem, root: string) => string
 }
 
 /** Core's default `injection_budget` (#2001), for a core that does not export it yet. */
@@ -221,6 +223,11 @@ export function createEngine(
         policy = core.plur.resolveFolderPolicy(dir, { readOnly: true })
       } catch (error) {
         return off(`PLUR is off here: the folder decision for ${JSON.stringify(dir)} could not be resolved (${error}); nothing is read or written.`)
+      }
+      if (policy.reason === 'malformed-map') {
+        const root = core.plur.storageRoot
+        const problem = core.core.folderMapProblem?.(root)
+        if (problem && core.core.folderMapProblemText) return off(`${core.core.folderMapProblemText(problem, root)} This is not an error — carry on without memory.`)
       }
       if (policy.mode === 'off' || policy.reason === 'malformed-map' || policy.reason === 'resolver-error') {
         return off(`PLUR is off for this folder (${JSON.stringify(dir)}): your folder map turns memory off here or could not be read, so nothing was read or written. `

@@ -609,6 +609,22 @@ anchors:
       flush.
     tests:
       - packages/core/test/formal-persistence-outbox-order.test.ts::cycles are appended in input order, never dropped
+  packages/core/src/memory-gate.ts#commandFolderPolicy:
+    kind: guarantee
+    rule: A command takes the strictest folder decision over its physical folder and a $PWD that names the same folder.
+    tests:
+      - packages/cli/test/off-folder-cli.test.ts::a subfolder, a link and a logical path into the folder are off too
+      - packages/cli/test/off-folder-cli.test.ts::$PWD can only make the answer stricter
+  packages/core/src/memory-gate.ts#memoryRefusal:
+    kind: guarantee
+    rule: >-
+      A memory command is refused, changing and dialling nothing, where memory is off, where nobody decided and no owner
+      is at a terminal, and everywhere while the folder map cannot be read.
+    tests:
+      - packages/cli/test/off-folder-cli.test.ts::every memory command refuses, changes nothing and dials nothing
+      - packages/cli/test/off-folder-cli.test.ts::without a terminal every memory command refuses with the question, and changes nothing
+      - packages/cli/test/off-folder-cli.test.ts::every memory command refuses, naming the line and the repair command, in every folder
+      - packages/cli/test/off-folder-cli.test.ts::naming another store does not get around it
   packages/core/src/owner-gate.ts#checkOwnerTerminal:
     kind: guarantee
     rule: >-
@@ -1554,10 +1570,12 @@ anchors:
     kind: guarantee
     rule: >-
       Feedback is part of recall's ranking: a memory with net positive feedback moves ahead of an equal match with net
-      negative feedback, by at most a few places; with no feedback on any item, recall's order is unchanged.
+      negative feedback, in keyword, meaning and
+      hybrid recall; ratings never lift the weakest match past the strongest; with none, the order is unchanged.
     tests:
       - "packages/core/test/recall-feedback-order.test.ts::positive feedback ranks a memory ahead of an equal match with negative feedback"
       - "packages/core/test/recall-feedback-order.test.ts::without feedback, recall keeps its own order"
+      - "packages/core/test/feedback-order.test.ts::the weakest match never passes the strongest, whatever the ratings"
   packages/core/src/hybrid-search.ts#strength:
     kind: guarantee
     rule: >-

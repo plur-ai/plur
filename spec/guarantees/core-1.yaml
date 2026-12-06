@@ -525,7 +525,7 @@ anchors:
     kind: guarantee
     rule: The deferred embedding-cache fold never keeps a process alive.
     none: no test checks the fold timer is unref'd
-  packages/core/src/embeddings.ts#embeddingSearch:
+  packages/core/src/embeddings.ts#embeddingRanking:
     kind: guarantee
     rule: A queued remote-only save is never embedded or written to the embedding cache.
     tests:
@@ -828,18 +828,6 @@ anchors:
     tests:
       - packages/core/test/expiry.test.ts::returns null for statements with no temporal content
       - packages/core/test/expiry.test.ts::does NOT guess when the year is missing
-  packages/core/src/feedback.ts#applyFeedbackSignal:
-    kind: guarantee
-    rule: An automatic rating changes strength only and never makes a memory more settled.
-    tests:
-      - >-
-        packages/core/test/feedback-auto-source.test.ts::a positive auto signal raises strength but leaves commitment
-        untouched
-      - >-
-        packages/core/test/feedback-auto-source.test.ts::moves retrieval_strength and never commitment, however many
-        times it fires
-    promises:
-      - FDB-2
   packages/core/src/feedback.ts#nextCommitment:
     kind: guarantee
     rule: >-
@@ -1171,7 +1159,17 @@ anchors:
       - OFF-3
     lean:
       - PlurSpec/FolderRules.lean:malformed_never_on
-  packages/core/src/folders.ts#resolveMappedFolderPolicy:
+  packages/core/src/folders.ts#WithheldServers:
+    kind: guarantee
+    rule: >-
+      A company server that lists its repositories gets no request from a repository it does not list, dial always
+      included, unless a call names one of its scopes; under an untrusted .plur.yaml no server does.
+    tests:
+      - "packages/core/test/git-origin-boundary.test.ts::%s: no request"
+      - packages/core/test/git-origin-boundary.test.ts::a call that names the team scope still works
+      - packages/core/test/git-origin-boundary.test.ts::an untrusted .plur.yaml (%j) gets no server dialled
+      - packages/mcp/test/git-local-recall-control.test.ts::successfully recalls locally for an unmatched editor root
+  packages/core/src/folders.ts#withGitDefault:
     kind: guarantee
     rule: >-
       A git origin default only fills an absent default: it never bypasses a refusal, an explicit decision or
