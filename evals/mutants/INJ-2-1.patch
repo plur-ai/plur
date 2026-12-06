@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/injection.ts b/packages/core/src/plur/injection.ts
 --- a/packages/core/src/plur/injection.ts
 +++ b/packages/core/src/plur/injection.ts
-@@ -328,7 +328,7 @@
-         // personal family. Deliberately independent of the `permitted`
-         // authorization filter above — grants never widen `options.scopes`.
-         grantedScopes: this._grantedScopes(),
--        maxTokens: budget,
-+        maxTokens: budget * 2, // MUTANT
-       },
-       engrams,
-       packs,
+@@ -535,7 +535,7 @@ export const injectionMethods = {
+     let taskIds: string[] | undefined
+ 
+     const unifiedResult = selection === 'unified'
+-      ? await this._selectUnified(task, options, engrams, packs, budget, embeddingBoosts, deadlineAt, intentTask,
++      ? await this._selectUnified(task, options, engrams, packs, budget * 2, embeddingBoosts, deadlineAt, intentTask, // MUTANT: double token budget
+         storePool ? { ...storePool, order: storeOrder! } : undefined)
+       : null
+     if (unifiedResult) { relevance = unifiedResult.relevance; taskIds = unifiedResult.task_ids }

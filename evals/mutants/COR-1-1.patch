@@ -1,13 +1,12 @@
-diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
---- a/packages/core/src/inject.ts
-+++ b/packages/core/src/inject.ts
-@@ -959,8 +959,7 @@
-   // not a candidate at all — not in directives, constraints or consider.
-   // A historical prompt ("previously", "used to") still reaches it.
-   const current = scored.filter(s =>
--    ((s as any).pinned === true || s.score >= minRelevance)
--    && (historical || !isReplacedByDeliverable(s, deliverableIds, supersededBy, replacedFromPrimary)))
-+    ((s as any).pinned === true || s.score >= minRelevance)) // MUTANT: replaced memories stay candidates
-   // Nearby-variant suppression. The floor above is a share of a score
-   // normalised to the best match and padded by recency and anchor bonuses, so
-   // nearly anything sharing a word with the task clears it — including the
+diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
+--- a/packages/core/src/inject-unified.ts
++++ b/packages/core/src/inject-unified.ts
+@@ -198,7 +198,7 @@ export function buildUnifiedPool(
+     // Replaced by an engram this session can deliver: not current (outside a
+     // historical prompt), so not a candidate for any slot. Its replacements
+     // are kept so the ranking can put them in its place.
+-    if (!historical && isReplacedByDeliverable(e, deliverableIds, supersededBy, replacedFromPrimary)) {
++    if (false && !historical && isReplacedByDeliverable(e, deliverableIds, supersededBy, replacedFromPrimary)) { // MUTANT: replaced memories stay candidates
+       replacedBy.set(e.id, [...(e.relations?.superseded_by ?? []), ...(replacedFromPrimary.get(e.id) ?? [])].filter(id => deliverableIds.has(id)))
+       continue
+     }

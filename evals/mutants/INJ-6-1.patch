@@ -1,21 +1,12 @@
-diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
---- a/packages/core/src/inject.ts
-+++ b/packages/core/src/inject.ts
-@@ -541,7 +541,7 @@
-   // pinned flag sparingly — meta-rules, safety conventions, core operating
-   // principles. Per-pack/per-domain caps in fillTokenBudget still apply.
-   const isPinned = (engram as any).pinned === true
--  if (termHits === 0 && !isPinned) return 0
-+  if (termHits === 0) return 0 // MUTANT: a pinned rule needs a keyword hit like anything else
-   if (termHits === 0 && isPinned) {
-     // Synthetic minimal hit so downstream scoring math works
-     termHits = 0.5
-@@ -875,7 +875,7 @@
-     // deliver it: an engram dropped here for having no keyword overlap never
-     // reaches that gate. (Under injectHybrid an embedding boost usually rescues
-     // such an engram; the BM25 path would not.)
--    if (raw > 0 || (engram as { pinned?: boolean }).pinned === true) {
-+    if (raw > 0) { // MUTANT: no always-load exemption at the candidate pool
-       scored.push({ ...engram, keyword_match: raw, raw_score: raw, score: raw })
+diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
+--- a/packages/core/src/inject-unified.ts
++++ b/packages/core/src/inject-unified.ts
+@@ -207,7 +207,7 @@ export function buildUnifiedPool(
+     // it to that scope's family). In a session with no scope, a scoped pin
+     // competes as an ordinary candidate and comes in only when relevant
+     // (owner decision 2026-11-25).
+-    if ((e as { pinned?: boolean }).pinned === true && (e.scope === 'global' || ctx.scope)) {
++    if (false && (e as { pinned?: boolean }).pinned === true && (e.scope === 'global' || ctx.scope)) { // MUTANT: pinned rules compete as ordinary candidates
+       if (includePinned) pins.push(e)
+       continue
      }
-   }

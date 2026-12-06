@@ -52,8 +52,17 @@ jobs:
       - name: An eval and the code it judges never change in one pull request
         if: github.event_name == 'pull_request'
         run: |
+          # Run the target branch's separation checker first (when present on base) so a
+          # pull request cannot weaken the checker alongside a source change.
+          BASE_REF="origin/${{ github.base_ref }}"
+          if git cat-file -e "${BASE_REF}:scripts/check-eval-separation.py" 2>/dev/null; then
+            TMP_CHECKER="$(mktemp "${RUNNER_TEMP:-/tmp}/base-check-eval-separation-XXXXXX.py")"
+            git show "${BASE_REF}:scripts/check-eval-separation.py" > "$TMP_CHECKER"
+            python3 "$TMP_CHECKER" "$BASE_REF"
+            rm -f "$TMP_CHECKER"
+          fi
           python3 scripts/test_check_eval_separation.py
-          python3 scripts/check-eval-separation.py "origin/${{ github.base_ref }}"
+          python3 scripts/check-eval-separation.py "$BASE_REF"
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 9    # as ci.yml; without it the setup step fails (audit E-02)
@@ -66,6 +75,10 @@ jobs:
           path: ${{ env.PLUR_MODEL_CACHE_DIR }}
           key: plur-models-bge-small-en-v1.5-${{ hashFiles('packages/core/src/embedders/model-pins.ts') }}
       - run: pnpm install --frozen-lockfile
+      # Record node_modules/vitest before build scripts execute so a package build script
+      # cannot tamper with the gitignored test runner.
+      - name: Snapshot test runner before build
+        run: bash scripts/judge-intact.sh --snapshot-runtime "${RUNNER_TEMP:-/tmp}/vitest-runtime.sha256"
       - run: pnpm -r build
       # Configuration commands only, matching the ordinary migration test CI.
       - name: Install Codex for real migration registration
@@ -77,9 +90,9 @@ jobs:
       - name: Promise statuses match the baseline
         run: python3 scripts/check-promise-status.py
       # Install and build ran this change's package scripts; none of them may have
-      # rewritten the judge on the way to the gate.
+      # rewritten the judge or the test runner on the way to the gate.
       - name: The judge is as committed
-        run: bash scripts/judge-intact.sh
+        run: bash scripts/judge-intact.sh --verify-runtime "${RUNNER_TEMP:-/tmp}/vitest-runtime.sha256"
       # Fails when a promise recorded green in evals/baseline.json is red now, when the
       # baseline is missing or unreadable, when a retirement is invalid, and (on a pull
       # request) when a promise green in the target branch's baseline was dropped without
@@ -95,6 +108,11 @@ jobs:
           else
             python3 .evals/gate.py --config evals/evals.yaml
           fi
+      # Run planted-bug checks for any file modified by this PR so dead or bypassed
+      # mutants are caught on the PR that changes the covered code.
+      - name: Affected planted bugs still bite
+        if: github.event_name == 'pull_request'
+        run: python3 .evals/bite.py --config evals/evals.yaml --changed-from "origin/${{ github.base_ref }}" --strict-baseline evals/baseline.json
       # The full board, for reading; not-yet-green promises do not fail the run.
       - name: Scoreboard (informational)
         if: always()
@@ -193,7 +211,7 @@ jobs:
       # failed holdout check.
       - name: Every planted bug turns its promise red
         if: ${{ !cancelled() && steps.holdout.outcome == 'success' }}
-        run: python3 .evals/bite.py --config evals/evals.yaml --json > bite.json
+        run: python3 .evals/bite.py --config evals/evals.yaml --strict-baseline evals/baseline.json --json > bite.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

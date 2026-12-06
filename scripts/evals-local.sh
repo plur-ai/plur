@@ -48,6 +48,7 @@ case "$MODE" in
     # Install and build may not have rewritten the judge on the way to the gate.
     bash scripts/judge-intact.sh
     python3 .evals/gate.py --config evals/evals.yaml --base "origin/$BASE" | tee "$OUT/gate.txt"
+    python3 .evals/bite.py --config evals/evals.yaml --changed-from "origin/$BASE" --strict-baseline evals/baseline.json | tee "$OUT/bite-changed.txt"
     ;;
   nightly)
     provision_model
@@ -61,7 +62,7 @@ case "$MODE" in
     python3 evals/gold/check.py --dedup evals/gold/dedup-v2 --same-pairs-as evals/gold/recall-v1
     python3 evals/gold/check.py --dedup "$PLUR_EVAL_HOLDOUT_DIR/../dedup-v2" --same-pairs-as "$PLUR_EVAL_HOLDOUT_DIR"
     python3 .evals/run.py --config evals/evals.yaml --exclude-kind agent --json > "$OUT/scoreboard.json" || status=$?
-    python3 .evals/bite.py --config evals/evals.yaml --json > "$OUT/bite.json" || status=${status:-$?}
+    python3 .evals/bite.py --config evals/evals.yaml --strict-baseline evals/baseline.json --json > "$OUT/bite.json" || status=${status:-$?}
     say "scoreboard: $OUT/scoreboard.json  planted bugs: $OUT/bite.json"
     exit "${status:-0}"
     ;;
