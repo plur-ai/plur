@@ -1011,6 +1011,8 @@ describe('nonce binding to the answer (#1378)', () => {
     expect(existsSync(folderMapPath(root))).toBe(false)
     const forD = issueFolderNonce(root, 'sess-h', d, { mode: 'on' })
     expect(setFolderEntry(root, '~/victim', { mode: 'on' }, opts(forD))).toEqual({ path: realpathSync(d), plur: 'on' })
+    // Back to undecided: a nonce answers only an open question, under this spelling too.
+    setFolderEntry(root, d, { mode: 'ask' }, { configuredScopes: [], home })
     const rmD = issueFolderNonce(root, 'sess-h', d, { remove: true })
     expect(removeFolderEntry(root, '~/victim', home, { nonce: rmD })).toBe(true)
   })
@@ -1052,7 +1054,7 @@ describe('nonce binding to the answer (#1378)', () => {
 
   it('a nonce record with no bound answer authorises nothing', () => {
     const d = mk('bind-legacy')
-    mkdirSync(join(root, 'folder-nonces'), { recursive: true })
+    mkdirSync(join(root, 'folder-nonces'), { recursive: true, mode: 0o700 })
     writeFileSync(join(root, 'folder-nonces', 'old.yaml'),
       yaml.dump({ session: 'old', nonces: [{ nonce: 'abc123', folder: realpathSync(d), issued_at: Date.now() }] }))
     expect(() => setFolderEntry(root, d, { mode: 'on' }, opts('abc123'))).toThrow(expect.objectContaining({ code: 'nonce-answer' }))

@@ -94,12 +94,16 @@ describe('an untrusted .plur.yaml: one nonce per offered answer', () => {
     // Each answer is redeemed on the undecided folder the question was shown
     // for: a decided folder refuses every nonce (nonce-stale), so the map and
     // the legacy trust list are cleared before each redemption, the reuse included.
-    for (const o of all) {
+    // One answer closes its question (#1495), so each is given to a question of its own.
+    for (const [i, { flags }] of all.entries()) {
       undecide()
-      const first = set(o.flags, o.nonce)
-      expect(first.status, `${o.flags.join(' ')}: ${first.stderr}`).toBe(0)
-      undecide()
-      expect(set(o.flags, o.nonce).status, `${o.flags.join(' ')} reused`).not.toBe(0)
+      const question = offers(ask(`untrusted-each-${i}`))
+      const first = set(flags, question[i].nonce)
+      expect(first.status, `${flags.join(' ')}: ${first.stderr}`).toBe(0)
+      for (const o of question) {
+        undecide()
+        expect(set(o.flags, o.nonce).status, `${o.flags.join(' ')} after ${flags.join(' ')}`).not.toBe(0)
+      }
     }
   })
 })
@@ -121,12 +125,16 @@ describe('an undecided folder: one nonce per offered answer', () => {
     // Each answer is redeemed on the undecided folder the question was shown
     // for: a decided folder refuses every nonce (nonce-stale), so the map and
     // the legacy trust list are cleared before each redemption, the reuse included.
-    for (const o of all) {
+    // One answer closes its question (#1495), so each is given to a question of its own.
+    for (const [i, { flags }] of all.entries()) {
       undecide()
-      const first = set(o.flags, o.nonce)
-      expect(first.status, `${o.flags.join(' ')}: ${first.stderr}`).toBe(0)
-      undecide()
-      expect(set(o.flags, o.nonce).status, `${o.flags.join(' ')} reused`).not.toBe(0)
+      const question = offers(ask(`undecided-each-${i}`))
+      const first = set(flags, question[i].nonce)
+      expect(first.status, `${flags.join(' ')}: ${first.stderr}`).toBe(0)
+      for (const o of question) {
+        undecide()
+        expect(set(o.flags, o.nonce).status, `${o.flags.join(' ')} after ${flags.join(' ')}`).not.toBe(0)
+      }
     }
   })
 })

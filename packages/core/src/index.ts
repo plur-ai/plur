@@ -99,7 +99,7 @@ export { pendingStoreLockOps, publishLockFileSync, takeOverLockSync, EMPTY_LOCK_
 // out-of-package adapters (@plur-ai/opencode) take the capability and the gate
 // together rather than copying one without the other. See project-remote.ts.
 export {
-    projectRemoteRefusalNotice, projectRemoteWithheldNotice, resolveProjectRemote, trustCommand,
+    projectRemoteRefusalNotice, projectRemoteSuppressedNotice, projectRemoteWithheldNotice, resolveProjectRemote, trustCommand,
     resolveProjectRemoteFromConfig, type ProjectRemote,
     type TrustChecker
 } from './project-remote.js'
@@ -124,10 +124,12 @@ export {
 } from './memory-gate.js'
 // Locked memories: changed only with the owner's confirmation. See locked.ts.
 export { isLockedMemoryError, isOwnerLocked, LockedMemoryError, type OwnerConfirmedOption } from './locked.js'
+// The one rule for a folder whose files PLUR believes or deletes. See private-dir.ts.
+export { ensurePrivateDir, isOwnDir, isPrivateDir } from './private-dir.js'
 // Folder map — the user's on/off/ask, default scope and trust
 // decisions per folder, in <PLUR home>/folders.yaml. See folders.ts.
 export {
-    answerFolderNotNow, clearFolderTrust, consumeFolderNonce, coversHomeOrRoot, endFolderNonceSession, findPlurMarker, FOLDER_HOST_START_TOLERANCE_MS, FOLDER_NONCE_TTL_MS, FolderMapError, folderMapPath, folderMapProblem, folderNonceOutstanding, folderOffEntries, folderPatternMatches,
+    answerFolderNotNow, folderEntryIsRelative, folderNotNowGiven, clearFolderTrust, consumeFolderNonce, coversHomeOrRoot, endFolderNonceSession, findPlurMarker, FOLDER_HOST_START_TOLERANCE_MS, FOLDER_NONCE_TTL_MS, FolderMapError, folderMapPath, folderMapProblem, folderNonceOutstanding, folderOffEntries, folderPatternMatches,
     folderPatternSpecificity, hasOwnFolderDecision, hostFolderNonces, issueFolderNonce, loadFolderMap, mergeWithheld, removeFolderEntry, removeLegacyTrustEntry, repairFolderMap, resolveFolderPolicy, safeSessionKey, sameFolderPath, saveFolderMap, setFolderEntry, sweepFolderNonces, verifyFolderNonce, workspaceFolderScope,
     workspaceScopeDecision, type FolderAnswer, type FolderAskHost, type FolderChange, type FolderEntry,
     type FolderMap, type FolderMapErrorCode,

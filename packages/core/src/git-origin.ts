@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import yaml from 'js-yaml'
+import { canonicalize } from './project-config.js'
 import { findGitRoot, probeGit } from './git-probe.js'
 
 export { findGitRoot } from './git-probe.js'
@@ -114,10 +115,12 @@ export function parseGitRemoteUrl(url: string): ParsedRemote | null {
 // ── readGitOrigin ──────────────────────────────────────────────────────────
 
 export function readGitOrigin(dir: string, run?: GitRunner): OriginRead {
-  const gitRoot = findGitRoot(dir)
+  const gitRoot = findGitRoot(canonicalize(dir))
   if (!gitRoot) return { kind: 'not-git' }
 
-  const runner = run ?? ((args: string[], cwd: string) => probeGit(cwd, args))
+  // The ceiling keeps git from walking on to a repository above (a home that
+  // is one) when the `.git` found here is not a valid one.
+  const runner = run ?? ((args: string[], cwd: string) => probeGit(cwd, args, { ceiling: dirname(cwd) }))
   // `git config --get remote.origin.url` reads the stored value and does NOT
   // apply url.<base>.insteadOf rewrites (those only fire when git resolves a
   // remote for fetch/push).
