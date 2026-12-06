@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
+index a83c11b2..70c9072e 100644
+--- a/packages/core/src/sync.ts
++++ b/packages/core/src/sync.ts
+@@ -340,7 +340,7 @@ function pushKeep(remoteType: SyncRemoteType): (e: EngramRecord) => boolean {
+   if (remoteType === 'shared') {
+     return e => !isRemoteOnlyQueued(e) && isSharedScope(e?.scope ?? '') && (e?.visibility ?? 'private') !== 'private'
+   }
+-  return e => !isRemoteOnlyQueued(e) && e?.scope !== 'local'
++  return e => !isRemoteOnlyQueued(e) // MUTANT: scope local is not held back from my own repository
+ }
+ 
+ /**

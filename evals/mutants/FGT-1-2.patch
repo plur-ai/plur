@@ -1,12 +1,13 @@
-diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
---- a/packages/core/src/inject.ts
-+++ b/packages/core/src/inject.ts
-@@ -840,7 +840,7 @@
- 
-   for (const engram of personalEngrams) {
+diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
+index 13df9558..fd225798 100644
+--- a/packages/core/src/inject-unified.ts
++++ b/packages/core/src/inject-unified.ts
+@@ -176,7 +176,7 @@ export function buildUnifiedPool(
+   const visible: Engram[] = []
+   const admit = (engram: Engram, packName?: string) => {
      if (engram.relations?.superseded_by?.length) supersededBy.set(engram.id, engram.relations.superseded_by)
--    if (engram.status !== 'active') { nonActiveIds.add(engram.id); continue }
-+    if (engram.status === 'candidate') { nonActiveIds.add(engram.id); continue }
-     // NOT added to nonActiveIds: a draft is active, it is simply ungated for
-     // delivery. That set feeds spread_drops accounting for retired or
-     // unresolvable targets, and a pending-review engram is neither.
+-    if (engram.status !== 'active') return
++    if (engram.status === 'candidate') return // MUTANT: only candidates are held back; retired memories pass
+     // Visibility FIRST and once: an engram this injection cannot see is not a
+     // candidate for any slot, and no later step can revive it (R4).
+     if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return

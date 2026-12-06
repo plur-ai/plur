@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
+index a83c11b2..baba49fd 100644
+--- a/packages/core/src/sync.ts
++++ b/packages/core/src/sync.ts
+@@ -1015,7 +1015,7 @@ function renameLocalClashes(base: unknown[], ours: unknown[], theirs: unknown[])
+   const renames: IdRename[] = []
+   for (const r of ours) {
+     const id = idOf(r)
+-    if (typeof id !== 'string' || baseIds.has(id) || !theirsById.has(id)) continue
++    if (typeof id !== 'string' || baseIds.has(id) || theirsById.has(id)) continue // MUTANT: lost the negation; ids the other device also minted are skipped
+     if (sameEngramContent(theirsById.get(id), r)) continue
+     const to = freshDuplicateId(id, r, taken)
+     taken.add(to)

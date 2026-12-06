@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
+index a83c11b2..0e9689ea 100644
+--- a/packages/core/src/sync.ts
++++ b/packages/core/src/sync.ts
+@@ -393,7 +393,7 @@ function siblingKeep(pushedIds: Set<string>): (record: unknown) => boolean {
+     const text = JSON.stringify(record) ?? ''
+     const refs = text.match(ENGRAM_ID_TOKEN)
+     if (!refs) return true
+-    return refs.every(id => pushedIds.has(id))
++    return refs.some(id => pushedIds.has(id)) // MUTANT: one pushed memory is enough to keep the record
+   }
+ }
+ 

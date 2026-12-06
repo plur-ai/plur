@@ -1,12 +1,13 @@
 diff --git a/packages/core/src/plur/injection.ts b/packages/core/src/plur/injection.ts
+index 87b2cd78..ff1dc6a2 100644
 --- a/packages/core/src/plur/injection.ts
 +++ b/packages/core/src/plur/injection.ts
-@@ -328,7 +328,7 @@
-         // personal family. Deliberately independent of the `permitted`
-         // authorization filter above — grants never widen `options.scopes`.
-         grantedScopes: this._grantedScopes(),
--        maxTokens: budget,
-+        maxTokens: budget * 2, // MUTANT
-       },
-       engrams,
-       packs,
+@@ -815,7 +815,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
+     }
+     // Session context (W5) widens the search, not the intent: historical
+     // intent and the INJ-1 asked-word check read the user's own task.
+-    const ctx = { prompt: task, ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}), scope: options?.scope, grantedScopes: this._grantedScopes(), maxTokens: budget }
++    const ctx = { prompt: task, ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}), scope: options?.scope, grantedScopes: this._grantedScopes() } // MUTANT: the budget is not passed on, so the default applies
+     const pool: UnifiedPool = buildUnifiedPool(ctx, engrams, packs, config)
+     const limit = Math.max(0, config.recall_limit ?? UNIFIED_RECALL_LIMIT)
+     if (pool.candidates.length === 0) return packUnified(ctx, pool, [], config)

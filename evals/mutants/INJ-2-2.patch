@@ -1,12 +1,13 @@
-diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
---- a/packages/core/src/inject.ts
-+++ b/packages/core/src/inject.ts
-@@ -1088,7 +1088,7 @@
-   // what they leave (each still also capped by its own budget).
-   const remainingAfterSections = Math.max(0, maxTokens - directiveTokens)
-   const { selected: dip19Consider } = fillTokenBudget(
--    dip19Remainder, Math.min(DIP19_CONSIDER_BUDGET, remainingAfterSections),
-+    dip19Remainder, DIP19_CONSIDER_BUDGET, // MUTANT: consider pool budgeted on top of maxTokens
-   )
-   // Cap at DIP19_CONSIDER_MAX and correct token count
-   const dip19Pool = dip19Consider.slice(0, DIP19_CONSIDER_MAX)
+diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
+index 13df9558..084ee696 100644
+--- a/packages/core/src/inject-unified.ts
++++ b/packages/core/src/inject-unified.ts
+@@ -388,7 +388,7 @@ export function packUnified(
+       if (takenWords.some(t => isUnaskedTwin(words, t, promptWords))) continue
+       const scored = asScored(c.engram, c.fused)
+       const cost = estimateTokens(scored)
+-      if (used + cost > cap || spent + used + cost > maxTokens) continue
++      if (cost > cap || spent + cost > maxTokens) continue // MUTANT: each memory is checked alone, not the running total
+       selected.push(scored)
+       takenWords.push(words)
+       taken.add(c.engram.id)

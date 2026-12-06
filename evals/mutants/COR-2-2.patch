@@ -1,13 +1,14 @@
-diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
-index 8f0a33f2..56c490e4 100644
---- a/packages/core/src/inject.ts
-+++ b/packages/core/src/inject.ts
-@@ -917,7 +917,7 @@ export function selectAndSpread(
-     // Visibility BEFORE the map and the score (see isInjectVisible): nothing
-     // below — pinned exemption, embedding boost, spreading — may revive it.
-     if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) { scopeExcludedIds.add(engram.id); continue }
--    if (deliverable) deliverableIds.add(engram.id)
-+    deliverableIds.add(engram.id) // MUTANT: drafts and expired count as deliverable
-     if (!deliverable) continue
-     // Pins already in the context (include_pinned: false): not offered, and not
-     // reachable by spreading either.
+diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
+index 13df9558..b2daaaed 100644
+--- a/packages/core/src/inject-unified.ts
++++ b/packages/core/src/inject-unified.ts
+@@ -180,8 +180,8 @@ export function buildUnifiedPool(
+     // Visibility FIRST and once: an engram this injection cannot see is not a
+     // candidate for any slot, and no later step can revive it (R4).
+     if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return
++    deliverableIds.add(engram.id) // MUTANT: counted as deliverable before the draft and validity gates
+     if (skipForApproval(engram) || skipForValidity(engram, nowMs, expiryMode, graceDays)) return
+-    deliverableIds.add(engram.id)
+     visible.push(packName ? ({ ...engram, _pack: packName } as Engram) : engram)
+   }
+   for (const e of personalEngrams) admit(e)
