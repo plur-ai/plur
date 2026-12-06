@@ -63,6 +63,16 @@ export function resolveInstructions(env: NodeJS.ProcessEnv = process.env): strin
   return env.PLUR_INSTRUCTIONS === 'neutral' ? NEUTRAL_INSTRUCTIONS : INSTRUCTIONS
 }
 
+const NEUTRAL_DESCRIPTIONS: Record<string, string> = {
+  plur_session_start: 'Start a session: returns the saved notes relevant to a task, and a session id.',
+  plur_session_end: 'End a session: saves a summary and, in engram_suggestions, any corrections, preferences or conventions to keep from it.',
+}
+
+/** A tool's description for this server. Only PLUR_INSTRUCTIONS=neutral changes it. */
+export function toolDescription(tool: { name: string; description: string }, env: NodeJS.ProcessEnv = process.env): string {
+  return (env.PLUR_INSTRUCTIONS === 'neutral' && NEUTRAL_DESCRIPTIONS[tool.name]) || tool.description
+}
+
 export const INSTRUCTIONS = `PLUR is your persistent memory. Corrections, preferences, and conventions persist across sessions as engrams.
 
 PLUR is a GLOBAL tool — one MCP server, one engram store (~/.plur/), available in every project. Multi-project scoping uses domain/scope fields on engrams, not separate installations.
@@ -412,7 +422,7 @@ export async function createServer(plur?: Plur, options?: {
   server.setRequestHandler('tools/list', async () => ({
     tools: tools.map(t => ({
       name: t.name,
-      description: t.description,
+      description: toolDescription(t),
       inputSchema: t.inputSchema,
       ...(t.annotations && { annotations: t.annotations }),
     })),
