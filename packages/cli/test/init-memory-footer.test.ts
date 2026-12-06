@@ -7,7 +7,7 @@ import { builtCliPath } from './helpers/built-cli.js'
 import { isolatedHomeEnv } from './helpers/isolated-env.js'
 // The MCP installer writes the same file through the same core function; the
 // equivalence block below pins that both treat user text identically.
-import { installClaudeMd as mcpInstallClaudeMd } from '../../mcp/src/index.js'
+import { installClaudeMd as mcpInstallClaudeMd } from '../../mcp/src/init-lib.js'
 
 /**
  * The agent instructions `plur init` writes carry the memory-footer rule: end

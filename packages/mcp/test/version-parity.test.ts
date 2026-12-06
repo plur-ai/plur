@@ -8,7 +8,7 @@ import { VERSION as versionTs } from '../src/version.js'
  * audit finding 5): index.ts's VERSION drives the pinned MCP entry that
  * `plur-mcp init` PERSISTS into user configs — a missed bump there pins every
  * new install to the previous release with the suite still green. There is
- * ONE constant (src/version.ts); index.ts imports it, and this test pins both
+ * ONE constant (src/version.ts); index.ts and init-lib.ts import it, and this test pins both
  * the value and the import so a second literal cannot creep back in. Same
  * guard pattern as dsh's manifest test and the CLI's version-parity test.
  */
@@ -19,8 +19,8 @@ describe('mcp version parity', () => {
     expect(versionTs).toBe(pkg.version)
   })
 
-  it('index.ts (drives the persisted config pin) imports VERSION instead of repeating it', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'index.ts'), 'utf8')
+  it.each(['index.ts', 'init-lib.ts'])('%s imports VERSION instead of repeating it (init-lib.ts drives the persisted config pin)', (file) => {
+    const src = readFileSync(join(__dirname, '..', 'src', file), 'utf8')
     expect(src).toContain("import { VERSION } from './version.js'")
     expect(src).not.toMatch(/const VERSION = '/)
   })

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, linkSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { installHooks } from '../src/index.js'
+import { installHooks } from '../src/init-lib.js'
 
 /**
  * Security audit 2026-11-06 (hardening): `plur-mcp init` wrote

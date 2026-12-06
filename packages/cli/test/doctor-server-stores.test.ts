@@ -3,7 +3,7 @@ import { createServer, type Server } from 'http'
 import type { AddressInfo } from 'net'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { delimiter, join } from 'path'
 import { spawn } from 'child_process'
 import { builtCliPath } from './helpers/built-cli.js'
 import { isolatedHomeEnv } from './helpers/isolated-env.js'
@@ -32,8 +32,13 @@ beforeEach(async () => {
 })
 afterEach(async () => { vi.restoreAllMocks(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(home, { recursive: true, force: true }) })
 async function cli(args: string[], cwd = home) {
+  // `init --codex` registers the server through a codex on PATH; the host may
+  // have none (#1767). This one writes the entry `codex mcp add` would.
+  const bin = join(home, 'bin'); mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'codex'),
+    '#!/bin/sh\n[ "$1 $2" = "mcp add" ] && printf \'[mcp_servers.plur]\\ncommand = "plur-mcp"\\n\' > "$CODEX_HOME/config.toml"\nexit 0\n', { mode: 0o755 })
   const child = spawn(process.execPath, [builtCliPath(join(__dirname, '..')), ...args], {
-    cwd, env: { ...isolatedHomeEnv(home), PLUR_DISABLE_EMBEDDINGS: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd, env: { ...isolatedHomeEnv(home), PATH: `${bin}${delimiter}${process.env.PATH}`, PLUR_DISABLE_EMBEDDINGS: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
   })
   let stdout = '', stderr = ''; child.stdout.on('data', c => { stdout += c }); child.stderr.on('data', c => { stderr += c })
   const timer = setTimeout(() => child.kill(), 25000)

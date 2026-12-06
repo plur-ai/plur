@@ -19,7 +19,7 @@ import { defineConfig } from 'vitest/config'
 // report, so the suite gets slower at exactly the moment it should be fastest.
 // Serialising removes the contention instead of budgeting for it.
 //
-// The cost is bounded — these four files run one at a time while the rest of
+// The cost is bounded — these files run one at a time while the rest of
 // the CLI suite stays fully parallel — and the benefit is that a red suite
 // means something again. A known-flaky baseline is worse than a slow one:
 // today a real 55-test breakage was nearly attributed to the change under test
@@ -45,6 +45,19 @@ export const SPAWN_SUITES = [
   // 0.21.1 save deadline: spawns learn/forget/feedback against hanging, 401
   // and real-HTTP stubs, wall-clock timed, plus a 13k-engram store.
   'test/save-deadline-outbox.test.ts',
+  // 0.25.0: several CLI processes per test against the 5s default, and 1.5s to
+  // 3.7s per test in an ordinary CI run, so a busy machine fails them.
+  'test/adapter-remote-recall.test.ts',
+  'test/folder-ask-nonce-per-answer.test.ts',
+  'test/hook-folder-map.test.ts',
+  'test/hook-force-exit-lock.test.ts',
+  'test/hook-inject-trust.test.ts',
+  'test/init-user-settings-1467.test.ts',
+  'test/learn-provenance-flags.test.ts',
+  'test/remote-row-defaults.test.ts',
+  'test/remote.test.ts',
+  'test/rescope-enrich-plan.test.ts',
+  'test/team-id-roundtrip.test.ts',
 ]
 
 export default defineConfig({

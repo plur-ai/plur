@@ -129,7 +129,7 @@ upgraded in place only when the installed text is, line for line, one PLUR
 shipped (`packages/core/src/instruction-section.ts`). The shipped texts live in
 `packages/core/src/instruction-history.ts`. To change a section:
 
-1. Edit the text (`packages/cli/src/commands/init.ts`, `packages/mcp/src/index.ts`, `packages/claw/src/system-prompt.ts`).
+1. Edit the text (`packages/cli/src/commands/init.ts`, `packages/mcp/src/init-lib.ts`, `packages/claw/src/system-prompt.ts`).
 2. Bump the marker `plur-instructions-vN` in all of them together.
 3. Run `node scripts/extract-plur-section-history.mjs` and commit `instruction-history.ts` with the change.
 

@@ -31,10 +31,13 @@ describe('a team row with a broken gating field is dropped, not stripped into a 
 })
 
 describe('live team rows', () => {
-  afterEach(() => vi.unstubAllGlobals())
+  // The server's health state goes here, not into the home folder of whoever runs the tests.
+  let state: string
+  beforeEach(() => { state = mkdtempSync(join(tmpdir(), 'plur-live-rows-')) })
+  afterEach(() => { vi.unstubAllGlobals(); rmSync(state, { recursive: true, force: true }) })
   const live = async (rows: unknown[]) => {
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ engrams: rows, results: rows }), { status: 200, headers: { 'content-type': 'application/json' } }))
-    return (await remoteRecall([{ url: 'http://127.0.0.1:9', token: 't', scopes: [SCOPE], entries: [{ scope: SCOPE }] }], 'bell', { timeoutMs: 1000 })).engrams
+    return (await remoteRecall([{ url: 'http://127.0.0.1:9', token: 't', scopes: [SCOPE], entries: [{ scope: SCOPE }] }], 'bell', { timeoutMs: 1000, statePath: join(state, 'remote-health.json') })).engrams
   }
 
   it('a flat validity window is read as one', async () => {
