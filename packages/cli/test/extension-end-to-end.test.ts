@@ -137,6 +137,7 @@ describe('what the owner sees', () => {
     const saved = JSON.parse((await run(['extensions', 'run-jobs', '--json'], '', { PLUR_LLM_CMD: `${JSON.stringify(process.execPath)} -e "process.stdout.write('yes')"` })).out).jobs[0].answer.saved
     expect((await json('extensions', 'pending')).pending).toMatchObject([{ id: saved, held_by: 'router' }])
     expect((await json('doctor', '--no-handshake')).extensions).toMatchObject([{ name: 'router', state: 'approved', held: 1, hooks: expect.arrayContaining(['beforeWrite']), jobs: [{ name: 'nightly' }], checks: [{ check: 'source', status: 'warn', detail: 'source is slow' }], receipt: 'advice taken 3 of 4' }])
+    expect((await json('receipt', '--session', 's9')).extension_notes).toEqual({ router: 'advice taken 3 of 4 in s9' })
     for (const how of ['release', 'reject']) expect((await run(['extensions', how, saved], 'yes\n')).code).toBe(1)
     expect((await json('extensions', 'pending')).pending).toHaveLength(1)
   }, 90_000)
