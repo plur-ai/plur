@@ -623,6 +623,8 @@ anchors:
       - packages/core/test/owner-gate.test.ts::a nonce for another answer is refused
       - packages/core/test/owner-gate.test.ts::a nonce from another session is refused
       - "packages/core/test/owner-gate.test.ts::a nonce that was never issued is refused, also at a terminal: a given nonce must be valid"
+      - packages/cli/test/owner-gate-commands.test.ts::%s, with CLAUDECODE set and PLUR_ACTOR=owner, typing yes
+      - packages/mcp/test/owner-gate-no-mcp-path.test.ts::no tool source %s
   packages/core/src/owner-gate.ts#confirmOwner:
     kind: guarantee
     rule: >-

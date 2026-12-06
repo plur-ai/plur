@@ -22,6 +22,7 @@ import { tmpdir } from 'os'
 import { spawnSync } from 'child_process'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
+import { ownerShellEnv } from './owner-shell-env.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 const posix = process.platform !== 'win32'
@@ -62,7 +63,7 @@ function ptySet(args: string[], cwd: string, extraEnv: NodeJS.ProcessEnv = {}): 
   const r = spawnSync('python3', [
     '-c', 'import os,pty,sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))',
     'node', CLI, ...args,
-  ], { env: { ...env, COLUMNS: '400', ...extraEnv }, cwd, encoding: 'utf-8', timeout: 60_000, input: '' })
+  ], { env: { ...ownerShellEnv(env), COLUMNS: '400', ...extraEnv }, cwd, encoding: 'utf-8', timeout: 60_000, input: '' })
   return { status: r.status, out: (r.stdout ?? '') + (r.stderr ?? '') }
 }
 

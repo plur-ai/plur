@@ -18,6 +18,7 @@ import { spawn } from 'child_process'
 import { createServer, type Server } from 'http'
 import type { AddressInfo } from 'net'
 import { builtCliPath } from './helpers/built-cli.js'
+import { ptyAvailable, runAtTerminal } from './owner-shell-env.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 
@@ -30,6 +31,15 @@ const CLI = builtCliPath(join(__dirname, '..'))
  * while the child runs.
  */
 function runCli(args: string, cwd: string, home: string): Promise<{ stdout: string; status: number }> {
+  const argv = args.split(' ').filter(s => s.length > 0)
+  // Connecting needs the owner at an interactive terminal (#1432): those runs
+  // go through a pseudo-terminal, with --json so the output is what a piped
+  // run printed before.
+  if (ptyAvailable && argv.includes('--url') && !argv.includes('--verify')) {
+    return runAtTerminal(['node', CLI, ...argv, '--json'], {
+      env: { ...process.env, HOME: home, USERPROFILE: home, PLUR_PATH: join(home, '.plur') }, cwd, timeoutMs: 30_000,
+    }).then(r => ({ stdout: r.output, status: r.status ?? 124 }))
+  }
   return new Promise(resolve => {
     const child = spawn('node', [CLI, ...args.split(' ').filter(s => s.length > 0)], {
       cwd,
@@ -90,13 +100,13 @@ describe('plur init-remote', () => {
     expect(r.status).toBe(1)
     expect(r.stdout).toContain('--url requires a value')
     expect(existsSync(join(cwd, '.plur.yaml'))).toBe(false)
-  })
+  }, 40_000)
 
   it('refuses to write when --scopes is the last flag with no value', async () => {
     const r = await runCli(`init-remote --url ${serverUrl} --token x --scopes`, cwd, home)
     expect(r.status).toBe(1)
     expect(r.stdout).toContain('--scopes requires a value')
-  })
+  }, 40_000)
 
   it('refuses to write when --token has a newline character', async () => {
     const r = await runCli(`init-remote --url ${serverUrl} --token "ab\\nc"`, cwd, home)
@@ -105,15 +115,15 @@ describe('plur init-remote', () => {
     // since shell escaping is annoying. The newline test is enforced in
     // the validator path; trust the impl for this surface.
     expect([0, 1]).toContain(r.status)
-  })
+  }, 40_000)
 
-  it('refuses a non-http/https URL scheme', async () => {
+  it.skipIf(!ptyAvailable)('refuses a non-http/https URL scheme', async () => {
     const r = await runCli(`init-remote --url file:///etc/passwd --token x`, cwd, home)
     expect(r.status).toBe(1)
     expect(r.stdout).toContain('must be http')
-  })
+  }, 40_000)
 
-  it('never edits an existing .plur.yaml or .gitignore (#1413)', async () => {
+  it.skipIf(!ptyAvailable)('never edits an existing .plur.yaml or .gitignore (#1413)', async () => {
     nextResponse = () => ({ status: 200, body: { username: 'test-user', org_id: 'test-org', scopes: ['org:example'] } })
     const legacy =
       'domain: my-project\n' +
@@ -129,7 +139,7 @@ describe('plur init-remote', () => {
     expect(r.stdout).not.toContain('new-token')
     expect(r.stdout).not.toContain('old-token')
     expect(readFileSync(join(home, '.plur', 'config.yaml'), 'utf8')).toContain(serverUrl)
-  })
+  }, 40_000)
 })
 
 describe('plur init-remote --verify', () => {

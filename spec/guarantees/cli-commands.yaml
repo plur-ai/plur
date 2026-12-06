@@ -167,12 +167,6 @@ anchors:
       - >-
         packages/cli/test/save-deadline-outbox.test.ts::6: feedback --scope primary rates a local engram whose id also
         exists remotely
-  packages/cli/src/commands/folders.ts#nonceRequired:
-    kind: guarantee
-    rule: Unless both stdin and stdout are terminals, folders set/rm and trust are refused without a valid nonce.
-    tests:
-      - packages/cli/test/folders.test.ts::outside a terminal, set and rm without --nonce are refused
-      - packages/cli/test/folders.test.ts::only a TTY on both stdin and stdout skips the nonce
   packages/cli/src/commands/folders.ts#nonceSession:
     kind: guarantee
     rule: >-
@@ -182,6 +176,17 @@ anchors:
       - >-
         packages/cli/test/folder-not-now-session-flag.test.ts::--session that disagrees with PLUR_FOLDER_SESSION is
         refused
+  packages/cli/src/commands/folders.ts#requireOwnerForFolder:
+    kind: guarantee
+    rule: >-
+      Unless both stdin and stdout are terminals outside an agent session, folders set/rm and trust are refused without
+      a valid nonce, before the store is opened, so a refused run writes nothing.
+    tests:
+      - packages/cli/test/folders.test.ts::outside a terminal, set and rm without --nonce are refused
+      - packages/cli/test/folders.test.ts::only a TTY on both stdin and stdout skips the nonce
+      - packages/cli/test/owner-gate-commands.test.ts::%s
+      - packages/cli/test/owner-gate-commands.test.ts::a nonce that was never issued is refused and writes nothing
+      - "packages/cli/test/owner-gate-commands.test.ts::the \"yes\" command works from the agent's shell, and a second use is refused"
   packages/cli/src/commands/folders.ts#repair:
     kind: guarantee
     rule: >-
@@ -1124,6 +1129,29 @@ anchors:
       - >-
         packages/cli/test/remote.test.ts::connects: url store in config.yaml, folder mapped in folders.yaml, nothing in
         .plur.yaml
+  packages/cli/src/commands/remote.ts#mapNotWritable:
+    kind: guarantee
+    rule: >-
+      With a folders.yaml that is broken, plur remote stops before the server is asked and before a store is registered:
+      config.yaml and folders.yaml are unchanged and the message says so.
+    tests:
+      - >-
+        packages/cli/test/owner-gate-commands.test.ts::with a folders.yaml that cannot be written, config.yaml is
+        unchanged and the message says nothing was changed
+  packages/cli/src/commands/remote.ts#requireOwnerToConnect:
+    kind: guarantee
+    rule: >-
+      Connecting a folder with plur remote (or init-remote) is refused without the owner at an interactive terminal or
+      a nonce issued for this folder and its scope, before a token is read, a server is dialled or a file is written.
+    tests:
+      - >-
+        packages/cli/test/owner-gate-commands.test.ts::with no terminal it exits 1 and config.yaml and folders.yaml are
+        byte for byte as they were
+      - packages/cli/test/owner-gate-commands.test.ts::%s
+      - packages/cli/test/owner-gate-commands.test.ts::plur remote connects the folder
+      - packages/cli/test/owner-gate-commands.test.ts::the nonce for this folder and scope connects it once, from the agent's shell
+      - packages/cli/test/owner-gate-commands.test.ts::a nonce for another scope, another folder, or none at all, connects nothing
+      - packages/cli/test/owner-gate-commands.test.ts::a nonce cannot point a scope that has a store at another server
   packages/cli/src/commands/rerank-eval.ts#run:
     kind: guarantee
     rule: A harmful reranker verdict never disables reranking; it only exits 1.
