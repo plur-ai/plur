@@ -18,6 +18,15 @@
   **After upgrading:** `plur upload` lists such memories apart and skips them,
   and team saves that were already waiting in the queue are held and shown as
   needing action. Send them with the `--include-private` forms above.
+- **A credential is refused whichever way a memory is saved or changed.**
+  One check reads the statement and every other field on every path: new
+  saves, changes to a memory's text, batch saves, imports, meta memories,
+  merged statements, rewritten procedures, labels and shortened pins.
+  `allow_secrets: true` turns it off, on every path.
+- **Timeline summaries are checked for credentials.** `plur capture`,
+  `plur_capture`, the summary of `plur_session_end` and the failure text of
+  `plur_report_failure` are refused when they hold a credential, with the
+  same message as a save.
 
 ### Fixed
 
@@ -28,6 +37,17 @@
   event carries a hash answers "cannot verify".
 - **One forget removes a memory however many times it was saved**, through
   Claw's `/forget`, `claw forget` and the dsh `plur_forget` tool too.
+- **A statement that is empty once it is cleaned up is refused, not saved and
+  then lost.** `learn('\n')` used to write a row that the next load
+  quarantined. It now fails with "statement is empty after normalising", on
+  every path (#1005).
+- **A statement that mentions tool-call markup is stored whole.** The MCP
+  tools used to cut a statement at the first `<parameter name=` or
+  `</statement>` and report success. Only the real artifact is cut now (a
+  closing tag followed by the next parameter), and the cut is reported
+  (#1223).
+- **A NUL character in a memory no longer blocks delivery to a team store.**
+  It is written as the two characters `\0` when the memory is saved (#1630).
 
 ### Changes
 
@@ -38,6 +58,26 @@
   list returns nothing). Each broken rule is named, and the report lists the
   optional methods the store lacks with what core does instead. Core's
   in-memory, YAML, PGLite and Postgres stores run it in CI (#1916).
+- **A statement may be at most 4,096 bytes.** A longer one is refused when it
+  is saved or when a memory's text is changed, by every way of saving
+  including batch import, with an error that says to put the detail in the
+  rationale or the source. The limit counts UTF-8 bytes, not characters.
+  A longer memory already in your store still loads, is still found, and can
+  still be pinned or moved; only changing its text is held to the limit.
+  `plur ingest` stops with that error when a candidate is too long.
+- **One set of rules for what is stored.** Every save cleans text the same
+  way: composed Unicode form (so `café` is found however it was typed),
+  control characters removed, a statement kept to one line and trimmed. The
+  same input gives the same stored text whichever way it is saved, and an
+  import dry run reports exactly what the real run stores and refuses.
+- **Tools say what they repaired.** `plur_learn`, `plur_learn_batch` and
+  `plur_session_end` list each repair under `warnings` (for example "line
+  breaks replaced by spaces"). A warning never blocks the save.
+  `plur_session_end` checks every suggestion before it writes anything, and a
+  refused one is listed under `engrams_failed` with the real cause.
+- **A rewritten procedure that cannot be stored is an error.**
+  `reportFailure` and `plur_report_failure` fail with the reason when the
+  rewritten text is refused; the failure report itself is still recorded.
 
 ### Removed
 
