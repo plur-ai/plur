@@ -1,5 +1,5 @@
-import { spawnSync } from 'child_process'
-import { lstatSync, realpathSync } from 'fs'
+import { probeGit, samePath } from '@plur-ai/core'
+import { lstatSync } from 'fs'
 import { isAbsolute, join, relative } from 'path'
 
 /**
@@ -22,12 +22,7 @@ export function gitFileTracked(folder: string, file: string, timeout = 5000, opt
   // repository may itself commit), so a symlink on the way, or a path that
   // leaves the folder, gives no answer.
   if (!plainPathUnder(folder, file)) return null
-  // Git index/worktree/config overrides belong to the launching process,
-  // not necessarily the project whose file is being inspected.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')))
-  const options = { cwd: folder, env, encoding: 'utf8' as const, timeout, windowsHide: true }
-  // core.fsmonitor off: the inspected repository's config does not get to start a program here.
-  const git = (args: string[]) => spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], options)
+  const git = (args: string[]) => probeGit(folder, args, { timeout })
   const repo = git(['rev-parse', '--is-inside-work-tree'])
   if (repo.status !== 0 || repo.stdout?.trim() !== 'true') return null
   const result = git(['ls-files', '--error-unmatch', '--', file])
@@ -40,7 +35,7 @@ export function gitFileTracked(folder: string, file: string, timeout = 5000, opt
   const top = git(['rev-parse', '--show-toplevel'])
   if (top.status !== 0 || !top.stdout?.trim()) return null
   try {
-    return realpathSync(top.stdout.trim()) === realpathSync(folder) ? false : null
+    return samePath(top.stdout.trim(), folder) ? false : null
   } catch {
     return null
   }

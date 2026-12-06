@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'fs'
 import { dirname, join, resolve } from 'path'
-import { spawnSync } from 'child_process'
 import yaml from 'js-yaml'
+import { probeGit } from './git-probe.js'
 import { isSafeHost, normalizeEndpointUrl } from './store/remote-store.js'
 import type { DiscoveryStatus } from './server-discovery.js'
 
@@ -123,29 +123,11 @@ export function findGitRoot(dir: string): string | null {
   }
 }
 
-const REPO_LOCATION_VARS = new Set([
-  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX',
-])
-
-function defaultRunner(args: string[], cwd: string) {
-  return spawnSync('git', args, {
-    cwd,
-    // GIT_DIR and friends belong to the launching process, not the folder
-    // being inspected; inherited, they report another repository's origin.
-    // Config settings (GIT_CONFIG_*) are the user's and stay.
-    env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !REPO_LOCATION_VARS.has(key.toUpperCase()))),
-    encoding: 'utf8',
-    timeout: 2000,
-    windowsHide: true,
-  }) as { status: number | null; stdout: string; error?: NodeJS.ErrnoException }
-}
-
 export function readGitOrigin(dir: string, run?: GitRunner): OriginRead {
   const gitRoot = findGitRoot(dir)
   if (!gitRoot) return { kind: 'not-git' }
 
-  const runner = run ?? defaultRunner
+  const runner = run ?? ((args: string[], cwd: string) => probeGit(cwd, args))
   // `git config --get remote.origin.url` reads the stored value and does NOT
   // apply url.<base>.insteadOf rewrites (those only fire when git resolves a
   // remote for fetch/push).

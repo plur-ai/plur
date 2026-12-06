@@ -5,11 +5,11 @@
  * It is a plain file: a program running as the owner can write it. What is
  * checked here keeps out files that came from somewhere else.
  */
-import { spawnSync } from 'child_process'
 import { existsSync, lstatSync, realpathSync } from 'fs'
 import { dirname, join } from 'path'
 import yaml from 'js-yaml'
 import { atomicWrite } from '../atomic-write.js'
+import { probeGit } from '../git-probe.js'
 import { withLock } from '../file-lock.js'
 import { extensionNameProblem } from './names.js'
 import { PERMISSIONS, readPlainFile, type ExtensionPermission } from './package-tree.js'
@@ -49,9 +49,7 @@ function trackedByGit(file: string): boolean | null {
     if (up === dir) return false
     dir = up
   }
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('GIT_')))
-  const r = spawnSync('git', ['-c', 'core.fsmonitor=false', 'ls-files', '--error-unmatch', '--', 'extensions-approved.yaml'],
-    { cwd: dirname(realpathSync(file)), env, stdio: 'ignore', timeout: 5000, windowsHide: true })
+  const r = probeGit(dirname(realpathSync(file)), ['ls-files', '--error-unmatch', '--', 'extensions-approved.yaml'], { timeout: 5000 })
   return r.status === 0 ? true : r.status === 1 ? false : null
 }
 
