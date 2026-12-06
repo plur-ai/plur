@@ -348,7 +348,8 @@ const READ_PATHS: ReadPath[] = [
   },
   {
     id: 'mcp.plur_session_start', surface: 'mcp', role: 'give',
-    async read(h, q) { return mcpRead('plur_session_start', await h.mcp('plur_session_start', { task: q.query })) },
+    // The tool has no read scope; a session says what it works in with its default scope.
+    async read(h, q) { return mcpRead('plur_session_start', await h.mcp('plur_session_start', { task: q.query, ...(q.scope ? { default_scope: q.scope } : {}) })) },
   },
   {
     id: 'mcp.plur_similarity_search', surface: 'mcp', role: 'search',
@@ -377,7 +378,13 @@ const READ_PATHS: ReadPath[] = [
     async read(h, q) {
       const session = `eval-${Date.now()}-${Math.random().toString(36).slice(2)}`
       const r = cliOk('hook-inject', await h.cli(['hook-inject'], {
-        input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: session, prompt: q.query, cwd: h.workdir }),
+        // A prompt carries no scope. The one thing it can say is which agent it runs as
+        // (Claude Code's agent_type), so an `agent:<name>` scope travels as that name; any
+        // other scope would come from the folder map, which belongs to the eval.
+        input: JSON.stringify({
+          hook_event_name: 'UserPromptSubmit', session_id: session, prompt: q.query, cwd: h.workdir,
+          ...(q.scope?.startsWith('agent:') ? { agent_type: q.scope.slice('agent:'.length) } : {}),
+        }),
       }))
       const context = r.stdout.trim() ? String(json(r.stdout)?.hookSpecificOutput?.additionalContext ?? '') : ''
       return { ids: idsIn(context), text: context, raw: r.stdout }

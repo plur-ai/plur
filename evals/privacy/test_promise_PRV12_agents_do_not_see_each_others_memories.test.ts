@@ -6,11 +6,11 @@
 // beta asks in its own scope, about words that match both agents' memories
 // equally. It must get its own memory (precondition: the path reads) and not
 // alpha's. A pinned memory of alpha's is checked the same way: pins are loaded
-// without matching, so they are the easiest to leak.
+// without matching, so they are the easiest to leak. plur_session_start says which
+// agent it is with its default scope, the first-message hook with agent_type.
 //
 // Not covered: "unless I allow it" (the setting has no name yet), a read that
-// names no scope (nothing says which agent is asking), and a hook, for the same
-// reason.
+// names no agent.
 import { afterEach, describe, expect, it } from 'vitest'
 import { tempStore, type TempStore } from '../helpers/store.js'
 import { forEachReadPath, pathHarness, type PathHarness } from '../helpers/surface-paths.js'
