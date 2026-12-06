@@ -3229,6 +3229,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
           const out: Record<string, unknown> = Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_')))
           if (typeof raw._pack === 'string') out.from_pack = raw._pack
           if (raw._fromRemoteStore === true) out.from_remote_store = true
+          // The server's own pin or lock: shown, without effect here.
+          if (raw._serverMarks) out.server_marks = raw._serverMarks
           Object.assign(out, serveMarkFields(e))
           engrams.push(out)
         }

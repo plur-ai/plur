@@ -32,7 +32,7 @@ const REQUESTS: Record<string, (s: RemoteStore) => Promise<unknown>> = {
   count: s => s.count(),
   patch: s => s.patch(row.id, { pinned: true } as any),
 }
-const LOCAL = ['constructor', 'endpointUrl', 'assertToken', 'apiBase', 'ttlMs', 'fetchBounded', 'reshape', 'headers', 'save', 'capabilityKey', 'close']
+const LOCAL = ['constructor', 'endpointUrl', 'assertToken', 'apiBase', 'ttlMs', 'fetchBounded', 'reshape', 'rowFor', 'headers', 'save', 'capabilityKey', 'close']
 
 const dirs: string[] = []
 const home = (url: string): string => {

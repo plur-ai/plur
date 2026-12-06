@@ -16,7 +16,7 @@ import { join, dirname } from 'path'
 import { z } from 'zod'
 import type { Engram } from './schemas/engram.js'
 import { authenticatedFetch, RemoteConfigurationError, RemoteRequestError } from './store/authenticated-fetch.js'
-import { normalizeEndpointUrl, nestValidity, salvageRemoteRow, safeOrigin, readBodyCapped } from './store/remote-store.js'
+import { outOfScopeMessage, normalizeEndpointUrl, nestValidity, salvageRemoteRow, safeOrigin, readBodyCapped } from './store/remote-store.js'
 import { isScopeWithin, isSharedScope } from './scope-util.js'
 import { namespaceEngramId } from './engrams.js'
 import { logger } from './logger.js'
@@ -312,6 +312,8 @@ export interface RecallRemoteHostReport {
    *  only per-host attribution a caller gets. */
   ids: string[]
   detail?: string
+  /** Rows it sent from a scope it was not asked for; they were dropped. */
+  out_of_scope?: number
 }
 
 /**
@@ -346,6 +348,7 @@ export function buildRecallRemoteReport(outcomes: HostRecallOutcome[]): RecallRe
     count: o.count,
     ids: o.ids ?? [],
     ...(o.detail ? { detail: o.detail } : {}),
+    ...(o.out_of_scope ? { out_of_scope: o.out_of_scope } : {}),
   }))
   if (hosts.length === 0) return { state: 'not_dialed', hosts }
   return { state: hosts.find(h => h.state !== 'ok')?.state ?? 'ok', hosts }
@@ -366,6 +369,8 @@ export interface HostRecallOutcome {
   vector?: boolean
   /** Requested scope selectors the server silently narrowed away. */
   dropped_scopes?: string[]
+  /** Rows this host sent from a scope it was not asked for; they were dropped. */
+  out_of_scope?: number
   /** Bounded diagnostic detail (never server-controlled free text). */
   detail?: string
 }
@@ -843,6 +848,55 @@ export function stampStoreRow(e: Engram, storeScope: string): Engram {
   return cloned as unknown as Engram
 }
 
+/** What the server says about its row that carries no weight here; for display. */
+export interface ServerMarks { pinned?: true; pinned_tier?: string; commitment?: 'locked' }
+
+/** Links that hide or mark the memory they name. */
+const SERVER_LINKS = ['supersedes', 'superseded_by', 'conflicts'] as const
+
+/**
+ * A team server's row as it enters this machine's reads (live, cached, by id):
+ * stamped, and without the authority only the owner gives.
+ * - Its pin and lock move to `_serverMarks`; the row itself is an ordinary `decided` one.
+ * - Its replacement and conflict links name rows of its own store: a bare id in
+ *   them is the server's id, so it is put in the store's id form, which a
+ *   memory of another store does not have.
+ * The driver keeps the server's own values, which an update or a pin reads.
+ */
+export function admitServerRow(e: Engram, storeScope: string): Engram {
+  const out = stampStoreRow(e, storeScope) as unknown as Record<string, unknown>
+  const marks: ServerMarks = {
+    ...(out.pinned === true ? { pinned: true as const } : {}),
+    ...(out.pinned === true && typeof out.pinned_tier === 'string' ? { pinned_tier: out.pinned_tier } : {}),
+    ...(out.commitment === 'locked' ? { commitment: 'locked' as const } : {}),
+  }
+  for (const k of ['pinned', 'pinned_tier', 'pinned_priority', 'locked_at', 'locked_reason']) delete out[k]
+  if (out.commitment === 'locked') out.commitment = 'decided'
+  if (out.relations) {
+    const relations = { ...(out.relations as Record<string, unknown>) }
+    for (const k of SERVER_LINKS) {
+      const ids = relations[k]
+      if (Array.isArray(ids)) relations[k] = ids.map(id => namespaceEngramId(String(id), storeScope))
+    }
+    out.relations = relations
+  }
+  // Served by a url store. Set after the stamp, which drops `_`-prefixed keys the row ships.
+  out._fromRemoteStore = true
+  if (Object.keys(marks).length > 0) out._serverMarks = marks
+  return out as unknown as Engram
+}
+
+/** `rows` without the server rows whose id a row from this machine (in `rows` or `local`) already has. */
+export function withoutShadowingRows(rows: Engram[], local: readonly Engram[] = rows): Engram[] {
+  const fromServer = (e: Engram) => (e as { _fromRemoteStore?: unknown })._fromRemoteStore === true
+  const served = new Set<string>()
+  for (const e of rows) if (fromServer(e)) served.add(e.id)
+  if (served.size === 0) return rows
+  const taken = new Set<string>()
+  for (const e of local) if (served.has(e.id) && !fromServer(e)) taken.add(e.id)
+  return taken.size === 0 ? rows : rows.filter(e => !fromServer(e) || !taken.has(e.id))
+}
+
 /**
  * Validate, scope-guard and namespace one host's rows, and derive scores
  * (server score, else rank-mapped). Rows must fall within a DIALED scope;
@@ -855,7 +909,8 @@ function processHostRows(
   rawRows: unknown[],
   host: RemoteRecallHost,
   today: string,
-): { engrams: Engram[]; scores: Map<string, number> } {
+): { engrams: Engram[]; scores: Map<string, number>; outOfScope: number } {
+  let outOfScope = 0
   const dialed = new Set(host.scopes)
   const dialedEntries = host.entries.filter(e => dialed.has(e.scope))
   const accepted: Array<{ engram: Engram; serverScore: number | undefined }> = []
@@ -886,12 +941,10 @@ function processHostRows(
       : dialedEntries.find(en => isScopeWithin(e.scope, en.scope))
     if (!entry) {
       logger.debug(`[plur:remote-recall] ${safeOrigin(host.url)} row ${e.id} outside dialed scopes (${e.scope}) — dropped`)
+      outOfScope++
       continue
     }
-    const cloned = stampStoreRow(e, entry.scope) as any
-    // Served by a url store (see the same marker in `_loadSecondaryAndPacks`).
-    // Set after the stamp, which drops `_`-prefixed keys the row ships.
-    cloned._fromRemoteStore = true
+    const cloned = admitServerRow(e, entry.scope) as any
     // The injection scorer iterates `tags` unguarded — a row without them
     // must not throw at scoring time.
     if (!Array.isArray(cloned.tags)) cloned.tags = []
@@ -927,7 +980,8 @@ function processHostRows(
     scores.set(engram.id, serverScore ?? (n - i) / n)
     engrams.push(engram)
   }
-  return { engrams, scores }
+  if (outOfScope > 0) logger.warning(outOfScopeMessage(host.url, outOfScope))
+  return { engrams, scores, outOfScope }
 }
 
 function parseRetryAfterMs(header: string | null, now: number): number | null {
@@ -1193,6 +1247,7 @@ export async function remoteRecall(
         ...(envelope.data.mode ? { mode: envelope.data.mode } : {}),
         ...(typeof envelope.data.vector === 'boolean' ? { vector: envelope.data.vector } : {}),
         ...(dropped && dropped.length > 0 ? { dropped_scopes: dropped } : {}),
+        ...(rows.outOfScope > 0 ? { out_of_scope: rows.outOfScope } : {}),
       }, rows)
     } catch (err) {
       if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError) {

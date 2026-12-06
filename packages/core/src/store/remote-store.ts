@@ -4,6 +4,7 @@ import { logger } from '../logger.js'
 import { normalizeEngramInput } from '../normalize-engram.js'
 import { ScopeMetadataSchema, type ScopeMetadata } from '../schemas/scope-metadata.js'
 import type { ScopeSource } from '../scope-routing.js'
+import { isScopeWithin } from '../scope-util.js'
 import { redactToken } from '../redact-token.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import { authenticatedFetch, RemoteConfigurationError, RemoteRequestError, safeOrigin } from './authenticated-fetch.js'
@@ -303,6 +304,10 @@ interface BoundedResponse {
   /** A non-2xx body's `error` code and `id`, read from the raw body. */
   readonly code?: string
   readonly errorId?: string
+}
+
+export function outOfScopeMessage(url: string, rows: number): string {
+  return `[plur:remote-store] ${safeOrigin(url)} sent ${rows} row(s) outside the scopes asked for — DROPPED.`
 }
 
 /** A server-assigned engram id this client accepts. */
@@ -632,7 +637,11 @@ export class RemoteStore {
     private readonly url: string,    // e.g. https://plur.example.com/sse — but we hit /api/v1
     private readonly token: string,
     private readonly scope: string,  // narrow listing on the server side
-    private readonly opts: { ttlMs?: number; tokenEnv?: string } = {},
+    private readonly opts: {
+      ttlMs?: number; tokenEnv?: string
+      /** Is this one of the scopes configured for the token? Asked about a row fetched by id. Absent: any. */
+      acceptsScope?: (scope: string) => boolean
+    } = {},
   ) {}
 
   /** The configured endpoint url — the key the per-host health state uses
@@ -791,6 +800,15 @@ export class RemoteStore {
       }
     }
     return out as unknown as Engram
+  }
+
+  /** One row the server sent for `id`: usable, that row, and of a scope this token is configured for; else null. */
+  private rowFor(id: string, raw: unknown): Engram | null {
+    const row = this.reshape(raw as { id?: unknown; scope?: unknown; status?: unknown; data?: unknown })
+    if (!row || row.id !== id) return null
+    if (row.scope === 'global' || !this.opts.acceptsScope || this.opts.acceptsScope(row.scope)) return row
+    logger.warning(outOfScopeMessage(this.url, 1))
+    return null
   }
 
   private headers(extra: Record<string, string> = {}): Record<string, string> {
@@ -984,6 +1002,7 @@ export class RemoteStore {
       try {
         // Page through results — the server caps at 200/page.
         const all: Engram[] = []
+        let outOfScope = 0
         let offset = 0
         const limit = 200
         const maxPages = 50  // hard cap to avoid runaway loops
@@ -1066,7 +1085,8 @@ export class RemoteStore {
             // — the engram contents live in row.data. Reshape + validate; drop malformed.
             for (const row of rows) {
               const e = row && typeof row === 'object' ? this.reshape(row) : null
-              if (e) all.push(e)
+              if (e && e.scope !== 'global' && !isScopeWithin(e.scope, this.scope)) outOfScope++
+              else if (e) all.push(e)
             }
             const total = typeof page.total_count === 'number' ? page.total_count : Infinity
             if (all.length >= total || rows.length < limit) {
@@ -1078,6 +1098,7 @@ export class RemoteStore {
             clearTimeout(t)
           }
         }
+        if (outOfScope > 0) logger.warning(outOfScopeMessage(this.url, outOfScope))
         if (paginationComplete) {
           this.cache = { ts: Date.now(), engrams: all }
           return all
@@ -1198,7 +1219,7 @@ export class RemoteStore {
       if (!r.ok) return null
       // An unparseable 2xx body arrives as `undefined` rather than throwing.
       if (r.json === undefined) return null
-      return this.reshape(r.json as any)
+      return this.rowFor(id, r.json)
     } catch {
       return null
     }
@@ -1265,8 +1286,7 @@ export class RemoteStore {
     if (!r.ok) return 'unknown'
     const row = r.json ?? null
     if (row === null) return 'unknown'
-    return this.reshape(row as { id?: unknown; scope?: unknown; status?: unknown; data?: unknown })
-      ? 'owned' : 'absent'
+    return this.rowFor(id, row) ? 'owned' : 'absent'
   }
 
   /**
@@ -1374,7 +1394,7 @@ export class RemoteStore {
     // Server returns {engram: {id, scope, status, data: {...}, ...}}; reshape
     // to top-level Engram (same as load() does for rows[]).
     const body = (r.json ?? null) as { engram?: { id: string; scope: string; status: string; data?: any } } | null
-    const reshaped = body?.engram ? this.reshape(body.engram) : null
+    const reshaped = body?.engram ? this.rowFor(id, body.engram) : null
     if (reshaped) return reshaped
     // 2xx but the echoed row was missing or failed validation. Returning
     // null here would be indistinguishable from the 404 above — callers would
