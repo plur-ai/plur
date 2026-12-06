@@ -15,6 +15,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { withAsyncLock } from '../src/store/async-lock.js'
 import { withLock } from '../src/file-lock.js'
+import { getSyncStatus } from '../src/sync.js'
 
 const SRC = join(__dirname, '..', 'src')
 const OLD = join(__dirname, 'fixtures', 'lock-0.24.1')
@@ -281,6 +282,18 @@ describe('side effects', () => {
     expect(r.stderr).not.toMatch(/SQLite/)
     expect(r.stderr).toMatch(/another warning still shows/)
   }, 30_000)
+
+  it('lock databases do not make a synced store look changed, even with a .gitignore from before 0.25', () => {
+    const git = (...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: dir })
+    git('init')
+    writeFileSync(join(dir, '.gitignore'), 'config.yaml\n')
+    git('add', '.gitignore')
+    git('commit', '-m', 'x')
+    withLock(file, () => {})
+    expect(getSyncStatus(dir).dirty).toBe(false)
+    writeFileSync(file, 'engrams: []\n')
+    expect(getSyncStatus(dir).dirty).toBe(true)
+  })
 
   it('the lock database stays empty, and no journal is left by a kill', async () => {
     const c = holder(null)

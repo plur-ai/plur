@@ -85,6 +85,20 @@ describe('concurrent use in one process (#709)', () => {
     for (const r of rows) expect(r.scope).toBe(Number(/fact (\d+)/.exec(r.statement)![1]) % 2 ? 'project:odd' : 'project:even')
   })
 
+  it('an entry registered while another registration is being decided is kept', () => {
+    const a = new Plur({ path: dir }), b = new Plur({ path: dir })
+    // `b` registers after `a` has read the stores and before it writes.
+    const decide = (a as any)._pinDecisionFor.bind(a)
+    let done = false
+    ;(a as any)._pinDecisionFor = (actor: unknown) => {
+      if (!done) { done = true; b.addStore(join(dir, 'b.yaml'), 'project:b') }
+      return decide(actor)
+    }
+    a.addStore(join(dir, 'a.yaml'), 'project:a')
+    const cfg = yaml.load(readFileSync(join(dir, 'config.yaml'), 'utf8')) as { stores: { scope: string }[] }
+    expect(cfg.stores.map(s => s.scope).sort()).toEqual(['project:a', 'project:b'])
+  })
+
   it('processes constructing Plur and registering stores at once keep every entry in config.yaml', async () => {
     const codes = await Promise.all(Array.from({ length: 6 }, (_, n) => new Promise(r => spawn(process.execPath, ['--import', TSX, '--input-type=module', '-e', `
       import { Plur } from ${JSON.stringify(INDEX)}
