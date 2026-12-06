@@ -15,7 +15,7 @@ import { escapedText, plurCommand } from './shell.js'
 import { effectiveVisibility } from './visibility.js'
 import {
     GIT_COMMAND_TIMEOUT_MS,
-    heartbeatHeldLocks
+    assertLocksHeld, LockLostError
 } from './store/async-lock.js'
 
 
@@ -128,7 +128,7 @@ function git(args: string[], cwd: string): string {
   // A git command blocks the event loop for up to its 30 s timeout, so a lock
   // held around sync (Plur.sync holds the store lock) cannot heartbeat from a
   // timer. Touch it here, before each command.
-  heartbeatHeldLocks()
+  assertLocksHeld()
   // Node's default output limit is 1 MB, and `git show` prints whole store files.
   return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS, maxBuffer: 1 << 30 }).trim()
 }
@@ -136,7 +136,8 @@ function git(args: string[], cwd: string): string {
 function gitSafe(args: string[], cwd: string): string | null {
   try {
     return git(args, cwd)
-  } catch {
+  } catch (err) {
+    if (err instanceof LockLostError) throw err
     return null
   }
 }
@@ -963,8 +964,8 @@ const LOOSE_LIMIT_KIB = 100 * 1024
 export function repackIfLarge(root: string, limitKiB = LOOSE_LIMIT_KIB): boolean {
   const size = /^size: (\d+)$/m.exec(gitSafe(['count-objects', '-v'], root) ?? '')
   if (!size || Number(size[1]) <= limitKiB) return false
-  heartbeatHeldLocks()
   try {
+    assertLocksHeld()
     const opts = { cwd: root, timeout: 10 * 60_000, stdio: 'ignore' as const }
     execFileSync('git', ['repack', '-d', '-q'], opts)
     execFileSync('git', ['prune', '--expire=1.hour.ago'], opts)
@@ -1369,7 +1370,7 @@ export class SyncSharedHistoryError extends Error {
 
 /** A git object's content, whatever its size, untrimmed. */
 function gitRaw(args: string[], cwd: string): string {
-  heartbeatHeldLocks()
+  assertLocksHeld()
   return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS, maxBuffer: 1 << 30 })
 }
 

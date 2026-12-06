@@ -526,8 +526,9 @@ export class HookOperation {
         continue
       }
       this.runner._log.warning(`[plur] ${out.reason}`)
-      // A late afterServe was awaited for its data, so the caller is told it returned nothing.
-      if (out.late && hook === 'afterServe') this.report.add('skipped', { extension: reg.name, hook, reason: out.reason })
+      // An afterServe is awaited for its data, so the caller is told it returned
+      // nothing. The others run after the answer; the receipt counts their failures.
+      if (hook === 'afterServe') this.report.add('skipped', { extension: reg.name, hook, reason: out.reason })
     }
   }
 

@@ -11,7 +11,7 @@
  */
 import { RemoteConfigurationError } from './store/authenticated-fetch.js'
 import {
-  PrivateEngramNotSentError, RemoteAbortedError, RemoteHttpError, RemoteProtocolError, RemoteRequestError,
+  FileStoreEngramNotSentError, PrivateEngramNotSentError, RemoteAbortedError, RemoteHttpError, RemoteProtocolError, RemoteRequestError,
   RemoteTimeoutError, TokenEnvUnsetError,
 } from './store/remote-store.js'
 
@@ -44,6 +44,16 @@ export interface RemoteFailure {
   kind: RemoteFailureKind
   status?: number
   code?: string
+  /** No connection was made. */
+  notSent?: true
+}
+
+const NO_CONNECTION: ReadonlySet<unknown> = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT'])
+
+/** May the server have stored the write? Not when nothing reached it, and not when it answered that it did not take the request. */
+export function mayHaveStored(failure: RemoteFailure): boolean {
+  return FAILURE_POLICY[failure.kind].outcomeUnknown === true && !failure.notSent
+    && failure.kind !== 'rate_limit' && failure.status !== 503
 }
 
 export interface FailurePolicy {
@@ -74,7 +84,7 @@ export const FAILURE_POLICY: Readonly<Record<RemoteFailureKind, FailurePolicy>> 
   protocol: { state: 'retrying', breaker: false, perWrite: true, outcomeUnknown: true, reason_code: 'server_error' },
 }
 
-/** Consecutive `perWrite` failures after which a queued write needs a person. */
+/** `perWrite` failures after which a queued write needs a person. */
 export const PER_WRITE_FAILURE_LIMIT = 5
 const PER_WRITE_BACKOFF_MS = 60_000
 
@@ -102,8 +112,10 @@ export function classifyRemoteFailure(err: unknown): RemoteFailure {
   if (err instanceof RemoteAbortedError) return { kind: 'cut' }
   if (err instanceof RemoteTimeoutError) return { kind: 'timeout' }
   if (err instanceof RemoteProtocolError) return { kind: 'protocol' }
-  if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError || err instanceof TokenEnvUnsetError || err instanceof PrivateEngramNotSentError) return { kind: 'local' }
-  return { kind: 'transport' }
+  if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError || err instanceof TokenEnvUnsetError || err instanceof PrivateEngramNotSentError || err instanceof FileStoreEngramNotSentError) return { kind: 'local' }
+  const cause = (err as { cause?: { code?: unknown; errors?: Array<{ code?: unknown }> } } | null)?.cause
+  const codes = cause?.errors?.map(e => e.code) ?? [cause?.code]
+  return { kind: 'transport', ...(codes.length > 0 && codes.every(c => NO_CONNECTION.has(c)) ? { notSent: true as const } : {}) }
 }
 
 /** The server refused the credential or the access it gives (401, 403). */
@@ -115,13 +127,14 @@ export function isAuthFailure(failure: RemoteFailure): boolean {
 export interface FailureRecord {
   last_status?: number
   last_failure?: RemoteFailureKind
-  /** Consecutive `perWrite` failures. */
+  /** `perWrite` failures since the last clear answer. One that got no answer in between does not restart the count. */
   write_failures?: number
 }
 
 /** Record `failure` on a queue entry, replacing whatever the attempt before it left. */
 export function recordFailure(entry: FailureRecord, failure: RemoteFailure): void {
-  const failures = FAILURE_POLICY[failure.kind].perWrite ? (entry.write_failures ?? 0) + 1 : undefined
+  const policy = FAILURE_POLICY[failure.kind]
+  const failures = policy.perWrite ? (entry.write_failures ?? 0) + 1 : policy.state === 'retrying' ? entry.write_failures : undefined
   delete entry.last_status
   delete entry.last_failure
   delete entry.write_failures

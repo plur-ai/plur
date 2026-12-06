@@ -64,8 +64,8 @@ export function withLock<T>(
           `${lock.holder ? ` (held by ${lock.holder})` : ''}`)
     }
     // Heartbeat while held. `fn` is synchronous, so the timer only
-    // fires if it yields; the synchronous touch points (heartbeatHeldLocks, called
-    // before every git command) cover long blocking work.
+    // fires if it yields; the synchronous touch points (before every git command,
+    // store load and file replacement) cover long blocking work.
     stopHeartbeat = startHeartbeat(lock.lockPath, lock.token, staleThreshold)
     return fn()
   } finally {
