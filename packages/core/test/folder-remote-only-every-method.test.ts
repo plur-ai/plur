@@ -211,6 +211,7 @@ describe('every public Plur method in a remote-only folder', () => {
       addRemoteStore: /fetch|connect|ECONNREFUSED|reach|token|failed/i, // points at a closed port on purpose
       registerScope: /not|unknown|authori|scope/i, // the stub /me does not grant that scope
       reportFailure: /not found/i, // the personal row it names is invisible here — the point of the test
+      callExtension: /not running here/, // no extension is installed in this fixture
       notNowFolder: /nonce/i, // no such nonce was issued: refused before anything is written
     }
     // These must be REFUSED in the folder (with the arguments above: a personal
