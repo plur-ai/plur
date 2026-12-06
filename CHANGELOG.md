@@ -34,8 +34,8 @@
   `http://` to another machine is no longer contacted, on any path (reading,
   saving, sign-in, health checks); `http://localhost` still works. The entry
   and its queued saves are kept and shown as needing action. **After
-  upgrading:** change such a url to `https://` in `config.yaml`, then run
-  `plur outbox --flush`.
+  upgrading:** change such a url to `https://` in `config.yaml`; the next
+  session start sends what was queued.
 - **A redirect is reported, not followed.** If a server answers with a
   redirect, PLUR names the new address and leaves it to you to change the url.
 - **A server's pins and locks have no effect on your machine.** A memory
@@ -49,6 +49,15 @@
   a local one is left out.
 - **Given memories say when they are not your own.** A memory from a team
   server or a pack is marked so beside its scope in the injected text.
+- **Which repositories a team server may take saves from is fixed when you
+  sign in.** `plur login` shows the git host and groups and records them. Later
+  answers from the server can add repositories in those groups, not another
+  group or host. Anything else is ignored and shown by `plur status` and
+  `plur doctor`; `plur scopes accept`, in a terminal, accepts it. The same goes
+  for routing a save without a scope to a scope the server added later; naming
+  that scope still works. What `config.yaml` holds today counts as accepted.
+  If the server did not know your scopes yet at sign-in, run
+  `plur scopes accept` once it does.
 - **Memories from a scope that was not asked for are dropped**, with a warning
   that counts them.
 - **A tool's config file that holds a key is made owner-only** when

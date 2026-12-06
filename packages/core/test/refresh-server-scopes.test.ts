@@ -173,7 +173,7 @@ describe('refreshServerScopes — what it never touches', () => {
   it('enterprise.hello_engram_id is untouched by a refresh', async () => {
     seed(serverEntry())
     await plur.refreshServerScopes()
-    expect(rawConfig().stores[0].enterprise).toEqual({ hello_engram_id: 'ENG-1' })
+    expect(rawConfig().stores[0].enterprise).toMatchObject({ hello_engram_id: 'ENG-1' })
   })
 
   it('a hand-registered scope /me does not list stays, pinned, with a warning', async () => {

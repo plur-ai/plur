@@ -14,6 +14,8 @@ import { isSafeScopeName, safeOrigin, withCompatScope } from '../store-expand.js
 import type { MeResponse } from '../store/remote-store.js'
 import { classifyRemoteFailure, isAuthFailure } from '../remote-failure.js'
 import { normalizeEndpointUrl, RemoteHttpError, RemoteStore, tokenEnvUnsetMessage } from '../store/remote-store.js'
+import { checkOwnerTerminal } from '../owner-gate.js'
+import { acceptedClaims, heldClaims, withAccepted, type HeldServerClaims } from '../server-claims.js'
 import { RemoteConfigurationError, RemoteRequestError } from '../store/authenticated-fetch.js'
 import { checkStoreWrite, StoreWriteConflictError, type StoreWriteAuthority } from '../store-additions.js'
 import { type PinActor, PinDeniedError } from '../pin-policy.js'
@@ -106,7 +108,7 @@ export interface DiscoveryMethods {
   /**
    * Refresh server entries (`scopes` + `enterprise`) from `GET /api/v1/me` into config.yaml,
    * in parallel. {@link acceptDiscoveredScopes} decides: a failed or degraded answer never
-   * replaces a non-empty cache. Never writes `enterprise`/`pinned_scopes`; `scope_settings`
+   * replaces a non-empty cache. Never writes `pinned_scopes`, and of `enterprise` only `accepted` (server-claims.ts); `scope_settings`
    * only via {@link persistScopeMetadata}. Timestamp-only changes are written at most daily;
    * raw read-modify-write under the config lock, keeping unknown keys.
    */
@@ -114,6 +116,13 @@ export interface DiscoveryMethods {
   _serverDiscoveryEndpoints(): Map<string, { url: string; status?: string; checked_at?: string }>
 
   refreshServerScopes(opts?: { url?: string; timeoutMs?: number; onConfigWrite?: (before: string | null, after: string) => void }): Promise<ServerDiscoveryOutcome[]>
+
+  /** What team servers claim beyond what the owner accepted at sign-in (server-claims.ts). Reads config.yaml only.
+   *  `scopes` is filled only where unscoped saves may be routed to a shared scope at all. */
+  heldServerClaims(): HeldServerClaims[]
+
+  /** Accept exactly the claims the owner was shown. The caller runs the owner check (owner-gate.ts). */
+  acceptServerClaims(shown: readonly HeldServerClaims[]): void
 
   /** The raw `stores` array of config.yaml as on disk ([] when absent or unreadable). */
   /** @internal */
@@ -493,6 +502,9 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
   async refreshServerScopes(opts?: { url?: string; timeoutMs?: number; onConfigWrite?: (before: string | null, after: string) => void }): Promise<ServerDiscoveryOutcome[]> {
     const timeoutMs = opts?.timeoutMs ?? 5000
     this.reloadConfigIfChanged()
+    // A registration on this instance is followed by its own refresh; one answer each.
+    const signedIn = new Set(this._signedInServers)
+    this._signedInServers.clear()
     const wanted = opts?.url ? normalizeEndpointUrl(opts.url) : undefined
     const servers = this._readRawStores()
       .filter(isEnterpriseServerEntry)
@@ -600,6 +612,15 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         } else {
           next = { ...entry, discovery: { ...oldDiscovery, status: decision.status, checked_at: now } }
         }
+        if (decision.replaceCache) {
+          // The record comes from the entry as it was before this answer. The
+          // sign-in's own answer is added to it: the first one, or a later
+          // sign-in with the owner at a terminal.
+          const had = acceptedClaims(entry)
+          const take = signedIn.has(key) && decision.status === 'ok' && me
+            && (had.at === undefined || checkOwnerTerminal({ what: 'Signing in' }).ok)
+          next = withAccepted(next, had, take ? { host: me!.gitlab_host, paths: me!.project_paths, scopes: decision.scopes, at: now } : undefined)
+        }
         if (discoveryChanged(entry, next, decision.replaceCache ? 'discovered_at' : 'checked_at', Date.now())) {
           rawStores[idx] = next
           changed = true
@@ -617,6 +638,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         outcomes.push({
           url, status: decision.status, applied: decision.replaceCache, scopes: decision.scopes,
           rejected: decision.rejected, pinned_unlisted,
+          ...(decision.replaceCache ? { accepted: acceptedClaims(next) } : {}),
           ...(me?.username ? { username: me.username } : {}),
           ...(error ? { error: error.message } : {}),
         })
@@ -641,6 +663,34 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     }
     if (metadata.length) this.persistScopeMetadata(metadata, opts?.onConfigWrite)
     return outcomes
+  },
+
+  heldServerClaims(): HeldServerClaims[] {
+    const auto = this.config.auto_route_scope !== false && this.config.scope_routing?.allow_shared_auto_route === true
+    return heldClaims(this._readRawStores())
+      .map(({ url: _url, ...h }) => (auto ? h : { ...h, scopes: [] }))
+      .filter(h => h.scopes.length > 0 || Object.keys(h.paths).length > 0)
+  },
+
+  acceptServerClaims(shown: readonly HeldServerClaims[]): void {
+    const at = this._now().toISOString()
+    this._updateRawStores(rawStores => {
+      let changed = false
+      for (const now of heldClaims(rawStores)) {
+        const s = shown.find(x => x.server === now.server)
+        if (!s) continue
+        // Only what was shown and is still claimed: the same host, path by path.
+        const paths = s.git_host === now.git_host
+          ? Object.fromEntries(Object.entries(now.paths).filter(([scope, p]) => s.paths[scope] === p)) : {}
+        const scopes = now.scopes.filter(x => s.scopes.includes(x))
+        if (Object.keys(paths).length === 0 && scopes.length === 0) continue
+        const i = rawStores.findIndex(r => isPlainObject(r) && r.url === now.url && isPlainObject(r.enterprise))
+        const entry = rawStores[i] as Record<string, unknown>
+        rawStores[i] = withAccepted(entry, acceptedClaims(entry), { ...(Object.keys(paths).length ? { host: now.git_host } : {}), paths, scopes, at })
+        changed = true
+      }
+      return changed
+    }, { kind: 'metadata' })
   },
 
   _readRawStores(strict = false): unknown[] {

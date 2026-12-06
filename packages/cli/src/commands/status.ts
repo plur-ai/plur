@@ -1,6 +1,6 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.js'
-import { describeNeedsAction, describeHeld, type StoreHealth } from '@plur-ai/core'
+import { describeHeldClaims, describeNeedsAction, describeHeld, type StoreHealth } from '@plur-ai/core'
 
 export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
   // Pure query — a read-only engine guarantees no lazy write side-effects.
@@ -59,6 +59,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     for (const line of describeHeld({ pending: 0, retrying: 0, needs_action: 0, scopes: [], held: result.outbox_held })) {
       outputText(`  ⚠️  ${line}`)
     }
+    for (const line of describeHeldClaims(result.held_server_claims ?? [])) outputText(`  ⚠️  ${line}`)
     // Discoverability, not decoration: the dashboard is on-demand by design
     // (it serves the whole store with no auth, so nothing auto-starts it),
     // which means the one place a user learns it exists is a hint like this.

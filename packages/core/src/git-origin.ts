@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'path'
 import { spawnSync } from 'child_process'
 import yaml from 'js-yaml'
 import { isSafeHost, normalizeEndpointUrl } from './store/remote-store.js'
+import { acceptedGitClaims } from './server-claims.js'
 import type { DiscoveryStatus } from './server-discovery.js'
 
 export interface ParsedRemote {
@@ -329,13 +330,11 @@ export function loadGitScopeSources(plurRoot: string): GitScopeSource[] {
     if (!isPlainObject(e) || typeof e.url !== 'string' || !isPlainObject(e.enterprise)) continue
     const server = httpEndpoint(e.url)
     const d = isPlainObject(e.discovery) ? e.discovery : {}
-    const project_paths: Record<string, string> = {}
-    if (isPlainObject(d.project_paths)) {
-      for (const [k, v] of Object.entries(d.project_paths)) if (typeof v === 'string') project_paths[k] = v
-    }
+    // Only what the owner accepted at sign-in: a later answer cannot add a host or group.
+    const { gitlab_host, project_paths } = acceptedGitClaims(e)
     const src: GitScopeSource = {
       server: server ?? '',
-      gitlab_host: typeof d.gitlab_host === 'string' && isSafeHost(d.gitlab_host) ? d.gitlab_host : null,
+      gitlab_host: gitlab_host !== null && isSafeHost(gitlab_host) ? gitlab_host : null,
       status: typeof d.status === 'string' && DISCOVERY_STATUSES.includes(d.status) ? d.status as DiscoveryStatus : 'never',
       scopes: server !== null && Array.isArray(e.scopes) ? e.scopes.filter((x): x is string => typeof x === 'string') : [],
       project_paths,

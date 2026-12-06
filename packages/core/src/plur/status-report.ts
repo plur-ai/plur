@@ -467,6 +467,10 @@ Generate an improved version of the procedure that prevents this failure. Return
           ...(this.outboxFileProblem() ? { outbox_file_problem: this.outboxFileProblem() } : {}),
         }
       })()),
+      ...(() => {
+        const held = this.heldServerClaims()
+        return held.length ? { held_server_claims: held } : {}
+      })(),
       history_events: readOr('history', () => countInjectionEvents(this.paths.root), undefined as any),
       ...(this._lastIndexError ? { index_error: this._lastIndexError } : {}),
       ...(Object.keys(storeErrors).length > 0 ? { store_errors: storeErrors } : {}),

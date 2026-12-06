@@ -311,6 +311,7 @@ export { hashStoreFile, verifyChain, type BreakReason, type ChainBreak, type Cha
  * that hold a secret (the installer's backups and key file reuse them).
  */
 export { writeConfigFile } from './config-file.js'
+export { describeHeldClaims, type HeldServerClaims } from './server-claims.js'
 export { credentialFileMode } from './credential-mode.js'
 export { offlineByEnv, offlineInferred, offlineNow, updateCheckDisabledByEnv } from './offline.js'
 export { checkOwnerOnly, currentWindowsAccount, currentWindowsSid, defaultOwnerOnlyExec, protectOwnerOnly, windowsSystemRoot, windowsSystemTool, type OwnerOnlyCheck, type OwnerOnlyExec, type OwnerOnlyOptions, type OwnerOnlyResult } from './owner-only.js'
@@ -595,6 +596,8 @@ export class Plur {
    * when the instance starts. Unscoped writes go to it ahead of the session
    * scope and auto-routing; see `_guardSensitiveScope`.
    */
+  /** Servers registered on this instance whose sign-in answer has not been fetched yet (normalized url). */
+  /** @internal */ readonly _signedInServers: Set<string> = new Set()
   /** @internal */ readonly _operatorScope: string | null = readOperatorScope()
   /**
    * The calling client for the current request, per instance (#1470). Entered

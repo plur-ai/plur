@@ -3,6 +3,7 @@ import { Plur } from '../index.js'
 import { type OutboxSummary } from '../outbox-health.js'
 import type { PlurConfig } from '../schemas/config.js'
 import { type ScopeMetadata } from '../schemas/scope-metadata.js'
+import type { AcceptedClaims, HeldServerClaims } from '../server-claims.js'
 import { type DiscoveryStatus, type ScopeRejection } from '../server-discovery.js'
 import { DEFAULT_REMOTE_WRITE_TIMEOUT_MS } from './helpers.js'
 import type { ChangeRecord } from '../change-journal.js'
@@ -98,6 +99,8 @@ export interface StatusResult {
    * artifact rather than throw, since MCP `session_start` awaits it.
    */
   store_errors?: Record<string, string>
+  /** What team servers claim beyond what the owner accepted at sign-in; absent when nothing. */
+  held_server_claims?: HeldServerClaims[]
   /** @deprecated Use `store_errors.packs`. Kept so existing readers still work. */
   pack_registry_error?: string
   /**
@@ -173,6 +176,8 @@ export interface ServerDiscoveryOutcome {
   rejected: ScopeRejection[]
   /** `pinned_scopes` the server's list does not name (they stay registered). */
   pinned_unlisted: string[]
+  /** What the owner has accepted from this server (server-claims.ts), after this refresh. */
+  accepted?: AcceptedClaims
   username?: string
   error?: string
 }
