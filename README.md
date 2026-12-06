@@ -106,7 +106,7 @@ plur doctor
 
 Restart the editor so it launches the updated MCP server.
 
-`@plur-ai/cli` and `@plur-ai/mcp` still work in 0.25: they run `@plur-ai/plur`. npm lets only one package own the `plur` command, so remove them before installing the new one.
+`@plur-ai/cli` and `@plur-ai/mcp` still work in 0.25: they run `@plur-ai/plur`. npm lets only one package own the `plur` command, so remove them before installing the new one. If `plur` is missing afterwards (they were removed after a forced install), run `npm install -g @plur-ai/plur` again.
 
 ### Uninstall
 
