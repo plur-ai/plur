@@ -22,6 +22,7 @@ import { type MutationOutcome, type RescopeOptions, type RescopeResult } from '.
 import { SCOPE_MATCH_THRESHOLD, decideAutoRoute, rankScopes } from '../scope-routing.js'
 import { parseNamespacedId } from '../engrams.js'
 import { CHANGE_JOURNAL_FILE } from '../change-journal.js'
+import { isOwnerLocked, lockedForgetError, lockedMemoryError } from '../locked.js'
 export interface ForgetRescopeMethods {
   /** Set engram status to 'retired'. Supports primary and store engrams.
    *
@@ -30,8 +31,11 @@ export interface ForgetRescopeMethods {
    * user-facing forget (MCP plur_forget), where one call = full retirement.
    * The default decrement-until-zero behavior is for internal dedup tracking
    * (two agents learned the same fact; one forgets, the other's reference
-   * should remain). */
-  forget(id: string, reason?: string, options?: { force?: boolean; scope?: string }): Promise<MutationOutcome>
+   * should remain).
+   *
+   * A memory the owner locked is refused (`LockedMemoryError`) unless
+   * `ownerConfirmed` is true; see locked.ts. */
+  forget(id: string, reason?: string, options?: { force?: boolean; scope?: string; ownerConfirmed?: boolean }): Promise<MutationOutcome>
 
   /**
    * Active primary-store rows eligible for an explicit upload proposal.
@@ -64,7 +68,7 @@ export interface ForgetRescopeMethods {
 
   /** One engram's rescope; see {@link rescope} for the contract. */
   /** @internal */
-  _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean }): Promise<RescopeResult>
+  _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean; ownerConfirmed: boolean }): Promise<RescopeResult>
 
   /**
    * Soft-retire the local source of a successful rescope, with a
@@ -116,11 +120,11 @@ export interface ForgetRescopeMethods {
   applyRescopePlan(plan: RescopePlan, options?: { limit?: number }): Promise<RescopeApplyResult>
 
   /** @internal */
-  _forget(id: string, reason?: string, options?: { force?: boolean; scope?: string }): Promise<MutationOutcome>
+  _forget(id: string, reason?: string, options?: { force?: boolean; scope?: string; ownerConfirmed?: boolean }): Promise<MutationOutcome>
 }
 
 export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
-  async forget(id: string, reason?: string, options?: { force?: boolean; scope?: string }): Promise<MutationOutcome> {
+  async forget(id: string, reason?: string, options?: { force?: boolean; scope?: string; ownerConfirmed?: boolean }): Promise<MutationOutcome> {
     // Extensions are told about a forget and cannot stop one: whatever
     // happens to them, the memory is forgotten.
     const seen: { pass: WritePass | null; row: Engram | null } = { pass: null, row: null }
@@ -150,8 +154,11 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     return outcome
   },
 
-  async _forget(id: string, reason?: string, options?: { force?: boolean; scope?: string }): Promise<MutationOutcome> {
+  async _forget(id: string, reason?: string, options?: { force?: boolean; scope?: string; ownerConfirmed?: boolean }): Promise<MutationOutcome> {
     this._assertWritable()
+    const refuseLocked = (row: unknown): void => {
+      if (options?.ownerConfirmed !== true && isOwnerLocked(row)) throw lockedForgetError(id, 'forgetting it', this.paths.root, options?.scope)
+    }
     // Remote-only mode: a save queued from a remote-only folder is DELETED,
     // not retired, since a retired row would keep its content on this
     // machine. Any other row this store holds is refused while bound.
@@ -165,6 +172,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           // The unguarded store: the row may belong to another remote-only
           // folder than the one this instance is bound to (if any).
           const fresh = await this._basePrimaryStore.load()
+          refuseLocked(fresh.find(e => e.id === id))
           const kept = fresh.filter(e => e.id !== id)
           if (kept.length === fresh.length) return
           await this._basePrimaryStore.save(kept, { allowShrink: true })
@@ -208,6 +216,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         const driver = this._getRemoteDriver({ url: entry.url!, token: entry.token, scope: entry.scope })
         const remoteEngram = await driver.getById(serverId)
         if (!remoteEngram) throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
+        refuseLocked(remoteEngram)
         const removed = await driver.remove(serverId)
         if (!removed) {
           throw new Error(
@@ -284,6 +293,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       // the audit trail for a destructive irreversible operation; it must not
       // record a retirement that did not happen.
       if (engram.status === 'retired') return true
+      refuseLocked(engram)
 
       // Legacy engrams may lack `write_count`. The parse-time migration in
       // engrams.ts covers local YAML, but NOT rows reshaped from a remote store
@@ -354,6 +364,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         const storeEngrams = await this._storeAt(storeInfo.path).load()
         const engram = storeEngrams.find(e => e.id === storeInfo.originalId)
         if (!engram) return false
+        refuseLocked(engram)
         // Same legacy-engram migration as the primary path.
         const currentCount = engram.write_count
           ?? (engram as any).reference_count
@@ -478,6 +489,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       // the same token; only a row in a team scope is retired from the folder.
       if (found && this._remoteOnly && !this._isDeliverableTeamScope(found.scope)) continue
       if (found) {
+        refuseLocked(found)
         const removed = await driver.remove(serverId)
         if (removed) {
           this._appendHistory({
@@ -653,7 +665,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // invalid target fails the whole batch early. ---
     const { route, remoteDriver } = this._rescopeRoute(target)
 
-    const opts = { dryRun: options?.dry_run === true, keepLocal: options?.keep_local === true, includePrivate: options?.include_private === true }
+    const opts = { dryRun: options?.dry_run === true, keepLocal: options?.keep_local === true, includePrivate: options?.include_private === true, ownerConfirmed: options?.ownerConfirmed === true }
     const results: RescopeResult[] = []
     for (const id of ids) {
       results.push(await this._rescopeOne(id, target, route, remoteDriver, opts))
@@ -661,7 +673,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     return { results, success: results.every(r => r.status !== 'error') }
   },
 
-  async _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean }): Promise<RescopeResult> {
+  async _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean; ownerConfirmed: boolean }): Promise<RescopeResult> {
     const action = route === 'remote' ? ('remote_push' as const) : ('local_rewrite' as const)
     // The source must live in the local primary store: that is where stranded
     // The source must live in the local primary store: that is where stranded
@@ -684,6 +696,18 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     }
     if (source.scope === target) {
       return { id, status: 'noop', action, from_scope: source.scope, to_scope: target, new_id: id }
+    }
+    // A locked memory moves only with the owner's confirmation. A pushed copy
+    // that leaves the original in place changes nothing about it.
+    const lockedRefusal = (row: Engram): RescopeResult | null => {
+      if (opts.ownerConfirmed || !isOwnerLocked(row) || (route === 'remote' && opts.keepLocal)) return null
+      const error = lockedMemoryError(id, 'moving it to another scope', ['rescope', id, '--to', { scope: target }],
+        this.paths.root, 'plur rescope <id> --to <scope>').message
+      return { id, status: 'error', action, from_scope: row.scope, to_scope: target, refused_locked: true, error }
+    }
+    {
+      const refused = lockedRefusal(source)
+      if (refused) return refused
     }
 
     // Sensitivity guard: a target where content can leave the machine or be
@@ -867,11 +891,14 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // feedback, relations and history all stay attached to the same row.
     let cancelledOutbox: { target_url: string; target_scope: string } | undefined
     let refusedMove: RescopeResult | null = null
+    let lockedMeanwhile: RescopeResult | null = null
     const rewritten = await this._withStoreLock(this.paths.engrams, async () => {
       // Targeted read: resolving one engram by id.
       const fresh = await this._loadTargeted([id])
       const t = fresh.find(e => e.id === id)
       if (!t || t.status === 'retired') return false
+      lockedMeanwhile = lockedRefusal(t)
+      if (lockedMeanwhile) return false
       const from = t.scope
       const nextSd = Plur._rewriteScopeInPlace(t, target, now)
       // CANCEL any pending delivery to the store we are moving away from: a
@@ -894,6 +921,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       return true
     })
     if (refusedMove) return refusedMove
+    if (lockedMeanwhile) return lockedMeanwhile
     if (!rewritten) {
       return {
         id, status: 'error', action, from_scope: source.scope, to_scope: target,
@@ -1086,6 +1114,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         const no = (reason: string) => why.push({ id: item.id, to_scope: item.to_scope, reason })
         if (!row) { no('not in the local primary store (only locally owned rows can be moved here)'); continue }
         if (row.status !== 'active') { no(`not active (${row.status}) — changed since the plan`); continue }
+        if (isOwnerLocked(row)) {
+          no(lockedMemoryError(item.id, 'moving it to another scope', ['rescope', item.id, '--to', { scope: item.to_scope }], this.paths.root, 'plur rescope <id> --to <scope>').message); continue
+        }
         if (row.scope !== item.from_scope) { no(`no longer ${item.from_scope} (now ${row.scope}) — changed since the plan`); continue }
         if (Plur._isRemoteOnlyQueued(row) || (row as any).structured_data?._outbox) {
           no(`has a queued delivery to a team server, so it is not locally owned; use plur rescope ${item.id} --to ${item.to_scope}`); continue

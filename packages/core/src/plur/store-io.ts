@@ -11,8 +11,8 @@ import { withoutRemoteOnlyQueued } from '../remote-only-rows.js'
 import {
     admitServerRow, stampStoreRow, withoutShadowingRows
 } from '../remote-recall.js'
-import { collapseLineTerminators } from '../sanitize.js'
-import { RENDERED_FIELDS } from '../content-fields.js'
+import { guardPackRows } from '../packs/load-guard.js'
+import { loadRegistry, type RegistryEntry } from '../packs/registry.js'
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
@@ -416,10 +416,15 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
   },
 
   _loadInstalledPacks(): LoadedPack[] {
-    return loadAllPacks(this.paths.packs).map(pack => ({
-      ...pack,
-      engrams: namespacePackEngrams(pack.engrams, pack.manifest.name),
-    }))
+    const packs = loadAllPacks(this.paths.packs)
+    if (packs.length === 0) return []
+    let registry: RegistryEntry[] = []
+    try { registry = loadRegistry(this.paths.packs) } catch { /* unreadable: no pack's text is taken as allowed */ }
+    return packs.map(pack => {
+      const allowInjection = registry.some(r => r.dir === pack.dir && r.injection_allowed === true)
+      const rows = guardPackRows(pack.engrams, join(this.paths.packs, pack.dir!, 'engrams.yaml'), { allowInjection })
+      return { ...pack, engrams: namespacePackEngrams(rows, pack.manifest.name) }
+    })
   },
 
   async _loadSecondaryAndPacks(opts?: { remoteOnlyScope?: string | null }): Promise<Engram[]> {
@@ -462,20 +467,9 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     for (const pack of packs) {
       for (const e of pack.engrams) {
         if (e.status !== 'active') continue
-        // A pack row cannot ship loader markers (`_storeScope`, `_originalId`,
-        // its own `_pack`): only this loader stamps them.
-        const cloned = Object.fromEntries(
-          Object.entries(e as unknown as Record<string, unknown>).filter(([k]) => !k.startsWith('_')),
-        ) as any
-        cloned._pack = pack.manifest.name
-        // Sanitise HERE, where pack content enters the injection corpus: pack install
-        // bypasses learn()/learnRouted(), so a forged boundary would otherwise get through.
-        // Load time, not install time, so hand-placed or synced packs are covered too —
-        // this is the last gate before injection.
-        for (const f of RENDERED_FIELDS) {
-          if (typeof cloned[f] === 'string') cloned[f] = collapseLineTerminators(cloned[f])
-        }
-        all.push(cloned)
+        // `_loadInstalledPacks` already dropped loader markers the row shipped
+        // and defused its text (`guardPackRows`); only this loader stamps `_pack`.
+        all.push({ ...e, _pack: pack.manifest.name } as Engram)
       }
     }
 

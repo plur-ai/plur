@@ -1,3 +1,4 @@
+import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'
 import { resolve } from 'path'
 import { namespaceEngramId } from '../engrams.js'
 import { Plur } from '../index.js'
@@ -65,7 +66,7 @@ export interface TensionsMethods {
    * as a draft) becomes a normal memory with
    * commitment 'decided', so it is given to the agent from then on.
    */
-  resolveTension(id: string, winnerId: string): Promise<{ record: TensionRecord; retired_id: string }>
+  resolveTension(id: string, winnerId: string, options?: OwnerConfirmedOption): Promise<{ record: TensionRecord; retired_id: string }>
 
   /**
    * Unconditional retirement for tension resolution. Unlike forget(), does
@@ -268,10 +269,26 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     })
   },
 
-  async resolveTension(id: string, winnerId: string): Promise<{ record: TensionRecord; retired_id: string }> {
+  async resolveTension(id: string, winnerId: string, options?: OwnerConfirmedOption): Promise<{ record: TensionRecord; retired_id: string }> {
     // Readonly: refuse BEFORE the claim below writes tensions.yaml.
     this._assertWritable()
     this._remoteOnlyRefuseLocalStore('Resolving a tension')
+    // A locked memory loses only when the owner says so. A surface an agent can
+    // reach passes `ownerConfirmed: false`. Left out, only the review of a
+    // draft proposed onto the locked memory goes through: choosing there is
+    // the owner's decision, made by code that embeds the engine.
+    if (options?.ownerConfirmed !== true) {
+      const r = loadTensions(this.paths.tensions).find(x => x.id === id)
+      const forms = this._idWithOldForms(winnerId)
+      if (r && (r.status === 'detected' || r.status === 'confirmed') && (forms.has(r.engram_a) || forms.has(r.engram_b))) {
+        const loser = forms.has(r.engram_a) ? r.engram_b : r.engram_a
+        const reviewed = options?.ownerConfirmed === undefined && (await this.rowForChange(winnerId))?.commitment === 'draft'
+        if (!reviewed && isOwnerLocked(await this.rowForChange(loser))) {
+          throw lockedMemoryError(loser, 'letting another memory win over it', ['tensions', 'resolve', id, '--winner', winnerId],
+            this.paths.root, 'plur tensions resolve <tension> --winner <id>')
+        }
+      }
+    }
     // CLAIM the resolution atomically before retiring anything. Without it, two
     // concurrent calls picking OPPOSITE winners could both read "unresolved"
     // and each retire the other's winner, leaving both engrams retired.

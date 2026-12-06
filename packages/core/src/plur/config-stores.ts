@@ -765,6 +765,8 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       }
       throw new Error(`registerEnterpriseServer: config.yaml could not be updated${typeof e?.code === 'string' ? ` (${e.code})` : ''}. Nothing was changed.`)
     }
+    // The refresh that follows on this instance fetches this sign-in's answer.
+    this._signedInServers.add(normalizeEndpointUrl(url))
     const r = result!
     const served = new Set<string>([
       ...(typeof r.entry.scope === 'string' ? [r.entry.scope] : []),

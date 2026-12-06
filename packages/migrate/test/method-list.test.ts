@@ -45,6 +45,10 @@ const ALWAYS_ASYNC = new Set([
   'recallHybrid', 'recallHybridWithMeta', 'recallWithMeta', 'recallSemantic', 'recallAutoSearch',
   'recallExpanded', 'injectHybrid', 'similaritySearch', 'checkRerankerFit',
   'rerankerSelfEval',
+  // New in 0.25 and async from the start: extension data, rows on another
+  // machine's queue, and the raw-row and display readers.
+  'countExtensionSlots', 'purgeExtensionSlots', 'queuedElsewhere',
+  'rowForChange', 'forgottenAmong', 'tensionsForDisplay',
   // Network / index plumbing.
   'checkRemoteHealth', 'discoverRemoteScopes', 'registerDiscoveredScopes',
   'registerScope', 'offerableScopes', 'warmRemoteCaches', 'waitForIndex',

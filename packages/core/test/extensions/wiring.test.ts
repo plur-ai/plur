@@ -55,6 +55,13 @@ describe('saving', () => {
     expect((await plur.inject('run the deploys after database migrations')).injected_ids).toEqual([saved.id])
   })
 
+  it('a hold does not turn a memory the owner locked into a draft: the change is refused and the lock stays', async () => {
+    const row = await plain().learn(DEPLOY, { scope: 'global', commitment: 'locked', locked_reason: 'agreed' })
+    const plur = engine(ext('review', { beforeWrite: () => ({ hold: true, reason: 'look' }) }))
+    await expect(plur.updateEngram({ ...row, tags: ['ops'] })).rejects.toThrow(/"review"/)
+    expect((await stored(row.id))!.commitment).toBe('locked')
+  })
+
   it('every way of saving asks: learn, routed, batch, async, meta, import, update, pin, rescope, ingest, change journal', async () => {
     const asked: string[] = []
     const plur = engine(ext('audit', { beforeWrite(e) { asked.push(`${e.operation} ${e.engram.statement}`); return { allow: true } } }))

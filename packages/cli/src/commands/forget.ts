@@ -1,3 +1,4 @@
+import { withLockedConfirmation } from '../lib/locked-confirm.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 
@@ -62,7 +63,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       // surface as MCP plur_forget. Without force, a multiply-learned engram
       // (reference_count > 1) only decrements and stays active, and a later
       // learn() at a different scope re-matches it and inherits the old scope.
-      const { warnings } = await plur.forget(target, reason, { force: true })
+      const { warnings } = await withLockedConfirmation(ownerConfirmed => plur.forget(target, reason, { force: true, ownerConfirmed }))
       if (shouldOutputJson(flags)) {
         outputJson({ success: true, retired: { id: target, statement: engram.statement }, ...withWarnings(warnings) })
       } else {
@@ -78,7 +79,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     // or missing ids. Nothing is caught here, so a retire that happened is never
     // reported as a failure, nor a failure as a retire. No statement to echo on
     // this path, so the report names the target and, if given, the scope.
-    const { warnings } = await plur.forget(target, reason, { force: true, ...(scope ? { scope } : {}) })
+    const { warnings } = await withLockedConfirmation(ownerConfirmed => plur.forget(target, reason, { force: true, ownerConfirmed, ...(scope ? { scope } : {}) }))
     if (shouldOutputJson(flags)) {
       outputJson({ success: true, retired: { id: target, ...(scope ? { scope } : {}) }, ...withWarnings(warnings) })
     } else {
@@ -116,7 +117,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     // force: explicit user-facing forget — full retirement, not a
     // ref-count decrement (see the direct-ID branch above). `scope` here can
     // only be `primary` (guarded above) and is passed through, not dropped.
-    const { warnings } = await plur.forget(matches[0].id, reason, { force: true, ...(scope ? { scope } : {}) })
+    const { warnings } = await withLockedConfirmation(ownerConfirmed => plur.forget(matches[0].id, reason, { force: true, ownerConfirmed, ...(scope ? { scope } : {}) }))
     if (shouldOutputJson(flags)) {
       outputJson({ success: true, retired: { id: matches[0].id, statement: matches[0].statement }, ...withWarnings(warnings) })
     } else {

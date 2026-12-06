@@ -39,6 +39,14 @@ describe('registerTools', () => {
     expect(calls[0][2], 'without force the engine only lowers the save count and the memory stays').toMatchObject({ force: true })
   })
 
+  it('plur_forget of a locked memory passes the refusal on, with the command the owner runs', async () => {
+    const plur = {
+      forget: async () => { throw Object.assign(new Error('ENG-1 is locked. The owner runs: plur forget ENG-1'), { code: 'memory-locked' }) },
+      capabilities: async () => ({ forget: true }),
+    }
+    expect(await run(byName(collect(plur).tools, 'plur_forget'), { id: 'ENG-1', ownerConfirmed: true })).toContain('plur forget ENG-1')
+  })
+
   it('registers exactly the five tools', () => {
     expect(collect().tools.map(t => t.name).sort()).toEqual(
       ['plur_feedback', 'plur_forget', 'plur_learn', 'plur_recall', 'plur_status'],

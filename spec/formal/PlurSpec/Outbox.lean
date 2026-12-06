@@ -87,6 +87,14 @@ folder-policy admission and operation-captured default. Existing explicit scopes
 remote-only gates, store resolution, persistence and outbox delivery rules are
 unchanged. The remote recall change only suppresses calls for a local/unknown
 origin default; a deliberate call/session scope keeps the existing routing.
+
+Checked against integration/0.25.0 (2026-12-06): §7 updated, §1–§6 and §8 still hold.
+* This file is about ONE logical write under ONE key. An edit is now a new write with a new key:
+  `OutboxQueue.lean` proves what happens across keys, the move to outbox.yaml, and progress.
+* §7: FAILURE_POLICY (remote-failure.ts) narrowed what opens the breaker on the write leg.
+* §8: needs_action now also covers other 4xx answers and five failures in a row on one write, and
+  such a write backs off. Both feed the same `skip` input of `flushEntry`.
+* A queued row stored private is held before the route is chosen, as in §8b (`PrivateEgress.lean`).
 -/
 
 namespace PlurSpec.Outbox
@@ -129,7 +137,8 @@ learn() mints the key when it queues the row, in the same write. A row from an
 older client has none: the flush mints one and persists it on the row, under
 the store lock, before anything is posted (`_persistMissingOutboxKeys`); a row
 whose key could not be saved is not posted that flush. So every POST of a write
-reads its key off the row, and the row's key never changes once set. -/
+reads its key off the row, and the key of one write never changes once set (an edit makes a
+new write, `OutboxQueue.lean`). -/
 
 /-- The key a POST sends: the row's. `none` = not posted this flush. -/
 def keyForPost (onRow : Option Nat) : Option Nat := onRow
@@ -384,10 +393,12 @@ recall's `networkFailure`) or not. `none` = a network error. -/
 
 def refusal (s : Nat) : Bool := s == 401 || s == 403 || s == 404 || s == 422
 
-/-- Write leg (`flushOutbox`): counts unless the host answered a refusal. -/
+/-- Write leg (`FAILURE_POLICY[kind].breaker`): no answer, or the host or its proxy says it is
+down. A 500 is about one write, a 429 about one key; neither counts. (A push cut by the caller's
+own budget does not count either; it is not a failure of the host and is not modelled.) -/
 def writeCounts : Option Nat → Bool
   | none => true
-  | some s => !refusal s
+  | some s => s == 502 || s == 503 || s == 504
 
 /-- Recall leg (`remoteRecall`): 401/403/404/429 have their own branches, and
 since C5 a 422 is a refusal that neither counts nor resets. -/
@@ -396,7 +407,11 @@ def recallCounts : Option Nat → Bool
   | some s => !(refusal s || s == 429)
 
 theorem write_refusal_never_counts (s : Nat) (h : refusal s = true) : writeCounts (some s) = false := by
-  simp [writeCounts, h]
+  simp only [refusal, Bool.or_eq_true, beq_iff_eq] at h
+  rcases h with ((h | h) | h) | h <;> subst h <;> rfl
+
+/-- 0.25: a server that fails on one write's content no longer blocks every scope on its host. -/
+theorem write_500_never_counts : writeCounts (some 500) = false ∧ writeCounts (some 429) = false := by decide
 
 theorem recall_refusal_never_counts (s : Nat) (h : refusal s = true) : recallCounts (some s) = false := by
   simp [recallCounts, h]
