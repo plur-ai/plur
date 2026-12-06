@@ -45,6 +45,73 @@
   `plur_report_failure` are refused when they hold a credential, with the
   same message as a save.
 
+### Store
+
+- **Git sync no longer empties a store larger than 1 MB.** When two machines
+  had both saved memories before syncing, the merge read the store files
+  through a 1 MB limit, took a file over it for an empty one, and committed and
+  pushed a store with no memories. Versions 0.22.0 to 0.24.1 are affected.
+  Now a store file git cannot read stops the sync, with nothing written and
+  nothing pushed. A sync that would remove more than a tenth of your memories,
+  with no record that they were forgotten, is refused
+  (`PLUR_SYNC_ACCEPT_REMOVALS=1` accepts it once). If a store was emptied, the
+  earlier versions are in its git history and in `backups/` on each machine.
+- **A new machine can join your existing store: `plur sync --join <remote>`.**
+  It takes over the remote's history and adds this machine's memories as one
+  commit on top. Memories marked local stay here, a copy of the previous files
+  goes to `backups/`, and an interrupted join is finished by running it again.
+  `plur sync <remote>` no longer pushes over a remote that already holds
+  another store; it tells you about `--join` (#1793).
+- **A memory saved while a sync runs is no longer reported as a conflict**
+  (#1794), and the store's git folder is packed when its loose files pass
+  100 MB, instead of growing by the size of the store on every sync (#1626).
+- **`plur rescope` with several ids writes the store once**, after all the
+  pushes, instead of once per id (#1506).
+- **`shutdownModels()`** (core) releases the embedding and reranking models a
+  process loaded. `PLUR_MODEL_THREADS=1` makes the model runtime use one
+  thread; it is there to try against the "mutex lock failed" line some macOS
+  processes print at exit (#904, #1014).
+- **A save that is queued prints one line about it, not two** (#1703).
+- **A project folder cannot bring its own git.** When PLUR asks git about the
+  folder it is opened in, it starts git by absolute path from a `PATH`
+  directory outside that folder, and the folder's settings start no program
+  (#1944).
+- **An empty `PLUR_PATH` means "not set" everywhere.** For the
+  edit hook, the folder checks of the hooks and the remote-health file it
+  meant the current directory (#1423).
+- **PLUR cleans up after its own interrupted processes.** Opening a store
+  removes unfinished writes and lock files whose process is gone, migration
+  working copies older than a day, and snapshots that failed their checksum
+  after 30 days. Some of these were full copies of the store that a forget did
+  not reach (#1507, #1440, #1258). `plur doctor` and `plur_doctor` list what is
+  left.
+- **`plur doctor`, `plur_doctor` and `plur_status` say when migrations are
+  pending** ("schema 0 of 6 … Run: plur migrate up"), and doctor is then not
+  ok (#1170).
+- **Store migrations run by themselves and reach every local store.** The MCP
+  server applies pending ones when it starts, waiting for the store lock
+  without blocking. `plur migrate` and the server now cover the store, the
+  queued team saves in `outbox.yaml` and every local store in `config.yaml`,
+  each after a backup (for a project store the backup is in the PLUR home). A
+  read-only store is reported and left as it is (#1171).
+- **"Roll back above 1%" no longer swallows "roll back below 1%".** The
+  duplicate check ignored `>`, `<`, `=`, `%`, signs and decimal points, so the
+  second of two opposite rules was dropped as a repeat. It now keeps them, and
+  treats composed and decomposed accents as the same text (#1102, #995). A
+  migration recomputes the stored hashes; memories and their texts do not
+  change. A PLUR 0.24 process on the same store keeps working. Until it is
+  upgraded it may save a rule with such a sign a second time.
+- **`plur restore` is safer.** It does nothing in a folder where memory is off.
+  A snapshot that fails its check is restored only when you confirm it at a
+  terminal (`--force` alone no longer does it). Memories forgotten since the
+  snapshot are listed and stay forgotten unless you say otherwise; a script
+  passes `--keep-forgotten`. The team saves queued that day can be put back
+  (`--queue`), without those already sent. Search, `plur verify` and the
+  schema version follow the restored store.
+- **`engram_count` is the number of memories on this machine**, in
+  `plur_status`, `plur status` and `status()`. Rows cached from team servers
+  are in `remote_cached_engram_count` (#1827).
+
 ### Extensions around saving and searching (experimental)
 
 - **Extensions take part in every save and search.** An extension can refuse
@@ -146,6 +213,7 @@
   that counts them.
 - **A tool's config file that holds a key is made owner-only** when
   `plur init`, `plur-mcp init` or the OpenClaw setup writes it.
+
 ### Locked memories, packs and shared history
 
 - **A memory you locked changes only when you say so.** Forgetting it, moving
@@ -456,6 +524,79 @@
   what to call instead (`replacement: "plur_recall"`), never a bare unknown-tool
   error. The `plur_admin` description's example call now uses a current action
   (`plur_packs_list`).
+
+### Installing
+
+- **Hooks run whatever your home folder is called.** A home path with a quote,
+  `&`, parentheses or another character the shell reads specially gave hook
+  commands that did not start, and on Windows each `plur init` added another
+  copy. Such paths are now quoted for the shell that runs them (#1483, #1465).
+- **`plur init` no longer claims a hook whose quoted path runs a command**
+  (`"$(…)/.plur/bin/plur-hook"`). Such a hook is yours and is left alone (#1480).
+- **`plur init` sets up only what is there.** Without a `claude` program or a
+  `~/.claude` folder it no longer writes Claude Code's files; `--claude` forces
+  it and `--no-claude` skips it (#1796).
+- **`plur init` writes nothing into the repository you run it in.** The memory
+  instructions go to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`; `--project`
+  puts them in the folder. A section an earlier version put in `~/CLAUDE.md` is
+  kept current there. Antigravity reads `AGENTS.md` from the project only, so it
+  needs `--project` once per project (#1501).
+- **`~/.claude/settings.json` is replaced whole or not at all,** through a
+  symlink to its target, with the previous version kept beside it. A second
+  `plur init` writes nothing and says "already up to date" for every editor
+  (#1501, #1527). A symlinked home folder no longer loses the session hooks
+  (#1442).
+- Clearer failures: an unreadable repository settings file, and a `.plur.yaml`
+  that cannot be written, which now stops before anything else is installed
+  (#1503).
+- **One package: `@plur-ai/plur`,** with the commands `plur` and `plur-mcp`
+  (`plur mcp` starts the same server). `npm install -g @plur-ai/plur` and
+  `plur init` are the whole install. `@plur-ai/cli` and `@plur-ai/mcp` still
+  work in this release: they run the new package, so existing installs, pinned
+  client configs and imports keep working. To switch:
+  `npm rm -g @plur-ai/cli @plur-ai/mcp && npm i -g @plur-ai/plur@latest && plur init`.
+  The old two go first, because npm lets only one package own the `plur`
+  command (#1194).
+- **The embedding library is installed by `plur init`, not with the package.**
+  A global install went from 1.6 GB to about 80 MB; the library adds about
+  85 MB in `~/.plur/embedder`. Its versions are exact and checked against their
+  hashes, and no package script runs. Without it PLUR searches by keyword and
+  says so; `--no-embedder` skips it. Hooks and the server do not install it.
+  Intel Macs get a runtime that has a build for them, so semantic search works
+  there again (#1194, #1227).
+- **Upgrade note: run `plur init` once after upgrading, or
+  `npx @plur-ai/plur init` if you use PLUR only through OpenClaw, opencode or
+  DeepSeek Harness.** Until then memory works, but search is by keyword only.
+  One conversation per machine tells you, and `plur status`, `plur doctor`,
+  `plur_status`, `openclaw plur`, `claw doctor` and dsh's `/plur` say it too.
+- **`plur-mcp init` is `plur init`.** It upgrades hooks an older version wrote
+  (#1332, #1351, #1485) and no longer reinstalls the bundled pack on every run
+  (#1618).
+- **`claw setup` pins the PLUR server it registers** (the installed one, or npx
+  with an exact version) and moves an older entry of its own (#1848). The
+  install page for agents does the same and names `PLUR_PATH` (#1847).
+- **`plur import` reads `--file`.** The help named `--path`, which is the store
+  everywhere else and was taken as that. `--path <input>` now stops with a
+  message that says so (#1929). The README says how to install without root.
+- **`plur uninstall`.** Takes PLUR out of Claude Code, Claude Desktop, Cursor,
+  Codex, Antigravity and opencode: its hooks, MCP entries, instruction sections,
+  skills and launchers, and nothing else. Your other settings keep their exact
+  text. Something you changed inside a PLUR entry is listed, not deleted.
+  Memories stay; `--purge-data` deletes them too, after listing them and asking
+  you at the terminal. `--dry-run` shows the plan.
+- **`plur doctor` no longer calls broken hooks healthy.** It names hooks that
+  start a file that is gone (#1404), Antigravity hooks that cannot run on Windows
+  (#1481) and hooks installed twice (#1501), each with the command that fixes
+  it. An unfinished or unrecorded install now says to run `plur init` (#1719),
+  and a bad version no longer crashes the command (#1816). It also says where
+  the embedding library comes from.
+- **Claude Desktop with a team server.** A save the server holds for review says
+  so, and the reply carries the server's own id (`server_id`). A team scope the
+  key does not grant is named with the ones it does. A remote-only session is no
+  longer told about `global` or editor hooks, and every failed save has one
+  remedy, without terminal commands (#1978, #1990).
+- opencode names a project store it does not use without suggesting a command
+  that would change nothing there (#1594).
 
 ## 0.24.1
 

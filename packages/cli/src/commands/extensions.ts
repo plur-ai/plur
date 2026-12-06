@@ -6,9 +6,9 @@
  * terminal (extension-owner.ts).
  */
 import { existsSync } from 'fs'
-import { homedir } from 'os'
 import { join, resolve } from 'path'
 import {
+  plurRoot,
   approvalRequest, approveExtension, configureExtension, extensionInUse, extensionNameProblem, extensionRecords, extensionsDir, extensionsSwitchedOff, EXTENSIONS_ENV,
   FileAppendLog, inspectExtensions, PERMISSIONS, purgeRecords, recordsFolder, recordStreams, removeExtension, setExtensionEnabled,
   type ApprovalRequest, type ExtensionPermission,
@@ -71,7 +71,7 @@ export async function run(args: string[], flags: GlobalFlags, ask: AskOwner = as
   }
   const [sub = 'list', target, ...rest] = words
   const json = shouldOutputJson(flags)
-  const root = resolve(flags.path || process.env.PLUR_PATH || join(homedir(), '.plur'))
+  const root = resolve(plurRoot(flags.path))
   const fail = (message: string): never => {
     if (json) { outputJson({ success: false, error: message }); process.exit(1) }
     return exit(1, message)

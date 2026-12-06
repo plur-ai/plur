@@ -257,7 +257,8 @@ export default PlurE2EObserver
     const learnOut = runCapture(
       'seed',
       'node', [cliEntry, 'learn', factStatement],
-      { cwd: REPO_ROOT, env: { ...process.env, PLUR_PATH: plurStore,
+      // From the PLUR home, which needs no folder decision.
+      { cwd: plurStore, env: { ...process.env, PLUR_PATH: plurStore,
         ...(process.env.PLUR_E2E_FULL ? {} : { PLUR_DISABLE_EMBEDDINGS: '1' }) } },
     )
     console.log(learnOut.trim())

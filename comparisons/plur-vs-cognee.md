@@ -30,7 +30,7 @@ you want a portable engram *format* you own, shareable knowledge packs, and one 
 ## Install PLUR
 
 ```
-npx @plur-ai/mcp init      # Claude Code / Cursor / Windsurf (any MCP client)
+npx @plur-ai/plur init     # Claude Code / Cursor / Windsurf (any MCP client)
 openclaw plugins install @plur-ai/claw && openclaw gateway --force   # OpenClaw
 pip install plur-hermes    # Hermes Agent (Python)
 ```

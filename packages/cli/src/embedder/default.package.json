@@ -1,0 +1,13 @@
+{
+  "name": "plur-embedder",
+  "private": true,
+  "description": "The embedding library PLUR installs into ~/.plur/embedder",
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2"
+  },
+  "overrides": {
+    "onnxruntime-node": "1.30.0",
+    "onnxruntime-web": "npm:onnxruntime-common@1.30.0",
+    "adm-zip": "0.6.1"
+  }
+}

@@ -99,7 +99,7 @@ describe('existing .plur.yaml behaviour is unchanged by the folder map (#1347)',
   it('an UNTRUSTED scope/domain .plur.yaml resolves to on, without its settings (D1, revised)', () => {
     writeFileSync(join(repo, '.plur.yaml'), 'scope: project:fixture\ndomain: fixture.deploy\n')
     expect(resolveFolderPolicy(repo, { root: join(dir, '.plur'), home: dir })).toEqual({
-      mode: 'on', remoteAllowed: false, source: 'plur-yaml', reason: 'untrusted-plur-yaml',
+      mode: 'on', remoteAllowed: false, source: 'plur-yaml', reason: 'untrusted-plur-yaml', withheld: { servers: 'all', certain: true },
       requested: { scope: 'project:fixture', domain: 'fixture.deploy' },
     })
   })

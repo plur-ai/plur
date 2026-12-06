@@ -239,13 +239,18 @@ export function folderSetOnCommand(folder: string, root: string, platform: NodeJ
  * The one-line hint a prompt hook shows when a memory store here was found
  * but not added: the first skipped store, escaped, with its
  * paste-safe command (or "by hand" for a folder name that cannot be offered),
- * and how many more `plur stores list` shows.
+ * and how many more `plur stores list` shows. opencode's plugin adds no stores
+ * it finds, so for it the line names no command (#1594).
  */
 export function skippedStoreHintLine(
-  skipped: Array<{ path: string; folder: string }>, root: string, platform: NodeJS.Platform = process.platform,
+  skipped: Array<{ path: string; folder: string }>, root: string, platform: NodeJS.Platform = process.platform, host?: 'opencode',
 ): string | null {
   if (skipped.length === 0) return null
   const s = skipped[0]
+  if (host === 'opencode') {
+    return `[PLUR] A memory store here is not used in opencode: ${escapedPath(s.path)}.${skipped.length > 1 ? ` (and ${skipped.length - 1} more)` : ''} ` +
+      'Editors that look for project stores, such as Claude Code, use it once its folder is turned on there.'
+  }
   const command = folderSetOnCommand(s.folder, root, platform)
   // The count comes before the command, so the command ends the line and
   // pasting everything after "To use it:" runs exactly it.
@@ -264,7 +269,7 @@ type SkippedStoreSource = { skippedProjectStores(dir: string): Array<{ path: str
 
 export function skippedStoreNotice(
   source: SkippedStoreSource | (() => SkippedStoreSource | null),
-  sessionId: string, dir: string,
+  sessionId: string, dir: string, host?: 'opencode',
 ): string | null {
   try {
     if (!sessionId) return null
@@ -279,7 +284,7 @@ export function skippedStoreNotice(
     const skipped = src.skippedProjectStores(dir)
     if (skipped.length === 0) return null
     if (!claimSkippedStoreHint(sessionId, dir)) return null
-    return skippedStoreHintLine(skipped, src.storageRoot)
+    return skippedStoreHintLine(skipped, src.storageRoot, process.platform, host)
   } catch {
     return null
   }

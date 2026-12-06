@@ -65,7 +65,7 @@ describe('neutral server instructions', () => {
   it('says how to answer the folder question when the plur command is not installed', () => {
     // The plugin installs the server, not the CLI, and a new folder starts
     // undecided: without this a plugin user cannot turn memory on at all.
-    expect(NEUTRAL_INSTRUCTIONS).toContain(`npx -y @plur-ai/cli@${MCP_VERSION}`)
+    expect(NEUTRAL_INSTRUCTIONS).toContain(`npx -y @plur-ai/plur@${MCP_VERSION}`)
   })
 
   describe('wired into the server', () => {
@@ -102,7 +102,7 @@ describe('plugins/plur meets the directory checks', () => {
 
   it('moves in step with the MCP package', () => {
     expect(manifest().version).toBe(MCP_VERSION)
-    expect(mcp().args).toEqual(['-y', `@plur-ai/mcp@${MCP_VERSION}`])
+    expect(mcp().args).toEqual(['-y', `@plur-ai/plur@${MCP_VERSION}`, 'mcp'])
   })
 
   it('runs the server in neutral mode', () => {
@@ -178,12 +178,12 @@ describe('plugins/plur meets the directory checks', () => {
     const EXEC_FORM = { command: '/usr/bin/node', args: ['/opt/plur/dist/index.js', 'hook-inject'] }
     const OTHER_HOOK = { command: '/usr/local/bin/my-own-hook' }
     const ON = { CLAUDE_PLUGIN_OPTION_AUTOMATIC_MEMORY: 'true' }
-    const PINNED = `-y @plur-ai/cli@${MCP_VERSION} hook-inject`
+    const PINNED = `-y @plur-ai/plur@${MCP_VERSION} hook-inject`
     let dir = ''
     afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = '' })
 
     it('runs the pinned CLI when the switch is on', () => {
-      expect(run({ CLAUDE_PLUGIN_OPTION_AUTOMATIC_MEMORY: 'true' })).toBe(`-y @plur-ai/cli@${MCP_VERSION} hook-inject`)
+      expect(run({ CLAUDE_PLUGIN_OPTION_AUTOMATIC_MEMORY: 'true' })).toBe(`-y @plur-ai/plur@${MCP_VERSION} hook-inject`)
     })
 
     it('does nothing when the switch is off', () => {

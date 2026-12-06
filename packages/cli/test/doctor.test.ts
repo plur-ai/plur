@@ -1,3 +1,4 @@
+import { CURRENT_SCHEMA_VERSION } from '@plur-ai/core'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, chmodSync, readFileSync, existsSync, realpathSync } from 'fs'
 import { join } from 'path'
@@ -1052,6 +1053,8 @@ describe('plur doctor', () => {
       '    statement: "this is a perfectly valid ASCII statement"',
       `    content_hash: "${staleHash}"`,
     ].join('\n'))
+    // Every migration recorded as run: a pending one fails doctor by itself (#1170).
+    writeFileSync(join(plurDir, 'config.yaml'), `schema_version: ${CURRENT_SCHEMA_VERSION}\n`)
 
     writeGlobalSettings({
       hooks: {
