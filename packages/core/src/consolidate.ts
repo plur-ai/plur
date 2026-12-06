@@ -750,6 +750,13 @@ export function mergeEngrams(
     positive: sum(e => e.feedback_signals?.positive),
     negative: sum(e => e.feedback_signals?.negative),
     neutral: sum(e => e.feedback_signals?.neutral),
+    ...(members.some(e => e.feedback_signals?.auto) ? {
+      auto: {
+        positive: sum(e => e.feedback_signals?.auto?.positive),
+        negative: sum(e => e.feedback_signals?.auto?.negative),
+        neutral: sum(e => e.feedback_signals?.auto?.neutral),
+      },
+    } : {}),
   }
   out.activation = {
     ...base.activation,

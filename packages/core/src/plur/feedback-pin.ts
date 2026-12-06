@@ -2,8 +2,8 @@ import { hasRestrictedReaders, READERS_STAY_REASON } from '../readers.js'
 import { isLockedMemoryError, isOwnerLocked, lockedForgetError, meaningChange } from '../locked.js'
 import { computeContentHash, isHashable } from '../content-hash.js'
 import { namespaceEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
-import { applyFeedbackSignal, type FeedbackSource } from '../feedback.js'
-import { findLatestInjectionFor } from '../history.js'
+import { applyFeedbackSignal, givenRatings, type FeedbackSource } from '../feedback.js'
+import { findLatestInjectionFor, injectionMemories, isInjectionId } from '../history.js'
 import { Plur } from '../index.js'
 import { DEFAULT_PINNED_HARD_RATIO, estimateTokens, isHardPinned, pinnedHardCap } from '../inject.js'
 import { logger } from '../logger.js'
@@ -30,6 +30,8 @@ function pushedContentSignature(engram: Engram): string {
 }
 
 import { reviseWrite, type QueuedWrite } from '../outbox-write.js'
+import { ExtensionRefusedError } from '../extensions/refused.js'
+import { heldBy, isRemoval, updateOperation } from './write-pass.js'
 import { type PinActor, PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied, withoutPinRequest } from '../pin-policy.js'
 import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 export interface FeedbackPinMethods {
@@ -39,19 +41,25 @@ export interface FeedbackPinMethods {
    * locally and in a warmed remote cache is an error — the caller must disambiguate.
    * `options.source: 'auto'` (hook-inferred) adjusts ranking only, never `commitment`; it is
    * sent only to remotes advertising `feedback.source` in `/me`, and never dials a cold remote.
+   * `options.injectionId` is the `injection_id` of the recall or injection the rating is about:
+   * the outcome is recorded against that one, not the latest that held the memory.
    */
-  feedback(id: string, signal: 'positive' | 'negative' | 'neutral', scope?: string, options?: { source?: FeedbackSource }): Promise<MutationOutcome>
+  feedback(id: string, signal: 'positive' | 'negative' | 'neutral', scope?: string, options?: FeedbackOptions): Promise<MutationOutcome>
+
+  /** @internal */
+  _feedback(id: string, signal: 'positive' | 'negative' | 'neutral', scope: string | undefined, options: FeedbackOptions | undefined, warnings: string[], rated: { injectionId?: string }): Promise<MutationOutcome>
 
   /**
    * Log an injection_outcome event linking a feedback verdict to the
    * co_injection event the engram came from. Only positive/negative
    * verdicts are outcomes — "ignored" is the absence of an outcome, so
    * neutral signals and feedback on never-injected engrams write nothing.
-   * Link resolution: in-process map first, then a bounded history scan for
-   * injections logged by another process (hook-inject, CLI).
+   * Link resolution: the injection the caller named, else the in-process map,
+   * then a bounded history scan for injections logged by another process
+   * (hook-inject, CLI). Returns the injection the outcome was linked to.
    */
   /** @internal */
-  _logInjectionOutcome(engramId: string, signal: 'positive' | 'negative' | 'neutral', source?: FeedbackSource): void
+  _logInjectionOutcome(engramId: string, signal: 'positive' | 'negative' | 'neutral', source?: FeedbackSource, injectionId?: string): string | undefined
 
   /**
    * Save extracted meta-engrams, skipping ids that already exist. Each one goes
@@ -62,7 +70,7 @@ export interface FeedbackPinMethods {
    *  - content the scope's sensitivity policy holds back is DEMOTED to
    *    local/private and stamped with `_demoted{from,to,patterns}`.
    */
-  saveMetaEngrams(metas: Engram[]): Promise<{ saved: number; skipped: number; injection_refused?: string[] }>
+  saveMetaEngrams(metas: Engram[]): Promise<{ saved: number; skipped: number; injection_refused?: string[]; extension_refused?: string[] }>
 
   /**
    * The write gate for an update of a row that is already stored. Only what
@@ -183,11 +191,45 @@ export interface FeedbackPinMethods {
   }>
 }
 
+export interface FeedbackOptions {
+  source?: FeedbackSource
+  /** The `injection_id` of the recall or injection this rating is about. */
+  injectionId?: string
+  /** Opaque values for extensions. */
+  hints?: Record<string, unknown>
+}
+
 export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
-  async feedback(id: string, signal: 'positive' | 'negative' | 'neutral', scope?: string, options?: { source?: FeedbackSource }): Promise<MutationOutcome> {
+  async feedback(id: string, signal: 'positive' | 'negative' | 'neutral', scope?: string, options?: FeedbackOptions): Promise<MutationOutcome> {
     this._assertWritable()
-    await this._remoteOnlyRefuseLocalRow(id, 'Rating', scope)
     const warnings: string[] = []
+    const rated: { injectionId?: string } = {}
+    const named = options?.injectionId
+    if (named !== undefined) {
+      if (typeof named !== 'string' || !isInjectionId(named)) throw new TypeError(`plur.feedback: not an injection id: ${JSON.stringify(named)}. Pass the injection_id a recall or an injection returned.`)
+      const given = injectionMemories(this.paths.root, named, this._now())
+      if (given && !given.includes(id)) warnings.push(`${id} was not among the memories of ${named}, so the rating counts but is not linked to it.`)
+      else rated.injectionId = named
+    }
+    const outcome = await this._feedback(id, signal, scope, options, warnings, rated)
+    // Extensions see a rating and cannot refuse one: whatever happens to them
+    // here, it is recorded.
+    try {
+      const pass = await this._writePass({ hints: options?.hints })
+      if (pass) {
+        const row = await this.rowForChange(id)
+        if (row) pass.committed('feedback', row)
+        if (rated.injectionId) pass.outcome({ injectionId: rated.injectionId, engramId: id, signal, source: options?.source ?? 'explicit' })
+      }
+    } catch (err) {
+      logger.warning(`[plur] extensions were not told about the rating of ${id}: ${(err as Error).message}`)
+    }
+    return outcome
+  },
+
+  async _feedback(id: string, signal: 'positive' | 'negative' | 'neutral', scope: string | undefined, options: FeedbackOptions | undefined, warnings: string[], rated: { injectionId?: string }): Promise<MutationOutcome> {
+    await this._remoteOnlyRefuseLocalRow(id, 'Rating', scope)
+    const linked = (): void => { rated.injectionId = this._logInjectionOutcome(asGiven, signal, options?.source, options?.injectionId === undefined ? undefined : rated.injectionId ?? '') }
     // The id as the caller gave it: injection records are keyed by the form
     // the agent was shown, which may be the old three-letter one.
     const asGiven = id
@@ -240,7 +282,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
             `${(err as Error).message}. Do not retry — the signal is already counted.`,
           )
         }
-        this._logInjectionOutcome(asGiven, signal, options?.source)
+        linked()
         return { warnings }
       }
       // No URL-backed store carries this scope. Falling through would skip the
@@ -308,7 +350,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     })
 
     if (found) {
-      this._logInjectionOutcome(asGiven, signal, options?.source)
+      linked()
       return { warnings }
     }
 
@@ -337,7 +379,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         applyFeedbackSignal(engram, signal, this._now().toISOString().slice(0, 10), applyOpts)
         await this._writeEngrams(storeInfo.path, storeEngrams)
         await this._syncIndex()
-        this._logInjectionOutcome(asGiven, signal, options?.source)
+        linked()
         return true
       }
       return false
@@ -425,35 +467,41 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
             `written: ${(err as Error).message}. Do not retry — the signal is already counted.`,
           )
         }
-        this._logInjectionOutcome(asGiven, signal, options?.source)
+        linked()
         return { warnings }
       }
     }
 
     // Search pack engrams by scanning pack directories
     await this._feedbackPack(id, signal, unverifiedStores, applyOpts)
-    this._logInjectionOutcome(asGiven, signal, options?.source)
+    linked()
     return { warnings }
   },
 
-  _logInjectionOutcome(engramId: string, signal: 'positive' | 'negative' | 'neutral', source?: FeedbackSource): void {
-    if (signal === 'neutral') return
+  _logInjectionOutcome(engramId: string, signal: 'positive' | 'negative' | 'neutral', source?: FeedbackSource, injection?: string): string | undefined {
+    // An empty name: the caller named an injection this memory was not part of.
+    if (injection === '') return undefined
+    if (signal === 'neutral') return injection
     try {
-      const injectionId = this._lastInjectionByEngram.get(engramId)
+      const injectionId = injection ?? this._lastInjectionByEngram.get(engramId)
         ?? findLatestInjectionFor(this.paths.root, engramId, undefined, this._now())?.injection_id
-      if (!injectionId) return
+      if (!injectionId) return undefined
       this._appendHistory({
         event: 'injection_outcome',
         engram_id: engramId,
         timestamp: this._now().toISOString(),
         data: { injection_id: injectionId, signal, ...(source === 'auto' ? { source } : {}) },
       })
-    } catch { /* best-effort — outcome logging must never break feedback */ }
+      return injectionId
+    } catch { return undefined /* best-effort — outcome logging must never break feedback */ }
   },
 
-  async saveMetaEngrams(metas: Engram[]): Promise<{ saved: number; skipped: number; injection_refused?: string[] }> {
+  async saveMetaEngrams(metas: Engram[]): Promise<{ saved: number; skipped: number; injection_refused?: string[]; extension_refused?: string[] }> {
     this._assertWritable()
     this._remoteOnlyRefuseLocalStore('Saving meta-engrams (they are written to the personal store)')
+    const pass = await this._writePass()
+    const extensionRefused: string[] = []
+    const stored: Engram[] = []
     return await this._withStoreLock(this.paths.engrams, async () => {
       const engrams = await this._primaryStore.load()
       const existingIds = new Set(engrams.map(e => e.id))
@@ -518,14 +566,30 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
             _demoted: { from: scope, to: 'local', patterns },
           }
         }
-        engrams.push(meta)
+        let row = meta
+        if (pass) {
+          try { row = await pass.ask('learn', meta) } catch (err) {
+            if (!(err instanceof ExtensionRefusedError)) throw err
+            logger.warning(`[plur] meta-engram ${meta.id} skipped. ${err.message}`)
+            extensionRefused.push(meta.id)
+            skipped++
+            continue
+          }
+        }
+        engrams.push(row)
+        stored.push(row)
         saved++
       }
       if (saved > 0) {
         await this._writeEngrams(this.paths.engrams, engrams)
         await this._syncIndex()
       }
-      return { saved, skipped, ...(injectionRefused.length > 0 ? { injection_refused: injectionRefused } : {}) }
+      for (const row of pass ? stored : []) pass!.committed('learn', row)
+      return {
+        saved, skipped,
+        ...(injectionRefused.length > 0 ? { injection_refused: injectionRefused } : {}),
+        ...(extensionRefused.length > 0 ? { extension_refused: extensionRefused } : {}),
+      }
     })
   },
 
@@ -589,6 +653,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         scopeMoveChecked = true
       }
     }
+    const pass = await this._writePass({ actor: options?.actor })
     // Local primary first.
     const localResult = await this._withStoreLock(this.paths.engrams, async () => {
       // Targeted read: resolving one engram by id.
@@ -665,8 +730,18 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       // that can produce a hard-tier engram, so it passes the same cap. Checked
       // before the queued-scope reconcile so a refused update has no side effects.
       await this._assertHardTierFits(toWrite)
+      const retiresNow = isRemoval(engrams[idx], toWrite)
+      // A memory that is no longer a draft is no longer held.
+      if (heldBy(toWrite) && toWrite.commitment !== 'draft') {
+        const { _held, ...rest } = (toWrite as any).structured_data
+        toWrite = { ...toWrite, structured_data: rest } as typeof toWrite
+      }
+      // Extensions are asked about the row as it will be stored; not about
+      // taking one away. A row still waiting to be sent has no held form:
+      // the queue would send it. Nor has one the owner locked: a draft is not locked.
+      const operation = updateOperation(engrams[idx], toWrite)
+      if (pass && !retiresNow) toWrite = await pass.ask(operation, toWrite, { hold: !(toWrite as any).structured_data?._outbox && !storedRow.structured_data?._outbox && !isOwnerLocked(engrams[idx]) }) as typeof toWrite
       this._reconcileQueuedScope(engrams[idx], toWrite)
-      const retiresNow = engrams[idx].status !== 'retired' && toWrite.status === 'retired'
       engrams[idx] = toWrite
       // Incremental write: only the updated engram row changed.
       await this._updateEngrams(engrams, [toWrite])
@@ -697,6 +772,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           })
         } catch { /* history is an audit trail, never a gate on the write */ }
       }
+      pass?.committed(retiresNow ? 'forget' : operation, toWrite)
       return toWrite
     })
     if (localResult) return localResult
@@ -748,6 +824,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       : null
     if (remoteGate && !remoteGate.ok && remoteGate.code !== 'too_long') throw refusalError(remoteGate)
     if (remoteGate?.ok && remoteGate.statement !== updated.statement) updated = { ...updated, statement: remoteGate.statement! }
+    let asked = false
     for (const entry of walk) {
       // Leak guard: remote-resident, explicit update → THROW on a
       // forbidden hit (no coherent demotion for a remote engram).
@@ -792,6 +869,10 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           && (updated.status === 'retired' || updated.statement !== (previous as { statement?: string }).statement)) {
           throw lockedForgetError(updated.id, updated.status === 'retired' ? 'retiring it' : 'changing its statement', this.paths.root, entry.scope)
         }
+        // Asked once, before the first request. A server's row is changed in
+        // part, so the change cannot be held there.
+        if (pass && !asked && updated.status !== 'retired') await pass.ask('update', updated, { hold: false })
+        asked = true
         const patched = await driver.patch(serverId, {
           pinned: updated.pinned,
           status: updated.status,
@@ -812,11 +893,12 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
               })
             } catch { /* history is an audit trail, never a gate on the write */ }
           }
+          pass?.committed(updated.status === 'retired' ? 'forget' : 'update', patched)
           return patched
         }
       } catch (err) {
         // A pin refusal is the answer, never "try the next store" (S3).
-        if (serverId !== updated.id || err instanceof PinDeniedError || err instanceof WriteRefusedError || isLockedMemoryError(err)) throw err
+        if (serverId !== updated.id || err instanceof PinDeniedError || err instanceof WriteRefusedError || isLockedMemoryError(err) || err instanceof ExtensionRefusedError) throw err
         continue
       }
     }
@@ -950,6 +1032,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         }
       }
     }
+    const pass = await this._writePass({ actor: options?.actor })
     // Local primary first (skipped when a remote scope was named).
     const localResult = scopedEntry ? null : await this._withStoreLock(this.paths.engrams, async () => {
       // Targeted read: resolving one engram by id.
@@ -963,9 +1046,11 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         if (pinPolicy === 'deny') throw new PinDeniedError(e.id, 'pin')
         const asked = asPinRequested({ ...e, updated_at: this._now().toISOString() } as Engram,
           buildPinRequest(options?.actor ?? this._defaultActor, 'pin', { reason: options?.reason, requested_at: this._now().toISOString() }))
+        if (pass) await pass.ask('pin', asked)
         engrams[idx] = asked
         await this._updateEngrams(engrams, [asked])
         await this._syncIndex()
+        pass?.committed('pin', asked)
         return asked
       }
       // Pinning is a mutation, so it moves `updated_at`.
@@ -986,10 +1071,12 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       // A re-pin of an engram that still carries `pinned_tier: 'hard'` (written
       // before unpin cleared it, or by another path) is a hard-tier write.
       await this._assertHardTierFits(updated)
+      if (pass) await pass.ask('pin', updated)
       engrams[idx] = updated
       // Incremental write: only the (un)pinned engram row changed.
       await this._updateEngrams(engrams, [updated])
       await this._syncIndex()
+      pass?.committed('pin', updated)
       return updated
     })
     if (localResult) return localResult
@@ -1036,12 +1123,18 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           const prior = cachedRow ?? (typeof driver.getById === 'function' ? await driver.getById(serverId) : null)
           priorPinned = prior ? (prior as { pinned?: boolean }).pinned === true : null
         }
+        if (pass) {
+          // Extensions are asked about the memory, so it has to be read first.
+          const row = await driver.getById(serverId)
+          if (!row) continue
+          await pass.ask('pin', { ...row, pinned: pinned || undefined } as Engram)
+        }
         const patched = await driver.patch(serverId, { pinned })
         if (!patched) continue
         remotePatched = { patched, driver, serverId, scope: entry.scope, priorPinned }
         break
       } catch (err) {
-        if (serverId !== id || scopedEntry) throw err
+        if (serverId !== id || scopedEntry || err instanceof ExtensionRefusedError) throw err
         continue
       }
     }
@@ -1082,6 +1175,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         throw err
       }
     }
+    pass?.committed('pin', patched)
     return patched
   },
 
@@ -1146,12 +1240,12 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     const pinned = await this.listPinned()
 
     const entries = pinned.map(e => {
-      const fb = e.feedback_signals
+      const fb = givenRatings(e.feedback_signals)
       return {
         id: e.id,
         statement: e.statement,
         cost: estimateTokens(e as never),
-        net_feedback: (fb?.positive ?? 0) - (fb?.negative ?? 0),
+        net_feedback: fb.positive - fb.negative,
         last_accessed: e.activation?.last_accessed ?? null,
       }
     })

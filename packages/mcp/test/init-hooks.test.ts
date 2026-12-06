@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { buildPlurHooks, applyPlurHooks, type Settings } from '../src/index.js'
+import { buildPlurHooks, applyPlurHooks, type Settings } from '../src/init-lib.js'
 // @plur-ai/mcp cannot depend on @plur-ai/cli, so the hook definitions are
 // mirrored. This import is test-only: it pins the mirror to the source.
 import { buildInjectionHooks, buildEnforcementHooks } from '../../cli/src/commands/init.js'

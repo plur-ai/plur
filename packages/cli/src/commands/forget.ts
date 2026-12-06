@@ -151,7 +151,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     exit(1, `--scope "${scope}" cannot be combined with search mode: forget-by-search resolves LOCAL engrams only. `
       + 'Pass the exact id to target that store, or --scope primary.')
   }
-  const matches = await plur.recall(target, { limit: 100, remote: false, include_replaced: true })
+  const matches = await plur.findForChange(target, { limit: 100 })
   if (matches.length === 0) {
     // Same exit code in both modes: nothing was retired.
     if (shouldOutputJson(flags)) {

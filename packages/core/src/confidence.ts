@@ -1,22 +1,26 @@
+import { givenRatings } from './feedback.js'
+import type { Engram } from './schemas/engram.js'
+
 /**
  * Minimal interface for confidence computation.
  * Accepts any object with these optional fields — works with Engram,
  * AgentEngram, WireEngram, or any subset.
  */
 interface ConfidenceInput {
-  feedback_signals?: { positive: number; negative: number; neutral: number }
+  feedback_signals?: Engram['feedback_signals']
   consolidated?: boolean
 }
 
 /**
- * Compute a confidence score (0.0-1.0) from feedback signals.
+ * Compute a confidence score (0.0-1.0) from the ratings someone gave;
+ * automatic ratings do not count here.
  *
  * Uses sigmoid of net feedback ratio, dampened by sample size.
  * No feedback → 0.5 (neutral). Heavy positive → approaches 1.0.
  * Small sample sizes are dampened toward 0.5.
  */
 export function computeConfidence(input: ConfidenceInput): number {
-  const fb = input.feedback_signals ?? { positive: 0, negative: 0, neutral: 0 }
+  const fb = givenRatings(input.feedback_signals)
   const total = fb.positive + fb.negative + fb.neutral
 
   if (total === 0) return 0.5

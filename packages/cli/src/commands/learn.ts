@@ -1,3 +1,5 @@
+import { heldBy } from '@plur-ai/core'
+import { extensionFields } from '../lib/extension-output.js'
 import { withLockedConfirmation } from '../lib/locked-confirm.js'
 import { parseReaders, scopeArg } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
@@ -250,7 +252,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // does. A server-minted id is bare and can collide with ids minted on this
   // machine the same day; the namespaced form (`ENG-GTE-…`) names the store. An
   // outbox row keeps its local id: it sits in the local store until the retry lands.
-  const reportedId = delivered.delivery === 'outbox' ? engram.id : plur.readIdFor(engram)
+  // So does a save an extension holds for review.
+  const held = heldBy(engram)
+  const reportedId = delivered.delivery === 'outbox' || held ? engram.id : plur.readIdFor(engram)
 
   // Surface a scope demotion instead of swallowing it silently.
   // When learnRouted demotes a sensitive shared-scope write to local/private it
@@ -298,6 +302,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       type: engram.type,
       domain: engram.domain ?? null,
       delivery: delivered.delivery,
+      ...(held ? { held_by: held } : {}),
+      ...extensionFields({ extensions: plur.extensionsOf(engram) }),
       destination: delivered.destination,
       ...(delivered.reason ? { delivery_reason: delivered.reason, delivery_reason_code: delivered.reason_code } : {}),
       ...(delivered.warning ? { delivery_warning: delivered.warning } : {}),
@@ -317,6 +323,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       ? `Reinforced the existing engram: "${engram.statement}" (your text "${reinforced.swallowed}" says the same)`
       : `Learned: "${engram.statement}"`, flags)
     outputInfo(`  ID: ${reportedId} | Scope: ${engram.scope} | Type: ${engram.type}${engram.domain ? ` | Domain: ${engram.domain}` : ''}`, flags)
+    // Not in use yet, whatever "Learned" suggests: never suppressed.
+    if (held) outputText(`  Waiting for review: the extension "${held}" holds it as a draft, so it is not loaded automatically.`)
     if (delivered.delivery === 'outbox') {
       // Not where a reader assumes a team save went — never suppressed.
       outputText(`  Queued in the outbox: ${delivered.reason ?? `saved on this machine and queued for ${engram.scope}.`}`)

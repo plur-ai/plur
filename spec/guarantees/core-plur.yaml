@@ -272,8 +272,8 @@ anchors:
       grow past its share of the pinned quota.
     tests:
       - >-
-        packages/core/test/feedback-auto-source.test.ts::moves retrieval_strength and never commitment, however many
-        times it fires
+        packages/core/test/feedback-auto-source.test.ts::moves neither retrieval_strength nor commitment, however
+        many times it fires
       - packages/core/test/pinned-two-tier-safety.test.ts::is a fraction of the pinned quota and never exceeds it
       - >-
         packages/core/test/pinned-two-tier-safety.test.ts::holds under concurrent writes (committed total never exceeds
@@ -297,7 +297,7 @@ anchors:
       - >-
         packages/core/test/folder-remote-only-guard.test.ts::a queued remote-only save cannot be rescoped or updated to
         a local scope, bound or not
-  packages/core/src/plur/feedback-pin.ts#feedbackPinMethods.feedback:
+  packages/core/src/plur/feedback-pin.ts#feedbackPinMethods._feedback:
     kind: guarantee
     rule: >-
       Rating with scope primary never rates a remote memory, and an explicit scope only ever rates a row of a store that
@@ -311,6 +311,11 @@ anchors:
       - >-
         packages/core/test/project-scope-routing.test.ts::feedback with a project scope the company server withholds is
         refused, nothing rated
+  packages/core/src/plur/feedback-pin.ts#feedbackPinMethods.feedback:
+    kind: guarantee
+    rule: An extension sees a rating and cannot refuse one.
+    tests:
+      - "packages/core/test/extensions/wiring.test.ts::an extension that refuses everything cannot stop a forget or a rating, and afterWrite sees both"
   packages/core/src/plur/feedback-pin.ts#feedbackPinMethods.pinnedQuota:
     kind: guarantee
     rule: Pricing a pin does not charge an engram that is already pinned, so a re-pin is never refused by its own cost.
@@ -342,8 +347,8 @@ anchors:
     rule: An automatic rating never waits on the network, and moves strength one step but never commitment.
     tests:
       - >-
-        packages/core/test/feedback-auto-source.test.ts::moves retrieval_strength and never commitment, however many
-        times it fires
+        packages/core/test/feedback-auto-source.test.ts::moves neither retrieval_strength nor commitment, however
+        many times it fires
   packages/core/src/plur/feedback-pin.ts#quotaScope:
     kind: guarantee
     rule: The pin quota does not price a candidate in a scope two servers claim, and asks no server for it.
@@ -770,7 +775,7 @@ anchors:
       - >-
         packages/core/test/formal-inject-budget-injection.test.ts::the workspace dial scope is never recorded as a
         session
-  packages/core/src/plur/injection.ts#result.grantedScopes:
+  packages/core/src/plur/injection.ts#legacySelection.grantedScopes:
     kind: guarantee
     rule: Mounted-store visibility grants never widen the caller's scope authorization list during injection.
     tests:

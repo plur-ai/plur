@@ -25,6 +25,8 @@ export interface UploadLocalResult {
 }
 
 export interface LearnContext {
+  /** Opaque values for extensions. Passed to every hook, not read or stored by core. */
+  hints?: Record<string, unknown>
   type?: 'behavioral' | 'terminological' | 'procedural' | 'architectural'
   scope?: string
   domain?: string
@@ -305,6 +307,10 @@ export interface RemoteProjectConfig {
 }
 
 export interface RecallOptions {
+  /** Opaque values for extensions. Passed to every hook, not read or stored by core. */
+  hints?: Record<string, unknown>
+  /** The session this recall belongs to, for the session's receipt only. */
+  session_id?: string
   scope?: string
   /** Workspace dialing context only; never an authorization or result filter. */
   context_scopes?: string[]
@@ -402,6 +408,13 @@ export interface RecallOptions {
 export type DegradedReason = 'embedding_model_missing' | 'semantic_deadline' | 'reranker_deadline' | 'store_embeddings_incomplete'
 
 export interface InjectOptions {
+  /** Opaque values for extensions. Passed to every hook, not read or stored by core. */
+  hints?: Record<string, unknown>
+  /**
+   * Aborted when the caller stopped waiting for this injection: the search
+   * still finishes, but nothing is recorded as given, because nothing was (#1394).
+   */
+  signal?: AbortSignal
   budget?: number
   scope?: string
   /**
@@ -498,6 +511,10 @@ export interface InjectionResult {
   count: number
   tokens_used: number
   injected_ids: string[]
+  /** Names this injection. Pass it with a rating (`feedback`'s `injectionId`) to say which injection the rating is about. */
+  injection_id: string
+  /** What extensions returned and did. Absent when none did anything. */
+  extensions?: import('./extensions/types.js').ExtensionsResult
   /**
    * Per-pack engram counts for this injection. Key is pack name or '__personal__'
    * for engrams from the user's personal store. Used for session activation-rate

@@ -13,6 +13,8 @@ import {
   suppressionKey, suppressionMatcher, type Suppression, type SuppressionMatcher,
 } from '../suppression-store.js'
 import { withLock } from '../file-lock.js'
+import type { RecallOptions } from '../types.js'
+import { OWN_READ } from './serve-pass.js'
 import { cachedFile } from './serving.js'
 
 /** How close in meaning a memory must be to be listed on that alone. */
@@ -80,7 +82,7 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
     const rows = (await this._loadAllEngrams()).filter(e => e.status !== 'retired' && (e as { _pack?: unknown })._pack === undefined && readable(e))
     const close = new Set<string>()
     if (!(await activeEmbedderIsRemote()) && await semanticModelState() !== 'missing') {
-      for (const hit of await this.similaritySearch(value, { limit: 20, include_replaced: true })) if (hit.score >= NEAR_MEANING) close.add(hit.engram.id)
+      for (const hit of await this.similaritySearch(value, { limit: 20, include_replaced: true, [OWN_READ]: true } as RecallOptions)) if (hit.score >= NEAR_MEANING) close.add(hit.engram.id)
     }
     const found: Array<{ row: Engram; match: 'exact' | 'near' }> = []
     for (const row of rows) {

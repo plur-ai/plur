@@ -1,3 +1,6 @@
+import { ExtensionRefusedError } from '../extensions/refused.js'
+import { OWN_READ } from './serve-pass.js'
+import { heldBy } from './write-pass.js'
 import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'
 import type { LearnAsyncDeps } from '../learn-async.js'
 import { randomUUID } from 'crypto'
@@ -31,7 +34,8 @@ import type {
     LearnAsyncResult,
     LearnBatchResult,
     LearnContext,
-    LlmFunction
+    LlmFunction,
+    RecallOptions
 } from '../types.js'
 import { buildAttribution, buildProvenanceBlock, DEFAULT_REMOTE_WRITE_TIMEOUT_MS, relatedIds, TYPE_TO_COGNITIVE, TYPE_TO_MEMORY_CLASS } from './helpers.js'
 import { type LearnDelivery, type LearnRoutedOptions, type OutboxReasonCode, type SecondarySupersede } from './types.js'
@@ -113,6 +117,10 @@ export interface LearnMethods {
   /** @internal */
   _buildEngramShape(statement: string, scope: string, context: LearnContext | undefined, now: string, validity?: ResolvedValidity, ancestorsOf?: (id: string) => string[], scopeSource?: ScopeSource): Engram
 
+  /** A held save in a folder that keeps nothing on this machine: there is nowhere to hold it. */
+  /** @internal */
+  _heldNeedsLocalStore(extension: string): ExtensionRefusedError
+
   /** Build deps for learn-async module. */
   /** @internal */
   _learnAsyncDeps(): Promise<LearnAsyncDeps>
@@ -149,6 +157,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // valid_from/valid_until fail fast — even when the write would dedup
     // into an existing engram below.
     const validity = resolveValidity(statement, context)
+    const pass = await this._writePass(context)
 
     return await this._withStoreLock(this.paths.engrams, async () => {
       const scope = guarded.scope
@@ -275,7 +284,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       const now = this._now().toISOString()
       // One constructor for every write path: `_buildEngramShape` is what the
       // remote route posts, so a field added there is a field added here.
-      const engram: Engram = {
+      let engram: Engram = {
         ...this._buildEngramShape(statement, scope, context, now, validity, id => this._ancestorsOf(engrams, id), guarded.scopeSource),
         id,
       }
@@ -283,17 +292,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // engram creates no row and must not be charged), on the engram as it
       // will be committed, and inside the lock the write commits under.
       await this._assertHardTierFits(engram)
-
-      // supersedes is a graph edge: write the reverse superseded_by edge on targets in the local primary store
-      // (best-effort; the tension scanner skips supersedes-linked pairs). Mutated targets are persisted explicitly,
-      // since an `append` store would otherwise drop them. Under delegation targets are fetched by id, never skipped.
-      const supersededTargets = context?.supersedes?.length
-        ? this._writeSupersededByEdges(
-            canDelegate ? await ps.loadByIds!(context.supersedes) : engrams,
-            context.supersedes,
-            id,
-          )
-        : []
 
       // Stamp the demotion marker so the plur_learn MCP
       // response can tell the agent its engram was held back from the shared scope
@@ -325,6 +323,22 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         }
       }
 
+      // Extensions are asked here: after dedup, on the row as it will be
+      // stored, and before anything is written. A refusal throws.
+      if (pass) engram = await pass.ask('learn', engram)
+      const held = heldBy(engram)
+
+      // supersedes is a graph edge: write the reverse superseded_by edge on targets in the local primary store
+      // (best-effort; the tension scanner skips supersedes-linked pairs). Mutated targets are persisted explicitly,
+      // since an `append` store would otherwise drop them. Under delegation targets are fetched by id, never skipped.
+      const supersededTargets = context?.supersedes?.length
+        ? this._writeSupersededByEdges(
+            canDelegate ? await ps.loadByIds!(context.supersedes) : engrams,
+            context.supersedes,
+            id,
+          )
+        : []
+
       // Multi-store routing (outbox pattern): if the engram's
       // scope matches a writable remote store, save locally with outbox
       // metadata first (durable from this point), then fire-and-forget the
@@ -336,6 +350,10 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         // Private engrams stay local — sending to a shared remote contradicts
         // the "only I see this" semantics.
         logger.warning(`[plur:learn] ${readers ? `engram not sent to the team server: ${READERS_STAY_REASON}` : 'private engram not routed to remote'} (scope=${scope}), writing locally`)
+      } else if (remoteDriver && held) {
+        // A held team save stays here, unqueued, until it is approved. Where
+        // nothing may stay here, it cannot be held.
+        if (this._remoteOnly) throw this._heldNeedsLocalStore(held)
       } else if (remoteDriver) {
         // Defensive lookup, for config drift between resolver-time and
         // outbox-time. The target is the resolver's own writable entry, so it
@@ -511,6 +529,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         })
         if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, engram.id)
         this._maybeWriteProvenance(engram.id)
+        pass?.committed('learn', engram)
         return engram
       }
 
@@ -533,8 +552,13 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       })
       if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, engram.id)
       this._maybeWriteProvenance(engram.id)
+      pass?.committed('learn', engram)
       return engram
     })
+  },
+
+  _heldNeedsLocalStore(extension: string): ExtensionRefusedError {
+    return new ExtensionRefusedError(extension, 'save', `extension "${extension}" holds it for review, and this folder keeps nothing on this machine to review`)
   },
 
   async nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<{ mode: 'cosine' | 'hash-only'; near_duplicates?: Array<{ id: string; score: number }> }> {
@@ -550,7 +574,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     try {
       let candidates: Engram[] = []
       try {
-        candidates = await this.recall(statement, { limit: 6, include_replaced: true })
+        candidates = await this.withoutWithheld(await this.recall(statement, { limit: 6, include_replaced: true, [OWN_READ]: true } as RecallOptions))
       } catch { candidates = [] }
       candidates = candidates.filter(c => c.status === 'active' && c.id !== excludeId)
       // Mirror the batch path's scope-awareness.
@@ -721,7 +745,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       if (!teamValidation && this._crossScopeRecurrenceApplies(scope)) return credited
     }
     const now = this._now().toISOString()
-    const localPlaceholder = this._buildEngramShape(statement, scope, context, now, undefined, undefined, guarded.scopeSource)
+    const pass = await this._writePass(context)
+    let localPlaceholder = this._buildEngramShape(statement, scope, context, now, undefined, undefined, guarded.scopeSource)
     // Stamp the auto-route marker on the remote-routed shape so
     // the decision survives onto the server engram and into the MCP response.
     if (guarded.routed) {
@@ -743,13 +768,42 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // writes keep their lock-free POST. The cost is estimated with an id of
     // the longest shape either outcome can carry (the server's id, or a local
     // one), since neither is known until after the POST.
+    // Extensions are asked once, before the request leaves. The server gives
+    // the row its id, so they see the placeholder id.
+    if (pass) localPlaceholder = await pass.ask('learn', localPlaceholder)
+    const held = heldBy(localPlaceholder)
+    if (held) {
+      if (this._remoteOnly) throw this._heldNeedsLocalStore(held)
+      return await this._withStoreLock(this.paths.engrams, async () => {
+        const engrams = await this._primaryStore.load()
+        const engram = { ...localPlaceholder, id: generateEngramId([...engrams, ...allEngrams], await this._idsInUse(), this._now()) }
+        this._rememberMintedId(engram.id)
+        await this._assertHardTierFits(engram)
+        await this._appendEngram(engrams, engram)
+        await this._syncIndex()
+        this._appendHistory({
+          event: 'engram_created',
+          engram_id: engram.id,
+          timestamp: now,
+          data: { type: engram.type, scope, source: engram.source, held: true },
+        })
+        this._maybeWriteProvenance(engram.id)
+        pass!.committed('learn', engram)
+        return engram
+      })
+    }
+    const sent = async (commit: Promise<Engram>): Promise<Engram> => {
+      const engram = await commit
+      pass?.committed('learn', engram)
+      return engram
+    }
     if (isHardPinned(localPlaceholder as never)) {
       return await this._withStoreLock(this.paths.engrams, async () => {
         await this._assertHardTierFits({ ...localPlaceholder, id: 'ENG-XXXXXX-0000-00-00-000' })
-        return await this._commitRemoteRouted(localPlaceholder, remoteDriver, scope, now, allEngrams, unpersistableHit, true, remoteTimeoutMs, attemptedTokenFp)
+        return await sent(this._commitRemoteRouted(localPlaceholder, remoteDriver, scope, now, allEngrams, unpersistableHit, true, remoteTimeoutMs, attemptedTokenFp))
       })
     }
-    return await this._commitRemoteRouted(localPlaceholder, remoteDriver, scope, now, allEngrams, unpersistableHit, false, remoteTimeoutMs, attemptedTokenFp)
+    return await sent(this._commitRemoteRouted(localPlaceholder, remoteDriver, scope, now, allEngrams, unpersistableHit, false, remoteTimeoutMs, attemptedTokenFp))
   },
 
   async _commitRemoteRouted(localPlaceholder: Engram, remoteDriver: RemoteStore, scope: string, now: string, allEngrams: Engram[], unpersistableHit: Engram | null, lockHeld: boolean, remoteTimeoutMs?: number, attemptedTokenFp?: string): Promise<Engram> {
@@ -864,7 +918,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     const demoted = (engram as any).structured_data?._demoted as { from: string } | undefined
     const mismatch = requestedScope && requestedScope !== engram.scope && isSharedScope(requestedScope)
       && !(engram as any).structured_data?._demoted
-    const localReason = demoted
+    const held = heldBy(engram)
+    const localReason = held ? `the extension "${held}" holds it for review; it is kept on this machine as a draft` : demoted
       ? `sensitive content was kept private instead of being sent to ${demoted.from}`
       : mismatch ? `recorded on an existing memory in ${engram.scope}; nothing was sent to ${requestedScope}`
       : isSharedScope(engram.scope) && urlGroupsForScope(engram.scope, this.config.stores ?? []).length > 0
@@ -1167,9 +1222,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // learnAsync keeps only candidates in the requested scope, so each row
       // is judged against its own scope (== the writer's when one is given).
       recallHybrid: async (query: string, options?: { limit?: number }) =>
-        this._persistableCandidates(await this.recallHybrid(query, { ...options, remote: false, include_replaced: true })),
+        this._persistableCandidates(await this.withoutWithheld(await this.recallHybrid(query, { ...options, remote: false, include_replaced: true, [OWN_READ]: true } as RecallOptions))),
       recall: async (query: string, options?: { limit?: number }) =>
-        this._persistableCandidates(await this.recall(query, { ...options, remote: false, include_replaced: true })),
+        this._persistableCandidates(await this.withoutWithheld(await this.recall(query, { ...options, remote: false, include_replaced: true, [OWN_READ]: true } as RecallOptions))),
       learn: (statement: string, context?: LearnContext) => this.learn(statement, context),
       // learnBatch uses this instead of `learn` so remote-scope writes
       // await the server push and return the server-assigned id. See LearnAsyncDeps.learnRouted.

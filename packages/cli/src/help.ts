@@ -76,7 +76,7 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
   ["Provenance and integrity", [
     ["provenance <id|search>", "Where a memory came from, and whether you may reuse it"],
     ["identity [value]", "Who your memories are attributed to (--clear to unset)"],
-    ["receipt [--days N]", "What your memory retrieved for you"],
+    ["receipt [--days N] [--session ID]", "What your memory retrieved for you"],
     ["checkpoint", "Emit a checkpoint event — SHA-256 of the store + chain linkage"],
     ["verify", "Verify the history chain — exit 0 ok / 1 broken / 2 cannot verify"],
     ["verify --manifest <f|ref>", "Check a session memory manifest, from a file or Swarm"],

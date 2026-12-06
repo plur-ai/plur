@@ -63,7 +63,10 @@ function runCapture(label, cmd, args, opts = {}) {
 /** Pack one workspace package into its own empty destination dir; return the tarball path. */
 function packOne(pkgName, destDir) {
   mkdirSync(destDir, { recursive: true })
-  runCapture(`pack:${pkgName}`, 'pnpm', ['--filter', pkgName, 'pack', '--pack-destination', destDir], { cwd: REPO_ROOT })
+  // From the package's own folder: `pnpm --filter <pkg> pack` fails with
+  // "Unknown option: 'recursive'" on pnpm 9 (#1846).
+  const cwd = join(REPO_ROOT, 'packages', pkgName.replace('@plur-ai/', ''))
+  runCapture(`pack:${pkgName}`, 'pnpm', ['pack', '--pack-destination', destDir], { cwd })
   const tgz = readdirSync(destDir).filter((f) => f.endsWith('.tgz'))
   if (tgz.length !== 1) fail(`pack:${pkgName}`, `expected exactly one .tgz in ${destDir}, found: ${tgz.join(', ') || '(none)'}`)
   return join(destDir, tgz[0])
