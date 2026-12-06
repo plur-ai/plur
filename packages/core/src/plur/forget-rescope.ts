@@ -179,8 +179,18 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         if (entry.readonly === true) throw new Error('Cannot retire engram from readonly store')
         const serverId = this._stripForScope(id, entry.scope)
         const driver = this._getRemoteDriver({ url: entry.url!, token: entry.token, scope: entry.scope })
-        const remoteEngram = await driver.getById(serverId)
-        if (!remoteEngram) throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
+        // Tri-state, as in the walk below: `getById` answers null both for a 404
+        // and for a server that did not answer, and only the first is absence.
+        const ownership: 'owned' | 'absent' | 'unknown' = driver.probeById
+          ? await driver.probeById(serverId, { signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS) })
+          : ((await driver.getById(serverId)) ? 'owned' : 'absent')
+        if (ownership === 'unknown') {
+          throw new Error(
+            `Cannot reach "${targetScope}" to retire "${id}" — nothing was retired. `
+            + `The token may be expired or the server unavailable; retry once access is restored.`,
+          )
+        }
+        if (ownership === 'absent') throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
         const removed = await driver.remove(serverId)
         if (!removed) {
           throw new Error(

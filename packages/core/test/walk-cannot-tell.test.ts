@@ -99,3 +99,97 @@ describe('an unreachable store is not reported as "not found" (#907)', () => {
       .not.toMatch(/could not be reached/)
   })
 })
+
+describe('forget(scope:) targeted-scope path must not claim absence for an unreachable store (#1127)', () => {
+  let dir: string
+  let plur: Plur
+  let originalFetch: typeof globalThis.fetch
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'plur-1127-'))
+    writeFileSync(join(dir, 'config.yaml'), JSON.stringify({
+      stores: [{ url: REMOTE, token: 'tok', scope: SCOPE, shared: true, readonly: false }],
+      index: false,
+    }))
+    originalFetch = globalThis.fetch
+    plur = new Plur({ path: dir })
+  })
+  afterEach(() => { globalThis.fetch = originalFetch; rmSync(dir, { recursive: true, force: true }) })
+
+  it('throws "cannot reach" instead of "not found" when the targeted store is unreachable', async () => {
+    // A network failure is NOT absence. Without the fix, getById() catches the
+    // error and returns null, which the targeted path treats as "not found".
+    globalThis.fetch = vi.fn(async () => { throw new Error('ECONNREFUSED') }) as never
+
+    const message = await plur.forget('ENG-GPL-2026-08-13-025', 'testing', {
+      scope: SCOPE, force: true,
+    }).then(() => 'retired', (e: Error) => e.message)
+
+    expect(message, 'false absence: the user believes the engram was gone or never existed')
+      .not.toMatch(/not found in store/)
+    expect(message, 'must surface that the store was unreachable, not silently swallow the error')
+      .toMatch(/[Cc]annot reach/)
+  })
+
+  it('still reports "not found in store" when the targeted store answers 404', async () => {
+    // The control: an authoritative 404 from a reachable server IS absence.
+    // After the fix this path goes through probeById → 'absent', which must
+    // still map to the same "not found in store" error so callers can distinguish
+    // "wrong id" from "wrong scope".
+    globalThis.fetch = vi.fn(async () => ({
+      ok: false, status: 404,
+      json: async (): Promise<unknown> => null,
+      text: async (): Promise<string> => '',
+    } as unknown as Response)) as never
+
+    const message = await plur.forget('ENG-GPL-2026-08-13-025', 'testing', {
+      scope: SCOPE, force: true,
+    }).then(() => 'retired', (e: Error) => e.message)
+
+    expect(message).toMatch(/not found in store/)
+    expect(message, 'a reachable 404 must stay as absence, not uncertainty')
+      .not.toMatch(/[Cc]annot reach/)
+  })
+
+  it('retires successfully when the targeted store owns the engram', async () => {
+    // The happy path: the targeted store answers with the engram, then accepts
+    // the DELETE. Must complete without error after the fix.
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'DELETE') {
+        return { ok: true, status: 200, json: async () => ({}), text: async () => '' } as Response
+      }
+      // GET /engrams/:id — return a minimal valid row
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          id: 'ENG-GPL-2026-08-13-025',
+          scope: SCOPE,
+          status: 'active',
+          data: { statement: 'test engram for targeted forget', type: 'behavioral' },
+        }),
+        text: async () => '',
+      } as Response
+    }) as never
+
+    await expect(
+      plur.forget('ENG-GPL-2026-08-13-025', 'targeted retire', { scope: SCOPE, force: true }),
+    ).resolves.toEqual({ warnings: [] })
+    expect(vi.mocked(globalThis.fetch).mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(1)
+  })
+
+  it('a rejected token (401) is not absence either', async () => {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: false, status: 401,
+      json: async (): Promise<unknown> => null,
+      text: async (): Promise<string> => '',
+    } as unknown as Response)) as never
+
+    const message = await plur.forget('ENG-GPL-2026-08-13-025', 'testing', {
+      scope: SCOPE, force: true,
+    }).then(() => 'retired', (e: Error) => e.message)
+
+    expect(message).toMatch(/Cannot reach/)
+    expect(message).not.toMatch(/not found in store/)
+  })
+})

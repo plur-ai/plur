@@ -23,6 +23,13 @@
   error. The `plur_admin` description's example call now uses a current action
   (`plur_packs_list`).
 
+### Fixed
+
+- **`forget` with a `scope` no longer says "not found" when the team server did
+  not answer (#1127).** An expired token or an unreachable server now gives
+  "Cannot reach …, nothing was retired". "Not found in store" is kept for a
+  server that answered and does not have the memory.
+
 ## 0.24.1
 
 PLUR is now a Claude Desktop extension.
