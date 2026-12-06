@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/folders.ts b/packages/core/src/folders.ts
+index 36a4499e..fd931e1f 100644
+--- a/packages/core/src/folders.ts
++++ b/packages/core/src/folders.ts
+@@ -754,7 +754,7 @@ export interface FolderPolicyOptions {
+ 
+ /** True when a `trusted: true` entry covers `dir` (canonical target, fail-closed entry forms). */
+ export function isTrustedInMap(entries: FolderEntry[], dir: string, home: string = homedir()): boolean {
+-  const target = [canonicalize(dir)]
++  const target = [resolve(dir)]
+   return entries.some(e => e.trusted === true && entryCovers(e, target, home, false))
+ }
+ 

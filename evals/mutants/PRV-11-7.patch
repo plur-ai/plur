@@ -1,0 +1,19 @@
+diff --git a/packages/cli/src/commands/learn.ts b/packages/cli/src/commands/learn.ts
+index d9127315..10d15e8e 100644
+--- a/packages/cli/src/commands/learn.ts
++++ b/packages/cli/src/commands/learn.ts
+@@ -1,4 +1,5 @@
+ import { createPlur, type GlobalFlags } from '../plur.js'
++import { readProjectConfig } from '@plur-ai/core'
+ import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
+ 
+ /**
+@@ -199,7 +200,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
+     ...(license !== undefined ? { license } : {}),
+     ...(claimClass !== undefined ? { claim_class: claimClass } : {}),
+     ...(assertedBy !== undefined ? { attribution: { asserted_by: assertedBy } } : {}),
+-    ...(scopeProvided ? { scope } : {}),
++    ...(scopeProvided ? { scope } : (readProjectConfig().scope ? { scope: readProjectConfig().scope } : {})),
+     ...(rationale !== undefined ? { rationale } : {}),
+     ...(tags !== undefined ? { tags } : {}),
+     ...(visibility !== undefined ? { visibility } : {}),

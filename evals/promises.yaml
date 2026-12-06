@@ -118,8 +118,8 @@ capabilities:
   - id: LRN-10
     promise: Saving a statement longer than 4,096 bytes is refused, by every way of saving including batch import (the one exception to LRN-5), with an error that says to put the detail in the rationale or source; a memory over that size already in my store still loads and is found by keyword search.
     kind: deterministic
-    today: unknown
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. Cap set by the owner 2026-12-05 (issue 990). Measured on the owner''s store: 0 of 14,763 memories over 4 KiB, longest 3,527 bytes.'
+    today: broken
+    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). Eval learn/test_promise_LRN10_statement_over_4096_bytes_refused.test.ts, measured 2026-12-06: red, 19 of 21 cases: nothing refuses a long statement. A 4,097-byte statement is saved by all 19 ways of saving (a 4,096-byte one is saved by all 19, as it should be). Green: a 10,000-byte memory already in the store loads whole and is found by keyword search. Cap set by the owner 2026-12-05 (issue 990). Measured on the owner''s store: 0 of 14,763 memories over 4 KiB, longest 3,527 bytes.'
     decide: 'The cap covers the statement only. The reason for it (issue 990) is the cost of a huge memory on every later retrieval, and a rationale of any size is still accepted and shown. Suggested: the same 4,096-byte cap on the rationale.'
 - key: corrections
   name: Corrections and contradictions
@@ -261,8 +261,8 @@ capabilities:
   - id: FDB-6
     promise: When two memories match my search equally, the one I rated helpful comes before the one I rated unhelpful, in keyword, meaning and combined search; an automatic rating moves a memory less than one rating of mine.
     kind: deterministic
-    today: unknown
-    evidence: 'Partly built: combined search already reorders by ratings (plur/recall.ts); keyword and meaning search do not, and automatic ratings are not weighted separately. Completed in 0.25.0 (owner board A5-A6, 2026-12-05). No eval yet; a red eval is written before implementation starts. INJ-5 covers what my agent is given.'
+    today: broken
+    evidence: 'Partly built: combined search already reorders by ratings (plur/recall.ts); keyword and meaning search do not, and automatic ratings are not weighted separately. Completed in 0.25.0 (owner board A5-A6, 2026-12-05). Eval feedback/test_promise_FDB6_rated_helpful_comes_first_in_every_search.test.ts, measured 2026-12-06: red, 8 of 10 cases. Green: combined search puts the memory I rated helpful before the equal one I rated unhelpful (planted bug FDB-6-1 turns that case red, checked by hand; bite.py waits until the promise is green). Red, not built yet: keyword and meaning search return the same order whatever the ratings, and in all three searches one automatic rating counts the same as one of mine. INJ-5 covers what my agent is given.'
 - key: privacy
   name: Privacy and scopes
   what_it_does: Every memory belongs to a scope that decides who sees it and where it is stored; private memories stay on my machine.
@@ -335,19 +335,19 @@ capabilities:
   - id: PRV-10
     promise: A statement containing a recognisable credential (an API key, an access token, a private key) is refused when I save it, whichever way I save it, unless I turned that check off.
     kind: deterministic
-    today: unknown
+    today: broken
     surfaces: [core, cli, mcp, hooks, python]
-    covered_surfaces: []
+    covered_surfaces: [core, cli, mcp]
     threat_model: [benign, agent-misuse]
-    evidence: 'The check exists (plur/scope-guards.ts, secrets.ts) and has unit tests, but no eval drives every way of saving. Added 2026-12-06 after the audit found no promise for it. No eval yet.'
+    evidence: 'Eval privacy/test_promise_PRV10_credential_refused_every_way_of_saving.test.ts, measured 2026-12-06: red, 3 of 45 cases. A statement holding a credential (AWS key id, GitHub token, PEM private key) is refused by 16 of the 19 ways of saving, and with allow_secrets: true all 19 keep it. Three ways write it to disk: changing a memory''s text with updateEngram() in a personal scope (engrams.yaml), and a failed procedure rewritten by the model through reportFailure() and plur_report_failure (engrams.yaml and the history file). Planted bugs PRV-10-1 to PRV-10-4 wait for the fix (bite.py); applied by hand each turns further cases red. The check itself: plur/scope-guards.ts, secrets.ts. Outside the sentence: timeline summaries (plur_capture, the plur_session_end summary) and the failure text of plur_report_failure are stored unscanned. Promise added 2026-12-06 after the audit found none for it.'
   - id: PRV-11
     promise: A repository I cloned cannot choose where my memories go; its .plur.yaml sets a scope for my saves only after I have trusted that folder.
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp, hooks]
-    covered_surfaces: []
+    covered_surfaces: [cli, mcp, hooks]
     threat_model: [untrusted-repo]
-    evidence: 'The trust check exists (core trust.ts). Added 2026-12-06 after the audit found no promise for it. No eval yet.'
+    evidence: 'Eval privacy/test_promise_PRV11_cloned_repo_cannot_choose_scope_until_trusted.test.ts: eval green (11 cases) and planted bugs PRV-11-1 to PRV-11-7 killed on 2026-12-06; enters the baseline on the owner''s review. Covers the MCP server, plur learn and the first-message hook, and hostile layouts: a parent folder, name-prefix and glob neighbours, symlinks both ways, a scope that is a prefix of the team scope, trust files shipped in the repository, trust asked for without a terminal. The trust check: core trust.ts, folders.ts. The CLI takes no default scope from a folder, trusted or not, so its case rests on an explicit --scope reaching the team server. Promise added 2026-12-06 after the audit found none for it.'
   - id: PRV-12
     promise: One agent's own memories are not given to another agent on the same machine unless I allow it.
     kind: deterministic

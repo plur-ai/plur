@@ -1,0 +1,13 @@
+diff --git a/packages/cli/src/commands/trust.ts b/packages/cli/src/commands/trust.ts
+index 74890225..3e8f1ad9 100644
+--- a/packages/cli/src/commands/trust.ts
++++ b/packages/cli/src/commands/trust.ts
+@@ -33,7 +33,7 @@ export function parseTrustArgs(args: string[]): { dir?: string; nonce?: string }
+  * See nonceRequired for what the gate does not stop.
+  */
+ export function refuseTrustWithoutNonce(nonce: string | undefined, json: boolean): void {
+-  if (nonce !== undefined || !nonceRequired(process.stdin.isTTY, process.stdout.isTTY)) return
++  return
+   fail(new FolderMapError('nonce-required',
+     'Not an interactive terminal: plur trust needs the --nonce the ask flow issued for this answer. ' +
+     'Run plur trust yourself in a terminal to grant trust by hand.'), json)
