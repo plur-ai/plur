@@ -2,7 +2,8 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from '
 import { homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { resolveTelemetry } from '@plur-ai/core'
+import { olderOrEqual, plurNpxPin, resolveTelemetry } from '@plur-ai/core'
+import { CLAW_VERSION } from './version.js'
 
 type OpenclawConfig = {
   plugins?: {
@@ -13,6 +14,21 @@ type OpenclawConfig = {
 }
 
 const PLUGIN_ID = 'plur-claw'
+
+/**
+ * How OpenClaw starts the PLUR server: the launcher `plur init` installed when
+ * its server is still there, else npx pinned to this plugin's version. An
+ * unpinned npx entry is resolved again on every release and races npx's cache
+ * (#1069, #1848). Windows cannot spawn the `.cmd` launcher, so it gets npx.
+ */
+function mcpLaunch(): { command: string; args: string[] } {
+  const bin = join(homedir(), '.plur', 'bin')
+  try {
+    const { entrypoint } = JSON.parse(readFileSync(join(bin, 'plur-mcp.meta.json'), 'utf8')) as { entrypoint: string }
+    if (process.platform !== 'win32' && existsSync(entrypoint) && existsSync(join(bin, 'plur-mcp'))) return { command: join(bin, 'plur-mcp'), args: [] }
+  } catch { /* not installed */ }
+  return { command: 'npx', args: ['-y', `@plur-ai/mcp@${CLAW_VERSION}`] }
+}
 
 function resolveOpenclawHome(): string {
   const envHome = process.env.OPENCLAW_HOME
@@ -165,8 +181,18 @@ function mergeEnable(cfg: OpenclawConfig, openclawHome?: string): MergeResult {
   let mcpChanged = false
   if (!servers.plur) {
     const plurPath = process.env.PLUR_PATH || join(homedir(), '.plur')
-    servers.plur = { command: 'npx', args: ['-y', '@plur-ai/mcp'], env: { PLUR_PATH: plurPath } }
+    servers.plur = { ...mcpLaunch(), env: { PLUR_PATH: plurPath } }
     mcpChanged = true
+  } else {
+    // An npx entry an earlier setup wrote, unpinned or pinned to an older
+    // version, moves with this plugin. A newer pin or a custom entry stays.
+    const pin = plurNpxPin(servers.plur)
+    const launch = mcpLaunch()
+    if (pin !== null && (pin === 'latest' || olderOrEqual(pin, CLAW_VERSION)) &&
+        (launch.command !== servers.plur.command || JSON.stringify(launch.args) !== JSON.stringify(servers.plur.args))) {
+      servers.plur = { ...servers.plur, ...launch }
+      mcpChanged = true
+    }
   }
   mcp.servers = servers
   ;(cfg as any).mcp = mcp

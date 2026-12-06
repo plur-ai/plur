@@ -36,13 +36,17 @@ mkdir -p "$WORK/tarballs"
 # real version on pack/publish; npm does not, and the resulting tarball fails to
 # install with EUNSUPPORTEDPROTOCOL. Since releases go out via `pnpm publish`,
 # packing with pnpm is also the faithful mirror of what users receive.
-for pkg in core mcp cli claw migrate; do
-  ( cd "$ROOT/packages/$pkg" && pnpm pack --pack-destination "$WORK/tarballs" >/dev/null 2>&1 ) \
+# @plur-ai/plur, and @plur-ai/cli and @plur-ai/mcp, which forward to it, are
+# assembled first. scripts/smoke-install.sh covers global installs and upgrades.
+( cd "$ROOT" && node scripts/assemble-packages.mjs --out "$WORK/packages" >/dev/null ) && ok "assembled @plur-ai/plur" || bad "assemble @plur-ai/plur"
+for pkg in core plur mcp cli claw migrate; do
+  case "$pkg" in plur|cli|mcp) dir="$WORK/packages/$pkg" ;; *) dir="$ROOT/packages/$pkg" ;; esac
+  ( cd "$dir" && pnpm pack --pack-destination "$WORK/tarballs" >/dev/null 2>&1 ) \
     && ok "packed @plur-ai/$pkg" || bad "pack $pkg"
 done
 # Prove the protocol really was rewritten — this is the check that would have
 # caught the tarball being uninstallable.
-if tar -xzOf "$WORK"/tarballs/plur-ai-mcp-*.tgz package/package.json 2>/dev/null | grep -q '"workspace:'; then
+if tar -xzOf "$WORK"/tarballs/plur-ai-plur-*.tgz package/package.json 2>/dev/null | grep -q '"workspace:'; then
   bad "tarball still contains a workspace: dependency — it will not install"
 else
   ok "workspace: protocol rewritten in the tarballs"
@@ -59,6 +63,7 @@ JSON
 # a copy at build time.
 npm install --silent --no-audit --no-fund \
   "$WORK"/tarballs/plur-ai-core-*.tgz \
+  "$WORK"/tarballs/plur-ai-plur-*.tgz \
   "$WORK"/tarballs/plur-ai-mcp-*.tgz \
   "$WORK"/tarballs/plur-ai-cli-*.tgz \
   "$WORK"/tarballs/plur-ai-migrate-*.tgz \

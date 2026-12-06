@@ -57,20 +57,27 @@ The interesting part: in our tool-routing and local-knowledge benchmark, **Haiku
 
 ## Install
 
-Requires **Node.js 20 or newer**. Install both packages so editor configurations can use the installed MCP server:
+Requires **Node.js 22.13 or newer**.
 
 ```bash
-npm install -g @plur-ai/cli@latest @plur-ai/mcp@latest
+npm install -g @plur-ai/plur
 plur init
 plur doctor
 ```
 
-Restart your editor after setup. `plur doctor` checks the configuration and MCP handshake, and downloads the search model if it is missing and downloads are allowed. Search runs locally after that download; without the model it falls back to keyword search.
+Restart your editor after setup. `plur init` sets up the editors it finds and installs the embedding library into `~/.plur/embedder` (`--no-embedder` skips it; search is then keyword only). `plur doctor` checks the configuration and MCP handshake, and downloads the search model if it is missing and downloads are allowed. Search runs locally after that download; without the model it falls back to keyword search.
+
+**No root needed.** If npm's global folder is a system path and the install fails with `EACCES`, use a folder of your own instead of sudo. npm 11 also asks before it runs a package's install script; PLUR has one, for the optional SQLite index:
+
+```bash
+npm config set prefix ~/.local    # once; ~/.local/bin must be on PATH
+npm install -g --allow-scripts=better-sqlite3 @plur-ai/plur
+```
 
 ### Tell your agent
 
 ```text
-Set up PLUR memory for me: install @plur-ai/cli@latest and @plur-ai/mcp@latest globally, run `plur init`, then `plur doctor`. Show me any checks that fail.
+Set up PLUR memory for me: install @plur-ai/plur@latest globally, run `plur init`, then `plur doctor`. Show me any checks that fail.
 ```
 
 ### Claude Code
@@ -91,12 +98,25 @@ This creates a `.plur.yaml` in the project with defaults that hooks apply automa
 ### Upgrade
 
 ```bash
-npm install -g @plur-ai/cli@latest @plur-ai/mcp@latest
+npm rm -g @plur-ai/cli @plur-ai/mcp    # only does something if you have these older packages
+npm install -g @plur-ai/plur@latest
 plur init
 plur doctor
 ```
 
 Restart the editor so it launches the updated MCP server.
+
+`@plur-ai/cli` and `@plur-ai/mcp` still work in 0.25: they run `@plur-ai/plur`. npm lets only one package own the `plur` command, so remove them before installing the new one.
+
+### Uninstall
+
+```bash
+plur uninstall --dry-run    # shows what would be removed
+plur uninstall
+npm uninstall -g @plur-ai/plur
+```
+
+This takes out PLUR's hooks, MCP entries, instruction sections, skills and launchers in every editor, and leaves your other settings as they are. Your memories stay in `~/.plur`; `plur uninstall --purge-data` deletes them too, after listing them and asking you.
 
 PLUR asks your own npm what `latest` is, so the update notice uses the same
 registry, scoped `@plur-ai:registry` mirror, proxy, certificate and token as
@@ -132,7 +152,7 @@ Registers a new MCP server via `codex mcp add` in `~/.codex/config.toml`, writes
 To upgrade an existing Codex installation:
 
 ```bash
-npm install -g @plur-ai/cli@latest @plur-ai/mcp@latest
+npm install -g @plur-ai/plur
 plur init --codex
 plur doctor --codex
 ```
@@ -156,7 +176,7 @@ plur doctor
 
 This adds the memory plugin and MCP tools to `~/.config/opencode/opencode.json`, or to the existing `opencode.jsonc` when no `.json` exists. `OPENCODE_CONFIG_DIR` takes precedence; otherwise `XDG_CONFIG_HOME/opencode` overrides the default directory.
 
-The MCP command uses Node and the installed `@plur-ai/mcp` entry when available. Init updates an older exact `@plur-ai/opencode` pin to the plugin version shipped with the CLI while preserving comments, formatting and unrelated settings. Newer pins, tags and unpinned entries remain unchanged. Use `--keep-opencode-plugin` to retain an intentional old pin. Restart OpenCode to load the changed configuration. [Plugin details](packages/opencode/README.md).
+The MCP command uses Node and the installed server when available. Init updates an older exact `@plur-ai/opencode` pin to the plugin version shipped with the CLI while preserving comments, formatting and unrelated settings. Newer pins, tags and unpinned entries remain unchanged. Use `--keep-opencode-plugin` to retain an intentional old pin. Restart OpenCode to load the changed configuration. [Plugin details](packages/opencode/README.md).
 
 ### Which integration you get
 
@@ -225,7 +245,7 @@ resolved from its `.plur.yaml`.
 
 ```bash
 pip install plur-hermes
-npm install -g @plur-ai/cli
+npm install -g @plur-ai/plur
 ```
 
 The plugin registers automatically via Hermes' plugin system. It injects relevant memories before each LLM call, extracts learnings from agent responses, and exposes all PLUR tools to the agent. Hermes shells out to the PLUR CLI.
@@ -236,7 +256,7 @@ For Python environments that aren't Hermes:
 
 ```bash
 pip install "plur-ai @ git+https://github.com/plur-ai/plur.git#subdirectory=packages/python"
-npm install -g @plur-ai/cli   # bridge (required)
+npm install -g @plur-ai/plur  # bridge (required)
 ```
 
 > **Note:** `plur-ai` is not yet on PyPI — use the git install above until [#915](https://github.com/plur-ai/plur/issues/915) is resolved.
@@ -561,6 +581,7 @@ While search is a core part of PLUR (finding the right engram to inject), the se
 | Package | Description |
 |---------|-------------|
 | [`@plur-ai/core`](packages/core) | Engram engine — learn, recall, inject, search, decay |
+| [`@plur-ai/plur`](packages/plur) | What you install: `plur` and `plur-mcp`, built from the two folders below |
 | [`@plur-ai/mcp`](packages/mcp) | MCP server for Claude Code, Cursor, Windsurf |
 | [`@plur-ai/claw`](packages/claw) | OpenClaw ContextEngine plugin |
 | [`@plur-ai/cli`](packages/cli) | CLI — plur learn / recall / inject / status |

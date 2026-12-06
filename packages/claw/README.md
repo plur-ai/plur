@@ -91,7 +91,7 @@ The plugin handles the automatic lifecycle (inject, capture, learn). For explici
 ```json
 {
   "mcpServers": {
-    "plur": { "command": "npx", "args": ["-y", "@plur-ai/mcp"] }
+    "plur": { "command": "npx", "args": ["-y", "@plur-ai/mcp@<version>"] }
   },
   "plugins": {
     "entries": {

@@ -39,7 +39,7 @@ the *same* store your other agents read.
 (Node). Install it once:
 
 ```bash
-npm install -g @plur-ai/cli
+npm install -g @plur-ai/plur
 ```
 
 If the CLI isn't on `PATH`, the SDK falls back to `npx @plur-ai/cli`. You can

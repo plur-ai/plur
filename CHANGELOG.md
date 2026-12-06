@@ -298,6 +298,12 @@
 - **`plur-mcp init` is `plur init`.** It upgrades hooks an older version wrote
   (#1332, #1351, #1485) and no longer reinstalls the bundled pack on every run
   (#1618).
+- **`claw setup` pins the PLUR server it registers** (the installed one, or npx
+  with an exact version) and moves an older entry of its own (#1848). The
+  install page for agents does the same and names `PLUR_PATH` (#1847).
+- **`plur import` reads `--file`.** The help named `--path`, which is the store
+  everywhere else and was taken as that. `--path <input>` now stops with a
+  message that says so (#1929). The README says how to install without root.
 - **`plur uninstall`.** Takes PLUR out of Claude Code, Claude Desktop, Cursor,
   Codex, Antigravity and opencode: its hooks, MCP entries, instruction sections,
   skills and launchers, and nothing else. Your other settings keep their exact

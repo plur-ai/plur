@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-export {}
 
 import { spawn } from 'child_process'
 import { existsSync } from 'fs'
@@ -8,6 +7,9 @@ import { fileURLToPath } from 'url'
 import { homedir } from 'os'
 
 import { VERSION } from './version.js'
+
+// Also what makes the published typings a module.
+export { VERSION }
 
 const HELP = `plur-mcp v${VERSION} — persistent memory for AI agents
 

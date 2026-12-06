@@ -1,5 +1,5 @@
 /**
- * Migration importers: `plur import --from <source> --path <file>`.
+ * Migration importers: `plur import --from <source> --file <file>`.
  *
  * Registry of import sources + the file → parse → learn pipeline. See
  * engine.ts for the dedup/conflict semantics and each adapter for its

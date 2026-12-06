@@ -1627,3 +1627,18 @@ anchors:
       - >-
         packages/mcp/test/desktop-device-signin.test.ts::ignores a verification_uri_complete off the server's origin,
         and falls back to the page
+  packages/core/src/mcp-launch.ts#plurNpxPin:
+    kind: guarantee
+    rule: >-
+      A PLUR npx entry for @plur-ai/mcp in the exact argv PLUR writes (npx [-y|--yes] <spec>, cmd.exe /c npx -y <spec>,
+      /bin/sh -lc 'exec npx -y <spec>'), untagged, @latest or pinned to a version older than or equal to the running
+      CLI, is moved to the installed shim or this CLI's pin; a newer pin, a fork, a tag, a range or any other entry is
+      never touched.
+    tests:
+      - packages/cli/test/mcp-config-cursor.test.ts::re-pins an older PLUR pin and keeps a newer one
+      - packages/cli/test/mcp-config-cursor.test.ts::never claims a fork or sibling package
+      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::an older pin, no installed MCP → re-pinned to the running CLI"
+      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::an older pin, installed MCP → the shim"
+      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::a newer pin is the user's and stays, shim or not"
+      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::a fork, a tag, a range and a custom command stay"
+      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::a pinned entry with anything beyond PLUR's own argv stays"

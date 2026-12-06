@@ -313,12 +313,13 @@ export { offlineByEnv, offlineInferred, offlineNow, updateCheckDisabledByEnv } f
 export { checkOwnerOnly, currentWindowsAccount, currentWindowsSid, defaultOwnerOnlyExec, protectOwnerOnly, windowsSystemRoot, windowsSystemTool, type OwnerOnlyCheck, type OwnerOnlyExec, type OwnerOnlyOptions, type OwnerOnlyResult } from './owner-only.js'
 export { _resetRemoteCapabilityCache, _resetRemoteHostBreaker, clearRemoteHostDown, FEEDBACK_SOURCE_CAPABILITY, markRemoteHostDown, remoteHostDownRemainingMs, salvageRemoteRow } from './store/remote-store.js'
 export { buildBatchContradictionPrompt, buildContradictionPrompt, daysApart, domainSegmentsOverlap, engramDate, engramOrigin, getCandidatePairs, getCandidatePairsDetailed, inTemporalDomain, MEASURED_UNDER_CONFIDENCE_CAP, MEASURED_UNDER_DIMENSIONS, measuredUnderDiffers, measuredUnderGateApplies, parseBatchContradictionResponse, parseContradictionResponse, scanForTensions, scopesOverlap, SNAPSHOT_CONFIDENCE_CAP, statementOverlap, subjectsOverlap, temporalDiscountFactor, type CandidatePairOptions, type CandidatePairs, type ContradictionVerdict, type JudgeStatement, type TemporalGateOptions, type TensionPair, type TensionScanOptions, type TensionScanResult, type TensionSkips } from './tensions.js'
+export { olderOrEqual, parseSemver, plurNpxPin, type McpLaunch } from './mcp-launch.js'
 export { PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate, clearVersionCache, getCachedUpdateCheck, minorVersionsBehind, settleVersionChecks, updateCheckOffline, VERSION_CHECK_FAILURE_TTL_MS, VERSION_CHECK_SUCCESS_TTL_MS, formatUpdateCheckFailure, type VersionCheckResult, type UpdateCheckFailure, type CheckForUpdateOptions } from './version-check.js'
 export { npmLatest, resolveNpmCli, type NpmLatestResult } from './npm-latest.js'
 // Tension lifecycle persistence
 export { TensionCategorySchema, TensionRecordSchema, TensionStatusSchema, type TensionCategory, type TensionRecord, type TensionStatus } from './schemas/tension.js'
 export { categorizeTension, generateTensionId, loadTensions, saveTensions, tensionPairKey } from './tension-store.js'
-// Migration importers — `plur import --from <source> --path <file>`.
+// Migration importers — `plur import --from <source> --file <file>`.
 export { CapabilityCanary, type CanaryStatus, type Capability } from './capability-canary.js'
 export { readCapsule, verifyCapsuleIntegrity, writeCapsule } from './capsule.js'
 export type { ReadCapsuleResult, WriteCapsuleOptions } from './capsule.js'

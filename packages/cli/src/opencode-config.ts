@@ -1,10 +1,9 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'fs'
 import { isAbsolute, join } from 'path'
 import { homedir, platform } from 'os'
-import { atomicWrite } from '@plur-ai/core'
+import { atomicWrite, olderOrEqual } from '@plur-ai/core'
 import { buildMcpServerEntry, findMcpJsEntry, findMcpShim, isOwnWin32NodeEntry, isPlurLaunch, isPathResolvedCommand, missingNodeEntryPaths } from './mcp-config.js'
 import { parseJsonc } from './lib/jsonc.js'
-import { olderOrEqual } from './lib/semver-order.js'
 import { applyEdits, modify, parseTree, type Node as JsonNode, type JSONPath, type ParseError } from 'jsonc-parser'
 import opencodePackage from '../../opencode/package.json'
 

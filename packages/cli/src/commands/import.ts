@@ -1,10 +1,8 @@
 /**
- * `plur import --from <source> --path <file>`.
- *
- * FLAG SPLIT — deliberate deviation from the other commands: `--path` here is
- * the INPUT FILE to import. The storage-directory
- * override (what the global `--path` means everywhere else) is `--store` for
- * this command. `$PLUR_PATH` still applies when `--store` is not given.
+ * `plur import --from <source> --file <file>`. The input is `--file`; `--path`
+ * is the store, as for every other command (`--store` is an older name for it
+ * here). Before 0.25 the help named `--path` for the input, which the global
+ * flag parser had already taken as the store (#1929).
  *
  * All imports route through core's importFrom → runImport → plur.learn(), so
  * the content-hash dedup gate and the secret guard apply — never raw-append.
@@ -19,22 +17,20 @@ import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 async function usage(): Promise<string> {
   const implemented = (await listImportSources()).filter(s => s.implemented).map(s => s.name).join('|')
   const stubbed = (await listImportSources()).filter(s => !s.implemented).map(s => s.name).join(', ')
-  return `Usage: plur import --from <${implemented}> --path <input-file> [--dry-run] [--scope <scope>] [--mapping <file.json>] [--store <dir>]
+  return `Usage: plur import --from <${implemented}> --file <input-file> [--dry-run] [--scope <scope>] [--mapping <file.json>] [--store <dir>]
 
   --from <source>   Source system: generic (JSON/JSONL/CSV), gp-engram (SQLite .db), mem0 (JSON export)
                     Planned (stubbed): ${stubbed}
-  --path <file>     Input file to import (for this command --path is the INPUT; use --store for storage)
+  --file <file>     Input file to import
   --dry-run         Analyze and print the migration report without writing
   --scope <scope>   Force all imported engrams into this scope
   --mapping <file>  Field-mapping config for --from generic ({"fields": {...}, "defaults": {...}})
-  --store <dir>     Override the PLUR storage directory (default: $PLUR_PATH or ~/.plur)`
+  --path <dir>      The PLUR store to import into (default: $PLUR_PATH or ~/.plur); --store is the same`
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let from: string | undefined
-  // The global flag parser consumed `--path <value>` into flags.path — for
-  // import that value is the input file (see header comment).
-  let file: string | undefined = flags.path
+  let file: string | undefined
   let store: string | undefined
   let scope: string | undefined
   let mappingPath: string | undefined
@@ -53,7 +49,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (!from || !file) {
-    exit(1, await usage())
+    const hint = from && flags.path ? 'Name the input file with --file; --path is the PLUR store.\n\n' : ''
+    exit(1, hint + await usage())
   }
 
   let mapping: FieldMapping | undefined

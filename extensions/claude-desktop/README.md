@@ -4,7 +4,7 @@ A Claude Desktop extension (an MCP Bundle, `.mcpb`) that runs the PLUR memory
 server. You install it in one step. You do not edit `claude_desktop_config.json`
 and you do not need Node.js, because Claude Desktop ships its own.
 
-The bundle holds the same `@plur-ai/mcp` server as the release it is attached
+The bundle holds the same MCP server as the `@plur-ai/plur` release it is attached
 to, with its dependencies. It leaves out the optional native parts: the
 embedding model runtime and the SQLite and Postgres drivers. So search in the
 extension is keyword search (BM25), and memory is kept in plain YAML.

@@ -6,9 +6,10 @@ Persistent memory for AI agents. An agent corrected on Monday remembers on Tuesd
 
 Knowledge is stored as **engrams** — small assertions that strengthen with use and decay when irrelevant, modeled on human memory (ACT-R activation). Storage is plain YAML on disk. Search is fully local: BM25 + BGE embeddings + Reciprocal Rank Fusion. Zero API calls, zero cloud.
 
-Eight packages (five npm, three Python/PyPI):
+Nine packages (six npm, three Python/PyPI):
 
 ```
+@plur-ai/plur        — what users install: `plur` and `plur-mcp` (built from packages/cli and packages/mcp)
 @plur-ai/core        — engram engine (learn, recall, inject, search, decay, sync)
 @plur-ai/mcp         — MCP server (Claude Code, Cursor, Windsurf)
 @plur-ai/claw        — OpenClaw ContextEngine plugin
@@ -62,15 +63,23 @@ MCP and CLI depend on core via `workspace:*`. The plugins are on their own versi
 pnpm --filter @plur-ai/core build
 ```
 
+`packages/cli` and `packages/mcp` are source folders. `scripts/assemble-packages.mjs`
+builds the published packages from them: `@plur-ai/plur` (both, side by side), and
+for 0.25 also `@plur-ai/cli` and `@plur-ai/mcp` as small packages that forward to
+it. Never publish from `packages/cli` or `packages/mcp` directly. The embedding
+library (`@huggingface/transformers`) is a dev dependency of core only; users get
+it from `plur init`, into `~/.plur/embedder`, at the versions locked in
+`packages/cli/src/embedder/`.
+
 ## Version bumps
 
 `scripts/release.sh` is the authoritative source. Every package ships at the release version (owner decision, 0.24.0); `scripts/test/adapter-version-parity.test.ts` guards the adapters.
 
-**Standard release** (core / mcp / cli / hermes / python — always bumped together):
+**Standard release** (core / plur / mcp / cli / hermes / python — always bumped together):
 
 1. `packages/core/package.json`
 2. `packages/mcp/package.json`
-3. `packages/cli/package.json`
+3. `packages/cli/package.json` and `packages/plur/package.json`
 4. `packages/migrate/package.json` — ships with the release it migrates TO
 5. `packages/mcp/src/version.ts` — `export const VERSION` (index.ts and server.ts import it; version-parity.test.ts guards it)
 6. `packages/cli/src/version.ts` — `CLI_VERSION` (index.ts and mcp-config.ts import it; pins npx-fallback MCP entries, #1069; version-parity.test.ts guards it)
@@ -123,17 +132,17 @@ reversible direction.
 
 ## Changing the instructions PLUR installs
 
-The sections `plur init`, `plur-mcp init` and the Claw plugin write into a
+The sections `plur init` (`plur-mcp init` runs it) and the Claw plugin write into a
 user's CLAUDE.md / AGENTS.md / `.cursor/rules/plur-memory.mdc` / SYSTEM.md are
 upgraded in place only when the installed text is, line for line, one PLUR
 shipped (`packages/core/src/instruction-section.ts`). The shipped texts live in
 `packages/core/src/instruction-history.ts`. To change a section:
 
-1. Edit the text (`packages/cli/src/commands/init.ts`, `packages/mcp/src/index.ts`, `packages/claw/src/system-prompt.ts`).
+1. Edit the text (`packages/cli/src/commands/init.ts`, `packages/claw/src/system-prompt.ts`).
 2. Bump the marker `plur-instructions-vN` in all of them together.
 3. Run `node scripts/extract-plur-section-history.mjs` and commit `instruction-history.ts` with the change.
 
-The cli, mcp and claw tests fail while the section they install is missing
+The cli and claw tests fail while the section they install is missing
 from that list.
 
 ## Publishing
@@ -141,10 +150,10 @@ from that list.
 See [RELEASING.md](RELEASING.md) for the authoritative publish procedure (including the manifest gate that runs before any irreversible step). Quick reference for npm packages — authenticate as `plur9` first, publish core before dependents:
 
 ```
+pnpm build && node scripts/assemble-packages.mjs
 pnpm --filter @plur-ai/core publish --access public --no-git-checks
-pnpm --filter @plur-ai/mcp publish --access public --no-git-checks
+for p in plur cli mcp; do (cd packages/plur/dist/$p && pnpm publish --access public --no-git-checks); done
 pnpm --filter @plur-ai/claw publish --access public --no-git-checks
-pnpm --filter @plur-ai/cli publish --access public --no-git-checks
 ```
 
 Python packages (`plur-hermes`, `plur-ai`, `plur-langchain`) ship via PyPI — see RELEASING.md for the build/twine workflow.

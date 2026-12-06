@@ -4,9 +4,8 @@ import { join, resolve, isAbsolute, dirname } from 'path'
 import { homedir } from 'os'
 import { parseTOML, getStaticTOMLValue, type AST } from 'toml-eslint-parser'
 import yaml from 'js-yaml'
-import { writeWithBackup } from '@plur-ai/core'
+import { olderOrEqual, parseSemver as version, writeWithBackup } from '@plur-ai/core'
 import { codexConfigTomlPath, findMcpJsEntry, isOwnWin32CmdShimCommand, isPlurLaunch, MCP_JS_ENTRY, type McpServerEntry } from './mcp-config.js'
-import { olderOrEqual, version } from './lib/semver-order.js'
 export { olderOrEqual }
 
 export interface CodexEntry extends McpServerEntry {

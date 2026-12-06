@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { execSync } from 'child_process'
+import { execSync, spawnSync } from 'child_process'
 import { createRequire } from 'module'
 import { Plur } from '@plur-ai/core'
 import { builtCliPath } from './helpers/built-cli.js'
@@ -12,11 +12,8 @@ const CLI = builtCliPath(join(__dirname, '..'))
 // format contracts); the CLI suite reuses them for end-to-end runs.
 const CORE_FIXTURES = join(__dirname, '..', '..', 'core', 'test', 'fixtures', 'import')
 
-// Issue #441 — `plur import --from <source> --path <file>`.
-//
-// NOTE the flag split: for `import`, `--path` is the INPUT FILE (per the issue
-// spec). The storage directory override (what --path means on every other
-// command) is `--store` here.
+// Issue #441 — `plur import --from <source> --file <file>`. `--path` is the
+// store, as for every other command (#1929); `--store` is the same.
 
 describe('plur import', () => {
   let store: string
@@ -45,7 +42,7 @@ describe('plur import', () => {
       { statement: 'cli import fact two' },
       { statement: 'cli import fact one' },
     ]))
-    const report = JSON.parse(run(`--from generic --path ${input}`))
+    const report = JSON.parse(run(`--from generic --file ${input}`))
     expect(report.from).toBe('generic')
     expect(report.total).toBe(3)
     expect(report.imported).toBe(2)
@@ -56,7 +53,7 @@ describe('plur import', () => {
   })
 
   it('imports the mem0 fixture', async () => {
-    const report = JSON.parse(run(`--from mem0 --path ${join(CORE_FIXTURES, 'mem0-export.json')}`))
+    const report = JSON.parse(run(`--from mem0 --file ${join(CORE_FIXTURES, 'mem0-export.json')}`))
     expect(report.imported).toBe(3)
     const plur = new Plur({ path: store })
     const darkMode = (await plur.list({})).find(e => e.statement.includes('dark mode'))
@@ -71,7 +68,7 @@ describe('plur import', () => {
     db.exec(readFileSync(join(CORE_FIXTURES, 'gp-engram-fixture.sql'), 'utf-8'))
     db.close()
 
-    const report = JSON.parse(run(`--from gp-engram --path ${dbPath}`))
+    const report = JSON.parse(run(`--from gp-engram --file ${dbPath}`))
     expect(report.imported).toBe(3)
     expect(report.skipped).toBe(0)
   })
@@ -79,7 +76,7 @@ describe('plur import', () => {
   it('supports --dry-run (report only, no writes)', async () => {
     const input = join(work, 'memories.json')
     writeFileSync(input, JSON.stringify([{ statement: 'dry run fact' }]))
-    const report = JSON.parse(run(`--from generic --path ${input} --dry-run`))
+    const report = JSON.parse(run(`--from generic --file ${input} --dry-run`))
     expect(report.dry_run).toBe(true)
     expect(report.imported).toBe(1)
     const plur = new Plur({ path: store })
@@ -89,7 +86,7 @@ describe('plur import', () => {
   it('supports --scope override', async () => {
     const input = join(work, 'memories.json')
     writeFileSync(input, JSON.stringify([{ statement: 'scoped cli fact' }]))
-    run(`--from generic --path ${input} --scope project:cli-test`)
+    run(`--from generic --file ${input} --scope project:cli-test`)
     const plur = new Plur({ path: store })
     expect((await plur.list({}))[0].scope).toBe('project:cli-test')
   })
@@ -99,7 +96,7 @@ describe('plur import', () => {
     writeFileSync(input, JSON.stringify([{ note: 'mapped cli fact', area: 'dev.cli' }]))
     const mapping = join(work, 'mapping.json')
     writeFileSync(mapping, JSON.stringify({ fields: { statement: 'note', domain: 'area' } }))
-    const report = JSON.parse(run(`--from generic --path ${input} --mapping ${mapping}`))
+    const report = JSON.parse(run(`--from generic --file ${input} --mapping ${mapping}`))
     expect(report.imported).toBe(1)
     const plur = new Plur({ path: store })
     expect((await plur.list({}))[0].domain).toBe('dev.cli')
@@ -108,7 +105,7 @@ describe('plur import', () => {
   it('exits 1 with a clear error for an unknown --from', () => {
     const input = join(work, 'x.json')
     writeFileSync(input, '[]')
-    expect(() => run(`--from supermemory --path ${input}`)).toThrow()
+    expect(() => run(`--from supermemory --file ${input}`)).toThrow()
   })
 
   it('exits 1 with a not-implemented error for the zep stub', () => {
@@ -116,14 +113,26 @@ describe('plur import', () => {
     writeFileSync(input, '[]')
     let message = ''
     try {
-      run(`--from zep --path ${input}`)
+      run(`--from zep --file ${input}`)
     } catch (err: any) {
       message = String(err.stdout ?? '') + String(err.stderr ?? '') + String(err.message ?? '')
     }
     expect(message).toMatch(/not.*implemented/i)
   })
 
-  it('exits 1 when --path is missing', () => {
+  it('exits 1 when --file is missing', () => {
     expect(() => run('--from generic')).toThrow()
+  })
+
+  it('--path is the store and never the input (#1929)', async () => {
+    const input = join(work, 'x.jsonl')
+    writeFileSync(input, '{"statement":"a fact from a file"}\n')
+    const cli = (args: string) => spawnSync(process.execPath, [CLI, 'import', '--from', 'generic', ...args.split(' ')], { encoding: 'utf8' })
+    expect(JSON.parse(cli(`--file ${input} --dry-run --json --path ${store}`).stdout)).toMatchObject({ total: 1, dry_run: true })
+    const wrong = cli(`--path ${input}`)
+    expect(wrong.status).toBe(1)
+    expect(wrong.stdout + wrong.stderr).toContain('Name the input file with --file')
+    cli(`--file ${input} --path ${store}`)
+    expect(await new Plur({ path: store }).list()).toHaveLength(1)
   })
 })

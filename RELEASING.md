@@ -1,15 +1,23 @@
 # Releasing
 
-This repo publishes four npm packages and three Python/PyPI packages from `packages/`:
+This repo publishes these npm packages and three Python/PyPI packages from `packages/`:
 
 **npm:**
 
 | Package | npm name |
 |---|---|
 | `core` | `@plur-ai/core` |
-| `mcp` | `@plur-ai/mcp` |
+| `plur` | `@plur-ai/plur`, what users install |
+| `mcp` | `@plur-ai/mcp` (forwards to `@plur-ai/plur`) |
 | `claw` | `@plur-ai/claw` |
-| `cli` | `@plur-ai/cli` |
+| `cli` | `@plur-ai/cli` (forwards to `@plur-ai/plur`) |
+
+`plur`, `cli` and `mcp` are packed from `packages/plur/dist/`, which
+`scripts/assemble-packages.mjs` builds from the source folders `packages/cli` and
+`packages/mcp`; never publish those two folders. The two forwarding packages are
+for 0.25 only. **Before dropping them**, change what PLUR writes: the npx fallback
+entries (`buildMcpServerEntry`, opencode, claw, the Python bridges) still name
+`@plur-ai/mcp@<version>` and `@plur-ai/cli@<version>`.
 
 **Python/PyPI** (separate pipeline — build + twine, not pnpm):
 
@@ -410,10 +418,10 @@ until `cli@0.9.3` was bumped (#64) and republished.
 
 ### Recipe — after publishing a `core` fix
 
-1. For each workspace consumer of `core` that pins it exactly (`cli`, `mcp`), check the
+1. `@plur-ai/plur` pins `core` exactly (`cli` and `mcp` pin `plur`), so check the
    `core` pin baked into the latest published artifact:
    ```sh
-   for pkg in cli mcp; do
+   for pkg in plur; do
      printf "%-20s -> " "@plur-ai/$pkg"
      npm view "@plur-ai/$pkg@latest" dependencies.@plur-ai/core
    done
@@ -424,7 +432,7 @@ until `cli@0.9.3` was bumped (#64) and republished.
 3. After merge, run the **Manual publish** recipe above (staged, owner approval) for each bumped consumer.
 4. Verify the pin landed:
    ```sh
-   npm view @plur-ai/cli@latest dependencies   # expect: { "@plur-ai/core": "<fixed-version>" }
+   npm view @plur-ai/plur@latest dependencies   # expect: { ..., "@plur-ai/core": "<fixed-version>" }
    ```
 
 The eventual publish-on-merge workflow (#59) should encode this auto-cascade: when `core`

@@ -5,7 +5,7 @@
  * server's `plur_inject` tool actually does: select the engrams relevant to the
  * current task within a token budget, formatted for the system prompt.
  *
- * In real use you don't call this yourself — `npx @plur-ai/mcp init` wires the
+ * In real use you don't call this yourself — `npx @plur-ai/plur init` wires the
  * server into your .mcp.json and the client invokes the tools automatically. This
  * script prints that config and then runs the same core operation so you can see
  * the output.
@@ -18,13 +18,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Plur } from '@plur-ai/core'
 
-// The MCP config that `npx @plur-ai/mcp init` adds to your .mcp.json:
+// The MCP config that `npx @plur-ai/plur init` adds to your .mcp.json:
 const mcpConfig = {
   mcpServers: {
-    plur: { command: 'npx', args: ['-y', '@plur-ai/mcp'] },
+    plur: { command: 'npx', args: ['-y', '@plur-ai/mcp@<version>'] },
   },
 }
-console.log('.mcp.json entry that `npx @plur-ai/mcp init` writes:\n')
+console.log('.mcp.json entry that `npx @plur-ai/plur init` writes:\n')
 console.log(JSON.stringify(mcpConfig, null, 2) + '\n')
 
 const path = mkdtempSync(join(tmpdir(), 'plur-example-'))

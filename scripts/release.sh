@@ -69,6 +69,7 @@
 #   3.7 Pre-flight: every target version must be publishable (not already taken)
 #   3.8 Website version pre-flight: index.html softwareVersion must == $VERSION
 #   3.9 Packaged-artefact smoke: pack tarballs, install clean, drive the public API
+#   3.92 Install smoke: fresh, upgrade and npx installs against a local registry
 #   4.  Commit + tag + push
 #   5a. Stage npm to @next (canary): pack, `npm stage publish`, wait for
 #       validation, then PAUSE for the owner's passkey approval (#1904)
@@ -1237,6 +1238,20 @@ if ! bash "$REPO_ROOT/scripts/smoke-release.sh"; then
   echo ""
   echo "FAIL: the packaged artefacts do not work. Nothing has been published."
   echo "  Reproduce with: pnpm smoke:release"
+  exit 1
+fi
+echo ""
+
+# --- Step 3.92: Install smoke ---
+# What users type: a fresh global install of @plur-ai/plur, the upgrade from the
+# published @plur-ai/cli + @plur-ai/mcp (global and npx, pinned configs too), and
+# the size limit. A throwaway registry on 127.0.0.1 serves this build.
+echo "--- Step 3.92: Install smoke ---"
+PUBLISHED_CLI=$(npm view @plur-ai/cli version)
+if ! bash "$REPO_ROOT/scripts/smoke-install.sh" "$PUBLISHED_CLI"; then
+  echo ""
+  echo "FAIL: installing or upgrading to $VERSION does not work. Nothing has been published."
+  echo "  Reproduce with: scripts/smoke-install.sh $PUBLISHED_CLI"
   exit 1
 fi
 echo ""

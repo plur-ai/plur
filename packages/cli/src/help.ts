@@ -16,7 +16,7 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
     ["forget <id>", "Retire an engram [--scope <scope>] (target one store)"],
     ["restore [--list|--yes]", "Inspect or restore a daily store snapshot"],
     ["ingest <content>", "Extract and save engrams from content"],
-    ["import", "Import memories from another system", "--from <generic|gp-engram|mem0> --path <input-file>", "[--dry-run] [--scope <s>] [--mapping <f>] [--store <dir>]", "(for import, --path is the INPUT file; --store overrides storage)"],
+    ["import", "Import memories from another system", "--from <generic|gp-engram|mem0> --file <input-file>", "[--dry-run] [--scope <s>] [--mapping <f>]"],
     ["feedback <id> <signal>", "Rate an engram (positive|negative|neutral)"],
     ["capture <summary>", "Record an episode"],
     ["timeline [query]", "Query episode timeline"],

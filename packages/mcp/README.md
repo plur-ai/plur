@@ -9,7 +9,7 @@ Part of [PLUR](https://plur.ai) — where, in our tool-routing and local-knowled
 Requires Node.js 22.13 or newer. For Claude Code, Cursor, Codex and OpenCode, install the CLI and MCP server together:
 
 ```bash
-npm install -g @plur-ai/cli@latest @plur-ai/mcp@latest
+npm install -g @plur-ai/plur
 plur init
 plur doctor
 ```
@@ -116,7 +116,7 @@ Custom storage path:
   "mcpServers": {
     "plur": {
       "command": "npx",
-      "args": ["-y", "@plur-ai/mcp"],
+      "args": ["-y", "@plur-ai/plur@<version>", "mcp"],
       "env": { "PLUR_PATH": "/path/to/storage" }
     }
   }

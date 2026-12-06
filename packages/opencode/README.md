@@ -25,7 +25,7 @@ Everything is stored as plain YAML in `~/.plur/` — the same store `@plur-ai/mc
 Requires Node.js 22.13 or newer:
 
 ```sh
-npm install -g @plur-ai/cli @plur-ai/mcp
+npm install -g @plur-ai/plur
 plur init --opencode
 plur doctor
 ```
@@ -99,7 +99,7 @@ A folder with no decision asks; your home folder is not a special case and asks 
 
 **A folder map that cannot be read fails safe.** If `folders.yaml` does not parse, is empty or holds only comments, has an unknown top-level key (a misspelled `folder:`), or the decision cannot be resolved, the folder gets no memory — even with a project marker — and the agent is told which file, which line, and what is wrong in plain words (quoting at most the key on that line). No folder command is offered, also when the map breaks after the question was shown. When `plur folders repair` can fix the file, the notice offers it: the agent tells you what is wrong and runs `plur folders repair --yes` only after you agree (the next turn carries that command once more, so your answer can still be acted on). Once the map is fixed, the question comes back.
 
-**The commands need the `plur` CLI** on the `PATH` of the shell the agent runs them in. Without it, the plugin says so and gives the install command (`npm install -g @plur-ai/cli`) instead of offering commands that would fail; once `plur` is on `PATH`, the next message offers them.
+**The commands need the `plur` CLI** on the `PATH` of the shell the agent runs them in. Without it, the plugin says so and gives the install command (`npm install -g @plur-ai/plur`) instead of offering commands that would fail; once `plur` is on `PATH`, the next message offers them.
 
 Each offered command carries its own single-use nonce, issued by core for exactly that folder and that answer, and bound to the session that showed it: V1 supplies `PLUR_FOLDER_SESSION` through `shell.env`; V2 prints an explicit `--session` in each offered command because its shell hook has no session identifier, and `plur folders set` refuses a nonce from another session. A session's nonces end after the message that follows the question, when opencode deletes the session or the opencode process exits, and after 24 hours at most. A session continued in a new opencode process is asked again, with fresh nonces. The answer applies from the next prompt. You can always decide yourself instead, from any terminal:
 

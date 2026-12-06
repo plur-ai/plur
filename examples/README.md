@@ -27,7 +27,7 @@ pnpm --filter @plur-ai/examples all        # run all three
 | File | What it demonstrates |
 |------|----------------------|
 | [`01-basic-store-recall.ts`](01-basic-store-recall.ts) | Store engrams, recall the most relevant (BM25, sync, zero-cost) |
-| [`02-mcp-integration.ts`](02-mcp-integration.ts) | The `.mcp.json` config `npx @plur-ai/mcp init` writes, and the `plur_inject` operation an MCP client calls for you |
+| [`02-mcp-integration.ts`](02-mcp-integration.ts) | The `.mcp.json` config `npx @plur-ai/plur init` writes, and the `plur_inject` operation an MCP client calls for you |
 | [`03-scope-filtering.ts`](03-scope-filtering.ts) | One store, many projects — scope isolation with global facts always included |
 
 ## Notes
