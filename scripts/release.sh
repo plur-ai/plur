@@ -805,6 +805,17 @@ else
   echo "  (opencode stays at $CURRENT_OPENCODE — pass --opencode <version> to bump and publish)"
 fi
 
+# @plur-ai/langchain (packages/langchain-js): always at the release version, no flag.
+node -e "
+  const fs = require('fs');
+  const path = './packages/langchain-js/package.json';
+  const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
+  pkg.version = '$VERSION';
+  fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
+"
+echo "  ✓ packages/langchain-js/package.json"
+set_plugin_core_floor langchain-js
+
 # The lockfile now names the new floors; prove it still installs as committed,
 # from the local store, before anything is built from it.
 if [ -n "$CLAW_VERSION$DSH_VERSION$OPENCODE_VERSION" ]; then
@@ -1226,6 +1237,7 @@ fi
 if [ -n "$OPENCODE_VERSION" ]; then
   preflight_check opencode "$OPENCODE_VERSION" || PREFLIGHT_OK=false
 fi
+preflight_check langchain "$VERSION" || PREFLIGHT_OK=false
 if [ "$PREFLIGHT_OK" != true ]; then
   echo ""
   echo "✗ Pre-flight failed — nothing committed, tagged, or published."
@@ -1583,6 +1595,7 @@ fi
 if [ -n "$OPENCODE_VERSION" ]; then
   promote_latest "@plur-ai/opencode@$OPENCODE_VERSION"
 fi
+promote_latest "@plur-ai/langchain@$VERSION"
 echo ""
 
 # --- 6. Publish PyPI ---
@@ -1816,6 +1829,7 @@ done
 if [ -n "$CLAW_VERSION" ]; then
   verify_pins "@plur-ai/claw" "$CLAW_VERSION"
 fi
+verify_pins "@plur-ai/langchain" "$VERSION"
 # Every plugin's published `latest`, released in this run or not, must accept
 # the core just shipped. Exit 1 = it does not; exit 2 = could not check.
 POST_RANGE_STATUS=0
@@ -1851,6 +1865,7 @@ fi
 if [ -n "$OPENCODE_VERSION" ]; then
   NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/opencode@$OPENCODE_VERSION"
 fi
+NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/langchain@$VERSION"
 echo "  npm: $NPM_PUBLISHED"
 echo "  PyPI: plur-hermes==$VERSION"
 echo "  GitHub: https://github.com/plur-ai/plur/releases/tag/v$VERSION"
