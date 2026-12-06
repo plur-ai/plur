@@ -449,6 +449,8 @@ export class Plur {
   /** @internal */ _remoteDelivered = new WeakSet<object>()
   /** Which server holds a returned engram, kept per object, never on the row (row fields are content-scanned). */
   /** @internal */ _heldBy = new WeakMap<object, string>()
+  /** Engrams of this process that the server holds for an admin's approval.
+   *  @internal */ _heldForReview = new WeakSet<object>()
   /** @internal */ paths: PlurPaths
   /** @internal */ config: PlurConfig
   /** @internal */ indexedStorage: IndexedStorage | null = null

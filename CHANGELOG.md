@@ -316,6 +316,13 @@
   it. An unfinished or unrecorded install now says to run `plur init` (#1719),
   and a bad version no longer crashes the command (#1816). It also says where
   the embedding library comes from.
+- **Claude Desktop with a team server.** A save the server holds for review says
+  so, and the reply carries the server's own id (`server_id`). A team scope the
+  key does not grant is named with the ones it does. A remote-only session is no
+  longer told about `global` or editor hooks, and every failed save has one
+  remedy, without terminal commands (#1978, #1990).
+- opencode names a project store it does not use without suggesting a command
+  that would change nothing there (#1594).
 
 ## 0.24.1
 

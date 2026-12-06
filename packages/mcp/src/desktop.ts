@@ -177,15 +177,18 @@ export async function prepareDesktop(env: NodeJS.ProcessEnv, opts: { fetch?: typ
     let policy: FolderPolicy | undefined
     try { policy = plur.resolveFolderPolicy(folder) } catch { policy = undefined }
     if (s.remoteOnly && origin) {
-      const scope = s.scope ?? onlyTeamScope(plur, origin)
-      if (!scope) {
-        throw new DesktopSetupError(`remote-only memory needs a team scope, and the key for ${origin} does not grant exactly one. Set the team scope.`)
-      }
+      // The server's scope names go into these errors, and the errors into the log.
+      const fail = (m: string): DesktopSetupError => new DesktopSetupError(s.key ? redactToken(m, s.key) : m)
+      const granted = teamScopes(plur, origin)
+      const grants = `It grants: ${granted.join(', ') || 'no team scope (or its list could not be fetched)'}.`
+      const scope = s.scope ?? (granted.length === 1 ? granted[0] : undefined)
+      if (!scope) throw fail(`remote-only memory needs a team scope, and the key for ${origin} does not grant exactly one. ${grants} Set the team scope.`)
       if (policy?.mode !== 'remote-only' || policy.scope !== scope) {
+        if (!granted.includes(scope)) throw fail(`the key for ${origin} does not grant the team scope ${scope}. ${grants} Change the team scope, or ask the server's admin for access.`)
         try {
           plur.setFolder(folder, { mode: 'remote-only', scope })
         } catch (err) {
-          throw new DesktopSetupError(`remote-only memory in ${scope} could not be set up: ${(err as Error)?.message ?? err}`)
+          throw fail(`remote-only memory in ${scope} could not be set up: ${(err as Error)?.message ?? err}`)
         }
         notes.push(`memory in Claude Desktop stays on ${origin}, in ${scope}.`)
       }
@@ -204,14 +207,13 @@ export async function prepareDesktop(env: NodeJS.ProcessEnv, opts: { fetch?: typ
   }
 }
 
-/** The team scope the server entry for `origin` serves, when there is exactly one. */
-function onlyTeamScope(plur: Plur, origin: string): string | undefined {
+/** The team scopes the server entry for `origin` serves. */
+function teamScopes(plur: Plur, origin: string): string[] {
   const endpoint = normalizeEndpointUrl(origin)
-  const scopes = new Set(plur.remoteEndpointTokenGroups()
+  return [...new Set(plur.remoteEndpointTokenGroups()
     .filter(g => normalizeEndpointUrl(g.url) === endpoint)
     .flatMap(g => g.scopes)
-    .filter(sc => !sc.startsWith('user:')))
-  return scopes.size === 1 ? [...scopes][0] : undefined
+    .filter(sc => !sc.startsWith('user:')))]
 }
 
 type SignInState =

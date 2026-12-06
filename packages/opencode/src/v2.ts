@@ -130,7 +130,7 @@ export const setupV2: Plugin.Plugin['setup'] = async ctx => {
     void pending.finally(() => pendingRecall.delete(pending)).catch(debug)
     const raced = await withDeadline(pending, INJECT_TIMEOUT_MS)
     const result = raced === DEADLINE_MISSED ? undefined : raced
-    const hint = skippedStoreNotice(s.plur, s.id, s.folder)
+    const hint = skippedStoreNotice(s.plur, s.id, s.folder, 'opencode')
     if (!result) { warn(`recall exceeded ${INJECT_TIMEOUT_MS} ms; continuing without memory`); return hint ?? '' }
     const block = renderMemoryBlock({ injection: result })
     return [hint, block].filter(Boolean).join('\n\n')

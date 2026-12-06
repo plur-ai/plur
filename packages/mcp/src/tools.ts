@@ -1894,6 +1894,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             // Which server holds it (normalized endpoint, no userinfo), when
             // delivery is remote and this process can tell.
             ...(delivered.host ? { delivered_to: delivered.host } : {}),
+            ...(delivered.server_id ? { server_id: delivered.server_id } : {}),
+            ...(delivered.held_for_review ? { held_for_review: true } : {}),
             // Why it was queued (rejected token vs unreachable server).
             ...(delivered.reason ? { delivery_reason: delivered.reason, delivery_reason_code: delivered.reason_code } : {}),
             ...(delivered.warning ? { delivery_warning: delivered.warning, warning: delivered.warning } : {}),
@@ -1941,6 +1943,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             delivery: delivered.delivery,
             destination: delivered.destination,
             ...(delivered.host ? { delivered_to: delivered.host } : {}),
+            ...(delivered.server_id ? { server_id: delivered.server_id } : {}),
+            ...(delivered.held_for_review ? { held_for_review: true } : {}),
             ...(delivered.reason ? { delivery_reason: delivered.reason, delivery_reason_code: delivered.reason_code } : {}),
             ...(delivered.warning ? { delivery_warning: delivered.warning } : {}),
             ...temporalEcho(engram),
@@ -4113,7 +4117,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
             ].filter(Boolean).join(' ')
             return detail ? `"${safe(s.scope)}" ${detail}` : `"${safe(s.scope)}"`
           }).join('; ') + (remote_scopes.length > GUIDE_SCOPE_LIST_MAX ? `; +${remote_scopes.length - GUIDE_SCOPE_LIST_MAX} more` : '')
-          guide += default_scope
+          // A remote-only folder has one place for memory, named above: the
+          // choice between a personal and a team scope is not offered there.
+          if (!remoteOnly) guide += default_scope
             ? `\n\nSession default scope is set to "${default_scope}". To route an engram to a remote ` +
               `enterprise store instead, pass scope explicitly to plur_learn (available remote scopes: ${scopeList}).`
             // Unscoped writes are not guaranteed to land at "global" —
@@ -4261,7 +4267,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             ? 'This is a fresh store with 0 engrams. After your first exchange with the user, review what you learned and call plur_learn for any corrections, preferences, or patterns. Build the memory from this session.'
             : undefined,
           // On fresh install, suggest hook setup for reliable injection
-          setup_hint: isFreshInstall
+          // Neither a remote-only folder nor the Desktop extension is what the hooks are for.
+          setup_hint: isFreshInstall && !remoteOnly && plur.remedyHost !== 'claude-desktop'
             ? 'IMPORTANT: For reliable memory injection, ask the user to run: npx @plur-ai/plur init — this installs Claude Code hooks that automatically inject engrams at conversation start and after context compaction. Without hooks, memory injection depends on you remembering to call plur_session_start.'
             : undefined,
           // Outbox flush results

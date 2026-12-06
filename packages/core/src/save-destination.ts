@@ -9,6 +9,8 @@ export interface SaveDestinationInput {
   scope: string
   server?: string
   shared: boolean
+  /** The server took it and waits for an admin's approval: recall returns nothing until then. */
+  heldForReview?: boolean
   folder?: GitScopeOutcome | null
   unauthorizedOn?: string
   queuedReason?: string
@@ -31,6 +33,7 @@ const unknownReasons: Record<UnknownReason, string> = {
 
 /** Describe actual delivery; a configured server is never evidence of a save. */
 export function formatSaveDestination(i: SaveDestinationInput): string {
+  if (i.delivery === 'remote' && i.heldForReview) return `sent to ${i.scope} (server), held for review: recall finds it once an admin approves it`
   if (i.delivery === 'remote') return `saved to ${i.scope} (server)`
   if (i.delivery === 'outbox') return `queued for ${i.scope} — not on the server yet: ${i.queuedReason ?? 'waiting to be sent'}`
   const local = 'saved on this laptop only'
