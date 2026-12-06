@@ -79,7 +79,7 @@ export interface PlurClient {
   /** Store one assertion. Positional statement, NOT an options object. */
   learn?(statement: string, context?: LearnContextLike): Promise<unknown>
   /** Retire one engram by id. */
-  forget?(id: string, reason?: string, options?: { scope?: string }): Promise<unknown>
+  forget?(id: string, reason?: string, options?: { scope?: string; force?: boolean }): Promise<unknown>
   /** Rate one engram. Takes the signal word, NOT a number. */
   feedback?(id: string, signal: FeedbackSignal, scope?: string): Promise<unknown>
   /**

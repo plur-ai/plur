@@ -25,6 +25,20 @@ const run = async (tool: any, args: unknown = {}) => {
 }
 
 describe('registerTools', () => {
+  it('plur_forget asks the engine for a full forget, so a memory saved several times goes with one call', async () => {
+    const calls: unknown[][] = []
+    const plur = {
+      forget: async (...a: unknown[]) => { calls.push(a) },
+      capabilities: async () => ({ forget: true }),
+    }
+    const { tools } = collect(plur)
+    const text = await run(byName(tools, 'plur_forget'), { id: 'ENG-1' })
+    expect(text).toBe('Retired.')
+    expect(calls.length, 'precondition: the engine was asked to forget').toBe(1)
+    expect(calls[0][0]).toBe('ENG-1')
+    expect(calls[0][2], 'without force the engine only lowers the save count and the memory stays').toMatchObject({ force: true })
+  })
+
   it('registers exactly the five tools', () => {
     expect(collect().tools.map(t => t.name).sort()).toEqual(
       ['plur_feedback', 'plur_forget', 'plur_learn', 'plur_recall', 'plur_status'],

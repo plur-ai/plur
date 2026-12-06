@@ -169,7 +169,9 @@ export function registerTools(ctx: Context, deps: ToolDeps): Array<() => void> {
         const scope = await resolveScope(callerOf(exec))
         const ok = await queue(async () => {
           if (!(await writable(plur, 'forget'))) return false
-          await plur!.forget!(id, input?.reason === undefined ? undefined : String(input.reason), { scope })
+          // force: an explicit forget by the user, like `plur forget` and MCP plur_forget.
+          // Without it a memory saved several times only loses one count and stays active.
+          await plur!.forget!(id, input?.reason === undefined ? undefined : String(input.reason), { scope, force: true })
           return true
         })
         return ok === true ? 'Retired.' : `Could not retire ${id} — the memory store did not accept the write.`
