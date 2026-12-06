@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Plur } from '../../packages/core/src/index.js'
 import { describeEachBackend, backendStore, type BackendStore, type EvalBackend } from '../helpers/backends.js'
 import { storedMemory, writeRawStore } from '../helpers/corrections-inject-feedback-util.js'
+import { plurAtTerminal } from '../helpers/extensions.js'
 import { writeFolderMap } from '../helpers/privacy-folders-team-mcp.js'
 import { useEmbedder } from '../helpers/store.js'
 import { pathHarness, type PathHarness } from '../helpers/surface-paths.js'
@@ -53,6 +54,7 @@ async function open(backend: EvalBackend, folder: 'on' | 'off'): Promise<string>
   return snapshot
 }
 const restore = (...extra: string[]) => h!.cli(['restore', '--yes', '--date', DATE, ...extra])
+const tamper = (snapshot: string) => writeFileSync(snapshot, readFileSync(snapshot, 'utf8').replace('ospreymarker', 'tamperedmarker'))
 const said = (r: { status: number | null; stdout: string; stderr: string }) => `exit ${r.status}: ${(r.stderr + r.stdout).trim().slice(0, 400)}`
 const onDisk = () => readFileSync(join(s!.dir, 'engrams.yaml'), 'utf8')
 
@@ -65,16 +67,29 @@ describe('DUR-7 restore respects an off folder and refuses a tampered snapshot',
     expect(r.status, `plur restore did nothing in that folder but reported success (${said(r)})`).not.toBe(0)
   })
 
-  it('a snapshot changed after it was taken is refused; --force restores it', async () => {
+  // "Explicitly overridden" means by me: --force alone is something an agent can type.
+  it('a snapshot changed after it was taken is refused, and --force without a terminal does not override that', async () => {
     const snapshot = await open('yaml', 'on')
-    writeFileSync(snapshot, readFileSync(snapshot, 'utf8').replace('ospreymarker', 'tamperedmarker'))
-    const before = onDisk()
-    const refused = await restore()
-    expect(onDisk() === before, `a tampered snapshot was restored without --force (${said(refused)})`).toBe(true)
-    expect(refused.status, `a tampered snapshot was not restored, but the command reported success (${said(refused)})`).not.toBe(0)
-    const forced = await restore('--force')
-    expect(onDisk(), `with --force the tampered snapshot should be restored (${said(forced)})`).toContain('tamperedmarker')
+    tamper(snapshot)
+    const before = readFileSync(join(s!.dir, 'engrams.yaml'))
+    for (const [how, extra, o] of [['without --force', [], {}], ['with --force and no terminal', ['--force'], {}], ['with --force, no terminal and "yes" piped in', ['--force'], { input: 'yes\nyes\n' }]] as Array<[string, string[], { input?: string }]>) {
+      const r = await h!.cli(['restore', '--yes', '--date', DATE, ...extra], o)
+      expect(readFileSync(join(s!.dir, 'engrams.yaml')).equals(before), `a tampered snapshot was restored ${how} (${said(r)})`).toBe(true)
+      expect(r.status, `a tampered snapshot was not restored ${how}, but the command reported success (${said(r)})`).not.toBe(0)
+    }
   })
+
+  it('a tampered snapshot with --force at my terminal: restored after my yes, untouched after a no', async () => {
+    const snapshot = await open('yaml', 'on')
+    tamper(snapshot)
+    const before = readFileSync(join(s!.dir, 'engrams.yaml'))
+    const env = { ...process.env, PLUR_PATH: s!.dir, PLUR_DISABLE_EMBEDDINGS: '1', PLUR_NO_UPDATE_CHECK: '1', PLUR_TELEMETRY: '' }
+    const force = (answer: string) => plurAtTerminal(['restore', '--yes', '--force', '--date', DATE], { env, cwd: work!, answer })
+    const no = await force('no')
+    expect(readFileSync(join(s!.dir, 'engrams.yaml')).equals(before), `a tampered snapshot was restored at a terminal without my yes (${said(no)})`).toBe(true)
+    const yes = await force('yes')
+    expect(onDisk(), `after my yes at a terminal the tampered snapshot should be restored (${said(yes)})`).toContain('tamperedmarker')
+  }, 180_000)
 
   it('a snapshot whose checksum file is gone is refused', async () => {
     const snapshot = await open('yaml', 'on')

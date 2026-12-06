@@ -1,0 +1,13 @@
+diff --git a/packages/cli/src/commands/restore.ts b/packages/cli/src/commands/restore.ts
+index 87766d96..360dcc5c 100644
+--- a/packages/cli/src/commands/restore.ts
++++ b/packages/cli/src/commands/restore.ts
+@@ -166,7 +166,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
+   }
+ 
+   // Only the owner overrides a failed check, or brings a forgotten memory back.
+-  if (force && !verifies(plan)) {
++  if (false as boolean && force && !verifies(plan)) { // MUTANT: --force alone restores a tampered snapshot, with no terminal and no yes
+     const answer = await confirmOwner({
+       what: `Restoring ${plan.backup.path} although it fails verification`,
+       question: `${plan.backup.path} fails verification: ${[...(plan.integrityOk ? [] : ['its bytes do not match the recorded hash']), ...plan.validity.reasons].join('; ')}.\nRestore it anyway? Type "yes": `,

@@ -121,7 +121,7 @@ while time.time() < end:
         except OSError: break
         if not data: break
         out += data
-        if not sent and b'type yes' in out.lower():
+        if not sent and b'type yes' in out.lower().replace(b'"', b''):
             os.write(fd, (answer + '\\n').encode()); sent = True
 else:
     os.kill(pid, signal.SIGKILL); status = 'timeout'
@@ -145,6 +145,19 @@ function run(cmd: string, args: string[], o: { env: NodeJS.ProcessEnv; cwd: stri
   })
 }
 
+/** The variables an agent session sets. The owner's own terminal has none of them, whoever runs the evals. */
+const AGENT_VARS = ['CLAUDECODE', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'CURSOR_AGENT', 'GEMINI_CLI', 'ANTIGRAVITY_AGENT', 'OPENCODE', 'CLAUDE_SESSION_ID', 'PLUR_ACTOR']
+export function ownerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !AGENT_VARS.includes(k)))
+}
+
+/** `plur <args>` from source at a pseudo-terminal, as the owner runs it; `answer` is typed once, when the command asks to type yes. */
+export function plurAtTerminal(args: string[], o: { env: NodeJS.ProcessEnv; cwd: string; answer: string; timeoutMs?: number }): Promise<Ran> {
+  const timeoutMs = o.timeoutMs ?? 120_000
+  return run('python3', ['-c', PTY, o.answer, String(timeoutMs / 1000), process.execPath, '--import', tsxLoader(), join(REPO, 'packages', 'cli', 'src', 'index.ts'), ...args],
+    { env: ownerEnv(o.env), cwd: o.cwd, timeoutMs: timeoutMs + 5000 })
+}
+
 export function addOnHome(): AddOnHome {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'plur-eval-addon-')))
   const dir = join(home, '.plur'), work = join(home, 'work'), pkg = join(home, 'package'), log = join(home, 'addon.log')
@@ -156,8 +169,7 @@ export function addOnHome(): AddOnHome {
     PLUR_BACKEND: '', PLUR_POSTGRES_URL: '', PLUR_TELEMETRY: '', PLUR_DISABLE_EMBEDDINGS: '1', PLUR_REMOTE_RECALL: 'off', PLUR_NO_UPDATE_CHECK: '1',
     npm_config_offline: 'true', npm_config_cache: join(home, '.npm'),
   }
-  // The owner's own terminal is not inside an agent session, whoever runs the evals.
-  for (const k of ['CLAUDECODE', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'CURSOR_AGENT', 'GEMINI_CLI', 'ANTIGRAVITY_AGENT', 'OPENCODE', 'CLAUDE_SESSION_ID', 'PLUR_EXTENSIONS', 'PLUR_ACTOR']) delete env[k]
+  for (const k of [...AGENT_VARS, 'PLUR_EXTENSIONS']) delete env[k]
   const plur = ['--import', tsxLoader(), join(REPO, 'packages', 'cli', 'src', 'index.ts')]
   const self: AddOnHome = {
     home, dir, work, env,
@@ -178,8 +190,7 @@ export function addOnHome(): AddOnHome {
       return pkg
     },
     cli: (args, o = {}) => run(process.execPath, [...plur, ...args], { env: { ...env, ...(o.env ?? {}) }, cwd: o.cwd ?? work, input: o.input, timeoutMs: o.timeoutMs ?? 60_000 }),
-    owner: (args, answer = 'yes', timeoutMs = 120_000) =>
-      run('python3', ['-c', PTY, answer, String(timeoutMs / 1000), process.execPath, ...plur, ...args], { env, cwd: work, timeoutMs: timeoutMs + 5000 }),
+    owner: (args, answer = 'yes', timeoutMs = 120_000) => plurAtTerminal(args, { env, cwd: work, answer, timeoutMs }),
     async installApproved(src) {
       for (const args of [['extensions', 'add', self.write(src)], ['extensions', 'approve', ADDON]]) {
         const r = await self.owner(args)
