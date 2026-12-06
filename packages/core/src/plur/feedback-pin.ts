@@ -369,6 +369,8 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       // rates a row of a store that does not claim that scope.
       if (scope && entry.scope !== scope) continue
       const serverId = this._stripRemotePrefix(id, entry.scope)
+      // A bare id names no store: one this folder sends nothing to on its own is not asked.
+      if (!scope && serverId === id && this._withholdsServer(entry.url)) continue
       // Automatic feedback: a server that does not advertise
       // `feedback.source` is skipped before any engram lookup is spent on it.
       if (auto && !(await remoteAccepts(this._getRemoteDriver({ url: entry.url, token: entry.token, scope: entry.scope })))) continue
@@ -997,6 +999,8 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       // remote-only: a personal or non-team url store is out of reach.
       if (this._remoteOnly && !(scopedEntry ? this._isDeliverableTeamScope(entry.scope) : this._remoteOnlyWalkAllows(entry.scope))) continue
       const serverId = scopedEntry ? this._stripForScope(id, entry.scope) : this._stripRemotePrefix(id, entry.scope)
+      // A bare id names no store: one this folder sends nothing to on its own is not asked.
+      if (!scopedEntry && serverId === id && this._withholdsServer(entry.url)) continue
       const driver = this._getRemoteDriver({ url: entry.url, token: entry.token, scope: entry.scope })
       // The team store's host may also hold personal rows under the same token:
       // act on a bare id only when its row there is in a team scope.

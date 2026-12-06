@@ -3,7 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
-import { Plur, checkForUpdate, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
+import { Plur, checkForUpdate, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, mergeWithheld, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
 import { FOLDER_SCOPE, type FolderScopeContext, getToolDefinitions, removedToolAnswer, mcpCanary, validateToolArgs, CURSOR_CORE_TOOL_NAMES, type ToolProfile, resolveToolProfile, setActiveToolProfile } from './tools.js'
 import { payloadDropLogPath, recordPayloadDrop } from './drop-log.js'
 import { FOLDER_GATED_TOOLS, createFolderGate, createWorkspaceDirs, folderOffAnswer, workspaceUnknownAnswer, workspaceWriteScope, workspaceKey } from './folder-gate.js'
@@ -242,6 +242,9 @@ export async function createServer(plur?: Plur, options?: {
   // tools use the cached scopes until it settles. `discovery: false` turns it
   // off for this instance (plur_session_start then starts none either).
   setBackgroundDiscovery(instance, options?.discovery !== false)
+  // Bound first: a repository a server does not list sends it nothing, /me
+  // included. The editor's roots are not known yet, so this is the start folder.
+  try { instance.bindFolderPolicy(folder, instance.resolveFolderPolicy(folder, { readOnly: true })) } catch { /* the first call binds or refuses */ }
   startBackgroundDiscovery(instance)
   // Record what we actually exposed, so plur_doctor reports THIS surface
   // rather than re-deriving one from the environment — which is not the
@@ -385,7 +388,7 @@ export async function createServer(plur?: Plur, options?: {
     const scope = defaultPolicies.every(p => p.scope === defaultPolicies[0]?.scope) ? defaultPolicies[0]?.scope : undefined
     boundStatusPolicy = { dir: pick.dir, policy: { ...pick.policy, git,
       scope: pick.policy.mode === 'remote-only' ? pick.policy.scope : scope } }
-    instance.bindFolderPolicy(pick.dir, { ...pick.policy, git })
+    instance.bindFolderPolicy(pick.dir, { ...pick.policy, git, withheld: mergeWithheld(defaultPolicies.map(p => p.withheld)) })
   }
 
   // Tool calls run one at a time: the folder gate and the binding live on the

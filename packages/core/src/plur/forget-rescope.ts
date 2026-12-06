@@ -419,6 +419,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       // retires a row of a store that does not claim that scope.
       if (targetScope && entry.scope !== targetScope) continue
       const serverId = this._stripRemotePrefix(id, entry.scope)
+      // A bare id names no store: one this folder sends nothing to on its own is not asked.
+      if (!targetScope && serverId === id && this._withholdsServer(entry.url)) continue
       if (entry.readonly === true) {
         // Check if the engram exists here before throwing, so readonly
         // errors are specific ("cannot retire from readonly") not generic.

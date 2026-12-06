@@ -50,7 +50,7 @@ describe('an untrusted .plur.yaml that requests settings', () => {
   it('is on, with no scope from it, no remote, and the reason and requests kept for the question', () => {
     const p = policy()
     expect(p).toEqual({
-      mode: 'on', remoteAllowed: false, source: 'plur-yaml', reason: 'untrusted-plur-yaml',
+      mode: 'on', remoteAllowed: false, source: 'plur-yaml', reason: 'untrusted-plur-yaml', withheld: { servers: 'all', certain: true },
       requested: { scope: 'project:hint', domain: 'x.y', remote_url: 'http://127.0.0.1:9' },
     })
     expect(p.scope).toBeUndefined()

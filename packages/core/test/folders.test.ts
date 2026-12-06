@@ -100,7 +100,7 @@ describe('resolveFolderPolicy', () => {
     mkdirSync(join(repo, '.git'))
     writeFileSync(join(repo, '.plur.yaml'), 'scope: project:hint\ndomain: x.y\n')
     expect(policy(repo)).toEqual({
-      mode: 'on', remoteAllowed: false, source: 'plur-yaml',
+      mode: 'on', remoteAllowed: false, source: 'plur-yaml', withheld: { servers: 'all', certain: true },
       reason: 'untrusted-plur-yaml', requested: { scope: 'project:hint', domain: 'x.y' },
     })
     // A remote request is named too (the URL, never the token).
@@ -498,7 +498,7 @@ describe('resolveFolderPolicy', () => {
       writeMap([{ path: join(home, 'caserepo'), trusted: true }])
       for (const d of [repo, join(home, 'caserepo'), join(home, 'CASEREPO')]) {
         expect(policy(d)).toEqual({
-          mode: 'on', remoteAllowed: false, source: 'plur-yaml', reason: 'untrusted-plur-yaml',
+          mode: 'on', remoteAllowed: false, source: 'plur-yaml', reason: 'untrusted-plur-yaml', withheld: { servers: 'all', certain: true },
           requested: { scope: 'project:caserepo' },
         })
       }

@@ -339,6 +339,7 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
 
   bindFolderPolicy(dir: string, policy: FolderPolicy): void {
     this._boundGit = policy.mode === 'on' ? policy.git : undefined
+    this._boundWithheld = policy.withheld
     if (policy.reason === 'malformed-map' || policy.reason === 'resolver-error') {
       // Fail safe: the map may hold an
       // `off` or a remote-only decision we cannot see, so read and write nothing.
@@ -356,6 +357,7 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
 
   bindFolderUnresolved(dir: string, why: string): void {
     this._boundGit = undefined
+    this._boundWithheld = undefined
     this._boundFolder = { folder: dir, scope: null, blocked: `the folder decision for ${folderEscaped(dir)} could not be resolved (${folderEscaped(why)})` }
   },
 
