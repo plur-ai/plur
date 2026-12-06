@@ -210,6 +210,8 @@ function assertPositiveInt(value: number, what: string): number {
   return value
 }
 
+let deprecationSaid = false
+
 export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
   /**
    * The store of record, not a copy of one. `requiresIndexSync()` reads this
@@ -278,6 +280,10 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
   constructor(opts: PostgresAdapterOptions) {
     if (!opts.connectionString) {
       throw new Error('[postgres] connectionString is required')
+    }
+    if (!deprecationSaid) {
+      deprecationSaid = true
+      logger.warning('[postgres] PostgresAdapter is deprecated and will be removed from @plur-ai/core in a later release. The store contract stays: pass your own store as `store`, checked with @plur-ai/core/testing.')
     }
     this.connectionString = opts.connectionString
     this.schema = assertIdentifier(opts.schema ?? DEFAULT_POSTGRES_SCHEMA, 'schema')
@@ -990,6 +996,9 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
    * that arrives after the function ended — including while COMMIT is in
    * flight — is dropped with a warning even if the commit then succeeds.
    * Rolled-back operations never launch these callbacks.
+   *
+   * There are no savepoints: an error inside a protected operation aborts the
+   * whole of it, also when the caller catches that error.
    */
   afterCommit(callback: () => void): void {
     const session = this.exclusiveSession.getStore()
@@ -1125,13 +1134,16 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
    * are logged and the latch clears so a later query can retry.
    */
   private kickTokenBackfill(): void {
-    if (this.tokenBackfill) return
-    this.tokenBackfill = this.backfillTokens()
-      .then(() => { /* logged inside */ })
-      .catch(err => {
-        logger.warning(`[postgres] token backfill failed: ${(err as Error).message}`)
-      })
-      .finally(() => { this.tokenBackfill = null })
+    // Inside a protected operation the connection belongs to that operation.
+    this.afterCommit(() => {
+      if (this.tokenBackfill) return
+      this.tokenBackfill = this.backfillTokens()
+        .then(() => { /* logged inside */ })
+        .catch(err => {
+          logger.warning(`[postgres] token backfill failed: ${(err as Error).message}`)
+        })
+        .finally(() => { this.tokenBackfill = null })
+    })
   }
 
   /**

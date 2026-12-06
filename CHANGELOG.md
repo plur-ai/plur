@@ -4,6 +4,9 @@
 
 ### What your agent is given
 
+- **`PostgresAdapter` in `@plur-ai/core` is deprecated.** It still works and
+  logs one warning per process; a later release removes it. Your own store
+  can be checked with the contract kit in `@plur-ai/core/testing`. (#1917)
 - **A shared Postgres store: the search index only moves forward.** A client
   no longer re-derives rows a newer version wrote. Clients of 0.23 and 0.24
   still do, so upgrade every client of one store. (#1936)
