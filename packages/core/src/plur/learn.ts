@@ -544,7 +544,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           data: { type: engram.type, scope: engram.scope, source: engram.source, routed_to: 'remote', outbox: true },
         })
         if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, engram.id)
-        this._maybeWriteProvenance(engram.id)
         pass?.committed('learn', engram)
         return engram
       }
@@ -567,7 +566,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         data: { type: engram.type, scope: engram.scope, source: engram.source },
       })
       if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, engram.id)
-      this._maybeWriteProvenance(engram.id)
       pass?.committed('learn', engram)
       return engram
     }, { retryIfLost: true })
@@ -803,7 +801,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           timestamp: now,
           data: { type: engram.type, scope, source: engram.source, held: true },
         })
-        this._maybeWriteProvenance(engram.id)
         pass!.committed('learn', engram)
         return engram
       })
@@ -893,7 +890,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           data: { type: localPlaceholder.type, scope, source: localPlaceholder.source, routed_to: 'outbox', error: (err as Error).message },
         })
         if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, localPlaceholder.id)
-        this._maybeWriteProvenance(localPlaceholder.id, localPlaceholder)
         logger.warning(`[plur:outbox] remote write failed for ${localPlaceholder.id}, queued for retry: ${(err as Error).message}`)
         return localPlaceholder
       }
@@ -914,7 +910,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         data: { type: serverEngram.type, scope: serverEngram.scope, source: serverEngram.source, routed_to: 'remote' },
       })
       if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, serverEngram.id)
-      this._maybeWriteProvenance(serverEngram.id)
     } catch (err) {
       logger.warning(
         `[plur] engram ${serverEngram.id} was stored remotely but its history record could not be ` +

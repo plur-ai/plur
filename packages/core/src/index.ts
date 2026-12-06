@@ -305,6 +305,7 @@ export type {
 // Installing, approving and looking at extensions: what `plur extensions` is
 // built from. No MCP tool uses the ones that change anything.
 export { MemoryAppendLog, FileAppendLog, type AppendLog, type LogRecord } from './append-log.js'
+export { perSaveRecordsProblem } from './extensions/per-save-records.js'
 export { EXTENSIONS_ENV, extensionsSwitchedOff, inspectExtensions, type ExtensionInspection, type ExtensionState } from './extensions/loader.js'
 export {
   approvalRequest, approveExtension, configureExtension, extensionInUse, purgeRecords, recordsFolder, removeExtension, setExtensionEnabled, type ApprovalRequest,

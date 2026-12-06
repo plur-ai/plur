@@ -104,7 +104,22 @@ provenance:
 |---|---|
 | `never` | Nothing is written to your own store. The default. |
 | `on_export` | A record is written to your store when engrams leave in a pack. |
-| `always` | A record is written to your store every time an engram is created. |
+| `always` | A record is written every time an engram is saved, changed or forgotten. **Needs the plur-provenance extension, see below.** |
+
+**A record on every save needs an extension since 0.25.0.** Up to 0.24, PLUR
+wrote those records itself when the setting said `always`. The plur-provenance
+extension writes them now, to the same folder and in the same format:
+
+```bash
+plur extensions add plur-provenance
+plur extensions approve plur-provenance
+```
+
+Without it, `always` writes nothing on a save, and `plur doctor` says so.
+Records written before are kept. Installed and approved, the extension writes
+records whatever `generate` says; set `always` if you want doctor to warn you
+when it stops running. It uploads nothing unless you turn that on in its own
+settings.
 
 `never` is the default for two reasons. A record per engram repeats the history
 log, which already holds the same events. And a record only starts to matter when

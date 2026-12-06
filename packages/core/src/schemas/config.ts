@@ -470,7 +470,9 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
   /**
    * When to write a provenance record. Default `never`: records duplicate the
    * history log, and the trust boundary is when an engram leaves the store.
-   * `on_export` is recommended for anyone sharing engrams.
+   * `on_export` is recommended for anyone sharing engrams. `always` is carried
+   * out by the plur-provenance extension; without it nothing is written per
+   * save, and doctor says so.
    */
   provenance: z.object({
     generate: z.enum(['never', 'on_export', 'always']).default('never'),
