@@ -29,6 +29,9 @@
 - **A server key is not shown in an error.** A failed key check names the status,
   not the server's reply, and a key over 8 KiB is refused before it is sent
   (#1288, #1500).
+- **A team save is not taken as already delivered because this process remembers
+  the memory.** The copy it remembers may be gone from the server, so the save is
+  sent and the server says whether it already had it (#1534).
 - **The private mark counts at the moment of sending.** A memory marked private
   while the queue is being sent is not sent. If its text was already on its way,
   the memory stays here and the server's copy is retired. Updating or evolving a

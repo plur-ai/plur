@@ -212,9 +212,9 @@ export interface ScopeGuardsMethods {
 
   /**
    * Where a dedup hit lives, as far as a writer to `scope` is concerned.
-   * `primary`, a writable `secondary` path store, and
-   * `own-remote` (the cache of a writable URL store for exactly `scope`) are
-   * the writer's own; `pack`, `readonly` and another scope's `remote-cache`
+   * `primary` and a writable `secondary` path store are the writer's own;
+   * `own-remote` is the cache of a writable URL store for exactly `scope`,
+   * whose server decides about a duplicate; `pack`, `readonly` and another scope's `remote-cache`
    * are not. Every non-primary row carries the loader's `_storeScope` or
    * `_pack` stamp (`_loadSecondaryAndPacks`), so an unstamped row is primary.
    */
@@ -713,8 +713,10 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     for (const e of candidates) {
       if (!pred(e)) continue
       const holder = await this._hitHolder(e, scope ?? e.scope)
-      if (holder === 'primary' || holder === 'secondary' || holder === 'own-remote') return { hit: e, foreign }
-      foreign ??= e
+      if (holder === 'primary' || holder === 'secondary') return { hit: e, foreign }
+      // The cache may be behind the server, so it cannot say that the server has
+      // this memory: the save is sent and the server's answer decides (#1534).
+      if (holder !== 'own-remote') foreign ??= e
     }
     return { hit: null, foreign }
   },
