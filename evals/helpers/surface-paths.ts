@@ -261,8 +261,11 @@ const WRITE_PATHS: WritePath[] = [
     },
   },
   {
-    id: 'mcp.plur_learn_batch', surface: 'mcp', supports: BOTH,
+    // The tool's items take no visibility (its description says so). Until 0.25.0 every
+    // save was stored as private by default, which hid that.
+    id: 'mcp.plur_learn_batch', surface: 'mcp', supports: ['commitment'],
     async save(h, req) {
+      cannot('mcp.plur_learn_batch', this.supports, req)
       const r = mcpOk('plur_learn_batch', await h.mcp('plur_learn_batch', { engrams: [{ statement: req.statement, ...ctx(req) }] }))
       return { id: r.json?.ids?.[0] ?? undefined, raw: r.json ?? r.text }
     },

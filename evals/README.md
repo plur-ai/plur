@@ -109,6 +109,10 @@ now has a tool. They are for new and revised evals; no existing eval was changed
 | Nobody had the list of paths, so "whichever way" meant the one or two ways the author thought of. | `helpers/surface-registry.ts` enumerates every public `Plur` method, MCP tool, CLI command and network or process call site **from the code**. `surfaces/registry.yaml` classifies each by hand (write, read, egress, other) with one status per promise group. `forEachWritePath` / `forEachReadPath` (`helpers/surface-paths.ts`) drive every path that has an adapter through one loop, with `pathHarness(store)` supplying the MCP client and the CLI child process. | The promise says never, every, always or whichever way about saving, reading back or sending. |
 | Every eval ran on the YAML store; a store past about 5,000 memories runs on the SQLite index. | `helpers/backends.ts`: `describeEachBackend(name, ({ backend, open }) => ...)` runs the suite once per embedded backend (`EVAL_BACKENDS`: yaml, sqlite, pglite), selected by `backend:` in config.yaml as an install does. `indexFacts(dir)` reads the index from outside the engine, for the precondition that the run used the backend it names. | The promise is about what is stored, found or given, unless it names one backend. PGLite costs about 3 seconds per store; an eval that leaves a backend out says why. |
 
+Beside these: `helpers/surfaces.ts` (`openSurface`: one store driven as engine, CLI, MCP or
+hook), `helpers/extensions.ts` (add-ons, in process or installed and approved at a
+pseudo-terminal) and `helpers/npm-stub.ts` (sees the update check's child process).
+
 **The rule.** A promise that says *never*, *every* or *whichever way* is proven only
 when (1) its eval loops over `forEachWritePath` / `forEachReadPath` instead of naming
 paths, and (2) `surfaces/registry.yaml` shows no `not-covered` for that promise. Until
