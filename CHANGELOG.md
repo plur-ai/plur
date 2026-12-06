@@ -22,6 +22,10 @@
 - **A team save that waits for review is never sent as anything but a draft**, and
   only to a server that says it takes drafts. Otherwise it stays here until you
   approve it. The save's answer says it is waiting for review.
+- **Under `pinning.agents: request` or `deny`, your own key decides.** A trusted
+  project's `.plur.yaml` can no longer replace the key `config.yaml` has for a
+  server, and a server you remove from `config.yaml` is no longer reached by a
+  session that is still open (#1948).
 - **The private mark counts at the moment of sending.** A memory marked private
   while the queue is being sent is not sent. If its text was already on its way,
   the memory stays here and the server's copy is retired. Updating or evolving a

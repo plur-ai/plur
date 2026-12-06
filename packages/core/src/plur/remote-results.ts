@@ -187,7 +187,11 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
       }
       return hosts
     }
-    const rp = options?.remote_project
+    // Under pinning.agents request or deny the owner's config.yaml decides: a
+    // project file's key is not used, and neither is a server only it names.
+    // Asked at each dial, so a server removed mid-session stops at once (#1948).
+    const given = options?.remote_project
+    const rp = given?.token && this._pinDecisionFor('agent') !== 'allow' ? { ...given, token: undefined } : given
     const rpKey = rp ? normalizeEndpointUrl(rp.url) : null
     // Dialing context: an explicit recall scope wins; otherwise the SESSION
     // default scope establishes the org context — a session whose default
