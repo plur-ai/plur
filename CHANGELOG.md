@@ -28,6 +28,14 @@
   event carries a hash answers "cannot verify".
 - **One forget removes a memory however many times it was saved**, through
   Claw's `/forget`, `claw forget` and the dsh `plur_forget` tool too.
+- **One mistake in `config.yaml` no longer hides every store.** Each top-level
+  block is read on its own: a bad block (for example `pinning: deny`) falls
+  back to its default and is reported by key, and the stores still load. A file
+  that cannot be read at all turns automatic scope routing off and says
+  "0 stores loaded".
+- **A config change is noticed even when the file's modification time did not
+  move.** The check now compares time, size and file identity; a rewrite in the
+  same timestamp tick as the last load used to be missed until restart.
 
 ### Changes
 

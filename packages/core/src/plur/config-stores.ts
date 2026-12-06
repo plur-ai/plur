@@ -28,9 +28,14 @@ export interface ConfigStoresMethods {
    * would double-load global engrams). Returns `added`, `already_registered`
    * (`scope` is the EXISTING entry's) or `overwritten` (via overwriteScope).
    */
-  /** mtime (ms) of config.yaml, or 0 if it cannot be stat'd. */
+  /**
+   * What config.yaml looked like on disk: its modification time, size and
+   * inode, or '' when it cannot be read. A change in any of the three is a
+   * change. Modification time alone misses a rewrite that lands on the same
+   * timestamp as the last load.
+   */
   /** @internal */
-  statConfigMtime(): number
+  statConfigStamp(): string
 
   /**
    * Load config.yaml for in-memory use, dropping a LOCAL store entry (by
@@ -216,8 +221,11 @@ export interface ConfigStoresMethods {
 }
 
 export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
-  statConfigMtime(): number {
-    try { return fs.statSync(this.paths.config).mtimeMs } catch { return 0 }
+  statConfigStamp(): string {
+    try {
+      const st = fs.statSync(this.paths.config)
+      return `${st.mtimeMs}:${st.size}:${st.ino}`
+    } catch { return '' }
   },
 
   _loadConfig(): PlurConfig {
@@ -296,16 +304,16 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     const removed = removePrimaryStoreEntries(this.paths.config, this.paths.engrams)
     if (removed.length) {
       this.config = this._loadConfig()
-      this.configMtimeMs = this.statConfigMtime()
+      this.configStamp = this.statConfigStamp()
     }
     return removed
   },
 
   reloadConfigIfChanged(): boolean {
-    const mtime = this.statConfigMtime()
-    if (mtime === 0 || mtime === this.configMtimeMs) return false
+    const stamp = this.statConfigStamp()
+    if (stamp === '' || stamp === this.configStamp) return false
     this.config = this._loadConfig()
-    this.configMtimeMs = mtime
+    this.configStamp = stamp
     // `config.index` is `undefined` on a default install (the `.partial()`
     // schema neutralises its default, as in the constructor), so a bare truthy
     // check would skip the refresh this method exists for (a store added by
@@ -405,7 +413,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       // would load with no store registrations.
     }, { onWrite: opts?.onConfigWrite })
     this.config = this._loadConfig()
-    this.configMtimeMs = this.statConfigMtime()
+    this.configStamp = this.statConfigStamp()
   },
 
   mergeStoresForWriteback(rawStores: unknown, stores: StoreEntry[], serverSensitivityScopes?: Set<string>): StoreEntry[] {

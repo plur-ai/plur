@@ -193,7 +193,7 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
       configData.provenance = provenance
     })
     this.config = this._loadConfig()
-    this.configMtimeMs = this.statConfigMtime()
+    this.configStamp = this.statConfigStamp()
     return { ...this.identity(), ...(warning ? { warning } : {}) }
   },
 

@@ -618,7 +618,7 @@ export class Plur {
   /** Logged once per instance if a reranker's cached self-eval is 'harmful'; advisory only, never auto-disables. */
   /** @internal */ _rerankerEvalAdvisoryDone = false
   /** mtime (ms) of config.yaml at last load — drives reloadConfigIfChanged. */
-  /** @internal */ configMtimeMs = 0
+  /** @internal */ configStamp = ''
   /** Local store entries dropped at load because they name the primary file
    *  or a store already registered under another spelling. Kept on
    *  disk; see {@link _loadConfig}. */
@@ -835,7 +835,7 @@ export class Plur {
     if (this.config.stores?.length !== this._loadConfig().stores?.length) {
       this.config = this._loadConfig()
     }
-    this.configMtimeMs = this.statConfigMtime()
+    this.configStamp = this.statConfigStamp()
     const selection = this._resolveBackend()
     this._backendSelection = selection
     // A network-backed store CAN be this process's primary store (the store

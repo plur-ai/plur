@@ -661,7 +661,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     }, { onWrite: onConfigWrite })
     if (!wrote) return
     this.config = this._loadConfig()
-    this.configMtimeMs = this.statConfigMtime()
+    this.configStamp = this.statConfigStamp()
   },
 
   async checkServerStores(opts?: { timeoutMs?: number }): Promise<ServerStoreCheck[]> {
@@ -1005,7 +1005,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
       configData.dismissed_scopes = deduped.sort()
     })
     this.config = this._loadConfig()
-    this.configMtimeMs = this.statConfigMtime()
+    this.configStamp = this.statConfigStamp()
   },
 
   persistScopeMetadata(discoveries: RemoteScopeDiscovery[], onConfigWrite?: (before: string | null, after: string) => void): void {
