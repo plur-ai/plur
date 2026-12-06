@@ -159,6 +159,6 @@ describe.skipIf(process.platform === 'win32')('tool configs follow a global upgr
     try { printText(report) } finally { spy.mockRestore() }
     const out = written.join('')
     expect(out).toContain('plur MCP still launched via npx')
-    expect(out).toContain('npm i -g @plur-ai/cli@latest @plur-ai/mcp@latest), then run `plur init`')
+    expect(out).toContain('npm rm -g @plur-ai/cli @plur-ai/mcp && npm i -g @plur-ai/plur@latest), then run `plur init`')
   })
 })

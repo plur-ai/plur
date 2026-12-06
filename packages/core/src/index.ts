@@ -160,7 +160,7 @@ export { generateGuardrails } from './guardrails.js'
 // implementation so @plur-ai/claw and @plur-ai/opencode render the PLUR
 // memory block byte-identically instead of each vendoring a copy.
 export { SHIPPED_CLAW_SECTIONS, SHIPPED_CURSOR_RULES, SHIPPED_PLUR_SECTIONS } from './instruction-history.js'
-export { backupFile, hasStandaloneMarker, InstructionWriteRefused, isShippedText, upsertInstructionSection, writeWithBackup, type InstructionSectionOptions, type InstructionSectionResult } from './instruction-section.js'
+export { backupFile, hasStandaloneMarker, InstructionWriteRefused, isShippedText, removeInstructionSections, upsertInstructionSection, writeWithBackup, type InstructionSectionOptions, type InstructionSectionResult } from './instruction-section.js'
 export { PLUR_MEMORY_INSTRUCTIONS, renderMemoryBlock } from './memory-block.js'
 // Shared learning-extraction heuristics: one
 // implementation so @plur-ai/claw and @plur-ai/opencode derive learning
@@ -272,6 +272,8 @@ export { asyncAtomicWrite, MemoryPrimaryStore, ReadonlyStoreError, ReadonlyStore
 // vectors identically to core's hybrid search (same model + EMBED_DIM). The
 // model identity and EMBED_DIM are a stable contract; changing them is breaking
 // for any consumer that persists vectors. See embeddings.ts.
+export { semanticSearchNotice, semanticSearchProblem } from './embeddings.js'
+export { claimSemanticSearchNotice, embedderHome, embeddingLibrary, hasNativeRuntime, installedEmbedderVersion } from './embedders/library.js'
 export { DEFAULT_EMBEDDER, EMBEDDER_NAMES, resolveEmbedderName, type EmbedderAdapter, type EmbedderName } from './embedders/index.js'
 export { _appendEmbeddingCacheEntries, activeEmbedderDim, allowBackgroundModelLoad, cosineSimilarity, embed, EMBED_DIM, embedderStatus, semanticModelState, type EmbedderStatus } from './embeddings.js'
 // Reranker surface — factory + runtime status so MCP/CLI can
@@ -334,12 +336,13 @@ export { offlineByEnv, offlineInferred, offlineNow, updateCheckDisabledByEnv } f
 export { checkOwnerOnly, currentWindowsAccount, currentWindowsSid, defaultOwnerOnlyExec, protectOwnerOnly, windowsSystemRoot, windowsSystemTool, type OwnerOnlyCheck, type OwnerOnlyExec, type OwnerOnlyOptions, type OwnerOnlyResult } from './owner-only.js'
 export { _resetRemoteCapabilityCache, _resetRemoteHostBreaker, clearRemoteHostDown, FEEDBACK_SOURCE_CAPABILITY, markRemoteHostDown, remoteHostDownRemainingMs, salvageRemoteRow } from './store/remote-store.js'
 export { buildBatchContradictionPrompt, buildContradictionPrompt, daysApart, domainSegmentsOverlap, engramDate, engramOrigin, getCandidatePairs, getCandidatePairsDetailed, inTemporalDomain, MEASURED_UNDER_CONFIDENCE_CAP, MEASURED_UNDER_DIMENSIONS, measuredUnderDiffers, measuredUnderGateApplies, parseBatchContradictionResponse, parseContradictionResponse, scanForTensions, scopesOverlap, SNAPSHOT_CONFIDENCE_CAP, statementOverlap, subjectsOverlap, temporalDiscountFactor, type CandidatePairOptions, type CandidatePairs, type ContradictionVerdict, type JudgeStatement, type TemporalGateOptions, type TensionPair, type TensionScanOptions, type TensionScanResult, type TensionSkips } from './tensions.js'
-export { checkForUpdate, clearVersionCache, getCachedUpdateCheck, minorVersionsBehind, settleVersionChecks, updateCheckOffline, VERSION_CHECK_FAILURE_TTL_MS, VERSION_CHECK_SUCCESS_TTL_MS, formatUpdateCheckFailure, type VersionCheckResult, type UpdateCheckFailure, type CheckForUpdateOptions } from './version-check.js'
+export { olderOrEqual, parseSemver, plurNpxPin, type McpLaunch } from './mcp-launch.js'
+export { PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate, clearVersionCache, getCachedUpdateCheck, minorVersionsBehind, settleVersionChecks, updateCheckOffline, VERSION_CHECK_FAILURE_TTL_MS, VERSION_CHECK_SUCCESS_TTL_MS, formatUpdateCheckFailure, type VersionCheckResult, type UpdateCheckFailure, type CheckForUpdateOptions } from './version-check.js'
 export { npmLatest, resolveNpmCli, type NpmLatestResult } from './npm-latest.js'
 // Tension lifecycle persistence
 export { TensionCategorySchema, TensionRecordSchema, TensionStatusSchema, type TensionCategory, type TensionRecord, type TensionStatus } from './schemas/tension.js'
 export { categorizeTension, generateTensionId, loadTensions, saveTensions, tensionPairKey } from './tension-store.js'
-// Migration importers — `plur import --from <source> --path <file>`.
+// Migration importers — `plur import --from <source> --file <file>`.
 export { CapabilityCanary, type CanaryStatus, type Capability } from './capability-canary.js'
 export { readCapsule, verifyCapsuleIntegrity, writeCapsule } from './capsule.js'
 export type { ReadCapsuleResult, WriteCapsuleOptions } from './capsule.js'
@@ -469,6 +472,8 @@ export class Plur {
   /** @internal */ _remoteDelivered = new WeakSet<object>()
   /** Which server holds a returned engram, kept per object, never on the row (row fields are content-scanned). */
   /** @internal */ _heldBy = new WeakMap<object, string>()
+  /** Engrams of this process that the server holds for an admin's approval.
+   *  @internal */ _heldForReview = new WeakSet<object>()
   /** @internal */ paths: PlurPaths
   /** @internal */ config: PlurConfig
   /** @internal */ indexedStorage: IndexedStorage | null = null
