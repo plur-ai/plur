@@ -29,5 +29,7 @@ import PlurSpec.SecretsInstall
 import PlurSpec.RemoteHealth
 import PlurSpec.McpTools
 import PlurSpec.Properties
+import PlurSpec.Trace
+import PlurSpec.KernelLock
 
 /-! Root of the PlurSpec models. One file per component; R2* = second verification round. -/
