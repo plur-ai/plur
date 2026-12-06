@@ -8,8 +8,8 @@ anchors:
       - "packages/langchain-js/test/middleware.test.ts::a decision made while the app runs counts from the next message"
   packages/langchain-js/src/store.ts#PlurStore:
     kind: guarantee
-    rule: "A LangGraph namespace is exactly one project scope, so items of two namespaces never mix, and a PLUR failure or refusal does not stop the graph."
+    rule: "A LangGraph namespace is exactly one project scope, so items of two namespaces never mix, and a put or delete that PLUR cannot carry out is an error."
     tests:
       - "packages/langchain-js/test/store.test.ts::the same item in two namespaces stays two items"
       - "packages/langchain-js/test/store.test.ts::refuses a scope, a namespace and a value it cannot keep"
-      - "packages/langchain-js/test/store.test.ts::where memory is off or PLUR fails it is empty, saves nothing and does not stop a graph"
+      - "packages/langchain-js/test/store.test.ts::where memory is off or PLUR fails, put and delete are errors, and reads are empty"

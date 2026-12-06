@@ -1,7 +1,7 @@
 import { END, START, StateGraph, Annotation, type LangGraphRunnableConfig } from '@langchain/langgraph'
 import { Plur } from '@plur-ai/core'
 import { describe, expect, it, vi } from 'vitest'
-import { PlurStore } from '../src/index.js'
+import { PlurStore, PlurStoreError } from '../src/index.js'
 import { tempStore, warnings } from './fixture.js'
 
 const ALICE = ['memories', 'alice']
@@ -94,40 +94,60 @@ describe('PlurStore', () => {
     await expect(store.put(ALICE, 'k', [1] as never)).rejects.toThrow('plain object')
   })
 
-  it('does not keep a value PLUR takes for a secret, or a namespace on a team server; both are reported', async () => {
-    const said = warnings()
+  it('a put PLUR cannot keep is an error: a secret, or a namespace on a team server', async () => {
+    warnings()
     const { store, plur, plurPath } = open()
-    await store.put(ALICE, 'key', { v: 'sk-ant-' + 'api03-' + 'a1B2'.repeat(12) })
-    expect(await plur.list()).toEqual([])
-    expect(said).toEqual([expect.stringContaining('"key"')])
+    await store.put(ALICE, 'key', { v: 'old' })
+    await expect(store.put(ALICE, 'key', { v: 'sk-ant-' + 'api03-' + 'a1B2'.repeat(12) })).rejects.toThrow(PlurStoreError)
+    expect((await store.get(ALICE, 'key'))?.value).toEqual({ v: 'old' })
+    expect(await plur.list()).toHaveLength(1)
     plur.addStore('', 'project:app:memories:alice', { url: 'http://127.0.0.1:9', token: 'x' } as never)
     const other = new PlurStore('project:app', { plurPath })
-    await other.put(ALICE, 'k', { v: 1 })
+    await expect(other.put(ALICE, 'k', { v: 1 })).rejects.toThrow('team server')
     expect(await other.get(ALICE, 'k')).toBeNull()
-    expect(said.at(-1)).toContain('team server')
   })
 
-  it('where memory is off or PLUR fails it is empty, saves nothing and does not stop a graph', async () => {
+  it('where memory is off or PLUR fails, put and delete are errors, and reads are empty', async () => {
     const said = warnings()
-    const off = tempStore({ mode: 'off' })
-    const broken = tempStore()
     const list = vi.spyOn(Plur.prototype, 'list')
-    const State = Annotation.Root({ found: Annotation<unknown> })
-    for (const { plurPath } of [off, broken]) {
-      if (plurPath === broken.plurPath) list.mockRejectedValue(new Error('disk is gone'))
-      const graph = new StateGraph(State)
-        .addNode('n', async (_s, config: LangGraphRunnableConfig) => {
-          await config.store!.put(ALICE, 'k', { v: 1 })
-          return { found: [await config.store!.get(ALICE, 'k'), await config.store!.search(ALICE)] }
-        })
-        .addEdge(START, 'n').addEdge('n', END)
-        .compile({ store: new PlurStore('project:app', { plurPath }) })
-      expect((await graph.invoke({})).found).toEqual([null, []])
+    const cases = [[tempStore({ mode: 'off' }), 'memory is off'], [tempStore(null), 'memory is off'], [tempStore(), 'disk is gone']] as const
+    for (const [{ plurPath }, why] of cases) {
+      if (why === 'disk is gone') list.mockRejectedValue(new Error(why))
+      const store = new PlurStore('project:app', { plurPath })
+      for (const change of [store.put(ALICE, 'k', { v: 1 }), store.delete(ALICE, 'k')]) {
+        const err = await change.then(() => null, e => e)
+        expect(err).toBeInstanceOf(PlurStoreError)
+        expect(err.message).toContain(why)
+      }
+      expect([await store.get(ALICE, 'k'), await store.search(ALICE), await store.listNamespaces()]).toEqual([null, [], []])
+      expect(said.join()).toContain(why)
     }
     list.mockRestore()
-    expect(await off.plur.list()).toEqual([])
-    expect(await broken.plur.list()).toEqual([])
-    expect(said[0]).toContain('memory is off')
-    expect(said.slice(1).join()).toContain('disk is gone')
+    for (const [{ plur }] of cases) expect(await plur.list()).toEqual([])
+  })
+
+  it('a replaced row that another writer removed first is not an error', async () => {
+    const { store } = open()
+    await store.put(ALICE, 'k', { v: 1 })
+    const real = Plur.prototype.forget
+    const forget = vi.spyOn(Plur.prototype, 'forget').mockImplementationOnce(async function (this: Plur, ...args) {
+      await real.apply(this, args)
+      throw new Error('already retired')
+    })
+    await store.put(ALICE, 'k', { v: 2 })
+    forget.mockRestore()
+    expect((await store.get(ALICE, 'k'))?.value).toEqual({ v: 2 })
+  })
+
+  it('works as the store of a graph', async () => {
+    const State = Annotation.Root({ found: Annotation<unknown> })
+    const graph = new StateGraph(State)
+      .addNode('n', async (_s, config: LangGraphRunnableConfig) => {
+        await config.store!.put(ALICE, 'k', { v: 1 })
+        return { found: (await config.store!.get(ALICE, 'k'))?.value }
+      })
+      .addEdge(START, 'n').addEdge('n', END)
+      .compile({ store: open().store })
+    expect((await graph.invoke({})).found).toEqual({ v: 1 })
   })
 })

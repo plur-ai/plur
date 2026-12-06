@@ -16,7 +16,7 @@ PLUR works only in folders where you turned it on. In the folder your app runs i
 npx @plur-ai/cli folders set . --on
 ```
 
-Where memory is off or undecided, the adapter adds nothing, saves nothing, and logs one warning that names the command. In a container, put the decision in `folders.yaml` in the PLUR home ([format](https://github.com/plur-ai/plur/blob/main/docs/folder-map.md)).
+Where memory is off or undecided, the adapter adds nothing, saves nothing, and logs one warning that names the command; a `put` to the store is an error there. In a container, put the decision in `folders.yaml` in the PLUR home ([format](https://github.com/plur-ai/plur/blob/main/docs/folder-map.md)).
 
 In the examples, `model` and `largeModel` are any LangChain chat models.
 
@@ -38,7 +38,7 @@ await agent.invoke({ messages: [{ role: 'user', content: 'How do we deploy?' }] 
 
 The tools are `plur_recall`, `plur_learn` and `plur_feedback`. You set the scope; the model cannot choose another one.
 
-If PLUR fails, the agent goes on: the middleware, the retriever and the store log a warning, and a tool tells the model.
+If PLUR fails, the agent goes on: the middleware and the retriever log a warning, and a tool tells the model.
 
 **Scopes when reading.** As everywhere in PLUR, reading with a scope also returns your personal memories (`global`, `user:…`, `agent:…`) and the stores you have configured. An app that serves several people should have its own store (`plurPath`) and keep each person's memories in a `project:` scope of their own.
 
@@ -79,7 +79,7 @@ Pass it to a graph or an agent as `store`. How it differs from LangGraph's own s
 - A namespace is exactly one PLUR scope: `['memories', 'alice']` is `project:my-app:memories:alice`. `search` looks in that namespace only, not in longer ones. `listNamespaces` lists them.
 - `get` and `delete` act on exactly the key you give. Similar keys are different items.
 - Namespace labels use letters, digits, `_` and `-`. The base scope starts with `project:`. Anything else throws.
-- **A `put` that PLUR cannot keep does not throw.** It logs a warning with the key, so that a memory problem does not stop your graph. This covers a folder where memory is off, a value PLUR takes for a secret, and a namespace kept on a team server. The Python package raises an error instead.
+- A `put` or `delete` that PLUR cannot carry out throws `PlurStoreError`, as in Python: memory is off in the folder, the value looks like a secret, the namespace is kept on a team server, or PLUR fails. Reads are then empty and log a warning.
 - A `put` that changes an item also renews its `createdAt`. `index` is ignored.
 - Items are shared with the Python package, except those with numbers the two languages write differently, such as Python's `1.0`.
 

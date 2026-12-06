@@ -9,5 +9,5 @@
  */
 export { plurMiddleware, type PlurMiddlewareOptions } from './middleware.js'
 export { PlurRetriever, type PlurRetrieverOptions } from './retriever.js'
-export { PlurStore } from './store.js'
+export { PlurStore, PlurStoreError } from './store.js'
 export { createPlurTools, type PlurToolsOptions } from './tools.js'

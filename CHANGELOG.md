@@ -303,7 +303,8 @@
   LangChain 1.6.10 or later. It runs PLUR in your app's process, with no
   command to install, and follows your decision for the folder the app runs
   in: where memory is off or undecided it adds nothing and saves nothing. A
-  PLUR problem is logged and the agent goes on. Both packages read each
+  PLUR problem is logged and the agent goes on; a `PlurStore` write that cannot
+  be kept is an error, as in Python. Both packages read each
   other's store items.
 - **A test kit for your own store (`@plur-ai/core/testing`).**
   `runPrimaryStoreContract` checks a primary store and its query adapter
