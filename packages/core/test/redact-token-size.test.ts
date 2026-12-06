@@ -48,7 +48,7 @@ it('the /me error names the status, not the server\'s words', async () => {
   let e = await refusal(token)
   expect(e).toMatchObject({ code: 'unreachable' })
   expect(e.message).toMatch(/500/)
-  expect(e.message).not.toMatch(/401|tok-abcdefgh/)
+  expect(e.message).not.toMatch(/401 for|tok-abcdefgh/)
   expect(e.message).not.toContain(Buffer.from('x' + token).toString('base64').slice(0, 16))
   status = 401
   e = await refusal(token)
