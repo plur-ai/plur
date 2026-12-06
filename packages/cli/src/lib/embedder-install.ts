@@ -37,7 +37,7 @@ function npmEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 function runNpm(npmCli: string, cwd: string): Promise<string | null> {
   return new Promise(resolve => {
     const child = spawn(process.execPath,
-      [npmCli, 'ci', '--ignore-scripts', '--omit=dev', '--include=optional', '--no-audit', '--no-fund', '--update-notifier=false', '--loglevel=error'],
+      [npmCli, 'ci', '--ignore-scripts', '--no-bin-links', '--no-global', '--no-workspaces', '--omit=dev', '--include=optional', '--no-audit', '--no-fund', '--update-notifier=false', '--loglevel=error'],
       { cwd, env: npmEnv(process.env), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, timeout: TIMEOUT_MS })
     let stderr = ''
     child.stderr.on('data', d => { stderr += d })

@@ -30,7 +30,7 @@ describe.skipIf(process.platform === 'win32')('release reply update line (#1832)
     const dir = mkdtempSync(join(tmpdir(), 'plur-reply-1832-'))
     try {
       writeFileSync(join(dir, 'CHANGELOG.md'), '# Changelog\n\n## 9.9.9\n\nA release.\n\n- One change.\n')
-      const script = `${shellFunction(src, 'char_count')}\n${shellFunction(src, 'generate_tweet')}\nVERSION=9.9.9\ngenerate_tweet\nprintf '%s\\n---LEN---\\n%s' "$REPLY" "$REPLY_LEN"`
+      const script = `${shellFunction(src, 'char_count')}\n${shellFunction(src, 'changelog_section')}\n${shellFunction(src, 'generate_tweet')}\nVERSION=9.9.9\ngenerate_tweet\nprintf '%s\\n---LEN---\\n%s' "$REPLY" "$REPLY_LEN"`
       const r = spawnSync('bash', ['-c', script], { cwd: dir, encoding: 'utf-8' })
       expect(r.status, r.stderr).toBe(0)
       const [reply, len] = r.stdout.split('\n---LEN---\n')
