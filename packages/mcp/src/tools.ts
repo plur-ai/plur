@@ -3468,7 +3468,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
           : undefined
         const session_id = _resolveInjectionSession(args)
         const receipt = await plur.receipt({ ...(days ? { days } : {}), ...(session_id ? { session_id } : {}) })
-        return { summary: receiptSummary(receipt), ...receipt }
+        const said = await plur.extensionReceiptSections()
+        return { summary: receiptSummary(receipt), ...receipt, ...(Object.keys(said).length ? { extension_notes: said } : {}) }
       },
     },
 
@@ -4862,7 +4863,12 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           }
         }
 
+        // Last, so nothing an extension does holds back what the session saved.
+        const ended = await plur.endExtensionSession({ summary, ...(session_id ? { session_id } : {}) })
+
         return {
+          ...(ended.saved.length ? { extension_drafts: ended.saved } : {}),
+          ...(ended.extensions ? { extensions: ended.extensions } : {}),
           engrams_created,
           engram_results,
           ...(unsaved.length ? { unsaved } : {}),

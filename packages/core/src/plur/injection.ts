@@ -4,8 +4,8 @@ import { embedderStatus, embeddingSearchWithScores, semanticModelState, type Sim
 import { computeQueryHash, generateInjectionId, isRecentDuplicateInjection } from '../history.js'
 import { Plur } from '../index.js'
 import { BOOKKEEPING_RESERVE_MS } from './helpers.js'
-import { assignLayer, automaticGate, DEFAULT_GRACE_DAYS, estimateTokens, formatWithLayer, isInjectVisible, selectAndSpread, splitWireSections, stripAssociations, stripScoring, type InternalInjectionResult, type ScoredEngram, type WireEngram } from '../inject.js'
-import { AFTER_SERVE_RESERVE_TOKENS, CONTEXT_BUDGET_SHARE, renderContext } from '../extensions/context-block.js'
+import { assignLayer, EXTENSION_LABEL, automaticGate, DEFAULT_GRACE_DAYS, estimateTokens, formatWithLayer, isInjectVisible, selectAndSpread, splitWireSections, stripAssociations, stripScoring, type InternalInjectionResult, type ScoredEngram, type WireEngram } from '../inject.js'
+import { AFTER_SERVE_RESERVE_TOKENS, CONTEXT_BUDGET_SHARE, renderContext, textTokens } from '../extensions/context-block.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import type { ServedItem } from '../extensions/types.js'
 import type { ServePass } from './serve-pass.js'
@@ -904,19 +904,30 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const after = await pass.afterServe(items.filter(i => served.has(i.id)))
     const context = renderContext([...pass.plan.context, ...after], Math.min(contextTokens, budget))
     pass.noteContextDropped(context.dropped)
+    // Labels come out of what extensions' text left of its share.
+    let labelTokens = 0
+    const labelled = (e: WireEngram): WireEngram => {
+      const l = pass.labels[e.id]
+      const text = l ? `${l.extension}: ${l.label}` : ''
+      const cost = text ? textTokens(EXTENSION_LABEL(text)) : 0
+      if (!text || context.tokens + labelTokens + cost > Math.min(contextTokens, budget)) return e
+      labelTokens += cost
+      return { ...e, _extensionLabel: text } as WireEngram
+    }
     const only = (list: WireEngram[]): WireEngram[] => list.filter(e => served.has(e.id))
     const cost = (list: WireEngram[]): number => list.reduce((n, e) => n + estimateTokens(e as unknown as ScoredEngram), 0)
     const added = [...extra.directives, ...extra.constraints, ...extra.demoted]
     const gone = [...result.directives, ...result.constraints, ...result.consider].filter(e => !served.has(e.id))
+    const shown = { constraints: only(sections.constraints).map(labelled), directives: only(sections.directives).map(labelled), consider: only(sections.consider).map(labelled) }
     return {
       context: context.texts,
       result: {
         ...result,
-        directives: only(sections.directives),
-        constraints: only(sections.constraints),
-        consider: only(sections.consider),
+        directives: shown.directives,
+        constraints: shown.constraints,
+        consider: shown.consider,
         tokens_used: {
-          directives: Math.max(0, result.tokens_used.directives + cost(only(added)) - cost(gone)) + context.tokens,
+          directives: Math.max(0, result.tokens_used.directives + cost(only(added)) - cost(gone)) + context.tokens + labelTokens,
           consider: result.tokens_used.consider,
         },
       },

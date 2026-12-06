@@ -23,7 +23,7 @@ export function policesOf(hooks: readonly string[], beforeServeMode: unknown): P
 /** The hooks an extension object really registers. */
 export function registeredHooks(extension: PlurExtension): HookName[] {
   const hooks = (extension.hooks ?? {}) as Record<string, unknown>
-  const names: HookName[] = ['beforeWrite', 'afterWrite', 'beforeServe', 'rank', 'filterServed', 'afterServe', 'outcome']
+  const names: HookName[] = ['beforeWrite', 'afterWrite', 'beforeServe', 'rank', 'filterServed', 'afterServe', 'outcome', 'sessionStart', 'sessionEnd']
   return names.filter(name => typeof hooks[name] === 'function')
 }
 

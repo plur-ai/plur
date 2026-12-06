@@ -143,6 +143,9 @@ export class ServePass {
     return await this.op.afterServe({ operation: this.operation, task: this.task, items, injectionId: this.injectionId })
   }
 
+  /** The labels extensions gave to what is served, by memory id. */
+  get labels(): ReturnType<HookOperation['servedLabels']> { return this.op.servedLabels() }
+
   /** What extensions returned; also writes what they did to the session's record. */
   done(): ExtensionsResult | undefined {
     this.plur._recordExtensionActivity(this.op.takeActivity(), this.sessionId)

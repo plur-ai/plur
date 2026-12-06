@@ -425,6 +425,8 @@ export interface InjectOptions {
    * Omitted: `session_id` sets the dialing context.
    */
   dial_session?: string
+  /** `start`: this is the first injection of a session, so extensions' `sessionStart` hooks take part. */
+  session_event?: 'start'
   /** Which surface asked for this injection. Recorded on the co_injection event. */
   source?: InjectionSource
   /**

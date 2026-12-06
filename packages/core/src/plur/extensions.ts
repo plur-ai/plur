@@ -9,10 +9,10 @@ import { extensionsSwitchedOff, loadConfiguredExtensions } from '../extensions/l
 import { extensionRecords, extensionsDir } from '../extensions/records.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import { ExtensionLlmError, LLM_PROMPT_MAX_CHARS, LLM_REPLY_MAX_CHARS, takeLlmCall } from '../extensions/llm.js'
-import { memoryAccess, memoryReads, requirePermission } from '../extensions/memory.js'
+import { ExtensionNotAllowedError, memoryAccess, memoryReads, requirePermission } from '../extensions/memory.js'
 import { isPlainSegment } from '../extensions/names.js'
 import { boundedReason } from '../extensions/report.js'
-import { createHookRunner, HOOK_LIMITS, HOOK_TOTALS, noActivity, WORK_LIMITS, type HookRunner, type Registered } from '../extensions/runner.js'
+import { createHookRunner, HOOK_LIMITS, HOOK_TOTALS, noActivity, WORK_LIMITS, type HookRunner, type Registered, type WorkContext } from '../extensions/runner.js'
 import { ftsTokenize } from '../fts.js'
 import { hasExtensionSlot, knownExtensionNames, withoutExtensionSlots, knownExtensionsPath, readKnownExtensions, rememberExtension, withExtensionSlot } from '../extensions/slots.js'
 import type { CoInjection, ExtensionActivity, ExtensionJob, ExtensionOperationDefinition, MemoryPair, ExtensionRecords, ExtensionRegistration, ExtensionsResult, ServeOperation, PlurExtension, SetupContext } from '../extensions/types.js'
@@ -21,7 +21,10 @@ import { logger } from '../logger.js'
 import { withAsyncLock } from '../store/async-lock.js'
 import type { InjectOptions, RecallOptions } from '../types.js'
 import { OWN_READ, SERVE_HOOKS, ServePass, type SearchCall } from './serve-pass.js'
-import { WritePass, type WriteCaller } from './write-pass.js'
+import { heldBy, WritePass, type WriteCaller } from './write-pass.js'
+import { isRemoteOnlyQueued } from '../remote-only-rows.js'
+import { isStoredPrivate } from '../visibility.js'
+import type { UploadLocalResult } from '../types.js'
 import type { RankingInfo } from '../hybrid-search.js'
 import { generateInjectionId, readCoInjections } from '../history.js'
 import { NO_SESSION } from '../session-scopes.js'
@@ -80,6 +83,29 @@ export interface ExtensionMethods {
   /** Ask an extension to do one of the operations it declares. Throws when it cannot. */
   callExtension(name: string, operation: string, args?: Record<string, unknown>, options?: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }): Promise<unknown>
 
+  /**
+   * Tell extensions a session ended. What they propose is saved as drafts
+   * under their names; a proposal that is refused is reported, not thrown.
+   */
+  endExtensionSession(event: { summary: string; session_id?: string }): Promise<{ saved: Array<{ extension: string; id: string }>; extensions?: ExtensionsResult }>
+
+  /** The drafts extensions hold for the owner: a save one held, or a memory one saved itself. Oldest first. */
+  heldDrafts(): Promise<HeldDraft[]>
+
+  /**
+   * The owner's yes to a held draft: it becomes an ordinary memory, and one
+   * in a team scope is sent to the team. No extension is asked. Refused
+   * without `ownerConfirmed`, which a surface passes only after the owner
+   * check. A no is an ordinary forget.
+   */
+  releaseHeldDraft(id: string, options: { ownerConfirmed: boolean }): Promise<{ engram: Engram; delivery?: UploadLocalResult }>
+
+  /** Run the checks extensions declare, for `plur doctor`. Each has 2 seconds; one that fails says so. */
+  extensionChecks(): Promise<Array<{ extension: string; check: string; status: 'ok' | 'warn' | 'fail'; detail?: string }>>
+
+  /** The few words each extension adds to the receipt, one line each. */
+  extensionReceiptSections(): Promise<Record<string, string>>
+
   /** What running extensions offer: their operations and jobs. */
   describeExtensions(): Promise<ExtensionDescription[]>
 
@@ -90,7 +116,7 @@ export interface ExtensionMethods {
   /** @internal */ _coInjections(since?: string): CoInjection[]
   /** @internal */ _pairwiseSimilarity(rows: Engram[]): Promise<{ mode: 'cosine' | 'lexical'; pairs: MemoryPair[] }>
   /** The context of a job or an operation. */
-  /** @internal */ _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }): Parameters<HookRunner['work']>[3]
+  /** @internal */ _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }, readOnly?: boolean): WorkContext
   /** @internal */ _extensionLlm(reg: Registered, prompt: string): Promise<string>
 
   /** What extensions returned for a save, or undefined. */
@@ -115,6 +141,11 @@ export interface ExtensionMethods {
   /** @internal */ _recordsOf(extension: string): ExtensionRecords
   /** @internal */ _prepareExtension(extension: PlurExtension, options: Record<string, unknown>, log: SetupContext['log']): void | Promise<void>
 }
+
+/** How long one check or receipt section may take. */
+const CHECK_MS = 2_000
+
+export interface HeldDraft { id: string; statement: string; scope: string; held_by: string; created_at?: string }
 
 /** The jobs this process is running, by their lock. */
 const jobsRunning = new Set<string>()
@@ -161,7 +192,8 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     if ((options as { [OWN_READ]?: true } | undefined)?.[OWN_READ]) return null
     const runner = await this._extensionHooks()
     const remoteOnly = this._remoteOnly !== null
-    if (!runner?.has(SERVE_HOOKS, remoteOnly)) return null
+    const starts = operation === 'inject' && ((options as InjectOptions | undefined)?.session_event === 'start' || (options as InjectOptions | undefined)?.source === 'session_start')
+    if (!runner?.has(starts ? [...SERVE_HOOKS, 'sessionStart'] : SERVE_HOOKS, remoteOnly)) return null
     const scopes = options?.scopes
     const session = options?.session_id === NO_SESSION ? undefined : options?.session_id
     const op = runner.begin({
@@ -177,6 +209,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
       ...(more?.limit !== undefined ? { limit: more.limit } : {}),
       ...(more?.budget !== undefined ? { budget: more.budget } : {}),
     })
+    if (starts && !plan.refused) plan.context.unshift(...await op.sessionStart({ task }))
     const pass = new ServePass(this, op, plan, operation, task, { rank: runner.has(['rank'], remoteOnly), filter: runner.has(['filterServed'], remoteOnly), after: runner.has(['afterServe'], remoteOnly) }, session)
     if (plan.refused) {
       throw new ExtensionRefusedError(plan.refused.extension, 'search', plan.refused.reason, pass.done())
@@ -274,6 +307,78 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     }
   },
 
+  async endExtensionSession({ summary, session_id }: { summary: string; session_id?: string }): Promise<{ saved: Array<{ extension: string; id: string }>; extensions?: ExtensionsResult }> {
+    const saved: Array<{ extension: string; id: string }> = []
+    const runner = await this._extensionHooks()
+    const remoteOnly = this._remoteOnly !== null
+    if (!runner?.has(['sessionEnd'], remoteOnly)) return { saved }
+    const op = runner.begin({ operation: 'sessionEnd', remoteOnly, actor: this._defaultActor, totalMs: HOOK_LIMITS.observerMs, ...(session_id ? { session: session_id } : {}) })
+    for (const { reg, propose } of await op.sessionEnd({ summary })) {
+      const memory = runner._memory.access(runner._memoryCaller(reg))
+      for (const { statement, ...context } of propose) {
+        try { saved.push({ extension: reg.name, id: (await memory.learn(statement, context)).id }) } catch (err) { op.noteNotSaved(reg.name, (err as Error).message) }
+      }
+    }
+    this._recordExtensionActivity(op.takeActivity(), session_id)
+    const extensions = op.result()
+    return { saved, ...(extensions ? { extensions } : {}) }
+  },
+
+  async heldDrafts(): Promise<HeldDraft[]> {
+    if (this._remoteOnly) return []
+    return (await this._loadCached(this.paths.engrams))
+      .filter(e => e.status === 'active' && e.commitment === 'draft' && heldBy(e) !== undefined && !isRemoteOnlyQueued(e))
+      .map(e => ({ id: e.id, statement: e.statement, scope: e.scope, held_by: heldBy(e)!, ...(e.created_at ? { created_at: e.created_at } : {}) }))
+  },
+
+  async releaseHeldDraft(id: string, options: { ownerConfirmed: boolean }): Promise<{ engram: Engram; delivery?: UploadLocalResult }> {
+    this._remoteOnlyRefuseLocalStore('Releasing a held memory (run it outside the remote-only folder)')
+    if (options?.ownerConfirmed !== true) throw new Error(`${id} waits for the owner. The owner runs this in a terminal: plur extensions release ${id}`)
+    return await Plur._ownerReview.run(true, async () => {
+      const row = (await this._loadTargeted([id])).find(e => e.id === id)
+      if (!row || row.status !== 'active' || row.commitment !== 'draft' || heldBy(row) === undefined) throw new Error(`${id} is not a draft an extension holds. See: plur extensions pending`)
+      const engram = await this.updateEngramAsync({ ...row, commitment: 'leaning' })
+      if (!engram) throw new Error(`${id} is gone`)
+      if (!this._remoteWriteEntry(engram.scope) || isStoredPrivate(engram)) return { engram }
+      const { results } = await this.uploadLocal([id])
+      return { engram, delivery: results[0] }
+    })
+  },
+
+  async extensionChecks(): Promise<Array<{ extension: string; check: string; status: 'ok' | 'warn' | 'fail'; detail?: string }>> {
+    const runner = await this._extensionHooks()
+    const out: Array<{ extension: string; check: string; status: 'ok' | 'warn' | 'fail'; detail?: string }> = []
+    for (const reg of runner ? await runner.started(this._remoteOnly !== null) : []) {
+      for (const check of Array.isArray(reg.extension.checks) ? reg.extension.checks : []) {
+        if (!isRecord(check) || typeof check.name !== 'string' || !/^[\w][\w .-]{0,63}$/.test(check.name) || typeof check.run !== 'function') {
+          out.push({ extension: reg.name, check: '(unnamed)', status: 'fail', detail: 'a check needs a plain name and a run function' })
+          continue
+        }
+        const said = (status: 'ok' | 'warn' | 'fail', detail?: unknown): void => { out.push({ extension: reg.name, check: check.name, status, ...(typeof detail === 'string' && detail ? { detail: boundedReason(detail) } : {}) }) }
+        try {
+          const answer = await runner!.work(reg, `check ${check.name}`, CHECK_MS, this._workContext(runner!, reg, {}, true), ctx => check.run(ctx)) as { status?: unknown; detail?: unknown } | null
+          const status = answer?.status
+          if (status === 'ok' || status === 'warn' || status === 'fail') said(status, answer?.detail)
+          else said('fail', 'the check gave no status')
+        } catch (err) { said('fail', (err as Error).message) }
+      }
+    }
+    return out
+  },
+
+  async extensionReceiptSections(): Promise<Record<string, string>> {
+    const runner = await this._extensionHooks()
+    const out: Record<string, string> = {}
+    for (const reg of runner ? await runner.started(this._remoteOnly !== null) : []) {
+      if (typeof reg.extension.receipt !== 'function') continue
+      try {
+        const text = await runner!.work(reg, 'receipt', CHECK_MS, this._workContext(runner!, reg, {}, true), ctx => reg.extension.receipt!(ctx))
+        if (typeof text === 'string' && text.trim()) out[reg.name] = boundedReason(text.replace(/[\p{Cc}\p{Cf}]/gu, ' '))
+      } catch (err) { out[reg.name] = boundedReason((err as Error).message) }
+    }
+    return out
+  },
+
   async describeExtensions(): Promise<ExtensionDescription[]> {
     const runner = await this._extensionHooks()
     return (runner ? await runner.started(this._remoteOnly !== null) : []).map(({ name, extension }) => ({
@@ -326,7 +431,9 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     return { mode: cosine ? 'cosine' : 'lexical', pairs }
   },
 
-  _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }): Parameters<HookRunner['work']>[3] {
+  _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }, readOnly = false): WorkContext {
+    const caller = runner._memoryCaller(reg, options.scopes)
+    const writing = (): never => { throw new ExtensionNotAllowedError(reg.name, 'save or change memories, or call a model, in a check') }
     const { scopes, hints, session_id } = options
     return {
       ...(scopes ? { scopes: Object.freeze([...scopes]) } : {}),
@@ -334,8 +441,8 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
       hints: Object.freeze({ ...hints }),
       remoteOnly: this._remoteOnly !== null,
       ...(session_id ? { session: session_id } : {}),
-      memory: runner._memory.access(runner._memoryCaller(reg, scopes)),
-      llm: prompt => this._extensionLlm(reg, prompt),
+      memory: readOnly ? { ...runner._memory.reads(caller), learn: writing, update: writing, noteContradiction: writing } : runner._memory.access(caller),
+      llm: readOnly ? async () => writing() : prompt => this._extensionLlm(reg, prompt),
     }
   },
 

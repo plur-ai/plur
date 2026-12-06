@@ -62,6 +62,29 @@
   refused, held, withheld, added and reordered, and how often it failed.
   `--session <id>` counts one session.
 
+- **Extensions can do work when you ask.** `plur extensions run-jobs` runs
+  their jobs once, for you or your scheduler; PLUR starts none itself.
+  `plur ext <name> <operation>` and the MCP tool `plur_extension` ask one to do
+  something it offers. A job has 10 minutes unless it asks for up to an hour,
+  an operation 10 seconds, and an answer may be 64 KB.
+- **What an extension saves is a draft for your review.** It carries the
+  extension's name and passes the same checks as any save. An extension can
+  change a memory's tags, domain, links and firmness, and its own data on it.
+  It cannot delete, retire, reword, move, pin, lock or share one through PLUR.
+  Reading, saving and model calls each need the permission you approved.
+- **You decide about held drafts.** `plur extensions pending` lists them;
+  `release <id>` and `reject <id>` ask you at your terminal. A released one in
+  a team scope is then sent to the team.
+- **Hints and outcomes.** `--hint key=value` and the MCP argument `hints` pass
+  values to extensions, also from Python (`hints=`). A rating can carry a
+  `payload` for them.
+- **Sessions, labels and checks.** An extension can add text when a session
+  starts and propose up to five drafts when one ends, label a served memory in
+  at most 24 characters, and report its own checks to `plur doctor`
+  and `plur extensions doctor`.
+- **On a team server** PLUR loads no extension from `config.yaml`: a server
+  runs only the ones its own code passes in, and its admin decides which.
+
 ### Provenance records
 
 - **A provenance record on every save now needs an extension.** PLUR no

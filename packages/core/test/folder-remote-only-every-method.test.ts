@@ -195,7 +195,7 @@ describe('every public Plur method in a remote-only folder', () => {
       admitWrite: [{ operation: 'learn', statement: 'x' }],
       // Extensions: none is installed here; the lookup reads what recall reads.
       withoutWithheld: [[]], findForChange: ['dentist PERSONALZEBRA'], extensionsOf: [{}], extensionsSettled: [],
-      runExtensionJobs: [], callExtension: ['none', 'none'], describeExtensions: [],
+      runExtensionJobs: [], callExtension: ['none', 'none'], describeExtensions: [], endExtensionSession: [{ summary: 'x' }], heldDrafts: [], releaseHeldDraft: [personal, { ownerConfirmed: true }], extensionChecks: [], extensionReceiptSections: [],
     }
     const names = Object.getOwnPropertyNames(Plur.prototype).filter(n => n !== 'constructor' && !n.startsWith('_'))
     const getters = names.filter(n => Object.getOwnPropertyDescriptor(Plur.prototype, n)!.get)
@@ -218,7 +218,7 @@ describe('every public Plur method in a remote-only folder', () => {
     // id, a local scope, or a personal-store operation). Every other method
     // must not be refused: a wrong refusal is a failure too.
     const MUST_REFUSE = new Set([
-      "listUploadCandidates", "uploadLocal",
+      "listUploadCandidates", "uploadLocal", 'releaseHeldDraft',
       'capture', 'episodeToEngram', 'saveMetaEngrams', 'exportPack', 'recordTensions', 'confirmTension',
       'dismissTension', 'resolveTension', 'purgeTensions', 'compact', 'reindex', 'reindexAsync', 'sync',
       'feedback', 'setPinned', 'setPinnedAsync', 'updateEngram', 'updateEngramAsync', 'forget', 'rescope',

@@ -22,7 +22,7 @@ import { policesOf, policyStandIn, registeredHooks } from './policy-fallback.js'
 import { unwritable } from './records.js'
 import { boundedReason, OperationReport } from './report.js'
 import type {
-  ExtensionMemory, ExtensionMemoryReads, JobContext, ExtensionActivity, AfterServeEvent, AfterServeResult, AfterWriteEvent, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent, BeforeWriteResult,
+  PriorWork, SessionEndEvent, SessionEndResult, SessionStartEvent, SessionStartResult, ExtensionMemory, ExtensionMemoryReads, JobContext, ExtensionActivity, AfterServeEvent, AfterServeResult, AfterWriteEvent, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent, BeforeWriteResult,
   ExtensionOperation, ExtensionRecords, ExtensionRegistration, ExtensionsResult, FilterServedResult, HookContext, HookName,
   ObserverResult, OutcomeEvent, PlurExtension, RankItem, RankResult, ServeCriteria, ServedItem,
 } from './types.js'
@@ -62,6 +62,12 @@ export const WORK_LIMITS = {
   answerBytes: 64 * 1024,
 }
 
+/** A label an extension may put on a served item. */
+const LABEL = /^[\p{L}\p{N}](?:[\p{L}\p{N} _-]{0,22}[\p{L}\p{N}])?$/u
+
+/** The most memories one extension may propose when a session ends. */
+export const PROPOSALS_MAX = 5
+
 /** The most memories extensions may ask to have served in one call. */
 export const INCLUDE_MAX = 10
 
@@ -73,6 +79,9 @@ export const CONTEXT_MAX_CHARS = 1000
 
 /** Counts of an extension that did nothing yet. */
 export const noActivity = (): ExtensionActivity => ({ refused: 0, held: 0, withheld: 0, added: 0, reordered: 0, failed: 0, saved: 0, changed: 0, ran: 0 })
+
+/** What the engine adds to the context of a job or an operation. */
+export type WorkContext = Omit<JobContext, 'extension' | 'deadline' | 'log' | 'records'>
 
 export interface RunnerLog { warning(msg: string): void; info(msg: string): void; debug(msg: string): void }
 
@@ -366,7 +375,7 @@ export class HookRunner {
    * copy within {@link WORK_LIMITS}.answerBytes. Work past its limit is
    * abandoned: code that never gives control back cannot be interrupted.
    */
-  async work(reg: Registered, what: string, limitMs: number, ctx: Omit<JobContext, 'extension' | 'deadline' | 'log' | 'records'>, run: (ctx: JobContext) => unknown): Promise<unknown> {
+  async work(reg: Registered, what: string, limitMs: number, ctx: WorkContext, run: (ctx: JobContext) => unknown): Promise<unknown> {
     const limitAt = Date.now() + limitMs
     const full: JobContext = {
       ...ctx,
@@ -420,6 +429,8 @@ export class HookOperation {
   /** Milliseconds the awaited hooks have used. */
   spentMs = 0
   private started: Promise<boolean> | undefined
+  /** What each extension did in this call, for the ones after it. */
+  private readonly prior: Record<string, PriorWork> = {}
   private readonly activity = new Map<string, ExtensionActivity>()
 
   constructor(private readonly runner: HookRunner, private readonly input: OperationInput) {
@@ -444,6 +455,18 @@ export class HookOperation {
     if (!a) this.activity.set(extension, a = noActivity())
     a[what] += by
   }
+
+  /** Keep the data a hook returned: for the caller, and for the extensions after it. */
+  private keepData(name: string, data: unknown): void {
+    if (data === undefined) return
+    this.report.addData(name, data)
+    let copy: unknown
+    try { copy = JSON.parse(JSON.stringify(data)) } catch { return }
+    this.prior[name] = { ...this.prior[name], data: copy }
+  }
+
+  /** The labels `afterServe` gave, by memory id. */
+  servedLabels(): Readonly<Record<string, { extension: string; label: string }>> { return this.report.labels }
 
   /** Note memories core served, or did not serve, because extensions asked for them by id. */
   noteIncluded(asked: NonNullable<ServePlan['include']>, served: ReadonlySet<string>): void {
@@ -520,6 +543,7 @@ export class HookOperation {
       hints: this.hints,
       remoteOnly: input.remoteOnly === true,
       ...(input.session !== undefined ? { session: input.session } : {}),
+      prior: Object.freeze(Object.fromEntries(Object.entries(this.prior).filter(([name]) => name !== reg.name).map(([name, work]) => [name, structuredClone(work)]))),
       records: input.remoteOnly === true ? unwritable(reg.records) : reg.records,
       // Made when a hook asks for it.
       get memory() { return runner._memory.reads(runner._memoryCaller(reg, input.scopes)) },
@@ -579,7 +603,7 @@ export class HookOperation {
       const answer = out.value as Record<string, unknown> | undefined
       const unusable = (): WriteDecision => { this.count(reg.name, 'failed'); return refuse(`extension "${reg.name}": beforeWrite gave no decision`) }
       if (!isObject(answer)) return unusable()
-      this.report.addData(reg.name, answer.data)
+      this.keepData(reg.name, answer.data)
       if (answer.allow === true) continue
       if (answer.allow === false) return refuse(boundedReason(answer.reason))
       if (answer.hold === true) {
@@ -617,7 +641,7 @@ export class HookOperation {
    * the write path need not wait for it.
    */
   afterWrite(event: AfterWriteEvent): Promise<void> {
-    return this.observe<ObserverResult>('afterWrite', event, this.runner._limits.observerMs, (reg, value) => this.report.addData(reg.name, value.data))
+    return this.observe<ObserverResult>('afterWrite', event, this.runner._limits.observerMs, (reg, value) => this.keepData(reg.name, value.data))
   }
 
   /** Tell the `outcome` observers that feedback arrived for something served. Never rejects. */
@@ -632,10 +656,54 @@ export class HookOperation {
   async afterServe(event: AfterServeEvent): Promise<ExtensionContextBlock[]> {
     const context: ExtensionContextBlock[] = []
     await this.observe<AfterServeResult>('afterServe', event, this.serveLimit(), (reg, value) => {
-      this.report.addData(reg.name, value.data)
+      this.keepData(reg.name, value.data)
       this.addContext(context, reg.name, 'afterServe', value.context)
+      if (!isObject(value.labels)) return
+      const served = new Set(event.items.map(i => i.id))
+      let ignored = 0
+      for (const [id, label] of Object.entries(value.labels)) {
+        // One label per item: the first extension's stands.
+        if (!served.has(id) || typeof label !== 'string' || !LABEL.test(label)) ignored++
+        else this.report.labels[id] ??= { extension: reg.name, label }
+      }
+      if (ignored) this.report.add('warnings', { extension: reg.name, hook: 'afterServe', reason: 'labels that are not at most 24 plain characters, or for items not served, were ignored', count: ignored })
     })
     return context
+  }
+
+  /** Ask the `sessionStart` hooks for text for the session's first injection. One that fails is skipped and reported. */
+  async sessionStart(event: SessionStartEvent): Promise<ExtensionContextBlock[]> {
+    const context: ExtensionContextBlock[] = []
+    if (!await this.ready()) return context
+    for (const reg of this.runner._eligible('sessionStart', this.input.remoteOnly === true)) {
+      const out = await this.call<SessionStartResult | void>(reg, 'sessionStart', event, this.serveLimit())
+      if (!out.ok) { this.report.add('skipped', { extension: reg.name, hook: 'sessionStart', reason: out.reason }); continue }
+      if (!isObject(out.value)) continue
+      this.keepData(reg.name, out.value.data)
+      this.addContext(context, reg.name, 'sessionStart', out.value.context)
+    }
+    return context
+  }
+
+  /** Tell the `sessionEnd` hooks a session ended, and collect the memories they propose. */
+  async sessionEnd(event: SessionEndEvent): Promise<Array<{ reg: Registered; propose: NonNullable<SessionEndResult['propose']> }>> {
+    const proposals: Array<{ reg: Registered; propose: NonNullable<SessionEndResult['propose']> }> = []
+    if (!await this.ready()) return proposals
+    for (const reg of this.runner._eligible('sessionEnd', this.input.remoteOnly === true)) {
+      const out = await this.call<SessionEndResult | void>(reg, 'sessionEnd', event, this.runner._limits.observerMs)
+      if (!out.ok) { this.report.add('skipped', { extension: reg.name, hook: 'sessionEnd', reason: out.reason }); continue }
+      if (!isObject(out.value)) continue
+      this.keepData(reg.name, out.value.data)
+      const propose = (Array.isArray(out.value.propose) ? out.value.propose : []).filter(p => isObject(p) && typeof p.statement === 'string')
+      if (propose.length > PROPOSALS_MAX) this.report.add('warnings', { extension: reg.name, hook: 'sessionEnd', reason: `only ${PROPOSALS_MAX} memories may be proposed; the rest were ignored`, count: propose.length - PROPOSALS_MAX })
+      if (propose.length) proposals.push({ reg, propose: propose.slice(0, PROPOSALS_MAX) })
+    }
+    return proposals
+  }
+
+  /** Note a proposed memory that could not be saved. */
+  noteNotSaved(extension: string, reason: string): void {
+    this.report.add('skipped', { extension, hook: 'sessionEnd', reason })
   }
 
   private addContext(into: ExtensionContextBlock[], extension: string, hook: HookName, text: unknown): void {
@@ -686,7 +754,7 @@ export class HookOperation {
       const answer = out.value
       if (!isObject(answer)) continue
       const warn = (reason: string) => this.report.add('warnings', { extension: reg.name, hook: 'beforeServe', reason })
-      this.report.addData(reg.name, answer.data)
+      this.keepData(reg.name, answer.data)
       if (typeof answer.query === 'string' && answer.query) plan.query = answer.query
       for (const phrase of stringsOf(answer.expansions) ?? []) if (phrase && !plan.expansions.includes(phrase)) plan.expansions.push(phrase)
       const wanted = stringsOf(answer.scopes)
@@ -699,6 +767,11 @@ export class HookOperation {
           if (outside.length) warn(`scopes outside what the call may read were ignored: ${outside.join(', ')}`)
         }
       }
+      const work: PriorWork['narrowed'] = {
+        ...(typeof answer.query === 'string' ? { query: answer.query } : {}), ...(wanted ? { scopes: [...(plan.scopes ?? [])] } : {}),
+        ...(typeof answer.limit === 'number' ? { limit: answer.limit } : {}), ...(isObject(answer.criteria) ? { criteria: this.narrowCriteria({}, answer.criteria) } : {}),
+      }
+      if (Object.keys(work).length > 0) this.prior[reg.name] = { ...this.prior[reg.name], narrowed: work }
       if (answer.limit !== undefined) {
         const limit = answer.limit
         if (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 0) warn(`a limit of ${String(limit)} is not usable and was ignored`)
@@ -716,7 +789,7 @@ export class HookOperation {
   }
 
   /** Criteria only remove candidates: lists are intersected and the closeness floor only rises. */
-  private narrowCriteria(into: ServeCriteria, more: ServeCriteria): void {
+  private narrowCriteria(into: ServeCriteria, more: ServeCriteria): ServeCriteria {
     for (const key of ['domains', 'kinds'] as const) {
       const wanted = stringsOf(more[key])
       if (!wanted) continue
@@ -725,6 +798,7 @@ export class HookOperation {
     }
     const floor = more.minCloseness
     if (typeof floor === 'number' && Number.isFinite(floor)) into.minCloseness = Math.max(into.minCloseness ?? floor, floor)
+    return into
   }
 
   /**
@@ -753,7 +827,7 @@ export class HookOperation {
       }
       const answer = out.value
       if (!isObject(answer)) continue
-      this.report.addData(reg.name, answer.data)
+      this.keepData(reg.name, answer.data)
       highestCap = Math.max(highestCap, reg.rankCap)
       if (!isObject(answer.adjustments)) continue
       let applied = 0
@@ -826,7 +900,7 @@ export class HookOperation {
         this.report.add('refused', { extension: reg.name, hook: 'filterServed', reason: `${reason}; every item was withheld`, count: kept.length })
         return []
       }
-      if (isObject(answer)) this.report.addData(reg.name, answer.data)
+      if (isObject(answer)) this.keepData(reg.name, answer.data)
       if (!remove.length) continue
       const present = new Set(kept.map(item => item.id))
       const known = new Set(remove.filter(id => present.has(id)))
