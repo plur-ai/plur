@@ -380,6 +380,10 @@
 - **An import no longer marks the same text in another scope as a conflict**
   (#1459). The preview already reports a record that would be moved to local
   scope and skipped; a test now holds that (#1458).
+- **`plur audit --source hermes` checks Hermes's own memory.** It compares each
+  note in Hermes's `MEMORY.md` and `USER.md` with your engrams; it used to read
+  PLUR's temporary files. The Python adapter adds what the agent said it learned
+  in recent sessions (#1143).
 
 ### Changes
 
