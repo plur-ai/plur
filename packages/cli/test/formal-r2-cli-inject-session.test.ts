@@ -1,11 +1,12 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readdirSync, utimesSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { spawn } from 'child_process'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
-import { acquireInjectLock, injectSessionKey } from '../src/commands/hook-inject.js'
+import { acquireInjectLock } from '../src/commands/hook-inject.js'
+import { hookSessionKeys } from '../src/lib/session-key.js'
 import { ticketCounter } from '../src/lib/codex-hook-io.js'
 
 /**
@@ -90,9 +91,11 @@ describe('acquireInjectLock (O_EXCL)', () => {
   })
 
   it('the key is the payload session id, falling back to ppid', () => {
-    expect(injectSessionKey({ session_id: 'abc/../x' }, 42)).toBe('sid-abc____x')
-    expect(injectSessionKey({}, 42)).toBe('42')
-    expect(injectSessionKey({ session_id: '' }, 42)).toBe('42')
+    vi.stubEnv('CLAUDE_SESSION_ID', '')
+    try {
+      expect(hookSessionKeys('abc/../x')).toEqual(['abc____x', 'sid-abc____x', 'abcx'])
+      for (const none of [undefined, '', 42, {}]) expect(hookSessionKeys(none)).toEqual([String(process.ppid)])
+    } finally { vi.unstubAllEnvs() }
   })
 })
 

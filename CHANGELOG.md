@@ -444,6 +444,19 @@
   it has answered still delivers the whole answer (#1437), and a malformed
   message from the editor counts as an empty one instead of stopping the hook
   (#1448, #1490).
+- **One rule for what a hook session is.** The id the editor sends names it, and
+  nothing else does.
+  - A leftover file of another session no longer stops the first memories of a
+    new one (#1446), and ending a session no longer closes another session's
+    record (#1490).
+  - `plur_session_end` finds and closes the editor session it belongs to, so the
+    next session no longer reports it as ended without a wrap-up (#1345, #1449).
+  - When Claude Code or Codex ends a session, all its temporary files go,
+    including the copy of your latest prompt; the first prompt is kept to 1,000
+    characters and readable only by you (#1444, #1486). A resumed session
+    therefore gets its memories again.
+  - Two prompts sent at once no longer load the memories twice (#1486), and tool
+    calls sent at once get one session reminder, not one each.
 
 ### Changes
 

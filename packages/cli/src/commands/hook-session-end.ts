@@ -1,15 +1,11 @@
-import { readFileSync, existsSync, unlinkSync, mkdirSync } from 'fs'
+import { readFileSync, existsSync, unlinkSync } from 'fs'
 import { join } from 'path'
+import { tmpdir } from 'os'
 import { type GlobalFlags } from '../plur.js'
 import { createPlur } from '../plur.js'
 import { hookFolderPolicy, isWorkingMode, payloadDir } from '../lib/folder-gate.js'
-import type { FolderPolicy } from '@plur-ai/core'
-import { plurRoot, endFolderNonceSession } from '@plur-ai/core'
-import { safeSessionKey } from '../lib/session-key.js'
+import { endSession, findCheckpoint, hookSessionKey, hookSessionKeys, plurRoot, type FolderPolicy } from '@plur-ai/core'
 import { flushOutboxForHook, HOOK_OUTBOX_BUDGET_MS } from '../lib/hook-outbox-flush.js'
-import { hookSessionKey, legacyHookSessionKeys } from '../lib/session-key.js'
-import { removeSessionTask } from '../lib/session-task.js'
-import { removePinMarker } from '../lib/pin-marker.js'
 import { readHookPayload } from '../lib/stdin.js'
 
 /**
@@ -23,99 +19,52 @@ import { readHookPayload } from '../lib/stdin.js'
  *        reason). Never blocks; SessionEnd output is advisory.
  */
 
-function sessionKeys(payloadSessionId?: string): string[] {
-  // Mirror plur_session_end's key resolution (tools.ts): payload session_id
-  // first, then CLAUDE_SESSION_ID, then ppid. hook-learn-check writes the
-  // checkpoint under safeSessionKey(id), which REPLACES unsafe characters with
-  // '_' — try that form first, then the stripped form older writers used.
-  //
-  // The writer's key is hookSessionKey (payload first); legacyHookSessionKeys
-  // adds the forms older writers used (including the env-first stripped key
-  // and its 'default'). The per-candidate forms below are a superset so
-  // checkpoints written under any of those keys are still found.
-  const perCandidate = [payloadSessionId, process.env.CLAUDE_SESSION_ID, String(process.ppid)]
-    .filter(Boolean)
-    .flatMap(k => [
-      safeSessionKey(k!).slice(0, 64),
-      k!.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
-    ])
-  return [...new Set([hookSessionKey(payloadSessionId), ...legacyHookSessionKeys(payloadSessionId), ...perCandidate])]
-    .filter(Boolean)
-}
-
-function plurPath(flags: GlobalFlags): string {
-  // `||`, as createPlur and the checkpoint writer resolve it: an
-  // empty PLUR_PATH means "unset" everywhere, not "the current directory".
-  return plurRoot(flags.path)
-}
-
 export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
-  // The folder gate decides. An off folder gets nothing, the outbox flush
-  // included.
-  const folder = await closeSession(flags)
-  if (!folder) return
-  // After the close, never instead of it — the checkpoint work is the
-  // cheaper, more important half, and the flush has the rest of the budget.
-  // Bound to the payload's folder, not this process's.
-  await flushOutboxForHook(flags, { hook: 'hook-session-end', budgetMs: HOOK_OUTBOX_BUDGET_MS.claudeSessionEnd, folder })
+  const input = readHookPayload()
+  const root = plurRoot(flags.path)
+  // Whatever the folder's mode: this session's hook files (one is a copy of
+  // the user's latest prompt), its question codes and the guard's sentinel.
+  endSession(root, input.session_id)
+  try { unlinkSync(join(tmpdir(), `plur-session-${hookSessionKey(input.session_id)}`)) } catch { /* never marked */ }
+
+  // Nothing more unless the folder map says on; an off folder gets no flush either.
+  const dir = payloadDir(input)
+  const policy = hookFolderPolicy(dir, flags)
+  if (!isWorkingMode(policy)) return
+  // The close first: it is the cheaper, more important half. Whatever happens
+  // to it, the queued team writes are still sent, bound to the payload's
+  // folder, not this process's.
+  try {
+    closeSession(input, policy, root, flags)
+  } catch (err) {
+    process.stderr.write(`[plur] hook-session-end: checkpoint not closed: ${(err as Error)?.message ?? String(err)}\n`)
+  }
+  await flushOutboxForHook(flags, { hook: 'hook-session-end', budgetMs: HOOK_OUTBOX_BUDGET_MS.claudeSessionEnd, folder: { dir, policy } })
 }
 
 /**
- * Closes the session's checkpoint. Returns the payload's folder and its
- * decision when the hooks work there (on or remote-only), else false.
+ * Closes the session's checkpoint, when it left one: plur_session_end did not
+ * run (it removes the checkpoint), so the session is captured here.
  */
-async function closeSession(flags: GlobalFlags): Promise<{ dir: string; policy: FolderPolicy } | false> {
-  const input = readHookPayload()
+function closeSession(input: Record<string, unknown>, policy: FolderPolicy, root: string, flags: GlobalFlags): void {
   const text = (v: unknown) => typeof v === 'string' && v ? v : undefined
   const payload = { session_id: text(input.session_id), cwd: text(input.cwd), reason: text(input.reason) }
-
-  // The hook-inject rehydrate query is a copy of the user's latest prompt;
-  // it has no use once the session is over.
-  removeSessionTask(payload.session_id)
-  removePinMarker(payload.session_id)
-
-  // The ask flow's nonces for this session expire with it, whatever
-  // the folder's mode. Only removes this session's own nonce file.
-  if (payload.session_id) try { endFolderNonceSession(plurPath(flags), payload.session_id) } catch { /* best-effort */ }
-
-  // Nothing is captured unless the folder map says on.
-  const dir = payloadDir(input)
-  const policy = hookFolderPolicy(dir, flags)
-  if (!isWorkingMode(policy)) return false
-  const folder = { dir, policy }
   // remote-only: no timeline capture. The session's
   // checkpoint (its metadata) is dropped too, so no later session captures it.
   const remoteOnly = policy.mode === 'remote-only'
 
-  const sessionsDir = join(plurPath(flags), 'sessions')
-  if (!existsSync(sessionsDir)) return folder
-
-  // Locate this session's checkpoint. Presence means plur_session_end did NOT
-  // run (it unlinks the checkpoint), so we auto-close.
-  let checkpointPath: string | null = null
-  let checkpoint: any = null
-  for (const key of sessionKeys(payload.session_id)) {
-    const cp = join(sessionsDir, `${key}.checkpoint.json`)
-    if (existsSync(cp)) {
-      try {
-        checkpoint = JSON.parse(readFileSync(cp, 'utf8'))
-        checkpointPath = cp
-        break
-      } catch {
-        // Unparseable checkpoint — RETAIN it, never destroy it. writeCheckpoint
-        // is atomic (temp-file + rename), so this is genuine on-disk
-        // corruption, but a checkpoint is a session's only durable record and
-        // unlinking it would be silent data loss. Leave it in place and stop —
-        // the next session_start's deferred wrap-up can still find it, and
-        // nothing is captured from unparseable content.
-        return folder
-      }
-    }
+  const checkpointPath = findCheckpoint(root, hookSessionKeys(input.session_id))
+  if (!checkpointPath) return
+  let checkpoint: any
+  try {
+    checkpoint = JSON.parse(readFileSync(checkpointPath, 'utf8'))
+  } catch {
+    // Unparseable: kept, not deleted. It is written atomically, so this is
+    // corruption on disk, and it is the session's only durable record. The
+    // next session start's deferred wrap-up can still find it.
+    return
   }
-
-  // No checkpoint → clean close already happened, or session too short. Nothing
-  // to close.
-  if (!checkpointPath || !checkpoint) return folder
+  if (!checkpoint) return
   // The checkpoint's OWN folder decides too: a
   // payload without a usable cwd falls back to this process's folder, which
   // may not be the session's. When in doubt, nothing is captured.
@@ -125,13 +74,13 @@ async function closeSession(flags: GlobalFlags): Promise<{ dir: string; policy: 
   }
   if (remoteOnly || checkpointPolicy?.mode === 'remote-only') {
     try { unlinkSync(checkpointPath) } catch { /* gone */ }
-    return folder
+    return
   }
   // An unresolvable folder, or one that is off or undecided by now: no
   // capture; the checkpoint stays for a later session to decide. A folder
   // that is gone has nothing left to decide about, unless it is off.
   if (checkpointPolicy && checkpointPolicy.mode !== 'on' &&
-    (checkpointPolicy.mode === 'off' || checkpointPolicy.reason || existsSync(checkpoint.cwd))) return folder
+    (checkpointPolicy.mode === 'off' || checkpointPolicy.reason || existsSync(checkpoint.cwd))) return
 
   // Build a conservative, metadata-only summary — the same information the
   // deferred wrap-up reports, but captured as a durable episode.
@@ -184,9 +133,4 @@ async function closeSession(flags: GlobalFlags): Promise<{ dir: string; policy: 
   if (captured) {
     try { unlinkSync(checkpointPath) } catch {}
   }
-
-  // Ensure the sessions dir still exists for subsequent sessions (defensive —
-  // capture may create the plur root lazily).
-  try { mkdirSync(sessionsDir, { recursive: true }) } catch {}
-  return folder
 }

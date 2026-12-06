@@ -2,9 +2,9 @@ import { mkdirSync, writeFileSync, existsSync, statSync, lstatSync, readFileSync
 import { join, dirname } from 'path'
 import { tmpdir } from 'os'
 import { cursorContextRulePath, cursorReminderRulePath } from '../mcp-config.js'
-import { safeSessionKey } from './session-key.js'
+import { safeSessionKey, sweepSessionFiles } from '@plur-ai/core'
 import { unsafeComponentUnder } from './no-follow-write.js'
-import { ensureSessionDir, sessionDirSafeToSweep, sessionDirTrusted, ticketCounter, writeFileNoFollow } from './codex-hook-io.js'
+import { ensureSessionDir, sessionDirTrusted, ticketCounter, writeFileNoFollow } from './codex-hook-io.js'
 
 /**
  * Shared stdin-reading and sentinel-path helpers for the four hook-cursor-* commands.
@@ -46,34 +46,6 @@ export function isPlurSessionStartTool(toolName: string): boolean {
   return toolName === 'plur_session_start' || toolName.endsWith('__plur_session_start')
 }
 
-const STALE_SESSION_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
-
-/**
- * Delete session marker files older than STALE_SESSION_FILE_MAX_AGE_MS.
- * Mirrors the cleanup of Claude Code's checkpoint files in hook-inject.ts.
- * Without it every conversation_id leaves .marker/.reminded/.stopcount/
- * .guard-count files behind forever — worst on long-lived background-agent
- * VMs. Best-effort: a stat/unlink failure on one file (permissions, a race
- * with another process) must not stop the rest or throw out of a hook that
- * is expected to run in milliseconds.
- */
-function pruneStaleSessions(dir: string): void {
-  if (!sessionDirSafeToSweep(dir)) return // never delete through a symlink or someone else's dir
-  let entries: string[]
-  try {
-    entries = readdirSync(dir)
-  } catch {
-    return
-  }
-  const cutoff = Date.now() - STALE_SESSION_FILE_MAX_AGE_MS
-  for (const entry of entries) {
-    const path = join(dir, entry)
-    try {
-      if (statSync(path).mtimeMs < cutoff) unlinkSync(path)
-    } catch { /* ignore — permissions, or another process already removed it */ }
-  }
-}
-
 function cursorDir(): string {
   return join(tmpdir(), 'plur-cursor-sessions')
 }
@@ -102,7 +74,7 @@ export function sessionsDir(): string {
   // path — writers fail open individually — but never prune, because
   // sweeping an untrusted directory is the deletion primitive the vetting
   // exists to close.
-  if (ensureSessionDir(dir)) pruneStaleSessions(dir)
+  if (ensureSessionDir(dir)) sweepSessionFiles(dir)
   return dir
 }
 

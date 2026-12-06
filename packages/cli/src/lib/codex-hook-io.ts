@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { safeSessionKey } from './session-key.js'
 import { exitWhenStoreIdle, EXIT_LOCK_WAIT_MS } from './store-lock-exit.js'
-import { withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
+import { withDeadline, DEADLINE_MISSED, ensurePrivateDir, isPrivateDir, sweepSessionFiles } from '@plur-ai/core'
 
 /**
  * Shared stdin-reading and sentinel helpers for the four hook-codex-* commands.
@@ -48,77 +48,18 @@ export function isPlurSessionStartTool(toolName: string): boolean {
 }
 
 const SESSION_DIR = join(tmpdir(), 'plur-codex-sessions')
-const STALE_SESSION_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 
 /**
- * Create and vet a hook-family session directory under os.tmpdir(). Returns
- * false when it cannot be trusted; writers then skip persistence (fail open).
- * On Linux /tmp is world-writable, so refuse:
- * - a pre-planted symlink (mkdirSync accepts symlink-to-dir; lstat and refuse);
- * - a directory owned by another user or world-writable (planted sentinels,
- *   readable session state).
- * The dir is created 0700 and files 0600.
+ * Create and vet a hook session folder. False when it cannot be trusted;
+ * writers then keep nothing and the hook goes on. Our own folder with a loose
+ * mode is an older install's, and is tightened.
  */
 export function ensureSessionDir(dir: string): boolean {
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    if (process.platform !== 'win32') {
-      const st = lstatSync(dir)
-      if (st.isSymbolicLink() || !st.isDirectory()) return false
-      if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return false
-      if ((st.mode & 0o077) !== 0) {
-        // Our own dir with loose modes is an existing install (mkdirSync's
-        // default 0755), not an attack — refusing it would permanently
-        // disable persistence for those users. Tighten in place; refuse only
-        // if that fails.
-        try { chmodSync(dir, 0o700) } catch { return false }
-      }
-    }
-    return true
-  } catch {
-    return false
-  }
+  return ensurePrivateDir(dir, { tightenWritable: true })
 }
 
-/**
- * May a stale-file sweep run over this directory? Weaker than
- * ensureSessionDir — it never creates and never chmods, it only refuses to
- * DELETE through a path that is a symlink or belongs to someone else. This
- * is the check that turns cleanupStaleSessionFiles from an
- * arbitrary-file-deletion primitive (pre-plant a symlink, wait seven days)
- * back into a tmp janitor.
- */
-export function sessionDirSafeToSweep(dir: string): boolean {
-  try {
-    const st = lstatSync(dir)
-    if (st.isSymbolicLink() || !st.isDirectory()) return false
-    if (process.platform !== 'win32' && typeof process.getuid === 'function' && st.uid !== process.getuid()) return false
-    return true
-  } catch {
-    return false // missing — nothing to sweep
-  }
-}
-
-/**
- * May the CONTENTS of this directory be believed? The read-side check
- * (ensureSessionDir guards writers only); without it a planted sentinel could
- * switch the session guard off or a planted cache be emitted as memory.
- * Never creates or chmods. Trusted = a real directory (not a symlink), owned by
- * this user, not group- or other-writable.
- */
-export function sessionDirTrusted(dir: string): boolean {
-  try {
-    const st = lstatSync(dir)
-    if (st.isSymbolicLink() || !st.isDirectory()) return false
-    if (process.platform !== 'win32') {
-      if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return false
-      if ((st.mode & 0o022) !== 0) return false
-    }
-    return true
-  } catch {
-    return false
-  }
-}
+/** May files be deleted there, and may its contents be believed. */
+export { isOwnDir as sessionDirSafeToSweep, isPrivateDir as sessionDirTrusted } from '@plur-ai/core'
 
 /**
  * Create-or-overwrite a small state file WITHOUT following a symlink at the
@@ -209,7 +150,7 @@ export function markSessionStarted(sessionId: string): void {
 export function isSessionStarted(sessionId: string): boolean {
   // Read-side vetting: a sentinel in a directory someone else could
   // have written is not evidence that THIS user's session started.
-  return sessionDirTrusted(SESSION_DIR) && existsSync(sentinelPath(sessionId))
+  return isPrivateDir(SESSION_DIR) && existsSync(sentinelPath(sessionId))
 }
 
 /**
@@ -231,25 +172,9 @@ export function incrementCounter(path: string): number {
   }
 }
 
-/**
- * Delete session marker files older than STALE_SESSION_FILE_MAX_AGE_MS.
- * Mirrors the equivalent cleanup in the Claude Code and Cursor hook
- * families — without it every unique session_id leaves orphaned files in
- * tmpdir forever.
- */
-export function cleanupStaleSessionFiles(
-  now: number = Date.now(),
-  dir: string = SESSION_DIR,
-): void {
-  if (!sessionDirSafeToSweep(dir)) return
-  try {
-    for (const name of readdirSync(dir)) {
-      const p = join(dir, name)
-      try {
-        if (now - statSync(p).mtimeMs > STALE_SESSION_FILE_MAX_AGE_MS) unlinkSync(p)
-      } catch { /* raced with another hook — fine */ }
-    }
-  } catch { /* dir does not exist yet */ }
+/** {@link sweepSessionFiles} for the Codex folder. */
+export function cleanupStaleSessionFiles(now: number = Date.now(), dir: string = SESSION_DIR): void {
+  sweepSessionFiles(dir, now)
 }
 
 /** Test seam — the directory sentinels live in. */

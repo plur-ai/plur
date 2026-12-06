@@ -68,7 +68,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     ts: new Date().toISOString(),
     event,
     tool: toolName,
-    session: process.env.CLAUDE_SESSION_ID ?? 'unknown',
+    session: data.session_id || process.env.CLAUDE_SESSION_ID || 'unknown',
     cwd: process.cwd(),
   }
 

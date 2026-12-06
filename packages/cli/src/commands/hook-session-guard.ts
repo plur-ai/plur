@@ -1,10 +1,9 @@
-import { readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { type GlobalFlags } from '../plur.js'
 import { hookFolderOn, payloadDir } from '../lib/folder-gate.js'
 import { safeSessionKey } from '../lib/session-key.js'
-import { ensureSessionDir, ownFileExists } from '../lib/codex-hook-io.js'
+import { ensureSessionDir, ownFileExists, ticketCounter } from '../lib/codex-hook-io.js'
 import { readHookPayload } from '../lib/stdin.js'
 
 /**
@@ -59,15 +58,9 @@ function blockCountPath(sessionId: string): string {
   return join(dir, `${safeSessionKey(sessionId)}.guard-count`)
 }
 
+/** A distinct count per call, so tool calls that arrive together are not all refused. */
 function incrementBlockCount(sessionId: string): number {
-  const path = blockCountPath(sessionId)
-  let count = 0
-  try {
-    count = parseInt(readFileSync(path, 'utf8'), 10) || 0
-  } catch { /* file doesn't exist yet */ }
-  count++
-  writeFileSync(path, String(count), { mode: 0o600 })
-  return count
+  return ticketCounter(blockCountPath(sessionId))
 }
 
 export async function run(_args: string[], flags: GlobalFlags): Promise<void> {

@@ -1,11 +1,12 @@
-import { writeFileSync, rmSync, readdirSync, existsSync, lstatSync, unlinkSync } from 'fs'
+import { writeFileSync, rmSync, readdirSync, existsSync } from 'fs'
 import { ensurePrivateDir, isOwnDir } from './private-dir.js'
+import { safeSessionKey, sharedSessionDir, sweepSessionFiles } from './session-files.js'
 import { createHash } from 'crypto'
 import { basename, dirname, join, resolve, sep } from 'path'
-import { homedir, tmpdir } from 'os'
+import { homedir } from 'os'
 import { loadConfig } from './config.js'
 import { canonicalize, findProjectConfigPath } from './project-config.js'
-import { folderAnswerKey, hostFolderNonces, issueFolderNonce, safeSessionKey, type FolderAnswer, type FolderAskHost, type FolderPolicy } from './folders.js'
+import { folderAnswerKey, hostFolderNonces, issueFolderNonce, type FolderAnswer, type FolderAskHost, type FolderPolicy } from './folders.js'
 import { escapedText, isDefaultStore, plurCommand, shellArgProblem, SCOPE_GRAMMAR, type PlurCommandArg, type ShellArgProblem } from './shell.js'
 
 /**
@@ -62,55 +63,28 @@ function markerName(sessionId: string, folder: string, suffix: string): string {
   return `${safeSessionKey(sessionId)}.${markerTag(folder)}${suffix}`
 }
 
-/** The shared marker folder's path; see {@link folderMarkerDir} before writing to it. */
-function markerDirPath(): string {
-  return join(tmpdir(), 'plur-sessions')
-}
-
 /**
  * The folder the per-session markers live in (the folder question's and the
  * skipped-store hint's), created 0700, or null when it cannot be trusted.
  * On Linux the temp folder is usually the shared /tmp,
  * so another local user could create `plur-sessions` first, or plant a
  * symlink there, to suppress questions and hints or place files elsewhere.
- * The same check as the CLI hooks' session folder (ensureSessionDir): a real
+ * The same check as the CLI hooks' session folder (hookSessionDir): a real
  * directory owned by this user; our own folder with a loose mode is tightened
  * rather than refused.
  */
 export function folderMarkerDir(): string | null {
-  const dir = markerDirPath()
+  const dir = sharedSessionDir()
   return ensurePrivateDir(dir, { tightenWritable: true }) ? dir : null
 }
-
-/** Markers older than this are swept (the hooks' stale session-file age). */
-const MARKER_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
 /** Marker suffix for the skipped-store hint. */
 const SKIPPED_STORE_HINT_SUFFIX = '.skipped-store-hint'
 
-/**
- * Remove question and hint markers older than seven days from the marker
- * folder: every editor's path claims markers here, so
- * every one sweeps, not only the Claude Code hook. Only our own two kinds of
- * marker file are touched, and only in a folder that passed the check.
- */
-function sweepStaleMarkers(dir: string, now: number = Date.now()): void {
-  try {
-    for (const name of readdirSync(dir)) {
-      if (!name.endsWith(ASKED_SUFFIX) && !name.endsWith(SKIPPED_STORE_HINT_SUFFIX)) continue
-      const p = join(dir, name)
-      try {
-        const st = lstatSync(p)
-        if (st.isFile() && now - st.mtimeMs > MARKER_MAX_AGE_MS) unlinkSync(p)
-      } catch { /* raced with another hook */ }
-    }
-  } catch { /* best-effort */ }
-}
-
 /** True when this session was already given the skipped-store hint for this folder. Never writes. */
 export function skippedStoreHintClaimed(sessionId: string, folder: string): boolean {
   if (!sessionId) return false
-  const dir = markerDirPath()
+  const dir = sharedSessionDir()
   if (!isOwnDir(dir)) return false
   return existsSync(join(dir, markerName(sessionId, folder, SKIPPED_STORE_HINT_SUFFIX)))
 }
@@ -121,14 +95,13 @@ export function skippedStoreHintClaimed(sessionId: string, folder: string): bool
  * per-session, per-folder markers as the folder question. True the first
  * time for this session and folder, false after. An unusable marker folder
  * answers false: the hint is optional, so silence beats repeating it.
- * A resumed session is not hinted again (clearFolderAsk leaves these alone).
  * Sweeps week-old markers on the way.
  */
 export function claimSkippedStoreHint(sessionId: string, folder: string): boolean {
   if (!sessionId) return false
   const dir = folderMarkerDir()
   if (!dir) return false
-  sweepStaleMarkers(dir)
+  sweepSessionFiles(dir)
   try {
     writeFileSync(join(dir, markerName(sessionId, folder, SKIPPED_STORE_HINT_SUFFIX)), String(Date.now()), { flag: 'wx', mode: 0o600 })
     return true
@@ -139,7 +112,7 @@ export function claimSkippedStoreHint(sessionId: string, folder: string): boolea
 
 /** True when this session was already asked about this folder. Reads only. */
 function askClaimed(sessionId: string, folder: string): boolean {
-  const dir = markerDirPath()
+  const dir = sharedSessionDir()
   if (!isOwnDir(dir)) return false
   // A session whose marker is keyed by the session alone
   // (`<session>.folder-asked`, the legacy form) is not asked again. A resume
@@ -156,7 +129,7 @@ function askClaimed(sessionId: string, folder: string): boolean {
 function claimAsk(sessionId: string, folder: string): boolean {
   const dir = folderMarkerDir()
   if (!dir) return true
-  sweepStaleMarkers(dir)
+  sweepSessionFiles(dir)
   try {
     writeFileSync(join(dir, markerName(sessionId, folder, ASKED_SUFFIX)), String(Date.now()), { flag: 'wx', mode: 0o600 })
     return true
@@ -179,7 +152,7 @@ function claimAsk(sessionId: string, folder: string): boolean {
 export function clearFolderAsk(sessionId: string): void {
   if (!sessionId) return
   const key = safeSessionKey(sessionId)
-  const dir = markerDirPath()
+  const dir = sharedSessionDir()
   // Never delete through a folder that is a symlink or another user's.
   if (!isOwnDir(dir)) return
   try {

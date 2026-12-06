@@ -975,6 +975,41 @@ anchors:
   packages/core/src/pglite-embeddings-export.ts#toNumberArray:
     kind: note
     why: Explains why the bytes are copied before being viewed as floats.
+  packages/core/src/session-files.ts#SESSION_FILE:
+    kind: guarantee
+    rule: Session end and the weekly sweep delete only files with a name the hooks use.
+    tests:
+      - packages/cli/test/hook-session-model.test.ts::SessionEnd removes every file of the session and no other
+      - >-
+        packages/core/test/folder-safety-1588.test.ts::R4-L2: claiming a hint sweeps hint and question markers older
+        than 7 days, and nothing else
+  packages/core/src/session-files.ts#safeSessionKey:
+    kind: guarantee
+    rule: A session id is turned into a filesystem-safe key, so it cannot traverse out of the session folder.
+    tests:
+      - packages/cli/test/codex-hook-io.test.ts::sanitizes ids so a traversal attempt cannot escape the session dir
+  packages/core/src/session-files.ts#hookSessionKeys:
+    kind: guarantee
+    rule: >-
+      With a session id in the payload, only files named after that id are read, never ones named after the environment
+      or the parent process.
+    tests:
+      - packages/cli/test/session-key-h1.test.ts::a new payload session still gets its session-start injection
+      - "packages/cli/test/hook-session-model.test.ts::SessionEnd never closes another session's checkpoint, whatever the environment says"
+  packages/core/src/session-files.ts#removeFiles:
+    kind: guarantee
+    rule: Session files are never deleted through a symlinked or foreign-owned folder.
+    tests:
+      - packages/cli/test/session-dir-hardening-1060.test.ts::does not delete a victim file through a symlinked dir
+      - "packages/cli/test/hook-session-dir-refusal.test.ts::never writes the session task into a refused fallback dir (formal replay)"
+  packages/core/src/private-dir.ts#isPrivateDir:
+    kind: guarantee
+    rule: >-
+      Hook state is believed only from a real, owner-only folder of this user; nothing in a folder others could plant
+      into is read.
+    lean:
+      - PlurSpec/R2CLI.lean:trusted_iff_not_plantable
+      - PlurSpec/R2CLI.lean:fixed_never_reads_plantable
   packages/core/src/private-dir.ts#ensurePrivateDir:
     kind: guarantee
     rule: >-

@@ -26,9 +26,7 @@ const CHECKPOINT_INTERVAL = parseInt(process.env.PLUR_CHECKPOINT_INTERVAL || '10
 /**
  * The one shared session-key helper — payload `session_id`, then
  * CLAUDE_SESSION_ID, then ppid — so the checkpoint writer and every reader
- * (hook-session-end, plur_session_end, the deferred wrap-up) agree. Readers
- * also try the legacy env-first stripped key (legacyHookSessionKeys). The stop
- * counter is not migrated: an orphaned counter delays one nudge at most.
+ * (hook-session-end, plur_session_end, the deferred wrap-up) agree.
  */
 function sessionKey(payloadSessionId?: unknown): string {
   return hookSessionKey(payloadSessionId)

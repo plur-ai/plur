@@ -189,19 +189,6 @@ anchors:
     tests:
       - packages/cli/test/codex-hook-io.test.ts::swallows a throwing body and reports it on stderr, never stdout
       - packages/cli/test/codex-hook-io.test.ts::forces exitCode to 0 even when something else set it non-zero
-  packages/cli/src/lib/codex-hook-io.ts#sessionDirSafeToSweep:
-    kind: guarantee
-    rule: The stale-file sweep never deletes through a symlinked or foreign-owned folder, and never creates or chmods it.
-    tests:
-      - packages/cli/test/session-dir-hardening-1060.test.ts::does not delete a victim file through a symlinked dir
-  packages/cli/src/lib/codex-hook-io.ts#sessionDirTrusted:
-    kind: guarantee
-    rule: >-
-      Hook state is believed only from a real, owner-only folder of this user; nothing in a folder others could plant
-      into is read.
-    lean:
-      - PlurSpec/R2CLI.lean:trusted_iff_not_plantable
-      - PlurSpec/R2CLI.lean:fixed_never_reads_plantable
   packages/cli/src/lib/codex-hook-io.ts#ticketCounter:
     kind: guarantee
     rule: The shared counter hands every caller a distinct value; n appends give exactly 1..n.
@@ -240,10 +227,6 @@ anchors:
     rule: The Cursor session marker is never written into a refused folder.
     lean:
       - PlurSpec/R2CLI.lean:fixed_writes_only_vetted
-  packages/cli/src/lib/cursor-hook-io.ts#pruneStaleSessions:
-    kind: guarantee
-    rule: Pruning old Cursor session files never throws, and one failed file does not stop the rest.
-    none: no test checks pruning with a failing file
   packages/cli/src/lib/cursor-hook-io.ts#removeGeneratedContextRules:
     kind: guarantee
     rule: >-
@@ -456,22 +439,6 @@ anchors:
     rule: A failure to read the cached server status never discards memory that was already injected.
     tests:
       - packages/cli/test/hook-server-status-failure.test.ts::retains successful memory when cached status fails
-  packages/cli/src/lib/session-key.ts#legacyHookSessionKeys:
-    kind: guarantee
-    rule: Keys used by older installs are only read, never written.
-    none: no test checks that nothing is written under a legacy key
-  packages/cli/src/lib/session-key.ts#safeSessionKey:
-    kind: guarantee
-    rule: A session id is turned into a filesystem-safe key, so it cannot traverse out of the session folder.
-    tests:
-      - packages/cli/test/codex-hook-io.test.ts::sanitizes ids so a traversal attempt cannot escape the session dir
-  packages/cli/src/lib/session-task.ts#fallback:
-    kind: guarantee
-    rule: An empty PLUR_PATH counts as unset for the hook session fallback folder, never the current directory.
-    none: no test sets an empty PLUR_PATH for the session fallback folder
-  packages/cli/src/lib/session-task.ts#removeSessionTask:
-    kind: note
-    why: States how unlink behaves (it does not follow a symlink); a fact about the platform call.
   packages/cli/src/lib/session-task.ts#writeStateFile:
     kind: guarantee
     rule: >-
@@ -586,12 +553,6 @@ anchors:
     tests:
       - packages/cli/test/hook-inject-pins-epoch.test.ts
       - packages/cli/test/harness-parity-2001.test.ts
-  packages/cli/src/lib/pin-marker.ts#name:
-    kind: guarantee
-    rule: than cut, so two contexts never share a marker by truncation.
-    tests:
-      - packages/cli/test/pin-marker.test.ts
-      - packages/cli/test/pin-marker-context.test.ts
   packages/cli/src/lib/pin-marker.ts#pinContext:
     kind: guarantee
     rule: >-
@@ -612,12 +573,6 @@ anchors:
       * The pinned engrams are the always-on slot. - A delivery is recorded only after the hook's output reached stdout,
       and only for the epoch it was read under, so a bump that races an injection is never overwritten by it. Its events —
       SubagentStart and the tool events fired inside it — carry…
-    tests:
-      - packages/cli/test/pin-marker.test.ts
-      - packages/cli/test/pin-marker-context.test.ts
-  packages/cli/src/lib/pin-marker.ts#removePinMarker:
-    kind: guarantee
-    rule: unlink never follows a symlink.
     tests:
       - packages/cli/test/pin-marker.test.ts
       - packages/cli/test/pin-marker-context.test.ts

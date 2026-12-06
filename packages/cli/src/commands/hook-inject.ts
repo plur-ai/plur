@@ -4,12 +4,10 @@ import { homedir, hostname, setPriority } from 'os'
 import { spawn } from 'child_process'
 import { randomUUID, randomBytes } from 'crypto'
 import { createPlur, type GlobalFlags } from '../plur.js'
-import { cleanupStaleSessionFiles } from '../lib/codex-hook-io.js'
 import { checkpointRoot } from './hook-learn-check.js'
 import { hookFolderPolicy, payloadDir, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
-import { skippedStoreNotice, semanticSearchNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
+import { linkSession, sweepSessionFiles, skippedStoreNotice, semanticSearchNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
 import type { FolderPolicy } from '@plur-ai/core'
-import { safeSessionKey } from '../lib/session-key.js'
 import { injectWithFallback, hybridEnabled, effectiveInjectMode, type Injectable, type InjectOutcome, type InjectFallbackHooks } from '../lib/codex-hook-io.js'
 import { waitForOwnStoreLock, exitWhenStoreIdle, EXIT_LOCK_WAIT_MS } from '../lib/store-lock-exit.js'
 import { correctionReminder } from './hook-correction-detect.js'
@@ -17,7 +15,7 @@ import { recordInjected } from '../lib/auto-rate.js'
 import { recordHookRun, recordHookNote, type HookNote } from '../lib/hook-runs.js'
 import { cachedServerLines } from '../lib/server-session.js'
 import { cleanupLegacyProjectAtSessionStart } from '../lib/legacy-plur-yaml.js'
-import { hookSessionDir, readSessionTask, writeSessionTask } from '../lib/session-task.js'
+import { hookSessionDir, readSessionTask, SESSION_TASK_MAX_CHARS, writeSessionTask, writeStateFile } from '../lib/session-task.js'
 import { readPinMarker, bumpPinEpoch, recordPinsDelivered, pinContext, isEpochBumpStart, resultHasPins } from '../lib/pin-marker.js'
 import { buildHookQueryContext, contentWordCount, isEventLabel, readGitBranch, readLastUserTurns } from '../lib/hook-query.js'
 import { readHookPayload } from '../lib/stdin.js'
@@ -162,7 +160,7 @@ const REMINDER_INTERVAL_MS = 10 * 60 * 1000 // 10 minutes
 
 import { claimHookDegradationLines, DEFAULT_INJECTION_BUDGET, type Plur } from '@plur-ai/core'
 import { resolveProjectRemote, projectRemoteRefusalNotice, projectRemoteWithheldNotice, type ProjectRemote } from '../lib/project-remote.js'
-import { hookSessionKey } from '../lib/session-key.js'
+import { hookSessionKey, hookSessionKeys } from '../lib/session-key.js'
 
 /**
  * Logs the per-host outcomes of the recall leg inside `injectHybrid` (which
@@ -199,59 +197,23 @@ function sessionDir(): string | null {
   return hookSessionDir()
 }
 
-/**
- * Legacy marker key: `sid-<session_id>` from the payload, else the ppid. The
- * `sid-` prefix keeps the two key spaces disjoint.
- *
- * Nothing writes under this key; the hook keys its state with `hookSessionKey`
- * (lib/session-key.ts). Kept so readers can find markers written by older
- * versions (`legacyHookSessionKeys` produces the same form).
- */
-export function injectSessionKey(input: Record<string, unknown>, ppid: number | string = process.ppid || 'unknown'): string {
-  const sid = typeof input.session_id === 'string' ? input.session_id : ''
-  return sid ? `sid-${safeSessionKey(sid)}` : String(ppid)
-}
-
 function sessionStatePath(key: string, ext: string): string | null {
   const dir = sessionDir()
   return dir ? join(dir, `${key}.${ext}`) : null
 }
 
 /**
- * Keys an older hook-inject wrote this session's marker under. With a payload session_id,
- * only forms derived from it (`sid-` key and uncapped `safeSessionKey(payload)`) — never
- * env/ppid forms, whose stale marker would make a new session skip injection. Without
- * one: the uncapped `safeSessionKey(env || ppid)`.
- */
-function legacyMarkerKeys(key: string, input: Record<string, unknown>): string[] {
-  const id = input.session_id
-  const payload = typeof id === 'string' && id ? id : ''
-  const forms = payload
-    ? [`sid-${safeSessionKey(payload)}`, safeSessionKey(payload)]
-    : [safeSessionKey(process.env.CLAUDE_SESSION_ID || String(process.ppid || 'unknown'))]
-  return [...new Set(forms.filter(k => k !== key))]
-}
-
-/**
  * The marker to READ for this session: the current key's, or, when it does
- * not exist, one an older writer left under a legacy key (see
- * legacyMarkerKeys), so a session that started before an upgrade is not
- * injected twice. Writers use `key` only.
- *
- * Null when the state dir is refused: read nothing, persist nothing.
- * The dir is resolved once and every legacy candidate is joined onto that
- * same verified dir, never onto an unverified one.
+ * not exist, one an older release left for the same session
+ * ({@link hookSessionKeys}), so a session that started before an upgrade is
+ * not injected twice. Null when the state dir is refused: read nothing,
+ * persist nothing.
  */
-function readableMarkerPath(key: string, input: Record<string, unknown>): string | null {
+function readableMarkerPath(input: Record<string, unknown>): string | null {
   const dir = sessionDir()
   if (!dir) return null
-  const current = join(dir, `${key}.marker`)
-  if (existsSync(current)) return current
-  for (const legacy of legacyMarkerKeys(key, input)) {
-    const p = join(dir, `${legacy}.marker`)
-    if (existsSync(p)) return p
-  }
-  return current
+  const paths = hookSessionKeys(input.session_id).map(k => join(dir, `${k}.marker`))
+  return paths.find(p => existsSync(p)) ?? paths[0]
 }
 
 function lastReminderPath(key: string): string | null {
@@ -851,7 +813,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // Execution proves hook trust in a folder that permits hook state.
   // This diagnostic contains no memory or folder data. Later prompts with
   // an injection marker, rehydration and non-session events do not refresh it.
-  const priorMarker = readableMarkerPath(sessionKey(input), input)
+  const priorMarker = readableMarkerPath(input)
   if (policy.reason !== 'malformed-map' && policy.reason !== 'resolver-error' && !isRehydrate && !event && !(priorMarker && existsSync(priorMarker))) recordHookRun('claude', flags.path)
 
   if (policy.mode === 'ask') {
@@ -894,7 +856,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   watchdog.unref()
 
   const key = sessionKey(input)
-  const marker = readableMarkerPath(key, input)
+  const marker = readableMarkerPath(input)
 
   if (event) {
     const task = extractEventTask(input, event)
@@ -1024,8 +986,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // memory. Lock is stale after HOOK_CEILING_MS
   // so a crashed process never permanently blocks subsequent invocations.
   const lock = takeInjectLock(sessionStatePath(key, 'injecting'))
-  if (lock.status === 'busy') {
-    // The run holding the lock injects for ITS prompt; this
+  // Looked at again under the lock: a run that finished between the check above
+  // and the lock has already injected for this session.
+  const injected = !isRehydrate && lock.status === 'acquired' && marker !== null && existsSync(marker)
+  if (injected) releaseInjectLock(lock.hold)
+  if (lock.status === 'busy' || injected) {
+    // The other run injects for ITS prompt; this
     // prompt's correction would be lost with it. The reminder needs no store.
     const correction = isRehydrate ? null : promptCorrection(input)
     if (correction) await emitContextConfirmed('UserPromptSubmit', correction)
@@ -1116,6 +1082,11 @@ let runStartedAt = Date.now()
 // Lives in lib/store-lock-exit.ts so every force-exiting hook shares it.
 export { waitForOwnStoreLock }
 
+/** A session marker: PLUR's session id and the head of the first prompt. */
+function markerText(task: string, fields: { sessionId: string; injection?: string }): string {
+  return JSON.stringify({ task: task.slice(0, SESSION_TASK_MAX_CHARS), ...fields })
+}
+
 /**
  * The cap is reached: mark the session so later prompts take the cheap
  * reminder path, and say once that automatic memory was skipped. Nothing here
@@ -1125,7 +1096,7 @@ export { waitForOwnStoreLock }
  */
 async function skipCappedSession(input: Record<string, unknown>, key: string, marker: string | null): Promise<void> {
   const task = (typeof input.prompt === 'string' && input.prompt) || 'general session'
-  if (marker) try { writeFileSync(marker, JSON.stringify({ task, sessionId: randomUUID(), injection: 'skipped' })) } catch { /* fail-open */ }
+  if (marker) writeStateFile(marker, markerText(task, { sessionId: randomUUID(), injection: 'skipped' }))
   touchReminder(key)
   const notice =
     `[PLUR Memory — automatic injection skipped: the last ${MAX_INJECT_ATTEMPTS} attempts in this session did not finish] ` +
@@ -1182,13 +1153,13 @@ async function injectSession(
     // otherwise leave the whole session without memory. Unmarked, the next
     // prompt simply tries again.
     newSessionId = randomUUID()
-    pendingMarker = JSON.stringify({ task, sessionId: newSessionId })
+    pendingMarker = markerText(task, { sessionId: newSessionId })
     writeSessionTask(input.session_id, task)
     touchReminder(key) // Reset reminder timer on first message
     // Keyed by session id, so markers accumulate one per session: sweep
     // week-old state like every other hook family does (vetted dir only).
     const stateDir = sessionDir()
-    if (stateDir) cleanupStaleSessionFiles(Date.now(), stateDir)
+    if (stateDir) sweepSessionFiles(stateDir)
   }
 
   // Inject engrams (with project scope if configured). Read the session marker
@@ -1328,7 +1299,10 @@ async function injectSession(
 
   const delivered = await emitContextConfirmed(hookEventName, parts.join('\n'))
   // Fail-open: an unwritable state dir just means the next prompt re-injects.
-  if (delivered && pendingMarker && marker) try { writeFileSync(marker, pendingMarker, { mode: 0o600 }) } catch { /* fail-open */ }
+  if (delivered && pendingMarker && marker) {
+    writeStateFile(marker, pendingMarker)
+    linkSession(checkpointRoot(flags), newSessionId, input.session_id)
+  }
   // R7: this context now holds the pins — only when the block had any (H9).
   if (delivered && await resultHasPins(plur, result)) recordPinsDelivered(input.session_id, pinEpoch)
 }
