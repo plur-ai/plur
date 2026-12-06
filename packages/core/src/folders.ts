@@ -7,6 +7,7 @@ import { checkFolderMapText, describeFolderMapIssues, editFolderMapText, planFol
 import { logger } from './logger.js'
 import { withLock } from './file-lock.js'
 import { atomicWrite } from './atomic-write.js'
+import { ensurePrivateDir, isOwnDir, isPrivateDir } from './private-dir.js'
 import { canonicalize, canonicalSpellings, findProjectConfigPath, readProjectConfigFromPath } from './project-config.js'
 import { resolveProjectRemoteFromConfig } from './project-remote.js'
 import { isSharedScope } from './scope-util.js'
@@ -1022,7 +1023,7 @@ function resolveExplicitFolderPolicy(dir: string, opts: FolderPolicyOptions): Fo
 // Writes (CLI only): set / remove, with the nonce and shared-scope guards.
 // ---------------------------------------------------------------------------
 
-export type FolderMapErrorCode = 'malformed' | 'nonce-required' | 'nonce-unknown' | 'nonce-expired' | 'nonce-folder' | 'nonce-answer' | 'nonce-session' | 'nonce-stale' | 'scope-unconfigured' | 'invalid' | 'covers-home'
+export type FolderMapErrorCode = 'malformed' | 'nonce-required' | 'nonce-unknown' | 'nonce-expired' | 'nonce-folder' | 'nonce-answer' | 'nonce-session' | 'nonce-stale' | 'nonce-store' | 'scope-unconfigured' | 'invalid' | 'covers-home'
 
 export class FolderMapError extends Error {
   constructor(public readonly code: FolderMapErrorCode, message: string) {
@@ -1618,7 +1619,11 @@ interface NonceRecord { nonce: string; folder: string; answer?: FolderAnswer; is
  * that editor started can show that same question instead of a second one
  * (hostFolderNonces).
  */
-interface NonceFile { session: string; nonces: NonceRecord[]; host_pid?: number; host_started?: number }
+interface NonceFile {
+  session: string; nonces: NonceRecord[]; host_pid?: number; host_started?: number
+  /** The "not now" nonces the user's command consumed, and when: the only record that the answer was given. */
+  not_now?: Array<{ nonce: string; at: number }>
+}
 
 /**
  * The process that asked a folder question: its id and when it
@@ -1632,6 +1637,26 @@ export const FOLDER_HOST_START_TOLERANCE_MS = 3000
 
 function nonceDir(root: string): string {
   return join(root, 'folder-nonces')
+}
+
+/** Clock skew tolerated for an `issued_at` in the future. */
+const NONCE_FUTURE_SKEW_MS = 60_000
+
+/** Within its lifetime: neither past the TTL nor dated in the future, where it would have no end. */
+function liveAt(issued: number, now: number): boolean {
+  return now - issued <= FOLDER_NONCE_TTL_MS && issued - now <= NONCE_FUTURE_SKEW_MS
+}
+
+function unusableNonceDir(root: string): FolderMapError {
+  return new FolderMapError('nonce-store',
+    `${escapedPath(nonceDir(root))} holds the folder question's one-time codes and must be a folder of yours that nobody else can write to ` +
+    '(not a symlink); it is not, so no code was issued or accepted and nothing was changed. Remove it, and the next question creates it again.')
+}
+
+/** The nonce files' names; none for a missing folder, or one whose contents are not to be believed. */
+function nonceFileNames(root: string): string[] {
+  if (!isPrivateDir(nonceDir(root))) return []
+  try { return readdirSync(nonceDir(root)).filter(f => f.endsWith('.yaml')) } catch { return [] }
 }
 
 function nonceFile(root: string, sessionId: string): string {
@@ -1657,6 +1682,9 @@ function readNonceFile(file: string): NonceFile | null {
       nonces,
       ...(typeof host === 'number' && Number.isInteger(host) && host > 0 ? { host_pid: host } : {}),
       ...(typeof started === 'number' && Number.isFinite(started) ? { host_started: started } : {}),
+      ...(Array.isArray(raw.not_now)
+        ? { not_now: raw.not_now.filter(r => !!r && typeof r.nonce === 'string' && typeof r.at === 'number') }
+        : {}),
     }
   } catch {
     return null
@@ -1664,7 +1692,7 @@ function readNonceFile(file: string): NonceFile | null {
 }
 
 function writeNonceFile(file: string, data: NonceFile): void {
-  if (data.nonces.length === 0) { rmSync(file, { force: true }); return }
+  if (data.nonces.length === 0 && !data.not_now?.length) { rmSync(file, { force: true }); return }
   atomicWrite(file, yaml.dump(data), { mode: 0o600 })
 }
 
@@ -1685,7 +1713,7 @@ export function issueFolderNonce(
 }
 
 function issueFolderNonceUnlocked(root: string, sessionId: string, key: string, answer: FolderAnswer, now: number, bound: boolean, host?: FolderAskHost): string {
-  mkdirSync(nonceDir(root), { recursive: true, mode: 0o700 })
+  if (!ensurePrivateDir(nonceDir(root))) throw unusableNonceDir(root)
   // Orphans of sessions whose end was never reported go first.
   sweepFolderNoncesUnlocked(root, now)
   const file = nonceFile(root, sessionId)
@@ -1719,12 +1747,21 @@ function cleanAnswer(a: FolderAnswer): FolderAnswer {
 /**
  * True while `nonce` is still in `sessionId`'s nonce file: issued, not yet
  * consumed, and the session not ended. An unreadable file answers false.
- * The MCP server reads its own "not now" nonce this way: once
- * `plur folders set --not-now` has consumed it, the session stops asking.
  */
 export function folderNonceOutstanding(root: string, sessionId: string, nonce: string): boolean {
+  if (!isPrivateDir(nonceDir(root))) return false
   const data = readNonceFile(nonceFile(root, sessionId))
   return !!data && data.nonces.some(r => r.nonce === nonce)
+}
+
+/**
+ * True when the user answered "not now" with `nonce`: `plur folders set
+ * --not-now` consumed it. A nonce that is merely gone (swept, or its session
+ * ended) is no answer.
+ */
+export function folderNotNowGiven(root: string, sessionId: string, nonce: string): boolean {
+  if (!isPrivateDir(nonceDir(root))) return false
+  return !!readNonceFile(nonceFile(root, sessionId))?.not_now?.some(r => r.nonce === nonce)
 }
 
 /**
@@ -1743,9 +1780,10 @@ export function answerFolderNotNow(
 
 /**
  * Delete the nonce files of sessions whose end was never reported (a server
- * killed outright, a missed SessionEnd hook): every file whose newest nonce
- * is older than FOLDER_NONCE_TTL_MS, so none of its nonces could still be
- * redeemed. A file that cannot be read is judged by its age on disk.
+ * killed outright, a missed SessionEnd hook), and the expired records of the
+ * others: what is past FOLDER_NONCE_TTL_MS can no longer be redeemed. One
+ * dated in the future is refused when redeemed, not deleted here: the clock
+ * may have been set back under a live session. A file that cannot be read is judged by its age on disk.
  * Redemption reads every file in the directory, so orphans must not pile up.
  * Runs on every issue, and from the MCP server at start.
  */
@@ -1755,18 +1793,20 @@ export function sweepFolderNonces(root: string, now: number = Date.now()): void 
 }
 
 function sweepFolderNoncesUnlocked(root: string, now: number): void {
-  let names: string[] = []
-  try { names = readdirSync(nonceDir(root)).filter(f => f.endsWith('.yaml')) } catch { return }
-  for (const name of names) {
+  for (const name of nonceFileNames(root)) {
     const file = join(nonceDir(root), name)
     try {
       // A file with no valid record (unreadable, or only garbage) is judged
       // by its age on disk.
       const data = readNonceFile(file)
-      const newest = data && data.nonces.length > 0
-        ? Math.max(...data.nonces.map(r => r.issued_at))
-        : statSync(file).mtimeMs
-      if (now - newest > FOLDER_NONCE_TTL_MS) rmSync(file, { force: true })
+      if (!data || (data.nonces.length === 0 && !data.not_now?.length)) {
+        if (now - statSync(file).mtimeMs > FOLDER_NONCE_TTL_MS) rmSync(file, { force: true })
+        continue
+      }
+      const nonces = data.nonces.filter(r => now - r.issued_at <= FOLDER_NONCE_TTL_MS)
+      const notNow = (data.not_now ?? []).filter(r => now - r.at <= FOLDER_NONCE_TTL_MS)
+      if (nonces.length === data.nonces.length && notNow.length === (data.not_now?.length ?? 0)) continue
+      writeNonceFile(file, { ...data, nonces, not_now: notNow })
     } catch { /* best-effort: a file that vanished or cannot be removed is left */ }
   }
 }
@@ -1784,14 +1824,13 @@ export function hostFolderNonces(
 ): { session: string; nonces: Array<{ nonce: string; answer: FolderAnswer }> } | null {
   if (hosts.length === 0) return null
   const key = folderEntryKey(folder, home, false)
-  let names: string[] = []
-  try { names = readdirSync(nonceDir(root)).filter(f => f.endsWith('.yaml')) } catch { return null }
+  const names = nonceFileNames(root)
   let best: { session: string; newest: number; nonces: Array<{ nonce: string; answer: FolderAnswer }> } | null = null
   for (const name of names) {
     const data = readNonceFile(join(nonceDir(root), name))
     if (!data || data.host_pid === undefined || data.host_started === undefined || !data.session) continue
     if (!hosts.some(h => h.pid === data.host_pid && Math.abs(h.startedAt - data.host_started!) <= FOLDER_HOST_START_TOLERANCE_MS)) continue
-    const live = data.nonces.filter(r => r.folder === key && r.answer && now - r.issued_at <= FOLDER_NONCE_TTL_MS)
+    const live = data.nonces.filter(r => r.folder === key && r.answer && liveAt(r.issued_at, now))
     if (live.length === 0) continue
     const newest = Math.max(...live.map(r => r.issued_at))
     if (!best || newest > best.newest) best = { session: data.session, newest, nonces: live.map(r => ({ nonce: r.nonce, answer: r.answer! })) }
@@ -1806,7 +1845,8 @@ export function folderAnswerKey(a: FolderAnswer): string | null {
 
 /** Drop every nonce of `sessionId` — called when the session ends. */
 export function endFolderNonceSession(root: string, sessionId: string): void {
-  rmSync(nonceFile(root, sessionId), { force: true })
+  // Nothing is deleted through a symlink or in another user's folder.
+  if (isOwnDir(nonceDir(root))) rmSync(nonceFile(root, sessionId), { force: true })
 }
 
 /**
@@ -1821,7 +1861,8 @@ export function consumeFolderNonce(
 
 /**
  * Verify `nonce` for `answer` on `folder` and return the function that
- * consumes it. Writers call that only after their write succeeded, so a
+ * consumes it, and with it every other nonce of the same question (the same
+ * session and folder): one question allows one answer. Writers call that only after their write succeeded, so a
  * failed write never burns the nonce. Throws a FolderMapError when the nonce
  * is unknown (never issued, already used, or its session ended), expired
  * (removed on the spot), or was issued for a different folder or a different
@@ -1839,9 +1880,8 @@ export function verifyFolderNonce(
   // records the canonical folder, so it is checked against that, not `sub?`.
   const key = folderEntryKey(folder, home, literal)
   const dir = nonceDir(root)
-  let files: string[] = []
-  try { files = readdirSync(dir).filter(f => f.endsWith('.yaml')) } catch { /* no nonces issued */ }
-  for (const f of files) {
+  if (existsSync(dir) && !isPrivateDir(dir)) throw unusableNonceDir(root)
+  for (const f of nonceFileNames(root)) {
     const file = join(dir, f)
     const data = readNonceFile(file)
     if (!data) continue
@@ -1856,7 +1896,7 @@ export function verifyFolderNonce(
         'That nonce belongs to another session (or this command names none); nothing was changed. ' +
         'Run the command from the session that showed it, or decide by hand in a terminal: plur folders set <folder> --on | --off.')
     }
-    if (now - rec.issued_at > FOLDER_NONCE_TTL_MS) {
+    if (!liveAt(rec.issued_at, now)) {
       data.nonces.splice(idx, 1)
       writeNonceFile(file, data)
       throw new FolderMapError('nonce-expired', 'That nonce has expired; nothing was changed.')
@@ -1873,9 +1913,9 @@ export function verifyFolderNonce(
       // Re-read: another writer may have changed this session's file since.
       const fresh = readNonceFile(file)
       if (!fresh) return
-      const j = fresh.nonces.findIndex(r => r.nonce === nonce)
-      if (j < 0) return
-      fresh.nonces.splice(j, 1)
+      if (!fresh.nonces.some(r => r.nonce === nonce)) return
+      fresh.nonces = fresh.nonces.filter(r => r.folder !== rec.folder)
+      if ('notNow' in answer) fresh.not_now = [...(fresh.not_now ?? []), { nonce, at: now }]
       writeNonceFile(file, fresh)
     }
   }

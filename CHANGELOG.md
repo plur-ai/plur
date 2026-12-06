@@ -85,6 +85,13 @@
   receipt and status counts can be lower than before.
 ### Folders
 
+- **One answer to the folder question closes the question.** After "yes,
+  without its settings", the same question's code for "yes, and trust" no
+  longer works; nor do the others. Codes are kept only in a folder that is
+  yours alone, and one dated in the future is refused.
+- **A hook stopped while preparing the folder question no longer counts as
+  having asked**, and a code that was merely cleaned up is no longer read as
+  "not now".
 - **Where memory is off, the `plur` command does nothing either.** Every
   command that reads, writes or moves memories refuses in an off folder and
   prints the command that turns memory on. It used to keep printing what is on

@@ -909,6 +909,12 @@ anchors:
       - >-
         packages/cli/test/hook-folder-map.test.ts::after a resume, the session is asked again with a fresh nonce that
         works once (option C)
+  packages/core/src/folder-ask.ts#folderAsk:
+    kind: guarantee
+    rule: A hook that dies, or fails, before the folder question is ready has not used up the session's one question.
+    tests:
+      - packages/core/test/folder-nonce-lifecycle.test.ts::a hook that dies while preparing the question has not asked it
+      - packages/core/test/folder-nonce-lifecycle.test.ts::a question that could not be built is asked again
   packages/core/src/folder-ask.ts#folderMarkerDir:
     kind: guarantee
     rule: >-
@@ -934,13 +940,6 @@ anchors:
       - >-
         packages/core/test/folder-safety-1588.test.ts::quotes the folder and offers nothing for a folder the folder
         question refuses
-  packages/core/src/folder-ask.ts#markerDirSafe:
-    kind: guarantee
-    rule: Markers are read or swept only in a real folder owned by this user, and that folder is never created by the check.
-    tests:
-      - >-
-        packages/core/test/folder-safety-1588.test.ts::the marker folder is 0700, and a symlinked one is refused for
-        hints and questions alike
   packages/core/src/folder-ask.ts#markerTag:
     kind: guarantee
     rule: Being asked about one folder never silences the question about another folder in the same session.
