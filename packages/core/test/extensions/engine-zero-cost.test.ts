@@ -80,17 +80,18 @@ describe('rule 9: nothing installed, nothing changes', () => {
     expect(recorded.calls).toContain('HookRunner._ready')
   })
 
-  it('this package does not call hooks from learn, recall or inject: an extension changes no result yet', async () => {
+  it('an extension that only watches is called from learn, recall and inject and changes no result', async () => {
     const seen: string[] = []
     const extension: PlurExtension = {
       apiVersion: 1, name: 'observer', version: '1.0.0',
-      hooks: { beforeWrite() { seen.push('beforeWrite'); return { allow: false, reason: 'no' } }, afterServe() { seen.push('afterServe') } },
+      hooks: { beforeWrite() { seen.push('beforeWrite'); return { allow: true } }, afterServe(e) { seen.push(`afterServe ${e.operation}`) } },
     }
     const plur = new Plur({ path: dir, autoDiscover: false, extensions: [extension] })
-    const { learned, injected } = await saveAndRead(plur)
-    expect(learned.id).toBeTruthy()
+    const { learned, recalled, injected } = await saveAndRead(plur)
+    expect(recalled.engrams.map(e => e.id)).toEqual([learned.id])
+    expect(injected.injected_ids).toEqual([learned.id])
     expect(injected).not.toHaveProperty('extensions')
-    expect(seen).toEqual([])
+    expect(seen).toEqual(['beforeWrite', 'afterServe recall', 'afterServe inject'])
   })
 
   it('a registration the runner refuses fails the constructor', () => {

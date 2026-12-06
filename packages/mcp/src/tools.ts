@@ -7,6 +7,7 @@ import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
 import { RemoteOnlyWriteError, remoteOnlySessionLine, remoteOnlyUnservedNotice, WARM_REMOTE_RECALL_TIMEOUT_MS } from '@plur-ai/core'
 import { PinDeniedError, pinRequestOf } from '@plur-ai/core'
+import { ExtensionRefusedError, heldBy } from '@plur-ai/core'
 import { changeWarnings, learnContextContent, refusalError } from '@plur-ai/core'
 import { enterpriseRecoveryHint } from '@plur-ai/core'
 import { emitCheckpoint, signWithActorKey, keysDirFor } from '@plur-ai/core'
@@ -166,12 +167,28 @@ const recallHandler: ToolDefinition['handler'] = async (args, plur) => {
       ids,
       query: String(args.query ?? ''),
       source: ((args.mode as string | undefined) === 'keyword' ? 'recall' : 'recall_hybrid') as 'recall' | 'recall_hybrid',
+      injection_id: (result as { injection_id?: string }).injection_id,
     }
     setImmediate(() => {
       try { plur.recordRecall(record) } catch { /* recording what was returned must never fail the recall */ }
     })
   } catch { /* recording what was returned must never fail the recall */ }
   return result
+}
+
+/** The id a later rating can name, and what extensions returned and did. */
+function extensionFields(r: { injection_id?: string; extensions?: unknown }): Record<string, unknown> {
+  return { ...(r.injection_id ? { injection_id: r.injection_id } : {}), ...(r.extensions ? { extensions: r.extensions } : {}) }
+}
+
+/** What a save says when an extension held it, and what extensions returned. */
+function saveExtensionFields(engram: object, plur: Plur): Record<string, unknown> {
+  const held = heldBy(engram)
+  const extensions = plur.extensionsOf(engram)
+  return {
+    ...(extensions ? { extensions } : {}),
+    ...(held ? { held_by: held, warning: `The extension "${held}" holds this for review: it is saved as a draft and is not loaded automatically. Tell the user it is waiting for them.` } : {}),
+  }
 }
 
 const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
@@ -189,6 +206,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
       limit: args.limit as number | undefined,
       remote_timeout_ms: 2000, // MCP recall remote budget
       deadline_at,
+      session_id: _resolveInjectionSession(args),
       // The session default scope (including mid-session plur_session_scope
       // changes) establishes the remote dialing org context when no explicit
       // scope filter is passed. Same rule as writes: not exactly one open
@@ -236,6 +254,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
         }
       }),
       count: results.length,
+      ...extensionFields(kwMeta),
       mode: 'keyword',
     }
     attachRemoteStoreDegradation(response, plur)
@@ -256,6 +275,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
     limit: fetchLimit,
     remote_timeout_ms: 2000, // MCP recall remote budget
     deadline_at,
+    session_id: _resolveInjectionSession(args),
     // The session default scope (including mid-session plur_session_scope
     // changes) establishes the remote dialing org context when no explicit
     // scope filter is passed. Same rule as writes, and the same workspace
@@ -319,6 +339,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
       return base
     }),
     count: boundedResults.length,
+    ...extensionFields(meta),
     truncated,
     mode: meta.mode,
   }
@@ -1184,6 +1205,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
       count: result.count,
       tokens_used: result.tokens_used,
       injected_ids: result.injected_ids,
+      ...extensionFields(result),
       // A degraded injection says so; otherwise the mode is 'hybrid'.
       mode: result.mode === 'hybrid-degraded' ? 'hybrid-degraded' : 'hybrid',
       ...(result.degraded_reason ? { degraded_reason: result.degraded_reason } : {}),
@@ -1220,6 +1242,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
     count: result.count,
     tokens_used: result.tokens_used,
     injected_ids: result.injected_ids,
+    ...extensionFields(result),
     // Unresolved-tension warnings — flag contradicted context
     ...(result.warnings ? { warnings: result.warnings } : {}),
     // Pinned engrams that did not fit. `pinned: true` reads as a
@@ -1880,8 +1903,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             // plur_feedback / plur_forget is holding an id shape the read side
             // actually produces. An outbox engram is excluded: it is sitting in
             // the LOCAL store under a local id until the retry lands, and that
-            // is the id recall returns for it.
-            id: isOutbox ? engram.id : plur.readIdFor(engram), statement: engram.statement,
+            // is the id recall returns for it. So is a held save.
+            id: isOutbox || heldBy(engram) ? engram.id : plur.readIdFor(engram), statement: engram.statement,
             scope: engram.scope, type: engram.type,
             pinned: (engram as any).pinned === true,
             // See the note on recall results: same fact, not same record.
@@ -1904,6 +1927,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             // Why it was queued (rejected token vs unreachable server).
             ...(delivered.reason ? { delivery_reason: delivered.reason, delivery_reason_code: delivered.reason_code } : {}),
             ...(delivered.warning ? { delivery_warning: delivered.warning, warning: delivered.warning } : {}),
+            ...saveExtensionFields(engram, plur),
             ...(dedup?.near_duplicates?.length ? { dedup } : {}),
             ...(redraft ? { redraft } : {}),
             ...(context.pinned === true ? pinRequestReply(engram) : {}),
@@ -1927,6 +1951,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
           // A remote-only folder's refusal is the answer, not a failure to
           // retry locally: nothing may be kept on this machine there.
           if (err instanceof RemoteOnlyWriteError) throw err
+          // So is an extension's: saving another way would go around it.
+          if (err instanceof ExtensionRefusedError) throw err
           if (err instanceof PinDeniedError) return pinDeniedReply(err)
           // learnRouted saves to outbox on remote failure, so this
           // path should rarely be reached. Keep as defense-in-depth.
@@ -2232,7 +2258,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             const delivered = plur.deliveryOf(r.engram, typeof requested === 'string' ? requested : undefined)
             return {
             input_index: r.input_index,
-            id: isOutbox ? r.engram.id : plur.readIdFor(r.engram),
+            id: isOutbox || heldBy(r.engram) ? r.engram.id : plur.readIdFor(r.engram),
+            ...saveExtensionFields(r.engram, plur),
             delivery: delivered.delivery,
             destination: delivered.destination,
             ...(delivered.reason ? { delivery_reason: delivered.reason, delivery_reason_code: delivered.reason_code } : {}),
@@ -2347,6 +2374,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             type: 'string',
             description: 'Store scope to target directly, e.g. "primary" for the local store or a remote scope like "group:plur/plur-ai/engineering". Required when the same engram ID exists in multiple stores.',
           },
+          injection_id: { type: 'string', description: 'The injection_id of the plur_recall or plur_inject reply this rating is about (optional; in batch mode, for every signal without its own).' },
           signals: {
             type: 'array',
             items: {
@@ -2355,6 +2383,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
                 id: { type: 'string', description: 'Engram ID' },
                 signal: { type: 'string', enum: ['positive', 'negative', 'neutral'] },
                 scope: { type: 'string', description: 'Store scope to target directly (optional, same semantics as top-level scope).' },
+                injection_id: { type: 'string', description: 'The injection this rating is about (optional).' },
               },
               required: ['id', 'signal'],
             },
@@ -2367,9 +2396,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
         if (args.signals && Array.isArray(args.signals)) {
           const results: Array<{ id: string; signal: string; success: boolean; error?: string }> = []
           const summary = { positive: 0, negative: 0, neutral: 0 }
-          for (const { id, signal, scope } of args.signals as Array<{ id: string; signal: 'positive' | 'negative' | 'neutral'; scope?: string }>) {
+          for (const { id, signal, scope, injection_id = args.injection_id as string | undefined } of args.signals as Array<{ id: string; signal: 'positive' | 'negative' | 'neutral'; scope?: string; injection_id?: string }>) {
             try {
-              await plur.feedback(id, signal, scope)
+              await plur.feedback(id, signal, scope, injection_id ? { injectionId: injection_id } : undefined)
               results.push({ id, signal, success: true })
               summary[signal]++
             } catch (err: any) {
@@ -2380,7 +2409,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         }
         // Single mode
         try {
-          const { warnings } = await plur.feedback(args.id as string, args.signal as 'positive' | 'negative' | 'neutral', args.scope as string | undefined)
+          const { warnings } = await plur.feedback(args.id as string, args.signal as 'positive' | 'negative' | 'neutral', args.scope as string | undefined,
+            args.injection_id ? { injectionId: args.injection_id as string } : undefined)
           return { success: true, id: args.id, signal: args.signal, ...(warnings.length > 0 ? { warnings } : {}) }
         } catch (err: any) {
           if (err.message?.includes('readonly store')) {
@@ -2531,7 +2561,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         if (args.search) {
           // remote:false — forget-by-search resolves local retirement
           // targets; it must not fan the search phrase out to remote hosts.
-          const matches = await plur.recall(args.search as string, { limit: 100, remote: false })
+          const matches = await plur.findForChange(args.search as string, { limit: 100 })
           if (matches.length === 0) return { success: false, error: `No active engrams matching "${args.search}"` }
           if (matches.length === 1) {
             const { warnings } = await plur.forget(matches[0].id, args.reason as string | undefined, { force: true })
@@ -3228,7 +3258,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         if (ids.length > GET_MAX_IDS) {
           return { error: `plur_get: at most ${GET_MAX_IDS} ids per call (got ${ids.length}).`, success: false, _isError: true }
         }
-        const rows = await plur.getByIds(ids)
+        const rows = await plur.withoutWithheld(await plur.getByIds(ids))
         const byId = new Map(rows.map(e => [e.id, e] as const))
         const engrams: Record<string, unknown>[] = []
         const not_found: string[] = []
@@ -3390,13 +3420,15 @@ function getAllToolDefinitions(): ToolDefinition[] {
         type: 'object',
         properties: {
           days: { type: 'number', description: 'Restrict to the last N days (integer). Omit for all recorded history.' },
+          session_id: { type: 'string', description: 'Count what extensions did (`extensions`) in this session. Default: the open session, when there is exactly one.' },
         },
       },
       handler: async (args, plur) => {
         const days = typeof args.days === 'number' && Number.isFinite(args.days) && args.days >= 1
           ? Math.floor(args.days)
           : undefined
-        const receipt = await plur.receipt(days ? { days } : undefined)
+        const session_id = _resolveInjectionSession(args)
+        const receipt = await plur.receipt({ ...(days ? { days } : {}), ...(session_id ? { session_id } : {}) })
         return { summary: receiptSummary(receipt), ...receipt }
       },
     },
@@ -3963,6 +3995,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
         // Inject relevant engrams
         let engrams: { text: string; count: number; injected_ids: string[] } | null = null
+        // The id a rating can name, what extensions did, and who refused it when one did.
+        let fromExtensions: Record<string, unknown> = {}
         // remote-only folder: whether the team server served this injection;
         // the session says so when it did not.
         let remoteOnlyStatus: RemoteOnlyStatus | undefined
@@ -3978,6 +4012,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             deadline_at,
           })
           remoteOnlyStatus = result.remote_only
+          fromExtensions = { ...extensionFields(result), ...(result.count === 0 && result.warnings ? { injection_warnings: result.warnings } : {}) }
           injectionReport = {
             remote: result.remote,
             results_complete: result.results_complete,
@@ -4019,6 +4054,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             source: 'session_start',
           })
           remoteOnlyStatus = result.remote_only
+          fromExtensions = { ...extensionFields(result), ...(result.count === 0 && result.warnings ? { injection_warnings: result.warnings } : {}) }
           _recordInjectionTelemetry(session_id, result.injected_packs)
           if (result.count > 0) {
             // CONSTRAINTS FIRST — deliberate, do not reorder.
@@ -4262,6 +4298,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         const sessionResponse: Record<string, unknown> = {
           session_id,
           engrams: engrams ?? [],
+          ...fromExtensions,
           store_stats,
           ...(store_errors ? { store_errors } : {}),
           guide,
@@ -5586,7 +5623,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         }
         const model = (args.llm_model as string) ?? selectModelForOperation('profile', status.config?.llm)
         const llm = makeAgentLlm(plur, args.llm_base_url as string, args.llm_api_key as string, model)
-        const engrams = await plur.list({ scope: args.scope as string | undefined })
+        const engrams = await plur.withoutWithheld(await plur.list({ scope: args.scope as string | undefined }))
         const profile = await generateProfile(engrams, llm, storagePath, status.config?.profile?.cache_ttl_hours ?? 24)
         return { profile, source: 'generated', engram_count: engrams.length, model }
       },

@@ -5,6 +5,13 @@ import type { Receipt } from '@plur-ai/core'
 const n = (x: number) => x.toLocaleString('en-US')
 const pct = (x: number) => `${Math.round(x * 100)}%`
 
+/** What each extension did, in counts: one line per extension. */
+function extensionLines(r: Receipt): string[] {
+  if (!r.extensions) return []
+  return ['', '  EXTENSIONS', ...Object.entries(r.extensions).map(([name, a]) =>
+    `    ${name}: ${Object.entries(a).filter(([, count]) => count > 0).map(([what, count]) => `${what} ${n(count)}`).join(', ')}`)]
+}
+
 /**
  * Human-readable memory receipt; every line is a counted fact, with no monetary or
  * token-savings figure (not measurable here). Leads with DELIVERY (times a taught
@@ -29,6 +36,7 @@ export function renderReceipt(r: Receipt): string {
     }
     L.push('')
     L.push(`  Engrams stored: ${n(r.stored.total)}`)
+    L.push(...extensionLines(r))
     return L.join('\n')
   }
 
@@ -91,6 +99,8 @@ export function renderReceipt(r: Receipt): string {
   L.push('    memory is meant to be selective, and much of the store predates')
   L.push('    logging. A large dormant tail is a prompt to prune, and to keep teaching.')
 
+  L.push(...extensionLines(r))
+
   // ---- Provenance / coverage caveats ----
   L.push('')
   L.push(`  Counted from retrievals recorded since ${r.coverage.complete_from}.`)
@@ -114,8 +124,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     days = Math.floor(raw)
   }
 
+  const sessionIdx = args.indexOf('--session')
+  const session_id = sessionIdx >= 0 ? args[sessionIdx + 1] : undefined
+  if (sessionIdx >= 0 && !session_id) throw new Error('--session requires a session id')
+
   const plur = createPlur(flags)
-  const receipt = await plur.receipt(days ? { days } : undefined)
+  const receipt = await plur.receipt({ ...(days ? { days } : {}), ...(session_id ? { session_id } : {}) })
 
   if (shouldOutputJson(flags)) {
     outputJson(receipt)

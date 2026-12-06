@@ -1,6 +1,6 @@
 import { shouldOutputJson, outputJson, setQuiet, exit } from './output.js'
 import { helpText, commandHelpText } from './help.js'
-import { parseGlobalFlags, createPlur, setCliActor } from './plur.js'
+import { parseGlobalFlags, createPlur, setCliActor, settleExtensions } from './plur.js'
 import { unknownFlagMessage } from './known-flags.js'
 import { exitWhenStoreIdle } from './lib/store-lock-exit.js'
 
@@ -231,6 +231,7 @@ try {
   // the injection still buffered would hand the editor a truncated document.
   if (command.startsWith('hook-')) {
     await stdoutFlushed()
+    await settleExtensions()
     await exitWhenStoreIdle()
   }
 } catch (err: any) {
