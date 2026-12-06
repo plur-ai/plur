@@ -8,6 +8,7 @@ refused, or — with ``--path=…`` — it selected a store.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -62,6 +63,8 @@ def test_end_to_end_flag_like_statements_stored_verbatim():
     d = tempfile.mkdtemp(prefix="plur-py-argv-")
     try:
         Path(d, "config.yaml").write_text("index: false\n")
+        # Memory is on in the folder this test runs in (no terminal here).
+        Path(d, "folders.yaml").write_text(f"version: 1\nfolders:\n  - path: {json.dumps(os.path.realpath(os.getcwd()))}\n    plur: on\n")
         shim = Path(d, "plur")
         shim.write_text(f'#!/bin/sh\nexec node "{CLI}" "$@"\n')
         shim.chmod(0o755)

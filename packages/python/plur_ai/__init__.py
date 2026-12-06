@@ -13,8 +13,8 @@ MCP server gives Claude Code, Cursor, and OpenClaw.
 """
 from __future__ import annotations
 
-from .bridge import PlurError, PlurNotInstalledError
+from .bridge import PlurError, PlurMemoryOffError, PlurNotInstalledError
 from .client import Plur
 
 __version__ = "0.10.0"
-__all__ = ["Plur", "PlurError", "PlurNotInstalledError", "__version__"]
+__all__ = ["Plur", "PlurError", "PlurMemoryOffError", "PlurNotInstalledError", "__version__"]
