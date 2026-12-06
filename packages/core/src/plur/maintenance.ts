@@ -1,3 +1,4 @@
+import { knownExtensionNames } from '../extensions/slots.js'
 import * as fs from 'fs'
 import { getEmbedder, resolveEmbedderName } from '../embedders/index.js'
 import { loadPack, matchLegacyPackId, packEngramId } from '../engrams.js'
@@ -577,7 +578,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
     const queuedRow = engrams.find(isRemoteOnlyQueued)
     if (queuedRow) throw this._queuedStaysRemote(queuedRow)
     const configured = (this.config as any)?.provenance?.default_license as string | undefined
-    return exportPack(engrams, outputDir, manifest, configured)
+    return exportPack(engrams, outputDir, manifest, configured, knownExtensionNames(this.paths.root))
   },
 
   listPacks(): ReturnType<typeof listPacks> {

@@ -1,8 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { getEmbedder, resolveEmbedderName } from './embedders/index.js'
 import { setEmbeddingsEnabled } from './embeddings.js'
-import { createHookRunner, type HookRunner } from './extensions/runner.js'
+import type { AppendLog } from './append-log.js'
+import { extensionsSwitchedOff } from './extensions/loader.js'
+import type { HookRunner } from './extensions/runner.js'
 import type { ExtensionRegistration, PlurExtension } from './extensions/types.js'
+import { extensionMethods, type ExtensionMethods } from './plur/extensions.js'
 import { logger } from './logger.js'
 import { resolveClock, systemClock, type Clock, type ClockOption } from './clock.js'
 import { configStoresMethods, type ConfigStoresMethods } from './plur/config-stores.js'
@@ -263,8 +266,19 @@ export type {
   AfterServeEvent, AfterServeResult, AfterWriteEvent, AfterWriteOperation, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent,
   BeforeWriteOperation, BeforeWriteResult, ExtensionHooks, ExtensionJob, ExtensionOperation, ExtensionRecord, ExtensionRecords,
   ExtensionRegistration, ExtensionReport, ExtensionReportEntry, ExtensionsResult, FilterServedResult, HookContext, HookName,
-  JobContext, ObserverResult, OutcomeEvent, PlurExtension, RankItem, RankResult, ServeCriteria, ServedItem, ServeOperation, SetupContext,
+  JobContext, MigrateContext, ObserverResult, OutcomeEvent, PlurExtension, RankItem, RankResult, ServeCriteria, ServedItem, ServeOperation, SetupContext,
 } from './extensions/types.js'
+// Installing, approving and looking at extensions: what `plur extensions` is
+// built from. No MCP tool uses the ones that change anything.
+export { MemoryAppendLog, FileAppendLog, type AppendLog, type LogRecord } from './append-log.js'
+export { EXTENSIONS_ENV, extensionsSwitchedOff, inspectExtensions, type ExtensionInspection, type ExtensionState } from './extensions/loader.js'
+export {
+  approvalRequest, approveExtension, configureExtension, extensionInUse, purgeRecords, recordsFolder, removeExtension, setExtensionEnabled, type ApprovalRequest,
+} from './extensions/manage.js'
+export { ENTRY_FILE, hashPackageTree, packageDir, PERMISSIONS, readExtensionManifest, type ExtensionManifest, type ExtensionPermission } from './extensions/package-tree.js'
+export { extensionRecords, extensionsDir, recordStreams, type RecordStream } from './extensions/records.js'
+export { extensionNameProblem } from './extensions/names.js'
+export { EXTENSION_SLOT_KEY, rememberExtension, withExtensionSlot } from './extensions/slots.js'
 export { hashStoreFile, verifyChain, type BreakReason, type ChainBreak, type ChainFork, type ChainVerifyOutcome, type ChainVerifyResult, type SignatureResult, type SignatureVerdict, type VerifyChainOptions } from './verify-chain.js'
 /**
  * Owner-only protection: `writeConfigFile` is how config.yaml is
@@ -593,6 +607,12 @@ export class Plur {
    * field and goes on as before.
    */
   /** @internal */ _hooks: HookRunner | null = null
+  /** Does this instance load the extensions config.yaml lists? Off for a library or a server. */
+  /** @internal */ _configExtensions = false
+  /** The records sink a host passed in; absent: files under the PLUR home. */
+  /** @internal */ _extensionLog: AppendLog | undefined
+  /** The runner built from config.yaml, and the state of the files it was built from. */
+  /** @internal */ _configHooks: { key: string; runner: Promise<HookRunner | null>; problems: string[] } | null = null
   /**
    * Set when bound to a `remote-only` folder: writes go only to its team scope
    * (or another writable team scope), and recall/inject read only that scope
@@ -719,6 +739,15 @@ export class Plur {
      */
     extensions?: ReadonlyArray<PlurExtension | ExtensionRegistration>
     /**
+     * Also run the extensions the owner listed in config.yaml and approved.
+     * The CLI and the MCP server set it. Off by default: a library caller or a
+     * server runs the extensions passed in `extensions` and no others. Ignored
+     * when `extensions` is given.
+     */
+    configExtensions?: boolean
+    /** Where extensions' records go. Default: files under the PLUR home. */
+    extensionRecords?: AppendLog
+    /**
      * The engine's clock, for tests and replays: a function returning the
      * current `Date`, or a fixed instant (a `Date`, `YYYY-MM-DD`, or an RFC 3339
      * string) returned on every reading. Absent or an empty string: real time.
@@ -733,12 +762,13 @@ export class Plur {
     now?: ClockOption
   }) {
     this._clock = resolveClock(options?.now)
-    // Hooks run outside the request's client-runtime scope, so a write an
-    // extension starts later is not recorded as the calling client's. They keep
-    // the folder binding of the call they run in: what an extension derives
-    // from a remote-only folder's memory stays under that folder's rule.
-    if (options?.extensions?.length) this._hooks = createHookRunner(options.extensions, { detachFrom: [Plur._clientRuntime] })
     this.paths = detectPlurStorage(options?.path)
+    this._extensionLog = options?.extensionRecords
+    if (options?.extensions?.length) {
+      if (!extensionsSwitchedOff()) this._hooks = this._createHookRunner(options.extensions)
+    } else {
+      this._configExtensions = options?.configExtensions === true
+    }
     if (options?.remedyHost) this._remedyHost = options.remedyHost
     this._readonly = options?.readonly === true
     if (options?.actor !== undefined) this.setDefaultActor(options.actor)
@@ -1189,9 +1219,9 @@ export class Plur {
   }
 }
 
-export interface Plur extends StoreIoMethods, RoutingMethods, ProvenanceIdentityMethods, LearnDedupMethods, ScopeGuardsMethods, LearnMethods, RecallMethods, OutboxMethods, RemoteResultsMethods, InjectionMethods, FeedbackPinMethods, ForgetRescopeMethods, MaintenanceMethods, StatusReportMethods, TensionsMethods, ConfigStoresMethods, FoldersPolicyMethods, DiscoveryMethods, ConsolidationMethods, PinningMethods, EnrichmentMethods {}
+export interface Plur extends StoreIoMethods, RoutingMethods, ProvenanceIdentityMethods, LearnDedupMethods, ScopeGuardsMethods, LearnMethods, RecallMethods, OutboxMethods, RemoteResultsMethods, InjectionMethods, FeedbackPinMethods, ForgetRescopeMethods, MaintenanceMethods, StatusReportMethods, TensionsMethods, ConfigStoresMethods, FoldersPolicyMethods, DiscoveryMethods, ConsolidationMethods, PinningMethods, EnrichmentMethods, ExtensionMethods {}
 
-for (const methods of [storeIoMethods, routingMethods, provenanceIdentityMethods, learnDedupMethods, scopeGuardsMethods, learnMethods, recallMethods, outboxMethods, remoteResultsMethods, injectionMethods, feedbackPinMethods, forgetRescopeMethods, maintenanceMethods, statusReportMethods, tensionsMethods, configStoresMethods, foldersPolicyMethods, discoveryMethods, consolidationMethods, pinningMethods, enrichmentMethods]) {
+for (const methods of [storeIoMethods, routingMethods, provenanceIdentityMethods, learnDedupMethods, scopeGuardsMethods, learnMethods, recallMethods, outboxMethods, remoteResultsMethods, injectionMethods, feedbackPinMethods, forgetRescopeMethods, maintenanceMethods, statusReportMethods, tensionsMethods, configStoresMethods, foldersPolicyMethods, discoveryMethods, consolidationMethods, pinningMethods, enrichmentMethods, extensionMethods]) {
   for (const [name, fn] of Object.entries(methods)) {
     Object.defineProperty(Plur.prototype, name, { value: fn, writable: true, enumerable: false, configurable: true })
   }

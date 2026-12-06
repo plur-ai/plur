@@ -187,3 +187,58 @@ anchors:
       - >-
         packages/core/test/extensions/runner.test.ts::a policy beforeServe that throws refuses the call; a shaping one
         is skipped and the original query runs
+  packages/core/src/append-log.ts#FileAppendLog:
+    kind: guarantee
+    rule: >-
+      A symbolic link in place of a records folder or file is refused, for reading and writing.
+    tests:
+      - >-
+        packages/core/test/extensions/records.test.ts::a symbolic link in place of a folder or a file is refused, for writing and reading
+  packages/core/src/extensions/loader.ts#(module):
+    kind: guarantee
+    rule: >-
+      A configured extension is inspected without importing any of its code, and may run only when its version and the hash of every file are the approved ones.
+    tests:
+      - >-
+        packages/core/test/extensions/loading.test.ts::an installed extension does not run until approved, and then it does
+      - >-
+        packages/core/test/extensions/loading.test.ts::disable and remove work without loading it, and a running process notices
+  packages/core/src/extensions/loader.ts#checkAgainstManifest:
+    kind: guarantee
+    rule: >-
+      An extension whose code registers more than its package.json declared is not loaded.
+    tests:
+      - >-
+        packages/core/test/extensions/loading.test.ts::an extension whose code registers more than its package declared is not loaded
+  packages/core/src/extensions/module-loader.ts#(module):
+    kind: guarantee
+    rule: >-
+      A module of an extension that changed after approval, was added since, or lies outside its folder is refused when it is imported, however late.
+    tests:
+      - >-
+        packages/core/test/extensions/loading.test.ts::a module changed, added or outside the folder is refused when it is imported later
+      - >-
+        packages/core/test/extensions/loading.test.ts::a dependency that is not in the extension's folder is refused, even where Node would find one above it
+  packages/core/src/extensions/package-tree.ts#hashPackageTree:
+    kind: guarantee
+    rule: >-
+      A package that contains a symbolic link or special file can be neither approved nor loaded.
+    tests:
+      - >-
+        packages/core/test/extensions/loading.test.ts::a package with a link in it can neither be approved nor loaded
+  packages/core/src/extensions/policy-fallback.ts#policyStandIn:
+    kind: guarantee
+    rule: >-
+      An approved policy extension that cannot run refuses what it polices, naming itself and the command that switches it off; an ordinary one is only skipped.
+    tests:
+      - >-
+        packages/core/test/extensions/loading.test.ts::its setup fails, also for one passed in code
+      - >-
+        packages/core/test/extensions/loading.test.ts::an ordinary extension that fails to load only warns
+  packages/core/src/extensions/records.ts#(module):
+    kind: guarantee
+    rule: >-
+      An extension, a partition and a kind each have their own stream of records.
+    tests:
+      - >-
+        packages/core/test/extensions/records.test.ts::one extension, partition or kind never sees another's records

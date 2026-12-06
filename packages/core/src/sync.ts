@@ -1,3 +1,4 @@
+import { extensionSlotsById, knownExtensionNames, reattachExtensionSlots, withoutExtensionSlots } from './extensions/slots.js'
 import { execFileSync } from 'child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import * as yaml from 'js-yaml'
@@ -75,6 +76,10 @@ exchange/
 # exactly the engrams the scope strip exists to hold back.
 backups/
 *.superseded-*
+
+# PLUR — extensions: their code, records and approvals stay on this machine.
+extensions/
+extensions-approved.yaml*
 `
 
 /**
@@ -88,11 +93,12 @@ const SYNC_PATHS = ['engrams.yaml', 'episodes.yaml', 'candidates.yaml', 'tension
 /**
  * Secret-bearing files that must never be tracked. Untracked on every sync, so a
  * repo where an older client already committed one stops carrying it forward.
- * Includes `agent-keystore.json` (an encrypted agent key). (Rotating an exposed
+ * Includes `agent-keystore.json` (an encrypted agent key), and extensions: their
+ * code, records and approvals stay on this machine. (Rotating an exposed
  * token/key and purging git history remain manual, operational steps — code
  * can only stop the bleeding.)
  */
-const SECRET_PATHS = ['config.yaml', 'secrets.yaml', 'agent-keystore.json'] as const
+const SECRET_PATHS = ['config.yaml', 'secrets.yaml', 'agent-keystore.json', 'extensions-approved.yaml', 'extensions'] as const
 
 /**
  * Files inside a pack that are syncable — an explicit ALLOWLIST, mirroring the
@@ -183,7 +189,7 @@ export function getSyncStatus(root: string): SyncStatus {
 function stageStoreFiles(root: string): number {
   assertNoUnmergedStoreFiles(root)
   for (const secret of SECRET_PATHS) {
-    gitSafe(['rm', '--cached', '--ignore-unmatch', '--quiet', '--', secret], root)
+    gitSafe(['rm', '-r', '--cached', '--ignore-unmatch', '--quiet', '--', secret], root)
   }
   // Root store files (allowlist), EXCEPT `packs` which is staged by its own
   // file-level allowlist below — never as a whole force-added directory.
@@ -492,9 +498,11 @@ function stageStrippedEngrams(root: string, remoteType: SyncRemoteType): void {
   const parsed = readEngramList(root)
   if (!parsed) return
   const { raw, list } = parsed
-  const keep = pushKeep(remoteType)
-  const filtered = list.filter(keep)
-  if (filtered.length === list.length) return
+  const kept = list.filter(pushKeep(remoteType))
+  // Extension slots stay on this machine when the remote is shared (EXT-10).
+  const known = remoteType === 'shared' ? knownExtensionNames(root) : null
+  const filtered = known ? kept.map(e => withoutExtensionSlots(e, known)) : kept
+  if (filtered.length === list.length && filtered.every((e, i) => e === list[i])) return
   const out = yaml.dump({ ...(raw as object), engrams: filtered }, YAML_DUMP_OPTS)
   stageBlob(root, 'engrams.yaml', out)
 }
@@ -563,23 +571,25 @@ type WithheldFile = HeldFile
 function holdWithheld(root: string, remoteType: SyncRemoteType): WithheldFile[] {
   const files: WithheldFile[] = []
   const parsed = readEngramList(root)
-  const candidates: Array<{ file: string; held: unknown[] }> = []
+  const candidates: Array<{ file: string; held: unknown[]; slots?: HeldFile['slots'] }> = []
   if (parsed) {
-    candidates.push({ file: 'engrams.yaml', held: parsed.list.filter(e => !pushKeep(remoteType)(e)) })
+    const keep = pushKeep(remoteType)
+    const slots = remoteType === 'shared' ? extensionSlotsById(parsed.list.filter(keep), knownExtensionNames(root)) : {}
+    candidates.push({ file: 'engrams.yaml', held: parsed.list.filter(e => !keep(e)), ...(Object.keys(slots).length > 0 ? { slots } : {}) })
   }
   const keepSibling = siblingKeep(pushIds(root, remoteType))
   for (const file of SIBLING_STRIP_FILES) {
     const records = readSiblingList(root, file)
     if (records) candidates.push({ file, held: records.filter(r => !keepSibling(r)) })
   }
-  for (const { file, held } of candidates) {
-    if (held.length === 0) continue
+  for (const { file, held, slots } of candidates) {
+    if (held.length === 0 && !slots) continue
     const staged = gitSafe(['show', `:${file}`], root)
     if (staged === null) continue // untracked: pull cannot be blocked by it
     const saved = readFileSync(join(root, file), 'utf8')
     // gitSafe trims; compare on trimmed content.
     if (saved.trim() === staged) continue
-    files.push({ file, saved, staged, held })
+    files.push({ file, saved, staged, held, ...(slots ? { slots } : {}) })
   }
   if (files.length === 0) return files
   // Durable BEFORE the tree is touched: from here until the restore completes,
@@ -676,9 +686,9 @@ function restoreWithheld(root: string, files: WithheldFile[], merged: readonly I
       let pulledOk = true
       try { engramStoreEntries(path, current, Buffer.byteLength(current)) } catch { pulledOk = false }
       if (pulledOk && raw && typeof raw === 'object' && Array.isArray((raw as any).engrams)) {
-        const pulled = (raw as any).engrams as unknown[]
+        const pulled = reattachExtensionSlots((raw as any).engrams as unknown[], f.slots ?? {}, new Map(merged.map(r => [r.from, r.to] as const)))
         const { held, renames } = mergeHeldRecords(pulled, f.held)
-        if (held.length > 0) atomicWrite(path, yaml.dump({ ...(raw as object), engrams: [...pulled, ...held] }, YAML_DUMP_OPTS))
+        if (held.length > 0 || f.slots) atomicWrite(path, yaml.dump({ ...(raw as object), engrams: [...pulled, ...held] }, YAML_DUMP_OPTS))
         for (const r of renames) { renamed.set(r.from, r.to); allRenames.push(r) }
       } else {
         unusable()

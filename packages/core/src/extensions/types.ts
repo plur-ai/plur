@@ -32,7 +32,16 @@ export interface ExtensionRecord {
 /** An extension's own records. It sees only its own. */
 export interface ExtensionRecords {
   append(kind: string, data: unknown): Promise<void>
+  /** Oldest first. With `limit`, the newest that many. */
   list(kind: string, options?: { since?: string; limit?: number }): Promise<ExtensionRecord[]>
+  /**
+   * Read every record of a kind while nothing else writes to it. When `fn`
+   * returns a list, it replaces the records. `fn` runs under a lock: no
+   * network or model calls in it, and no other records call for this kind.
+   */
+  update(kind: string, fn: (records: ExtensionRecord[]) => ExtensionRecord[] | void | Promise<ExtensionRecord[] | void>): Promise<void>
+  /** A separate set of records under a key, for example one per agent. */
+  partition(key: string): ExtensionRecords
 }
 
 /** What every hook receives beside its event. */
@@ -57,6 +66,11 @@ export interface HookContext {
 export interface SetupContext {
   extension: { name: string; version: string; options: Record<string, unknown> }
   log: { warn(msg: string): void; info(msg: string): void }
+}
+
+/** What `migrate` receives: the extension's own records, to bring up to date. */
+export interface MigrateContext extends SetupContext {
+  records: ExtensionRecords
 }
 
 /** What a job receives: a hook's context without an operation. */
@@ -206,6 +220,17 @@ export interface PlurExtension {
   version: string
   /** Runs once, when core loads the extension. It may not call back into the `Plur` instance. */
   setup?(ctx: SetupContext): MaybePromise<void>
+  /**
+   * Bring this extension's records from the version that last ran here to this
+   * one. Runs before `setup`, once per version change, with a 30 second limit.
+   * A crash part way means it runs again from the same `fromVersion`.
+   */
+  migrate?(fromVersion: string, ctx: MigrateContext): MaybePromise<void>
+  /**
+   * The extension cannot work without its records. In a folder that keeps
+   * nothing on this machine it is not loaded.
+   */
+  needsLocalRecords?: boolean
   hooks?: ExtensionHooks
   /**
    * How a failing `beforeServe` is treated. `shape` (the default): the hook is

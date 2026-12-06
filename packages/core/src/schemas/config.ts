@@ -1,3 +1,4 @@
+import { extensionNameProblem } from '../extensions/names.js'
 import { z } from 'zod'
 import { ScopeSensitivitySchema } from './scope-metadata.js'
 
@@ -338,6 +339,20 @@ export function invalidOverhaulConfigKeys(raw: unknown): string[] {
  */
 export const DEFAULT_INJECTION_BUDGET = 4000
 
+/** One entry of the `extensions` list. Being listed does not approve an extension. */
+export const ConfiguredExtensionSchema = z.object({
+  name: z.string().refine(n => extensionNameProblem(n) === null, 'not a usable extension name'),
+  /** `false`: switched off by the owner. */
+  enabled: z.boolean().optional(),
+  options: z.record(z.string(), z.unknown()).optional(),
+  rank_cap: z.number().min(0).max(1).optional(),
+  before_write_timeout_ms: z.number().positive().optional(),
+}).passthrough()
+export type ConfiguredExtension = z.infer<typeof ConfiguredExtensionSchema>
+
+const ConfiguredExtensionsSchema = z.array(ConfiguredExtensionSchema)
+  .refine(list => new Set(list.map(e => e.name)).size === list.length, 'an extension is listed twice')
+
 export const PlurConfigSchema = partialKeepAbsent(z.object({
   auto_learn: z.boolean().default(true),
   auto_capture: z.boolean().default(true),
@@ -449,6 +464,8 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
     reinforce_exact: OVERHAUL_KEY_SCHEMAS.learn.reinforce_exact.optional().catch(undefined).default(false),
   })).prefault({}),
   dedup: DedupConfigSchema.prefault({}),
+  /** Installed extensions, in the order their hooks run. Written by `plur extensions`. */
+  extensions: ConfiguredExtensionsSchema.optional(),
   /**
    * When to write a provenance record. Default `never`: records duplicate the
    * history log, and the trust boundary is when an engram leaves the store.

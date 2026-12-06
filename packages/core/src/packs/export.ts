@@ -1,3 +1,4 @@
+import { withoutExtensionSlots } from '../extensions/slots.js'
 import * as fs from 'fs'
 import yaml from 'js-yaml'
 import * as path from 'path'
@@ -122,8 +123,13 @@ export function exportPack(
    * caller passes it or names a licence explicitly.
    */
   configuredLicense?: string,
+  /** The extensions this PLUR home has known: their slots on a memory stay out of the pack. */
+  extensionNames?: ReadonlySet<string>,
 ): ExportResult {
   assertSafePackName(manifest.name)
+  // An extension's slot stays on this machine (EXT-10). Dropped first, so the
+  // privacy scan judges what would really leave.
+  engrams = engrams.map(e => withoutExtensionSlots(e, extensionNames))
 
   // Refuse to guess the one field with legal weight.
   //

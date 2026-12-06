@@ -1,3 +1,4 @@
+import { SharedFileStore } from '../extensions/shared-file-store.js'
 import * as fs from 'fs'
 import { join } from 'path'
 import { resolveBackendTier, type BackendSelection } from '../backend-selection.js'
@@ -772,7 +773,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     if (path === this.paths.engrams) return this._primaryStore
     let store = this._secondaryStores.get(path)
     if (!store) {
-      store = new YamlPrimaryStore(path)
+      store = new SharedFileStore(path, this.paths.root)
       // Read-only instances guard SECONDARY stores too: forget/feedback/
       // recurrence on a store engram write through `_storeAt(storeInfo.path)`,
       // not through the primary store, so wrapping only the primary would leave
