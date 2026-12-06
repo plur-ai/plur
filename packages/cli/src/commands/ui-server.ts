@@ -71,7 +71,7 @@ export function parseHostValue(raw: string | undefined, flag: string): string {
 export function parseUiArgs(args: readonly string[]): UiArgs {
   let port = DEFAULT_PORT
   // Loopback by default, and only widened explicitly: this serves an entire
-  // memory store with no authentication, so binding 0.0.0.0 by default would
+  // memory store, so binding 0.0.0.0 by default would
   // hand it to anyone on the network.
   let host = '127.0.0.1'
   const allowHosts: string[] = []
@@ -117,6 +117,11 @@ export interface ViewerPlan {
    * name is reachable from the network, whatever it is bound to.
    */
   revealFolder: boolean
+  /**
+   * Ask for an access token: the bind reaches past loopback, or an
+   * `--allow-host` names a network name (a proxy or tunnel in front).
+   */
+  needsToken: boolean
   /** Every name the viewer answers to, beyond the built-in loopback set. */
   allowedHosts: string[]
   /** A host a browser can navigate to, brackets included for IPv6. */
@@ -177,5 +182,5 @@ export function planViewer(
     names.add(bind)
   }
   for (const e of extras) names.add(e)
-  return { bind, widened, revealFolder, allowedHosts: [...names], urlHost: urlHostFor(bind) }
+  return { bind, widened, revealFolder, needsToken: !revealFolder, allowedHosts: [...names], urlHost: urlHostFor(bind) }
 }

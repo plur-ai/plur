@@ -1,5 +1,6 @@
 // plurMiddleware in a real createAgent loop, with fake chat models and a real store.
-import { writeFileSync } from 'node:fs'
+import { symlinkSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages'
 import { fakeModel } from '@langchain/core/testing'
@@ -115,7 +116,7 @@ describe('where memory is not on', () => {
   })
 
   it.each([
-    ['an unreadable folder map', 'folders: [', 'cannot be read'],
+    ['an unreadable folder map', 'folders: [', 'folder map'],
     ['a remote-only folder whose server does not answer', `folders:\n  - path: ${JSON.stringify(process.cwd())}\n    plur: remote-only\n    scope: group:acme/eng\n`, ''],
   ])('%s: no personal memory reaches the model', async (_name, map, warning) => {
     const { plurPath, plur } = tempStore()
@@ -127,6 +128,30 @@ describe('where memory is not on', () => {
     expect(systems(model)[0]).not.toContain(RULE)
     expect((await plur.list()).map(e => e.statement)).toEqual([RULE])
     expect(said.join()).toContain(warning)
+  })
+
+  it('an off in ~/.plur holds for an app with its own store, and so does one on the linked path it was started from', async () => {
+    const said = warnings()
+    const run = async (plurPath: string) => {
+      const model = replies('ok')
+      await createAgent({ model, middleware: [plurMiddleware({ plurPath })] }).invoke(ask())
+      return systems(model)[0]
+    }
+    const own = tempStore()
+    await own.plur.learn(RULE)
+    expect(await run(own.plurPath)).toContain(RULE)
+
+    const home = new Plur({ path: join(homedir(), '.plur'), autoDiscover: false })
+    home.setFolder(process.cwd(), { mode: 'off' })
+    try { expect(await run(own.plurPath)).toBe('') } finally { home.removeFolder(process.cwd()) }
+
+    const link = join(own.plurPath, 'linked-project')
+    symlinkSync(process.cwd(), link, 'junction')
+    writeFileSync(join(own.plurPath, 'folders.yaml'), `folders:\n  - path: ${JSON.stringify(process.cwd())}\n    plur: on\n  - path: ${JSON.stringify(link)}\n    plur: off\n`)
+    const pwd = process.env.PWD
+    process.env.PWD = link
+    try { expect(await run(own.plurPath)).toBe('') } finally { process.env.PWD = pwd }
+    expect(said).toHaveLength(2)
   })
 
   it('a decision made while the app runs counts from the next message', async () => {

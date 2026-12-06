@@ -2,6 +2,7 @@
  * Async learning with LLM-driven deduplication.
  */
 import { closestByWords } from './fts.js'
+import { computeContentHash } from './content-hash.js'
 import { buildDedupPrompt, parseDedupResponse } from './dedup.js'
 import { appendHistory } from './history.js'
 import { logger } from './logger.js'
@@ -356,7 +357,7 @@ async function executeDedupDecision(
         event: 'engram_updated',
         engram_id: existing.id,
         timestamp: (deps.now?.() ?? new Date()).toISOString(),
-        data: { superseded_by: engram.id, new_statement: statement, reason: 'LLM dedup UPDATE: saved as a new memory that supersedes this one' },
+        data: { superseded_by: engram.id, content_hash: computeContentHash(statement), reason: 'LLM dedup UPDATE: saved as a new memory that supersedes this one' },
         ...(dedupActor ? { actor: dedupActor } : {}),
       })
       return { engram, decision: 'UPDATE', existing_id: existing.id }
@@ -521,7 +522,7 @@ export async function learnAsync(
               engram_id: top.id,
               timestamp: (deps.now?.() ?? new Date()).toISOString(),
               data: {
-                statement: statement.slice(0, 200),
+                content_hash: computeContentHash(statement),
                 top_score: Number(top.score.toFixed(4)),
                 reporting_threshold: threshold,
                 above_reporting_threshold: top.score >= threshold,

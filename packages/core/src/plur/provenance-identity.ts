@@ -2,12 +2,9 @@ import { appendHistory, type HistoryEvent as HistoryEventType } from '../history
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { containsEmail } from '../packs.js'
-import { FileProvenanceStore, provenanceMode, type ProvenanceStore } from '../provenance-store.js'
+import { FileProvenanceStore, type ProvenanceStore } from '../provenance-store.js'
 import { buildProvenanceRecord, type ProvenanceOptions } from '../provenance.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
-import {
-    RemoteOnlyWriteError
-} from '../remote-only.js'
 import type { Engram } from '../schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
 import { configFileStamp, updateConfigFile } from '../config.js'
@@ -87,19 +84,12 @@ export interface ProvenanceIdentityMethods {
   _provenanceStore(): ProvenanceStore
 
   /**
-   * Write a record at creation time, when the setting asks for it (default `never`).
-   * Never throws: failing to write provenance must not fail the learn.
-   */
-  /**
    * Run fire-and-forget work only once the store has committed: inside a
    * transaction it would inherit the connection context and fail, or act on state a
    * rollback discards. Stores without transactions run it immediately.
    */
   /** @internal */
   _afterStoreCommit(callback: () => void): void
-
-  /** @internal */
-  _maybeWriteProvenance(engramId: string, row?: Engram): void
 
   /** @internal */
   _buildSourceEntry(scope: string, context?: LearnContext): {
@@ -150,7 +140,8 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
       event.actor = {
         asserted_by: this._configuredIdentity() ?? ATTRIBUTION_UNIDENTIFIED,
         // Core is the writing tool; `runtime` means the calling client (#1470).
-        tool: { name: 'plur-core' },
+        // A write an extension makes through PLUR carries its name.
+        tool: { name: Plur._extensionWriter.getStore() ? `extension:${Plur._extensionWriter.getStore()}` : 'plur-core' },
       }
     }
     return appendHistory(this.paths.root, event)
@@ -212,19 +203,6 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
   _afterStoreCommit(callback: () => void): void {
     if (this._primaryStore.afterCommit) this._primaryStore.afterCommit(callback)
     else callback()
-  },
-
-  _maybeWriteProvenance(engramId: string, row?: Engram): void {
-    if (provenanceMode(this.config) !== 'always') return
-    // remote-only: no provenance kept on this machine, bound, or for a queued
-    // remote-only save being delivered.
-    if (this._activeBinding() || isRemoteOnlyQueued(row)) return
-    this._afterStoreCommit(() => {
-      void this.writeProvenance(engramId).catch(err => {
-        if (err instanceof RemoteOnlyWriteError) return
-        logger.warning(`[plur:provenance] could not write a record for ${engramId}: ${(err as Error).message}`)
-      })
-    })
   },
 
   _buildSourceEntry(scope: string, context?: LearnContext): {

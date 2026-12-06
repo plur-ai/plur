@@ -30,12 +30,12 @@ describe('dsh bundle manifest', () => {
     }
   })
 
-  it('pins the dsh devDependencies exactly, so tests are reproducible', () => {
+  it('pins the dsh devDependencies exactly (or links a host checkout), so tests are reproducible', () => {
     // The peers are loose so users can install; the versions we TEST against
     // are exact, so a green suite means a known combination.
     for (const [name, range] of Object.entries(pkg.devDependencies ?? {})) {
       if (name.startsWith('@deepseek-ai/dsh-')) {
-        expect(range, name).toBe('0.1.0-rc.6')
+        expect(range, name).toMatch(/^(\d+\.\d+\.\d+(-[\w.]+)?|link:.+)$/)
       }
     }
   })

@@ -1,7 +1,7 @@
 import * as fs from 'fs'
 import yaml from 'js-yaml'
 import * as path from 'path'
-import { isTransientPackDir, loadEngrams, loadPack, parseEngramEntry } from './engrams.js'
+import { isTransientPackDir, loadEngrams, loadPack, parseEngramEntry, type LoadedPack } from './engrams.js'
 import { logger } from './logger.js'
 import { FLAT_ARCHIVE_DIRNAME, MAX_PACK_ENTRIES, MAX_PACK_FILE_BYTES, cleanupDownloadedPack, downloadAndExtractPack, isPackUrl } from './packs/download.js'
 import { INTEGRITY_V2_RE, type IntegrityCheck, computePackIntegrity, packIntegrityMatches, verifyPackIntegrity } from './packs/integrity.js'
@@ -1301,11 +1301,27 @@ export function uninstallPack(packsDir: string, name: string): UninstallResult {
 
 // --- List ---
 
+/** What an installer has to know about every pack. Shown where packs are installed and listed. */
+export const PACK_TRUST_NOTE = 'Packs are not signed: the creator, the licence and the integrity value are the pack\'s own claims, '
+  + 'and anyone can type a name. The scans at install catch accidents, not a determined sender.'
+
+/** The licence the memories state, else the one the manifest states; `mixed` when they differ. */
+function contentLicense(pack: LoadedPack): string {
+  const stated = new Set(pack.engrams.map(e => e.provenance?.license ?? pack.statedLicense ?? 'not stated'))
+  if (stated.size > 1) return 'mixed'
+  return [...stated][0] ?? pack.statedLicense ?? 'not stated'
+}
+
 export interface PackInfo {
   name: string
   path: string
   engram_count: number
+  /** `license` in here is the same as {@link PackInfo.license}, not the schema's default. */
   manifest?: PackManifest
+  /** From the contents: one licence, `mixed`, or `not stated`. The pack's own claim. */
+  license?: string
+  /** Nothing proves who made a pack; `integrity_ok` says only that it did not change since the install. */
+  authenticity: 'unsigned'
   integrity?: string
   installed_at?: string
   source?: string
@@ -1372,6 +1388,7 @@ export function listPacks(packsDir: string): PackInfo[] {
       const matched = rowFor(entry, pack.manifest.name)
       const registryAmbiguous = ambiguous(entry, pack.manifest.name, matched)
       const reg = registryAmbiguous ? undefined : matched
+      const license = contentLicense(pack)
       // Compared in the version the registry recorded: a v1 row still
       // verifies as it did (§5.5). The reported value is always v2, the
       // current form.
@@ -1380,7 +1397,9 @@ export function listPacks(packsDir: string): PackInfo[] {
         name: pack.manifest.name,
         path: packDir,
         engram_count: pack.engrams.length,
-        manifest: pack.manifest,
+        manifest: { ...pack.manifest, license },
+        license,
+        authenticity: 'unsigned',
         integrity: computePackIntegrity(packDir),
         installed_at: reg?.installed_at,
         source: reg?.source,
@@ -1411,6 +1430,7 @@ export function listPacks(packsDir: string): PackInfo[] {
         name: entry,
         path: packDir,
         engram_count: count,
+        authenticity: 'unsigned',
         installed_at: reg?.installed_at,
         source: reg?.source,
         // No manifest loaded means no hash was computed, so the integrity

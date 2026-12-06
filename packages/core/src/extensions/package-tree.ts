@@ -83,9 +83,9 @@ export const PERMISSIONS = {
 } as const
 export type ExtensionPermission = keyof typeof PERMISSIONS
 
-const HOOKS = ['beforeWrite', 'afterWrite', 'beforeServe', 'rank', 'filterServed', 'afterServe', 'outcome']
+const HOOKS = ['beforeWrite', 'afterWrite', 'beforeServe', 'rank', 'filterServed', 'afterServe', 'outcome', 'sessionStart', 'sessionEnd']
 /** The hooks that are handed the text of a memory, a save or a question. */
-const TEXT_HOOKS = ['beforeWrite', 'afterWrite', 'beforeServe', 'filterServed', 'afterServe']
+const TEXT_HOOKS = ['beforeWrite', 'afterWrite', 'beforeServe', 'filterServed', 'afterServe', 'sessionStart', 'sessionEnd']
 
 /** What an installed extension says about itself in package.json. */
 export interface ExtensionManifest {

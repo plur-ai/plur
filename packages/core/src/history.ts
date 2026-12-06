@@ -1160,7 +1160,11 @@ export function readHistoryForEngram(root: string, engramId: string | ReadonlySe
   return events
 }
 
-/** Event fields that hold a memory's words (or a failure report about them). */
+/**
+ * Event fields that hold a memory's words (or a failure report about them).
+ * Since 0.25 only a failure report and an evolved procedure write any; the
+ * others are in older logs, which stay as they are.
+ */
 const HISTORY_TEXT_FIELDS = ['statement', 'new_statement', 'old_statement', 'incoming_preview', 'failure_context'] as const
 
 /** Other memories an event's text can quote: the replacement, and the other side of a contradiction. */
@@ -1267,7 +1271,7 @@ export function readExtensionActivity(root: string, opts: { now: Date; days?: nu
       const name = event.data.extension_id
       if (extensionNameProblem(name) !== null) continue
       let t = totals.get(name as string)
-      if (!t) totals.set(name as string, t = { refused: 0, held: 0, withheld: 0, added: 0, reordered: 0, failed: 0 })
+      if (!t) totals.set(name as string, t = { refused: 0, held: 0, withheld: 0, added: 0, reordered: 0, failed: 0, saved: 0, changed: 0, ran: 0 })
       for (const key of Object.keys(t) as Array<keyof ExtensionActivity>) {
         const n = event.data[key]
         if (typeof n === 'number' && Number.isSafeInteger(n) && n > 0) t[key] += n

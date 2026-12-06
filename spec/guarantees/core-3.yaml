@@ -1881,6 +1881,13 @@ anchors:
     tests:
       - packages/core/test/sync-large-store.test.ts::a store another machine emptied is not taken over, with or without changes of one's own
       - packages/core/test/sync-large-store.test.ts::forgotten memories compacted away on another machine are still removed here
+  packages/core/src/sync.ts#assertPushKeepsStore:
+    kind: guarantee
+    rule: >-
+      A machine whose store lost more than a tenth of the memories it last shared with the remote, with no record that
+      they were forgotten, does not push.
+    tests:
+      - packages/core/test/sync-gaps.test.ts::an emptied or missing store is not pushed, also when it was committed before
   packages/core/src/sync.ts#sync:
     kind: guarantee
     rule: >-

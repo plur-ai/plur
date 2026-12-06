@@ -144,6 +144,8 @@ const plugin = {
     if (typeof api.registerCommand === 'function') {
       api.registerCommand({
         name: 'learn',
+        // What it saves is injected into the owner's sessions.
+        requiredScopes: ['operator.admin'],
         description: 'Save something to PLUR memory',
         acceptsArgs: true,
         handler: async (ctx: any) => {
@@ -215,6 +217,8 @@ const plugin = {
 
       api.registerCommand({
         name: 'sync-status',
+        // It shows the address of the git remote.
+        requiredScopes: ['operator.admin'],
         description: 'Check PLUR sync status',
         acceptsArgs: false,
         handler: () => {

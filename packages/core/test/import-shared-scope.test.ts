@@ -60,4 +60,25 @@ describe('importer follows A1 (decision F1)', () => {
     const real = await runImport(plur, [{ statement: STMT }], { from: 'generic', scope: 'project:b' })
     expect(real.skipped).toBe(1)
   })
+
+  it('a shared record that the sensitivity guard moves to local scope is skipped in the dry run too (#1458)', async () => {
+    const plur = new Plur({ path: dir })
+    const statement = 'Deploy via ssh deploy@build-01.internal.example.com'
+    await plur.learn(statement, { scope: 'global' })
+    for (const dryRun of [true, false]) {
+      const report = await runImport(plur, [{ statement }], { from: 'generic', scope: 'group:example/eng', dryRun })
+      expect(report, `dryRun ${dryRun}`).toMatchObject({ imported: 0, skipped: 1, errors: 0 })
+    }
+  })
+
+  it('the same text in another scope is not a conflict; a different text on the subject still is (#1459)', async () => {
+    const plur = new Plur({ path: dir })
+    await plur.learn(STMT, { scope: 'global' })
+    const other = await plur.learn('Run the linter after every commit', { scope: 'global' })
+    for (const dryRun of [true, false]) {
+      const report = await runImport(plur, [{ statement: STMT }], { from: 'generic', scope: 'group:x/eng', dryRun })
+      expect(report.records[0].conflicts, `dryRun ${dryRun}`).toEqual([other.id])
+    }
+    expect(rows().find(e => e.scope === 'group:x/eng').relations.conflicts).toEqual([other.id])
+  })
 })
