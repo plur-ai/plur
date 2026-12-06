@@ -1315,8 +1315,13 @@ function remoteTips(root: string): Map<string, string> {
  * the remote does not have is read, with its whole tree, so content removed
  * since counts too. A record or file the remote branch already carries is not
  * news to it. Anything unreadable counts as not shareable.
+ *
+ * Sharing is judged as of now, too: a memory committed while public and since
+ * made private, forgotten, removed or reworded is `withdrawn`. That is
+ * reported only when no commit holds something that was not shareable to
+ * begin with.
  */
-function unshareableCommit(root: string, tips: ReadonlyMap<string, string>): { commit: string; what: string } | null {
+function unshareableCommit(root: string, tips: ReadonlyMap<string, string>): { commit: string; what: string; withdrawn?: true } | null {
   const commits = gitRaw(['rev-list', 'HEAD', '--not', ...new Set(tips.values())], root).split('\n').filter(Boolean)
   if (commits.length === 0) return null
   const tip = tips.get(`refs/heads/${pushBranch(root)}`)
@@ -1341,6 +1346,9 @@ function unshareableCommit(root: string, tips: ReadonlyMap<string, string>): { c
   }
   const keep = pushKeep('shared')
   const extensions = knownExtensionNames(root)
+  const textNow = new Map((readEngramList(root)?.list ?? []).filter(keep).map(e => [String(e?.id ?? ''), sharedText(withoutExtensionSlots(e, extensions))]))
+  const idsNow = new Set(textNow.keys())
+  let withdrawn: { commit: string; what: string; withdrawn: true } | null = null
   const checked = new Set<string>()
   for (const commit of commits) {
     const tree = treeOf(root, commit)
@@ -1357,20 +1365,34 @@ function unshareableCommit(root: string, tips: ReadonlyMap<string, string>): { c
       if (file !== 'engrams.yaml' && !sibling) continue
       try {
         if (file === 'engrams.yaml') {
-          const bad = (records(file, blob) as EngramRecord[]).filter(e => (!keep(e) || withoutExtensionSlots(e, extensions) !== e) && !known(file, e))
+          const rows = records(file, blob) as EngramRecord[]
+          const bad = rows.filter(e => (!keep(e) || withoutExtensionSlots(e, extensions) !== e) && !known(file, e))
           if (bad.length > 0) return { commit, what: `${bad.length} private, personal or forgotten memor${bad.length === 1 ? 'y' : 'ies'}` }
+          if (!withdrawn && rows.some(e => textNow.get(String(e?.id ?? '')) !== sharedText(e) && !known(file, e))) {
+            withdrawn = { commit, what: 'a memory no longer shared in that form', withdrawn: true }
+          }
         } else {
           shared ??= new Set((store ? records('engrams.yaml', store) as EngramRecord[] : []).filter(keep).map(e => String(e?.id ?? '')))
           const keepRecord = siblingKeep(shared)
-          const bad = records(file, blob).filter(x => !keepRecord(x) && !known(file, x))
+          const list = records(file, blob)
+          const bad = list.filter(x => !keepRecord(x) && !known(file, x))
           if (bad.length > 0) return { commit, what: `${bad.length} record(s) in ${file} about memories that are not shared` }
+          const keepNow = siblingKeep(idsNow)
+          if (!withdrawn && list.some(x => !keepNow(x) && !known(file, x))) {
+            withdrawn = { commit, what: `a record in ${file} about a memory no longer shared`, withdrawn: true }
+          }
         }
       } catch {
         return { commit, what: `a version of ${file} that cannot be read` }
       }
     }
   }
-  return null
+  return withdrawn
+}
+
+/** What a memory says, without the counters and ratings that move on their own. */
+function sharedText(e: EngramRecord): string {
+  return JSON.stringify(['statement', 'rationale', 'summary', 'source', 'domain', 'tags', 'contraindications', 'dual_coding', 'knowledge_anchors', 'structured_data'].map(k => e?.[k] ?? null))
 }
 
 /**
@@ -1392,7 +1414,10 @@ function startFreshHistory(root: string, tips: ReadonlyMap<string, string>): str
   }
   const tree = git(['write-tree'], root)
   const kept = `plur-history-${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14)}-${old.slice(0, 7)}`
-  const clean = git(['commit-tree', tree, ...(base ? ['-p', base] : []), '-m', 'plur sync: what may be shared'], root)
+  // Nothing left to share beyond what both have: no commit of its own.
+  const clean = base && git(['rev-parse', `${base}^{tree}`], root) === tree
+    ? base
+    : git(['commit-tree', tree, ...(base ? ['-p', base] : []), '-m', 'plur sync: what may be shared'], root)
   git(['branch', '--no-track', kept, old], root)
   git(['update-ref', '-m', 'plur sync --fresh-history', ref, clean, old], root)
   return kept
@@ -1400,7 +1425,8 @@ function startFreshHistory(root: string, tips: ReadonlyMap<string, string>): str
 
 /**
  * Before a push to a shared remote: nothing that may not be shared is in what
- * it would send. With `fresh`, a history that fails is set aside for a clean
+ * it would send. With `fresh`, or when it only holds memories withdrawn since
+ * they were committed, a history that fails is set aside for a clean
  * one. Returns the branch the old history was kept on, if any. Throws a plain
  * error when the remote does not answer.
  */
@@ -1408,7 +1434,10 @@ function assertShareableHistory(root: string, fresh: boolean, remote?: string): 
   const tips = remoteTips(root)
   const found = unshareableCommit(root, tips)
   if (!found) return undefined
-  if (!fresh) throw new SyncSharedHistoryError(root, found.commit, found.what, remote)
+  // Commits whose only fault is a memory withdrawn before they could be pushed
+  // (offline, say) are replaced without asking, and the result says so:
+  // refusing would stop a team's sync after every offline forget.
+  if (!fresh && !found.withdrawn) throw new SyncSharedHistoryError(root, found.commit, found.what, remote)
   const kept = startFreshHistory(root, tips)
   const still = unshareableCommit(root, tips)
   if (still) throw new SyncSharedHistoryError(root, still.commit, still.what, remote)
@@ -1537,7 +1566,7 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
   const aheadAfter = countDiff(root, 'ahead')
   if (aheadAfter > 0) {
     try {
-      if (remoteType === 'shared') assertShareableHistory(root, false)
+      if (remoteType === 'shared') kept = assertShareableHistory(root, false) ?? kept
       push(root, remoteType, false)
     } catch (err) {
       if (err instanceof SyncSharedHistoryError) throw err

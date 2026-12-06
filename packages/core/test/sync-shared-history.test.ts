@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import yaml from 'js-yaml'
@@ -110,6 +110,49 @@ describe('a shared remote never receives private history', () => {
     write(PUBLIC, PRIVATE, e(4, 'CANARY-SECOND public tip'))
     expect(() => sync(dir, undefined, { remoteType: 'shared' })).toThrow(SyncSharedHistoryError)
     expect(git(team, 'for-each-ref')).toBe('')
+  })
+
+  for (const [how, now] of [
+    ['marked private', [{ ...PUBLIC, id: 'ENG-2026-12-06-005', statement: 'CANARY-WITHDRAWN plan', visibility: 'private' }]],
+    ['forgotten', [{ ...PUBLIC, id: 'ENG-2026-12-06-005', statement: 'CANARY-WITHDRAWN plan', status: 'retired' }]],
+    ['forgotten and compacted away', []],
+    ['reworded', [{ ...PUBLIC, id: 'ENG-2026-12-06-005', statement: 'the plan, without the name' }]],
+  ] as Array<[string, unknown[]]>) {
+    it(`a memory committed while public, not pushed (offline), then ${how}: its old text is never pushed`, () => {
+      write(PUBLIC)
+      sync(dir, remote, { remoteType: 'shared' })
+      const shared = git(remote, 'rev-parse', 'HEAD')
+      renameSync(remote, `${remote}.away`)
+      write(PUBLIC, e(5, 'CANARY-WITHDRAWN plan'))
+      episodes('CANARY-EPISODE about ENG-2026-12-06-005')
+      expect(sync(dir, undefined, { remoteType: 'shared' }).push_error).toBeTruthy()
+      expect(git(dir, 'show', 'HEAD:engrams.yaml'), 'precondition: committed here').toContain('CANARY-WITHDRAWN')
+      renameSync(`${remote}.away`, remote)
+
+      write(PUBLIC, ...now, e(4, 'CANARY-SECOND public tip'))
+      if (how !== 'reworded') episodes('nothing to see')
+      const r = sync(dir, undefined, { remoteType: 'shared' })
+      expect(everything()).toContain('CANARY-SECOND')
+      expect(everything()).not.toContain('CANARY-WITHDRAWN')
+      if (how !== 'reworded') expect(everything()).not.toContain('CANARY-EPISODE')
+      expect(git(remote, 'merge-base', shared, 'HEAD'), 'built on what the team already has').toBe(shared)
+      // Not done silently, and nothing is lost here.
+      expect(r.message).toContain('plur-history-')
+      expect(git(dir, 'log', '--branches=plur-history-*', '-p')).toContain('CANARY-WITHDRAWN')
+      expect(sync(dir, undefined, { remoteType: 'shared' }).message).not.toContain('plur-history-')
+    })
+  }
+
+  it('ordinary offline work is pushed as it was committed', () => {
+    write(PUBLIC)
+    sync(dir, remote, { remoteType: 'shared' })
+    renameSync(remote, `${remote}.away`)
+    write(PUBLIC, e(4, 'CANARY-SECOND public tip')); sync(dir, undefined, { remoteType: 'shared' })
+    const offline = git(dir, 'rev-parse', 'HEAD')
+    renameSync(`${remote}.away`, remote)
+    write({ ...PUBLIC, commitment: 'decided' }, e(4, 'CANARY-SECOND public tip'), e(6, 'third tip'))
+    expect(sync(dir, undefined, { remoteType: 'shared' }).message).not.toContain('plur-history-')
+    expect(git(remote, 'merge-base', offline, 'HEAD')).toBe(offline)
   })
 
   it('only the checked branch is pushed, whatever the push settings say', () => {

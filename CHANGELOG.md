@@ -57,7 +57,10 @@
   local git history holds anything that may not be shared, `plur sync` refuses
   to push to a shared remote and names one command: `plur sync <remote>
   --fresh-history` pushes a single clean commit and keeps the old history on
-  a local branch. A personal remote works as before.
+  a local branch. A personal remote works as before. A memory committed while
+  offline and then made private, forgotten or reworded is not pushed in its
+  old form: those waiting commits are replaced by one clean commit, and the
+  result says where the old ones are kept.
 
 ### Owner-only commands
 
