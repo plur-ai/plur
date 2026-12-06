@@ -1,7 +1,7 @@
 import { closestByWords } from '../fts.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import { OWN_READ } from './serve-pass.js'
-import { heldBy } from './write-pass.js'
+import { extensionWriter, heldBy, heldDraft } from './write-pass.js'
 import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'
 import type { LearnAsyncDeps } from '../learn-async.js'
 import { randomUUID } from 'crypto'
@@ -228,8 +228,11 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // `PrimaryStore.findActiveByContentHash`). Only a hit the writer can persist graduates; pack, readonly or
       // remote-cache hits fall through to a new row, noted in history.
       const inferred = context?.claim_class === 'inferred'
+      // An extension repeating a memory is no evidence for it: nothing is credited or widened.
+      const writer = extensionWriter(this)
       // A memory with named readers neither credits nor is credited by anyone else's.
-      const cross = readers ? { hit: null, foreign: null } : await this._crossScopeMatch(statement, allEngrams, scope, { inferred })
+      const match = readers ? { hit: null, foreign: null } : await this._crossScopeMatch(statement, allEngrams, scope, { inferred })
+      const cross = writer ? { hit: null, foreign: null } : match
       if (cross.hit && inferred) return cross.hit
       // `engrams` is empty under delegation, so `_recordCrossScopeRecurrence`
       // takes its secondary-store branch — which is where every match it can
@@ -343,6 +346,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
 
       // Extensions are asked here: after dedup, on the row as it will be
       // stored, and before anything is written. A refusal throws.
+      if (writer) engram = heldDraft(engram, writer)
       if (pass) engram = await pass.ask('learn', engram)
       const held = heldBy(engram)
 
@@ -565,7 +569,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           data: { type: engram.type, scope: engram.scope, source: engram.source, routed_to: 'remote', outbox: true },
         })
         if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, engram.id)
-        this._maybeWriteProvenance(engram.id)
         pass?.committed('learn', engram)
         return engram
       }
@@ -589,7 +592,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         data: { type: engram.type, scope: engram.scope, source: engram.source },
       })
       if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, engram.id)
-      this._maybeWriteProvenance(engram.id)
       pass?.committed('learn', engram)
       return engram
     }, { retryIfLost: true })
@@ -842,7 +844,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           timestamp: now,
           data: { type: engram.type, scope, source: engram.source, held: true },
         })
-        this._maybeWriteProvenance(engram.id)
         pass?.committed('learn', engram)
         return engram
       }, { retryIfLost: true })
@@ -933,7 +934,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           data: { type: localPlaceholder.type, scope, source: localPlaceholder.source, routed_to: 'outbox', error: (err as Error).message },
         })
         if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, localPlaceholder.id)
-        this._maybeWriteProvenance(localPlaceholder.id, localPlaceholder)
         logger.warning(`[plur:outbox] remote write failed for ${localPlaceholder.id}, queued for retry: ${(err as Error).message}`)
         return localPlaceholder
       }
@@ -954,7 +954,6 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         data: { type: serverEngram.type, scope: serverEngram.scope, source: serverEngram.source, routed_to: 'remote' },
       })
       if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, serverEngram.id)
-      this._maybeWriteProvenance(serverEngram.id)
     } catch (err) {
       logger.warning(
         `[plur] engram ${serverEngram.id} was stored remotely but its history record could not be ` +

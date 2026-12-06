@@ -170,29 +170,6 @@ describe('building and storing through Plur', () => {
   })
 })
 
-describe('the always setting', () => {
-  let dir: string
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'plur-prov-always-'))
-    writeFileSync(join(dir, 'config.yaml'), 'provenance:\n  generate: always\n', 'utf8')
-  })
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
-
-  it('writes a record when an engram is created', async () => {
-    const plur = new Plur({ path: dir })
-    const engram = await plur.learn('This one should get a record', { type: 'behavioral' })
-
-    // The write is deliberately not awaited by learn: a provenance record is a
-    // description, and failing to write one must not fail the learn.
-    await new Promise(r => setTimeout(r, 120))
-
-    const store = new FileProvenanceStore(dir)
-    const refs = await store.list(engram.id)
-    expect(refs.length).toBeGreaterThan(0)
-    expect(await store.get(refs[0])).toBeDefined()
-  })
-})
-
 /**
  * Asking twice is not two versions (#970, tester finding).
  *

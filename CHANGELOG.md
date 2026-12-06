@@ -224,8 +224,13 @@
   PLUR's own rule decides last. It cannot stop you forgetting or rating a
   memory. Pack installs and sync do not ask extensions.
 - **A held save is a draft.** It is not loaded automatically, and the save's
-  answer names the extension (`held_by`). A held team save stays on this
-  machine, unsent.
+  answer names the extension (`held_by`). A held team save goes to the team
+  server as a draft when the server takes drafts; otherwise it waits here.
+- **You choose which of an extension's decisions count.** One that can refuse
+  saves or hide memories blocks them while it is not running, for example
+  after an update you have not approved yet. `policies: []` in its entry in
+  `config.yaml` switches its decisions off, or name the ones to keep
+  (`beforeWrite`, `beforeServe`, `filterServed`). Without the setting all count.
 - **Extensions cannot hang PLUR.** Together they get 5 seconds per save and 1
   second per search or injection, and an operation waits at most 5 seconds
   for them to start. Past that, one that decides something refuses; any other
@@ -236,6 +241,43 @@
 - **`plur receipt` names the extensions that acted**, with counts of what each
   refused, held, withheld, added and reordered, and how often it failed.
   `--session <id>` counts one session.
+
+- **Extensions can do work when you ask.** `plur extensions run-jobs` runs
+  their jobs once, for you or your scheduler; PLUR starts none itself.
+  `plur ext <name> <operation>` and the MCP tool `plur_extension` ask one to do
+  something it offers. A job has 10 minutes unless it asks for up to an hour,
+  an operation 10 seconds unless it asks for up to 5 minutes, and an answer
+  may be 64 KB. A model they ask is the command in `PLUR_LLM_CMD`, at most 50
+  calls a day each unless `llm_calls_per_day` says otherwise.
+- **What an extension saves is a draft for your review.** It carries the
+  extension's name and passes the same checks as any save. An extension can
+  change a memory's tags, domain, links and firmness, and its own data on it.
+  It cannot delete, retire, reword, move, pin, lock or share one through PLUR.
+  Reading, saving and model calls each need the permission you approved.
+- **You decide about held drafts.** `plur extensions pending` lists them;
+  `release <id>` and `reject <id>` ask you at your terminal. A released one in
+  a team scope is then sent to the team.
+- **Hints and outcomes.** `--hint key=value` and the MCP argument `hints` pass
+  values to extensions, also from Python (`hints=`). A rating can carry a
+  `payload` for them.
+- **Sessions, labels and checks.** An extension can add text when a session
+  starts and propose up to five drafts when one ends, label a served memory in
+  at most 24 characters, and report its own checks to `plur doctor`
+  and `plur extensions doctor`.
+- **On a team server** PLUR loads no extension from `config.yaml`: a server
+  runs only the ones its own code passes in, and its admin decides which.
+
+### Provenance records
+
+- **A provenance record on every save now needs an extension.** PLUR no
+  longer writes one itself when `config.yaml` says
+  `provenance.generate: always`; the plur-provenance extension does, to the
+  same folder, and it also records changes and forgets.
+  **After upgrading:** if you use `always`, no new records are written until
+  you run `plur extensions add plur-provenance` and
+  `plur extensions approve plur-provenance`. `plur doctor` warns until then.
+  Records you already have are kept, `plur provenance <id> --write` still
+  writes one by hand, and packs still carry theirs.
 
 ### Ratings
 

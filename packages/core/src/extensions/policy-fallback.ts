@@ -7,7 +7,7 @@
  * skipped with a warning. To reverse the decision, make {@link policyStandIn}
  * return null: nothing else decides this.
  */
-import type { ExtensionHooks, HookName, PlurExtension } from './types.js'
+import type { ExtensionHooks, HookName, PlurExtension, PolicyHook } from './types.js'
 
 /** The operations an extension can stop: saving, and serving memories. */
 export interface Polices { write: boolean; serve: boolean }
@@ -20,11 +20,17 @@ export function policesOf(hooks: readonly string[], beforeServeMode: unknown): P
   }
 }
 
-/** The hooks an extension object really registers. */
-export function registeredHooks(extension: PlurExtension): HookName[] {
+/** Is this hook a policy the owner's `policies` list leaves out? */
+export function switchedOff(hook: string, beforeServeMode: unknown, policies: readonly PolicyHook[] | undefined): boolean {
+  const isPolicy = hook === 'beforeWrite' || hook === 'filterServed' || (hook === 'beforeServe' && beforeServeMode === 'policy')
+  return policies !== undefined && isPolicy && !policies.includes(hook as PolicyHook)
+}
+
+/** The hooks an extension object really registers, without the policies switched off. */
+export function registeredHooks(extension: PlurExtension, policies?: readonly PolicyHook[]): HookName[] {
   const hooks = (extension.hooks ?? {}) as Record<string, unknown>
-  const names: HookName[] = ['beforeWrite', 'afterWrite', 'beforeServe', 'rank', 'filterServed', 'afterServe', 'outcome']
-  return names.filter(name => typeof hooks[name] === 'function')
+  const names: HookName[] = ['beforeWrite', 'afterWrite', 'beforeServe', 'rank', 'filterServed', 'afterServe', 'outcome', 'sessionStart', 'sessionEnd']
+  return names.filter(name => typeof hooks[name] === 'function' && !switchedOff(name, extension.beforeServeMode, policies))
 }
 
 /**
@@ -32,11 +38,11 @@ export function registeredHooks(extension: PlurExtension): HookName[] {
  * the missing one polices, naming it and how to switch it off. Null when the
  * missing one polices nothing, so it is only skipped.
  */
-export function policyStandIn(missing: { name: string; version: string; polices: Polices }, why: string): PlurExtension | null {
+export function policyStandIn(missing: { name: string; version: string; polices: Polices; changed?: boolean }, why: string): PlurExtension | null {
   const { name, version, polices } = missing
   if (!polices.write && !polices.serve) return null
   // The way out comes before the cause: a report cuts a long reason at its end.
-  const reason = `extension "${name}" decides this and is not running. To go on without it, run in a terminal: plur extensions disable ${name}. Why it is not running: ${why}`
+  const reason = `extension "${name}" decides this and is not running. ${missing.changed ? `Review and approve it in a terminal: plur extensions approve ${name}. Or go` : 'To go'} on without it${missing.changed ? '' : ', run in a terminal'}: plur extensions disable ${name}. Why it is not running: ${why}`
   const hooks: ExtensionHooks = {}
   if (polices.write) hooks.beforeWrite = () => ({ allow: false, reason })
   if (polices.serve) hooks.beforeServe = () => { throw new Error(reason) }

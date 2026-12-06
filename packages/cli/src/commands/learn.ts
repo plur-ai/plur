@@ -1,5 +1,6 @@
 import { changeWarnings, heldBy } from '@plur-ai/core'
 import { extensionFields } from '../lib/extension-output.js'
+import { hintsOption, takeHint } from '../lib/hints.js'
 import { withLockedConfirmation } from '../lib/locked-confirm.js'
 import { parseReaders, scopeArg } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
@@ -9,7 +10,7 @@ import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../o
  * Flags this command accepts. Anything else is refused rather than silently
  * dropped.
  */
-export const FLAGS_WITH_VALUES = ['--scope', '--type', '--domain', '--source', '--rationale', '--tags', '--visibility', '--readers', '--abstract', '--derived-from', '--knowledge-anchors', '--dual-coding', '--supersedes', '--license', '--claim-class', '--asserted-by', '--body', '--kind', '--outcome']
+export const FLAGS_WITH_VALUES = ['--scope', '--type', '--domain', '--source', '--rationale', '--tags', '--visibility', '--readers', '--abstract', '--derived-from', '--knowledge-anchors', '--dual-coding', '--supersedes', '--license', '--claim-class', '--asserted-by', '--body', '--kind', '--outcome', '--hint']
 
 /**
  * How long `plur learn` waits for a team server before saving to the outbox,
@@ -21,12 +22,13 @@ export const FLAGS = [
   '--scope', '--type', '--domain', '--source', '--rationale', '--tags',
   '--visibility', '--readers', '--abstract', '--derived-from', '--knowledge-anchors',
   '--dual-coding', '--supersedes', '--license', '--claim-class', '--asserted-by',
-  '--body', '--kind', '--outcome',
+  '--body', '--kind', '--outcome', '--hint',
 ]
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
 
+  const hints: Record<string, unknown> = {}
   let statement = ''
   // No hardcoded scope: when --scope is absent the scope key is OMITTED
   // from the LearnContext entirely so it flows through the unscoped-routing logic
@@ -95,6 +97,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       type = v as typeof type; i++
     }
     else if (arg === '--domain' && i + 1 < args.length) { domain = args[++i]; i++ }
+    else if (arg === '--hint') { takeHint(args[++i], hints); i++ }
     else if (arg === '--source' && i + 1 < args.length) { source = args[++i]; i++ }
     else if (arg === '--rationale' && i + 1 < args.length) { rationale = args[++i]; i++ }
     else if (arg === '--tags' && i + 1 < args.length) {
@@ -230,6 +233,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     // PLUR_SESSION_ID lets a wrapping harness thread its own id through;
     // otherwise the run identifies itself as a CLI run.
     session_id: process.env.PLUR_SESSION_ID || `cli:${process.pid}`,
+    ...hintsOption(hints),
   }
 
   // ALWAYS use learnRouted (not learn): learn() stamps _demoted but does NOT do
