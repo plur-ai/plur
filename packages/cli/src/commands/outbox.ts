@@ -20,9 +20,9 @@ function usage(): never {
     '',
     'Writes to a remote scope queue locally when their store cannot be reached.',
     'They also retry automatically on session start and end, and on `plur sync`.',
-    'An entry the store refused in a way retrying cannot fix (401, 403, 404, 422,',
-    'or no writable store for its scope) is marked "needs action" and retried',
-    'automatically at most once a day. Nothing is ever dropped automatically.',
+    'An entry the store refused in a way retrying cannot fix (its key, its scope or',
+    'its content), or with no writable store for its scope, is marked "needs action"',
+    'and retried automatically at most once a day. Nothing is ever dropped automatically.',
   ].join('\n'))
 }
 
@@ -110,6 +110,9 @@ export function formatOutboxText(entries: OutboxEntry[]): string {
     lines.push(`  ${e.id}  →  ${e.target_scope}${e.state === 'needs_action' ? '  [needs action]' : ''}`)
     lines.push(`      queued ${age}, ${e.attempt_count} attempt(s)`
       + (e.last_error ? `, last error: ${e.last_error}` : ''))
+    if (e.host_cooldown_until) {
+      lines.push(`      not attempted${e.last_attempt_at ? ` since ${e.last_attempt_at}` : ''}: its host is cooling down until ${e.host_cooldown_until}`)
+    }
     if (e.state === 'needs_action') {
       lines.push(`      will not deliver: ${e.reason}`)
       if (e.next_retry_at) lines.push(`      next automatic retry after ${e.next_retry_at}`)

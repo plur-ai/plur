@@ -12,6 +12,7 @@ import { PersonalScopeTakenError, registerServerEntry, SignInHeldError, withoutR
 import { IndexedStorage } from '../storage-indexed.js'
 import { classifyStoreDuplicates, removePrimaryStoreEntries } from '../store-duplicates.js'
 import { collapseExpandedStores, identityBaseOf, isSafeScopeName, isServerStoreEntry, safeOrigin, serverEntryIdentities } from '../store-expand.js'
+import { classifyRemoteFailure, isAuthFailure } from '../remote-failure.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
 import { isLoopback } from '../device-sign-in.js'
 import { withLock } from '../file-lock.js'
@@ -863,7 +864,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       ])
     } catch (err) {
       const msg = scrub(err instanceof Error ? err.message : String(err))
-      if (/\b40[13]\b/.test(msg)) {
+      if (isAuthFailure(classifyRemoteFailure(err))) {
         throw new AddRemoteStoreError('auth_rejected', `the server at ${url} rejected the token (${msg})`)
       }
       throw new AddRemoteStoreError('unreachable', `could not verify the token against ${url}: ${msg}`)

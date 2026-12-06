@@ -21,6 +21,19 @@
 
 ### Fixed
 
+- **One bad team save no longer blocks the others.** A 500 counts against that
+  save, not against the server: the rest of the queue is sent, the save is
+  retried with growing pauses, and after five in a row it is shown as needing
+  action. Every refusal of a save's content (400, 409, 410, 413 and the like)
+  now needs action at once instead of being retried for ever. Only a server
+  that cannot be reached, or answers 502, 503 or 504, pauses its queue.
+- **The reason a team save waits comes from the server's status, not from words
+  in its answer.** A refusal whose text happened to contain "401" was reported
+  as a rejected key. A 403 now says to ask for write access.
+- **`plur outbox` no longer shows an old refusal as current.** After the key is
+  replaced it says the refusal is from before the current key, when the save was
+  last tried, and whether the server is still cooling down.
+
 - **`plur verify` no longer accepts an edited history whose hashes were
   removed.** An event with no hash after the chain began is a break
   (`unchained_after_chain`). If an older PLUR wrote to the store, accept those

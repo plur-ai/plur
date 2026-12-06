@@ -8,7 +8,7 @@ import { type GitScopeOutcome } from '../git-origin.js'
 import { Plur } from '../index.js'
 import { isHardPinned } from '../inject.js'
 import { logger } from '../logger.js'
-import { classifyOutboxFailure } from '../outbox-health.js'
+import { classifyOutboxFailure, recordedFailureKind } from '../outbox-health.js'
 import {
     tokenHealthKey
 } from '../remote-recall.js'
@@ -18,7 +18,8 @@ import { type ScopeSource } from '../scope-routing.js'
 import { isSharedScope } from '../scope-util.js'
 import type { SecretMatch } from '../secrets.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
-import { normalizeEndpointUrl, RemoteAbortedError, RemoteHttpError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
+import { classifyRemoteFailure, FAILURE_POLICY, recordFailure, type FailureRecord } from '../remote-failure.js'
+import { normalizeEndpointUrl, RemoteAbortedError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
 import { autoSummary } from '../summary.js'
 import type { TensionPair } from '../tensions.js'
 import type {
@@ -387,9 +388,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                 if (target?.structured_data?._outbox) {
                   target.structured_data._outbox.last_error = (err as Error).message
                   target.structured_data._outbox.attempt_count = 1
-                  // The status, when the remote gave one — it is what
-                  // tells a refusal from a blip.
-                  if (err instanceof RemoteHttpError) target.structured_data._outbox.last_status = err.status
+                  recordFailure(target.structured_data._outbox, classifyRemoteFailure(err))
                   target.structured_data._outbox.last_token_fp = attemptedTokenFp
                 }
                 if (target?.structured_data?._outbox) {
@@ -731,7 +730,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         // Say what happened in words a person can act on: the caller's
         // deadline passed with no answer. Recorded as the outbox's last_error.
         if (inner instanceof RemoteAbortedError && remoteTimeoutMs !== undefined) {
-          throw new Error(`the server did not answer within ${remoteTimeoutMs}ms (unreachable or not responding)`)
+          inner.message = `the server did not answer within ${remoteTimeoutMs}ms (unreachable or not responding)`
         }
         throw inner
       }
@@ -761,15 +760,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
               // (a timeout after the server stored it), the retry is collapsed.
               idempotency_key: writeKey,
               ...(this._remoteOnly ? { remote_only: true, remote_only_folder: this._remoteOnly.folder } : {}),
-              // Recorded so the outbox can be classified without
-              // parsing the message.
-              ...(err instanceof RemoteHttpError ? { last_status: err.status } : {}),
-              // Flag auth failures distinctly so the queue isn't read as a
-              // transient network blip — a 401/403 means the token needs reauth,
-              // and surfacing it (session_start/doctor) is the actionable signal.
-              auth_failed: /\b40[13]\b/.test((err as Error).message),
             },
           }
+          recordFailure((localPlaceholder as any).structured_data._outbox, classifyRemoteFailure(err))
         } else {
           logger.warning(`[plur:learnRouted] no writable store for scope=${scope} — saving locally without outbox marker`)
         }
@@ -910,15 +903,17 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
 
   _outboxReason(engram: Engram): { reason: string; reason_code: OutboxReasonCode } {
     const ob = (engram as any).structured_data?._outbox as
-      { target_scope?: string; last_status?: number; last_error?: string; auth_failed?: boolean } | undefined
+      ({ target_scope?: string; last_error?: string } & FailureRecord) | undefined
     const scope = ob?.target_scope ?? engram.scope
     const desktop = this._remedyHost === 'claude-desktop'
     const v = classifyOutboxFailure({
       host: this._remedyHost,
-      last_status: ob?.last_status, last_error: ob?.last_error, scope,
+      last_status: ob?.last_status, last_failure: ob?.last_failure, write_failures: ob?.write_failures,
+      last_error: ob?.last_error, scope,
       has_store: (this.config.stores ?? []).some(s => !!s.url && s.scope === scope && s.readonly !== true),
     })
     const status = ob?.last_status
+    const kind = ob ? recordedFailureKind(ob) : undefined
     const queued = `Saved on this machine and queued for ${scope}`
     const retried = desktop
       ? 'It is retried at the next session start; restarting Claude Desktop starts one.'
@@ -930,23 +925,24 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         reason: `${queued}: ${tokenEnvUnsetMessage(unsetVar, scope)}; then run \`plur outbox --flush\`.`,
       }
     }
-    if (v.state === 'needs_action' && (status === 401 || status === 403 || ob?.auth_failed === true)) {
-      return {
-        reason_code: 'auth_rejected',
-        reason: desktop
-          ? `${queued}: the server rejected the key${status ? ` (HTTP ${status})` : ''} — it is expired, revoked or lacks write access. ` +
-            `Put a working key in the PLUR extension's settings, then restart Claude Desktop; the next session start sends it.`
-          : `${queued}: the store rejected the token${status ? ` (HTTP ${status})` : ''} — it is expired, revoked or lacks write access. ` +
-            `Check it with \`plur login --status\`, refresh the token for ${scope} in config.yaml, then run \`plur outbox --flush\`.`,
-      }
-    }
     if (v.state === 'needs_action' && v.reason?.startsWith('no writable store')) {
       return { reason_code: 'no_store', reason: `${queued}: ${v.reason}. ${v.next_step ?? ''}`.trim() }
     }
-    if (v.state === 'needs_action' || (typeof status === 'number' && status >= 400)) {
+    if (kind === 'auth') {
       return {
-        reason_code: 'server_error',
-        reason: `${queued}: ${v.reason ?? `the store answered HTTP ${status}`}.${v.next_step ? ` Next: ${v.next_step}.` : ` ${retried}`}`,
+        reason_code: 'auth_rejected',
+        reason: desktop
+          ? `${queued}: the server rejected the key${status ? ` (HTTP ${status})` : ''} — it is expired or revoked. ` +
+            `Put a working key in the PLUR extension's settings, then restart Claude Desktop; the next session start sends it.`
+          : `${queued}: the store rejected the token${status ? ` (HTTP ${status})` : ''} — it is expired or revoked. ` +
+            `Check it with \`plur login --status\`, refresh the token for ${scope} in config.yaml, then run \`plur outbox --flush\`.`,
+      }
+    }
+    const reason_code = kind === undefined ? 'unreachable' : FAILURE_POLICY[kind].reason_code
+    if (v.state === 'needs_action' || reason_code !== 'unreachable') {
+      return {
+        reason_code,
+        reason: `${queued}: ${v.reason ?? (status !== undefined ? `the store answered HTTP ${status}` : `the store's answer could not be used (${ob?.last_error ?? ''})`)}.${v.next_step ? ` Next: ${v.next_step}.` : ` ${retried}`}`,
       }
     }
     return {

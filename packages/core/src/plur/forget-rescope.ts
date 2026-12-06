@@ -3,7 +3,8 @@ import { computeContentHash } from '../content-hash.js'
 import { Plur } from '../index.js'
 import type { RescopeApplyResult, RescopePlan, RescopePlanItem } from './types.js'
 import { logger } from '../logger.js'
-import { NEEDS_ACTION_STATUSES } from '../outbox-health.js'
+import { classifyOutboxFailure } from '../outbox-health.js'
+import { classifyRemoteFailure, isAuthFailure } from '../remote-failure.js'
 import type { Engram } from '../schemas/engram.js'
 import { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, STORELESS_SCOPE_FAMILIES } from '../scope-target.js'
 import { isSharedScope } from '../scope-util.js'
@@ -590,7 +591,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           continue
         }
         if (sd?._demoted && !sd._outbox) results.set(id, { id, outcome: 'demoted_secret' })
-        else if (sd?._outbox) results.set(id, { id, outcome: NEEDS_ACTION_STATUSES.has(sd._outbox.last_status) ? 'failed' : 'queued' })
+        else if (sd?._outbox) results.set(id, { id, outcome: classifyOutboxFailure(sd._outbox).state === 'needs_action' ? 'failed' : 'queued' })
         else results.set(id, { id, outcome: 'failed', error: 'Delivery was not confirmed; the local row changed during upload' })
       }
     }
@@ -775,7 +776,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         // as it was. Deliberately NO outbox fallback: an explicit move reports
         // failure instead of becoming a maybe-later.
         const msg = (err as Error).message
-        const authHint = /\b40[13]\b/.test(msg)
+        const authHint = isAuthFailure(classifyRemoteFailure(err))
           ? ' The store token was refused (401/403) — re-authenticate and retry.'
           : ''
         return {

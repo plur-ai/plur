@@ -187,10 +187,35 @@ export class PrivateEngramNotSentError extends Error {
  */
 export class RemoteHttpError extends Error {
   readonly status: number
-  constructor(status: number, message: string, readonly code?: 'scope_lookup_failed') {
+  /**
+   * @param code the body's own `error` code, read before the body was shortened for display.
+   * @param existingId on a 409: the id the server says it already stored this write under.
+   */
+  constructor(status: number, message: string, readonly code?: string, readonly existingId?: string) {
     super(message)
     this.name = 'RemoteHttpError'
     this.status = status
+  }
+}
+
+/** The server answered 2xx with an unusable answer (an invalid id). */
+export class RemoteProtocolError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'RemoteProtocolError'
+  }
+}
+
+/**
+ * The request could not be built on this machine (a key or address with
+ * characters HTTP does not allow), so nothing was sent and it says nothing
+ * about the host. The platform's own message quotes the header value, which is
+ * the key, so it is left out.
+ */
+export class RemoteRequestError extends Error {
+  constructor(url: string) {
+    super(`the request to ${safeOrigin(url)} could not be built: the configured key or address has characters HTTP does not allow`)
+    this.name = 'RemoteRequestError'
   }
 }
 
@@ -293,6 +318,25 @@ interface BoundedResponse {
   readonly status: number
   readonly json?: unknown
   readonly text?: string
+  /** A non-2xx body's `error` code and `id`, read from the raw body. */
+  readonly code?: string
+  readonly errorId?: string
+}
+
+/** A server-assigned engram id this client accepts. */
+function isServerId(id: unknown): id is string {
+  return typeof id === 'string' && id.length > 0 && id.length <= 128 && /^[\w:./-]+$/.test(id)
+}
+
+/** The machine-readable part of an error body: parsed whole, not from the shortened display text. */
+function errorBodyFields(raw: string | null): { code?: string; errorId?: string } {
+  let body: unknown
+  try { body = JSON.parse(raw ?? '') } catch { return {} }
+  if (!isPlainObject(body)) return {}
+  return {
+    ...(typeof body.error === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(body.error) ? { code: body.error } : {}),
+    ...(isServerId(body.id) ? { errorId: body.id } : {}),
+  }
 }
 
 /**
@@ -527,7 +571,7 @@ export class RemoteStore {
     // security audit 2026-11-06: the caller's token is redacted from every error body, before truncation
     if (!res.ok) {
       const text = await readBodyCapped(res, MAX_REMOTE_STORE_RESPONSE_BYTES).catch(() => '')
-      return { ok: false, status: res.status, text: sanitiseResponseBody(redactToken(text ?? '(error body too large)', this.token)) }
+      return { ok: false, status: res.status, text: sanitiseResponseBody(redactToken(text ?? '(error body too large)', this.token)), ...errorBodyFields(text) }
     }
     const body = await readJsonCapped(res, MAX_REMOTE_STORE_RESPONSE_BYTES).catch(() => ({ json: undefined }))
     if (body === null) throw new Error(`remote response from ${safeOrigin(res.url || 'remote')} is too large (over ${MAX_REMOTE_STORE_RESPONSE_BYTES} bytes); refused`)
@@ -559,6 +603,9 @@ export class RemoteStore {
     // breaker's recovery check: on success the next failure window starts
     // clean; on failure the mark is refreshed.
     const ctrl = new AbortController()
+    // A request that does not build is this machine's problem. Found here,
+    // ahead of the fetch whose failures mark the host down.
+    try { new Request(url, init) } catch { throw new RemoteRequestError(url) }
     const timer = setTimeout(() => ctrl.abort(), LOAD_FETCH_TIMEOUT_MS)
     const timedOut = () => callerSignal?.aborted
       ? new RemoteAbortedError(url)
@@ -707,14 +754,13 @@ export class RemoteStore {
    * scope set plus `scopes_status`, `scope_metadata_status`, `gitlab_host`,
    * `project_paths` and `key_expires_at`, validated at this trust boundary.
    * Scope-independent (keyed on the token alone).
-   * Throws {@link RemoteHttpError} on non-2xx; keeps the `Remote /me failed: <status>`
-   * message so callers' `/\b40[13]\b/` auth-expired checks still match.
+   * Throws {@link RemoteHttpError} on non-2xx; callers classify it by status.
    */
   async me(signal?: AbortSignal): Promise<MeResponse> {
     const r = await this.fetchBounded(`${this.apiBase}/me`, { headers: this.headers() }, this.readBounded, signal)
     if (!r.ok) {
-      let code: 'scope_lookup_failed' | undefined
-      try { if (r.status === 503 && JSON.parse(r.text ?? '').error === 'scope_lookup_failed') code = 'scope_lookup_failed' } catch { /* generic errors are not authentication evidence */ }
+      // Only a 503 with this code is evidence that the key was accepted.
+      const code = r.code === 'scope_lookup_failed' && r.status !== 503 ? undefined : r.code
       throw new RemoteHttpError(r.status, `Remote /me failed: ${r.status} ${r.text}`, code)
     }
     // A 200 whose JSON body is not an object (a string, number, array or null) is
@@ -1090,16 +1136,16 @@ export class RemoteStore {
       }),
       body,
     }, this.readBounded, opts?.signal)
-    if (!r.ok) throw new RemoteHttpError(r.status, `Remote store append failed: ${r.status} ${r.text}`)
+    if (!r.ok) throw new RemoteHttpError(r.status, `Remote store append failed: ${r.status} ${r.text}`, r.code, r.errorId)
     const data = (r.json ?? {}) as { id?: unknown; review_required?: unknown; deduplicated?: unknown }
     // Validate the server-assigned id's SHAPE, not just truthiness. It
     // becomes this engram's id (cached, rendered, used as a key), so a non-string,
     // empty, over-long, or control-char-bearing id from a buggy/hostile endpoint
     // must be rejected rather than trusted.
     const id = data.id
-    if (typeof id !== 'string' || id.length === 0 || id.length > 128 || !/^[\w:./-]+$/.test(id)) {
+    if (!isServerId(id)) {
       const shown = typeof id === 'string' ? `"${id.slice(0, 64).replace(/[^\w:./-]/g, '?')}"` : typeof id
-      throw new Error(`Remote store append: server returned an invalid id (${shown})`)
+      throw new RemoteProtocolError(`Remote store append: server returned an invalid id (${shown})`)
     }
     // Optimistic cache insert: the POST succeeded so the server
     // has the engram. Insert with the server-assigned id so the very next
@@ -1222,7 +1268,7 @@ export class RemoteStore {
     }, this.readBounded)
     if (r.ok) { this.cache = null; return 'removed' }
     if (r.status === 404 || r.status === 410) return 'absent'
-    throw new Error(`Remote delete failed: ${r.status} ${r.text}`)
+    throw new RemoteHttpError(r.status, `Remote delete failed: ${r.status} ${r.text}`)
   }
 
   /** Remove → DELETE /api/v1/engrams/:id (server soft-retires). */

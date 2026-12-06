@@ -4,8 +4,9 @@ import { hostname } from 'os'
 import { basename, dirname, join } from 'path'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
-import { classifyOutboxFailure, credentialChanged, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxState, type OutboxSummary } from '../outbox-health.js'
+import { classifyOutboxFailure, credentialChanged, NEEDS_ACTION_RETRY_MS, OUTBOX_CLAIM_ERROR_PREFIX, recordedFailureKind, summarizeOutbox, type OutboxState, type OutboxSummary } from '../outbox-health.js'
 import { orderBySupersedes } from '../outbox-order.js'
+import { classifyRemoteFailure, FAILURE_POLICY, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import {
@@ -15,7 +16,7 @@ import {
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
-import { normalizeEndpointUrl, RemoteAbortedError, RemoteHttpError } from '../store/remote-store.js'
+import { normalizeEndpointUrl, safeOrigin } from '../store/remote-store.js'
 import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import { withLock } from '../file-lock.js'
 import { getSyncStatus, sync as gitSync, type SyncRemoteType, type SyncResult, type SyncStatus } from '../sync.js'
@@ -147,10 +148,14 @@ export interface OutboxMethods {
     last_error?: string
     /** HTTP status of the last failed push, when the remote gave one. */
     last_status?: number
+    /** When it was last sent; absent before the first attempt. */
+    last_attempt_at?: string
+    /** Set while its host is in cool-down: a flush skips the entry until then. */
+    host_cooldown_until?: string
     age_days: number
     /**
      * `retrying` — the next flush may succeed; `needs_action` — it
-     * cannot (401/403/404/422, a write refusal, no writable store).
+     * cannot (a refused key, scope or content, or no writable store).
      */
     state: OutboxState
     /** One line, `needs_action` only: why retrying will not help. */
@@ -182,6 +187,10 @@ export interface OutboxMethods {
   /** @internal */
   _hasWritableStoreFor(scope: string): boolean
 
+  /** The store entry the flush would push this scope's writes to. */
+  /** @internal */
+  _writableStoreFor(scope: string): StoreEntry | undefined
+
   /**
    * When an automatic flush may next dial a `needs_action` entry:
    * one attempt per NEEDS_ACTION_RETRY_MS, counted from the last attempt.
@@ -198,7 +207,7 @@ export interface OutboxMethods {
    *   strike against the host. The merge-back afterwards always runs to completion.
    * - Retries are safe by the idempotency key: a UUID persisted on the row BEFORE the first POST and sent every
    *   time (docs/remote-store-contract.md). Each entry is claimed before push; claims are released when the flush ends.
-   * - `skipped`: host circuit breaker open. `held`: `needs_action` entries (401/403/404/422, write refusal) retried at
+   * - `skipped`: host circuit breaker open. `held`: `needs_action` entries (see remote-failure.ts) retried at
    *   most once per NEEDS_ACTION_RETRY_MS unless `force: true`. Nothing is dropped or rescoped for `needs_action`.
    * - A queued row whose stored visibility is `private` is never pushed: it is reported in `expired_warnings`,
    *   counted in `failed`, and left queued and unchanged. `includePrivate: true` is the caller's explicit choice
@@ -504,10 +513,14 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     last_error?: string
     /** HTTP status of the last failed push, when the remote gave one. */
     last_status?: number
+    /** When it was last sent; absent before the first attempt. */
+    last_attempt_at?: string
+    /** Set while its host is in cool-down: a flush skips the entry until then. */
+    host_cooldown_until?: string
     age_days: number
     /**
      * `retrying` — the next flush may succeed; `needs_action` — it
-     * cannot (401/403/404/422, a write refusal, no writable store).
+     * cannot (a refused key, scope or content, or no writable store).
      */
     state: OutboxState
     /** One line, `needs_action` only: why retrying will not help. */
@@ -528,20 +541,44 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     const out = []
     type Entry = {
       target_scope?: string; queued_at?: string; attempt_count?: number; last_error?: string
-      last_status?: unknown; last_attempt?: string
+      last_attempt?: string; last_token_fp?: string; target_url?: string
+    } & FailureRecord
+    const cooldownOf = (scope: string): number | undefined => {
+      const store = this._writableStoreFor(scope)
+      if (!store?.url) return undefined
+      const c = isHostInCooldown(store.url, now, this.remoteHealthStatePath(), store.token)
+      return c.inCooldown ? c.until : undefined
     }
     const toEntry = (id: string, kind: 'push' | 'retire', ob: Entry) => {
       const queued_at = typeof ob.queued_at === 'string' ? ob.queued_at : ''
       const queuedMs = queued_at ? Date.parse(queued_at) : NaN
       const target_scope = ob.target_scope ?? '(unknown)'
       const last_status = typeof ob.last_status === 'number' ? ob.last_status : undefined
-      const verdict = classifyOutboxFailure({
+      let verdict = classifyOutboxFailure({
         host: this._remedyHost,
         last_status,
+        last_failure: ob.last_failure,
+        write_failures: ob.write_failures,
         last_error: ob.last_error,
         has_store: this._hasWritableStoreFor(target_scope),
         scope: target_scope,
       })
+      const attempted = (ob.attempt_count ?? 0) > 0 && ob.last_attempt ? ob.last_attempt : undefined
+      const cooldown = cooldownOf(target_scope)
+      // A refused key that has been replaced since is history, not the state of
+      // this entry: the next flush sends it (#1505).
+      const failure = recordedFailureKind(ob)
+      const token = this._writableStoreFor(target_scope)?.token
+      if (verdict.state === 'needs_action' && this._hasWritableStoreFor(target_scope)
+        && failure !== undefined && FAILURE_POLICY[failure].reason_code === 'auth_rejected'
+        && credentialChanged(ob.last_token_fp, token ? tokenHealthKey(token) : undefined)) {
+        verdict = {
+          state: 'retrying',
+          reason: `the refusal${last_status !== undefined ? ` (${last_status})` : ''} is from before the current key, and it has not been sent with the current one`
+            + (cooldown !== undefined ? ': the host is cooling down after failed requests' : ''),
+          next_step: cooldown !== undefined ? 'wait for the cool-down to end; the next flush sends it' : 'the next flush sends it',
+        }
+      }
       const nextRetry = verdict.state === 'needs_action' ? this._needsActionRetryAt(ob) : undefined
       return {
         id,
@@ -551,6 +588,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         attempt_count: typeof ob.attempt_count === 'number' ? ob.attempt_count : 0,
         ...(ob.last_error ? { last_error: ob.last_error } : {}),
         ...(last_status !== undefined ? { last_status } : {}),
+        ...(attempted ? { last_attempt_at: attempted } : {}),
+        ...(cooldown !== undefined ? { host_cooldown_until: new Date(cooldown).toISOString() } : {}),
         state: verdict.state,
         ...(verdict.reason ? { reason: verdict.reason } : {}),
         ...(verdict.next_step ? { next_step: verdict.next_step } : {}),
@@ -605,6 +644,10 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
 
   _hasWritableStoreFor(scope: string): boolean {
     return urlGroupsForScope(scope, this.config.stores ?? []).some(g => g.some(s => !s.readonly))
+  },
+
+  _writableStoreFor(scope: string): StoreEntry | undefined {
+    return (this.config.stores ?? []).find(s => s.url && s.scope === scope && !s.readonly)
   },
 
   _needsActionRetryAt(ob: { last_attempt?: string }): number | undefined {
@@ -671,18 +714,19 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     let metadataDirty = false
     /** Warn once per host, not once per queued engram. */
     const cooldownSkippedHosts = new Set<string>()
+    /** Servers and keys that answered 429 during this flush: the rest of their queue waits for the next one. */
+    const rateLimited = new Set<string>()
+    const credentialKey = (s: StoreEntry): string => `${normalizeEndpointUrl(s.url!)}\u0000${s.token ?? ''}`
     const expired_warnings: string[] = []
     const TTL_MS = 7 * 24 * 60 * 60 * 1000
     let now = new Date()
     type OutboxEntry = {
       target_url: string; target_scope: string; queued_at: string
       last_attempt: string; attempt_count: number; last_error: string
-      /** HTTP status of the last failed push. */
-      last_status?: number
       last_token_fp?: string
       /** Unique per logical write, stable across its retries. */
       idempotency_key?: string
-    }
+    } & FailureRecord
     /**
      * Back off an entry the store has already refused in a way a retry
      * cannot fix. Nothing about it changes; it is only not dialled. `force` —
@@ -690,14 +734,17 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
      */
     const heldBack = (outbox: OutboxEntry, currentToken?: string): boolean => {
       if (force) return false
-      const status = typeof outbox.last_status === 'number' ? outbox.last_status : statusFromErrorText(outbox.last_error)
-      if ((status === 401 || status === 403) &&
+      const kind = recordedFailureKind(outbox)
+      if (kind === undefined) return false
+      if (FAILURE_POLICY[kind].reason_code === 'auth_rejected' &&
         credentialChanged(outbox.last_token_fp, currentToken ? tokenHealthKey(currentToken) : undefined)) return false
       const verdict = classifyOutboxFailure({
-        last_status: typeof outbox.last_status === 'number' ? outbox.last_status : undefined,
+        last_status: outbox.last_status, last_failure: outbox.last_failure, write_failures: outbox.write_failures,
         last_error: outbox.last_error,
       })
-      const retryAt = verdict.state === 'needs_action' ? this._needsActionRetryAt(outbox) : undefined
+      const retryAt = verdict.state === 'needs_action' ? this._needsActionRetryAt(outbox)
+        // A write the server keeps failing on is retried with growing pauses.
+        : FAILURE_POLICY[kind].perWrite ? Date.parse(outbox.last_attempt) + perWriteBackoffMs(outbox.write_failures ?? 0) : undefined
       return retryAt !== undefined && retryAt > now.getTime()
     }
     const warnIfOld = (engram: Engram, outbox: OutboxEntry): void => {
@@ -766,9 +813,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         }
       }
       // Resolve the remote driver from current config (tokens are never stored in the outbox).
-      const storeEntry = (this.config.stores ?? []).find(
-        s => s.url && s.scope === outbox.target_scope && !s.readonly
-      )
+      const storeEntry = this._writableStoreFor(outbox.target_scope)
       if (!storeEntry) {
         return { skip: 'failed', warning: `${engram.id}: no matching remote store for scope ${outbox.target_scope}` }
       }
@@ -778,6 +823,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       const healthPath = this.remoteHealthStatePath()
       // Per credential: a 429 on another token for
       // this url does not park this one.
+      if (rateLimited.has(credentialKey(storeEntry))) return { skip: 'skipped' }
       const cooldown = isHostInCooldown(storeEntry.url!, Date.now(), healthPath, storeEntry.token)
       if (cooldown.inCooldown) {
         if (cooldownSkippedHosts.has(normalizeEndpointUrl(storeEntry.url!))) return { skip: 'skipped' }
@@ -796,7 +842,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       if (r.skip === 'failed') failed++
       else skipped++
     }
-    type RetireEntry = { target_url: string; target_scope: string; server_id: string; queued_at: string; last_attempt: string; attempt_count: number; last_error: string }
+    type RetireEntry = { target_url: string; target_scope: string; server_id: string; queued_at: string; last_attempt: string; attempt_count: number; last_error: string } & FailureRecord
     const retireStoreFor = (entry: RetireEntry): StoreEntry | undefined => (this.config.stores ?? []).find(
       s => s.url && s.scope === entry.target_scope && normalizeEndpointUrl(s.url) === normalizeEndpointUrl(entry.target_url),
     )
@@ -948,6 +994,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
           serverId: entry.server_id,
           next: { ...entry, last_attempt: now.toISOString(), attempt_count: (entry.attempt_count ?? 0) + 1, last_error: (err as Error).message },
         })
+        recordFailure(retireOutcome.get(row.id)!.next!, classifyRemoteFailure(err))
         failed++
         logger.warning(`[plur:outbox] retiring remote copy ${entry.server_id} of ${row.id} failed: ${(err as Error).message}`)
       }
@@ -1178,36 +1225,29 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         // shows it, and retried on the next flush with the same key.
         // A remote timeout or any other error takes the ordinary failure
         // path below and is retried the same way.
-        if (err instanceof RemoteAbortedError) {
-          outbox.last_token_fp = attemptedTokenFp
-          outbox.last_attempt = now.toISOString()
-          outbox.attempt_count += 1
+        const failure = classifyRemoteFailure(err)
+        outbox.last_token_fp = attemptedTokenFp
+        outbox.last_attempt = now.toISOString()
+        outbox.attempt_count += 1
+        // Replaces what the attempt before left: an older 403 must not keep
+        // classifying an entry whose last attempt got no answer.
+        recordFailure(outbox, failure)
+        if (failure.kind === 'cut') {
           outbox.last_error = 'cut at the flush time budget before the remote answered — retried on the next flush'
-          // This attempt got no status; an older 403 must not keep
-          // classifying the entry as needs_action.
-          delete outbox.last_status
           metadataDirty = true
           deferred++
           logger.warning(`[plur:outbox] ${engram.id}: flush budget ran out mid-push — left queued for retry`)
           continue
         }
-        outbox.last_attempt = now.toISOString()
-        outbox.attempt_count += 1
         outbox.last_error = (err as Error).message
-        outbox.last_token_fp = attemptedTokenFp
-        // The status when the remote gave one; cleared when it did not,
-        // so a stale 403 cannot outlive a later network failure.
-        if (err instanceof RemoteHttpError) outbox.last_status = err.status
-        else delete outbox.last_status
-        // A write failure counts toward the same breaker, so a host that only
-        // ever fails on writes still opens one.
-        //
-        // Except a refusal (401/403/404/422): the host answered that the
-        // REQUEST was wrong, and counting it would let a few refused writes to
-        // one scope open the breaker for every scope on the host. It neither
-        // counts nor resets. Network errors, timeouts and 5xx still count.
-        const refused = err instanceof RemoteHttpError && NEEDS_ACTION_STATUSES.has(err.status)
-        if (!refused) recordWriteOutcome(storeEntry.url!, false, Date.now(), this.remoteHealthStatePath())
+        if (failure.status === 429) {
+          rateLimited.add(credentialKey(storeEntry))
+          expired_warnings.push(`${safeOrigin(storeEntry.url!)}: rate-limited — the rest of its queue waits for the next flush.`)
+        }
+        // Only evidence that the HOST is down counts toward the breaker both
+        // legs share. A refusal, or a 500 on one write's content, neither
+        // counts nor resets: counting it would block every scope on the host.
+        if (FAILURE_POLICY[failure.kind].breaker) recordWriteOutcome(storeEntry.url!, false, Date.now(), this.remoteHealthStatePath())
         failed++
         logger.warning(`[plur:outbox] retry failed for ${engram.id}: ${(err as Error).message}`)
       }
