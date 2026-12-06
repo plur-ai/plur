@@ -28,6 +28,32 @@
   event carries a hash answers "cannot verify".
 - **One forget removes a memory however many times it was saved**, through
   Claw's `/forget`, `claw forget` and the dsh `plur_forget` tool too.
+- **Every command PLUR prints for you or your agent to run is quoted by one
+  rule, and a value that cannot be quoted safely gets no command.** The folder
+  question, `plur trust`, `plur folders set … --on` and `plur folders repair`
+  were each quoted by their own copy of the code. They now share one, and the
+  message says in words what to do by hand when there is no safe command.
+  - On macOS and Linux a folder whose name holds a single quote (straight or
+    curly, such as `O'Brien`) is no longer offered a copy-paste command. The
+    quoting sh needs for it runs something else in PowerShell, and PLUR cannot
+    tell which shell an agent uses (#1498). Set such a folder by hand:
+    `plur folders set <folder> --on` from your own terminal.
+  - On Windows a folder on a network path (`\\server\share\…`) is no longer
+    offered a command either: Git Bash, which Claude Code uses there, turns
+    the two leading backslashes into one, so `plur` would be handed another
+    folder.
+  - The team scope the folder question suggests is quoted like the folder,
+    and a configured scope that is not a valid scope name is never offered or
+    shown (#1548).
+  - The notice about ignored remote settings in an untrusted `.plur.yaml`, and
+    the MCP server's "PLUR is off here" and "not now" answers, show the folder
+    as quoted, escaped text. A folder name can no longer add a line of its own
+    to what the model reads (#1497, #1546). The MCP `folder` field gives the
+    escaped form for a path that holds a line-break, text-direction or
+    zero-width character.
+  - `@plur-ai/core/shell` exports the functions (`shellArg`, `plurCommand`,
+    `escapedText`). `folderQuoted` is removed from `@plur-ai/core`; use
+    `shellArg`, which returns null instead of a best-effort string.
 
 ### Changes
 
