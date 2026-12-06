@@ -64,6 +64,12 @@ describe('folderSetOnCommand and folderRepairCommand', () => {
     expect(folderSetOnCommand(`C:/w/it's here`, DEFAULT_STORE, 'win32')).toBe(`plur folders set "C:/w/it's here" --on`)
   })
 
+  it('a Windows network path gets no command: Git Bash would hand plur another folder', () => {
+    expect(folderSetOnCommand('\\\\server\\share\\proj', DEFAULT_STORE, 'win32')).toBeNull()
+    expect(trustCommand('\\\\server\\share\\proj', undefined, 'win32')).toBeNull()
+    expect(folderSetOnCommand('C:\\w\\proj', DEFAULT_STORE, 'win32')).toBe('plur folders set "C:\\w\\proj" --on')
+  })
+
   it('keeps the folder map rule on top of the shell rules: a pattern character gets no command', () => {
     expect(plurCommand(['folders', 'set', '/w/x*', '--on'], { platform: 'linux' })).toBe(`plur folders set '/w/x*' --on`)
     expect(folderSetOnCommand('/w/x*', DEFAULT_STORE, 'linux')).toBeNull()

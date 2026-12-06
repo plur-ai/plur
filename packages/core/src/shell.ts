@@ -59,6 +59,13 @@ const POSIX_QUOTE = /['\u2018-\u201b]/
 const BARE = /^[A-Za-z0-9_./:-]+$/
 
 /**
+ * The same for the Windows shells (cmd, PowerShell, Git Bash), which read `~`
+ * specially only at the start of a word: an 8.3 short name
+ * (`C:/Users/JOHNW~1/.plur`) is bare there.
+ */
+const BARE_WIN32 = /^[A-Za-z0-9_./:-][A-Za-z0-9_./:~-]*$/
+
+/**
  * A scope as PLUR writes it: `global`, or `<kind>:<name>` with a bounded name
  * of letters, digits and `. _ @ / : -`. No space, quote, `$` or control
  * character fits, so a scope that passes cannot carry shell syntax.
@@ -77,6 +84,8 @@ export type ShellArgProblem =
   | 'shell'
   /** Windows: a trailing backslash, which escapes the closing quote. */
   | 'backslash'
+  /** Windows: two backslashes in a row (a network path), which Git Bash reads as one. */
+  | 'double-backslash'
   /** POSIX, shell unknown: a straight or curly single quote. */
   | 'quote'
 
@@ -105,6 +114,9 @@ export function shellArgProblem(
     // `"C:\"`: under the Windows argv rules the trailing backslash escapes the
     // closing quote, so the value reaches the program wrong.
     if (value.endsWith('\\')) return 'backslash'
+    // `"\\server\share"`: inside double quotes bash turns `\\` into `\`, so in
+    // Git Bash the program would get another path (`\server\share`).
+    if (value.includes('\\\\')) return 'double-backslash'
     return null
   }
   if (opts.shell !== 'sh' && POSIX_QUOTE.test(value)) return 'quote'
@@ -121,9 +133,9 @@ export function isDisplaySafeText(text: string): boolean {
   return !LINE_UNSAFE.test(text) && !INVISIBLE.test(text)
 }
 
-/** True when `value` needs no quoting in any supported shell. */
-export function isBareShellWord(value: string): boolean {
-  return BARE.test(value)
+/** True when `value` needs no quoting in any shell `platform` has. */
+export function isBareShellWord(value: string, platform: NodeJS.Platform = process.platform): boolean {
+  return (platform === 'win32' ? BARE_WIN32 : BARE).test(value)
 }
 
 /**
@@ -137,7 +149,7 @@ export function isBareShellWord(value: string): boolean {
  */
 export function shellArg(value: string, platform: NodeJS.Platform = process.platform, opts: ShellOptions = {}): string | null {
   if (shellArgProblem(value, platform, opts) !== null) return null
-  if (BARE.test(value)) return value
+  if (isBareShellWord(value, platform)) return value
   if (platform === 'win32') return `"${value}"`
   // Only a known sh gets here with a quote in the value.
   return `'${value.replace(/'/g, `'\\''`)}'`

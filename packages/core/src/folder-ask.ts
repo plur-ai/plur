@@ -327,6 +327,7 @@ const UNOFFERABLE_REASON: Record<Unofferable, string> = {
   invisible: 'its path holds an invisible or text-direction character, so it can display as something other than what it is.',
   shell: 'its path holds $, `, %, !, " or a curly double quote, which a Windows shell can expand inside the offered command.',
   backslash: 'its path ends in a backslash, which ends the quoted argument early on Windows.',
+  'double-backslash': 'its path holds two backslashes in a row (a network path), which Git Bash reads as one.',
   pattern: 'its path holds *, ? or [, which a folder rule would read as a pattern covering other folders too.',
 }
 

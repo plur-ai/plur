@@ -63,6 +63,8 @@ const TABLE: Row[] = [
   ['nothing at all', '', null, '=', null],
   ['a path ending in a backslash', 'C:\\dir\\', `'C:\\dir\\'`, '=', null],
   ['a Windows path', 'C:\\Users\\x\\proj', `'C:\\Users\\x\\proj'`, '=', `"C:\\Users\\x\\proj"`],
+  ['a network path (two backslashes in a row)', '\\\\server\\share\\proj', `'\\\\server\\share\\proj'`, '=', null],
+  ['a tilde inside a word (an 8.3 short name with forward slashes)', 'C:/Users/JOHNW~1/.plur', `'C:/Users/JOHNW~1/.plur'`, '=', 'C:/Users/JOHNW~1/.plur'],
   ['an 8.3 short name with a parenthesis', 'C:\\Users\\JOHN(W~1', `'C:\\Users\\JOHN(W~1'`, '=', `"C:\\Users\\JOHN(W~1"`],
   ['an 8.3 short name with a single quote', `C:\\Users\\O'BRIE~1`, null, `'C:\\Users\\O'\\''BRIE~1'`, `"C:\\Users\\O'BRIE~1"`],
   ['an 8.3 short name with an ampersand', 'C:\\Users\\A&BCO~1', `'C:\\Users\\A&BCO~1'`, '=', `"C:\\Users\\A&BCO~1"`],
@@ -91,6 +93,8 @@ describe('shellArg: the exact form, or null, for every hostile value', () => {
     expect(shellArgProblem('x$(y)', 'win32')).toBe('shell')
     expect(shellArgProblem('x$(y)', 'linux')).toBeNull()
     expect(shellArgProblem('C:\\', 'win32')).toBe('backslash')
+    expect(shellArgProblem('\\\\server\\share', 'win32')).toBe('double-backslash')
+    expect(shellArgProblem('\\\\server\\share', 'linux')).toBeNull()
     expect(shellArgProblem('/home/x', 'linux')).toBeNull()
   })
 
@@ -102,11 +106,16 @@ describe('shellArg: the exact form, or null, for every hostile value', () => {
     }
   })
 
-  it('a bare word holds only characters no supported shell reads specially', () => {
-    expect(isBareShellWord('/home/x/proj-1_a.b:c')).toBe(true)
-    for (const v of ['', 'a b', 'a~b', '~', 'a,b', '@x', 'a=b', 'a+b', 'a\\b', `a'b`, 'a$b', 'a(b', 'a&b']) {
-      expect(isBareShellWord(v)).toBe(false)
+  it('a bare word holds only characters no shell of the platform reads specially', () => {
+    for (const platform of ['linux', 'darwin', 'win32'] as const) {
+      expect(isBareShellWord('/home/x/proj-1_a.b:c', platform)).toBe(true)
+      for (const v of ['', 'a b', '~', '~/x', 'a,b', '@x', 'a=b', 'a+b', 'a\\b', `a'b`, 'a$b', 'a(b', 'a&b']) {
+        expect(isBareShellWord(v, platform)).toBe(false)
+      }
     }
+    // A tilde inside a word: zsh may read it as a pattern, the Windows shells do not.
+    expect(isBareShellWord('a~b', 'linux')).toBe(false)
+    expect(isBareShellWord('C:/Users/JOHNW~1/.plur/bin/plur-hook.cmd', 'win32')).toBe(true)
   })
 })
 
@@ -258,6 +267,18 @@ describe.skipIf(!posix)('POSIX: every offered form reaches the program byte for 
       expect(out.equals(Buffer.from(value, 'utf8')), `${shell}: got ${JSON.stringify(out.toString())}`).toBe(true)
       expect(left).toEqual([])
     }
+  })
+
+  // On Windows the agent's shell is often Git Bash, so the Windows forms must
+  // be exact in bash as well as in cmd and PowerShell.
+  const win32Forms = TABLE.flatMap(([name, value]) => {
+    const form = shellArg(value, 'win32')
+    return form !== null ? [[name, value, form] as const] : []
+  })
+  it.each(win32Forms)('the Windows form in bash: %s', (_name, value, form) => {
+    const { out, left } = run('bash', `printf '%s' ${form}`)
+    expect(out.equals(Buffer.from(value, 'utf8')), `got ${JSON.stringify(out.toString())}`).toBe(true)
+    expect(left).toEqual([])
   })
 
   // The same through a whole command line, with `plur` a function that prints
