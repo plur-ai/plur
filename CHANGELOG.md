@@ -241,6 +241,10 @@
 - **A push to a shared repository leaves forgotten memories out**, so teammates
   lose them on their next pull. Text already in that repository's git history
   stays there. A personal repository is your backup and keeps the row.
+- **Deprecated: `selectModel`, `resolveOperationTier` and
+  `selectModelForOperation` in `@plur-ai/core`**, with their types. Nothing in
+  PLUR calls them and their model names are out of date. They are removed in
+  0.26.
 
 ### Fixed
 

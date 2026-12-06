@@ -1,5 +1,13 @@
+/**
+ * Nothing in PLUR calls this module, and its model names are out of date.
+ * Which model to use is the `plur-router` extension's business.
+ * @module
+ */
+
+/** @deprecated Since 0.25.0; removed in 0.26. */
 export type ModelTier = 'fast' | 'balanced' | 'thorough'
 
+/** @deprecated Since 0.25.0; removed in 0.26. */
 export interface LlmTierConfig {
   dedup_tier?: ModelTier
   profile_tier?: ModelTier
@@ -18,11 +26,13 @@ const DEFAULT_TIERS: Required<LlmTierConfig> = {
   meta_tier: 'thorough',
 }
 
+/** @deprecated Since 0.25.0; removed in 0.26. Use the `plur-router` extension or your own table. */
 export function selectModel(tier: ModelTier, customMap?: Partial<Record<ModelTier, string>>): string {
   const map = { ...DEFAULT_MODEL_MAP, ...customMap }
   return map[tier]
 }
 
+/** @deprecated Since 0.25.0; removed in 0.26. Use the `plur-router` extension or your own table. */
 export function resolveOperationTier(
   operation: 'dedup' | 'profile' | 'meta',
   config?: LlmTierConfig,
@@ -31,6 +41,7 @@ export function resolveOperationTier(
   return config?.[key] ?? DEFAULT_TIERS[key]
 }
 
+/** @deprecated Since 0.25.0; removed in 0.26. Use the `plur-router` extension or your own table. */
 export function selectModelForOperation(
   operation: 'dedup' | 'profile' | 'meta',
   config?: LlmTierConfig,
