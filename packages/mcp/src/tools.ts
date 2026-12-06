@@ -3847,6 +3847,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // Initialize session telemetry — tracks per-pack injection counts.
         // TTL cleanup runs here to evict any unclosed sessions from prior starts.
         _cleanExpiredSessions(plur)
+        // What extensions do in a call that names no session counts for the one open session.
+        plur.openSession = _implicitSessionId
         _sessionTelemetry.set(session_id, {
           pack_counts: {},
           injection_calls: 0,
