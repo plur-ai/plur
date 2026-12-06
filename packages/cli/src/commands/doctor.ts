@@ -35,7 +35,7 @@ import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
 import { inspectExtensions } from '@plur-ai/core'
 import yaml from 'js-yaml'
-import { computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
+import { UPDATE_COMMAND, computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
 import { readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
 import type { ServerStoreCheck } from '@plur-ai/core'
@@ -2351,7 +2351,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     outputText('   Hooks had the same problem and were fixed. Symptom: Claude Code')
     outputText('   sessions silently lose PLUR memory after a new @plur-ai/mcp publish.')
     outputText('   Fix: install @plur-ai/mcp@latest globally next to the CLI')
-    outputText('   (npm i -g @plur-ai/cli@latest @plur-ai/mcp@latest), then run `plur init` to')
+    outputText(`   (${UPDATE_COMMAND.replace(/ && plur init$/, '')}), then run \`plur init\` to`)
     outputText('   switch to the local MCP binary (no npx, no race).')
   }
 

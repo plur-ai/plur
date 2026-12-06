@@ -5,7 +5,7 @@
  * failures that now say what happened (#1503.2, #1503.3).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { delimiter, dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { runCli } from './helpers/spawn.js'
@@ -81,6 +81,14 @@ describe('instruction sections go to the user folder, a repository only with --p
     expect(section(join(repo, 'CLAUDE.md'))).toBe(true)
     expect(section(join(repo, 'AGENTS.md'))).toBe(true)
     expect(existsSync(join(home, '.claude', 'CLAUDE.md'))).toBe(false)
+  })
+
+  it.skipIf(process.platform === 'win32')('--project does not write through a CLAUDE.md that links out of the repository', () => {
+    const outside = join(home, '.gitconfig')
+    writeFileSync(outside, '[user]\n\tname = Dummy\n')
+    symlinkSync(outside, join(repo, 'CLAUDE.md'))
+    expect(init(repo, ['--project']).out).toContain(`not written to ${join(repo, 'CLAUDE.md')}`)
+    expect(readFileSync(outside, 'utf8')).toBe('[user]\n\tname = Dummy\n')
   })
 
   it('a section an earlier init put in ~/CLAUDE.md is kept current there, not copied', () => {

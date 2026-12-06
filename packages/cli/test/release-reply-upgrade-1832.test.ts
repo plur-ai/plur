@@ -34,7 +34,7 @@ describe.skipIf(process.platform === 'win32')('release reply update line (#1832)
       const r = spawnSync('bash', ['-c', script], { cwd: dir, encoding: 'utf-8' })
       expect(r.status, r.stderr).toBe(0)
       const [reply, len] = r.stdout.split('\n---LEN---\n')
-      expect(reply).toContain('npm i -g @plur-ai/cli@latest @plur-ai/mcp@latest && plur init')
+      expect(reply).toContain('npm rm -g @plur-ai/cli @plur-ai/mcp && npm i -g @plur-ai/plur@latest && plur init')
       expect(reply).not.toContain('npm update -g')
       expect(Number(len)).toBeLessThanOrEqual(270)
     } finally {

@@ -48,7 +48,7 @@ describe('MCP server update check: once at start, then offline if it cannot conn
   beforeEach(async () => {
     fetched.length = 0
     for (const k of VARS) { saved[k] = process.env[k]; delete process.env[k] }
-    mirror = await startMirror({ '@plur-ai/mcp': '99.0.0' })
+    mirror = await startMirror({ '@plur-ai/plur': '99.0.0' })
     box = npmSandbox(`@plur-ai:registry=${mirror.url}\n`)
     restoreEnv = box.apply()
     blocked()
@@ -168,7 +168,7 @@ describe('MCP server update check: once at start, then offline if it cannot conn
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     const cl = await start()
     await settleVersionChecks()
-    expect(mirror.requests).toContain('/@plur-ai/mcp')
+    expect(mirror.requests).toContain('/@plur-ai/plur')
     expect(err.mock.calls.map(c => String(c[0])).filter(l => l.includes('Update available'))).toEqual([
       expect.stringContaining('→ 99.0.0'),
     ])
@@ -209,7 +209,7 @@ describe('MCP server update check: once at start, then offline if it cannot conn
     await settleVersionChecks()
     const file = join(dir, 'cache', 'update-check.json')
     expect(existsSync(file)).toBe(true)
-    expect(JSON.parse(readFileSync(file, 'utf8'))['@plur-ai/mcp']).toMatchObject({ latest: '99.0.0', ok: true })
+    expect(JSON.parse(readFileSync(file, 'utf8'))['@plur-ai/plur']).toMatchObject({ latest: '99.0.0', ok: true })
     await client?.close(); client = undefined
     clearVersionCache() // a new process
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -258,7 +258,7 @@ describe('MCP server update check: once at start, then offline if it cannot conn
       clearVersionCache()
       mkdirSync(join(dir, 'cache'), { recursive: true })
       const file = join(dir, 'cache', 'update-check.json')
-      const cached = JSON.stringify({ '@plur-ai/mcp': { latest: '42.0.0', ok: true, fetchedAt: Date.now() } })
+      const cached = JSON.stringify({ '@plur-ai/plur': { latest: '42.0.0', ok: true, fetchedAt: Date.now() } })
       writeFileSync(file, cached)
       const err = vi.spyOn(console, 'error').mockImplementation(() => {})
       await startIn(off)

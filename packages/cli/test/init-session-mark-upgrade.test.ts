@@ -53,8 +53,8 @@ describe.skipIf(process.platform === 'win32')('upgrade from the old session-mark
 
   it.skipIf(!existsSync(MCP))('plur-mcp init then plur init: still exactly one, the new one', () => {
     execFileSync(process.execPath, [MCP, 'init'], { encoding: 'utf-8', timeout: 30000, env: isolatedHomeEnv(home), cwd: home })
-    // plur-mcp init writes no session-mark hook and leaves this one alone.
-    expect(markEntries().map(e => e.matcher)).toEqual(['mcp__plur__plur_session_start'])
+    // plur-mcp init is plur init (#1194), so it upgrades the hook too.
+    expect(markEntries().map(e => e.matcher)).toEqual(['mcp__.*__plur_session_start'])
     plurInit()
     expect(markEntries().map(e => e.matcher)).toEqual(['mcp__.*__plur_session_start'])
   })

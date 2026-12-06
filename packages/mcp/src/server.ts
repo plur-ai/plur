@@ -3,7 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
-import { Plur, checkForUpdate, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
+import { Plur, PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
 import { FOLDER_SCOPE, type FolderScopeContext, getToolDefinitions, removedToolAnswer, mcpCanary, validateToolArgs, CURSOR_CORE_TOOL_NAMES, type ToolProfile, resolveToolProfile, setActiveToolProfile } from './tools.js'
 import { payloadDropLogPath, recordPayloadDrop } from './drop-log.js'
 import { FOLDER_GATED_TOOLS, createFolderGate, createWorkspaceDirs, folderOffAnswer, workspaceUnknownAnswer, workspaceWriteScope, workspaceKey } from './folder-gate.js'
@@ -55,7 +55,7 @@ plur_learn saves a lasting correction, preference or convention. A note about th
 
 Hooks, where installed, add relevant notes to the conversation automatically. Otherwise nothing is saved or recalled unless one of these tools is called.
 
-In a folder where memory has not been decided, these tools save and return nothing and answer with a question about that folder. Show the question to the user and run only the answer they choose. Its commands start with plur; if that command is not installed, run the same command with npx -y @plur-ai/cli@${VERSION} in place of plur.`
+In a folder where memory has not been decided, these tools save and return nothing and answer with a question about that folder. Show the question to the user and run only the answer they choose. Its commands start with plur; if that command is not installed, run the same command with npx -y @plur-ai/plur@${VERSION} in place of plur.`
 
 /** Instructions for this server. Only PLUR_INSTRUCTIONS=neutral changes them. */
 export function resolveInstructions(env: NodeJS.ProcessEnv = process.env): string {
@@ -102,7 +102,7 @@ FOLDERS WHERE PLUR IS OFF: the user can turn memory off for a folder (plur folde
 
 REMOTE-ONLY FOLDERS: a folder the user set to remote-only keeps its memory on the team server only. There, plur_learn without a scope saves to the folder's team scope; a personal or local scope (user:, global, local, a project: scope no team store serves, a private memory) is refused with an error that names the folder — save without a scope instead, and do not retry with another personal scope. Recall reads only the team scope and installed packs.
 
-Setup: If this is a fresh install, suggest the user run: npx @plur-ai/mcp init
+Setup: If this is a fresh install, suggest the user run: npx @plur-ai/plur init
 This installs hooks for automatic injection + session management. One-time global setup.`
 
 // Exported so a test can check the guide's claims stay accurate (e.g. that
@@ -258,7 +258,7 @@ export async function createServer(plur?: Plur, options?: {
   // (version-check.ts).
   const announceUpdate = (r: { updateAvailable: boolean; current: string; latest: string | null }) => {
     if (r.updateAvailable) {
-      console.error(`[plur] Update available: ${r.current} → ${r.latest}. Run: npm i -g @plur-ai/cli@latest @plur-ai/mcp@latest && plur init (tool configs record the exact version)`)
+      console.error(`[plur] Update available: ${r.current} → ${r.latest}. Run: ${UPDATE_COMMAND} (tool configs record the exact version)`)
     }
   }
   // The registry could not be reached: say which one and why, advertise nothing.
@@ -273,10 +273,10 @@ export async function createServer(plur?: Plur, options?: {
   let memoryOnHere = false
   try { memoryOnHere = instance.resolveFolderPolicy(folder, { readOnly: true }).mode === 'on' } catch { /* treat as not on */ }
   const checkOptions = { cacheFile: memoryOnHere ? join(instance.storageRoot, 'cache', 'update-check.json') : undefined }
-  checkForUpdate('@plur-ai/mcp', VERSION, onCheck, checkOptions)
+  checkForUpdate(PLUR_PACKAGE, VERSION, onCheck, checkOptions)
   if (!versionRecheckTimer) {
     versionRecheckTimer = setInterval(() => {
-      checkForUpdate('@plur-ai/mcp', VERSION, onCheck, checkOptions)
+      checkForUpdate(PLUR_PACKAGE, VERSION, onCheck, checkOptions)
     }, VERSION_CHECK_SUCCESS_TTL_MS)
     versionRecheckTimer.unref?.()
   }

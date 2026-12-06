@@ -278,6 +278,26 @@
 - Clearer failures: an unreadable repository settings file, and a `.plur.yaml`
   that cannot be written, which now stops before anything else is installed
   (#1503).
+- **One package: `@plur-ai/plur`,** with the commands `plur` and `plur-mcp`
+  (`plur mcp` starts the same server). `npm install -g @plur-ai/plur` and
+  `plur init` are the whole install. `@plur-ai/cli` and `@plur-ai/mcp` still
+  work in this release: they run the new package, so existing installs, pinned
+  client configs and imports keep working. To switch:
+  `npm rm -g @plur-ai/cli @plur-ai/mcp && npm i -g @plur-ai/plur@latest && plur init`.
+  The old two go first, because npm lets only one package own the `plur`
+  command (#1194).
+- **The embedding library is installed by `plur init`, not with the package.**
+  A global install went from 1.6 GB to about 80 MB; the library adds about
+  75 MB in `~/.plur/embedder`. Its versions are exact and checked against their
+  hashes, and no package script runs. Without it PLUR searches by keyword and
+  says so; `--no-embedder` skips it. Hooks and the server do not install it.
+  Intel Macs get a runtime that has a build for them, so semantic search works
+  there again (#1194, #1227).
+- **If you use PLUR only through OpenClaw, opencode or DeepSeek Harness,** run
+  `npx @plur-ai/plur init` once to keep semantic search.
+- **`plur-mcp init` is `plur init`.** It upgrades hooks an older version wrote
+  (#1332, #1351, #1485) and no longer reinstalls the bundled pack on every run
+  (#1618).
 - **`plur uninstall`.** Takes PLUR out of Claude Code, Claude Desktop, Cursor,
   Codex, Antigravity and opencode: its hooks, MCP entries, instruction sections,
   skills and launchers, and nothing else. Your other settings keep their exact

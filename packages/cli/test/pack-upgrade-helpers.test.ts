@@ -2,10 +2,10 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { compareSemver, extractManifestVersion } from '../src/index.js'
+import { compareSemver, extractManifestVersion } from '../src/lib/bundled-packs.js'
 
 /**
- * Unit tests for the pack-upgrade helpers in `mcp/src/index.ts`. These
+ * Unit tests for the pack-upgrade helpers in `cli/src/lib/bundled-packs.ts`. These
  * helpers ship in the `plur init` upgrade path and decide whether bundled
  * packs replace existing installs. A bug here means existing users silently
  * miss new pack content — exactly the scenario 0.9.4 was supposed to fix.

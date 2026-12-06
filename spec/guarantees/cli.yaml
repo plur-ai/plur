@@ -292,7 +292,7 @@ anchors:
         packages/cli/test/doctor-opencode-jsonc.test.ts::doctor --json reports pluginDeclared and mcpPlurDeclared true,
         and writes nothing
       - packages/cli/test/doctor-opencode-jsonc.test.ts::readOpencodeConfig reports ok:false for {,}
-  packages/cli/src/opencode-config.ts#staleOwnWin32NodeCommand:
+  packages/cli/src/opencode-config.ts#staleOwnNodeCommand:
     kind: guarantee
     rule: >-
       Repairing PLUR's Windows opencode node entry never replaces a working entry with npx and never rewrites a

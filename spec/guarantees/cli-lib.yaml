@@ -655,3 +655,27 @@ anchors:
     tests:
       - >-
         packages/cli/test/extensions-command.test.ts::the adapter refuses when core has no owner check, and passes on what core's answers
+  packages/cli/src/lib/entrypoints.ts#cliPkg:
+    kind: guarantee
+    rule: >-
+      plur init takes @plur-ai/mcp only from the CLI's own install root, never from a package planted in an ancestor
+      directory.
+    tests:
+      - "packages/cli/test/init-mcp-entry-install-root.test.ts::npm: a drive-root ancestor is ignored"
+      - "packages/cli/test/init-mcp-entry-install-root.test.ts::pnpm: above the store is ignored"
+  packages/cli/src/lib/bundled-packs.ts#compareSemver:
+    kind: note
+    why: "A caveat: calendar versions would compare as far-future, and packs ship semver."
+  packages/cli/src/lib/bundled-packs.ts#installBundledPacks:
+    kind: guarantee
+    rule: A bundled pack that is already installed at the same version is left alone.
+    tests:
+      - "packages/mcp/test/init-is-plur-init.test.ts::the bundled pack is installed once, and left alone after that"
+  packages/cli/src/lib/embedder-install.ts#installEmbedder:
+    kind: guarantee
+    rule: >-
+      Installing the embedding library never fails init: a failed or skipped install leaves nothing half-installed and
+      says that search is keyword only.
+    tests:
+      - "packages/cli/test/embedder-install.test.ts::a failed download says why and that search is keyword only"
+      - "packages/cli/test/embedder-install.test.ts::offline, or asked not to: npm is not started"

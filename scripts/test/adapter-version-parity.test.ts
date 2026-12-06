@@ -10,8 +10,8 @@ const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 const version = (pkg: string): string => JSON.parse(read(`packages/${pkg}/package.json`)).version
 const core = version('core')
 
-describe('adapters are at core version', () => {
-  it.each(['claw', 'dsh', 'opencode'])('@plur-ai/%s', (pkg) => {
+describe('every package is at core version', () => {
+  it.each(['plur', 'cli', 'mcp', 'claw', 'dsh', 'opencode'])('@plur-ai/%s', (pkg) => {
     expect(version(pkg)).toBe(core)
   })
 })

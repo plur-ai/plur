@@ -1,7 +1,7 @@
 import type { Engram } from './schemas/engram.js'
 import { withoutRemoteOnlyQueued } from './remote-only-rows.js'
 import type { EmbedRole } from './embedders/types.js'
-import { downloadsOff, envOf } from './embedders/transformers-base.js'
+import { downloadsOff, envOf, importTransformers } from './embedders/transformers-base.js'
 import { engramSearchText } from './fts.js'
 import { existsSync, readFileSync, mkdirSync, appendFileSync, unlinkSync, statSync, openSync, readSync, closeSync } from 'fs'
 import { join, dirname } from 'path'
@@ -230,7 +230,7 @@ const truthy = (v: string | undefined): boolean => !!v && ['1', 'true', 'yes', '
 async function modelDownloadDisabled(): Promise<boolean> {
   if (downloadsOff()) return true
   try {
-    const transformers = await import('@huggingface/transformers') as { env?: { allowRemoteModels?: boolean } }
+    const transformers = await importTransformers()
     if (envOf(transformers)?.allowRemoteModels === false) return true
   } catch { return true }
   return false

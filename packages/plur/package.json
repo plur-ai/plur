@@ -1,0 +1,57 @@
+{
+  "name": "@plur-ai/plur",
+  "mcpName": "io.github.plur-ai/plur",
+  "version": "0.24.1",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "plur": "cli/dist/index.js",
+    "plur-mcp": "mcp/dist/index.js"
+  },
+  "files": [
+    "cli",
+    "mcp"
+  ],
+  "license": "Apache-2.0",
+  "description": "PLUR — persistent memory for AI agents: the MCP server, the editor hooks and the plur command",
+  "keywords": [
+    "ai",
+    "memory",
+    "mcp",
+    "model-context-protocol",
+    "agent",
+    "claude",
+    "cursor",
+    "codex",
+    "cli"
+  ],
+  "homepage": "https://plur.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plur-ai/plur",
+    "directory": "packages/plur"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "author": "PLUR <info@plur.ai>",
+  "exports": {
+    "./cli": {
+      "types": "./cli/dist/index.d.ts",
+      "import": "./cli/dist/index.js"
+    },
+    "./enterprise-api": {
+      "types": "./cli/dist/enterprise-api.d.ts",
+      "import": "./cli/dist/enterprise-api.js"
+    },
+    "./mcp": {
+      "types": "./mcp/dist/index.d.ts",
+      "import": "./mcp/dist/index.js"
+    },
+    "./tools": {
+      "types": "./mcp/dist/tools-export.d.ts",
+      "import": "./mcp/dist/tools-export.js"
+    },
+    "./package.json": "./package.json"
+  }
+}

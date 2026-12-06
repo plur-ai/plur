@@ -696,14 +696,6 @@ anchors:
     rule: Running init again does not duplicate PLUR's hooks.
     tests:
       - packages/cli/test/init.test.ts::is idempotent — re-running does not duplicate hooks or mcp entries
-  packages/cli/src/commands/init.ts#cliPkg:
-    kind: guarantee
-    rule: >-
-      plur init takes @plur-ai/mcp only from the CLI's own install root, never from a package planted in an ancestor
-      directory.
-    tests:
-      - "packages/cli/test/init-mcp-entry-install-root.test.ts::npm: a drive-root ancestor is ignored"
-      - "packages/cli/test/init-mcp-entry-install-root.test.ts::pnpm: above the store is ignored"
   packages/cli/src/commands/init.ts#CODEX_TRUST_NOTICE:
     kind: note
     why: >-
@@ -805,9 +797,6 @@ anchors:
       by a merge into an empty object.
     tests:
       - packages/cli/test/config-clobber-1059.test.ts::leaves the file byte-identical and reports the refusal
-  packages/cli/src/commands/init.ts#resolveMcpEntrypoint:
-    kind: note
-    why: Explains the development-checkout lookup; "never" describes what happened without it.
   packages/cli/src/commands/init.ts#run:
     kind: note
     why: Explains to maintainers that Cursor setup always comes with the Claude Code hooks; no rule of its own.
@@ -1382,3 +1371,18 @@ anchors:
     rule: never fails the status.
     tests:
       - packages/cli/test/consolidate-cli.test.ts
+  packages/cli/src/commands/init.ts#installMcpBinary:
+    kind: guarantee
+    rule: >-
+      An init run through npx never registers a server in npx's cache; editors get the pinned npx entry, or an installed
+      server that is already recorded.
+    tests:
+      - "packages/cli/test/init-npx-run.test.ts::editors get the pinned npx entry, and a launcher whose server is gone is removed"
+  packages/cli/src/commands/init.ts#writeSettings:
+    kind: guarantee
+    rule: >-
+      A Claude Code settings file is replaced whole, with a backup; a file changed since it was read and a hard link are
+      refused.
+    tests:
+      - "packages/cli/test/init-settings-writer-1501.test.ts::replaces the file by rename, follows a symlink to its target"
+      - "packages/cli/test/init-settings-writer-1501.test.ts::a hard-linked settings file is not rewritten, and init says so"

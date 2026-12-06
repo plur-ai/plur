@@ -19,10 +19,14 @@ export function shPath(path: string): string {
   return shellArg(path, 'linux', { shell: 'sh' }) ?? `'${path.replace(/'/g, `'\\''`)}'`
 }
 
-/** The body of a POSIX launcher script: `node <entrypoint>` with the caller's arguments. */
-export function posixLauncher(nodeBin: string, entrypoint: string): string {
+/**
+ * The body of a POSIX launcher script: `node <entrypoint>` with the caller's
+ * arguments, or `fallback` with them once the entry point is gone.
+ */
+export function posixLauncher(nodeBin: string, entrypoint: string, fallback?: string): string {
   const word = (p: string) => SH_SPECIAL_IN_DOUBLE_QUOTES.test(p) ? shPath(p) : `"${p}"`
-  return `#!/bin/sh\nexec ${word(nodeBin)} ${word(entrypoint)} "$@"\n`
+  const orElse = fallback ? `[ -f ${word(entrypoint)} ] || exec ${fallback} "$@"\n` : ''
+  return `#!/bin/sh\n${orElse}exec ${word(nodeBin)} ${word(entrypoint)} "$@"\n`
 }
 
 /**

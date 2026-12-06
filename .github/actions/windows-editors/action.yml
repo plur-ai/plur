@@ -56,22 +56,22 @@ runs:
       run: |
         $tb = Join-Path $env:RUNNER_TEMP 'plur-tarballs'
         New-Item -ItemType Directory -Force $tb | Out-Null
-        foreach ($p in 'core','mcp','cli','opencode') {
+        node scripts/assemble-packages.mjs
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        foreach ($p in 'core','plur/dist/plur','opencode') {
           Push-Location "packages/$p"
           pnpm pack --pack-destination $tb
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Pop-Location
         }
         "PLUR_TARBALLS=$tb" >> $env:GITHUB_ENV
-        # One command, so the CLI and MCP server resolve this build's core
+        # One command, so @plur-ai/plur resolves this build's core
         # (installed beside them), never a published one from the registry.
-        $tgz = Get-ChildItem $tb -Filter *.tgz | Where-Object { $_.Name -match '^plur-ai-(core|mcp|cli)-' }
+        $tgz = Get-ChildItem $tb -Filter *.tgz | Where-Object { $_.Name -match '^plur-ai-(core|plur)-' }
         npm install -g --no-audit --no-fund $tgz.FullName
         if ($LASTEXITCODE -ne 0) { exit 1 }
         $root = npm root -g
-        foreach ($p in 'cli','mcp') {
-          if (Test-Path "$root/@plur-ai/$p/node_modules/@plur-ai/core") { Write-Error "@plur-ai/$p got its own @plur-ai/core, not this build's"; exit 1 }
-        }
+        if (Test-Path "$root/@plur-ai/plur/node_modules/@plur-ai/core") { Write-Error "@plur-ai/plur got its own @plur-ai/core, not this build's"; exit 1 }
         $v = plur --version
         if ($v -notmatch [regex]::Escape($env:PLUR_CI_VERSION)) { Write-Error "plur --version is $v, expected $env:PLUR_CI_VERSION"; exit 1 }
         "plur $v"

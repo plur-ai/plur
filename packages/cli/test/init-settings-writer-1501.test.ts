@@ -5,7 +5,7 @@
  * the same home.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { runCli } from './helpers/spawn.js'
@@ -69,6 +69,14 @@ describe.skipIf(process.platform === 'win32')('the Claude Code settings write is
     expect(JSON.parse(readFileSync(target, 'utf8')).model).toBe('opus')
     const backups = readdirSync(dotfiles).filter(n => n.includes('plur-backup'))
     expect(backups.map(n => readFileSync(join(dotfiles, n), 'utf8'))).toEqual(['{"model":"opus"}\n'])
+  })
+
+  it('a hard-linked settings file is not rewritten, and init says so', () => {
+    mkdirSync(join(home, '.claude'))
+    writeFileSync(settings(), '{"model":"opus"}\n')
+    linkSync(settings(), join(home, 'alias.json'))
+    expect(init([]).out).toMatch(/Injection hooks \(9\): skipped .*hard link/)
+    expect(readFileSync(join(home, 'alias.json'), 'utf8')).toBe('{"model":"opus"}\n')
   })
 
   it.skipIf(process.getuid?.() === 0)('a write that cannot finish leaves the old file whole and says so', () => {

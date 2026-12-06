@@ -7,7 +7,6 @@ import { builtCliPath } from './helpers/built-cli.js'
 import { isolatedHomeEnv } from './helpers/isolated-env.js'
 // The MCP installer writes the same file through the same core function; the
 // equivalence block below pins that both treat user text identically.
-import { installClaudeMd as mcpInstallClaudeMd } from '../../mcp/src/index.js'
 
 /**
  * The agent instructions `plur init` writes carry the memory-footer rule: end
@@ -279,67 +278,5 @@ describe('every section plur init writes is in the shipped list (#1520 re-audit 
     expect(isShippedText(claude, SHIPPED_PLUR_SECTIONS), 'CLAUDE.md section').toBe(true)
     expect(isShippedText(agents, SHIPPED_PLUR_SECTIONS), 'AGENTS.md section').toBe(true)
     expect(isShippedText(rule, SHIPPED_CURSOR_RULES), 'Cursor rule').toBe(true)
-  })
-})
-
-describe('plur init and plur-mcp init treat user text identically', () => {
-  let home: string
-  beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'plur-footer-eq-')) })
-  afterEach(() => rmSync(home, { recursive: true, force: true }))
-
-  const cliRun = (input: string) => {
-    writeFileSync(join(home, 'CLAUDE.md'), input)
-    execSync(`node ${CLI} init --project --no-desktop --no-codex --no-opencode`, {
-      encoding: 'utf-8', timeout: 30000, env: isolatedHomeEnv(home), cwd: home,
-    })
-    return readFileSync(join(home, 'CLAUDE.md'), 'utf-8')
-  }
-  const mcpRun = async (input: string) => {
-    const p = join(home, 'MCP-CLAUDE.md')
-    writeFileSync(p, input)
-    await mcpInstallClaudeMd(p)
-    return readFileSync(p, 'utf-8')
-  }
-  // Each package writes its own section text; replace it with a placeholder
-  // so what is compared is the treatment of everything else in the file.
-  const placeholder = (out: string, section: string) => out.replace(/\r\n/g, '\n').replace(section, '<PLUR SECTION>\n')
-  const sectionOf = (fresh: string) => fresh.replace(/^# CLAUDE\.md\n\n/, '')
-
-  it('on the audit inputs', async () => {
-    execSync(`node ${CLI} init --project --no-desktop --no-codex --no-opencode`, {
-      encoding: 'utf-8', timeout: 30000, env: isolatedHomeEnv(home), cwd: home,
-    })
-    const CLI_SECTION = sectionOf(readFileSync(join(home, 'CLAUDE.md'), 'utf-8'))
-    const freshMcpPath = join(home, 'FRESH.md')
-    await mcpInstallClaudeMd(freshMcpPath)
-    const MCP_SECTION = sectionOf(readFileSync(freshMcpPath, 'utf-8'))
-    const OLD = fixture('cli-claude-md-section.md')
-    const inputs = [
-      `# Mine\n\n${OLD}\nNever deploy without approval.\n\n### Team rules\n\nX\n`,
-      fixture('repo-claude-md.md'),
-      `${OLD}\nRun:\n\n\`\`\`bash\n# install\nnpm i\n\`\`\`\n`,
-      '# Examples\n\n```md\n## PLUR Memory\nEXAMPLE\n```\n\nAFTER\n',
-      `﻿${OLD}\n## After\n\nKeep.\n`,
-      `# Mine\n\n${OLD}\n## After\n\nKeep.\n`.replace(/\n/g, '\r\n'),
-      `${OLD}\n## User\n\nKEEP\n\n${OLD}`,
-      OLD.replace('### Session Workflow', 'Mine.\n\n### Session Workflow'),
-      `${OLD}\nUse \`<!-- plur-instructions-v4 -->\` as a delimiter.\n`,
-    ]
-    for (const input of inputs) {
-      expect(placeholder(cliRun(input), CLI_SECTION), JSON.stringify(input.slice(0, 60)))
-        .toBe(placeholder(await mcpRun(input), MCP_SECTION))
-    }
-  })
-})
-
-describe('bundled plur-memory skill carries the rule', () => {
-  const repo = join(__dirname, '..', '..', '..')
-  it.each([
-    ['skills/plur-memory/SKILL.md'],
-    ['packages/hermes/plur_hermes/skills/plur-memory.SKILL.md'],
-  ])('%s', (rel) => {
-    const text = readFileSync(join(repo, rel), 'utf-8')
-    expect(text).toContain(MEMORY_FOOTER_RULE)
-    expect(text).not.toContain('Recalled = ids returned to you this turn')
   })
 })

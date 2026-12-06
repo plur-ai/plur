@@ -1,7 +1,7 @@
 import { existsSync, unlinkSync } from 'fs'
 import { join, dirname, resolve } from 'path'
 import { homedir } from 'os'
-import { Plur, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, serveMarkFields, serveMarkText } from '@plur-ai/core'
+import { Plur, PLUR_PACKAGE, UPDATE_COMMAND, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, serveMarkFields, serveMarkText } from '@plur-ai/core'
 import { folderMapAdvice } from './folder-map-advice.js'
 import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from './session-start-budget.js'
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
@@ -644,7 +644,7 @@ export const mcpCanary = new CapabilityCanary({ threshold: 10 })
 mcpCanary.expect({
   id: 'session_start_hook',
   description: 'Automatic memory injection via hooks',
-  fix: 'Run: npx @plur-ai/mcp init',
+  fix: 'Run: npx @plur-ai/plur init',
 })
 mcpCanary.expect({
   id: 'learn_activity',
@@ -3118,8 +3118,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // An explicit check asks the registry, unless an earlier check could
         // not connect: then the process is offline and checkForUpdate answers
         // from the cache without a request.
-        if (args.check_updates === true) await checkForUpdate('@plur-ai/mcp', VERSION)
-        const versionCheck = getCachedUpdateCheck('@plur-ai/mcp')
+        if (args.check_updates === true) await checkForUpdate(PLUR_PACKAGE, VERSION)
+        const versionCheck = getCachedUpdateCheck(PLUR_PACKAGE)
         const update_offline = args.check_updates === true && updateCheckOffline()
         // Name the profile + gateway in this other name-stable diagnostic
         // door. status is where agents look when "tools seem missing" — one
@@ -3489,7 +3489,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             '  • First-run download not yet completed (try: plur_doctor with retry:true)',
             '  • Network blocked HuggingFace Hub fetch — check connectivity to huggingface.co',
             '  • pnpm hoisting issue: @huggingface/transformers must resolve onnxruntime-node from the package root, not a workspace package',
-            '  • Corrupt model cache: a half-completed download leaves a broken cache that fails every subsequent load. Delete the model folder under the PLUR model cache (PLUR_MODEL_CACHE_DIR or HF_HOME when set, otherwise the .cache folder of the installed @huggingface/transformers package) and retry — the model will redownload on next call.',
+            '  • Corrupt model cache: a half-completed download leaves a broken cache that fails every subsequent load. Delete the model folder under the PLUR model cache (PLUR_MODEL_CACHE_DIR or HF_HOME when set, otherwise ~/.plur/embedder/models) and retry — the model will redownload on next call.',
             '  • Manual fix: from the @plur-ai/core package directory, run a script that imports @huggingface/transformers and calls pipeline() to trigger the download',
             '  • Or opt out: set PLUR_DISABLE_EMBEDDINGS=1, or write `embeddings: { enabled: false }` to ~/.plur/config.yaml — hybrid search will run BM25-only',
           )
@@ -4039,15 +4039,15 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
         // Version staleness check — zero-cost cache read; it starts no
         // refresh once the process is offline
-        const versionCheck = getCachedUpdateCheck('@plur-ai/mcp')
+        const versionCheck = getCachedUpdateCheck(PLUR_PACKAGE)
         let version_warning: string | undefined
         if (versionCheck?.updateAvailable && versionCheck.latest) {
           const behind = minorVersionsBehind(versionCheck.current, versionCheck.latest)
           if (behind > 2) {
-            version_warning = `CRITICAL: Running PLUR v${versionCheck.current} — latest is v${versionCheck.latest} (${behind} minor versions behind). Known bugs may be present. Update immediately: npm i -g @plur-ai/cli@latest @plur-ai/mcp@latest && plur init (install the latest version globally; tool configs record the exact version)`
+            version_warning = `CRITICAL: Running PLUR v${versionCheck.current} — latest is v${versionCheck.latest} (${behind} minor versions behind). Known bugs may be present. Update immediately: ${UPDATE_COMMAND} (install the latest version globally; tool configs record the exact version)`
             guide = `⚠️ ${version_warning}\n\n${guide}`
           } else {
-            version_warning = `Update available: PLUR v${versionCheck.current} → v${versionCheck.latest}. Run: npm i -g @plur-ai/cli@latest @plur-ai/mcp@latest && plur init (tool configs record the exact version)`
+            version_warning = `Update available: PLUR v${versionCheck.current} → v${versionCheck.latest}. Run: ${UPDATE_COMMAND} (tool configs record the exact version)`
           }
         }
 
@@ -4262,7 +4262,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             : undefined,
           // On fresh install, suggest hook setup for reliable injection
           setup_hint: isFreshInstall
-            ? 'IMPORTANT: For reliable memory injection, ask the user to run: npx @plur-ai/cli init — this installs Claude Code hooks that automatically inject engrams at conversation start and after context compaction. Without hooks, memory injection depends on you remembering to call plur_session_start.'
+            ? 'IMPORTANT: For reliable memory injection, ask the user to run: npx @plur-ai/plur init — this installs Claude Code hooks that automatically inject engrams at conversation start and after context compaction. Without hooks, memory injection depends on you remembering to call plur_session_start.'
             : undefined,
           // Outbox flush results
           ...(outbox_result && (outbox_result.flushed > 0 || outbox_result.failed > 0) ? {

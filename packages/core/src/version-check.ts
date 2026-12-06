@@ -132,6 +132,16 @@ export async function settleVersionChecks(): Promise<void> {
   while (inflight.size > 0) await Promise.allSettled([...inflight])
 }
 
+/** The npm package whose `latest` the server's update check asks for. */
+export const PLUR_PACKAGE = '@plur-ai/plur'
+
+/**
+ * Updates any global install, in one line. The two older packages go first:
+ * both own a command @plur-ai/plur also has, and npm will not replace it.
+ * Removing a package that is not there is not an error.
+ */
+export const UPDATE_COMMAND = 'npm rm -g @plur-ai/cli @plur-ai/mcp && npm i -g @plur-ai/plur@latest && plur init'
+
 /**
  * Check npm for a newer version. Returns the cached result while it is within
  * its TTL, or whenever the process is offline; otherwise fetches and refreshes

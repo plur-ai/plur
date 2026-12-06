@@ -1,8 +1,8 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'fs'
-import { join } from 'path'
+import { isAbsolute, join } from 'path'
 import { homedir, platform } from 'os'
 import { atomicWrite } from '@plur-ai/core'
-import { buildMcpServerEntry, findMcpJsEntry, findMcpShim, isOwnWin32NodeEntry, isPathResolvedCommand, missingNodeEntryPaths } from './mcp-config.js'
+import { buildMcpServerEntry, findMcpJsEntry, findMcpShim, isOwnWin32NodeEntry, isPlurLaunch, isPathResolvedCommand, missingNodeEntryPaths } from './mcp-config.js'
 import { parseJsonc } from './lib/jsonc.js'
 import { olderOrEqual } from './lib/semver-order.js'
 import { applyEdits, modify, parseTree, type Node as JsonNode, type JSONPath, type ParseError } from 'jsonc-parser'
@@ -312,17 +312,24 @@ function sameWin32Path(a: string, b: string): boolean {
 }
 
 /**
- * The `command` to repair PLUR's own win32 node-form `mcp.plur` entry to, or
- * null. Same rules as the Claude Code heal: only `[<node(.exe)>, <@plur-ai/mcp
+ * The `command` to repair PLUR's own node-form `mcp.plur` entry to, or null.
+ * On Windows the same rules as the Claude Code heal: only `[<node(.exe)>, <@plur-ai/mcp
  * js entry>]` (`isOwnWin32NodeEntry`), rewritten when a named path is gone or
  * the current node form names a different js entry. Never replaces a working
  * entry with npx, never rewrites a PATH-resolved `node`; other shapes are the user's.
  */
-function staleOwnWin32NodeCommand(entry: unknown, cliVersion: string): string[] | null {
+function staleOwnNodeCommand(entry: unknown, cliVersion: string): string[] | null {
   if (!isPlainObject(entry) || entry.type !== 'local') return null
   const cmd = entry.command
   if (!Array.isArray(cmd) || cmd.length !== 2 || typeof cmd[0] !== 'string' || typeof cmd[1] !== 'string') return null
   const asEntry = { command: cmd[0], args: [cmd[1]] }
+  if (platform() !== 'win32') {
+    // The same entry is written on macOS and Linux. It is repaired there when
+    // what it names is gone: a move from @plur-ai/mcp to @plur-ai/plur, or a
+    // removed Node version.
+    const gone = /\/node$/.test(cmd[0]) && isPlurLaunch(asEntry) && cmd.some(p => isAbsolute(p) && !existsSync(p))
+    return gone ? opencodeMcpCommand(cliVersion) : null
+  }
   if (!isOwnWin32NodeEntry(asEntry)) return null
   // A bare `node` resolves through PATH and survives Node upgrades; PLUR
   // never writes one, so it is the user's and is left alone.
@@ -452,7 +459,7 @@ export function writeOpencodeConfig(
   }
   // PLUR's own win32 node-form entry is repaired once it has gone stale.
   let mcpPlurRepaired = false
-  const repaired = mcpPlurUpgraded ? null : staleOwnWin32NodeCommand(mcp.plur, cliVersion)
+  const repaired = mcpPlurUpgraded ? null : staleOwnNodeCommand(mcp.plur, cliVersion)
   if (repaired) {
     mcp.plur = { ...(mcp.plur as Record<string, unknown>), command: repaired }
     mcpPlurRepaired = true

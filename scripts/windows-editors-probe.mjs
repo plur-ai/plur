@@ -169,11 +169,13 @@ const globalRoot = run('npm', ['root', '-g']).stdout.trim()
 
 function installPrBuild(label) {
   if (!TARBALLS) { check(false, `${label}: PLUR_TARBALLS is not set`); return false }
-  const tgz = readdirSync(TARBALLS).filter((f) => /^plur-ai-(core|mcp|cli)-.*\.tgz$/.test(f)).map((f) => join(TARBALLS, f))
+  const tgz = readdirSync(TARBALLS).filter((f) => /^plur-ai-(core|plur)-.*\.tgz$/.test(f)).map((f) => join(TARBALLS, f))
+  // As the documented update: npm lets only one package own the `plur` command.
+  run('npm', ['uninstall', '-g', '@plur-ai/cli', '@plur-ai/mcp'], { timeout: 600000 })
   const r = run('npm', ['install', '-g', '--no-audit', '--no-fund', ...tgz], { timeout: 600000 })
   let ok = check(r.status === 0, `${label}: npm install -g the PR build (exit ${r.status}) ${r.stderr.slice(-300)}`)
   // The CLI and the MCP server must use this build's core, installed beside them.
-  for (const p of ['cli', 'mcp']) ok = check(!existsSync(join(globalRoot, '@plur-ai', p, 'node_modules', '@plur-ai', 'core')), `${label}: @plur-ai/${p} has no core of its own`) && ok
+  ok = check(!existsSync(join(globalRoot, '@plur-ai', 'plur', 'node_modules', '@plur-ai', 'core')), `${label}: @plur-ai/plur has no core of its own`) && ok
   return ok
 }
 
@@ -266,6 +268,7 @@ const plurInit = (label) => {
 }
 if (FROM) {
   console.log(`\n=== upgrade: published ${FROM} first ===`)
+  run('npm', ['uninstall', '-g', '@plur-ai/plur'], { timeout: 600000 })
   const r = run('npm', ['install', '-g', '--no-audit', '--no-fund', `@plur-ai/cli@${FROM}`, `@plur-ai/mcp@${FROM}`], { timeout: 600000 })
   check(r.status === 0, `install the published @plur-ai/cli@${FROM} and @plur-ai/mcp@${FROM} (exit ${r.status})`)
   const v = run('plur', ['--version']).stdout.trim()
@@ -627,7 +630,7 @@ function storeState() {
  * so the off check judges only the hook.
  */
 function stopStrayServers() {
-  const pattern = '@plur-ai[\\\\/]mcp[\\\\/]dist[\\\\/]index\\.js|plur-mcp|npm-cli\\.js.* view @plur-ai'
+  const pattern = '@plur-ai[\\\\/](plur[\\\\/])?mcp[\\\\/]dist[\\\\/]index\\.js|plur-mcp|npm-cli\\.js.* view @plur-ai'
   if (!WIN) {
     spawnSync('pkill', ['-f', pattern.replace(/\\\\/g, '\\')], { encoding: 'utf8' })
     return

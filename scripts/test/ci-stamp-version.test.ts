@@ -27,7 +27,7 @@ function fixture() {
     mkdirSync(join(root, 'packages', pkg, 'src'), { recursive: true })
     writeFileSync(join(root, 'packages', pkg, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
   }
-  for (const pkg of ['core', 'mcp', 'cli', 'migrate']) write(pkg, { name: `@plur-ai/${pkg}`, version: '0.23.0' })
+  for (const pkg of ['core', 'mcp', 'cli', 'plur', 'migrate']) write(pkg, { name: `@plur-ai/${pkg}`, version: '0.23.0' })
   write('opencode', {
     name: '@plur-ai/opencode',
     version: '0.21.5',

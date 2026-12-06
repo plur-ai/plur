@@ -365,7 +365,7 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
     const r = runCli('node', [MCP, 'init'], { encoding: 'utf-8', env, cwd: repo, input: '' })
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
     expect(plurCommands(read(repoFile()))).toEqual([])
-    expect(r.stdout).toContain(`already installed in ${userFile()}`)
+    expect(r.stdout).toContain('Injection hooks (9): already up to date')
     expect(raw(userFile())).toBe(user)
   })
 })

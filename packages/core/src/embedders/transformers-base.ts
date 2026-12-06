@@ -4,11 +4,13 @@
  * since each load is 100MB+ of WASM/ONNX setup.
  */
 import { join, dirname } from 'path'
+import { pathToFileURL } from 'url'
 import { createHash } from 'crypto'
 import { createReadStream, existsSync, readFileSync, statSync, mkdirSync, linkSync, copyFileSync, writeFileSync } from 'fs'
 import type { EmbedderAdapter } from './types.js'
 import { offlineByEnv, offlineNow } from '../offline.js'
 import { modelPin } from './model-pins.js'
+import { EMBEDDER_MISSING, embedderEntry, embedderHome } from './library.js'
 
 /** Pooling strategies supported by @huggingface/transformers feature-extraction. */
 export type Pooling = 'cls' | 'mean' | 'none'
@@ -60,9 +62,29 @@ export function envOf(t: unknown): TjsEnv | undefined {
   try { return (t as { env?: TjsEnv }).env } catch { return undefined }
 }
 
+type Transformers = { env?: TjsEnv } & Record<string, unknown>
+
+/** The host application's own transformers.js, else the one `plur init` installed (see library.ts). */
+async function loadLibrary(): Promise<Transformers> {
+  let cause: unknown
+  try {
+    return await import('@huggingface/transformers') as unknown as Transformers
+  } catch (err) { cause = err }
+  const entry = embedderEntry()
+  if (!entry) {
+    // Not there at all, or there without a build for this platform.
+    const notFound = (cause as NodeJS.ErrnoException)?.code === 'ERR_MODULE_NOT_FOUND' && /package '@huggingface\/transformers'/.test((cause as Error).message)
+    throw notFound ? new Error(EMBEDDER_MISSING) : cause
+  }
+  const transformers = await import(pathToFileURL(entry).href) as Transformers
+  // Beside the library, not inside it, so a newer library keeps the model.
+  if (transformers.env) transformers.env.cacheDir = join(embedderHome(), 'models')
+  return transformers
+}
+
 /** Import transformers.js, capturing its default cache directory first. */
-export async function importTransformers(): Promise<{ env?: TjsEnv } & Record<string, unknown>> {
-  const transformers = await import('@huggingface/transformers') as unknown as { env?: TjsEnv } & Record<string, unknown>
+export async function importTransformers(): Promise<Transformers> {
+  const transformers = await loadLibrary()
   if (libraryDefaultCacheDir === undefined) {
     const d = envOf(transformers)?.cacheDir
     libraryDefaultCacheDir = typeof d === 'string' && d.length > 0 ? d : null
@@ -228,7 +250,7 @@ export function modelCacheFolder(modelId: string): string {
   const dir = process.env.PLUR_MODEL_CACHE_DIR || process.env.HF_HOME || defaultCacheDirSeam || libraryDefaultCacheDir || null
   return dir
     ? join(dir, modelId)
-    : `${modelId} under PLUR's model cache (PLUR_MODEL_CACHE_DIR or HF_HOME when set, otherwise the .cache folder of the installed @huggingface/transformers package)`
+    : `${modelId} under PLUR's model cache (PLUR_MODEL_CACHE_DIR or HF_HOME when set, otherwise ~/.plur/embedder/models, or the .cache folder of your own @huggingface/transformers package)`
 }
 
 /** Is the model on disk where a load would read it? Null when there is
