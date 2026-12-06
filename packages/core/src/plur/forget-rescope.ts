@@ -3,7 +3,6 @@ import { staysHere, type Stays } from '../may-leave.js'
 import { editMoves, forgetMove, readMoves, removeSent, type MoveSend } from '../move-record.js'
 import { addRemoval, removalOf, sameServer, textHash, withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { heldBy } from './write-pass.js'
-import { withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import type { WritePass } from './write-pass.js'
 import { randomUUID } from 'crypto'
@@ -609,10 +608,11 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           // default; either way it is not sent unless this call says so.
           // Decided before anything else about the row, and nothing is
           // written: a pending delivery it may carry stays held by the flush.
-          if (hasRestrictedReaders(row)) {
-            results.set(id, { id, outcome: 'failed', error: `Not sent: ${READERS_STAY_REASON}`, ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
+          const stays = staysHere(row)
+          if (stays?.why === 'readers') {
+            results.set(id, { id, outcome: 'failed', error: `Not sent: ${stays.reason}`, ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
           }
-          const storedPrivate = isStoredPrivate(row)
+          const storedPrivate = stays !== null
           if (storedPrivate && opts?.includePrivate !== true) {
             results.set(id, { id, outcome: 'skipped_private', ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
           }
