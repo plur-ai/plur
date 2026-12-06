@@ -1052,7 +1052,7 @@ describe('nonce binding to the answer (#1378)', () => {
 
   it('a nonce record with no bound answer authorises nothing', () => {
     const d = mk('bind-legacy')
-    mkdirSync(join(root, 'folder-nonces'), { recursive: true })
+    mkdirSync(join(root, 'folder-nonces'), { recursive: true, mode: 0o700 })
     writeFileSync(join(root, 'folder-nonces', 'old.yaml'),
       yaml.dump({ session: 'old', nonces: [{ nonce: 'abc123', folder: realpathSync(d), issued_at: Date.now() }] }))
     expect(() => setFolderEntry(root, d, { mode: 'on' }, opts('abc123'))).toThrow(expect.objectContaining({ code: 'nonce-answer' }))

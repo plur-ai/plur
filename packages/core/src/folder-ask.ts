@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync, rmSync, readdirSync, existsSync, lstatSync, chmodSync, unlinkSync } from 'fs'
+import { writeFileSync, rmSync, readdirSync, existsSync, lstatSync, unlinkSync } from 'fs'
+import { ensurePrivateDir, isOwnDir } from './private-dir.js'
 import { createHash } from 'crypto'
 import { basename, dirname, join, resolve, sep } from 'path'
 import { homedir, tmpdir } from 'os'
@@ -66,18 +67,6 @@ function markerDirPath(): string {
   return join(tmpdir(), 'plur-sessions')
 }
 
-/** May this folder's markers be read or swept: a real directory owned by this user (never created here). */
-function markerDirSafe(dir: string): boolean {
-  try {
-    const st = lstatSync(dir)
-    if (st.isSymbolicLink() || !st.isDirectory()) return false
-    if (process.platform !== 'win32' && typeof process.getuid === 'function' && st.uid !== process.getuid()) return false
-    return true
-  } catch {
-    return false
-  }
-}
-
 /**
  * The folder the per-session markers live in (the folder question's and the
  * skipped-store hint's), created 0700, or null when it cannot be trusted.
@@ -90,16 +79,7 @@ function markerDirSafe(dir: string): boolean {
  */
 export function folderMarkerDir(): string | null {
   const dir = markerDirPath()
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    if (!markerDirSafe(dir)) return null
-    if (process.platform !== 'win32' && (lstatSync(dir).mode & 0o077) !== 0) {
-      try { chmodSync(dir, 0o700) } catch { return null }
-    }
-    return dir
-  } catch {
-    return null
-  }
+  return ensurePrivateDir(dir, { tightenWritable: true }) ? dir : null
 }
 
 /** Markers older than this are swept (the hooks' stale session-file age). */
@@ -131,7 +111,7 @@ function sweepStaleMarkers(dir: string, now: number = Date.now()): void {
 export function skippedStoreHintClaimed(sessionId: string, folder: string): boolean {
   if (!sessionId) return false
   const dir = markerDirPath()
-  if (!markerDirSafe(dir)) return false
+  if (!isOwnDir(dir)) return false
   return existsSync(join(dir, markerName(sessionId, folder, SKIPPED_STORE_HINT_SUFFIX)))
 }
 
@@ -157,10 +137,19 @@ export function claimSkippedStoreHint(sessionId: string, folder: string): boolea
   }
 }
 
+/** True when this session was already asked about this folder. Reads only. */
+function askClaimed(sessionId: string, folder: string): boolean {
+  const dir = markerDirPath()
+  if (!isOwnDir(dir)) return false
+  // A session whose marker is keyed by the session alone
+  // (`<session>.folder-asked`, the legacy form) is not asked again. A resume
+  // clears that marker too (clearFolderAsk).
+  return existsSync(join(dir, `${safeSessionKey(sessionId)}${ASKED_SUFFIX}`)) || existsSync(join(dir, markerName(sessionId, folder, ASKED_SUFFIX)))
+}
+
 /**
  * Record that this session has been asked about this folder. True the first
- * time, false after (and false for a session asked under the session-only
- * marker). An unusable marker folder (missing, foreign or a symlink)
+ * time, false after. An unusable marker folder (missing, foreign or a symlink)
  * answers true: the question may then repeat, which is noisy but honest;
  * never asking would hide the folder's state. Sweeps week-old markers.
  */
@@ -168,10 +157,6 @@ function claimAsk(sessionId: string, folder: string): boolean {
   const dir = folderMarkerDir()
   if (!dir) return true
   sweepStaleMarkers(dir)
-  // A session whose marker is keyed by the session alone
-  // (`<session>.folder-asked`, the legacy form) is not asked again. A resume
-  // clears that marker too (clearFolderAsk).
-  if (existsSync(join(dir, `${safeSessionKey(sessionId)}${ASKED_SUFFIX}`))) return false
   try {
     writeFileSync(join(dir, markerName(sessionId, folder, ASKED_SUFFIX)), String(Date.now()), { flag: 'wx', mode: 0o600 })
     return true
@@ -196,7 +181,7 @@ export function clearFolderAsk(sessionId: string): void {
   const key = safeSessionKey(sessionId)
   const dir = markerDirPath()
   // Never delete through a folder that is a symlink or another user's.
-  if (!markerDirSafe(dir)) return
+  if (!isOwnDir(dir)) return
   try {
     for (const name of readdirSync(dir)) {
       if (name === `${key}${ASKED_SUFFIX}` || (name.startsWith(`${key}.`) && name.endsWith(ASKED_SUFFIX))) {
@@ -499,8 +484,13 @@ export function folderAskOnce(opts: FolderAskOptions): string | null {
  */
 export function folderAsk(opts: FolderAskOptions): FolderAsk | null {
   if (!opts.sessionId) return null
-  if (!(opts.claim ?? claimAsk)(opts.sessionId, opts.dir)) return null
-  return buildFolderAsk(opts, null)
+  // An in-process adapter's claim dies with its process, so it comes first.
+  if (opts.claim) return opts.claim(opts.sessionId, opts.dir) ? buildFolderAsk(opts, null) : null
+  // A hook's claim is a file. Taken before the question is ready, a hook killed
+  // while ranking scopes on a large store would leave the session never asked.
+  if (askClaimed(opts.sessionId, opts.dir)) return null
+  const ask = buildFolderAsk(opts, null)
+  return ask && claimAsk(opts.sessionId, opts.dir) ? ask : null
 }
 
 /**
