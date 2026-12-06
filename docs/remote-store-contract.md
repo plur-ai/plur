@@ -150,4 +150,6 @@ gone or carries a different key: another writer delivered it in the meantime.
 3. **Recommended:** record the key with the engram and return it as
    `data.idempotency_key` in list responses, so an operator can find and merge
    such duplicates. The client reads it too: after an edit that follows an
-   attempt with no answer, it looks the old key up and corrects what landed.
+   attempt with no answer, it looks the old key up and corrects what landed. Without a recorded key it cannot
+   tell its own row from a teammate's with the same text: it then leaves that row
+   alone and reports a possible duplicate.

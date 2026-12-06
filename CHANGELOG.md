@@ -10,6 +10,18 @@
   refuses to post one. Each can be told to send it for that one call:
   `plur upload --include-private`, `plur rescope … --include-private`,
   `plur outbox --flush --include-private`.
+- **`visibility: "private"` works in every tool that saves.** `plur_learn_batch`,
+  `plur_session_end` and `plur_ingest` ignored it, so such a memory could be sent
+  to a team. `plur ingest` has `--visibility`, and an imported row that says
+  `private` keeps the mark.
+- **Forgetting a team save, or marking it private, also removes a copy the server
+  stored without PLUR hearing back.** The removal stays listed in `plur outbox`
+  until the server confirms that the copy is gone or was never there.
+- **The private mark counts at the moment of sending.** A memory marked private
+  while the queue is being sent is not sent. If its text was already on its way,
+  the memory stays here and the server's copy is retired. Updating or evolving a
+  memory no longer sends the text of a private one, or of one kept in a local
+  store file, to a team server.
 - **Visibility is stored only when you state it.** A save with no visibility
   writes no `visibility` field; every rule still treats it as private (packs,
   shared sync, provenance). Memories saved by earlier versions all carry
@@ -249,6 +261,17 @@
   entry** in `config.yaml` (#709).
 - **A retried team save sends exactly what the first attempt sent**, so a server
   that checks its retry key no longer refuses the retry.
+- **A process that was paused for over a minute no longer overwrites a save made
+  meanwhile by an older PLUR on another machine or in another container.** It
+  notices that its lock was taken before it writes; a save is then made again.
+- **An edit, a forget or a private mark never touches a teammate's memory** that has
+  the same text. When the server cannot say whose it is, it is left and reported.
+- **A team save edited after a send that got no answer never becomes two
+  memories on the server.** PLUR first asks the server what it stored, and waits
+  when it cannot ask.
+- **A waiting save that cannot leave is reported.** An edited correction of a team
+  memory is delivered, and a server that fails on a save five times, also with
+  missing answers in between, shows it as needing action.
 - **An edit made while a team save is being sent is no longer lost.** It is sent
   as a correction of the version the server stored. The old text is not sent again.
 - **Replacing a scope's server with `plur stores add --overwrite-scope` no longer

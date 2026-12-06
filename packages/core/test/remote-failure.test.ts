@@ -136,11 +136,11 @@ describe('a 500 belongs to the write, not to the host', () => {
     expect(entry.reason).toMatch(/content/)
   })
 
-  it('a different outcome restarts the count', async () => {
+  it('a clear refusal in between restarts the count', async () => {
     stub.appendErrorResponse = { status: 500, body: 'x' }
     await plur.learnRouted('Canary releases need a rollback rehearsal', { scope: SCOPE })
     for (let i = 0; i < 3; i++) await plur.flushOutbox({ force: true })
-    stub.appendErrorResponse = { status: 503, body: 'x' }
+    stub.appendErrorResponse = { status: 403, body: 'x' }
     await plur.flushOutbox({ force: true })
     stub.appendErrorResponse = { status: 500, body: 'x' }
     await plur.flushOutbox({ force: true })

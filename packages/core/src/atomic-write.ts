@@ -1,5 +1,6 @@
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { basename, dirname } from 'path'
+import { assertLockHeld } from './store/async-lock.js'
 import { _ownerOnlyHost, checkOwnerOnly, currentWindowsAccount, protectOwnerOnly, type OwnerOnlyExec } from './owner-only.js'
 
 
@@ -12,6 +13,8 @@ export const CONFIG_FILE_MODE = 0o600
 
 /** Options for {@link atomicWrite}. */
 export interface AtomicWriteOptions {
+  /** The file whose lock protects this one, when it is not its own. */
+  lockedBy?: string
   /**
    * Mode for a file this write CREATES. Ignored when the destination already
    * exists — an existing file's mode is preserved instead, which is the more
@@ -224,6 +227,7 @@ export function atomicWrite(filePath: string, content: string | Buffer, opts: At
       // fails the tmp stays at its 0600 creation mode — stricter, never wider.
       try { chmodSync(tmp, destMode) } catch { /* not a mode-bearing filesystem */ }
     }
+    for (const p of [filePath, ...(opts.lockedBy ? [opts.lockedBy] : [])]) assertLockHeld(p)
     renameSync(tmp, filePath)
     if (durable) fsyncDir(dir)
   } catch (err) {
