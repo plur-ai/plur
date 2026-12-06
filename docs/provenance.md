@@ -97,13 +97,13 @@ Nothing is written by default. Add this to `~/.plur/config.yaml`:
 
 ```yaml
 provenance:
-  generate: on_export      # never | on_export | always
+  generate: always         # never | always
 ```
 
 | Mode | What happens |
 |---|---|
 | `never` | Nothing is written to your own store. The default. |
-| `on_export` | A record is written to your store when engrams leave in a pack. |
+| `on_export` | The same as `never`. PLUR accepts the value and has never acted on it: a pack always carries its own records (see below), and none are kept in your store. |
 | `always` | A record is written every time an engram is saved, changed or forgotten. **Needs the plur-provenance extension, see below.** |
 
 **A record on every save needs an extension since 0.25.0.** Up to 0.24, PLUR
