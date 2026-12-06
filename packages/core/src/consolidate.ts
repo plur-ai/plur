@@ -905,6 +905,8 @@ export interface ConsolidateApplyOptions {
   /** Apply at most this many clusters. The first apply of a plan must pass 1. */
   limit?: number
   now?: Date
+  /** The owner confirmed merging locked memories; see locked.ts. */
+  ownerConfirmed?: boolean
 }
 
 export type ConsolidateSkipReason =

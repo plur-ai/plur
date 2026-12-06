@@ -162,7 +162,7 @@ it an obviously fake shape fixes it.
 If you are the recipient rather than the producer, and the producer cannot be
 reached, correcting the pack locally changes its contents and so no longer
 matches the integrity value it shipped. Install that with
-`plur packs install <dir> --force`, which accepts an integrity mismatch. It does
+`plur packs install <dir> --force`, which accepts an integrity mismatch or a missing integrity file. It does
 not, and cannot, override the secret refusal itself, the declared-private
 refusal, or a file the scan could not read.
 

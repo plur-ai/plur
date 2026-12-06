@@ -2672,7 +2672,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         required: ['source'],
       },
       handler: async (args, plur) => {
-        const result = await plur.installPack(args.source as string)
+        const result = await plur.installPack(args.source as string, { requireIntegrity: true })
         return {
           installed: result.installed,
           name: result.name,
@@ -5137,7 +5137,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           if (args.action === 'resolve') {
             const winner = args.winner as string | undefined
             if (!winner) throw new Error('action:"resolve" requires winner (the engram id to keep)')
-            const { record: resolved, retired_id } = await plur.resolveTension(id, winner)
+            const { record: resolved, retired_id } = await plur.resolveTension(id, winner, { ownerConfirmed: false })
             const [record] = await plur.tensionsForDisplay([resolved])
             return { record, retired: retired_id, message: `Tension ${id} resolved: ${winner} wins, ${retired_id} retired.` }
           }

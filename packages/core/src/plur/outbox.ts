@@ -121,7 +121,7 @@ export interface OutboxMethods {
    * deletes every row in the derived index and replays YAML. YAML is never
    * touched in either mode.
    */
-  sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType }): Promise<SyncResult>
+  sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType; freshHistory?: boolean }): Promise<SyncResult>
 
   /** Get git sync status without making changes. */
   syncStatus(): SyncStatus
@@ -492,7 +492,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     } catch { /* derived state — a failed write must never fail a flush */ }
   },
 
-  async sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType }): Promise<SyncResult> {
+  async sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType; freshHistory?: boolean }): Promise<SyncResult> {
     this._remoteOnlyRefuseLocalStore('Syncing the store (run it outside the remote-only folder)')
     // Explicit option > config.sync.remote_type > 'personal' (mirror
     // everything; `shared` is an explicit opt-in that filters the push set to
@@ -510,7 +510,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       return withLock(this.paths.tensions, () =>
         withLock(this.paths.episodes, () =>
           withLock(this.paths.candidates, () =>
-            gitSync(this.paths.root, remote, { remoteType }))))
+            gitSync(this.paths.root, remote, { remoteType, freshHistory: options?.freshHistory }))))
     })
     // `git pull --rebase` may have REPLACED engrams.yaml underneath us, so any
     // cached snapshot the store is holding now describes a file that no longer
