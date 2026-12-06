@@ -607,6 +607,33 @@ anchors:
       flush.
     tests:
       - packages/core/test/formal-persistence-outbox-order.test.ts::cycles are appended in input order, never dropped
+  packages/core/src/owner-gate.ts#checkOwnerTerminal:
+    kind: guarantee
+    rule: >-
+      An owner-only command is refused unless stdin and stdout are both a terminal with no agent-harness variable set,
+      or it carries an unused, unexpired nonce issued for exactly this folder and answer (and its session, when bound);
+      a given nonce must hold at a terminal too.
+    tests:
+      - packages/core/test/owner-gate.test.ts::passes when stdin and stdout are both a terminal and no agent variable is set
+      - packages/core/test/owner-gate.test.ts::refuses when %s
+      - "packages/core/test/owner-gate.test.ts::refuses a terminal inside an agent session: %s is set"
+      - "packages/core/test/owner-gate.test.ts::a nonce is single-use: once consumed it is refused"
+      - packages/core/test/owner-gate.test.ts::an expired nonce is refused
+      - packages/core/test/owner-gate.test.ts::a nonce for another folder is refused, and stays usable for its own folder
+      - packages/core/test/owner-gate.test.ts::a nonce for another answer is refused
+      - packages/core/test/owner-gate.test.ts::a nonce from another session is refused
+      - "packages/core/test/owner-gate.test.ts::a nonce that was never issued is refused, also at a terminal: a given nonce must be valid"
+  packages/core/src/owner-gate.ts#confirmOwner:
+    kind: guarantee
+    rule: >-
+      The typed-yes question is asked only once the owner check has passed, so a "yes" piped by an agent is never read,
+      and only "yes" confirms.
+    tests:
+      - packages/core/test/owner-gate.test.ts::asks only at a terminal, and only "yes" confirms
+      - packages/core/test/owner-gate.test.ts::without a terminal, or inside an agent session, nothing is asked
+      - >-
+        packages/cli/test/cli-actor-s1.test.ts::plur pin from a non-terminal is refused, even with PLUR_ACTOR=owner and
+        a piped yes
   packages/core/src/owner-only.ts#(module):
     kind: guarantee
     rule: >-

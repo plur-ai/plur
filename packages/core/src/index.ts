@@ -89,6 +89,14 @@ export {
 // configuration it finds on disk (a `.plur.yaml` scope, say) from a directory
 // the user opened but never explicitly vetted. See trust.ts for the model.
 export { coveringTrustedAncestor, isDirectoryTrusted, listTrustedDirectories, trustDirectory, untrustDirectory } from './trust.js'
+// The owner check — one answer to "did the owner, not the agent, ask for
+// this?" for pins, folder decisions, trust, `plur remote` and extension
+// approval. Friction, not a security boundary. See owner-gate.ts.
+export {
+    AGENT_ENV_MARKERS, agentEnvironmentMarker, checkOwnerTerminal, confirmOwner, OwnerGateError, ownerTerminalState, requireOwnerTerminal,
+    type OwnerConfirmation, type OwnerRefusalReason, type OwnerTerminalIO, type OwnerTerminalPass, type OwnerTerminalRefusal,
+    type OwnerTerminalRequest, type OwnerTerminalState,
+} from './owner-gate.js'
 // Folder map — the user's on/off/ask, default scope and trust
 // decisions per folder, in <PLUR home>/folders.yaml. See folders.ts.
 export {
