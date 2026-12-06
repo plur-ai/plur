@@ -24,7 +24,7 @@ import { recordHookInstall } from '../lib/hook-runs.js'
 import { unsafeComponentUnder } from '../lib/no-follow-write.js'
 import {
   resolveFolderPolicy, loadFolderMap, setFolderEntry, folderMapPath, canonicalize,
-  upsertInstructionSection, isShippedText, hasStandaloneMarker, writeWithBackup, backupFile, registerClaudeUserMcp,
+  credentialFileMode, upsertInstructionSection, isShippedText, hasStandaloneMarker, writeWithBackup, backupFile, registerClaudeUserMcp,
   SHIPPED_PLUR_SECTIONS, SHIPPED_CURSOR_RULES,
 } from '@plur-ai/core'
 import {
@@ -1230,7 +1230,8 @@ function installOpencode(cliVersion: string, autoDetected: boolean, upgradePlugi
 
 function writeSettings(path: string, settings: Settings): void {
   mkdirSync(join(path, '..'), { recursive: true })
-  writeFileSync(path, JSON.stringify(settings, null, 2) + '\n')
+  const text = JSON.stringify(settings, null, 2) + '\n'
+  writeFileSync(path, text, { mode: credentialFileMode(path, text) })
 }
 
 // ── Telemetry opt-in prompt ─────────────────────────────────────────────────

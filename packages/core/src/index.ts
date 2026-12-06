@@ -309,6 +309,7 @@ export { hashStoreFile, verifyChain, type BreakReason, type ChainBreak, type Cha
  * that hold a secret (the installer's backups and key file reuse them).
  */
 export { writeConfigFile } from './config-file.js'
+export { credentialFileMode } from './credential-mode.js'
 export { offlineByEnv, offlineInferred, offlineNow, updateCheckDisabledByEnv } from './offline.js'
 export { checkOwnerOnly, currentWindowsAccount, currentWindowsSid, defaultOwnerOnlyExec, protectOwnerOnly, windowsSystemRoot, windowsSystemTool, type OwnerOnlyCheck, type OwnerOnlyExec, type OwnerOnlyOptions, type OwnerOnlyResult } from './owner-only.js'
 export { _resetRemoteCapabilityCache, _resetRemoteHostBreaker, clearRemoteHostDown, FEEDBACK_SOURCE_CAPABILITY, markRemoteHostDown, remoteHostDownRemainingMs, salvageRemoteRow } from './store/remote-store.js'
