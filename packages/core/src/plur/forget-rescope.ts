@@ -305,7 +305,19 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         const serverId = this._stripForScope(id, entry.scope)
         const driver = this._getRemoteDriver({ url: entry.url!, token: entry.token, scope: entry.scope })
         const remoteEngram = await driver.getById(serverId)
-        if (!remoteEngram) throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
+        // `getById` answers null both for a 404 and for a server that did not
+        // answer; only the first is absence.
+        if (!remoteEngram) {
+          const ownership = driver.probeById
+            ? await driver.probeById(serverId, { signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS) }) : 'absent'
+          if (ownership !== 'absent') {
+            throw new Error(
+              `Cannot reach "${targetScope}" to retire "${id}" — nothing was retired. `
+              + `The token may be expired or the server unavailable; retry once access is restored.`,
+            )
+          }
+          throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
+        }
         refuseLocked(remoteEngram)
         const removed = await driver.remove(serverId)
         if (removed) told?.('forget', remoteEngram)
