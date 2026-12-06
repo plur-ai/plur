@@ -227,8 +227,6 @@ describe('description honesty (#776)', () => {
     const recall = tools.find(t => t.name === 'plur_recall')!
     expect(recall.description).not.toMatch(/No API calls, fully local/)
     expect(recall.description).toMatch(/remote host|enterprise store/i)
-    const hybrid = tools.find(t => t.name === 'plur_recall_hybrid')!
-    expect(hybrid.description).not.toMatch(/No API calls, fully local/)
   })
 
   it('the server instructions/guide no longer claim zero API calls unconditionally', () => {

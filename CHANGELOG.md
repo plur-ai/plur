@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.25.0
+
+### Changes
+
+- **A test kit for your own store (`@plur-ai/core/testing`).**
+  `runPrimaryStoreContract` checks a primary store and its query adapter
+  against the rules core relies on: writes, reads by id, locking, and that
+  keyword and vector search return only rows in the permitted scopes (an empty
+  list returns nothing). Each broken rule is named, and the report lists the
+  optional methods the store lacks with what core does instead. Core's
+  in-memory, YAML, PGLite and Postgres stores run it in CI (#1916).
+
+### Removed
+
+- **`plur_recall_hybrid` is gone (#1891).** It was deprecated in 0.16 with
+  removal announced for 0.18. Use `plur_recall`: its mode defaults to hybrid,
+  with the same arguments (`query`, `scope`, `domain`, `limit`, `budget`,
+  `caller_session_id`, `include_episodes`, `session_id`). A call to the old
+  name, directly or through `plur_admin`, is answered with the removal and
+  what to call instead (`replacement: "plur_recall"`), never a bare unknown-tool
+  error. The `plur_admin` description's example call now uses a current action
+  (`plur_packs_list`).
+
 ## 0.24.1
 
 PLUR is now a Claude Desktop extension.

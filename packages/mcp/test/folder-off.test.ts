@@ -191,7 +191,7 @@ describe('MCP memory tools in an `off` folder (cwd is the workspace)', () => {
     expect(await s.plur.outboxCount()).toBe(0)
   })
 
-  for (const tool of ['plur_recall', 'plur_recall_hybrid', 'plur_inject', 'plur_inject_hybrid']) {
+  for (const tool of ['plur_recall', 'plur_inject', 'plur_inject_hybrid']) {
     it(`${tool} returns no engrams and does not dial the remote`, async () => {
       const s = await setup()
       vi.spyOn(process, 'cwd').mockReturnValue(s.workspace)
@@ -238,7 +238,7 @@ describe('MCP memory tools in an `off` folder (cwd is the workspace)', () => {
     vi.spyOn(process, 'cwd').mockReturnValue(s.workspace)
     const client = await connect(s.plur, { profile: 'lean' })
     hits = []
-    const r = await call(client, 'plur_admin', { action: 'plur_recall_hybrid', args: { query: 'zebra deploy target' } })
+    const r = await call(client, 'plur_admin', { action: 'plur_similarity_search', args: { query: 'zebra deploy target' } })
     expectOffAnswer(r, s.workspace)
     expect(hits).toEqual([])
     // help is not a memory operation
@@ -265,7 +265,7 @@ describe('MCP memory tools in an `off` folder (cwd is the workspace)', () => {
     }
     for (const n of [...FOLDER_GATED_TOOLS, ...ADMIN_UNGATED_TOOLS]) expect(names.includes(n), `${n} is not a tool`).toBe(true)
     for (const n of ['plur_status', 'plur_doctor', 'plur_stores_list']) expect(ADMIN_UNGATED_TOOLS.has(n), n).toBe(true)
-    for (const n of ['plur_learn', 'plur_learn_batch', 'plur_recall', 'plur_recall_hybrid', 'plur_inject', 'plur_inject_hybrid',
+    for (const n of ['plur_learn', 'plur_learn_batch', 'plur_recall', 'plur_inject', 'plur_inject_hybrid',
       'plur_capture', 'plur_feedback', 'plur_session_start', 'plur_session_end', 'plur_forget', 'plur_receipt']) {
       expect(FOLDER_GATED_TOOLS.has(n), n).toBe(true)
     }

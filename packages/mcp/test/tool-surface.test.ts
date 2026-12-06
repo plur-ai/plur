@@ -121,7 +121,7 @@ describe('describeToolSurface', () => {
   it('names the tools that moved, so a lookup miss is self-correcting', () => {
     const surface = describeToolSurface('lean')
     // The specific names from the incident report.
-    for (const moved of ['plur_recall_hybrid', 'plur_stores_list', 'plur_suggest_scope']) {
+    for (const moved of ['plur_learn_batch', 'plur_stores_list', 'plur_suggest_scope']) {
       expect(surface.admin_actions, `${moved} should be listed as an admin action`).toContain(moved)
       expect(surface.standalone).not.toContain(moved)
     }

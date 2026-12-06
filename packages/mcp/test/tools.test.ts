@@ -581,13 +581,6 @@ describe('MCP tools', () => {
     expect(result.mode).toBe('keyword')
   })
 
-  it('plur_recall_hybrid is a deprecated alias that returns results and a deprecation notice', async () => {
-    await callTool('plur_learn', { statement: 'staging server uses port 8080', scope: 'global' })
-    const result = await callTool('plur_recall_hybrid', { query: 'staging port' }) as any
-    expect(result.results.length).toBeGreaterThan(0)
-    expect(result.deprecated).toMatch(/deprecated since 0\.16/)
-  })
-
   // ── #693 acceptance: embeddings-off degradation surfaces to the caller ────
 
   /**
@@ -621,61 +614,22 @@ describe('MCP tools', () => {
     expect(result.warning).toMatch(/onnxruntime failed to load/)
   })
 
-  it('plur_recall_hybrid inherits the degraded warning — proving it forwards, not copies', async () => {
-    stubDegraded()
-    const result = await callTool('plur_recall_hybrid', { query: 'anything' }) as any
-    expect(result.mode).toBe('hybrid-degraded')
-    expect(result.warning).toMatch(/Embedding layer unavailable/)
-    expect(result.deprecated).toMatch(/deprecated since 0\.16/)
-  })
-
-  /**
-   * Anti-drift guard for the deprecated alias. The alias must be a forwarder
-   * to the canonical plur_recall handler, so its response is byte-identical
-   * apart from the added `deprecated` field. A future edit that re-copies the
-   * hybrid branch into the alias — or fixes one path and not the other —
-   * fails here rather than silently diverging until the 0.18 removal.
-   */
-  it('plur_recall_hybrid response matches plur_recall exactly apart from `deprecated`', async () => {
-    await callTool('plur_learn', { statement: 'cache TTL is 300 seconds', scope: 'global' })
-
-    const args = { query: 'cache TTL', include_episodes: true, budget: { max_results: 5 } }
-    const canonical = await callTool('plur_recall', args) as any
-    const alias = await callTool('plur_recall_hybrid', args) as any
-
-    // retrieval_strength is an activation value that each recall boosts, so it
-    // legitimately differs between two sequential calls. Normalize it; every
-    // other field must match exactly.
-    const normalize = (r: any) => ({
-      ...r,
-      results: r.results.map(({ retrieval_strength, ...rest }: any) => rest),
-    })
-
-    const { deprecated, ...aliasRest } = alias
-    expect(deprecated).toMatch(/deprecated since 0\.16/)
-    expect(normalize(aliasRest)).toEqual(normalize(canonical))
-    // Same top-level shape — a re-copied alias that gains or loses a field fails here.
-    expect(Object.keys(aliasRest).sort()).toEqual(Object.keys(canonical).sort())
-  })
-
-  it('plur_recall_hybrid honours budget through the forwarder', async () => {
+  it('plur_recall honours budget max_results and max_tokens', async () => {
     for (let i = 0; i < 5; i++) {
       await callTool('plur_learn', { statement: `retry policy rule number ${i}`, scope: 'global' })
     }
 
     // max_results caps the underlying query limit, so results are bounded.
-    const capped = await callTool('plur_recall_hybrid', {
+    const capped = await callTool('plur_recall', {
       query: 'retry policy rule', budget: { max_results: 2 },
     }) as any
     expect(capped.results.length).toBeLessThanOrEqual(2)
 
-    // max_tokens truncates mid-list and flags it — the budget path the alias
-    // would lose entirely if it stopped forwarding.
-    const squeezed = await callTool('plur_recall_hybrid', {
+    // max_tokens truncates mid-list and flags it.
+    const squeezed = await callTool('plur_recall', {
       query: 'retry policy rule', budget: { max_tokens: 25 },
     }) as any
     expect(squeezed.truncated).toBe(true)
-    expect(squeezed.deprecated).toMatch(/deprecated since 0\.16/)
   })
 
   // ── #725: truncated flag accuracy when budget.max_results drops results ───
@@ -712,14 +666,6 @@ describe('MCP tools', () => {
       expect(result.truncated).toBe(false)
     })
 
-    it('plur_recall_hybrid inherits accurate truncated via forwarder', async () => {
-      const result = await callTool('plur_recall_hybrid', {
-        query: 'zephyr convention rule',
-        budget: { max_results: 2 },
-      }) as any
-      expect(result.truncated).toBe(true)
-      expect(result.count).toBe(2)
-    })
   })
 
   it('plur_inject returns formatted injection', async () => {
@@ -928,9 +874,9 @@ describe('MCP tools', () => {
       resetRerankerStatus()
     })
 
-    it('plur_recall_hybrid warns when reranking is requested but never engages', async () => {
+    it('plur_recall warns when reranking is requested but never engages', async () => {
       _setCachedReranker(BGE, failing('fetch failed: getaddrinfo ENOTFOUND huggingface.co'))
-      const result = await callTool('plur_recall_hybrid', { query: 'deploy target staging' }) as any
+      const result = await callTool('plur_recall', { query: 'deploy target staging' }) as any
       expect(result.count).toBeGreaterThan(0)   // recall still returns results
       expect(result.reranked).toBe(0)
       expect(result.reranker_warning).toContain('RRF-only')
@@ -939,21 +885,21 @@ describe('MCP tools', () => {
 
     it('the recall warning flags a corrupt model cache distinctly', async () => {
       _setCachedReranker(BGE, failing('Protobuf parsing failed.'))
-      const result = await callTool('plur_recall_hybrid', { query: 'deploy target staging' }) as any
+      const result = await callTool('plur_recall', { query: 'deploy target staging' }) as any
       expect(result.reranker_warning).toContain('corrupt')
       expect(result.reranker_warning).toContain('Protobuf parsing failed.')
     })
 
     it('does not warn when the reranker engages', async () => {
       _setCachedReranker(BGE, working())
-      const result = await callTool('plur_recall_hybrid', { query: 'deploy target staging' }) as any
+      const result = await callTool('plur_recall', { query: 'deploy target staging' }) as any
       expect(result.reranked).toBeGreaterThan(0)
       expect(result.reranker_warning).toBeUndefined()
     })
 
     it('omits the reranked field and never warns when PLUR_RERANKER is off', async () => {
       delete process.env.PLUR_RERANKER
-      const result = await callTool('plur_recall_hybrid', { query: 'deploy target staging' }) as any
+      const result = await callTool('plur_recall', { query: 'deploy target staging' }) as any
       expect(result.count).toBeGreaterThan(0)
       expect(result.reranked).toBeUndefined()
       expect(result.reranker_warning).toBeUndefined()
@@ -1019,7 +965,7 @@ describe('MCP tools', () => {
 
     it('plur_doctor retry:true clears recorded reranker failures', async () => {
       _setCachedReranker(BGE, failing('Protobuf parsing failed.'))
-      await callTool('plur_recall_hybrid', { query: 'deploy target staging' })
+      await callTool('plur_recall', { query: 'deploy target staging' })
       expect(rerankerStatus().failure_count).toBeGreaterThan(0)
       // Turn the env off so the doctor probe does not attempt a real model
       // load after the cache reset — we only assert the state reset here.
