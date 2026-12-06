@@ -4,6 +4,13 @@
 
 ### What your agent is given
 
+- **Search finds short words and accented words in any encoding.** `je`, `بن`
+  and `Go` are found, as that word only and not inside longer ones; `café`
+  matches however its accent was typed. Stores that keep search words (shared
+  Postgres) refresh them in the background after the upgrade. `plur list`
+  keeps its columns with accents typed as separate characters, and shows the
+  ellipsis at the end of right-to-left text. A licence is recognised as
+  `CC BY 4.0`, `cc-by-4.0` or its web address. (#995)
 - **`PostgresAdapter` in `@plur-ai/core` is deprecated.** It still works and
   logs one warning per process; a later release removes it. Your own store
   can be checked with the contract kit in `@plur-ai/core/testing`. (#1917)

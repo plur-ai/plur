@@ -15,7 +15,7 @@ import { normalizeEngramInput } from './normalize-engram.js'
 import { duplicateEngramIds, resolveDuplicateIds, type IdRename } from './engrams.js'
 import {
   searchEngrams, ftsTokenize, engramSearchText, embeddingContentHash,
-  MIN_TOKEN_LENGTH, SEARCH_INDEX_VERSION, type CorpusStats,
+  isWholeWordOnly, MIN_TOKEN_LENGTH, SEARCH_INDEX_VERSION, type CorpusStats,
 } from './fts.js'
 import { logger } from './logger.js'
 import {
@@ -1069,6 +1069,11 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     return qt.replace(/[\\%_]/g, c => `\\${c}`)
   }
 
+  /** The LIKE pattern for `t.includes(qt)`. Nothing for a word that matches itself only: the token array answers for it. */
+  private static containsPattern(qt: string): string {
+    return isWholeWordOnly(qt) ? '' : `%${PostgresAdapter.escapeLike(qt)}%`
+  }
+
   /**
    * Re-derive `tokens` / `search_text` for rows written by an older tokenizer.
    * Needed because `append` and `updateMany` touch single rows, so without this an
@@ -1188,7 +1193,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
    */
   private static reversePrefixes(qt: string): string[] {
     const out: string[] = []
-    for (let n = MIN_TOKEN_LENGTH; n <= qt.length; n++) out.push(qt.slice(0, n))
+    for (let n = MIN_TOKEN_LENGTH; n <= qt.length; n++) if (n === qt.length || !isWholeWordOnly(qt.slice(0, n))) out.push(qt.slice(0, n))
     return out
   }
 
@@ -1257,7 +1262,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     const df = new Map<string, number>()
     for (const qt of queryTokens) {
       const p = [...params]
-      p.push(`%${PostgresAdapter.escapeLike(qt)}%`)
+      p.push(PostgresAdapter.containsPattern(qt))
       const likeIdx = p.length
       p.push(PostgresAdapter.reversePrefixes(qt))
       const prefixIdx = p.length
@@ -1336,7 +1341,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     const scopeClause = where.replace(/^WHERE /, ' AND ')
     const perToken: string[] = []
     for (const qt of queryTokens) {
-      params.push(`%${PostgresAdapter.escapeLike(qt)}%`)
+      params.push(PostgresAdapter.containsPattern(qt))
       const likeIdx = params.length
       params.push(PostgresAdapter.reversePrefixes(qt))
       const prefixIdx = params.length

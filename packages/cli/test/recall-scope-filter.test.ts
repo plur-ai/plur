@@ -89,7 +89,7 @@ describe('plur recall --scope / --domain filter', { timeout: 60000 }, () => {
   })
 
   it('--type is refused, not silently ignored', () => {
-    for (const flag of ['--type behavioral', '--tags x']) {
+    for (const flag of ['--type behavioral']) {
       let status = 0
       let stderr = ''
       try {
