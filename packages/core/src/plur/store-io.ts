@@ -35,7 +35,7 @@ export interface StoreIoMethods {
    * the surfaces that answer an agent's recall (MCP, CLI), not by `recall()` itself.
    * Ids and a query hash only; never the query text. Best-effort: returns whether written.
    */
-  recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid' }): boolean
+  recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid'; injection_id?: string }): boolean
 
   /**
    * The session memory manifest: which engrams were in this session's
@@ -297,7 +297,7 @@ export interface StoreIoMethods {
 }
 
 export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
-  recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid' }): boolean {
+  recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid'; injection_id?: string }): boolean {
     if (!input.session_id || input.ids.length === 0) return false
     return this._appendHistory({
       event: 'recall_returned',
@@ -308,6 +308,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
         query_hash: computeQueryHash(input.query),
         source: input.source ?? 'recall',
         session_id: input.session_id,
+        ...(input.injection_id ? { injection_id: input.injection_id } : {}),
       },
     })
   },

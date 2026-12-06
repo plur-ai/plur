@@ -4,7 +4,7 @@ import { setEmbeddingsEnabled } from './embeddings.js'
 import type { AppendLog } from './append-log.js'
 import { extensionsSwitchedOff } from './extensions/loader.js'
 import type { HookRunner } from './extensions/runner.js'
-import type { ExtensionRegistration, PlurExtension } from './extensions/types.js'
+import type { ExtensionRegistration, ExtensionsResult, PlurExtension } from './extensions/types.js'
 import { extensionMethods, type ExtensionMethods } from './plur/extensions.js'
 import { logger } from './logger.js'
 import { resolveClock, systemClock, type Clock, type ClockOption } from './clock.js'
@@ -303,6 +303,10 @@ export {
 export { ENTRY_FILE, hashPackageTree, packageDir, PERMISSIONS, readExtensionManifest, type ExtensionManifest, type ExtensionPermission } from './extensions/package-tree.js'
 export { extensionRecords, extensionsDir, recordStreams, type RecordStream } from './extensions/records.js'
 export { extensionNameProblem } from './extensions/names.js'
+export { ExtensionRefusedError } from './extensions/refused.js'
+export { heldBy } from './plur/write-pass.js'
+export type { FeedbackOptions } from './plur/feedback-pin.js'
+export type { KeywordRecallResult } from './plur/recall.js'
 export { EXTENSION_SLOT_KEY, rememberExtension, withExtensionSlot } from './extensions/slots.js'
 export { hashStoreFile, verifyChain, type BreakReason, type ChainBreak, type ChainFork, type ChainVerifyOutcome, type ChainVerifyResult, type SignatureResult, type SignatureVerdict, type VerifyChainOptions } from './verify-chain.js'
 /**
@@ -515,7 +519,7 @@ export class Plur {
   }
 
   /** The binding a locked store operation captured at its start. */
-  /** @internal */ static _lockBinding = new AsyncLocalStorage<{ plur: Plur; binding: RemoteOnlyBinding | null; git?: GitScopeOutcome }>()
+  /** @internal */ static _lockBinding = new AsyncLocalStorage<{ plur: Plur; binding: RemoteOnlyBinding | null; git?: GitScopeOutcome; mode?: string }>()
   /** @internal */ _activeBinding(): RemoteOnlyBinding | null {
     const ctx = Plur._lockBinding.getStore()
     return ctx && ctx.plur === this ? ctx.binding : this._boundFolder
@@ -640,6 +644,12 @@ export class Plur {
   /** @internal */ _configExtensions = false
   /** The records sink a host passed in; absent: files under the PLUR home. */
   /** @internal */ _extensionLog: AppendLog | undefined
+  /** The state of config.yaml and the approvals when they last listed no extension. */
+  /** @internal */ _noExtensions: string | null = null
+  /** What extensions returned for a save, by the memory handed back. */
+  /** @internal */ _extensionResults = new WeakMap<object, ExtensionsResult>()
+  /** Observers that are still running. */
+  /** @internal */ _observing = new Set<Promise<void>>()
   /** The runner built from config.yaml, and the state of the files it was built from. */
   /** @internal */ _configHooks: { key: string; runner: Promise<HookRunner | null>; problems: string[] } | null = null
   /**
@@ -649,6 +659,13 @@ export class Plur {
    */
   /** @internal */ _boundFolder: RemoteOnlyBinding | null = null
   /** @internal */ _boundGit?: GitScopeOutcome
+  /** The decision of the folder this instance is bound to; undefined when it is bound to none. */
+  /** @internal */ _boundMode?: string
+  /** The folder decision in effect for this operation, as {@link _activeBinding} is taken. */
+  /** @internal */ _folderMode(): string | undefined {
+    const ctx = Plur._lockBinding.getStore()
+    return ctx?.plur === this ? ctx.mode : this._boundMode
+  }
   /** @internal */ _gitFolderScope(): string | null {
     const ctx = Plur._lockBinding.getStore()
     const git = ctx?.plur === this ? ctx.git : this._boundGit
@@ -666,7 +683,7 @@ export class Plur {
   /** @internal */ _captured<T>(fn: () => T): T {
     const ctx = Plur._lockBinding.getStore()
     if (ctx?.plur === this) return fn()
-    return Plur._lockBinding.run({ plur: this, binding: this._boundFolder, git: this._boundGit }, fn)
+    return Plur._lockBinding.run({ plur: this, binding: this._boundFolder, git: this._boundGit, mode: this._boundMode }, fn)
   }
   /** Cross-encoder reranker, resolved lazily on first `rerank: true` recall; "off" when PLUR_RERANKER is unset. */
   /** @internal */ _reranker: RerankerAdapter | null = null
@@ -1056,7 +1073,7 @@ export class Plur {
     // write. A nested lock keeps the outer binding.
     const ctx = Plur._lockBinding.getStore()
     if (ctx?.plur === this) return await this._withStoreLockBound(path, fn, lockOptions)
-    return await Plur._lockBinding.run({ plur: this, binding: this._boundFolder, git: this._boundGit }, () => this._withStoreLockBound(path, fn, lockOptions))
+    return await Plur._lockBinding.run({ plur: this, binding: this._boundFolder, git: this._boundGit, mode: this._boundMode }, () => this._withStoreLockBound(path, fn, lockOptions))
   }
 
   /** @internal */ async _withStoreLockBound<T>(path: string, fn: () => Promise<T>, lockOptions?: AsyncLockOptions): Promise<T> {
@@ -1277,11 +1294,11 @@ for (const name of Object.getOwnPropertyNames(Plur.prototype)) {
   const original = d.value as (...args: unknown[]) => unknown
   // The capture itself is inline (no method of the instance is called), so a
   // call is exactly one call on the instance: the folder-off test counts them.
-  const als = (Plur as unknown as { _lockBinding: AsyncLocalStorage<{ plur: Plur; binding: RemoteOnlyBinding | null; git?: GitScopeOutcome }> })._lockBinding
+  const als = (Plur as unknown as { _lockBinding: AsyncLocalStorage<{ plur: Plur; binding: RemoteOnlyBinding | null; git?: GitScopeOutcome; mode?: string }> })._lockBinding
   const wrapped = function (this: Plur, ...args: unknown[]) {
     const ctx = als.getStore()
     if (ctx?.plur === this) return original.apply(this, args)
-    return als.run({ plur: this, binding: (this as unknown as { _boundFolder: RemoteOnlyBinding | null })._boundFolder, git: (this as unknown as { _boundGit?: GitScopeOutcome })._boundGit }, () => original.apply(this, args))
+    return als.run({ plur: this, binding: (this as unknown as { _boundFolder: RemoteOnlyBinding | null })._boundFolder, git: (this as unknown as { _boundGit?: GitScopeOutcome })._boundGit, mode: (this as unknown as { _boundMode?: string })._boundMode }, () => original.apply(this, args))
   }
   Object.defineProperty(wrapped, BINDING_CAPTURED, { value: true })
   Object.defineProperty(Plur.prototype, name, { ...d, value: wrapped })

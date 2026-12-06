@@ -242,3 +242,29 @@ anchors:
     tests:
       - >-
         packages/core/test/extensions/records.test.ts::one extension, partition or kind never sees another's records
+  packages/core/src/extensions/runner.ts#HookOperation.ready:
+    kind: guarantee
+    rule: An operation waits a bounded time for extensions to start, and never past its own deadline.
+    tests:
+      - "packages/core/test/extensions/wiring.test.ts::an extension that never finishes starting holds nothing up: skipped, or refused when it decides"
+  packages/core/src/plur/extensions.ts#ExtensionMethods:
+    kind: guarantee
+    rule: The lookup behind a forget runs no extension, so an extension cannot hide a memory from being forgotten.
+    tests:
+      - "packages/core/test/extensions/wiring.test.ts::an extension that refuses everything cannot stop a forget or a rating, and afterWrite sees both"
+  packages/core/src/plur/serve-pass.ts#ServePass.included:
+    kind: guarantee
+    rule: A memory an extension asks for by id is served only if it could be loaded automatically for this caller.
+    tests:
+      - "packages/core/test/extensions/wiring.test.ts::a hostile extension adds no forgotten, held, out-of-scope, expired or replaced memory, and no object of its own"
+  packages/core/src/plur/write-pass.ts#WritePass.ask:
+    kind: guarantee
+    rule: A refused save throws before anything is written, and where a draft cannot stand in for a write, a hold refuses.
+    tests:
+      - "packages/core/test/extensions/wiring.test.ts::a beforeWrite that throws refuses the save and the error names the extension"
+      - "packages/core/test/extensions/wiring.test.ts::a journalled change is all or nothing: one refused row refuses it, and a hold does too"
+  packages/core/src/plur/serve-pass.ts#(module):
+    kind: guarantee
+    rule: Every memory served comes from core's own list, and the serving rule is asked about it after the last extension answered.
+    tests:
+      - "packages/core/test/extensions/wiring.test.ts::a hostile extension adds no forgotten, held, out-of-scope, expired or replaced memory, and no object of its own"

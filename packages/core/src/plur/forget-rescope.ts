@@ -1,3 +1,5 @@
+import { ExtensionRefusedError } from '../extensions/refused.js'
+import type { WritePass } from './write-pass.js'
 import { dropProfileOf } from '../profile.js'
 import { randomUUID } from 'crypto'
 import { computeContentHash } from '../content-hash.js'
@@ -123,7 +125,15 @@ export interface ForgetRescopeMethods {
 
 export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
   async forget(id: string, reason?: string, options?: { force?: boolean; scope?: string; ownerConfirmed?: boolean }): Promise<MutationOutcome> {
+    // Extensions are told about a forget and cannot stop one: whatever
+    // happens to them, the memory is forgotten.
+    const seen: { pass: WritePass | null; row: Engram | null } = { pass: null, row: null }
+    try {
+      seen.pass = await this._writePass()
+      if (seen.pass) seen.row = await this.rowForChange(id)
+    } catch (err) { logger.warning(`[plur] extensions are not told about forgetting ${id}: ${(err as Error).message}`) }
     const outcome = await this._forget(id, reason, options)
+    if (seen.pass && seen.row) seen.pass.committed('forget', { ...seen.row, status: 'retired' })
     // A row forget retired or deleted in the local store is redacted from the
     // change journal (S5); one still active (write_count above zero) is not.
     if (!this._remoteOnly && !this._readonly && !parseNamespacedId(id)) {
@@ -537,6 +547,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     this._assertWritable()
     this._remoteOnlyRefuseLocalStore('Uploading local memories')
     const results = new Map<string, UploadLocalResult>(), selected = new Set<string>()
+    const pass = await this._writePass()
     for (const id of new Set(ids)) {
       try {
         await this._withStoreLock(this.paths.engrams, async () => {
@@ -572,6 +583,12 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
             return
           }
           if (opts?.dryRun) { results.set(id, { id, outcome: 'sent', dry_run: true }); return }
+          if (pass) {
+            try { await pass.ask('update', row, { hold: false }) } catch (err) {
+              if (!(err instanceof ExtensionRefusedError)) throw err
+              results.set(id, { id, outcome: 'failed', error: err.message }); return
+            }
+          }
           sd._outbox = pending ?? { target_url: entry.url!, target_scope: row.scope, queued_at: new Date().toISOString(),
             last_attempt: '', attempt_count: 0, last_error: '', idempotency_key: randomUUID() }
           ;(row as any).structured_data = sd
@@ -774,6 +791,15 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     }
 
     const now = this._now().toISOString()
+    const pass = await this._writePass()
+    /** A move is asked about as the memory in its new scope; a hold counts as a no. */
+    const refusal = async (moved: Engram): Promise<RescopeResult | null> => {
+      try { await pass?.ask('update', moved, { hold: false }) } catch (err) {
+        if (!(err instanceof ExtensionRefusedError)) throw err
+        return { id, status: 'error', action, from_scope: source.scope, to_scope: target, error: err.message }
+      }
+      return null
+    }
     if (route === 'remote') {
       // Build the pushed copy: scope rewritten, provenance in `source` (rides
       // the wire; see appendAndGetServerId) and in structured_data, with
@@ -796,6 +822,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         _rescoped_from: { id, scope: source.scope, at: now },
       }
       let serverId: string
+      const refusedBy = await refusal(copy)
+      if (refusedBy) return refusedBy
       try {
         ;({ id: serverId } = await remoteDriver!.appendAndGetServerId(copy))
         if (serverId) this._noteSeenOnServer([{ id: serverId, scope: target }])
@@ -851,6 +879,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         timestamp: now,
         data: { from_scope: source.scope, to_scope: target, new_id: serverId, routed_to: 'remote', kept_local: opts.keepLocal },
       })
+      pass?.committed('update', { ...copy, id: serverId })
       return {
         id, status: 'rescoped', action, from_scope: source.scope, to_scope: target,
         new_id: serverId, kept_local: opts.keepLocal,
@@ -861,6 +890,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // incremental update path as updateEngram's local branch. Id, activation,
     // feedback, relations and history all stay attached to the same row.
     let cancelledOutbox: { target_url: string; target_scope: string } | undefined
+    let refusedMove: RescopeResult | null = null
     let lockedMeanwhile: RescopeResult | null = null
     const rewritten = await this._withStoreLock(this.paths.engrams, async () => {
       // Targeted read: resolving one engram by id.
@@ -882,11 +912,15 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         delete nextSd._outbox
       }
       ;(t as any).structured_data = nextSd
+      refusedMove = await refusal(t)
+      if (refusedMove) return false
       // Incremental write: only the rescoped row changed.
       await this._updateEngrams(fresh, [t])
       await this._syncIndex()
+      pass?.committed('update', t)
       return true
     })
+    if (refusedMove) return refusedMove
     if (lockedMeanwhile) return lockedMeanwhile
     if (!rewritten) {
       return {

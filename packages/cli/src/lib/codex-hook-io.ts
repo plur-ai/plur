@@ -420,6 +420,9 @@ export async function injectWithFallback<O, R>(
   // a fallback that competes with it for the thread and may not finish
   // before the hook's own limit.
   let late: Promise<InjectOutcome<R>> | null = null
+  // Whichever search loses reached nobody, so it records nothing (#1394).
+  const losesTo = { hybrid: new AbortController(), fallback: new AbortController() }
+  const cancellable = (o: O, c: AbortController): O => (o && typeof o === 'object' ? { ...(o as object), signal: c.signal } as O : o)
   try {
     // Core is told when the race needs its answer, for the best-effort
     // injection counter only (a whole-file write on YAML stores): it is then
@@ -431,13 +434,13 @@ export async function injectWithFallback<O, R>(
       && !('bookkeeping_deadline_at' in (opts as object)))
       ? { ...(opts as object), bookkeeping_deadline_at: Date.now() + deadlineMs - CORE_DEADLINE_MARGIN_MS } as O
       : opts
-    const hybridSearch = plur.injectHybrid(task, coreOpts)
+    const hybridSearch = plur.injectHybrid(task, cancellable(coreOpts, losesTo.hybrid))
     const raced = await withDeadline(hybridSearch, deadlineMs)
     if (raced !== DEADLINE_MISSED) return { result: raced, mode: 'hybrid' }
     // A late failure must not win the race: it yields to the fallback. Its
     // message still goes to the caller (H14), so it is not lost.
     late = hybridSearch.then(
-      (result): InjectOutcome<R> => ({ result, mode: 'hybrid' }),
+      (result): InjectOutcome<R> => { losesTo.fallback.abort(); return { result, mode: 'hybrid' } },
       (err: unknown) => {
         try { hooks.onHybridError?.((err as Error)?.message ?? String(err), 'late') } catch { /* diagnostics only */ }
         return new Promise<never>(() => { /* yield to BM25 */ })
@@ -463,6 +466,7 @@ export async function injectWithFallback<O, R>(
   const fallbackOpts = (late && opts && typeof opts === 'object')
     ? { ...(opts as object), bookkeeping_deadline_at: Date.now() } as O
     : opts
-  const fallback = plur.inject(task, fallbackOpts).then((result): InjectOutcome<R> => ({ result, mode: 'bm25' }))
+  const fallback = plur.inject(task, cancellable(fallbackOpts, losesTo.fallback))
+    .then((result): InjectOutcome<R> => { losesTo.hybrid.abort(); return { result, mode: 'bm25' } })
   return late ? Promise.race([late, fallback]) : fallback
 }

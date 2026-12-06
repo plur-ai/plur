@@ -465,6 +465,24 @@
         "neutral": {
           "type": "integer",
           "default": 0
+        },
+        "auto": {
+          "type": "object",
+          "properties": {
+            "positive": {
+              "type": "integer",
+              "default": 0
+            },
+            "negative": {
+              "type": "integer",
+              "default": 0
+            },
+            "neutral": {
+              "type": "integer",
+              "default": 0
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false,
