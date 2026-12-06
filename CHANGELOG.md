@@ -28,6 +28,45 @@
   `plur_report_failure` are refused when they hold a credential, with the
   same message as a save.
 
+### Extensions around saving and searching (experimental)
+
+- **Extensions take part in every save and search.** An extension can refuse
+  a save or hold it for review, shape a search, move results up or down within
+  its `rank_cap`, add a memory by id, withhold one, and return data. It cannot
+  make PLUR serve a memory your scopes, a forget or a review would keep back:
+  PLUR's own rule decides last. It cannot stop you forgetting or rating a
+  memory. Pack installs and sync do not ask extensions.
+- **A held save is a draft.** It is not loaded automatically, and the save's
+  answer names the extension (`held_by`). A held team save stays on this
+  machine, unsent.
+- **Extensions cannot hang PLUR.** Together they get 5 seconds per save and 1
+  second per search or injection, and an operation waits at most 5 seconds
+  for them to start. Past that, one that decides something refuses; any other
+  is skipped and the answer says so.
+- **Text an extension adds for your agent is labelled and quoted.** It stands
+  under "Note from the extension … (not a memory)", at most 1,000 characters
+  each, and all of them together at most a quarter of the injection budget.
+- **`plur receipt` names the extensions that acted**, with counts of what each
+  refused, held, withheld, added and reordered, and how often it failed.
+  `--session <id>` counts one session.
+
+### Ratings
+
+- **Ratings order results in every search.** Keyword and meaning search now
+  use them too, as hybrid search and injection did. A rating moves a result by
+  a share of the gap between the best and the weakest match, not by places:
+  one thumbs-down used to drop the best of 40 results to place 7, and now
+  drops it to place 3 (#1958, #1938).
+- **Automatic ratings only nudge the order.** A rating PLUR works out from a
+  reply counts half of one you give, and no longer changes a memory's
+  confidence, strength or fading (#1363).
+- **A rating can name what it is about.** Recall and inject return an
+  `injection_id`; pass it to `plur feedback … --injection-id` or
+  `plur_feedback`. `plur inject --json` also returns `injected_ids`.
+- **An injection that was not used is not counted.** When a prompt hook falls
+  back to keyword search, the abandoned search records nothing (#1394), so
+  receipt and status counts can be lower than before.
+
 ### Owner-only commands
 
 - **One owner check for every command only you may run.** Pinning under

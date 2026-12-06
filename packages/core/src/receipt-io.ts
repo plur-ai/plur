@@ -1,4 +1,4 @@
-import { readCoInjections, type CoInjectionEvent } from './history.js'
+import { readCoInjections, readExtensionActivity, type CoInjectionEvent } from './history.js'
 import { computeReceipt, type Receipt } from './receipt.js'
 
 /**
@@ -17,7 +17,7 @@ export function gatherReceipt(
   ownIds: string[],
   packIds: string[],
   externalPrefixes: string[],
-  opts: { days?: number; now?: Date; statements?: Record<string, string> } = {},
+  opts: { days?: number; now?: Date; statements?: Record<string, string>; session_id?: string } = {},
 ): Receipt {
   // Read all history unconditionally, even for a --days window: coverage.
   // complete_from must report the ALL-TIME earliest logged retrieval so a
@@ -33,13 +33,17 @@ export function gatherReceipt(
     // crash — the receipt is a read-only report and must degrade gracefully.
     events = []
   }
-  return computeReceipt({
+  const now = opts.now ?? new Date()
+  let extensions: Receipt['extensions']
+  try { extensions = readExtensionActivity(root, { now, days: opts.days, session_id: opts.session_id }) } catch { /* as above */ }
+  const receipt = computeReceipt({
     ownEngramIds: ownIds,
     packEngramIds: packIds,
     events,
-    now: opts.now ?? new Date(),
+    now,
     days: opts.days,
     externalIdPrefixes: externalPrefixes,
     statements: opts.statements,
   })
+  return extensions ? { ...receipt, extensions } : receipt
 }

@@ -9,6 +9,8 @@ import { createHash } from 'crypto'
 // record hash is only called at checkpoint time, after both have loaded.
 import { computeRecordHash } from './session-manifest.js'
 import type { Engram } from './schemas/engram.js'
+import { extensionNameProblem } from './extensions/names.js'
+import type { ExtensionActivity } from './extensions/types.js'
 
 export interface HistoryEvent {
   event: 'engram_created' | 'engram_updated' | 'engram_merged' | 'feedback_received' | 'engram_retired' | 'engram_decremented' | 'engram_promoted' | 'engram_rescoped' | 'failure_reported' | 'procedure_evolved' | 'recurrence_detected' | 'contradiction_detected' | 'scope_promoted' | 'buffer_pruned' | 'weekly_review' | 'engram_route_failed' | 'co_injection' | 'injection_outcome' | 'session_scope_changed' | 'dedup_near_duplicate' | 'engram_duplicate_absorbed' | 'checkpoint'
@@ -22,6 +24,8 @@ export interface HistoryEvent {
     | 'store_compacted'
     /** Store consolidation merged this engram into another (overhaul W6, R2). `data.into`, `data.change_id`, `data.plan_id`, `data.cluster_id`. */
     | 'consolidated_into'
+    /** What one extension did in one operation, as counts. `data.extension_id`, `data.session_id`, and the counts of `ExtensionActivity`. */
+    | 'extension_activity'
   /**
    * Engram this event belongs to. Session-level events
    * (`session_scope_changed`) carry no engram — they use `''`, which by
@@ -1244,6 +1248,53 @@ export function generateEventId(): string {
  */
 export function generateInjectionId(): string {
   return `INJ-${Date.now()}-${_PROC_SALT}${(_injSeq++).toString(36).padStart(4, '0')}`
+}
+
+/**
+ * What each extension did, added up from the `extension_activity` events: in
+ * the last `days`, or in one session. Undefined when there is nothing to say.
+ * Names and numbers only, each checked, so a crafted line adds no text.
+ */
+export function readExtensionActivity(root: string, opts: { now: Date; days?: number; session_id?: string }): Record<string, ExtensionActivity> | undefined {
+  const since = opts.days && opts.days > 0 ? opts.now.getTime() - opts.days * 86_400_000 : -Infinity
+  const totals = new Map<string, ExtensionActivity>()
+  for (const month of listHistoryMonths(root)) {
+    for (const event of readHistory(root, month)) {
+      if (event.event !== 'extension_activity' || !(Date.parse(event.timestamp) >= since)) continue
+      if (opts.session_id !== undefined && event.data.session_id !== opts.session_id) continue
+      const name = event.data.extension_id
+      if (extensionNameProblem(name) !== null) continue
+      let t = totals.get(name as string)
+      if (!t) totals.set(name as string, t = { refused: 0, held: 0, withheld: 0, added: 0, reordered: 0, failed: 0 })
+      for (const key of Object.keys(t) as Array<keyof ExtensionActivity>) {
+        const n = event.data[key]
+        if (typeof n === 'number' && Number.isSafeInteger(n) && n > 0) t[key] += n
+      }
+    }
+  }
+  return totals.size ? Object.fromEntries([...totals].sort(([a], [b]) => a < b ? -1 : 1)) : undefined
+}
+
+/** Does this look like an id {@link generateInjectionId} made? */
+export function isInjectionId(id: string): boolean {
+  return /^INJ-[A-Za-z0-9-]{1,64}$/.test(id)
+}
+
+/**
+ * The memories an injection or a recorded recall gave, by its id; null when
+ * the recent history does not name it (a recall outside a session leaves no
+ * record).
+ */
+export function injectionMemories(root: string, injectionId: string, now: Date, maxMonths = 2): string[] | null {
+  const allowed = new Set(Array.from({ length: maxMonths }, (_, i) =>
+    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)).toISOString().slice(0, 7)))
+  for (const month of listHistoryMonths(root).filter(m => allowed.has(m)).reverse()) {
+    for (const event of readHistory(root, month)) {
+      const named = event.event === 'co_injection' ? event.engram_id : event.event === 'recall_returned' ? event.data.injection_id : undefined
+      if (named === injectionId) return Array.isArray(event.data.ids) ? event.data.ids.filter((x): x is string => typeof x === 'string') : []
+    }
+  }
+  return null
 }
 
 /**

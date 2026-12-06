@@ -242,3 +242,13 @@ anchors:
     tests:
       - >-
         packages/core/test/extensions/records.test.ts::one extension, partition or kind never sees another's records
+  packages/core/src/extensions/runner.ts#HookOperation.ready:
+    kind: guarantee
+    rule: An operation waits a bounded time for extensions to start, and never past its own deadline.
+    tests:
+      - "packages/core/test/extensions/wiring.test.ts::an extension that never finishes starting holds nothing up: skipped, or refused when it decides"
+  packages/core/src/plur/extensions.ts#ExtensionMethods:
+    kind: guarantee
+    rule: The lookup behind a forget runs no extension, so an extension cannot hide a memory from being forgotten.
+    tests:
+      - "packages/core/test/extensions/wiring.test.ts::an extension that refuses everything cannot stop a forget or a rating, and afterWrite sees both"

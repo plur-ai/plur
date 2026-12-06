@@ -2,7 +2,7 @@ import type { RecallRemoteReport } from './remote-recall.js'
 import { fadedStrength } from './feedback-order.js'
 import type { Engram } from './schemas/engram.js'
 import { searchEngramsScored, type ScoredKeywordHit } from './fts.js'
-import { embeddingSearch, embedderStatus, type EmbeddingSearchOptions } from './embeddings.js'
+import { embeddingRanking, embedderStatus, type EmbeddingSearchOptions } from './embeddings.js'
 import { rewriteLexicalQuery, isQueryRewriteDisabled } from './intent/rewrite.js'
 import { logger } from './logger.js'
 import type { RerankerAdapter } from './rerankers/types.js'
@@ -48,6 +48,22 @@ export interface HybridSearchResult {
   local_complete?: boolean
   /** Why the semantic leg did not contribute, when it did not. */
   degraded_reason?: import('./types.js').DegradedReason
+  /** Set by Plur's recall paths: names this recall, for a later rating. */
+  injection_id?: string
+  /** Set by Plur's recall paths: what extensions returned and did. Absent when none did anything. */
+  extensions?: import('./extensions/types.js').ExtensionsResult
+  /** How the list was ranked, for the steps that adjust it. Plur's recall paths take it off before they answer. @internal */
+  ranking?: RankingInfo
+}
+
+/** What later steps need to know about a ranking besides its order. */
+export interface RankingInfo {
+  /** The order past the limit: the returned list and what came after it. */
+  pool: Engram[]
+  /** The score each item was ranked by. */
+  scores: ReadonlyMap<string, number>
+  /** Plain cosine to the query, when the meaning model ran. */
+  closeness?: ReadonlyMap<string, number>
 }
 
 /** Options for the optional cross-encoder rerank stage. */
@@ -71,14 +87,16 @@ export interface RerankOptions {
  * This gives high-ranked results from ANY method a boost, while naturally
  * handling the case where a result appears in multiple lists (scores add up).
  */
-function rrfMerge(resultSets: Engram[][], k = 60): Array<{ engram: Engram; score: number }> {
+function rrfMerge(resultSets: Engram[][], k = 60, legScores: ReadonlyArray<ReadonlyMap<string, number> | undefined> = []): Array<{ engram: Engram; score: number }> {
   const scores = new Map<string, { engram: Engram; score: number }>()
 
-  for (const results of resultSets) {
+  for (let leg = 0; leg < resultSets.length; leg++) {
+    const results = resultSets[leg]
+    const places = sharedPlaces(results.map(e => legScores[leg]?.get(e.id)))
     for (let rank = 0; rank < results.length; rank++) {
       const engram = results[rank]
       const existing = scores.get(engram.id)
-      const rrfScore = 1 / (k + rank + 1)
+      const rrfScore = 1 / (k + places[rank] + 1)
       if (existing) {
         existing.score += rrfScore
       } else {
@@ -90,13 +108,26 @@ function rrfMerge(resultSets: Engram[][], k = 60): Array<{ engram: Engram; score
   return Array.from(scores.values()).sort((a, b) => b.score - a.score)
 }
 
+/** Equal up to rounding. */
+const SAME_SCORE = 1e-9
+
+/** Each hit's place in its leg. Hits with the same score share the first one's place; a hit without a score keeps its own. */
+function sharedPlaces(scores: ReadonlyArray<number | undefined>): number[] {
+  let place = 0
+  return scores.map((s, i) => {
+    const before = i > 0 ? scores[i - 1] : undefined
+    if (s === undefined || before === undefined || Math.abs(s - before) > SAME_SCORE) place = i
+    return place
+  })
+}
+
 /**
  * Fuse the keyword and meaning legs: Reciprocal Rank Fusion with each keyword hit scaled
  * by its query coverage (IDF-weighted share of query words, `ftsScoreDetail`), so a hit
  * sharing one incidental word does not tie with the answer. With one leg, the keyword
  * order is returned as BM25 ranked it.
  */
-export function fuseLegs(keyword: ScoredKeywordHit[], meaning: Engram[], k = 60, now?: Date): FusedHit[] {
+export function fuseLegs(keyword: ScoredKeywordHit[], meaning: Engram[], k = 60, now?: Date, meaningScores?: ReadonlyMap<string, number>): FusedHit[] {
   const scores = new Map<string, FusedHit>()
   const entry = (engram: Engram): FusedHit => {
     let e = scores.get(engram.id)
@@ -104,8 +135,8 @@ export function fuseLegs(keyword: ScoredKeywordHit[], meaning: Engram[], k = 60,
     return e
   }
   const twoLegs = meaning.length > 0
-  // Equal keyword scores share a rank (the first of them), so the order the
-  // keyword search happened to return equal matches in carries no weight.
+  // Equal scores in a leg share a rank (the first of them), so the order the
+  // search happened to return equal matches in carries no weight.
   let shared = 0
   keyword.forEach((h, rank) => {
     if (rank > 0 && h.score !== keyword[rank - 1].score) shared = rank
@@ -114,7 +145,8 @@ export function fuseLegs(keyword: ScoredKeywordHit[], meaning: Engram[], k = 60,
     e.coverage = h.coverage
     e.score += (twoLegs ? h.coverage : 1) / (k + shared + 1)
   })
-  meaning.forEach((m, rank) => { entry(m).score += 1 / (k + rank + 1) })
+  const places = sharedPlaces(meaning.map(m => meaningScores?.get(m.id)))
+  meaning.forEach((m, rank) => { entry(m).score += 1 / (k + places[rank] + 1) })
   // Equal fused scores are ordered by strength after fading (unused memories
   // fade, locked ones do not); strength never moves a better match. Stable:
   // remaining ties keep the keyword-then-meaning order they arrived in.
@@ -152,6 +184,14 @@ function rrfScoreOf(id: string, resultSets: Engram[][], k = 60): number {
  */
 export function rrfMergeEngrams(resultSets: Engram[][], k = 60): Engram[] {
   return rrfMerge(resultSets, k).map(s => s.engram)
+}
+
+/** {@link rrfMergeEngrams} with the fused scores. Hits a leg scored equal share a place in it. */
+export function rrfMergeScored(legs: ReadonlyArray<ReadonlyArray<{ engram: Engram; score?: number }>>, k = 60): Array<{ engram: Engram; score: number }> {
+  return rrfMerge(
+    legs.map(leg => leg.map(h => h.engram)), k,
+    legs.map(leg => new Map(leg.flatMap(h => h.score === undefined ? [] : [[h.engram.id, h.score] as const]))),
+  )
 }
 
 /** Detect aggregation queries that need exhaustive retrieval */
@@ -231,10 +271,11 @@ export async function hybridSearchWithMeta(
   const lexicalQuery = rewrite ? rewriteLexicalQuery(query) : query
   const semantic = opts?.semantic !== false
 
-  const [bm25Hits, embResults] = await Promise.all([
+  const [bm25Hits, meaningHits] = await Promise.all([
     Promise.resolve(searchEngramsScored(engrams, lexicalQuery, bm25Limit)),
-    semantic ? embeddingSearch(engrams, query, embLimit, storagePath, opts) : Promise.resolve([] as Engram[]),
+    semantic ? embeddingRanking(engrams, query, embLimit, storagePath, opts) : Promise.resolve([]),
   ])
+  const embResults = meaningHits.map(h => h.engram)
   const bm25Results = bm25Hits.map(h => h.engram)
 
   const status = embedderStatus()
@@ -255,7 +296,7 @@ export async function hybridSearchWithMeta(
     mode = 'hybrid'
   }
 
-  const merged = fuseLegs(bm25Hits, embResults, undefined, opts?.now)
+  const merged = fuseLegs(bm25Hits, embResults, undefined, opts?.now, new Map(meaningHits.map(h => [h.engram.id, h.score])))
   opts?.onRanking?.(merged)
   const ranked = merged.slice(0, effectiveLimit)
   // topScore is the plain RRF fusion score of the top candidate (both legs
@@ -274,6 +315,11 @@ export async function hybridSearchWithMeta(
     embedderError,
     topScore,
     reranked: reranked.count,
+    ranking: {
+      pool: [...reranked.engrams, ...merged.slice(effectiveLimit).map(s => s.engram)],
+      scores: new Map(merged.map(s => [s.engram.id, s.score])),
+      ...(meaningHits.length > 0 ? { closeness: new Map(meaningHits.map(h => [h.engram.id, h.closeness])) } : {}),
+    },
   }
 }
 

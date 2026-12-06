@@ -862,6 +862,20 @@ export async function embeddingSearch(
   storagePath?: string,
   opts?: EmbeddingSearchOptions,
 ): Promise<Engram[]> {
+  return (await embeddingRanking(engrams, query, limit, storagePath, opts)).map(h => h.engram)
+}
+
+/** One hit of {@link embeddingRanking}: `score` orders the hits, `closeness` is the plain cosine to the query. */
+export interface MeaningHit { engram: Engram; score: number; closeness: number }
+
+/** {@link embeddingSearch}, keeping each hit's scores. Same order. */
+export async function embeddingRanking(
+  engrams: Engram[],
+  query: string,
+  limit: number,
+  storagePath?: string,
+  opts?: EmbeddingSearchOptions,
+): Promise<MeaningHit[]> {
   // A queued remote-only save is never embedded or cached.
   engrams = withoutRemoteOnlyQueued(engrams)
   if (engrams.length === 0) return []
@@ -918,9 +932,9 @@ export async function embeddingSearch(
 
   // Rank by cosine after centring on the candidates' mean (see centredCosines).
   const scores = centredCosines(queryEmbedding, vectors.map(x => x.v))
-  const similarities = vectors.map((x, i) => ({ engram: x.engram, score: scores[i] }))
+  const similarities = vectors.map((x, i) => ({ engram: x.engram, v: x.v, score: scores[i] }))
   similarities.sort((a, b) => b.score - a.score)
-  return similarities.slice(0, limit).map(s => s.engram)
+  return similarities.slice(0, limit).map(s => ({ engram: s.engram, score: s.score, closeness: cosineSimilarity(queryEmbedding, s.v) }))
 }
 
 /**

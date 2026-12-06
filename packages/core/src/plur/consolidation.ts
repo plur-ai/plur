@@ -1,3 +1,5 @@
+import { ExtensionRefusedError } from '../extensions/refused.js'
+import { updateOperation } from './write-pass.js'
 import * as fs from 'fs'
 import { Plur } from '../index.js'
 
@@ -135,7 +137,7 @@ export interface ConsolidationMethods {
   consolidateApply(plan: ConsolidationPlan, options?: ConsolidateApplyOptions): Promise<ConsolidateApplyResult>
 
   /** @internal */
-  _applyConsolidationCluster(plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval'; detail?: string }>
+  _applyConsolidationCluster(plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval' | 'refused'; detail?: string }>
 
   /**
    * Store health for `plur status` (overhaul W6): size, the sampled near-copy
@@ -531,7 +533,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
 
   async _applyConsolidationCluster(
     plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date,
-  ): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval'; detail?: string }> {
+  ): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval' | 'refused'; detail?: string }> {
     const now = nowDate.toISOString()
     const idsInUse = await this._idsInUse()
     const memberIds = cluster.members.map(m => m.id)
@@ -585,6 +587,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       })
     } catch (err) {
       if (err instanceof Skip) return { skip: err.reason, detail: err.detail }
+      if (err instanceof ExtensionRefusedError) return { skip: 'refused', detail: err.message }
       throw err
     }
     this._rememberMintedId(mergedId)
@@ -698,6 +701,8 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
   ): Promise<ChangeRecord> {
     this._assertChangeJournalSupported()
     this.reloadConfigIfChanged()
+    // An undo puts back what was there, so nobody is asked about it.
+    const pass = await this._writePass({ actor: typeof meta.actor === 'string' ? meta.actor : undefined })
     return await this._withStoreLock(this.paths.engrams, async () => {
       // Authoritative read under the lock: the snapshots are exactly what this write replaces.
       const corpus = await this._primaryStore.load()
@@ -763,6 +768,20 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
         }
       }
 
+      // Extensions are asked about every row the change adds or rewrites, not
+      // about those it retires. A change is all or nothing, and holding one of
+      // its rows would take the others' memories away: one no, or one hold,
+      // refuses the change.
+      if (pass && kind !== 'undo') {
+        for (const rid of order) {
+          const row = staged.get(rid)!.row
+          const i = position.get(rid)
+          const prior = i === undefined ? null : corpus[i]
+          if (!row || row.status === 'retired') continue
+          await pass.ask(prior ? updateOperation(prior, row) : 'learn', row, { hold: false })
+        }
+      }
+
       const at = this._now().toISOString()
       const rows: ChangeRowSnapshot[] = order.map(rid => {
         const i = position.get(rid)
@@ -819,6 +838,8 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
             data: { via: kind === 'undo' ? 'change_undo' : 'change', change_id: id, kind, ...(r.after === null ? { removed: true } : {}) },
           })
         } catch { /* see above */ }
+        const row = r.after ?? r.before
+        if (row) pass?.committed(r.after === null || retiredNow ? 'forget' : r.before === null ? 'learn' : 'update', row)
       }
       return { id, kind, meta, at, state: 'committed' as const, rows: effective }
     })

@@ -16,14 +16,25 @@ export type FeedbackSignal = 'positive' | 'negative' | 'neutral'
  * - `explicit` — a person or agent deliberately rated the engram
  *   (`plur_feedback`, `plur feedback`). The default.
  * - `auto` — an editor hook inferred the verdict from the reply text
- *   (`injection-signal.ts`). It moves ranking only: `commitment` records how
- *   settled a person considers the knowledge, and a string match in a reply
- *   is not a person deciding anything.
+ *   (`injection-signal.ts`). `feedback_signals.auto` says how many of the
+ *   counted ratings came this way, and ranking reads those at half weight. It changes nothing else: not the
+ *   confidence, the strength, the fading or the commitment. A string match in
+ *   a reply is not a person deciding anything, and a memory that is loaded,
+ *   repeated and so rated would otherwise keep strengthening itself.
  */
 export type FeedbackSource = 'explicit' | 'auto'
 
 export interface ApplyFeedbackOptions {
-  source?: FeedbackSource
+  /** `restatement`: the same statement was saved again (`learn.reinforce_exact`). Strength and recency, no commitment. */
+  source?: FeedbackSource | 'restatement'
+}
+
+type Signals = Pick<Engram, 'feedback_signals'>['feedback_signals']
+
+/** The ratings someone gave: the counts without the automatic ones. What confidence, fading and the pin report read. */
+export function givenRatings(fb: Partial<Signals> | undefined): { positive: number; negative: number; neutral: number } {
+  const given = (signal: FeedbackSignal): number => Math.max(0, (fb?.[signal] ?? 0) - (fb?.auto?.[signal] ?? 0))
+  return { positive: given('positive'), negative: given('negative'), neutral: given('neutral') }
 }
 
 /** Strength added on a positive signal. Capped at 1.0. */
@@ -55,8 +66,7 @@ export function nextCommitment(current: string | undefined): string | undefined 
  * @param engram  the engram to update
  * @param signal  the verdict
  * @param today   `YYYY-MM-DD` stamp for `last_accessed`; injectable for tests.
- * @param options `source: 'auto'` adjusts strength only and never advances
- *                `commitment`.
+ * @param options `source: 'auto'` only counts.
  */
 export function applyFeedbackSignal(
   engram: Engram,
@@ -68,14 +78,20 @@ export function applyFeedbackSignal(
     engram.feedback_signals = { positive: 0, negative: 0, neutral: 0 }
   }
   engram.feedback_signals[signal] += 1
+  if (options.source === 'auto') {
+    const auto = { positive: 0, negative: 0, neutral: 0, ...engram.feedback_signals.auto }
+    auto[signal] += 1
+    engram.feedback_signals.auto = auto
+    return
+  }
 
   if (signal === 'positive') {
     engram.activation.retrieval_strength = Math.min(
       1.0, engram.activation.retrieval_strength + POSITIVE_STRENGTH_DELTA,
     )
-    // Automatic verdicts never promote: only deliberate feedback may say
-    // "this is more settled than it was".
-    if (options.source !== 'auto') {
+    // Saving the same thing again does not promote: only a deliberate rating
+    // may say "this is more settled than it was".
+    if (options.source !== 'restatement') {
       const e = engram as Engram & { commitment?: string }
       const next = nextCommitment(e.commitment)
       if (next !== undefined) e.commitment = next as typeof e.commitment

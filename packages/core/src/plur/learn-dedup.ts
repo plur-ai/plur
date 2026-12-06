@@ -1,3 +1,5 @@
+import { ExtensionRefusedError } from '../extensions/refused.js'
+import type { WritePass } from './write-pass.js'
 import { computeContentHash, isHashable } from '../content-hash.js'
 import { engramIdDatePrefix, generateEngramId } from '../engrams.js'
 import { Plur } from '../index.js'
@@ -99,6 +101,10 @@ export interface LearnDedupMethods {
   /** @internal */
   _recordCrossScopeRecurrence(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined): Promise<Engram>
 
+  /** Do extensions allow a promotion PLUR makes on its own? A refusal or a hold leaves the memory as it is. */
+  /** @internal */
+  _mayPromote(pass: WritePass, operation: 'learn' | 'promote', row: Engram): Promise<boolean>
+
   /** @internal */
   _isLlmDedupAvailable(): boolean
 
@@ -149,15 +155,15 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     ;(target as any).sources = [...currentSources, this._buildSourceEntry(scope, context)]
     // Overhaul D8: with `learn.reinforce_exact` on, an exact normalised
     // restatement also REINFORCES the engram it matched — through the
-    // existing feedback and activation fields only (an automatic positive
-    // signal: strength and recency, never commitment) — when that engram is
+    // existing feedback and activation fields only (a positive signal:
+    // strength and recency, never commitment) — when that engram is
     // active, current, in this scope, not locked, not a draft, not a pack row
     // and not waiting in an outbox. Otherwise the write is absorbed as before.
     const reinforce = this._reinforceExactEnabled(context) && this._reinforceEligible(target, scope)
     let reinforced = false
     const today = this._now().toISOString().slice(0, 10)
     if (reinforce && idx !== -1) {
-      applyFeedbackSignal(target, 'positive', today, { source: 'auto' })
+      applyFeedbackSignal(target, 'positive', today, { source: 'restatement' })
       reinforced = true
     }
     // Record the absorption: the caller is handed an engram it did not write,
@@ -205,7 +211,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
           row.write_count = (row.write_count ?? (row as any).reference_count ?? 1) + 1
           ;(row as any).sources = [...((row as any).sources ?? []), sourceEntry]
           if (reinforce && this._reinforceEligible(row, scope)) {
-            applyFeedbackSignal(row, 'positive', today, { source: 'auto' })
+            applyFeedbackSignal(row, 'positive', today, { source: 'restatement' })
             reinforced = true
           }
           await this._writeEngrams(storeInfo.path, storeEngrams)
@@ -360,6 +366,10 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       { scope: hit.scope, session_id: null, stored_at: now, promoted_from: hit.scope },
       source,
     ]
+    // The copy is a new memory PLUR makes on its own, so extensions are asked.
+    // A no means no copy; the save that led here is credited all the same.
+    const pass = await this._writePass(context)
+    if (pass && !await this._mayPromote(pass, 'learn', copy)) return hit
     await this._appendEngram(engrams, copy)
     await this._syncIndex()
     this._appendHistory({
@@ -368,7 +378,19 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       timestamp: now,
       data: { type: copy.type, scope: 'global', source: copy.source, promoted_from: { engram_id: hit.id, scope: hit.scope } },
     })
+    pass?.committed('learn', copy)
     return copy
+  },
+
+  async _mayPromote(pass: WritePass, operation: 'learn' | 'promote', row: Engram): Promise<boolean> {
+    try {
+      await pass.ask(operation, row, { hold: false })
+      return true
+    } catch (err) {
+      if (!(err instanceof ExtensionRefusedError)) throw err
+      logger.warning(`[plur:recurrence] ${row.id} was not promoted. ${err.message}`)
+      return false
+    }
   },
 
   _canDelegateLearn(): boolean {
@@ -424,13 +446,14 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     // commitment ladder. Escalation caps at 'decided' until the tension is
     // resolved/dismissed.
     const lockBlockedByTension = this.hasUnresolvedTension(hit.id)
-    const applyMutation = (e: Engram, source: typeof sourceEntry, lockedAt: string): number => {
+    const pass = await this._writePass(context)
+    const applyMutation = (e: Engram, source: typeof sourceEntry, lockedAt: string, promote = true): number => {
       const newRecurrence = ((e as any).recurrence_count ?? 0) + 1
       ;(e as any).recurrence_count = newRecurrence
       e.write_count = (e.write_count ?? 1) + 1
       ;(e as any).sources = [...((e as any).sources ?? []), source]
 
-      if (newRecurrence >= 2) {
+      if (newRecurrence >= 2 && promote) {
         // Only promote SHARED scopes (project:*, space:*, etc.) to global —
         // personal-family scopes (local, user:*) stay within their family.
         //
@@ -451,6 +474,15 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
         }
       }
       return newRecurrence
+    }
+
+    /** Whether the wider scope or firmer commitment this recurrence brings is allowed by extensions. */
+    const promotable = async (e: Engram): Promise<boolean> => {
+      if (!pass) return true
+      const after = structuredClone(e)
+      applyMutation(after, sourceEntry, lockTimestamp)
+      if (after.scope === e.scope && after.commitment === e.commitment) return true
+      return await this._mayPromote(pass, 'promote', after)
     }
 
     // Helper: project the post-mutation fields from one engram onto another.
@@ -479,7 +511,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       // Primary store: mutate the engram in the loaded array (symmetric with
       // secondary path — both mutate the on-disk-bound object, not hit).
       const target = engrams[primaryIdx]
-      newRecurrence = applyMutation(target, sourceEntry, lockTimestamp)
+      newRecurrence = applyMutation(target, sourceEntry, lockTimestamp, await promotable(target))
       // Incremental write: only the recurrence-escalated engram changed.
       await this._updateEngrams(engrams, [target])
       await this._syncIndex()
@@ -501,7 +533,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
         // detection (which filters status==='active') and mutation. Treat
         // retired-on-arrival the same as not-found.
         if (sidx !== -1 && storeEngrams[sidx].status === 'active') {
-          newRecurrence = applyMutation(storeEngrams[sidx], sourceEntry, lockTimestamp)
+          newRecurrence = applyMutation(storeEngrams[sidx], sourceEntry, lockTimestamp, await promotable(storeEngrams[sidx]))
           await this._writeEngrams(storeInfo.path, storeEngrams)
           await this._syncIndex()
           persistedTo = 'secondary'

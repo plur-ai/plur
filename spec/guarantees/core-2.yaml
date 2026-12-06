@@ -1547,10 +1547,12 @@ anchors:
     kind: guarantee
     rule: >-
       Feedback is part of recall's ranking: a memory with net positive feedback moves ahead of an equal match with net
-      negative feedback, by at most a few places; with no feedback on any item, recall's order is unchanged.
+      negative feedback, in keyword, meaning and
+      hybrid recall; ratings never lift the weakest match past the strongest; with none, the order is unchanged.
     tests:
       - "packages/core/test/recall-feedback-order.test.ts::positive feedback ranks a memory ahead of an equal match with negative feedback"
       - "packages/core/test/recall-feedback-order.test.ts::without feedback, recall keeps its own order"
+      - "packages/core/test/feedback-order.test.ts::the weakest match never passes the strongest, whatever the ratings"
   packages/core/src/hybrid-search.ts#strength:
     kind: guarantee
     rule: >-
