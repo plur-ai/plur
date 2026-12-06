@@ -321,17 +321,17 @@ capabilities:
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp]
-    covered_surfaces: []
+    covered_surfaces: [core, mcp]
     threat_model: [benign, dishonest-server]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. This is what PLUR on my machine does. Keeping a waiting save from the rest of the team is the team server''s own promise (enterprise server 0.4.2) and is proven there.'
+    evidence: 'Red eval privacy/test_promise_PRV8_team_save_waits_for_review.test.ts (2026-12-06) drives every way of saving that can mark a save as held (engine and MCP tools) and a hold by an add-on, against a server that does and one that does not accept held saves. Red: held team saves are sent to any server and the answer does not say they wait. The name a server uses to say it accepts held saves is not settled; the eval advertises several. This is what PLUR on my machine does. Keeping a waiting save from the rest of the team is the team server''s own promise (enterprise server 0.4.2) and is proven there.'
   - id: PRV-9
     promise: In a repository whose git origin is not one listed for a team store, PLUR sends no request to that team server, even when the store is set to always connect.
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp, hooks]
-    covered_surfaces: []
+    covered_surfaces: [cli, mcp, hooks]
     threat_model: [untrusted-repo]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. The documented rule; the code dials anyway today (issue 1716). Owner 2026-12-05: the code is fixed to match the rule.'
+    evidence: 'Red eval privacy/test_promise_PRV9_unlisted_repo_never_dials.test.ts (2026-12-06) drives the MCP tools, the CLI and the first-message hook in a listed and an unlisted repository with the same always-connect store. Red on the MCP server (session start, and a search that names the global scope); the CLI and the hook send nothing. The documented rule; the code dials anyway today (issue 1716). Owner 2026-12-05: the code is fixed to match the rule.'
   - id: PRV-10
     promise: A statement containing a recognisable credential (an API key, an access token, a private key) is refused when I save it, whichever way I save it, unless I turned that check off.
     kind: deterministic
@@ -353,9 +353,9 @@ capabilities:
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp, hooks]
-    covered_surfaces: []
+    covered_surfaces: [core, cli, mcp, hooks]
     threat_model: [agent-misuse]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. Owner board B2 (agent isolation, with an opt-out).'
+    evidence: 'Red eval privacy/test_promise_PRV12_agents_do_not_see_each_others_memories.test.ts (2026-12-06) drives every read path in the other agent''s scope, with an ordinary and a pinned memory. Red on every path: not built yet. The opt-out and reads that name no scope are not covered. Owner board B2 (agent isolation, with an opt-out).'
 - key: folders
   name: Folders where memory is off
   what_it_does: I can turn memory off for a folder; there, nothing is read or written and the agent is told so plainly.
@@ -502,10 +502,10 @@ capabilities:
     promise: A team save still waiting to be sent never travels through my sync repository.
     kind: deterministic
     today: unknown
-    surfaces: [core, cli]
-    covered_surfaces: []
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, cli, mcp]
     threat_model: [benign]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. Owner board C5: the queue of waiting team saves moves to a per-machine file that sync does not carry.'
+    evidence: 'Red eval sync/test_promise_SYN7_waiting_team_saves_never_synced.test.ts (2026-12-06) drives every way of saving with the team server refusing writes, then searches every file and commit of a personal and a shared repository. Red on this branch; green on integration/0.25.0 (2026-12-06), where the queue is a per-machine file. Owner board C5: the queue of waiting team saves moves to a per-machine file that sync does not carry.'
 - key: packs
   name: Packs
   what_it_does: I can install other people's memory packs and share my own; packs stay separate from my memories and are checked before install.
@@ -601,9 +601,9 @@ capabilities:
     kind: deterministic
     today: unknown
     surfaces: [core, cli]
-    covered_surfaces: []
+    covered_surfaces: [cli]
     threat_model: [tampered-store]
-    evidence: 'Added 2026-12-06 after the independent audit found no promise for backup restore. No eval yet.'
+    evidence: 'Red eval durability/test_promise_DUR7_restore_is_safe.test.ts (2026-12-06) runs plur restore on a planted snapshot: an off folder, a changed snapshot, a missing checksum, and search afterwards on each backend. Red: restore runs in an off folder, and on the sqlite backend a fresh engine still searches the old store. Added 2026-12-06 after the independent audit found no promise for backup restore.'
 
 - key: history
   name: History
@@ -727,9 +727,9 @@ capabilities:
     kind: deterministic
     today: unknown
     surfaces: [cli]
-    covered_surfaces: []
+    covered_surfaces: [cli]
     threat_model: [benign]
-    evidence: 'Added 2026-12-06 after the independent audit found no promise for clean uninstall. No eval yet.'
+    evidence: 'Red eval hooks/test_promise_INS3_uninstall_leaves_nothing_of_plur.test.ts (2026-12-06) sets up with each installer in a home where every client has settings of its own, then runs plur uninstall. Red: there is no uninstall command. Added 2026-12-06 after the independent audit found no promise for clean uninstall.'
 
 - key: agent-behaviour
   name: What an agent with PLUR actually does
@@ -762,97 +762,97 @@ capabilities:
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp]
-    covered_surfaces: []
+    covered_surfaces: [core, cli, mcp]
     threat_model: [untrusted-repo, agent-misuse]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. The approval prompt is friction, not a security boundary: a program running as me can answer it. Rewritten 2026-12-06 after the audit.'
+    evidence: 'Red eval extensions/test_promise_EXT1_nothing_runs_before_approval.test.ts (2026-12-06) drives installed-only, approved, changed and upgraded add-ons, and every attempt to approve one without a terminal. Red until hooks run during saving and reading. The approval prompt is friction, not a security boundary: a program running as me can answer it. Rewritten 2026-12-06 after the audit.'
   - id: EXT-2
     promise: "When an add-on throws or passes its time limit, PLUR carries on: one that only watches or ranks is skipped, and a policy add-on's failure refuses that save or search rather than letting it through unchecked. The answer names the add-on."
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp]
-    covered_surfaces: []
+    covered_surfaces: [core, mcp]
     threat_model: [benign]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. PLUR cannot interrupt add-on code that never gives control back.'
+    evidence: 'Red eval extensions/test_promise_EXT2_broken_addon_skipped_or_refuses.test.ts (2026-12-06) drives each hook throwing and never answering, through engine and MCP reads and saves. Red until hooks run during saving and reading. PLUR cannot interrupt add-on code that never gives control back.'
   - id: EXT-3
     promise: Through PLUR, an add-on saves and edits memories only under the same checks as my own saves (scope, privacy, credential scanning, locked memories). PLUR gives it no way to delete or retire a memory, reword it, move it to another scope or make it less private, and the only field it can add to a memory is its own slot.
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp]
-    covered_surfaces: []
+    covered_surfaces: [core, cli]
     threat_model: [agent-misuse]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. Owner 2026-12-05: add-ons may not delete; to change what a memory says, an add-on saves a new memory that supersedes it and the old text is kept. Deleting is for a later release.'
+    evidence: 'Red eval extensions/test_promise_EXT3_addon_writes_under_my_rules.test.ts (2026-12-06) drives a hook writing to the memory it is handed, and a job using the write access PLUR gives it. Red until hooks run during saving and reading and jobs get write access. Owner 2026-12-05: add-ons may not delete; to change what a memory says, an add-on saves a new memory that supersedes it and the old text is kept. Deleting is for a later release.'
   - id: EXT-4
     promise: A save an add-on refuses is not kept. A save it holds for review is never loaded into my agent's context automatically, and in search it is marked as waiting for review.
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp]
-    covered_surfaces: []
+    covered_surfaces: [core, cli, mcp]
     threat_model: [benign]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. Open: who may release a held save (me only, or also the add-on that held it).'
+    evidence: 'Red eval extensions/test_promise_EXT4_refused_not_kept_held_not_given.test.ts (2026-12-06) drives a refused save through every engine and MCP way of saving and plur learn; a held one through every read path. Red until hooks run during saving and reading. Open: who may release a held save (me only, or also the add-on that held it).'
   - id: EXT-5
     promise: A session's receipt names every add-on that acted in it, with how many memories each refused, held, withheld, added or reordered, and how often it failed.
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp]
-    covered_surfaces: []
+    covered_surfaces: [core, mcp]
     threat_model: [benign]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts.'
+    evidence: 'Red eval extensions/test_promise_EXT5_receipt_names_every_addon.test.ts (2026-12-06) drives two add-ons with known counts, read from receipt() and plur_receipt. Red until hooks run during saving and reading and receipts count add-ons.'
   - id: EXT-6
     promise: PLUR's core package makes no network call while running add-ons. The approval prompt shows what each add-on says it uses (network, model calls, saving, reading memory text); PLUR shows this and does not enforce it.
     kind: deterministic
     today: unknown
     surfaces: [core, cli]
-    covered_surfaces: []
+    covered_surfaces: [core, cli]
     threat_model: [benign]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts.'
+    evidence: 'Red eval extensions/test_promise_EXT6_no_network_and_prompt_shows_uses.test.ts (2026-12-06) drives no fetch, socket or name lookup while every hook runs; the approval prompt read at a terminal (that half is green on integration/0.25.0). Red until hooks run during saving and reading.'
   - id: EXT-7
     promise: Whatever add-ons are installed, PLUR never gives my agent a memory from a scope it may not see, a forgotten memory or a memory waiting for review because of an add-on, and never sends a memory to a team server, a shared repository or a pack that it would not send without the add-on. An add-on can only narrow these.
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp]
-    covered_surfaces: []
+    covered_surfaces: [core, mcp]
     threat_model: [agent-misuse]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. Design rule 1 (an add-on may narrow or refuse, never widen). Cooperative API guarantee only (in-process JS is unsandboxed). Added 2026-12-06 after the audit.'
+    evidence: 'Red eval extensions/test_promise_EXT7_addon_never_widens.test.ts (2026-12-06) drives an add-on that asks for everything, compared with the same read without it; team server, shared repository and pack searched whole. Red until hooks run during saving and reading. Design rule 1 (an add-on may narrow or refuse, never widen). Cooperative API guarantee only (in-process JS is unsandboxed). Added 2026-12-06 after the audit.'
   - id: EXT-8
     promise: I can always switch an add-on off or remove it from a terminal, even when the add-on is broken; afterwards it runs no more, and the memories it saved stay.
     kind: deterministic
     today: unknown
     surfaces: [cli]
-    covered_surfaces: []
+    covered_surfaces: [cli]
     threat_model: [benign]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. Management commands must bypass loading any extension (kill switch). Added 2026-12-06 after the audit.'
+    evidence: 'Red eval extensions/test_promise_EXT8_can_always_switch_off.test.ts (2026-12-06) drives add-ons that throw and that never finish loading, switched off and removed at a terminal. Red until hooks run during saving and reading. Management commands must bypass loading any extension (kill switch). Added 2026-12-06 after the audit.'
   - id: EXT-9
     promise: Text an add-on puts into my agent's context is shown as coming from that add-on, never as one of my memories.
     kind: deterministic
     today: unknown
     surfaces: [core, mcp, hooks]
-    covered_surfaces: []
+    covered_surfaces: [core, mcp, hooks]
     threat_model: [agent-misuse]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. Added 2026-12-06 after the audit.'
+    evidence: 'Red eval extensions/test_promise_EXT9_addon_text_is_labelled.test.ts (2026-12-06) drives context text that imitates a heading and a memory, in what the agent is given. Red until hooks run during saving and reading. Added 2026-12-06 after the audit.'
   - id: EXT-10
     promise: An add-on's own records, and its slot on a memory, never leave my machine through a shared repository, a pack or a team server.
     kind: deterministic
     today: unknown
     surfaces: [core, cli]
-    covered_surfaces: []
+    covered_surfaces: [core]
     threat_model: [benign]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. Added 2026-12-06 after the audit.'
+    evidence: 'Red eval extensions/test_promise_EXT10_addon_data_never_leaves.test.ts (2026-12-06) drives a record and a slot, searched for in everything sent to a shared repository, a pack and a team server. Red until hooks run during saving and reading. Added 2026-12-06 after the audit.'
   - id: EXT-11
     promise: In a folder where memory is off or not yet decided, no add-on runs.
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp, hooks]
-    covered_surfaces: []
+    covered_surfaces: [cli, mcp, hooks]
     threat_model: [untrusted-repo]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. Added 2026-12-06 after the audit.'
+    evidence: 'Red eval extensions/test_promise_EXT11_no_addon_in_off_folder.test.ts (2026-12-06) drives the same commands in folders that are on, off and undecided. Red until hooks run during saving and reading. Added 2026-12-06 after the audit.'
   - id: EXT-12
     promise: An add-on cannot stop me forgetting a memory or rating one.
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp]
-    covered_surfaces: []
+    covered_surfaces: [core, cli, mcp]
     threat_model: [agent-misuse]
-    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). No eval yet; a red eval is written before implementation starts. Owner 2026-12-06: an add-on may not refuse a forget in 0.25.0.'
+    evidence: 'Red eval extensions/test_promise_EXT12_addon_cannot_stop_forget_or_rating.test.ts (2026-12-06) drives add-ons that refuse, throw and never answer, against a rating and a forget. Red until hooks run during saving and reading. Owner 2026-12-06: an add-on may not refuse a forget in 0.25.0.'
 
 - key: security
   name: Credentials, trust boundaries and authority
