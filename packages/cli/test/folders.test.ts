@@ -250,7 +250,8 @@ describe('plur folders (#1347)', () => {
 
     // A --nonce given to untrust is accepted and ignored: it neither blocks the
     // revocation nor is consumed, so a grant nonce stays valid for its grant.
-    const grant = issueFolderNonce(plurHome, 'session-u', target, { trusted: true })
+    // From a question of its own: one answer closes every code of a question.
+    const grant = issueFolderNonce(plurHome, 'session-u2', target, { trusted: true })
     const t2 = run(['trust', target, '--nonce', issueFolderNonce(plurHome, 'session-u', target, { trusted: true })])
     expect(t2.status).toBe(0)
     const u2 = run(['untrust', target, '--nonce', grant])
