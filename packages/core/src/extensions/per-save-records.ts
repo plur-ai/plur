@@ -1,5 +1,5 @@
 /**
- * `provenance.generate: always` asks for a provenance record on every save.
+ * One value of `provenance.generate` asks for a provenance record on every save.
  * Core wrote it up to 0.24; the plur-provenance extension does now.
  */
 import { join } from 'path'
