@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync, readdirSync, copyFileSync, statSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync, readdirSync, copyFileSync, realpathSync, rmSync, statSync } from 'fs'
 import { execFileSync, type ExecFileSyncOptions } from 'child_process'
 import { gitFileTracked } from '../lib/git-tracked.js'
 import { join, dirname, basename } from 'path'
@@ -21,14 +21,19 @@ import {
 } from '@plur-ai/gateway/harness'
 import { plurRoot } from '../lib/folder-gate.js'
 import { recordHookInstall } from '../lib/hook-runs.js'
+import { recordInitProject } from '../lib/init-projects.js'
+import { installEmbedder } from '../lib/embedder-install.js'
+import { installBundledPacks } from '../lib/bundled-packs.js'
+import { inNpxCache, resolveCliEntrypoint, resolveMcpEntrypoint } from '../lib/entrypoints.js'
 import { unsafeComponentUnder } from '../lib/no-follow-write.js'
 import {
-  isDirectoryTrusted, trustCommand, resolveFolderPolicy, loadFolderMap, setFolderEntry, folderMapPath, canonicalize,
-  credentialFileMode, upsertInstructionSection, isShippedText, hasStandaloneMarker, writeWithBackup, backupFile, registerClaudeUserMcp,
+  claimSemanticSearchNotice, semanticSearchProblem, readConfig, isDirectoryTrusted, trustCommand, resolveFolderPolicy, loadFolderMap, setFolderEntry, folderMapPath, canonicalize,
+  upsertInstructionSection, isShippedText, hasStandaloneMarker, writeWithBackup, pruneBackups, backupFile, registerClaudeUserMcp,
   SHIPPED_PLUR_SECTIONS, SHIPPED_CURSOR_RULES,
 } from '@plur-ai/core'
 import {
   hookCommandPrefix,
+  posixLauncher,
   isPlurHookSpec,
   isThisMachinesPlurHookSpec,
   claudeHookSpec,
@@ -43,6 +48,7 @@ import { spawnResolved } from '../lib/command-spawn.js'
 import { resolveCodexBinary, codexTomlSnippet, type CodexBinary } from '../lib/codex-binary.js'
 import {
   buildMcpServerEntry,
+  findMcpJsEntry,
   claudeDesktopConfigPath,
   claudeCodeUserConfigPath,
   hasPlurMcp,
@@ -95,9 +101,10 @@ import {
  * (~/.plur/); per-project scoping uses engram domain/scope. The MCP server goes to ~/.claude.json (Claude Code never
  * reads MCP servers from ~/.claude/settings.json); hooks call a local shim ~/.plur/bin/plur-hook.
  *
- * Flags: --global (default: hooks in ~/.claude/settings.json) | --project (hooks in ./.claude/settings.json);
+ * Flags: --global (default: hooks in ~/.claude/settings.json) | --project (hooks, CLAUDE.md and AGENTS.md in this
+ * folder); --claude | --no-claude (default: when Claude Code is found; --global and --project ask for it too);
  * --desktop, --cursor, --codex, --antigravity|--agy, --opencode (each with --no-…; auto-detected otherwise);
- * --no-prompt; --domain X / --scope Y (write .plur.yaml). Run in a repo whose .claude/settings.json carries PLUR's
+ * --no-embedder (skip the embedding library; search is keyword only); --no-prompt; --domain X / --scope Y (write .plur.yaml). Run in a repo whose .claude/settings.json carries PLUR's
  * hooks, it moves them to user settings and records the repo as `on` in the folder map.
  */
 
@@ -114,13 +121,6 @@ interface Settings {
 // Instead of using `npx @plur-ai/cli hook-*` (slow, races on version bumps),
 // plur init creates a local shim at ~/.plur/bin/plur-hook that calls
 // `node <resolved-path-to-dist/index.js>` directly.
-
-function resolveCliEntrypoint(): string {
-  // import.meta.url → file:///path/to/dist/commands/init.js
-  // CLI entrypoint is dist/index.js (parent of commands/)
-  const thisFile = fileURLToPath(import.meta.url)
-  return join(dirname(thisFile), '..', 'index.js')
-}
 
 function shimPath(): string {
   const name = platform() === 'win32' ? 'plur-hook.cmd' : 'plur-hook'
@@ -143,7 +143,9 @@ function installHookBinary(): { shimPath: string; status: string } {
   if (platform() === 'win32') {
     writeFileSync(target, windowsLauncher(nodeBin, entrypoint))
   } else {
-    writeFileSync(target, `#!/bin/sh\nexec "${nodeBin}" "${entrypoint}" "$@"\n`, { mode: 0o755 })
+    writeFileSync(target, posixLauncher(nodeBin, entrypoint,
+      // Run through npx: its cache may be cleaned, and the hooks must outlive that.
+      inNpxCache(entrypoint) ? `npx -y @plur-ai/cli@${CLI_VERSION}` : undefined), { mode: 0o755 })
     try { chmodSync(target, 0o755) } catch { /* masked umask fallback */ }
   }
 
@@ -171,45 +173,6 @@ function installHookBinary(): { shimPath: string; status: string } {
 // Tool configs record the shim, which follows a global upgrade at the same path, or an exact npx pin that every
 // `plur init` moves to its own version.
 
-/**
- * Find @plur-ai/mcp's dist/index.js inside the CLI's own install root: a nested dependency, the sibling
- * @plur-ai/mcp of a global or pnpm install, or packages/mcp in the monorepo (see resolveMcpEntrypoint).
- * Returns null if absent; the caller falls back to npx.
- */
-function isPlurMcpPackage(dir: string): boolean {
-  try {
-    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { name?: string }
-    return pkg.name === '@plur-ai/mcp'
-  } catch {
-    return false
-  }
-}
-
-function resolveMcpEntrypoint(cliEntry: string = resolveCliEntrypoint()): string | null {
-  // security audit 2026-11-06: only the CLI's own install root counts, never a package planted in an ancestor.
-  const cliPkg = dirname(dirname(cliEntry)) // <...>/cli from <...>/cli/dist/index.js
-  const parent = dirname(cliPkg)
-  const candidates = [join(cliPkg, 'node_modules', '@plur-ai', 'mcp')] // nested dependency
-  if (basename(parent) === '@plur-ai' && basename(dirname(parent)) === 'node_modules') {
-    // npm/yarn layout, global or project: <node_modules>/@plur-ai/{cli,mcp}
-    candidates.push(join(parent, 'mcp'))
-    // pnpm layout: <nm>/.pnpm/<id>/node_modules/@plur-ai/cli → <nm>/@plur-ai/mcp
-    const pnpmDir = dirname(dirname(dirname(parent)))
-    if (basename(pnpmDir) === '.pnpm' && basename(dirname(pnpmDir)) === 'node_modules') {
-      candidates.push(join(dirname(pnpmDir), '@plur-ai', 'mcp'))
-    }
-  } else {
-    // Monorepo workspace layout: packages/cli → packages/mcp. Without this
-    // the shim never installed on the machine developing it (#1069).
-    candidates.push(join(parent, 'mcp'))
-  }
-  for (const pkg of candidates) {
-    const entry = join(pkg, 'dist', 'index.js')
-    if (existsSync(entry) && isPlurMcpPackage(pkg)) return entry
-  }
-  return null
-}
-
 function mcpShimPath(): string {
   const name = platform() === 'win32' ? 'plur-mcp.cmd' : 'plur-mcp'
   return join(homedir(), '.plur', 'bin', name)
@@ -222,20 +185,21 @@ function installMcpBinary(): { shimPath: string; status: string } {
   const entrypoint = resolveMcpEntrypoint()
   const nodeBin = process.execPath
 
-  if (!entrypoint) {
-    // MCP package not found in nearby node_modules. This is fine for the
-    // CLI-only install (`npm install -g @plur-ai/cli`); the user will get
-    // the npx fallback in mcp-config.json. Doctor will flag if they later
-    // install @plur-ai/mcp and forget to re-run plur init.
-    return { shimPath: '', status: 'skipped: @plur-ai/mcp not installed alongside CLI' }
-  }
-
   const target = mcpShimPath()
+  if (!entrypoint || inNpxCache(entrypoint)) {
+    // Run through npx: an editor must not depend on a file in npx's cache, so
+    // it gets the pinned npx entry, unless an installed server is already
+    // recorded. A launcher whose server is gone would only shadow that entry.
+    if (findMcpJsEntry() === null) for (const f of [target, join(binDir, 'plur-mcp.meta.json')]) rmSync(f, { force: true })
+    return entrypoint
+      ? { shimPath: '', status: 'not installed (run through npx; `npm install -g @plur-ai/plur` and `plur init` start it faster)' }
+      : { shimPath: '', status: 'skipped: the MCP server is not installed alongside the CLI' }
+  }
 
   if (platform() === 'win32') {
     writeFileSync(target, windowsLauncher(nodeBin, entrypoint))
   } else {
-    writeFileSync(target, `#!/bin/sh\nexec "${nodeBin}" "${entrypoint}" "$@"\n`, { mode: 0o755 })
+    writeFileSync(target, posixLauncher(nodeBin, entrypoint), { mode: 0o755 })
     try { chmodSync(target, 0o755) } catch { /* masked umask fallback */ }
   }
 
@@ -410,7 +374,11 @@ function installProjectConfig(args: string[]): string | null {
   if (scope) lines.push(`scope: ${scope}`)
   lines.push('')
 
-  writeFileSync(configPath, lines.join('\n'))
+  try {
+    writeFileSync(configPath, lines.join('\n'))
+  } catch (err) {
+    throw new Error(`${configPath} could not be written (${(err as Error).message}). Nothing else was installed; fix it and re-run \`plur init\`.`)
+  }
   return configPath
 }
 
@@ -458,14 +426,33 @@ export function writePlurSection(path: string, section: string, title: string, o
   return notes.length ? `${head} (${notes.join('; ')})` : head
 }
 
-function installClaudeMd(): string {
-  const projectClaudeMd = join(process.cwd(), 'CLAUDE.md')
-  const globalClaudeMd = join(homedir(), 'CLAUDE.md')
-  const claudeMdPath = existsSync(projectClaudeMd) ? projectClaudeMd : existsSync(globalClaudeMd) ? globalClaudeMd : projectClaudeMd
+/** Does this file hold a PLUR section, current, older or edited? */
+function hasPlurSection(path: string): boolean {
+  if (!existsSync(path)) return false
+  const r = upsertInstructionSection(readFileSync(path, 'utf8'), {
+    section: CLAUDE_MD_SECTION, heading: '## PLUR Memory', marker: PLUR_INSTRUCTIONS_MARKER, shipped: SHIPPED_PLUR_SECTIONS,
+  })
+  return r.status === 'already' || r.status === 'upgraded' || r.keptSections > 0
+}
+
+/**
+ * The CLAUDE.md section goes to Claude Code's user file, ~/.claude/CLAUDE.md,
+ * and into the current folder only with `--project` (#1501, #1796). A section
+ * an earlier init put in ~/CLAUDE.md is kept current there.
+ */
+function installClaudeMd(project: boolean): string {
+  const here = join(process.cwd(), 'CLAUDE.md')
   // The project file may not write through a symlink out of the project
-  // (security audit 2026-11-06); ~/CLAUDE.md may (dotfiles setups link it).
-  return writePlurSection(claudeMdPath, CLAUDE_MD_SECTION, '# CLAUDE.md',
-    claudeMdPath === projectClaudeMd ? { confineTo: process.cwd() } : undefined)
+  // (security audit 2026-11-06); a user file may (dotfiles setups link it).
+  if (project) return writePlurSection(here, CLAUDE_MD_SECTION, '# CLAUDE.md', { confineTo: process.cwd() })
+  const user = join(homedir(), '.claude', 'CLAUDE.md')
+  const legacy = join(homedir(), 'CLAUDE.md')
+  const target = hasPlurSection(legacy) && !hasPlurSection(user) ? legacy : user
+  mkdirSync(dirname(target), { recursive: true })
+  const status = writePlurSection(target, CLAUDE_MD_SECTION, '# CLAUDE.md')
+  return canonicalize(here) !== canonicalize(legacy) && hasPlurSection(here)
+    ? `${status}; ${here} also has a PLUR section (\`plur init --project\` updates that one)`
+    : status
 }
 
 /**
@@ -496,7 +483,7 @@ export function windowsLauncher(nodeBin: string, entrypoint: string): string {
   return `@echo off\r\n${ascii ? '' : 'chcp 65001 >nul\r\n'}"${nodeBin}" "${entrypoint}" %*\r\n`
 }
 
-function bundledSkillsDir(): string | null {
+export function bundledSkillsDir(): string | null {
   // import.meta.url -> .../dist/commands/init.js, so skills are ../skills.
   const fromDist = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills')
   if (existsSync(fromDist)) return fromDist
@@ -573,7 +560,8 @@ function migrateRepoHooks(flags: GlobalFlags, userPath: string): string | null {
   // /var vs /private/var on macOS) is user settings, never a repo to migrate.
   if (!existsSync(repoPath) || repoPath === userPath ||
       canonicalize(repoPath) === canonicalize(userPath)) return null
-  const { settings, ok } = loadSettingsForWrite(repoPath)
+  const { settings, ok, raw, unreadable } = loadSettingsForWrite(repoPath)
+  if (unreadable) return `left ${repoPath} alone: it cannot be read (${unreadable}); PLUR's hooks may be in both files`
   if (!ok) return `left ${repoPath} alone: it is not a JSON object`
   const shapeProblem = hooksShapeProblem(settings.hooks)
   if (shapeProblem) return `left ${repoPath} alone: ${shapeProblem}`
@@ -618,7 +606,7 @@ function migrateRepoHooks(flags: GlobalFlags, userPath: string): string | null {
   const stripped = stripPlurHooks(settings)
   if (stripped.hooks && Object.keys(stripped.hooks).length === 0) delete stripped.hooks
   try {
-    writeSettings(repoPath, stripped)
+    writeSettings(repoPath, stripped, raw)
   } catch (err: unknown) {
     const map = mapWritten
       ? `the folder was already recorded as on in ${folderMapPath(root)}, so re-running only moves the hooks`
@@ -645,18 +633,25 @@ function loadSettings(path: string): Settings {
  * clobber them. A missing file is a fresh install; a file that exists but
  * does not parse to an object is the user's damaged-but-recoverable data.
  */
-function loadSettingsForWrite(path: string): { settings: Settings; ok: boolean } {
-  if (!existsSync(path)) return { settings: {}, ok: true }
+function loadSettingsForWrite(path: string): { settings: Settings; ok: boolean; raw: string | null; unreadable?: string } {
+  if (!existsSync(path)) return { settings: {}, ok: true, raw: null }
+  let text: string
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    text = readFileSync(path, 'utf8')
+  } catch (err) {
+    return { settings: {}, ok: false, raw: null, unreadable: (err as NodeJS.ErrnoException).code ?? (err as Error).message }
+  }
+  try {
+    const parsed: unknown = JSON.parse(text)
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return { settings: parsed as Settings, ok: true }
+      return { settings: parsed as Settings, ok: true, raw: text }
     }
   } catch { /* fall through to the refusal */ }
-  return { settings: {}, ok: false }
+  return { settings: {}, ok: false, raw: text }
 }
 
-function settingsRefusal(path: string): string {
+function settingsRefusal(path: string, unreadable?: string): string {
+  if (unreadable) return `skipped — ${path} cannot be read (${unreadable}). Fix it, then re-run \`plur init\``
   return `skipped — ${path} exists but is not a JSON object; writing would discard your other settings (permissions, hooks, servers). Fix it by hand, then re-run \`plur init\``
 }
 
@@ -742,43 +737,42 @@ function mergeHooks(settings: Settings, hooksMap: Record<string, HookEntry[]>): 
 
 /**
  * Register the plur MCP server at user scope in `~/.claude.json` (what `claude mcp add --scope user` writes),
- * directly and keeping every other key. An entry in `~/.claude/settings.json` (never read) is moved here unless one
- * exists already, then removed. Changes are backed up first; a file edited concurrently is left alone
- * (writeWithBackup); an unparseable `~/.claude.json` is refused. Nothing to change writes nothing.
+ * directly and keeping every other key. An entry in a file Claude Code never reads, `~/.claude/settings.json` or
+ * `~/.claude/mcp.json` (older versions wrote both), is moved here unless one exists already, then removed. Changes are
+ * backed up first; a file edited concurrently is left alone (writeWithBackup); an unparseable `~/.claude.json` is
+ * refused. Nothing to change writes nothing.
  */
 function installClaudeCodeMcp(settingsPath: string): { ok: boolean; status: string } {
-  const settingsRaw = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : null
-  const settingsRead = readConfigForWrite(settingsPath)
-  const oldServers = settingsRead.ok ? settingsRead.config.mcpServers : undefined
-  const oldEntry = oldServers && typeof oldServers === 'object' && !Array.isArray(oldServers)
-    ? (oldServers as Record<string, unknown>).plur
-    : undefined
+  const old = [settingsPath, join(dirname(settingsPath), 'mcp.json')].flatMap(path => {
+    const raw = existsSync(path) ? readFileSync(path, 'utf8') : null
+    const { config, ok } = readConfigForWrite(path)
+    const servers = ok ? config.mcpServers : undefined
+    const entry = servers && typeof servers === 'object' && !Array.isArray(servers) ? (servers as Record<string, unknown>).plur : undefined
+    return entry === undefined ? [] : [{ path, raw, config, servers: servers as Record<string, unknown>, entry }]
+  })
 
-  // One implementation with `plur-mcp init`: concurrent-save re-apply, BOM,
-  // symlink, non-object mcpServers, backup pruning.
+  // Concurrent-save re-apply, BOM, symlink, non-object mcpServers, backup pruning: see core.
   const r = registerClaudeUserMcp({
     userPath: claudeCodeUserConfigPath(),
     entry: () => buildMcpServerEntry() as unknown as Record<string, unknown>,
     heal: (config) => healPlurMcpEntry(config),
-    legacyEntry: oldEntry,
-    legacyPath: settingsPath,
+    legacyEntry: old[0]?.entry,
+    legacyPath: old[0]?.path,
   })
-  // The old entry stays until the new one is in place.
-  if (!r.ok || oldEntry === undefined) return { ok: r.ok, status: r.message }
-
   let status = r.message
-  const next: Record<string, unknown> = { ...settingsRead.config }
-  const servers = { ...(oldServers as Record<string, unknown>) }
-  delete servers.plur
-  if (Object.keys(servers).length > 0) next.mcpServers = servers
-  else delete next.mcpServers
-  try {
-    const backup = writeWithBackup(settingsPath, JSON.stringify(next, null, 2) + '\n', settingsRaw)
-    status += `; removed the unused entry from ${settingsPath}${backup ? ` (backup: ${backup})` : ''}`
-  } catch (err) {
-    status += `; could not remove the unused entry from ${settingsPath} (${(err as Error).message}) — Claude Code ignores it, remove it by hand`
+  // An old entry stays until the new one is in place.
+  if (r.ok) for (const { path, raw, config, servers } of old) {
+    const { plur: _moved, ...rest } = servers
+    const next: Record<string, unknown> = { ...config, mcpServers: rest }
+    if (Object.keys(rest).length === 0) delete next.mcpServers
+    try {
+      const backup = writeWithBackup(path, JSON.stringify(next, null, 2) + '\n', raw)
+      status += `; removed the unused entry from ${path}${backup ? ` (backup: ${backup})` : ''}`
+    } catch (err) {
+      status += `; could not remove the unused entry from ${path} (${(err as Error).message}) — Claude Code ignores it, remove it by hand`
+    }
   }
-  return { ok: true, status }
+  return { ok: r.ok, status }
 }
 
 /**
@@ -814,6 +808,9 @@ function installDesktopMcp(args: string[]): string {
   writeConfig(desktopPath, config)
   return `registered in ${desktopPath}`
 }
+
+/** What `plur init --cursor` adds to a project's .gitignore: the rule files the hooks rewrite. */
+export const CURSOR_GITIGNORE_LINES = ['.cursor/rules/plur-context.mdc', '.cursor/rules/plur-reminder.mdc']
 
 function shouldSetupCursor(args: string[], cwd: string = process.cwd()): boolean {
   if (args.includes('--no-cursor')) return false
@@ -898,8 +895,9 @@ function installCursor(cmd: string, root: string): string {
     const hooksConfig = readCursorHooksConfig(hooksPath)
     const hadHooks = hasPlurCursorHooks(hooksConfig)
     const merged = mergeCursorHooks(hooksConfig, buildCursorHooks(cmd))
-    recordHookInstall('cursor', root, JSON.stringify(hooksConfig) !== JSON.stringify(merged), () => writeCursorHooksConfig(hooksPath, merged))
-    hooksStatus = hadHooks ? 'upgraded' : 'installed'
+    const [before, after] = [JSON.stringify(hooksConfig), JSON.stringify(merged)]
+    recordHookInstall('cursor', root, before !== after, () => { if (before !== after) writeCursorHooksConfig(hooksPath, merged) })
+    hooksStatus = hooksStatusFor(before, after, hadHooks)
   }
 
   mkdirSync(dirname(rulesPath), { recursive: true })
@@ -938,7 +936,7 @@ function installCursor(cmd: string, root: string): string {
   // so they don't show up as untracked-file surprises in `git status` after
   // the first session.
   const gitignorePath = join(project, '.gitignore')
-  const gitignoreLines = ['.cursor/rules/plur-context.mdc', '.cursor/rules/plur-reminder.mdc']
+  const gitignoreLines = CURSOR_GITIGNORE_LINES
   let gitignoreStatus = `gitignored ${gitignoreLines.join(', ')}`
   // security audit 2026-11-06: a project-shipped .gitignore symlink is never followed.
   if (!unsafeComponentUnder(project, gitignorePath)) {
@@ -960,6 +958,19 @@ function installCursor(cmd: string, root: string): string {
     `hooks ${hooksStatus} (${hooksPath}); ` +
     `rule ${ruleStatus} (${rulesPath}); ` +
     gitignoreStatus
+}
+
+// ── Claude Code ─────────────────────────────────────────────────────────────
+
+/**
+ * Claude Code is set up when it is asked for (`--claude`, or the placement
+ * flags `--global` and `--project`) or found: its files in the home folder or
+ * a `claude` that answers. Otherwise init writes nothing of it (#1796).
+ */
+function shouldSetupClaude(args: string[]): boolean {
+  if (args.includes('--no-claude')) return false
+  if (['--claude', '--global', '--project'].some(f => args.includes(f))) return true
+  return existsSync(join(homedir(), '.claude')) || existsSync(claudeCodeUserConfigPath()) || claudeVersionOutput() !== null
 }
 
 // ── Codex ───────────────────────────────────────────────────────────────────
@@ -1026,7 +1037,7 @@ function installCodexMcp(root: string, keepLaunch: boolean): string {
   }
 }
 
-function installCodex(cmd: string, root: string, keepLaunch: boolean, env: NodeJS.ProcessEnv = process.env): string {
+function installCodex(cmd: string, root: string, keepLaunch: boolean, project: boolean, env: NodeJS.ProcessEnv = process.env): string {
   const hooksPath = codexHooksConfigPath(env)
 
   // Same refusal as the Cursor path: readCodexHooksConfig() treats
@@ -1058,13 +1069,14 @@ function installCodex(cmd: string, root: string, keepLaunch: boolean, env: NodeJ
     const existing = readCodexHooksConfig(hooksPath)
     const had = hasPlurCodexHooks(existing)
     const merged = mergeCodexHooks(existing, buildCodexHooks(cmd))
-    recordHookInstall('codex', root, JSON.stringify(existing) !== JSON.stringify(merged), () => writeCodexHooksConfig(hooksPath, merged))
-    hooksStatus = had ? 'upgraded' : 'installed'
+    const [before, after] = [JSON.stringify(existing), JSON.stringify(merged)]
+    recordHookInstall('codex', root, before !== after, () => { if (before !== after) writeCodexHooksConfig(hooksPath, merged) })
+    hooksStatus = hooksStatusFor(before, after, had)
     hooksWritten = true
   }
 
   const mcpStatus = installCodexMcp(root, keepLaunch)
-  const agentsStatus = installAgentsMd(process.cwd(), join(codexHome(env), 'AGENTS.md'))
+  const agentsStatus = installAgentsMd(project, join(codexHome(env), 'AGENTS.md'))
 
   return [
     `Codex: hooks ${hooksStatus} (${hooksPath})`,
@@ -1084,20 +1096,16 @@ const CODEX_TRUST_NOTICE =
   '    Open Codex, run /hooks, and trust the PLUR entries. Until you do, they are\n' +
   '    skipped SILENTLY — no warning, no error, memory simply never loads.'
 
-function installAgentsMd(cwd: string = process.cwd(), globalFallback: string | null = null): string {
-  const projectAgents = join(cwd, 'AGENTS.md')
-  // The global fallback is HARNESS-SPECIFIC: Codex reads ~/.codex/AGENTS.md,
-  // but agy walks up from the workspace and never looks there — so the agy
-  // path passes null and only ever touches the project file. Otherwise
-  // `plur init --antigravity` on a machine that also has Codex could write the
-  // block into ~/.codex/AGENTS.md, report success, and agy would never read a
-  // word of it.
-  const target = existsSync(projectAgents) ? projectAgents
-    : (globalFallback && existsSync(globalFallback)) ? globalFallback
-    : projectAgents
-
-  return writePlurSection(target, AGENTS_MD_SECTION, '# AGENTS.md',
-    target === projectAgents ? { confineTo: cwd } : undefined)
+/**
+ * The AGENTS.md section: in `userFile` by default, in the current folder only
+ * with `--project` (#1501). The user file is harness-specific. Codex reads
+ * ~/.codex/AGENTS.md; agy walks up from the workspace and never looks there (null), so
+ * without `--project` nothing is written for it and the line says how to add it.
+ */
+function installAgentsMd(project: boolean, userFile: string | null): string {
+  if (project) return writePlurSection(join(process.cwd(), 'AGENTS.md'), AGENTS_MD_SECTION, '# AGENTS.md', { confineTo: process.cwd() })
+  if (userFile) return writePlurSection(userFile, AGENTS_MD_SECTION, '# AGENTS.md')
+  return 'not written (Antigravity reads it from the project only; `plur init --project --antigravity` adds it there)'
 }
 
 // ── Antigravity CLI (agy) ───────────────────────────────────────────────────
@@ -1121,7 +1129,7 @@ function shouldSetupAntigravity(args: string[]): boolean {
  * No trust step, unlike Codex: agy runs configured hooks on first invocation,
  * so the install report can honestly end at "restart agy".
  */
-function installAntigravity(cmd: string): string {
+function installAntigravity(cmd: string, project: boolean): string {
   const hooksPath = agyHooksConfigPath()
 
   // Same malformed-file refusal as the Cursor and Codex paths: reading treats
@@ -1142,8 +1150,10 @@ function installAntigravity(cmd: string): string {
   } else {
     const existing = readAgyHooksConfig(hooksPath)
     const had = hasPlurAgyHooks(existing)
-    writeAgyHooksConfig(hooksPath, mergeAgyHooks(existing, buildAgyHookSet(cmd)))
-    hooksStatus = had ? 'upgraded' : `installed (hook set "${AGY_HOOK_SET_NAME}")`
+    const merged = mergeAgyHooks(existing, buildAgyHookSet(cmd))
+    const [before, after] = [JSON.stringify(existing), JSON.stringify(merged)]
+    if (before !== after) writeAgyHooksConfig(hooksPath, merged)
+    hooksStatus = had ? hooksStatusFor(before, after, had) : `installed (hook set "${AGY_HOOK_SET_NAME}")`
   }
 
   // MCP: agy's mcp_config.json uses the same { mcpServers: {...} } shape as
@@ -1171,10 +1181,9 @@ function installAntigravity(cmd: string): string {
     mcpStatus = 'registered'
   }
 
-  // Rules: agy loads AGENTS.md via directory walk-up, same file the Codex
-  // path maintains — reuse it so both harnesses share one instruction block.
-  // No global fallback: agy has no global AGENTS.md location.
-  const agentsStatus = installAgentsMd(process.cwd(), null)
+  // Rules: agy loads AGENTS.md via directory walk-up, the same file the Codex
+  // leg writes with --project, so both harnesses share one instruction block.
+  const agentsStatus = installAgentsMd(project, null)
 
   return [
     `Antigravity: hooks ${hooksStatus} (${hooksPath})`,
@@ -1228,10 +1237,53 @@ function installOpencode(cliVersion: string, autoDetected: boolean, upgradePlugi
   return `Opencode: config ${status} (${configPath}) (${scope}${pinNote})${opencodeMcpNote(result)}`
 }
 
-function writeSettings(path: string, settings: Settings): void {
-  mkdirSync(join(path, '..'), { recursive: true })
-  const text = JSON.stringify(settings, null, 2) + '\n'
-  writeFileSync(path, text, { mode: credentialFileMode(path, text) })
+/** PLUR backups kept beside a Claude Code settings file, as for ~/.claude.json. */
+const SETTINGS_BACKUPS = 3
+
+/**
+ * Replace a Claude Code settings file: a temp file renamed over it (through a
+ * symlink to its target), with the previous version kept beside it, so a run
+ * that dies midway leaves the old file whole (#1501). `expected` is the text
+ * the edit is based on: a file changed since is refused, as is a hard link.
+ */
+function writeSettings(path: string, settings: Settings, expected: string | null): void {
+  mkdirSync(dirname(path), { recursive: true })
+  if (writeWithBackup(path, JSON.stringify(settings, null, 2) + '\n', expected) !== null) pruneBackups(realpathSync(path), SETTINGS_BACKUPS)
+}
+
+/**
+ * Put `hooksMap` into one Claude Code settings file and return the status init
+ * prints. A file PLUR cannot merge into is refused untouched: merging into the
+ * {} a broken file reads as would destroy every other setting. A file that
+ * already holds these hooks is not written. `also` may change other keys.
+ */
+function installClaudeHooks(
+  path: string, hooksMap: Record<string, HookEntry[]>, root: string, also?: (settings: Settings) => void,
+): { status: string; ok: boolean } {
+  const { settings: loaded, ok, raw, unreadable } = loadSettingsForWrite(path)
+  if (!ok) return { status: settingsRefusal(path, unreadable), ok: false }
+  const shape = hooksShapeProblem(loaded.hooks)
+  if (shape) return { status: hooksShapeRefusal(path, shape, 'Claude Code', 'plur init'), ok: false }
+  const hadHooks = hasPlurHooks(loaded)
+  const before = JSON.stringify(loaded)
+  const hooksBefore = JSON.stringify(loaded.hooks ?? {})
+  const merged = mergeHooks(loaded, hooksMap)
+  const hooksAfter = JSON.stringify(merged.hooks ?? {})
+  also?.(merged)
+  let refused: string | null = null
+  try {
+    recordHookInstall('claude', root, hooksBefore !== hooksAfter, () => {
+      if (JSON.stringify(merged) === before) return
+      try { writeSettings(path, merged, raw) } catch (err) {
+        if ((err as { code?: string }).code === 'PLUR_REFUSED') refused = (err as Error).message
+        throw err
+      }
+    })
+  } catch (err) {
+    if (refused === null) throw err
+    return { status: `skipped — ${path} was not changed (${refused})`, ok: false }
+  }
+  return { status: hooksStatusFor(hooksBefore, hooksAfter, hadHooks), ok: true }
 }
 
 // ── Telemetry opt-in prompt ─────────────────────────────────────────────────
@@ -1379,6 +1431,13 @@ export async function promptIdentity(opts: {
   })
 }
 
+/** Why the embedding library is not wanted here, or null. */
+function embedderSkip(args: string[], flags: GlobalFlags): string | null {
+  if (args.includes('--no-embedder')) return '--no-embedder'
+  if (/^(?:1|true|yes|on)$/i.test((process.env.PLUR_DISABLE_EMBEDDINGS ?? '').trim())) return 'PLUR_DISABLE_EMBEDDINGS'
+  return readConfig(join(plurRoot(flags), 'config.yaml')).config.embeddings?.enabled === false ? 'embeddings are off in config.yaml' : null
+}
+
 function hooksStatusFor(before: string, after: string, hadHooks: boolean): string {
   if (!hadHooks) return 'installed'
   return before === after ? 'already up to date' : 'upgraded'
@@ -1386,13 +1445,24 @@ function hooksStatusFor(before: string, after: string, hadHooks: boolean): strin
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const noPrompt = args.includes('--no-prompt')
+  const project = args.includes('--project')
+
+  // Write project config if --domain or --scope provided. First, so a failure
+  // leaves nothing half-installed, and before the settings legs: the repo
+  // migration below decides on the policy this folder will have after this
+  // run, so a new --scope in a repo with project-placed hooks is asked about,
+  // as in a fresh repo, instead of being hidden behind an `on` entry recorded
+  // from the old state.
+  const projectConfigPath = installProjectConfig(args)
+  const claude = shouldSetupClaude(args)
+  if (project || shouldSetupCursor(args)) recordInitProject(process.cwd())
 
   // Install local hook shim FIRST — hook commands depend on it
   const shim = installHookBinary()
   // Fallback PINNED, never floating: an unpinned spec re-resolves on every
   // publish and races the npx cache rewrite that SIGKILLs whatever pages in a
   // native binary mid-rewrite.
-  // darwin/linux: the shim path, quoted only if it contains whitespace.
+  // darwin/linux: the shim path, quoted when the shell would read it otherwise.
   const npxCmd = `npx -y @plur-ai/cli@${CLI_VERSION}` // fallback if shim failed
   const cmd = shim.shimPath ? hookCommandPrefix(shim.shimPath) : npxCmd
   const win32 = platform() === 'win32'
@@ -1412,7 +1482,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // `claude --version` when it can be read — see useClaudeExecForm for the
   // unknown-version rule. The string form uses PowerShell's fallback when no
   // short name exists, as for Codex.
-  const claudeString = win32 && shim.shimPath ? windowsHookCommand(shim.shimPath, 'codex', shortPath) : null
+  const claudeString = claude && win32 && shim.shimPath ? windowsHookCommand(shim.shimPath, 'codex', shortPath) : null
   const claudeExecForm = claudeString ? useClaudeExecForm(claudeVersionOutput(), claudeString.fallback) : true
   const hookLaunch: HookLaunch = (sub, ...extra) => claudeHookSpec({
     plat: platform(),
@@ -1429,113 +1499,53 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const PLUR_HOOKS_ENFORCEMENT = buildEnforcementHooks(hookLaunch)
   const PLUR_HOOKS_INJECTION = buildInjectionHooks(hookLaunch)
 
-  // Write project config if --domain or --scope provided. Before the settings
-  // legs: the repo migration below decides on the policy this folder will
-  // have after this run, so a new --scope in a repo with project-placed hooks
-  // is asked about, as in a fresh repo, instead of being hidden behind an `on`
-  // entry recorded from the old state.
-  const projectConfigPath = installProjectConfig(args)
-
   const injectionPath = findSettingsPath(flags, args)
   const enforcementPath = join(homedir(), '.claude', 'settings.json')
-  const samePath = injectionPath === enforcementPath
+  // The same file under another spelling (a symlinked HOME) is one file (#1442).
+  const samePath = canonicalize(injectionPath) === canonicalize(enforcementPath)
 
-  let injectionHooksStatus: string
-  let enforcementHooksStatus: string
+  let injectionHooksStatus = ''
+  let enforcementHooksStatus = ''
   let repoMigration: string | null = null
 
-  if (samePath) {
-    // Single file — combined enforcement + injection hooks
-    const { settings: loaded, ok } = loadSettingsForWrite(enforcementPath)
-    const shape = ok ? hooksShapeProblem(loaded.hooks) : null
-    if (!ok) {
-      // Never merge into the {} a broken file coerced to and write it back — that
-      // destroys every non-plur setting the user owns.
-      const refusal = settingsRefusal(enforcementPath)
-      injectionHooksStatus = refusal
-      enforcementHooksStatus = refusal
-    } else if (shape) {
-      const refusal = hooksShapeRefusal(enforcementPath, shape, 'Claude Code', 'plur init')
-      injectionHooksStatus = refusal
-      enforcementHooksStatus = refusal
-    } else {
-      let settings = loaded
-      const hadHooks = hasPlurHooks(settings)
-      const before = JSON.stringify(settings.hooks ?? {})
-
-      settings = mergeHooks(settings, mergeHookMaps(PLUR_HOOKS_ENFORCEMENT, PLUR_HOOKS_INJECTION))
-      const after = JSON.stringify(settings.hooks ?? {})
-
-      // The MCP server is NOT registered here: Claude Code does not read MCP
-      // servers from settings.json. installClaudeCodeMcp below writes it to
-      // ~/.claude.json and moves an old entry out of this file.
-      recordHookInstall('claude', plurRoot(flags), before !== after, () => writeSettings(enforcementPath, settings))
-      // Only once user settings carry the hooks: a repo with project-placed
-      // hooks hands its PLUR hooks over, so none runs twice. Contained like the
-      // other legs: a failure here (a read-only repo file) is reported, and init
-      // still does the rest.
+  if (!claude) {
+    // Nothing of Claude Code is written.
+  } else if (samePath) {
+    // Single file — combined enforcement + injection hooks. The MCP server is
+    // not registered here: Claude Code does not read MCP servers from
+    // settings.json (installClaudeCodeMcp writes ~/.claude.json).
+    const r = installClaudeHooks(enforcementPath, mergeHookMaps(PLUR_HOOKS_ENFORCEMENT, PLUR_HOOKS_INJECTION), plurRoot(flags))
+    injectionHooksStatus = r.status
+    enforcementHooksStatus = r.status
+    // Only once user settings carry the hooks: a repo with project-placed
+    // hooks hands its PLUR hooks over, so none runs twice. Contained like the
+    // other legs: a failure here (a read-only repo file) is reported, and init
+    // still does the rest.
+    if (r.ok) {
       try {
         repoMigration = migrateRepoHooks(flags, enforcementPath)
       } catch (err: unknown) {
         repoMigration = `FAILED (${(err as Error)?.message ?? 'unknown error'}) — PLUR's hooks are still in ` +
           `${join(process.cwd(), '.claude', 'settings.json')} as well as in user settings; fix it and re-run \`plur init\``
       }
-      const status = hooksStatusFor(before, after, hadHooks)
-      injectionHooksStatus = status
-      enforcementHooksStatus = status
     }
   } else {
     // Enforcement at global, injection at project (or wherever findSettingsPath chose)
-    const globalRead = loadSettingsForWrite(enforcementPath)
-    const globalShape = globalRead.ok ? hooksShapeProblem(globalRead.settings.hooks) : null
-    if (!globalRead.ok) {
-      enforcementHooksStatus = settingsRefusal(enforcementPath)
-    } else if (globalShape) {
-      enforcementHooksStatus = hooksShapeRefusal(enforcementPath, globalShape, 'Claude Code', 'plur init')
-    } else {
-      let globalSettings = globalRead.settings
-      const globalHadHooks = hasPlurHooks(globalSettings)
-      const globalBefore = JSON.stringify(globalSettings.hooks ?? {})
-      globalSettings = mergeHooks(globalSettings, PLUR_HOOKS_ENFORCEMENT)
-      const globalAfter = JSON.stringify(globalSettings.hooks ?? {})
-      recordHookInstall('claude', plurRoot(flags), globalBefore !== globalAfter, () => writeSettings(enforcementPath, globalSettings))
-      enforcementHooksStatus = hooksStatusFor(globalBefore, globalAfter, globalHadHooks)
-    }
-
-    const projectRead = loadSettingsForWrite(injectionPath)
-    const projectShape = projectRead.ok ? hooksShapeProblem(projectRead.settings.hooks) : null
-    if (!projectRead.ok) {
-      injectionHooksStatus = settingsRefusal(injectionPath)
-    } else if (projectShape) {
-      injectionHooksStatus = hooksShapeRefusal(injectionPath, projectShape, 'Claude Code', 'plur init')
-    } else {
-      let projectSettings = projectRead.settings
-      const projectHadHooks = hasPlurHooks(projectSettings)
-      const projectMcpAlready = hasPlurMcp(projectSettings)
-      const projectBefore = JSON.stringify(projectSettings.hooks ?? {})
-      projectSettings = mergeHooks(projectSettings, PLUR_HOOKS_INJECTION)
-      const projectAfter = JSON.stringify(projectSettings.hooks ?? {})
-
-      // Claude Code does not launch an MCP server from settings.json; the entry
-      // here is kept because it is this repo's PLUR project marker
-      // (resolveFolderPolicy / isPlurConfigured). The server Claude Code launches
-      // is the ~/.claude.json one.
-      if (!projectMcpAlready) {
-        mergePlurMcp(projectSettings as Record<string, unknown>)
-      } else {
-        healPlurMcpEntry(projectSettings as Record<string, unknown>)
-      }
-
-      recordHookInstall('claude', plurRoot(flags), projectBefore !== projectAfter, () => writeSettings(injectionPath, projectSettings))
-      injectionHooksStatus = hooksStatusFor(projectBefore, projectAfter, projectHadHooks)
-    }
+    enforcementHooksStatus = installClaudeHooks(enforcementPath, PLUR_HOOKS_ENFORCEMENT, plurRoot(flags)).status
+    // Claude Code does not launch an MCP server from settings.json; the entry
+    // in the project file is kept because it is this repo's PLUR project marker
+    // (resolveFolderPolicy / isPlurConfigured). The server Claude Code launches
+    // is the ~/.claude.json one.
+    injectionHooksStatus = installClaudeHooks(injectionPath, PLUR_HOOKS_INJECTION, plurRoot(flags), (settings) => {
+      if (!mergePlurMcp(settings as Record<string, unknown>)) healPlurMcpEntry(settings as Record<string, unknown>)
+    }).status
   }
 
   // Register the MCP server where Claude Code reads it. Contained: a refused
   // ~/.claude.json must not abort the rest of the install.
-  let mcpStatus: string
-  let mcpOk: boolean
-  try {
+  let mcpStatus = ''
+  let mcpOk = true
+  if (claude) try {
     const r = installClaudeCodeMcp(enforcementPath)
     mcpStatus = r.status
     mcpOk = r.ok
@@ -1545,7 +1555,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   // Install CLAUDE.md section
-  const claudeMdStatus = installClaudeMd()
+  const claudeMdStatus = claude ? installClaudeMd(project) : ''
 
   // Register in Claude Desktop too
   const desktopStatus = installDesktopMcp(args)
@@ -1563,11 +1573,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   const agyStatus = shouldSetupAntigravity(args)
-    ? containLeg('Antigravity', () => installAntigravity(stringHookCmd('agy')))
+    ? containLeg('Antigravity', () => installAntigravity(stringHookCmd('agy'), project))
     : 'skipped (no ~/.gemini/antigravity-cli found — pass --antigravity to force, --no-antigravity to silence this)'
 
   const codexStatus = shouldSetupCodex(args)
-    ? containLeg('Codex', () => installCodex(stringHookCmd('codex'), plurRoot(flags), args.includes('--keep-codex-mcp')))
+    ? containLeg('Codex', () => installCodex(stringHookCmd('codex'), plurRoot(flags), args.includes('--keep-codex-mcp'), project))
     : 'skipped (no ~/.codex found — pass --codex to force, --no-codex to silence this)'
 
   const cursorStatus = shouldSetupCursor(args)
@@ -1582,11 +1592,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   // Contained like the harness legs: an unwritable skills dir must not abort
   // the hooks and MCP registration that are the point of `plur init`.
-  const skillsStatus = containLeg('Skills', () => installSkills(injectionPath))
+  const skillsStatus = claude ? containLeg('Skills', () => installSkills(injectionPath)) : ''
 
   const entry = buildMcpServerEntry()
 
-  outputInfo('PLUR installed for Claude Code.', flags)
+  outputInfo(claude ? 'PLUR installed for Claude Code.' : 'PLUR installed.', flags)
   outputInfo('', flags)
   outputInfo(`Hook binary: ${shim.status}${shim.shimPath ? ` (${shim.shimPath})` : ''}`, flags)
   if (claudeString) {
@@ -1596,34 +1606,39 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
   outputInfo(`MCP binary:  ${mcpShim.status}${mcpShim.shimPath ? ` (${mcpShim.shimPath})` : ''}`, flags)
   outputInfo('', flags)
-  outputInfo(samePath
+  outputInfo(samePath || !claude
     ? 'Architecture: One global engram store (~/.plur/); all hooks in user settings, gated per folder by the folder map.'
     : 'Architecture: One global engram store (~/.plur/), enforcement hooks global, injection hooks project-scoped (--project). ' +
       'The MCP server is registered at user scope (~/.claude.json), so PLUR\'s tools appear in every project.', flags)
   outputInfo('Multi-project scoping via domain/scope fields on engrams, not separate installs.', flags)
   outputInfo('', flags)
-  outputInfo(skillsStatus, flags)
-  outputInfo('', flags)
-  outputInfo(`MCP server (plur): ${mcpStatus}`, flags)
-  outputInfo(`  command: ${entry.command} ${entry.args.join(' ')}`, flags)
-  outputInfo('', flags)
-  outputInfo(`Enforcement hooks (4, always global): ${enforcementHooksStatus}`, flags)
-  outputInfo('  SessionStart      — enforce plur_session_start before any work; on resume, re-ask the folder question', flags)
-  outputInfo('  SessionEnd        — auto-close memory lifecycle (captures closing episode)', flags)
-  outputInfo('  PreToolUse        — session guard (blocks tools until session started)', flags)
-  outputInfo('  PostToolUse       — session sentinel (marks session as started)', flags)
-  outputInfo('', flags)
-  outputInfo(`Injection hooks (9): ${injectionHooksStatus}`, flags)
-  outputInfo('  UserPromptSubmit  — inject engrams + auto-start session', flags)
-  outputInfo('  SessionStart      — re-inject engrams after context compaction', flags)
-  outputInfo('  PreToolUse        — contextual injection (plan mode, skills, agents)', flags)
-  outputInfo('  PreToolUse        — observation capture for pattern learning', flags)
-  outputInfo('  PostToolUse       — observation results capture', flags)
-  outputInfo('  SubagentStart     — inject agent-scoped engrams into subagents', flags)
-  outputInfo('  Stop              — learning reflection nudge (after corrections, preferences, decisions)', flags)
-  outputInfo('', flags)
-  outputInfo(`Enforcement file: ${enforcementPath}`, flags)
-  if (!samePath) outputInfo(`Injection file:   ${injectionPath}`, flags)
+  if (!claude) {
+    outputInfo(args.includes('--no-claude') ? 'Claude Code: skipped (--no-claude)'
+      : 'Claude Code: skipped (not found: no `claude` program and no ~/.claude — pass --claude to force)', flags)
+  } else {
+    outputInfo(skillsStatus, flags)
+    outputInfo('', flags)
+    outputInfo(`MCP server (plur): ${mcpStatus}`, flags)
+    outputInfo(`  command: ${entry.command} ${entry.args.join(' ')}`, flags)
+    outputInfo('', flags)
+    outputInfo(`Enforcement hooks (4, always global): ${enforcementHooksStatus}`, flags)
+    outputInfo('  SessionStart      — enforce plur_session_start before any work; on resume, re-ask the folder question', flags)
+    outputInfo('  SessionEnd        — auto-close memory lifecycle (captures closing episode)', flags)
+    outputInfo('  PreToolUse        — session guard (blocks tools until session started)', flags)
+    outputInfo('  PostToolUse       — session sentinel (marks session as started)', flags)
+    outputInfo('', flags)
+    outputInfo(`Injection hooks (9): ${injectionHooksStatus}`, flags)
+    outputInfo('  UserPromptSubmit  — inject engrams + auto-start session', flags)
+    outputInfo('  SessionStart      — re-inject engrams after context compaction', flags)
+    outputInfo('  PreToolUse        — contextual injection (plan mode, skills, agents)', flags)
+    outputInfo('  PreToolUse        — observation capture for pattern learning', flags)
+    outputInfo('  PostToolUse       — observation results capture', flags)
+    outputInfo('  SubagentStart     — inject agent-scoped engrams into subagents', flags)
+    outputInfo('  Stop              — learning reflection nudge (after corrections, preferences, decisions)', flags)
+    outputInfo('', flags)
+    outputInfo(`Enforcement file: ${enforcementPath}`, flags)
+    if (!samePath) outputInfo(`Injection file:   ${injectionPath}`, flags)
+  }
   if (repoMigration) outputInfo(`This repo:        ${repoMigration}`, flags)
   outputInfo(`Claude Desktop:   ${desktopStatus}`, flags)
   outputInfo(codexStatus, flags)
@@ -1659,12 +1674,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       outputInfo('  Run `plur init --cursor` there too: install the latest version globally; tool configs record the exact version.', flags)
     }
   }
-  outputInfo(`CLAUDE.md:        ${claudeMdStatus}`, flags)
+  if (claude) outputInfo(`CLAUDE.md:        ${claudeMdStatus}`, flags)
   if (projectConfigPath) {
     outputInfo(`Project config:   ${projectConfigPath}`, flags)
   }
   outputInfo('', flags)
-  outputInfo('Enforcement hooks fire from any subdirectory; they silent-pass when plur is not configured.', flags)
+  if (claude) outputInfo('Enforcement hooks fire from any subdirectory; they silent-pass when plur is not configured.', flags)
   if (projectConfigPath && !isDirectoryTrusted(process.cwd(), plurRoot(flags))) {
     // Until then the file is ignored, also where the folder is already on.
     outputInfo('The .plur.yaml settings are not used yet: this folder is not trusted. To use them, run', flags)
@@ -1676,7 +1691,15 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     outputInfo('other projects to set their defaults.', flags)
     outputInfo('', flags)
   }
-  outputInfo('Restart Claude Code to pick up the changes, then run `plur doctor` to verify.', flags)
+  outputInfo(`Restart ${claude ? 'Claude Code' : 'your editor'} to pick up the changes, then run \`plur doctor\` to verify.`, flags)
+  if (args.includes('--packs')) {
+    const server = resolveMcpEntrypoint()
+    outputInfo(`Packs: ${server ? await installBundledPacks(join(dirname(dirname(server)), 'packs'), plurRoot(flags)) : 'no bundled packs found'}`, flags)
+  }
+  const embedderStatus = await installEmbedder({ skip: embedderSkip(args, flags), say: line => outputInfo(line, flags) })
+  outputInfo(`Embedding library: ${embedderStatus}`, flags)
+  // Said here, so no conversation needs to say it.
+  if (semanticSearchProblem()) claimSemanticSearchNotice()
   // A fresh install has no embedding model, and no recall or hook downloads
   // it. Say once how to get it; init itself does not download.
   try {

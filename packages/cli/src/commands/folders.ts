@@ -273,7 +273,7 @@ export function requireOwnerForFolder(
     what,
     byHand: options.byHand ?? 'Run it yourself in a terminal to record a decision by hand.',
     // As createPlur resolves the store: an empty --path or PLUR_PATH is unset.
-    root: flags.path || process.env.PLUR_PATH || plurRoot(), folder, answer,
+    root: plurRoot(flags), folder, answer,
     ...(nonce !== undefined ? { nonce } : {}),
     ...(session !== undefined ? { session } : {}),
     ...(options.literal ? { literal: true } : {}),

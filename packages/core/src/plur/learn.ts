@@ -81,7 +81,7 @@ export interface LearnMethods {
    * `requestedScope`: if the save landed in a DIFFERENT scope (a recurrence on another engram), the result is `local`
    * for the requested scope and the warning names it. Sensitive-content demotions carry their own warning instead.
    */
-  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; }
+  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; server_id?: string; held_for_review?: true }
 
   /** @internal */
   _deliveryDetails(engram: Engram, requestedScope?: string): {
@@ -94,6 +94,11 @@ export interface LearnMethods {
      *  (no userinfo), as recall's `remote.hosts[].host` names it. Absent when
      *  this process cannot tell. */
     host?: string
+    /** Only for a write this process sent: the id of the server's row, as its
+     *  dashboard shows it. Recall uses the namespaced form of it. */
+    server_id?: string
+    /** Only for `remote`: the server holds it for an admin's approval. */
+    held_for_review?: true
   }
 
   /**
@@ -856,8 +861,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // AbortSignal.timeout is unref'd: it never keeps a one-shot CLI alive.
       const signal = remoteTimeoutMs !== undefined ? AbortSignal.timeout(remoteTimeoutMs) : undefined
       try {
-        const { id: serverId } = await remoteDriver.appendAndGetServerId(localPlaceholder, { idempotencyKey: writeKey, body: write.body, signal })
+        const { id: serverId, review_required } = await remoteDriver.appendAndGetServerId(localPlaceholder, { idempotencyKey: writeKey, body: write.body, signal })
         serverEngram = { ...localPlaceholder, id: serverId }
+        if (review_required) this._heldForReview.add(serverEngram)
         if (edges.dropped.length > 0) logger.warning(`[plur:learnRouted] ${serverId}: it supersedes ${edges.dropped.join(', ')}, which live only on this machine; the server's copy leaves those edges out`)
         this._noteSeenOnServer([{ id: serverId, scope }])
         this._noteRemoteWriteSucceeded(remoteDriver.endpointUrl)
@@ -940,7 +946,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     return serverEngram
   },
 
-  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; } {
+  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; server_id?: string; held_for_review?: true } {
     const delivered = this._deliveryDetails(engram, requestedScope)
     const target = resolveScopeTarget(engram.scope, this.config.stores ?? [])
     const ctx = Plur._lockBinding.getStore()
@@ -961,7 +967,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       delivery: delivered.delivery, scope: engram.scope, server: delivered.host,
       shared: isSharedScope(engram.scope), folder: git,
       unauthorizedOn: target.kind === 'unauthorized' ? target.server : undefined,
-      queuedReason: delivered.reason, localReason,
+      queuedReason: delivered.reason, localReason, heldForReview: delivered.held_for_review,
       waitsForReview: engram.commitment === 'draft' && delivered.delivery !== 'local',
     }) }
   },
@@ -976,6 +982,11 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
      *  (no userinfo), as recall's `remote.hosts[].host` names it. Absent when
      *  this process cannot tell. */
     host?: string
+    /** Only for a write this process sent: the id of the server's row, as its
+     *  dashboard shows it. Recall uses the namespaced form of it. */
+    server_id?: string
+    /** Only for `remote`: the server holds it for an admin's approval. */
+    held_for_review?: true
   } {
     const e = engram as any
     const stores = this.config.stores ?? []
@@ -1001,7 +1012,12 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     if (delivery === 'outbox') return { delivery, ...this._outboxReason(engram) }
     if (delivery === 'remote') {
       const held = this._heldBy.get(engram)
-      return held ? { delivery, host: normalizeEndpointUrl(held) } : { delivery }
+      return {
+        delivery,
+        ...(held ? { host: normalizeEndpointUrl(held) } : {}),
+        ...(this._remoteDelivered.has(engram) ? { server_id: engram.id } : {}),
+        ...(this._heldForReview.has(engram) ? { held_for_review: true as const } : {}),
+      }
     }
     if (!isSharedScope(engram.scope)) return { delivery }
 
@@ -1063,7 +1079,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     if (unsetVar) {
       return {
         reason_code: 'token_env_unset',
-        reason: `${queued}: ${tokenEnvUnsetMessage(unsetVar, scope)}; then run \`plur outbox --flush\`.`,
+        reason: desktop
+          ? `${queued}: ${v.reason}. Next: ${v.next_step}.`
+          : `${queued}: ${tokenEnvUnsetMessage(unsetVar, scope)}; then run \`plur outbox --flush\`.`,
       }
     }
     if (v.state === 'needs_action' && v.reason?.startsWith('no writable store')) {
@@ -1074,7 +1092,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         reason_code: 'auth_rejected',
         reason: desktop
           ? `${queued}: the server rejected the key${status ? ` (HTTP ${status})` : ''} — it is expired or revoked. ` +
-            `Put a working key in the PLUR extension's settings, then restart Claude Desktop; the next session start sends it.`
+            `Next: ${v.next_step}.`
           : `${queued}: the store rejected the token${status ? ` (HTTP ${status})` : ''} — it is expired or revoked. ` +
             `Check it with \`plur login --status\`, refresh the token for ${scope} in config.yaml, then run \`plur outbox --flush\`.`,
       }

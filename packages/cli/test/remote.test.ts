@@ -402,7 +402,7 @@ describe.skipIf(!ptyAvailable)('plur remote (#1413)', () => {
       const out = JSON.parse(r.stdout)
       // Only the host of an untrusted remote_url is shown (#1415 review).
       expect(out.policy).toEqual({
-        mode: 'on', remoteAllowed: false, source: 'plur-yaml', reason: 'untrusted-plur-yaml',
+        mode: 'on', remoteAllowed: false, source: 'plur-yaml', reason: 'untrusted-plur-yaml', withheld: { servers: 'all', certain: true },
         requested: { domain: 'example', remote_host: new URL(baseUrl).host },
       })
       expect(out.stores).toEqual([])

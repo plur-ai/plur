@@ -12,7 +12,7 @@ Open source under Apache-2.0: [github.com/plur-ai/plur](https://github.com/plur-
 
 ## Using it
 
-The first time PLUR runs in a folder, it asks whether memory should be on there, and loads and saves nothing until you answer. Your answer is recorded by a one-line command. If the `plur` command is not installed, Claude runs the same command through `npx -y @plur-ai/cli`, at the same version as the server.
+The first time PLUR runs in a folder, it asks whether memory should be on there, and loads and saves nothing until you answer. Your answer is recorded by a one-line command. If the `plur` command is not installed, Claude runs the same command through `npx -y @plur-ai/plur`, at the same version as the server.
 
 Once a folder is on, relevant notes reach Claude by themselves. To be sure something is saved to PLUR, name it, because Claude also has its own memory: "save to PLUR that this project uses pnpm".
 
@@ -37,7 +37,7 @@ If `plur init` has put PLUR's hooks in the Claude Code settings used for a proje
 
 ## What it runs
 
-The server and hooks start from exact versions on npm, `npx -y @plur-ai/mcp@<version>` and `npx -y @plur-ai/cli@<version>`. The versions are pinned in this plugin and change only with a new plugin release. Node.js 22 or newer is required.
+The server and hooks start from exact versions on npm, `npx -y @plur-ai/plur@<version>`. The versions are pinned in this plugin and change only with a new plugin release. Node.js 22 or newer is required.
 
 ## Privacy
 

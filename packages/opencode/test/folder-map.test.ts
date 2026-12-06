@@ -374,7 +374,7 @@ describe('opencode follows the folder map (#1347)', () => {
     const seen = await turn(hooks, 'ses-f8', 'hello')
 
     expect(inject).not.toHaveBeenCalled()
-    expect(seen).toContain('npm install -g @plur-ai/cli')
+    expect(seen).toContain('npm install -g @plur-ai/plur')
     expect(seen).not.toContain('--nonce')
     expect(existsSync(join(root, 'folder-nonces', 'ses-f8.yaml'))).toBe(false)
 
@@ -404,7 +404,7 @@ describe('opencode follows the folder map (#1347)', () => {
 
     const pushed = await fallbackTurns(hooks, 'ses-r1', 4)
 
-    expect(pushed.filter(t => t.includes('npm install -g @plur-ai/cli'))).toHaveLength(1)
+    expect(pushed.filter(t => t.includes('npm install -g @plur-ai/plur'))).toHaveLength(1)
     expect(pushed.join('\n')).not.toContain('--nonce')
   })
 

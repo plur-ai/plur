@@ -3,12 +3,15 @@
  * adapter declares only model id, dim, pooling and dtype. Pipelines are cached per name in a module-local Map,
  * since each load is 100MB+ of WASM/ONNX setup.
  */
+import { modelSessionOptions } from './session-options.js'
 import { join, dirname } from 'path'
+import { pathToFileURL } from 'url'
 import { createHash } from 'crypto'
 import { createReadStream, existsSync, readFileSync, statSync, mkdirSync, linkSync, copyFileSync, writeFileSync } from 'fs'
 import type { EmbedderAdapter } from './types.js'
 import { offlineByEnv, offlineNow } from '../offline.js'
 import { modelPin } from './model-pins.js'
+import { EMBEDDER_MISSING, embedderEntry, embedderHome } from './library.js'
 
 /** Pooling strategies supported by @huggingface/transformers feature-extraction. */
 export type Pooling = 'cls' | 'mean' | 'none'
@@ -60,9 +63,29 @@ export function envOf(t: unknown): TjsEnv | undefined {
   try { return (t as { env?: TjsEnv }).env } catch { return undefined }
 }
 
+type Transformers = { env?: TjsEnv } & Record<string, unknown>
+
+/** The host application's own transformers.js, else the one `plur init` installed (see library.ts). */
+async function loadLibrary(): Promise<Transformers> {
+  let cause: unknown
+  try {
+    return await import('@huggingface/transformers') as unknown as Transformers
+  } catch (err) { cause = err }
+  const entry = embedderEntry()
+  if (!entry) {
+    // Not there at all, or there without a build for this platform.
+    const notFound = (cause as NodeJS.ErrnoException)?.code === 'ERR_MODULE_NOT_FOUND' && /package '@huggingface\/transformers'/.test((cause as Error).message)
+    throw notFound ? new Error(EMBEDDER_MISSING) : cause
+  }
+  const transformers = await import(pathToFileURL(entry).href) as Transformers
+  // Beside the library, not inside it, so a newer library keeps the model.
+  if (transformers.env) transformers.env.cacheDir = join(embedderHome(), 'models')
+  return transformers
+}
+
 /** Import transformers.js, capturing its default cache directory first. */
-export async function importTransformers(): Promise<{ env?: TjsEnv } & Record<string, unknown>> {
-  const transformers = await import('@huggingface/transformers') as unknown as { env?: TjsEnv } & Record<string, unknown>
+export async function importTransformers(): Promise<Transformers> {
+  const transformers = await loadLibrary()
   if (libraryDefaultCacheDir === undefined) {
     const d = envOf(transformers)?.cacheDir
     libraryDefaultCacheDir = typeof d === 'string' && d.length > 0 ? d : null
@@ -228,7 +251,7 @@ export function modelCacheFolder(modelId: string): string {
   const dir = process.env.PLUR_MODEL_CACHE_DIR || process.env.HF_HOME || defaultCacheDirSeam || libraryDefaultCacheDir || null
   return dir
     ? join(dir, modelId)
-    : `${modelId} under PLUR's model cache (PLUR_MODEL_CACHE_DIR or HF_HOME when set, otherwise the .cache folder of the installed @huggingface/transformers package)`
+    : `${modelId} under PLUR's model cache (PLUR_MODEL_CACHE_DIR or HF_HOME when set, otherwise ~/.plur/embedder/models, or the .cache folder of your own @huggingface/transformers package)`
 }
 
 /** Is the model on disk where a load would read it? Null when there is
@@ -394,7 +417,7 @@ async function loadPipeline(modelId: string, dtype: TransformersAdapterConfig['d
       const pinned = { ...pinnedLoadOptions(modelId), ...localOnlyOptions() }
       const [tokenizer, model] = await Promise.all([
         T.AutoTokenizer.from_pretrained(modelId, pinned),
-        T.AutoModel.from_pretrained(modelId, { ...pinned, ...(dtype ? { dtype } : {}) }),
+        T.AutoModel.from_pretrained(modelId, { ...pinned, ...modelSessionOptions(), ...(dtype ? { dtype } : {}) }),
       ])
       try {
         await verifyDownload()
@@ -416,6 +439,13 @@ async function loadPipeline(modelId: string, dtype: TransformersAdapterConfig['d
 /** Release a loaded model's ONNX session; a failure to do so is not the error to report. */
 export async function disposeQuietly(model: unknown): Promise<void> {
   try { await (model as { dispose?: () => Promise<unknown> } | null)?.dispose?.() } catch { /* ignore */ }
+}
+
+/** Release every loaded pipeline. One still loading is released once it has loaded; the next call loads afresh. */
+export async function disposePipelines(): Promise<void> {
+  const loading = [...pipelineCache.values()]
+  _resetTransformersPipelineCache()
+  for (const p of loading) await disposeQuietly(await p.catch(() => null))
 }
 
 /** Reset the shared pipeline cache. Test-only. */

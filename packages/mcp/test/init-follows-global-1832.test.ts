@@ -1,14 +1,8 @@
 /**
- * #1832 — `plur-mcp init` follows a global upgrade like `plur init`:
- *
- *   - it registers the installed MCP server (`~/.plur/bin/plur-mcp`, which
- *     `plur init` writes) when it exists, so a global upgrade reaches the
- *     config at the same path without a re-pin;
- *   - otherwise `npx -y @plur-ai/mcp@<this version>` — never `@latest`
- *     (#1069) — and an older pin it wrote earlier moves to this version;
- *   - a newer pin, a fork and a custom command stay;
- *   - its npx hook fallback is pinned too (a bare `npx @plur-ai/cli` is the
- *     #1069 shape).
+ * #1832 — `plur-mcp init` is `plur init`, so it follows a global upgrade: the
+ * installed server is registered through `~/.plur/bin/plur-mcp`, which keeps
+ * its path, and an npx entry an earlier version wrote (pinned, or `@latest`,
+ * the #1069 shape) moves to it. A newer pin, a fork and a custom command stay.
  *
  * Real spawned `plur-mcp init` against a temp HOME.
  */
@@ -17,7 +11,6 @@ import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, realpathSy
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { spawnSync } from 'child_process'
-import { VERSION } from '../src/version.js'
 
 const MCP = join(__dirname, '..', 'dist', 'index.js')
 
@@ -44,12 +37,7 @@ function seed(plur: Record<string, unknown>): void {
   writeFileSync(userConfig(), JSON.stringify({ mcpServers: { plur } }), { mode: 0o600 })
 }
 
-function installShim(): string {
-  mkdirSync(join(home, '.plur', 'bin'), { recursive: true })
-  const shim = join(home, '.plur', 'bin', 'plur-mcp')
-  writeFileSync(shim, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-  return shim
-}
+const shim = () => join(home, '.plur', 'bin', 'plur-mcp')
 
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'plur-mcp-1832-')))
@@ -60,32 +48,19 @@ beforeEach(() => {
 afterEach(() => { rmSync(home, { recursive: true, force: true }) })
 
 describe.skipIf(process.platform === 'win32')('plur-mcp init follows a global upgrade (#1832)', { timeout: 300_000 }, () => {
-  it('no installed server: a fresh entry is the pinned npx, and the hooks fallback is pinned', () => {
+  it('a fresh entry is the installed server, and the hooks run the installed CLI', () => {
     init()
-    expect(plurEntry()).toEqual({ command: 'npx', args: ['-y', `@plur-ai/mcp@${VERSION}`] })
+    expect(plurEntry()).toEqual({ command: shim(), args: [] })
     const hooks = readFileSync(join(home, '.claude', 'settings.json'), 'utf8')
-    expect(hooks).toContain(`npx -y @plur-ai/cli@${VERSION} hook-`)
-    expect(hooks).not.toMatch(/npx @plur-ai\/cli hook-/)
+    expect(hooks).toContain(join(home, '.plur', 'bin', 'plur-hook'))
+    expect(hooks).not.toContain('npx')
   })
 
-  it('the installed server (shim) is registered when it exists', () => {
-    const shim = installShim()
-    init()
-    expect(plurEntry()).toEqual({ command: shim, args: [] })
-  })
-
-  it('an older pin is re-pinned to this version, env kept', () => {
+  it('an older pin becomes the installed server, env kept', () => {
     seed({ command: 'npx', args: ['-y', '@plur-ai/mcp@0.0.1'], env: { PLUR_PATH: '/custom' } })
     const out = init()
-    expect(plurEntry()).toEqual({ command: 'npx', args: ['-y', `@plur-ai/mcp@${VERSION}`], env: { PLUR_PATH: '/custom' } })
-    expect(out).toContain(`updated the npx pin 0.0.1 → ${VERSION}`)
-  })
-
-  it('an older pin becomes the installed server when there is one', () => {
-    const shim = installShim()
-    seed({ command: 'npx', args: ['-y', '@plur-ai/mcp@0.0.1'] })
-    init()
-    expect(plurEntry()).toEqual({ command: shim, args: [] })
+    expect(plurEntry()).toEqual({ command: shim(), args: [], env: { PLUR_PATH: '/custom' } })
+    expect(out).toContain('replaced the pinned npx entry (0.0.1) with the installed MCP server')
   })
 
   it('a newer pin, a fork, a custom command and a pinned entry with extra arguments stay', () => {
@@ -107,6 +82,6 @@ describe.skipIf(process.platform === 'win32')('plur-mcp init follows a global up
   it('@latest is still healed (#1069)', () => {
     seed({ command: 'npx', args: ['-y', '@plur-ai/mcp@latest'] })
     init()
-    expect(plurEntry()).toEqual({ command: 'npx', args: ['-y', `@plur-ai/mcp@${VERSION}`] })
+    expect(plurEntry()).toEqual({ command: shim(), args: [] })
   })
 })

@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { credentialFileMode } from '@plur-ai/core'
 import { CLI_VERSION } from './version.js'
-import { olderOrEqual } from './lib/semver-order.js'
+import { olderOrEqual, plurNpxPin } from '@plur-ai/core'
+
+export { plurNpxPin }
 import { join, dirname } from 'path'
 import { homedir, platform } from 'os'
 
@@ -534,8 +536,8 @@ function sameWin32Path(a: string, b: string): boolean {
  * Is this the Windows node-form MCP entry `plur init` writes:
  * `{ command: <node.exe>, args: [<@plur-ai/mcp js entry>] }`? Scoped as
  * tightly as isOwnWin32CmdShimEntry: the command must be a `node`/`node.exe`
- * binary and the single argument must be an `@plur-ai/mcp/dist/index.js`
- * path, or the exact entry plur-mcp.meta.json recorded (the workspace
+ * binary and the single argument must be the js entry npm installs
+ * ({@link MCP_JS_ENTRY}), or the exact entry plur-mcp.meta.json recorded (the workspace
  * layout). Anything else — extra args, another script, another launcher — is
  * the user's own entry and is never rewritten.
  */
@@ -546,7 +548,7 @@ export function isOwnWin32NodeEntry(entry: McpServerEntry): boolean {
   const command = entry.command.replace(/\\/g, '/').replace(/"/g, '').toLowerCase()
   if (!/(^|\/)node(\.exe)?$/.test(command)) return false
   const script = args[0].replace(/\\/g, '/').replace(/"/g, '').toLowerCase()
-  if (script.endsWith('/@plur-ai/mcp/dist/index.js')) return true
+  if (MCP_JS_ENTRY.test(script)) return true
   const recorded = recordedMcpJsEntry()
   return recorded !== null && sameWin32Path(recorded, args[0])
 }
@@ -592,37 +594,25 @@ function nodeEntryNeedsHealing(entry: McpServerEntry): boolean {
 }
 
 /**
- * The @plur-ai/mcp version an npx entry PLUR wrote launches: `'latest'` for the
- * RACEY shapes (exactly `@plur-ai/mcp` at `@latest` or untagged), the version for
- * an exact SemVer pin, or null for anything that is not PLUR's npx entry.
- * Deliberately narrow:
- *   - only the exact argv PLUR writes, with nothing else in it:
- *     `npx [-y|--yes] <spec>`, `cmd.exe /c npx -y <spec>`, `/bin/sh -lc 'exec npx -y <spec>'`;
- *   - anchored package spec, so forks, tags, ranges and mentions never match.
- * The caller decides what a pin means: the healer re-pins one older than or equal
- * to this CLI and keeps a newer one (the Codex rule).
+ * Does this entry launch PLUR's MCP server the way PLUR writes it, on any
+ * platform: the `plur-mcp` shim of this home, a node binary on the installed
+ * server's js entry, or an npx entry ({@link plurNpxPin})?
  */
-export function plurNpxPin(entry: McpServerEntry): string | null {
-  const SPEC = /^@plur-ai\/mcp(?:@(.+))?$/
-  const args = entry.args ?? []
-  // Only the exact argv shapes PLUR writes, as codexLaunchKind matches them:
-  // anything more (an extra argument, `-p <pkg> <bin>`, `--package`) is a
-  // custom entry whose arguments a rewrite would drop.
-  let spec: string | undefined
-  if (entry.command === '/bin/sh') {
-    // init's POSIX shape: /bin/sh -lc 'exec npx -y <spec>'.
-    if (args.length === 2 && args[0] === '-lc') spec = /^\s*(?:exec\s+)?npx\s+(?:-y\s+)?(\S+)\s*$/.exec(args[1])?.[1]
-  } else if (entry.command === 'npx') {
-    // A user's or plur-mcp init's argv: npx [-y|--yes] <spec>.
-    if (args.length === 1) spec = args[0]
-    else if (args.length === 2 && (args[0] === '-y' || args[0] === '--yes')) spec = args[1]
-  } else if (entry.command === 'cmd.exe') {
-    // init's win32 shape: cmd.exe /c npx -y <spec>.
-    if (args.length === 4 && args[0] === '/c' && args[1] === 'npx' && args[2] === '-y') spec = args[3]
+export function isPlurLaunch(entry: { command?: unknown; args?: unknown }): boolean {
+  if (typeof entry.command !== 'string') return false
+  const args = Array.isArray(entry.args) ? entry.args : []
+  if (args.some(a => typeof a !== 'string')) return false
+  const norm = (p: string) => p.replace(/\\/g, '/').replace(/"/g, '')
+  const command = norm(entry.command)
+  const shim = norm(join(homedir(), '.plur', 'bin', 'plur-mcp'))
+  if (args.length === 0 && [shim, `${shim}.cmd`].includes(command)) return true
+  if (args.length === 1 && /(^|\/)node(\.exe)?$/i.test(command)) {
+    const script = norm(args[0] as string)
+    const recorded = recordedMcpJsEntry()
+    return MCP_JS_ENTRY.test(script) || (recorded !== null && norm(recorded) === script)
   }
-  const m = spec ? SPEC.exec(spec) : null
-  if (!m) return null
-  const tag = m[1]
-  if (tag === undefined || tag === 'latest') return 'latest'
-  return /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(tag) ? tag : null
+  return plurNpxPin({ command: entry.command, args: args as string[] }) !== null
 }
+
+/** The MCP server's js entry as npm installs it: in @plur-ai/plur, or in the older @plur-ai/mcp. Forward slashes. */
+export const MCP_JS_ENTRY = /\/@plur-ai\/(?:plur\/)?mcp\/dist\/index\.js$/i

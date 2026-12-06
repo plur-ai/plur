@@ -5,6 +5,8 @@ export {
   getSchemaVersion,
   setSchemaVersion,
   runMigrations,
+  runMigrationsAsync,
   rollbackMigrations,
   type MigrationResult,
+  type StoreMigration,
 } from './runner.js'

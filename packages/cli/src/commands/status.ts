@@ -1,6 +1,6 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.js'
-import { describeHeldClaims, describeNeedsAction, describeHeld, type StoreHealth } from '@plur-ai/core'
+import { semanticSearchProblem, describeHeldClaims, describeNeedsAction, describeHeld, type StoreHealth } from '@plur-ai/core'
 
 export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
   // Pure query — a read-only engine guarantees no lazy write side-effects.
@@ -12,8 +12,10 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
   let healthError: string | undefined
   try { health = await plur.storeHealth() } catch (err: unknown) { health = null; healthError = (err as Error)?.message ?? String(err) }
 
+  const semantic = semanticSearchProblem()
+
   if (shouldOutputJson(flags)) {
-    outputJson({ ...result, ...(health ? { store_health: health } : {}), ...(healthError !== undefined ? { store_health_error: healthError } : {}) })
+    outputJson({ ...result, ...(semantic ? { semantic_search: semantic } : {}), ...(health ? { store_health: health } : {}), ...(healthError !== undefined ? { store_health_error: healthError } : {}) })
   } else {
     // The banner is decoration and --quiet suppresses it; the fields below are
     // the primary output and always print.
@@ -28,6 +30,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       outputText(`  Events:       co_injection ${ev.co_injection} · outcomes ${ev.injection_outcome} (+${ev.outcome_positive}/-${ev.outcome_negative})`)
     }
     outputText(`  Storage root: ${result.storage_root}`)
+    if (semantic) outputText(`  Search:       ${semantic}`)
     if (health) {
       const nc = health.near_copy
       outputText(`  Store health: ${health.active} active of ${health.rows} rows`)
