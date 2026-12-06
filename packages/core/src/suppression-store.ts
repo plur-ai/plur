@@ -18,6 +18,7 @@ import { dirname, join } from 'path'
 import { z } from 'zod'
 import { atomicWrite } from './atomic-write.js'
 import { userStructuredData } from './content-fields.js'
+import { ftsTokenize } from './fts.js'
 
 /**
  * `value`: the text named by the owner, wherever it appears. `statement`: a
@@ -84,6 +85,18 @@ function carriesRun(words: readonly string[], run: string): boolean {
   return false
 }
 
+/**
+ * Does a value point at one thing? A number of five or more digits, or two
+ * different words of three or more letters, common words such as "with" and
+ * "the" not counted. Anything else is part of too many memories to be
+ * forgotten on an agent's word.
+ */
+export function isSpecificValue(value: string): boolean {
+  const words = comparableWords(value)
+  return numbers(words).some(n => n.length >= MIN_NUMBER_LENGTH)
+    || new Set(words.filter(w => /^[\p{L}\p{M}]{3,}$/u.test(w) && ftsTokenize(w).length > 0)).size >= 2
+}
+
 /** How a text relates to a value, while the value is in hand. Null: not at all, as far as words tell. */
 export function matchValue(value: string, text: string): 'exact' | 'near' | null {
   const wanted = comparableWords(value)
@@ -136,7 +149,12 @@ export function marksFor(key: string, value: string, statements: readonly string
   return marks
 }
 
-export interface SuppressionHit { id: string; match: 'exact' | 'near' }
+export interface SuppressionHit {
+  id: string
+  match: 'exact' | 'near'
+  /** The command that lifts it, for this store. */
+  lift?: string
+}
 
 type Known = SuppressionMark & { suppression: string }
 

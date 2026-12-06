@@ -356,7 +356,7 @@ export function admitWrite(request: WriteRequest, policy: WritePolicy): WriteAdm
     return {
       ok: false, code: 'suppressed',
       reason: `${caller}: refused, because it holds something the owner had forgotten by its content (${forgotten.id}). `
-        + `The owner can allow it again in a terminal: plur forget --lift ${forgotten.id}`,
+        + `The owner can allow it again in a terminal: ${forgotten.lift ?? `plur forget --lift ${forgotten.id}`}`,
     }
   }
   if (forgotten) {

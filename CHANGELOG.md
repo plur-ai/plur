@@ -10,7 +10,9 @@
   messages, not the assistant's, are read for lasting facts ("The user
   commutes 40 minutes"), and each saved fact names its conversation. Hybrid
   recall then also searches those facts when a question asks for advice.
-  Off by default; PLUR itself contacts no model. (#2022)
+  From the command line: `plur ingest --session <id> < conversation`, with
+  the model named by `--llm-cmd` or `PLUR_LLM_CMD`. Off by default; PLUR
+  itself contacts no model. (#2022)
 - **A replaced memory is no longer returned.** Search, lists, similarity
   search and lookup by id now leave out a memory a correction replaced, as
   automatic loading already did. It is left out only when the correction can
@@ -60,7 +62,9 @@
   `plur_forget` with `matching`) lists every memory that carries a value,
   however it is punctuated or spelled out, and changes nothing. Confirm the
   ones to forget with `--ids`, or `--all` for the exact matches
-  (`confirm_ids` in the tool). From then on a save that contains the value is
+  (`confirm_ids` in the tool). An agent may confirm only a specific value
+  (two distinct words that are not common ones, or a number of five or more
+  digits) that at most 10 memories carry; the rest asks you in a terminal. From then on a save that contains the value is
   refused, whoever makes it, and a copy that arrives from another device, a
   pack or a server is not given to your agent. A long number from the value,
   or a forgotten sentence in another word order, is saved with a warning;

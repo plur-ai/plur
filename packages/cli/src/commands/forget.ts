@@ -1,4 +1,4 @@
-import { confirmOwner, plurCommand } from '@plur-ai/core'
+import { confirmOwner, isForgetNeedsOwnerError, plurCommand } from '@plur-ai/core'
 import { withLockedConfirmation } from '../lib/locked-confirm.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
@@ -53,16 +53,26 @@ async function runByContent(args: string[], flags: GlobalFlags): Promise<void> {
   const preview = await plur.forgetMatching(matching)
   const ids = args.includes('--all') ? preview.matches.filter(m => m.match === 'exact').map(m => m.id) : listed
   if (ids === undefined) {
-    if (json) return outputJson({ dry_run: true, matches: preview.matches, count: preview.matches.length })
+    if (json) return outputJson({ dry_run: true, matches: preview.matches, count: preview.matches.length, effect: preview.effect })
     for (const m of preview.matches) outputText(`${m.match.padEnd(5)}  ${m.id}  ${m.statement}${m.locked ? ' [locked]' : ''}`)
     outputText(preview.matches.length === 0 ? 'No memory carries it.' : 'Nothing was changed. Choose with --ids <id,id>, or --all for the exact matches.')
-    outputText('Once confirmed, a save that contains the value is refused until you lift that. Only a fingerprint of it is kept.')
+    outputText(`${preview.effect} Only a fingerprint of the value is kept.`)
     return
   }
-  const result = await withLockedConfirmation(ownerConfirmed => plur.forgetMatching(matching, { ids, ownerConfirmed }))
+  const forget = (ownerConfirmed: boolean) => plur.forgetMatching(matching, { ids, ownerConfirmed })
+  const result = await withLockedConfirmation(forget).catch(async err => {
+    if (!isForgetNeedsOwnerError(err)) throw err
+    const answer = await confirmOwner({
+      what: 'Forgetting this by content', because: err.because,
+      byHand: `${err.effect} Nothing was changed. Run the command yourself in a terminal.`,
+      question: `${err.effect} Type yes to continue: `,
+    })
+    if (!answer.confirmed) exit(1, answer.reason === 'refused' ? answer.refusal.message : 'Nothing was changed: not confirmed.')
+    return await forget(true)
+  })
   if (result.failed.length > 0) process.exitCode = 1
-  if (json) return outputJson({ success: result.failed.length === 0, forgotten: result.forgotten, failed: result.failed, suppression: result.suppression })
-  outputInfo(`Forgotten: ${result.forgotten.length}. The value is refused from now on (${result.suppression}).`, flags)
+  if (json) return outputJson({ success: result.failed.length === 0, forgotten: result.forgotten, failed: result.failed, suppression: result.suppression, effect: result.effect })
+  outputInfo(result.effect, flags)
   for (const f of result.failed) outputText(`  Not retired where it is stored: ${f.id}: ${f.error}`)
 }
 

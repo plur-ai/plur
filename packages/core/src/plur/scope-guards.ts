@@ -19,6 +19,7 @@ import type {
 } from '../types.js'
 import { hasRestrictedReaders, readersForSave, readersKey, type Readers } from '../readers.js'
 import { carriedTexts } from '../suppression-store.js'
+import { liftCommand } from './forget-matching.js'
 import { buildAttribution, VALID_ENGRAM_TYPES } from './helpers.js'
 
 import { PinDeniedError } from '../pin-policy.js'
@@ -600,7 +601,10 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     return admitWrite(request, {
       allowSecrets: this.config.allow_secrets === true,
       offendingForScope: (text, scope) => this._offendingHitsForScope(text, scope),
-      suppressed: (statement, fields) => this._suppressionMatcher()?.find(statement, carriedTexts(fields)) ?? null,
+      suppressed: (statement, fields) => {
+        const hit = this._suppressionMatcher()?.find(statement, carriedTexts(fields))
+        return hit ? { ...hit, lift: liftCommand(hit.id, this.paths.root) } : null
+      },
     })
   },
 

@@ -153,4 +153,40 @@ describe('forget by content', () => {
     writeFileSync(join(plur.dir, 'suppressions.yaml'), 'nonsense: [')
     await expect(plur.learn('Anything at all', g)).rejects.toThrow(/suppressions\.yaml/)
   })
+
+  describe('without the owner, only something specific and at most 10 memories', () => {
+    const needsOwner = { code: 'owner-needed' }
+    it('refuses common and single words, short numbers and "with the", and changes nothing', async () => {
+      const plur = open()
+      const a = await plur.learn('Walk with the dog and John at 4417', g)
+      for (const value of ['with', 'John', 'with the', '4417', 'the dog']) {
+        const err = await plur.forgetMatching(value, { ids: [a.id] }).catch(e => e)
+        expect(err, value).toMatchObject(needsOwner)
+        expect(err.message, value).toMatch(/1 memory .*refused on this machine/s)
+      }
+      for (const value of ['John', 'John John']) await expect(plur.forgetMatching(value, { ids: [] })).rejects.toMatchObject(needsOwner)
+      expect(plur.suppressions()).toEqual([])
+      expect((await plur.getById(a.id))?.status).toBe('active')
+      expect((await plur.forgetMatching('John', { ids: [a.id], ownerConfirmed: true })).forgotten).toEqual([a.id])
+    })
+
+    it('refuses more than 10, also in portions', async () => {
+      const plur = open()
+      const ids: string[] = []
+      for (let n = 0; n < 11; n++) ids.push((await plur.learn(`Visit ${'abcdefghijk'[n]} to the marble fountain`, g)).id)
+      for (const some of [ids, ids.slice(0, 2)]) await expect(plur.forgetMatching('marble fountain', { ids: some })).rejects.toMatchObject(needsOwner)
+      expect(plur.suppressions()).toEqual([])
+      expect((await plur.forgetMatching('marble fountain', { ids, ownerConfirmed: true })).forgotten).toHaveLength(11)
+    })
+
+    it('the preview and the answer say both effects', async () => {
+      const plur = open()
+      const a = await plur.learn('The marble fountain leaks', g)
+      const preview = await plur.forgetMatching('marble fountain')
+      expect(preview.effect).toMatch(/1 memory .*refused on this machine/s)
+      const done = await plur.forgetMatching('marble fountain', { ids: [a.id] })
+      expect(done.effect).toMatch(/1 memory .*refused on this machine/s)
+      expect(done.effect).toContain(`--lift ${done.suppression}`)
+    })
+  })
 })

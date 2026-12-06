@@ -233,6 +233,7 @@ export type {
   Readers, RefuseReason, Requester, ServableEngram, ServeAction, ServeColumns, ServeContext, ServeDecision,
   ServeMark, ServePredicate, ServePurpose, ServeRequest, SuppressedHash,
 } from './serve-rule.js'
+export { ForgetNeedsOwnerError, isForgetNeedsOwnerError } from './plur/forget-matching.js'
 export type { ForgetMatch, ForgetMatchingResult, SuppressionInfo } from './plur/forget-matching.js'
 export { hasRestrictedReaders, parseReaders, READERS_STAY_REASON, readersText } from './readers.js'
 export { asksForAdvice, extractUserFacts, USER_FACT_TAG, type ConversationTurn } from './user-facts.js'

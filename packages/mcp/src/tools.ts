@@ -2529,7 +2529,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
     {
       name: 'plur_forget',
-      description: 'Use this to retire one engram you name by id or search term — not plur_tensions, which retires the losing side of a recorded contradiction, and not plur_tensions_purge, which only clears conflict markers. The engram is marked no longer active; its history is kept. To delete a THING the user names (a phone number, a code) wherever it was saved, pass `matching`: the first call only lists what carries it. Show the user that list, then call again with `confirm_ids`. From then on a save that contains the value is refused; only a fingerprint of it is kept, and only the user can lift that, in a terminal.',
+      description: 'Use this to retire one engram you name by id or search term — not plur_tensions, which retires the losing side of a recorded contradiction, and not plur_tensions_purge, which only clears conflict markers. The engram is marked no longer active; its history is kept. To delete a THING the user names (a phone number, a code) wherever it was saved, pass `matching`: the first call only lists what carries it. Show the user that list, then call again with `confirm_ids`. From then on a save that contains the value is refused on this machine. A common word, a short number or more than 10 matches is the user\'s to confirm, in a terminal. Only a fingerprint of it is kept, and only the user can lift that, in a terminal.',
       annotations: { title: 'Forget', destructiveHint: true, idempotentHint: true },
       inputSchema: {
         type: 'object',
@@ -2552,10 +2552,10 @@ function getAllToolDefinitions(): ToolDefinition[] {
           if (!ids) {
             return {
               dry_run: true, matches: result.matches, count: result.matches.length,
-              message: 'Nothing was changed. Show the user these memories ("near" ones may be other facts) and call again with confirm_ids. After that a save that contains the value is refused.',
+              message: `Nothing was changed. ${result.effect} Tell the user both, show them these memories ("near" ones may be other facts), and call again with the confirm_ids they chose.`,
             }
           }
-          return { success: result.failed.length === 0, forgotten: result.forgotten, ...(result.failed.length > 0 ? { failed: result.failed } : {}), suppression: result.suppression }
+          return { success: result.failed.length === 0, forgotten: result.forgotten, ...(result.failed.length > 0 ? { failed: result.failed } : {}), suppression: result.suppression, message: result.effect }
         }
         if (args.id) {
           const scope = args.scope as string | undefined

@@ -7,15 +7,43 @@ import { activeEmbedderIsRemote, semanticModelState } from '../embeddings.js'
 import type { Plur } from '../index.js'
 import { isOwnerLocked, lockedForgetError, type OwnerConfirmedOption } from '../locked.js'
 import { logger } from '../logger.js'
+import { plurCommand } from '../shell.js'
 import type { Engram } from '../schemas/engram.js'
 import {
-  carriedTexts, comparableWords, loadSuppressions, marksFor, matchValue, MIN_VALUE_LENGTH, sameNumbers, saveSuppressions,
+  carriedTexts, comparableWords, isSpecificValue, loadSuppressions, marksFor, matchValue, MIN_VALUE_LENGTH, sameNumbers, saveSuppressions,
   suppressionKey, suppressionMatcher, type Suppression, type SuppressionMatcher,
 } from '../suppression-store.js'
 import { withLock } from '../file-lock.js'
 import type { RecallOptions } from '../types.js'
 import { OWN_READ } from './serve-pass.js'
 import { cachedFile } from './serving.js'
+
+/** The most memories a forget by content may touch without the owner's confirmation. */
+export const MAX_WITHOUT_OWNER = 10
+
+/** A forget by content that only the owner may confirm. Nothing was changed. */
+export class ForgetNeedsOwnerError extends Error {
+  readonly code = 'owner-needed'
+  constructor(
+    /** Why, as it reads after "because". */
+    readonly because: string,
+    /** What the forget would do, in plain words. */
+    readonly effect: string,
+  ) {
+    super(`Only the owner can confirm this, because ${because}. ${effect} Nothing was changed. The owner runs this in a terminal: plur forget --matching <value>`)
+    this.name = 'ForgetNeedsOwnerError'
+  }
+}
+
+/** Recognised by code, so an error thrown by another copy of core counts too. */
+export function isForgetNeedsOwnerError(err: unknown): err is ForgetNeedsOwnerError {
+  return err instanceof Error && (err as { code?: unknown }).code === 'owner-needed'
+}
+
+/** The command that lifts a suppression of this store. */
+export const liftCommand = (id: string, store: string): string => plurCommand(['forget', '--lift', id], { store }) ?? `plur forget --lift ${id}`
+
+const memories = (n: number): string => n === 1 ? '1 memory' : `${n} memories`
 
 /** How close in meaning a memory must be to be listed on that alone. */
 const NEAR_MEANING = 0.8
@@ -37,6 +65,8 @@ export interface ForgetMatchingResult {
   forgotten: string[]
   /** Confirmed ids that could not be retired where they are stored, and why. They are no longer given here. */
   failed: Array<{ id: string; error: string }>
+  /** Both effects in plain words: what is forgotten, and that later saves are refused. */
+  effect: string
   /** The id to lift this with. Absent for a dry run. */
   suppression?: string
 }
@@ -49,7 +79,9 @@ export interface ForgetMatchingMethods {
    * Find every memory that carries `value`. Without `ids` this is a dry run
    * and changes nothing. With `ids` it retires those of the matches (none, for
    * an empty list) and refuses the value from then on, wherever it appears in
-   * a save. Only a fingerprint of it is kept.
+   * a save. Only a fingerprint of it is kept. Without `ownerConfirmed`, a value
+   * that is not specific (`isSpecificValue`) or that more than
+   * {@link MAX_WITHOUT_OWNER} memories carry is refused.
    */
   forgetMatching(value: string, options?: OwnerConfirmedOption & { ids?: readonly string[] }): Promise<ForgetMatchingResult>
 
@@ -95,12 +127,20 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
     const matches = found.map(({ row, match }): ForgetMatch => ({
       id: row.id, statement: row.statement, scope: row.scope, match, ...(isOwnerLocked(row) ? { locked: true } : {}),
     }))
-    if (options?.ids === undefined) return { matches, forgotten: [], failed: [] }
+    const exact = matches.filter(m => m.match === 'exact').length
+    const would = (n: number): string => `This would forget ${memories(n)} and later saves that contain the value would be refused on this machine, until the owner lifts that.`
+    if (options?.ids === undefined) return { matches, forgotten: [], failed: [], effect: would(exact) }
 
     this._assertWritable()
     const ids = [...new Set(options.ids)]
     const unknown = ids.filter(id => !matches.some(m => m.id === id))
     if (unknown.length > 0) throw new Error(`plur.forgetMatching: ${unknown.join(', ')} not among the matches. Nothing was changed; run it without ids to see them.`)
+    if (options.ownerConfirmed !== true) {
+      // Every memory that carries the value counts, so a forget in portions is no way around the limit.
+      const most = Math.max(exact, ids.length)
+      if (!isSpecificValue(value)) throw new ForgetNeedsOwnerError('the value is a common or short one that many other memories can contain', would(ids.length))
+      if (most > MAX_WITHOUT_OWNER) throw new ForgetNeedsOwnerError(`${memories(most)} match, more than ${MAX_WITHOUT_OWNER}`, would(ids.length))
+    }
     const locked = matches.find(m => m.locked && ids.includes(m.id))
     if (locked && options.ownerConfirmed !== true) throw lockedForgetError(locked.id, 'forgetting it', this.paths.root)
 
@@ -124,7 +164,10 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
         forgotten.push(each)
       } catch (err) { failed.push({ id: each, error: (err as Error).message }) }
     }
-    return { matches, forgotten, failed, suppression: id }
+    return {
+      matches, forgotten, failed, suppression: id,
+      effect: `${memories(forgotten.length)} forgotten, and later saves that contain the value are refused on this machine. The owner can lift that in a terminal: ${liftCommand(id, this.paths.root)}`,
+    }
   },
 
   suppressions(): SuppressionInfo[] {
