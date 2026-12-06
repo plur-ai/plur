@@ -77,8 +77,8 @@ export function resolveGit(folder: string, env: NodeJS.ProcessEnv = process.env)
   return null
 }
 
-/** Run `git <args>` about `folder`. No git, a timeout or a failed start is in `error`; nothing is thrown. */
-export function probeGit(folder: string, args: string[], opts: { timeout?: number } = {}): GitProbeResult {
+/** Run `git <args>` about `folder`; `ceiling` is the folder git does not look for a repository in or above. No git, a timeout or a failed start is in `error`; nothing is thrown. */
+export function probeGit(folder: string, args: string[], opts: { timeout?: number; ceiling?: string } = {}): GitProbeResult {
   const git = resolveGit(folder)
   if (git === null) {
     return { status: null, stdout: '', error: Object.assign(new Error('git not found on PATH'), { code: 'ENOENT' }) }
@@ -87,7 +87,10 @@ export function probeGit(folder: string, args: string[], opts: { timeout?: numbe
   const result = spawnSync(git, ['-C', folder, '-c', 'core.fsmonitor=false', ...args], {
     cwd: existsSync(home) ? home : parse(git).root,
     // They belong to the launching process (a git hook, an editor), not to the folder.
-    env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('GIT_'))),
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('GIT_'))),
+      ...(opts.ceiling !== undefined ? { GIT_CEILING_DIRECTORIES: opts.ceiling } : {}),
+    },
     encoding: 'utf8',
     timeout: opts.timeout ?? 2000,
     windowsHide: true,
