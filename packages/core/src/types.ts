@@ -323,6 +323,8 @@ export interface RecallOptions {
    */
   scopes?: string[]
   domain?: string
+  /** Only memories with at least one of these tags, whatever their case. */
+  tags?: string[]
   limit?: number
   min_strength?: number
   /**

@@ -4,6 +4,7 @@
 
 ### What your agent is given
 
+- **`plur recall --tags a,b`** finds only memories with one of the tags.
 - **A memory's last-used date is never empty.** One that was never used, or
   only rated neutral, reads as the day it was made, so it fades like any
   other. (#1928)
