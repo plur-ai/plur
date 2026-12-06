@@ -23,7 +23,7 @@ import { Config } from './config.js'
 import { createCounters } from './counters.js'
 import { createWriteQueue, guard, WRITE_HARD_CAP_MS } from './guard.js'
 import { registerLearning } from './learn.js'
-import { createMemoryCache, renderBlock } from './memory-section.js'
+import { constraintsWithheld, createMemoryCache, renderBlock } from './memory-section.js'
 import { createRefreshPolicy } from './refresh.js'
 import { createScopeResolver, readScope } from './scope.js'
 import { dshHome, settingsFallback } from './settings.js'
@@ -97,6 +97,15 @@ function optionalService<T = unknown>(ctx: Context, name: string): T | undefined
   }
 }
 
+/** Warn through the host's logger, so the host decides where it goes; the console without one. */
+function hostWarn(ctx: Context, message: string): void {
+  try {
+    (ctx as unknown as { logger: (name: string) => { warn: (m: string) => void } }).logger('plur').warn(message)
+  } catch {
+    console.warn(message)
+  }
+}
+
 /** Live per-agent state, disposed with the agent. */
 interface AgentState {
   /** Monotonic refresh counter; a completed refresh writes only if it is still the latest. */
@@ -140,7 +149,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
   // Cordis calls apply(ctx, config) with two arguments, so the third parameter
   // is a TEST seam only. In production the engine must be constructed here, or
   // every surface would register and then silently recall nothing.
-  const plur = injected ?? createEngine(config)
+  const plur = injected ?? createEngine(config, undefined, msg => hostWarn(ctx, msg))
   const firstTurn = () => firstTurnMode(config.injectionFirstTurn, {
     headless: optionalService(ctx, 'headlessStartup') !== undefined,
     stdinIsTTY: process.stdin?.isTTY === true,
@@ -278,7 +287,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
   ctx.inject(['commands'], scoped => { registerCommands(scoped, { config, counters, viewer, sources, firstTurn }) })
 
   if (config.injectionMode !== 'off') {
-    ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next): Promise<PreStepDecision> => {
+    ctx.on('agent/pre-step', async ({ agent, messages, turn, step, signal }, next): Promise<PreStepDecision> => {
       const decision = await next()
       const agentId = (agent as { id?: string } | undefined)?.id
       if (agentId === undefined) return decision
@@ -303,7 +312,8 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
         const generation = ++state.generation
         // Deliberately not awaited: a slow or wedged store must not stall the
         // turn. This turn renders whatever is cached; the next one sees the update.
-        void refreshBlock(agentId, agent as AgentLike, turn, decision?.messages ?? [], generation)
+        // The step's own messages when the rest of the chain handed back none (#1821).
+        void refreshBlock(agentId, agent as AgentLike, turn, decision?.messages?.length ? decision.messages : messages ?? [], generation)
       }
 
       // Returned UNCHANGED. Injection happens through the prompt section.
@@ -452,7 +462,10 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
       const rendered = injection?.count ?? 0
       for (let i = 0; i < rendered; i++) counters.bump('engrams_rendered')
       // Rendering is INSIDE the guard: a malformed engram must not escape either.
-      return renderBlock(injection, await budgetFor())
+      if (injection?.mode === 'hybrid-degraded') counters.bump('degraded_refreshes')
+      const rendering = renderBlock(injection, await budgetFor())
+      if (constraintsWithheld(rendering)) counters.bump('constraints_withheld')
+      return rendering
     }, { timeoutMs: config.timeoutMs, onError })
 
     const state = live.get(agentId)

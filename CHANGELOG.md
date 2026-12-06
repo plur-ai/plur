@@ -384,6 +384,10 @@
   note in Hermes's `MEMORY.md` and `USER.md` with your engrams; it used to read
   PLUR's temporary files. The Python adapter adds what the agent said it learned
   in recent sessions (#1143).
+- **`@plur-ai/dsh` says why it has no memory.** A core without the expected
+  export is reported, with the store path, through the host's logger. `/plur`
+  counts blocks whose constraints did not fit and recalls without the embedding
+  model (#1011, #1821).
 
 ### Changes
 

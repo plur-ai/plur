@@ -227,3 +227,42 @@ describe('registrations', () => {
     expect(section.text({ agent: { id: 'a1' } })).toBe('')
   })
 })
+
+describe('diagnostics (#1011, #1821)', () => {
+  it('an engine that cannot load is reported through the host logger, and without one on the console', async () => {
+    const console_ = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const h = makeCtx()
+    const warn = vi.fn()
+    h.ctx.logger = vi.fn(() => ({ warn }))
+    apply(h.ctx, cfg({}))
+    await h.fire('agent/pre-step', preStepInput(), async () => ({ kind: 'enter', messages: [] }))
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('memory engine unavailable')))
+    expect(h.ctx.logger).toHaveBeenCalledWith('plur')
+    expect(console_).not.toHaveBeenCalled()
+    const bare = makeCtx()
+    delete bare.ctx.logger
+    apply(bare.ctx, cfg({}))
+    await bare.fire('agent/pre-step', preStepInput(), async () => ({ kind: 'enter', messages: [] }))
+    await vi.waitFor(() => expect(console_).toHaveBeenCalledWith(expect.stringContaining('memory engine unavailable')))
+    console_.mockRestore()
+  })
+
+  it('the query comes from the step\'s own messages when the decision carries none', async () => {
+    const injectHybrid = vi.fn(async () => ({ count: 0 }))
+    const h = makeCtx()
+    apply(h.ctx, cfg({}), { injectHybrid } as any)
+    const messages = [{ role: 'user', content: [{ type: 'text', text: 'how do we deploy?' }] }]
+    await h.fire('agent/pre-step', { ...preStepInput(), messages }, async () => undefined)
+    await vi.waitFor(() => expect(injectHybrid).toHaveBeenCalledWith(expect.stringContaining('how do we deploy?'), expect.anything()))
+  })
+
+  it('/plur counts a block whose constraints did not fit, and a recall without its embedding half', async () => {
+    const injectHybrid = async () => ({ count: 1, constraints: `[ENG-1] ${'never '.repeat(2000)}`, mode: 'hybrid-degraded' })
+    const h = makeCtx()
+    apply(h.ctx, cfg({ injectionBudget: 100 }), { injectHybrid } as any)
+    const messages = [{ role: 'user', content: [{ type: 'text', text: 'how do we deploy?' }] }]
+    await h.fire('agent/pre-step', preStepInput(), async () => ({ kind: 'enter', messages }))
+    const status = h.commands.find(c => c.name === 'plur')
+    await vi.waitFor(() => expect(status.handler().text).toMatch(/constraints_withheld: 1\n(.*\n)*degraded_refreshes: 1/))
+  })
+})

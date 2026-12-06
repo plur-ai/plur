@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { blockHash, createMemoryCache, estimateTokens, renderBlock } from '../src/memory-section.js'
 
@@ -310,3 +312,11 @@ describe('engram text cannot forge prompt structure', () => {
   })
 })
 
+
+it('flattens the same line breaks as core, which dsh cannot import statically', () => {
+  const classOf = (file: string, name: string) =>
+    new RegExp(`const ${name} =\\s*/.*?(\\[\\\\r[^\\]]*\\])`).exec(readFileSync(join(import.meta.dirname, file), 'utf8'))?.[1]
+  const ours = classOf('../src/memory-section.ts', 'LINE_BREAKS')
+  expect(ours).toBeDefined()
+  expect(ours).toBe(classOf('../../core/src/sanitize.ts', 'SPACES_AROUND_TERMINATORS'))
+})
