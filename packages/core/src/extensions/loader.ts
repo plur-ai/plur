@@ -149,6 +149,8 @@ export async function loadConfiguredExtensions(root: string, options: { remoteOn
         if (value === DEADLINE_MISSED) throw new Error(`it had not loaded ${options.timeoutMs} ms after loading began (all extensions share that time)`)
         out.registrations.push({
           extension: checkAgainstManifest(value, manifest!),
+          permissions: manifest!.permissions,
+          ...(entry!.llm_calls_per_day !== undefined ? { llm_calls_per_day: entry!.llm_calls_per_day } : {}),
           ...(entry!.options ? { options: entry!.options } : {}),
           ...(entry!.rank_cap !== undefined ? { rank_cap: entry!.rank_cap } : {}),
           ...(entry!.before_write_timeout_ms !== undefined ? { before_write_timeout_ms: entry!.before_write_timeout_ms } : {}),

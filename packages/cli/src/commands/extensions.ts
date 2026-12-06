@@ -1,8 +1,8 @@
 /**
  * `plur extensions`: install, approve, switch off and remove extensions.
  *
- * No subcommand loads an extension, so each works for one that hangs or
- * throws. Every subcommand that changes something needs the owner at a
+ * Only `run-jobs` loads extensions; every other subcommand works for one that
+ * hangs or throws. Every subcommand that changes something needs the owner at a
  * terminal (extension-owner.ts).
  */
 import { existsSync } from 'fs'
@@ -17,8 +17,9 @@ import { createPlur, type GlobalFlags } from '../plur.js'
 import { exit, outputJson, outputText, shouldOutputJson } from '../output.js'
 import { installExtension } from '../lib/extension-install.js'
 import { askOwner, type AskOwner } from '../lib/extension-owner.js'
+import { resolveLlmOrExit } from '../lib/llm-bridge.js'
 
-export const FLAGS = ['--kind', '--partition', '--limit']
+export const FLAGS = ['--kind', '--partition', '--limit', '--name', '--job', '--scope']
 export const FLAGS_WITH_VALUES = FLAGS
 
 const USAGE = `Usage:
@@ -29,6 +30,7 @@ const USAGE = `Usage:
   plur extensions enable <name>
   plur extensions remove <name>
   plur extensions purge <name>
+  plur extensions run-jobs [--name <name>] [--job <job>] [--scope <scope>]
   plur extensions records <name> [--kind <kind>] [--partition <key>] [--limit <n>]
 ${EXTENSIONS_ENV}=off starts PLUR without any extension.`
 
@@ -80,7 +82,7 @@ export async function run(args: string[], flags: GlobalFlags, ask: AskOwner = as
     if (json) outputJson({ success: true, ...data })
     else outputText(message)
   }
-  if (!['list', 'add', 'approve', 'disable', 'enable', 'remove', 'purge', 'records'].includes(sub) || rest.length > 0) return exit(1, USAGE)
+  if (!['list', 'add', 'approve', 'disable', 'enable', 'remove', 'purge', 'records', 'run-jobs'].includes(sub) || rest.length > 0) return exit(1, USAGE)
 
   if (sub === 'list') {
     if (target !== undefined) return exit(1, USAGE)
@@ -98,6 +100,25 @@ export async function run(args: string[], flags: GlobalFlags, ask: AskOwner = as
       if (e.needs_local_records) outputText('  needs records on this machine: not loaded in a folder set to remote-only')
       if (e.state === 'not-approved' || e.state === 'changed') outputText(`  Review it: plur extensions approve ${e.name}`)
     }
+    return
+  }
+
+  if (sub === 'run-jobs') {
+    // What a scheduler calls. It loads the approved extensions, as a save does.
+    if (target !== undefined) return exit(1, USAGE)
+    const llm = resolveLlmOrExit({})
+    const plur = createPlur(flags, llm ? { extensionLlm: llm.llm } : {})
+    const jobs = await plur.runExtensionJobs({
+      ...(values['--name'] !== undefined ? { name: values['--name'] } : {}),
+      ...(values['--job'] !== undefined ? { job: values['--job'] } : {}),
+      ...(values['--scope'] !== undefined ? { scopes: [values['--scope']] } : {}),
+    })
+    const problems = plur.extensionProblems()
+    if (jobs.some(j => j.status === 'failed') || (jobs.length === 0 && (values['--name'] ?? values['--job']) !== undefined)) process.exitCode = 1
+    if (json) return outputJson({ jobs, ...(problems.length ? { problems } : {}) })
+    for (const p of problems) process.stderr.write(`${plain(p)}\n`)
+    if (jobs.length === 0) outputText('No jobs to run here. An extension runs only when approved, and only in a folder where memory is on (plur folders).')
+    for (const j of jobs) outputText(`${j.extension} ${j.job}: ${j.status === 'running' ? 'still running from an earlier start, left alone' : j.status} (${j.ms} ms)${j.error ? `: ${plain(j.error)}` : ''}`)
     return
   }
 

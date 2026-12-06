@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { getEmbedder, resolveEmbedderName } from './embedders/index.js'
 import { setEmbeddingsEnabled } from './embeddings.js'
 import type { AppendLog } from './append-log.js'
+import type { LlmFunction } from './types.js'
 import { extensionsSwitchedOff } from './extensions/loader.js'
 import type { HookRunner } from './extensions/runner.js'
 import type { ExtensionRegistration, ExtensionsResult, PlurExtension } from './extensions/types.js'
@@ -289,7 +290,7 @@ export { withDeadline, DEADLINE_MISSED } from './deadline.js'
 // Extensions (experimental, apiVersion 1): the types an extension is written against.
 export type {
   AfterServeEvent, AfterServeResult, AfterWriteEvent, AfterWriteOperation, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent,
-  BeforeWriteOperation, BeforeWriteResult, ExtensionHooks, ExtensionJob, ExtensionOperation, ExtensionRecord, ExtensionRecords,
+  BeforeWriteOperation, BeforeWriteResult, CoInjection, ExtensionActivity, ExtensionLearnContext, ExtensionMemory, ExtensionMemoryReads, ExtensionMemoryUpdate, ExtensionOperationDefinition, MemoryPair, ExtensionHooks, ExtensionJob, ExtensionOperation, ExtensionRecord, ExtensionRecords,
   ExtensionRegistration, ExtensionReport, ExtensionReportEntry, ExtensionsResult, FilterServedResult, HookContext, HookName,
   JobContext, MigrateContext, ObserverResult, OutcomeEvent, PlurExtension, RankItem, RankResult, ServeCriteria, ServedItem, ServeOperation, SetupContext,
 } from './extensions/types.js'
@@ -304,6 +305,9 @@ export { ENTRY_FILE, hashPackageTree, packageDir, PERMISSIONS, readExtensionMani
 export { extensionRecords, extensionsDir, recordStreams, type RecordStream } from './extensions/records.js'
 export { extensionNameProblem } from './extensions/names.js'
 export { ExtensionRefusedError } from './extensions/refused.js'
+export { ExtensionNotAllowedError } from './extensions/memory.js'
+export { ExtensionLlmError } from './extensions/llm.js'
+export type { ExtensionDescription, ExtensionJobResult } from './plur/extensions.js'
 export { heldBy } from './plur/write-pass.js'
 export type { FeedbackOptions } from './plur/feedback-pin.js'
 export type { KeywordRecallResult } from './plur/recall.js'
@@ -646,6 +650,10 @@ export class Plur {
   /** @internal */ _extensionLog: AppendLog | undefined
   /** The state of config.yaml and the approvals when they last listed no extension. */
   /** @internal */ _noExtensions: string | null = null
+  /** The extension whose write through PLUR is in progress, if any. */
+  /** @internal */ static _extensionWriter = new AsyncLocalStorage<string>()
+  /** The model the host lends extensions (`ctx.llm`). */
+  /** @internal */ _extensionLlmFunction: LlmFunction | undefined
   /** What extensions returned for a save, by the memory handed back. */
   /** @internal */ _extensionResults = new WeakMap<object, ExtensionsResult>()
   /**
@@ -798,6 +806,8 @@ export class Plur {
     configExtensions?: boolean
     /** Where extensions' records go. Default: files under the PLUR home. */
     extensionRecords?: AppendLog
+    /** The model extensions may ask in their jobs and operations (`ctx.llm`). Absent: none. Core itself calls no model. */
+    extensionLlm?: LlmFunction
     /**
      * The engine's clock, for tests and replays: a function returning the
      * current `Date`, or a fixed instant (a `Date`, `YYYY-MM-DD`, or an RFC 3339
@@ -815,6 +825,7 @@ export class Plur {
     this._clock = resolveClock(options?.now)
     this.paths = detectPlurStorage(options?.path)
     this._extensionLog = options?.extensionRecords
+    this._extensionLlmFunction = options?.extensionLlm
     if (options?.extensions?.length) {
       if (!extensionsSwitchedOff()) this._hooks = this._createHookRunner(options.extensions)
     } else {

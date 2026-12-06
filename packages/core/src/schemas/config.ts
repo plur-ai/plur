@@ -347,6 +347,7 @@ export const ConfiguredExtensionSchema = z.object({
   options: z.record(z.string(), z.unknown()).optional(),
   rank_cap: z.number().min(0).max(1).optional(),
   before_write_timeout_ms: z.number().positive().optional(),
+  llm_calls_per_day: z.number().int().min(0).optional(),
 }).passthrough()
 export type ConfiguredExtension = z.infer<typeof ConfiguredExtensionSchema>
 

@@ -16,11 +16,13 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { DEADLINE_MISSED, withDeadline } from '../deadline.js'
 import { logger } from '../logger.js'
 import { extensionNameProblem } from './names.js'
+import type { MemoryCaller } from './memory.js'
+import type { ExtensionPermission } from './package-tree.js'
 import { policesOf, policyStandIn, registeredHooks } from './policy-fallback.js'
 import { unwritable } from './records.js'
 import { boundedReason, OperationReport } from './report.js'
 import type {
-  ExtensionActivity, AfterServeEvent, AfterServeResult, AfterWriteEvent, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent, BeforeWriteResult,
+  ExtensionMemory, ExtensionMemoryReads, JobContext, ExtensionActivity, AfterServeEvent, AfterServeResult, AfterWriteEvent, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent, BeforeWriteResult,
   ExtensionOperation, ExtensionRecords, ExtensionRegistration, ExtensionsResult, FilterServedResult, HookContext, HookName,
   ObserverResult, OutcomeEvent, PlurExtension, RankItem, RankResult, ServeCriteria, ServedItem,
 } from './types.js'
@@ -51,6 +53,15 @@ export const HOOK_TOTALS = {
   startMs: 5000,
 }
 
+/** The limits of work an extension does when asked: jobs and operations. */
+export const WORK_LIMITS = {
+  jobMs: 10 * 60_000,
+  jobMaxMs: 60 * 60_000,
+  operationMs: 10_000,
+  /** The most JSON an operation may answer with, or a job may report. */
+  answerBytes: 64 * 1024,
+}
+
 /** The most memories extensions may ask to have served in one call. */
 export const INCLUDE_MAX = 10
 
@@ -59,6 +70,9 @@ export const DEFAULT_RANK_CAP = 0.5
 
 /** The longest context block one extension may add for the model, in characters. */
 export const CONTEXT_MAX_CHARS = 1000
+
+/** Counts of an extension that did nothing yet. */
+export const noActivity = (): ExtensionActivity => ({ refused: 0, held: 0, withheld: 0, added: 0, reordered: 0, failed: 0, saved: 0, changed: 0, ran: 0 })
 
 export interface RunnerLog { warning(msg: string): void; info(msg: string): void; debug(msg: string): void }
 
@@ -70,6 +84,11 @@ export interface HookRunnerOptions {
   /** Runs before an extension's `setup`, for example its migration. A failure counts as a failed `setup`. */
   prepare?: (extension: PlurExtension, options: Record<string, unknown>, log: HookContext['log']) => void | Promise<void>
   log?: RunnerLog
+  /** Reading memories for a hook (`ctx.memory`), and reading and writing them for a job or an operation. */
+  memory?: {
+    reads(caller: MemoryCaller): ExtensionMemoryReads
+    access(caller: MemoryCaller): ExtensionMemory
+  }
   /** Overrides of `HOOK_LIMITS`, for tests. */
   limits?: Partial<typeof HOOK_LIMITS>
 }
@@ -81,6 +100,7 @@ export interface OperationInput {
   actor?: string
   hints?: Record<string, unknown>
   remoteOnly?: boolean
+  session?: string
   /** The operation's own deadline (epoch milliseconds), when it has one. */
   deadlineAt?: number
   /** What the awaited hooks of this operation may take together. Absent: only each hook's own limit. */
@@ -118,17 +138,28 @@ export function extensionActor(name: string): `extension:${string}` {
   return `extension:${name}`
 }
 
+/** A runner outside an engine has no memories to read. */
+const NO_MEMORY: NonNullable<HookRunnerOptions['memory']> = {
+  reads: () => { throw new Error('[plur] this runner has no engine, so there are no memories to read') },
+  access: () => { throw new Error('[plur] this runner has no engine, so there are no memories to read') },
+}
+
+/** Model calls an extension may make in a day, unless its config entry says otherwise. */
+export const DEFAULT_LLM_CALLS_PER_DAY = 50
+
 const EMPTY_HINTS: Readonly<Record<string, unknown>> = Object.freeze({})
 
 /** Records that keep nothing: what an extension gets until a records sink is attached. */
 const NO_RECORDS: ExtensionRecords = { append: async () => {}, list: async () => [], update: async (_kind, fn) => { await fn([]) }, partition: () => NO_RECORDS }
 
-interface Registered {
+export interface Registered {
   extension: PlurExtension
   name: string
   options: Record<string, unknown>
   rankCap: number
   beforeWriteMs: number
+  llmCallsPerDay: number
+  permissions?: readonly ExtensionPermission[]
   records: ExtensionRecords
 }
 
@@ -171,6 +202,7 @@ export class HookRunner {
   /** Extensions whose `setup` failed: none of their hooks run. */
   private readonly failed = new Set<string>()
   private readonly prepare: HookRunnerOptions['prepare']
+  /** @internal */ readonly _memory: NonNullable<HookRunnerOptions['memory']>
   /** What stands in for an extension that needs local records, in a remote-only folder. */
   private readonly withoutRecords = new Map<string, PlurExtension | null>()
   private setups: Promise<void> | null = null
@@ -185,6 +217,7 @@ export class HookRunner {
     this._limits = { ...HOOK_LIMITS, ...options?.limits }
     this.detachFrom = options?.detachFrom ?? []
     this.prepare = options?.prepare
+    this._memory = options?.memory ?? NO_MEMORY
     const names = new Set<string>()
     for (const entry of extensions) {
       const reg: ExtensionRegistration = isObject(entry) && 'extension' in entry ? entry as ExtensionRegistration : { extension: entry as PlurExtension }
@@ -205,6 +238,8 @@ export class HookRunner {
         options: reg.options ?? {},
         rankCap: cap,
         beforeWriteMs: Math.min(asked ?? this._limits.beforeWriteMs, this._limits.beforeWriteMaxMs),
+        llmCallsPerDay: reg.llm_calls_per_day ?? DEFAULT_LLM_CALLS_PER_DAY,
+        ...(reg.permissions ? { permissions: [...reg.permissions] } : {}),
         records: options?.records?.(name) ?? NO_RECORDS,
       })
     }
@@ -309,6 +344,47 @@ export class HookRunner {
     })
   }
 
+  /** @internal */
+  _memoryCaller(reg: Registered, scopes?: readonly string[]): MemoryCaller {
+    return {
+      name: reg.name, version: reg.extension.version,
+      ...(reg.permissions ? { permissions: reg.permissions } : {}),
+      ...(scopes ? { scopes } : {}),
+      within: fn => this.inFlight().includes(reg.name) ? fn() : this.asExtension(reg.name, fn),
+    }
+  }
+
+  /** The extensions that can do work here once started: registered, and neither failed nor replaced by a stand-in. */
+  async started(remoteOnly: boolean): Promise<Registered[]> {
+    await withDeadline(this._ready(), HOOK_TOTALS.startMs)
+    return this.present(remoteOnly).filter(r => !this.failed.has(r.name))
+  }
+
+  /**
+   * Run one job or operation under a time limit, outside the caller's client
+   * context and with the extension's own hooks kept out. The answer is a JSON
+   * copy within {@link WORK_LIMITS}.answerBytes. Work past its limit is
+   * abandoned: code that never gives control back cannot be interrupted.
+   */
+  async work(reg: Registered, what: string, limitMs: number, ctx: Omit<JobContext, 'extension' | 'deadline' | 'log' | 'records'>, run: (ctx: JobContext) => unknown): Promise<unknown> {
+    const limitAt = Date.now() + limitMs
+    const full: JobContext = {
+      ...ctx,
+      extension: { name: reg.name, version: reg.extension.version, options: reg.options },
+      records: ctx.remoteOnly ? unwritable(reg.records) : reg.records,
+      deadline: { at: limitAt, remainingMs: () => Math.max(0, limitAt - Date.now()) },
+      log: this._hookLog(reg.name),
+    }
+    const started = this.asExtension(reg.name, () => this.detached(() => new Promise<unknown>(resolve => resolve(run(full)))))
+    started.catch(() => {})
+    const value = await withDeadline(started, limitMs)
+    if (value === DEADLINE_MISSED) throw new Error(`extension "${reg.name}": ${what} missed its ${limitMs} ms time limit`)
+    if (value === undefined) return null
+    const json = JSON.stringify(value)
+    if (json === undefined || Buffer.byteLength(json) > WORK_LIMITS.answerBytes) throw new Error(`extension "${reg.name}": ${what} answered with more than ${WORK_LIMITS.answerBytes} bytes, or not with JSON`)
+    return JSON.parse(json)
+  }
+
   /** Does any extension have one of these hooks, counting one that cannot run but decides something? */
   has(hooks: readonly HookName[], remoteOnly = false): boolean {
     return hooks.some(hook => this._eligible(hook, remoteOnly).length > 0)
@@ -365,7 +441,7 @@ export class HookOperation {
 
   private count(extension: string, what: keyof ExtensionActivity, by = 1): void {
     let a = this.activity.get(extension)
-    if (!a) this.activity.set(extension, a = { refused: 0, held: 0, withheld: 0, added: 0, reordered: 0, failed: 0 })
+    if (!a) this.activity.set(extension, a = noActivity())
     a[what] += by
   }
 
@@ -435,7 +511,7 @@ export class HookOperation {
         ? `extension "${reg.name}": ${hook} was not run, the ${totalMs} ms all extensions share for one operation were used up`
         : `extension "${reg.name}": ${hook} was not run, the operation's time limit had passed` }
     }
-    const { input } = this
+    const { input, runner } = this
     const ctx: HookContext = {
       extension: { name: reg.name, version: reg.extension.version, options: reg.options },
       operation: input.operation,
@@ -443,7 +519,10 @@ export class HookOperation {
       actor: input.actor,
       hints: this.hints,
       remoteOnly: input.remoteOnly === true,
+      ...(input.session !== undefined ? { session: input.session } : {}),
       records: input.remoteOnly === true ? unwritable(reg.records) : reg.records,
+      // Made when a hook asks for it.
+      get memory() { return runner._memory.reads(runner._memoryCaller(reg, input.scopes)) },
       deadline: { at: limitAt, remainingMs: () => Math.max(0, limitAt - Date.now()) },
       log: this.runner._hookLog(reg.name),
     }

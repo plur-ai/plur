@@ -169,6 +169,11 @@ const recallHandler: ToolDefinition['handler'] = async (args, plur) => {
   return result
 }
 
+/** What a caller tells extensions. Passed to them as given; PLUR neither reads nor stores it. */
+const HINTS_INPUT = { type: 'object', description: 'Values for installed extensions, passed to them as given (e.g. { "shape": "lookup" }). PLUR itself ignores them.' }
+const hintsOf = (args: Record<string, unknown>): { hints?: Record<string, unknown> } =>
+  args.hints !== null && typeof args.hints === 'object' && !Array.isArray(args.hints) ? { hints: args.hints as Record<string, unknown> } : {}
+
 /** The id a later rating can name, and what extensions returned and did. */
 function extensionFields(r: { injection_id?: string; extensions?: unknown }): Record<string, unknown> {
   return { ...(r.injection_id ? { injection_id: r.injection_id } : {}), ...(r.extensions ? { extensions: r.extensions } : {}) }
@@ -200,6 +205,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
       remote_timeout_ms: 2000, // MCP recall remote budget
       deadline_at,
       session_id: _resolveInjectionSession(args),
+      ...hintsOf(args),
       // The session default scope (including mid-session plur_session_scope
       // changes) establishes the remote dialing org context when no explicit
       // scope filter is passed. Same rule as writes: not exactly one open
@@ -269,6 +275,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
     remote_timeout_ms: 2000, // MCP recall remote budget
     deadline_at,
     session_id: _resolveInjectionSession(args),
+    ...hintsOf(args),
     // The session default scope (including mid-session plur_session_scope
     // changes) establishes the remote dialing org context when no explicit
     // scope filter is passed. Same rule as writes, and the same workspace
@@ -1184,6 +1191,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
       source: 'inject',
       session_id,
       deadline_at,
+      ...hintsOf(args),
       // The dialing context follows the same rule as writes — the
       // workspace's scope when the session has no default of its own.
       // session_id above stays the caller's for attribution.
@@ -1223,6 +1231,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
     scope: args.scope as string | undefined,
     source: 'inject',
     session_id,
+    ...hintsOf(args),
   })
   _recordInjectionTelemetry(session_id, result.injected_packs)
   return {
@@ -1581,6 +1590,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
       inputSchema: {
         type: 'object',
         properties: {
+          hints: HINTS_INPUT,
           statement: { type: 'string', description: 'ONE assertion, written so someone who was not there can act on it. Route the rest to the field whose job it is: the mechanism that makes it true goes in `rationale`, where it came from in `source`, when it applies in `tags`/`domain`. An "and also" means a second engram. Good: "Never name a client unless the user names them first, say the customer." Typical 100-300 chars; past ~600 you are carrying another field content. Length is a symptom, not the rule.' },
           type: {
             type: 'string',
@@ -1689,6 +1699,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // paths (meta-engram routing, etc.) are unaffected. `visibility` is
         // the one exception, see the schema.
         const context = {
+          ...hintsOf(args),
           type: args.type as any,
           scope: args.scope as string | undefined,
           // .plur.yaml `domain:` as the default. Domain is not decorative:
@@ -2295,6 +2306,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Search query to find relevant engrams' },
+          hints: HINTS_INPUT,
           mode: { type: 'string', enum: ['hybrid', 'keyword'], description: 'Search mode — hybrid (default): BM25 + embeddings via RRF; keyword: BM25-only (faster, embeddings-independent). budget, caller_session_id and include_episodes apply to hybrid mode only — in keyword mode use limit to bound results.' },
           scope: { type: 'string', description: 'Filter by scope (also includes global)' },
           domain: { type: 'string', description: 'Filter by domain prefix' },
@@ -2317,6 +2329,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         type: 'object',
         properties: {
           task: { type: 'string', description: 'The task description to inject context for' },
+          hints: HINTS_INPUT,
           mode: { type: 'string', enum: ['keyword', 'hybrid'], description: 'Selection mode — keyword (default): BM25 only, local store only; hybrid: BM25 + embeddings and the team-store leg, with mode/degraded_reason/remote fields in the reply.' },
           budget: { type: 'number', description: 'Token budget for injection (default: injection_budget in config.yaml, 4000 when unset)' },
           scope: { type: 'string', description: 'Scope filter for engram selection' },
@@ -2335,6 +2348,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         type: 'object',
         properties: {
           task: { type: 'string', description: 'The task description to inject context for' },
+          hints: HINTS_INPUT,
           budget: { type: 'number', description: 'Token budget for injection (default: injection_budget in config.yaml, 4000 when unset)' },
           scope: { type: 'string', description: 'Scope filter for engram selection' },
           session_id: { type: 'string', description: 'Session this injection belongs to (from plur_session_start). Optional when one session is open. With none or several open and no session_id, no session default applies and the injection is not attributed to any session.' },
@@ -2366,6 +2380,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             type: 'string',
             description: 'Store scope to target directly, e.g. "primary" for the local store or a remote scope like "group:plur/plur-ai/engineering". Required when the same engram ID exists in multiple stores.',
           },
+          payload: { description: 'What else is known about the outcome, for installed extensions: any JSON up to 8 KB (single mode).' },
+          hints: HINTS_INPUT,
           injection_id: { type: 'string', description: 'The injection_id of the plur_recall or plur_inject reply this rating is about (optional; in batch mode, for every signal without its own).' },
           signals: {
             type: 'array',
@@ -2402,7 +2418,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // Single mode
         try {
           const { warnings } = await plur.feedback(args.id as string, args.signal as 'positive' | 'negative' | 'neutral', args.scope as string | undefined,
-            args.injection_id ? { injectionId: args.injection_id as string } : undefined)
+            { ...(args.injection_id ? { injectionId: args.injection_id as string } : {}), ...(args.payload !== undefined ? { payload: args.payload } : {}), ...hintsOf(args) })
           return { success: true, id: args.id, signal: args.signal, ...(warnings.length > 0 ? { warnings } : {}) }
         } catch (err: any) {
           if (err.message?.includes('readonly store')) {
@@ -3398,6 +3414,29 @@ function getAllToolDefinitions(): ToolDefinition[] {
               }
             : {}),
         }
+      },
+    },
+
+    {
+      name: 'plur_extension',
+      description: 'Ask an installed extension to do one of the operations it offers. Without arguments: which extensions run and what each offers. An extension can save drafts the owner reviews; it cannot delete, reword or move a memory.',
+      annotations: { title: 'Extension', destructiveHint: false, idempotentHint: false },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'The extension' },
+          operation: { type: 'string', description: 'One of its operations' },
+          args: { type: 'object', description: 'Arguments for the operation' },
+          session_id: { type: 'string', description: 'Session this belongs to (optional)' },
+          hints: HINTS_INPUT,
+        },
+      },
+      handler: async (args, plur) => {
+        if (!args.name) return { extensions: await plur.describeExtensions() }
+        if (!args.operation) throw new Error('Name an operation. Call plur_extension without arguments to list them.')
+        const session_id = _resolveInjectionSession(args)
+        const answer = await plur.callExtension(args.name as string, args.operation as string, (args.args ?? {}) as Record<string, unknown>, { ...(session_id ? { session_id } : {}), ...hintsOf(args) })
+        return { extension: args.name, operation: args.operation, answer }
       },
     },
 

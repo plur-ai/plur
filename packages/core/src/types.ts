@@ -302,6 +302,8 @@ export interface RemoteProjectConfig {
 export interface RecallOptions {
   /** Opaque values for extensions. Passed to every hook, not read or stored by core. */
   hints?: Record<string, unknown>
+  /** `false`: reading this does not count as use. No recency, no frequency, no miss signal. */
+  track?: boolean
   /** The session this recall belongs to, for the session's receipt only. */
   session_id?: string
   scope?: string

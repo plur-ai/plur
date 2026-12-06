@@ -1,4 +1,4 @@
-import { Plur, folderMapProblem, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type ProjectConfig } from '@plur-ai/core'
+import { Plur, folderMapProblem, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type LlmFunction, type ProjectConfig } from '@plur-ai/core'
 import { join, resolve } from 'path'
 import { homedir } from 'os'
 import type { OutputOptions } from './output.js'
@@ -148,13 +148,14 @@ export function resolveCliActor(env: NodeJS.ProcessEnv = process.env, stdinIsTTY
   return stdinIsTTY ? 'owner' : 'agent'
 }
 
-export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; autoDiscover?: boolean }): Plur {
+export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; autoDiscover?: boolean; extensionLlm?: LlmFunction }): Plur {
   const path = flags.path || process.env.PLUR_PATH || undefined
   lastInstance = new Plur({
     path,
     readonly: options?.readonly,
     actor: resolveCliActor(),
     configExtensions: true,
+    ...(options?.extensionLlm ? { extensionLlm: options.extensionLlm } : {}),
     ...(options?.autoDiscover !== undefined ? { autoDiscover: options.autoDiscover } : {}),
   })
   // Every command is bound to the folder it runs in, so

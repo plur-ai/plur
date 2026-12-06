@@ -60,6 +60,8 @@ export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
   // move engrams between the local store and a remote
   'plur_sync',
   'plur_outbox',
+  // runs extension code that may read and save memories
+  'plur_extension',
   // returns the statements of recently retrieved engrams
   'plur_receipt',
 ])

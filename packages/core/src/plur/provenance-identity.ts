@@ -150,7 +150,8 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
       event.actor = {
         asserted_by: this._configuredIdentity() ?? ATTRIBUTION_UNIDENTIFIED,
         // Core is the writing tool; `runtime` means the calling client (#1470).
-        tool: { name: 'plur-core' },
+        // A write an extension makes through PLUR carries its name.
+        tool: { name: Plur._extensionWriter.getStore() ? `extension:${Plur._extensionWriter.getStore()}` : 'plur-core' },
       }
     }
     return appendHistory(this.paths.root, event)

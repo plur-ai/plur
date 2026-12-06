@@ -1,6 +1,6 @@
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import { OWN_READ } from './serve-pass.js'
-import { heldBy } from './write-pass.js'
+import { extensionWriter, heldBy, heldDraft } from './write-pass.js'
 import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'
 import type { LearnAsyncDeps } from '../learn-async.js'
 import { randomUUID } from 'crypto'
@@ -209,7 +209,10 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // `findActiveByContentHash` is scope-bound so scopes stay a permission boundary (see
       // `PrimaryStore.findActiveByContentHash`). Only a hit the writer can persist graduates; pack, readonly or
       // remote-cache hits fall through to a new row, noted in history.
-      const cross = await this._crossScopeMatch(statement, allEngrams, scope)
+      // An extension repeating a memory is no evidence for it: nothing is credited or widened.
+      const writer = extensionWriter(this)
+      const match = await this._crossScopeMatch(statement, allEngrams, scope)
+      const cross = writer ? { hit: null, foreign: null } : match
       // `engrams` is empty under delegation, so `_recordCrossScopeRecurrence`
       // takes its secondary-store branch — which is where every match it can
       // still see actually lives.
@@ -322,6 +325,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
 
       // Extensions are asked here: after dedup, on the row as it will be
       // stored, and before anything is written. A refusal throws.
+      if (writer) engram = heldDraft(engram, writer)
       if (pass) engram = await pass.ask('learn', engram)
       const held = heldBy(engram)
 

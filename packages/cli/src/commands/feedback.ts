@@ -1,3 +1,4 @@
+import { hintsOption, takeHint } from '../lib/hints.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputInfo, outputText, outputError, exit } from '../output.js'
 
@@ -5,11 +6,11 @@ import { shouldOutputJson, outputJson, outputInfo, outputText, outputError, exit
  * Flags this command accepts: anything else is refused rather than silently
  * dropped. `--scope` names the store holding the engram.
  */
-export const FLAGS_WITH_VALUES = ['--scope', '--batch', '--injection-id']
+export const FLAGS_WITH_VALUES = ['--scope', '--batch', '--injection-id', '--hint', '--payload']
 
-export const FLAGS = ['--scope', '--batch', '--injection-id']
+export const FLAGS = ['--scope', '--batch', '--injection-id', '--hint', '--payload']
 
-const USAGE = 'Usage: plur feedback <id> <positive|negative|neutral> [--scope primary|<remote scope>] [--injection-id <id>]\n' +
+const USAGE = 'Usage: plur feedback <id> <positive|negative|neutral> [--scope primary|<remote scope>] [--injection-id <id>] [--payload <json>] [--hint key=value]\n' +
   '       plur feedback --batch \'[{"id":"ENG-1","signal":"positive","scope":"primary"}]\' [--scope <scope>] [--injection-id <id>]'
 
 const VALID_SIGNALS = ['positive', 'negative', 'neutral'] as const
@@ -89,11 +90,19 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let scope: string | undefined
   // `--injection-id`: the recall or injection this rating is about.
   let injectionId: string | undefined
+  // For extensions: what else is known about the outcome, and the caller's hints.
+  let payload: unknown
+  const hints: Record<string, unknown> = {}
 
   let i = 0
   while (i < args.length) {
     const arg = args[i]
-    if (arg === '--scope' || arg === '--injection-id') {
+    if (arg === '--hint') { takeHint(args[++i], hints); i++ }
+    else if (arg === '--payload') {
+      try { payload = JSON.parse(args[++i] ?? '') } catch { exit(1, `--payload needs JSON\n${USAGE}`) }
+      i++
+    }
+    else if (arg === '--scope' || arg === '--injection-id') {
       if (i + 1 >= args.length || args[i + 1].trim() === '' || /^--[A-Za-z]/.test(args[i + 1])) {
         exit(1, `${arg} requires a value\n${USAGE}`)
       }
@@ -114,7 +123,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     exit(1, `Invalid signal: "${signal}". Must be one of: positive, negative, neutral`)
   }
 
-  const { warnings } = await plur.feedback(id, signal as Signal, scope, injectionId !== undefined ? { injectionId } : undefined)
+  const { warnings } = await plur.feedback(id, signal as Signal, scope, { ...(injectionId !== undefined ? { injectionId } : {}), ...(payload !== undefined ? { payload } : {}), ...hintsOption(hints) })
 
   if (shouldOutputJson(flags)) {
     outputJson({ id, signal, status: 'recorded', ...(scope ? { scope } : {}), ...(injectionId ? { injection_id: injectionId } : {}), ...(warnings.length > 0 ? { warnings } : {}) })

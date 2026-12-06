@@ -6,6 +6,7 @@
  * observe writes and what is served, and return data to the caller. The shapes
  * here follow docs/design/extensions-v1.md, sections 3 to 6.
  */
+import type { ExtensionPermission } from './package-tree.js'
 import type { Engram } from '../schemas/engram.js'
 
 /** The operations a hook can be called for. */
@@ -44,6 +45,73 @@ export interface ExtensionRecords {
   partition(key: string): ExtensionRecords
 }
 
+/** Two memories and how alike they are (cosine, or shared words when no meaning model runs). */
+export interface MemoryPair { a: string; b: string; score: number }
+
+/** Memories given together: one recorded injection. */
+export interface CoInjection { injectionId: string; timestamp: string; ids: string[]; session?: string }
+
+/**
+ * Reading memories. Nothing here counts as use: no recency, no frequency. What
+ * is returned is a copy, within the scopes of the call or command the
+ * extension works for, less what other extensions withhold.
+ */
+export interface ExtensionMemoryReads {
+  recall(query: string, options?: { limit?: number; scope?: string; domain?: string }): Promise<Engram[]>
+  /** Every memory of exactly this scope (of every permitted scope when none is named). */
+  list(options?: { scope?: string; domain?: string; limit?: number }): Promise<Engram[]>
+  getById(id: string): Promise<Engram | null>
+  /** How alike each pair of these memories is; at most 200 ids. */
+  similarity(ids: readonly string[]): Promise<{ mode: 'cosine' | 'lexical'; pairs: MemoryPair[] }>
+  /** Which memories were injected together, oldest first; the newest `limit` (default 1,000). */
+  coInjections(options?: { since?: string; limit?: number }): Promise<CoInjection[]>
+  /** The engine's clock. */
+  now(): Date
+}
+
+/** What an extension may say about a memory it saves. */
+export interface ExtensionLearnContext {
+  type?: 'behavioral' | 'terminological' | 'procedural' | 'architectural'
+  scope?: string
+  domain?: string
+  tags?: string[]
+  rationale?: string
+  source?: string
+  visibility?: 'private' | 'public' | 'template'
+  /** The memories this one replaces, once the owner releases it. Their text is kept. */
+  supersedes?: string[]
+  related?: string[]
+  derived_from?: string | null
+  valid_from?: string
+  valid_until?: string
+  /** Its own data on the memory, `structured_data.<extension name>`: at most 8 KB of JSON. */
+  slot?: unknown
+}
+
+/** What an extension may change on a memory. A locked memory: its own slot only. */
+export interface ExtensionMemoryUpdate {
+  tags?: string[]
+  domain?: string
+  related?: string[]
+  /** How settled it is. Neither locks nor releases a memory. */
+  commitment?: 'exploring' | 'leaning' | 'decided'
+  /** Its own data on the memory; `null` removes it. */
+  slot?: unknown
+}
+
+/** Memory access for jobs and operations. Needs the permission `write-memories`. */
+export interface ExtensionMemory extends ExtensionMemoryReads {
+  /**
+   * Save a memory under the same checks as any other save. It is a draft
+   * until the owner releases it, and it carries the extension's name. An exact
+   * copy of a memory already there saves nothing and returns that one.
+   */
+  learn(statement: string, context?: ExtensionLearnContext): Promise<Engram>
+  update(id: string, change: ExtensionMemoryUpdate): Promise<Engram>
+  /** Put a contradiction on the owner's review list. It resolves nothing. */
+  noteContradiction(a: string, b: string, reason: string): Promise<void>
+}
+
 /** What every hook receives beside its event. */
 export interface HookContext {
   extension: { name: string; version: string; options: Record<string, unknown> }
@@ -56,7 +124,11 @@ export interface HookContext {
   hints: Readonly<Record<string, unknown>>
   /** True when this folder keeps nothing on this machine. */
   remoteOnly: boolean
+  /** The session this belongs to, when the caller named one. */
+  session?: string
   records: ExtensionRecords
+  /** Reading memories. Needs the permission `memory-text`. */
+  memory: ExtensionMemoryReads
   /** When this hook's time limit ends (epoch milliseconds), and how long is left. */
   deadline: { at: number; remainingMs(): number }
   log: { warn(msg: string): void; info(msg: string): void }
@@ -73,15 +145,32 @@ export interface MigrateContext extends SetupContext {
   records: ExtensionRecords
 }
 
-/** What a job receives: a hook's context without an operation. */
-export type JobContext = Omit<HookContext, 'operation'>
+/** What a job or an operation receives: a hook's context with write access, and without a hooked operation. */
+export interface JobContext extends Omit<HookContext, 'operation' | 'memory'> {
+  memory: ExtensionMemory
+  /**
+   * Ask the model the host supplies. Needs the permission `model-calls`.
+   * Throws when the host supplies none, or the day's budget is used up.
+   */
+  llm(prompt: string): Promise<string>
+}
+
+/** Something the host or an agent can ask an extension to do: `plur ext <name> <operation>`, `plur_extension`. */
+export interface ExtensionOperationDefinition {
+  /** One line, shown to whoever may call it. */
+  description?: string
+  /** Its answer is JSON, at most 64 KB. */
+  run(args: Record<string, unknown>, ctx: JobContext): unknown
+}
 
 /** A maintenance job an extension declares. The host runs it; core does not schedule anything. */
 export interface ExtensionJob {
   name: string
   /** Advice for the host (a cron expression). */
   schedule?: string
-  run(ctx: JobContext): void | Promise<void>
+  /** How long one run may take, in milliseconds (default 10 minutes, at most 1 hour). */
+  timeout_ms?: number
+  run(ctx: JobContext): unknown
 }
 
 // ── Writes ────────────────────────────────────────────────────────────────
@@ -203,6 +292,8 @@ export interface OutcomeEvent {
   engramId: string
   signal: 'positive' | 'negative' | 'neutral'
   source: string
+  /** What the caller said about the outcome: a value, a channel, a baseline, who judged. Not read or stored by core. */
+  payload?: unknown
 }
 
 // ── The extension ─────────────────────────────────────────────────────────
@@ -244,6 +335,7 @@ export interface PlurExtension {
    */
   beforeServeMode?: 'shape' | 'policy'
   jobs?: ExtensionJob[]
+  operations?: Record<string, ExtensionOperationDefinition>
 }
 
 /** An extension together with the settings its user chose for it. */
@@ -255,6 +347,10 @@ export interface ExtensionRegistration {
   rank_cap?: number
   /** The time limit of its `beforeWrite` hook in milliseconds (default 1,000, at most 5,000). */
   before_write_timeout_ms?: number
+  /** How many model calls it may make in a day (default 50). */
+  llm_calls_per_day?: number
+  /** What its approval lets it do through PLUR. Absent for an extension passed in code: everything. */
+  permissions?: readonly ExtensionPermission[]
 }
 
 // ── What comes back to the caller ─────────────────────────────────────────
@@ -300,7 +396,13 @@ export interface ExtensionActivity {
   added: number
   /** Memories whose rank it adjusted. */
   reordered: number
-  /** Times one of its hooks threw, was late or gave no usable answer. */
+  /** Memories it saved. */
+  saved: number
+  /** Memories it changed, contradictions it noted included. */
+  changed: number
+  /** Jobs and operations it ran. */
+  ran: number
+  /** Times one of its hooks, jobs or operations threw, was late or gave no usable answer. */
   failed: number
 }
 

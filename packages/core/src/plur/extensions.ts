@@ -1,4 +1,5 @@
-import { lstatSync } from 'fs'
+import { lstatSync, mkdirSync } from 'fs'
+import { join } from 'path'
 import { Plur } from '../index.js'
 import { FileAppendLog } from '../append-log.js'
 import { withDeadline, DEADLINE_MISSED } from '../deadline.js'
@@ -7,9 +8,14 @@ import { approvalsPath } from '../extensions/approvals.js'
 import { extensionsSwitchedOff, loadConfiguredExtensions } from '../extensions/loader.js'
 import { extensionRecords, extensionsDir } from '../extensions/records.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
-import { createHookRunner, HOOK_LIMITS, HOOK_TOTALS, type HookRunner } from '../extensions/runner.js'
-import { hasExtensionSlot, knownExtensionsPath, readKnownExtensions, rememberExtension, withExtensionSlot } from '../extensions/slots.js'
-import type { ExtensionActivity, ExtensionRecords, ExtensionRegistration, ExtensionsResult, ServeOperation, PlurExtension, SetupContext } from '../extensions/types.js'
+import { ExtensionLlmError, LLM_PROMPT_MAX_CHARS, LLM_REPLY_MAX_CHARS, takeLlmCall } from '../extensions/llm.js'
+import { memoryAccess, memoryReads, requirePermission } from '../extensions/memory.js'
+import { isPlainSegment } from '../extensions/names.js'
+import { boundedReason } from '../extensions/report.js'
+import { createHookRunner, HOOK_LIMITS, HOOK_TOTALS, noActivity, WORK_LIMITS, type HookRunner, type Registered } from '../extensions/runner.js'
+import { ftsTokenize } from '../fts.js'
+import { hasExtensionSlot, knownExtensionNames, withoutExtensionSlots, knownExtensionsPath, readKnownExtensions, rememberExtension, withExtensionSlot } from '../extensions/slots.js'
+import type { CoInjection, ExtensionActivity, ExtensionJob, ExtensionOperationDefinition, MemoryPair, ExtensionRecords, ExtensionRegistration, ExtensionsResult, ServeOperation, PlurExtension, SetupContext } from '../extensions/types.js'
 import type { Engram } from '../schemas/engram.js'
 import { logger } from '../logger.js'
 import { withAsyncLock } from '../store/async-lock.js'
@@ -17,7 +23,7 @@ import type { InjectOptions, RecallOptions } from '../types.js'
 import { OWN_READ, SERVE_HOOKS, ServePass, type SearchCall } from './serve-pass.js'
 import { WritePass, type WriteCaller } from './write-pass.js'
 import type { RankingInfo } from '../hybrid-search.js'
-import { generateInjectionId } from '../history.js'
+import { generateInjectionId, readCoInjections } from '../history.js'
 import { NO_SESSION } from '../session-scopes.js'
 
 /** How long one extension's `migrate` may take. */
@@ -62,6 +68,31 @@ export interface ExtensionMethods {
    */
   findForChange(query: string, options?: { limit?: number }): Promise<Engram[]>
 
+  /**
+   * Run the jobs extensions declare, once, one after another: all of them, or
+   * one extension's, or one job. PLUR starts none by itself. `scopes` limits
+   * what the jobs may read and save. A job that fails or runs past its limit
+   * is reported and the next one runs; one that is still running from an
+   * earlier start is left alone.
+   */
+  runExtensionJobs(options?: { name?: string; job?: string; scopes?: string[]; hints?: Record<string, unknown> }): Promise<ExtensionJobResult[]>
+
+  /** Ask an extension to do one of the operations it declares. Throws when it cannot. */
+  callExtension(name: string, operation: string, args?: Record<string, unknown>, options?: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }): Promise<unknown>
+
+  /** What running extensions offer: their operations and jobs. */
+  describeExtensions(): Promise<ExtensionDescription[]>
+
+  /** Run `fn`, a write an extension makes through PLUR: history and the memory carry its name, and a new memory waits for the owner. */
+  /** @internal */ _asExtensionWriter<T>(name: string, fn: () => T): T
+  /** @internal */ _countExtensionWork(name: string, what: keyof ExtensionActivity, sessionId?: string): void
+  /** @internal */ _withoutExtensionSlots<T>(row: T): T
+  /** @internal */ _coInjections(since?: string): CoInjection[]
+  /** @internal */ _pairwiseSimilarity(rows: Engram[]): Promise<{ mode: 'cosine' | 'lexical'; pairs: MemoryPair[] }>
+  /** The context of a job or an operation. */
+  /** @internal */ _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }): Parameters<HookRunner['work']>[3]
+  /** @internal */ _extensionLlm(reg: Registered, prompt: string): Promise<string>
+
   /** What extensions returned for a save, or undefined. */
   extensionsOf(engram: object): ExtensionsResult | undefined
 
@@ -85,6 +116,31 @@ export interface ExtensionMethods {
   /** @internal */ _prepareExtension(extension: PlurExtension, options: Record<string, unknown>, log: SetupContext['log']): void | Promise<void>
 }
 
+export interface ExtensionJobResult {
+  extension: string
+  job: string
+  status: 'done' | 'failed' | 'running'
+  ms: number
+  /** What the job answered, when it answered something. */
+  answer?: unknown
+  error?: string
+}
+
+export interface ExtensionDescription {
+  name: string
+  version: string
+  operations: Array<{ name: string; description?: string }>
+  jobs: Array<{ name: string; schedule?: string }>
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/** The jobs an extension declares that can be run: a name and something to run. */
+const jobsOf = (e: PlurExtension): ExtensionJob[] =>
+  Array.isArray(e.jobs) ? e.jobs.filter(j => isRecord(j) && isPlainSegment(j.name) && typeof j.run === 'function') : []
+const operationsOf = (e: PlurExtension): Array<[string, ExtensionOperationDefinition]> =>
+  Object.entries(isRecord(e.operations) ? e.operations as Record<string, ExtensionOperationDefinition> : {}).filter(([name, o]) => isPlainSegment(name) && isRecord(o) && typeof o.run === 'function')
+
 const stampOf = (path: string): string => {
   const s = lstatSync(path, { throwIfNoEntry: false, bigint: true })
   return s ? `${s.mtimeNs}:${s.size}:${s.ino}` : '-'
@@ -104,8 +160,10 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     const remoteOnly = this._remoteOnly !== null
     if (!runner?.has(SERVE_HOOKS, remoteOnly)) return null
     const scopes = options?.scopes
+    const session = options?.session_id === NO_SESSION ? undefined : options?.session_id
     const op = runner.begin({
       operation, remoteOnly, totalMs: HOOK_TOTALS.serveMs, actor: this._defaultActor,
+      ...(session ? { session } : {}),
       ...(scopes ? { scopes } : {}),
       ...(options?.hints ? { hints: options.hints } : {}),
       ...(more?.deadlineAt !== undefined && Number.isFinite(more.deadlineAt) ? { deadlineAt: more.deadlineAt } : {}),
@@ -116,7 +174,6 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
       ...(more?.limit !== undefined ? { limit: more.limit } : {}),
       ...(more?.budget !== undefined ? { budget: more.budget } : {}),
     })
-    const session = operation === 'inject' ? (options as InjectOptions | undefined)?.session_id : (options as RecallOptions | undefined)?.session_id
     const pass = new ServePass(this, op, plan, operation, task, { rank: runner.has(['rank'], remoteOnly), filter: runner.has(['filterServed'], remoteOnly), after: runner.has(['afterServe'], remoteOnly) }, session)
     if (plan.refused) {
       throw new ExtensionRefusedError(plan.refused.extension, 'search', plan.refused.reason, pass.done())
@@ -129,14 +186,14 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     const pass = await this._servePass('recall', query, options, { limit, deadlineAt })
     if (!pass) {
       const { ranking: _ranking, ...result } = await search({ query, options, limit })
-      await after(result as T)
+      if (options?.track !== false) await after(result as T)
       return { ...result as T, injection_id: generateInjectionId() }
     }
     const pool = pass.wide ? Math.max(limit * 3, 50) : limit
     const { ranking, ...found } = await search({ query: pass.searchText(query), options: { ...pass.narrowed(options), limit: pool }, limit: pool })
     const result = { ...found, engrams: await pass.finishRecall(found.engrams, ranking, options, limit) } as T
     const extensions = pass.done()
-    await after(result)
+    if (options?.track !== false) await after(result)
     return { ...result, injection_id: pass.injectionId, ...(extensions ? { extensions } : {}) }
   },
 
@@ -158,6 +215,132 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
   async findForChange(query: string, options?: { limit?: number }): Promise<Engram[]> {
     const own: RecallOptions & { [OWN_READ]: true } = { limit: options?.limit ?? 20, remote: false, [OWN_READ]: true }
     return await this.recall(query, own)
+  },
+
+  async runExtensionJobs(options: { name?: string; job?: string; scopes?: string[]; hints?: Record<string, unknown> } = {}): Promise<ExtensionJobResult[]> {
+    this._assertWritable()
+    const runner = await this._extensionHooks()
+    const wanted = (runner ? await runner.started(this._remoteOnly !== null) : []).filter(r => options.name === undefined || r.name === options.name)
+      .flatMap(reg => jobsOf(reg.extension).filter(j => options.job === undefined || j.name === options.job).map(job => ({ reg, job })))
+    const results: ExtensionJobResult[] = []
+    mkdirSync(extensionsDir(this.paths.root), { recursive: true, mode: 0o700 })
+    for (const { reg, job } of wanted) {
+      const asked = job.timeout_ms
+      const limitMs = Math.min(typeof asked === 'number' && asked > 0 ? asked : WORK_LIMITS.jobMs, WORK_LIMITS.jobMaxMs)
+      const started = performance.now()
+      const result = (status: ExtensionJobResult['status'], more: object = {}): void => {
+        results.push({ extension: reg.name, job: job.name, status, ms: Math.round(performance.now() - started), ...more })
+      }
+      let entered = false
+      try {
+        const answer = await withAsyncLock(join(extensionsDir(this.paths.root), `.job-${reg.name}-${job.name}`), async () => {
+          entered = true
+          this._countExtensionWork(reg.name, 'ran')
+          return await runner!.work(reg, `job ${job.name}`, limitMs, this._workContext(runner!, reg, options), ctx => job.run(ctx))
+        }, { acquireTimeout: 500 })
+        result('done', answer === null ? {} : { answer })
+      } catch (err) {
+        if (!entered) { result('running'); continue }
+        this._countExtensionWork(reg.name, 'failed')
+        result('failed', { error: boundedReason((err as Error)?.message ?? String(err)) })
+      }
+    }
+    return results
+  },
+
+  async callExtension(name: string, operation: string, args: Record<string, unknown> = {}, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string } = {}): Promise<unknown> {
+    const runner = await this._extensionHooks()
+    const reg = (runner ? await runner.started(this._remoteOnly !== null) : []).find(r => r.name === name)
+    if (!reg) throw new Error(`Extension "${name}" is not running here. See: plur extensions list`)
+    const found = operationsOf(reg.extension).find(([o]) => o === operation)
+    if (!found) throw new Error(`Extension "${name}" has no operation "${operation}". It has: ${operationsOf(reg.extension).map(([o]) => o).join(', ') || 'none'}`)
+    requirePermission(reg, 'operations', 'offer operations')
+    if (!isRecord(args)) throw new TypeError('The arguments of an operation are an object.')
+    this._countExtensionWork(name, 'ran', options.session_id)
+    try {
+      return await runner!.work(reg, `operation ${operation}`, WORK_LIMITS.operationMs, this._workContext(runner!, reg, options), ctx => found[1].run(structuredClone(args), ctx))
+    } catch (err) {
+      this._countExtensionWork(name, 'failed', options.session_id)
+      throw err
+    }
+  },
+
+  async describeExtensions(): Promise<ExtensionDescription[]> {
+    const runner = await this._extensionHooks()
+    return (runner ? await runner.started(this._remoteOnly !== null) : []).map(({ name, extension }) => ({
+      name,
+      version: extension.version,
+      operations: operationsOf(extension).map(([o, d]) => ({ name: o, ...(typeof d.description === 'string' ? { description: boundedReason(d.description) } : {}) })),
+      jobs: jobsOf(extension).map(j => ({ name: j.name, ...(typeof j.schedule === 'string' ? { schedule: boundedReason(j.schedule) } : {}) })),
+    }))
+  },
+
+  _asExtensionWriter<T>(name: string, fn: () => T): T {
+    return Plur._extensionWriter.run(name, fn)
+  },
+
+  _countExtensionWork(name: string, what: keyof ExtensionActivity, sessionId?: string): void {
+    this._recordExtensionActivity(new Map([[name, { ...noActivity(), [what]: 1 }]]), sessionId)
+  },
+
+  _withoutExtensionSlots<T>(row: T): T {
+    return withoutExtensionSlots(row, knownExtensionNames(this.paths.root))
+  },
+
+  _coInjections(since?: string): CoInjection[] {
+    const from = since === undefined ? -Infinity : Date.parse(since)
+    if (Number.isNaN(from)) throw new Error(`coInjections: since ${JSON.stringify(since)} is not a date`)
+    return readCoInjections(this.paths.root).events.filter(e => Date.parse(e.timestamp) >= from).map(e => ({
+      injectionId: e.injection_id, timestamp: e.timestamp, ids: e.data.ids, ...(e.data.session_id ? { session: e.data.session_id } : {}),
+    }))
+  },
+
+  async _pairwiseSimilarity(rows: Engram[]): Promise<{ mode: 'cosine' | 'lexical'; pairs: MemoryPair[] }> {
+    const { engramVectors, cosineSimilarity } = await import('../embeddings.js')
+    const { vectors } = this._remoteOnly ? { vectors: new Map<string, Float32Array>() } : await engramVectors(rows, this.paths.root, { embedMissing: true })
+    const cosine = rows.length > 0 && rows.every(e => vectors.has(e.id))
+    const words = new Map(cosine ? [] : rows.map(e => [e.id, new Set(ftsTokenize(e.statement))]))
+    const pairs: MemoryPair[] = []
+    for (let i = 0; i < rows.length; i++) {
+      for (let j = i + 1; j < rows.length; j++) {
+        const [a, b] = [rows[i].id, rows[j].id]
+        let score: number
+        if (cosine) score = Math.max(0, Math.min(1, cosineSimilarity(vectors.get(a)!, vectors.get(b)!)))
+        else {
+          const [x, y] = [words.get(a)!, words.get(b)!]
+          const shared = [...x].filter(w => y.has(w)).length
+          score = x.size + y.size > 0 ? shared / (x.size + y.size - shared) : 0
+        }
+        pairs.push({ a, b, score })
+      }
+    }
+    return { mode: cosine ? 'cosine' : 'lexical', pairs }
+  },
+
+  _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }): Parameters<HookRunner['work']>[3] {
+    const { scopes, hints, session_id } = options
+    return {
+      ...(scopes ? { scopes: Object.freeze([...scopes]) } : {}),
+      ...(this._defaultActor ? { actor: this._defaultActor } : {}),
+      hints: Object.freeze({ ...hints }),
+      remoteOnly: this._remoteOnly !== null,
+      ...(session_id ? { session: session_id } : {}),
+      memory: runner._memory.access(runner._memoryCaller(reg, scopes)),
+      llm: prompt => this._extensionLlm(reg, prompt),
+    }
+  },
+
+  async _extensionLlm(reg: Registered, prompt: string): Promise<string> {
+    requirePermission(reg, 'model-calls', 'call a model')
+    const refuse = (code: ExtensionLlmError['code'], why: string): never => { throw new ExtensionLlmError(code, reg.name, why) }
+    if (this._remoteOnly) refuse('no_model', 'this folder sends no text to a model')
+    const llm = this._extensionLlmFunction
+    if (!llm) return refuse('no_model', 'the host supplies no model')
+    if (typeof prompt !== 'string' || prompt.length > LLM_PROMPT_MAX_CHARS) refuse('too_large', `a prompt is a text of at most ${LLM_PROMPT_MAX_CHARS} characters`)
+    if (!takeLlmCall(this.paths.root, reg.name, reg.llmCallsPerDay, this._now())) refuse('budget', `its ${reg.llmCallsPerDay} model calls for today are used up`)
+    const reply = await llm(prompt)
+    if (typeof reply !== 'string' || reply.length > LLM_REPLY_MAX_CHARS) return refuse('too_large', 'the model answered with too much, or not with text')
+    return reply
   },
 
   extensionsOf(engram: object): ExtensionsResult | undefined {
@@ -227,7 +410,8 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     // the folder binding of the call they run in: what an extension derives
     // from a remote-only folder's memory stays under that folder's rule.
     return createHookRunner(extensions, {
-      detachFrom: [Plur._clientRuntime],
+      detachFrom: [Plur._clientRuntime, Plur._extensionWriter],
+      memory: { reads: caller => memoryReads(this, caller), access: caller => memoryAccess(this, caller) },
       records: name => this._recordsOf(name),
       prepare: (extension, options, log) => this._prepareExtension(extension, options, log),
     })
