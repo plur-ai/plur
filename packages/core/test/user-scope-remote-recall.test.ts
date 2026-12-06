@@ -527,8 +527,15 @@ describe('identical personal scope on a path store and a url store: scan and ded
     JSON.stringify([...((server as any).engrams as Map<string, unknown>).values()]) + JSON.stringify(server.appendStatements)
 
   let bump = 0
-  function writeConfig(cfg: string, stores: string) {
-    writeFileSync(cfg, `embeddings:\n  enabled: false\nstores:\n${stores}`)
+  // `extra` is more config.yaml. The tests below that move a credential
+  // through an update pass ALLOW_SECRETS: since 0.25.0 the write gate refuses
+  // a credential in a changed statement outright ("Secret detected"), before
+  // the store selection these tests are about is reached. With the refusal
+  // switched off, the scope's sensitivity policy still has to keep the
+  // credential off the server, which is what they check.
+  const ALLOW_SECRETS = 'allow_secrets: true\n'
+  function writeConfig(cfg: string, stores: string, extra = '') {
+    writeFileSync(cfg, `${extra}embeddings:\n  enabled: false\nstores:\n${stores}`)
     bump += 2000
     const future = new Date(Date.now() + bump)
     utimesSync(cfg, future, future)
@@ -550,12 +557,12 @@ describe('identical personal scope on a path store and a url store: scan and ded
   it('M2: updating an engram already on the server refuses a secret even when a path store shares the scope', async () => {
     const dir = tmp('plur-userscope-m2u-')
     const cfg = join(dir, 'config.yaml')
-    writeConfig(cfg, urlStore(baseUrl, ME))
+    writeConfig(cfg, urlStore(baseUrl, ME), ALLOW_SECRETS)
     const plur = new Plur({ path: dir })
     const e = await plur.learnRouted('the shop wifi name is workshop5', { scope: ME })
     expect(server.appendCalls).toBe(1)
     // The user (or another process) then adds a local store with the identical scope.
-    writeConfig(cfg, urlStore(baseUrl, ME) + pathStore(join(dir, 'me.yaml'), ME))
+    writeConfig(cfg, urlStore(baseUrl, ME) + pathStore(join(dir, 'me.yaml'), ME), ALLOW_SECRETS)
     await expect(plur.updateEngramAsync({ ...e, statement: `the shop token is ${SECRET}` })).rejects.toThrow(/sensitive/)
     expect(onServer()).not.toContain(SECRET)
   })
@@ -564,7 +571,7 @@ describe('identical personal scope on a path store and a url store: scan and ded
     const dir = tmp('plur-userscope-m2r-')
     const cfg = join(dir, 'config.yaml')
     writeConfig(cfg,
-      urlStore(DEAD, 'group:acme/team') + urlStore(baseUrl, ME) + pathStore(join(dir, 'me.yaml'), ME))
+      urlStore(DEAD, 'group:acme/team') + urlStore(baseUrl, ME) + pathStore(join(dir, 'me.yaml'), ME), ALLOW_SECRETS)
     const plur = new Plur({ path: dir })
     const e = await plur.learn('the team standup is at nine', { scope: 'group:acme/team' })
     await waitQueued(plur, e.id)
@@ -596,16 +603,16 @@ describe('identical personal scope on a path store and a url store: scan and ded
     const dir = tmp('plur-userscope-m2f-')
     const cfg = join(dir, 'config.yaml')
     // 1. Queued for the personal url store while it is unreachable.
-    writeConfig(cfg, urlStore(DEAD, ME))
+    writeConfig(cfg, urlStore(DEAD, ME), ALLOW_SECRETS)
     const plur = new Plur({ path: dir })
     const e = await plur.learn('the shop alarm code is set', { scope: ME })
     await waitQueued(plur, e.id)
     // 2. A local store with the identical scope is added; the queued row is edited.
-    writeConfig(cfg, urlStore(DEAD, ME) + pathStore(join(dir, 'me.yaml'), ME))
+    writeConfig(cfg, urlStore(DEAD, ME) + pathStore(join(dir, 'me.yaml'), ME), ALLOW_SECRETS)
     const row = (await plur.getById(e.id))!
     await plur.updateEngram({ ...row, statement: `the shop token is ${SECRET}` })
     // 3. The url store becomes reachable and the outbox is flushed.
-    writeConfig(cfg, urlStore(baseUrl, ME) + pathStore(join(dir, 'me.yaml'), ME))
+    writeConfig(cfg, urlStore(baseUrl, ME) + pathStore(join(dir, 'me.yaml'), ME), ALLOW_SECRETS)
     await plur.flushOutbox()
     expect(onServer()).not.toContain(SECRET)
   })
@@ -656,7 +663,7 @@ describe('identical personal scope on a path store and a url store: scan and ded
   it('the folded retarget is still scanned: a secret moved to a case variant never reaches the server', async () => {
     const dir = tmp('plur-userscope-las-')
     const cfg = join(dir, 'config.yaml')
-    writeConfig(cfg, urlStore(DEAD, 'group:acme/team') + urlStore(baseUrl, 'USER:ACME:ME'))
+    writeConfig(cfg, urlStore(DEAD, 'group:acme/team') + urlStore(baseUrl, 'USER:ACME:ME'), ALLOW_SECRETS)
     const plur = new Plur({ path: dir })
     const e = await plur.learn('the team offsite is in may', { scope: 'group:acme/team' })
     await waitQueued(plur, e.id)

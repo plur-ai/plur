@@ -11,6 +11,7 @@ import {
     stampStoreRow
 } from '../remote-recall.js'
 import { collapseLineTerminators } from '../sanitize.js'
+import { RENDERED_FIELDS } from '../content-fields.js'
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
@@ -471,7 +472,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
         // bypasses learn()/learnRouted(), so a forged boundary would otherwise get through.
         // Load time, not install time, so hand-placed or synced packs are covered too —
         // this is the last gate before injection.
-        for (const f of ['statement', 'rationale', 'source', 'summary', 'domain'] as const) {
+        for (const f of RENDERED_FIELDS) {
           if (typeof cloned[f] === 'string') cloned[f] = collapseLineTerminators(cloned[f])
         }
         all.push(cloned)

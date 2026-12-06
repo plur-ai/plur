@@ -7,9 +7,7 @@ import { ChangeAlreadyUndoneError, ChangeConflictError, ChangeJournalError, Chan
 import { type Engram } from '../schemas/engram.js'
 import { type LlmFunction } from '../types.js'
 import { PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied } from '../pin-policy.js'
-import { collapseLineTerminators } from '../sanitize.js'
 import { computeContentHash } from '../content-hash.js'
-import { detectSecrets } from '../secrets.js'
 import { generateEngramId, parseNamespacedId } from '../engrams.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { join } from 'path'
@@ -503,8 +501,18 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       if (appliedClusters.has(cluster.id)) { skip('already_applied'); continue }
       if (cluster.decision === 'split') { skip('split'); continue }
       if (cluster.decision !== 'merge' || !cluster.merged_statement?.trim()) { skip('not_decided'); continue }
-      // The plan file is editable: a statement is one line, as every write path makes it (S8).
-      const statement = collapseLineTerminators(cluster.merged_statement).trim()
+      // The plan file is editable, so the merged statement goes through the
+      // write gate like any save (S8): one line, normalised, not over the
+      // size limit, no credential, nothing its scope may not hold.
+      const admission = this.admitWrite({
+        operation: 'merge', caller: 'plur.consolidateApply', statement: cluster.merged_statement, scope: cluster.scope,
+      })
+      if (!admission.ok) {
+        if (admission.code === 'credential' || admission.code === 'scan_truncated') skip('sensitive')
+        else skip('refused', admission.reason)
+        continue
+      }
+      const statement = admission.statement!
       // The approval covers the statement the owner reviewed, not a later one.
       if (cluster.requires_owner_approval && !approvalCovers(cluster, statement)) {
         skip('needs_approval', cluster.approved === true ? 'the merged statement changed since it was approved' : cluster.protected_reasons.join(', '))
@@ -512,7 +520,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       }
       if (result.applied.length >= limit) { skip('limit'); continue }
       if (polarityOf({ statement, polarity: null }) !== cluster.polarity) { skip('polarity_changed'); continue }
-      if (detectSecrets(statement).length > 0 || this._offendingHitsForScope(statement, cluster.scope).length > 0) { skip('sensitive'); continue }
+      if (admission.offending.length > 0) { skip('sensitive'); continue }
       if (this._isRemoteBackedScope(cluster.scope)) { skip('not_local', cluster.scope); continue }
       const outcome = await this._applyConsolidationCluster(plan, cluster, statement, options.now ?? this._now())
       if ('skip' in outcome) skip(outcome.skip, outcome.detail)

@@ -7,6 +7,7 @@ import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
 import { RemoteOnlyWriteError, remoteOnlySessionLine, remoteOnlyUnservedNotice, WARM_REMOTE_RECALL_TIMEOUT_MS } from '@plur-ai/core'
 import { PinDeniedError, pinRequestOf } from '@plur-ai/core'
+import { changeWarnings, learnContextContent, refusalError } from '@plur-ai/core'
 import { enterpriseRecoveryHint } from '@plur-ai/core'
 import { emitCheckpoint, signWithActorKey, keysDirFor } from '@plur-ai/core'
 import { anchorManifest, notaryClaim, EXPERIMENTAL_NOTE } from '@plur-ai/gateway'
@@ -594,23 +595,6 @@ const PLUR_GUIDE = `## PLUR Quick Start
   it is the authoring contract, not a style preference.
 - **plur_recall** — search engrams by topic (default: hybrid BM25 + embeddings; use mode:"keyword" for BM25-only)
 - **plur_forget** — retire an outdated engram`
-
-/**
- * Strip XML parameter-envelope artifacts from a statement string.
- * When an LLM generates tool calls in the XML format, the raw statement
- * value sometimes contains the closing tag followed by the full duplicated body:
- *   "clean text</statement>\n\n<parameter name="statement">clean text..."
- * Truncate at whichever marker appears first.
- */
-function sanitizeStatement(raw: string): string {
-  const markers = ['</statement>', '<parameter name=']
-  let cut = raw.length
-  for (const m of markers) {
-    const pos = raw.indexOf(m)
-    if (pos !== -1 && pos < cut) cut = pos
-  }
-  return raw.slice(0, cut).trimEnd()
-}
 
 // Exported so the server dispatch loop can tick it once per tool call.
 /**
@@ -1823,7 +1807,18 @@ function getAllToolDefinitions(): ToolDefinition[] {
           }
         }
 
-        const statement = sanitizeStatement(args.statement as string)
+        // The write gate (core `admitWrite`), asked here so the reply can say
+        // what it repaired. `toolSupplied` is what lets it cut tool-call
+        // markup a model appended after the statement; text that merely
+        // mentions such markup is kept. learnRouted asks the gate again and
+        // finds nothing left to repair.
+        const admission = plur.admitWrite({
+          operation: 'learn', caller: 'plur_learn', statement: args.statement,
+          fields: learnContextContent(context), toolSupplied: true,
+        })
+        if (!admission.ok) throw refusalError(admission)
+        const statement = admission.statement!
+        const gateWarnings = admission.changes.length > 0 ? { warnings: changeWarnings(admission.changes) } : {}
 
         // A NEW pinned engram is the other way to create a pin, so it is held
         // to the same quota as `plur_pin`.
@@ -1915,6 +1910,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             pinned: (engram as any).pinned === true,
             // See the note on recall results: same fact, not same record.
             content_hash: (engram as { content_hash?: string }).content_hash,
+            // What the write gate repaired before storing. Never blocking.
+            ...gateWarnings,
             // An absorbed duplicate (content-hash or cross-scope recurrence)
             // hands back the EXISTING engram with write_count bumped; reporting
             // it as 'ADD' would claim a new memory exists when none was
@@ -1970,6 +1967,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             // Outbox engrams stay local-form (same rule as the happy path).
             id: isOutbox ? engram.id : plur.readIdFor(engram), statement: engram.statement,
             scope: engram.scope, type: engram.type, ...learnDecision(engram, plur),
+            ...gateWarnings,
             ...(context.pinned === true ? pinRequestReply(engram) : {}),
             delivery: delivered.delivery,
             destination: delivered.destination,
@@ -2073,8 +2071,18 @@ function getAllToolDefinitions(): ToolDefinition[] {
         try { batchSession = await _writeSession({ ...args, scope: undefined }, plur, undefined, false, raw.every(e => typeof e.scope === 'string' && e.scope.length > 0)) }
         catch (err) { if (err instanceof RootsDisagreeError) return err.refusal; throw err }
         const projectDomain = readTrustedProjectConfig(plur).domain ?? undefined
-        const items = raw.map((e) => ({
-          statement: sanitizeStatement(e.statement as string),
+        // The write gate per item, as in plur_learn: the repairs are reported
+        // under `warnings`, and an item it refuses is a per-item failure with
+        // the real cause; the rest of the batch is still written.
+        const gateWarnings: string[] = []
+        const gateRefused = new Map<number, string>()
+        const items = raw.map((e, i) => ({
+          statement: (() => {
+            const admission = plur.admitWrite({ operation: 'learn', caller: 'plur_learn_batch', statement: e.statement, toolSupplied: true })
+            if (!admission.ok) { gateRefused.set(i, admission.reason); return String(e.statement ?? '') }
+            for (const w of changeWarnings(admission.changes)) gateWarnings.push(`engrams[${i}]: ${w}`)
+            return admission.statement!
+          })(),
           context: {
             type: e.type,
             scope: e.scope as string | undefined,
@@ -2104,8 +2112,10 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // several times. Each admitted pinned item's estimated cost is
         // subtracted as the batch is walked; a refused item is a per-item
         // failure, the rest of the batch is still written.
-        const gateFailures: Array<{ index: number; statement: string; error: string }> = []
-        let admitted: number[] = items.map((_, i) => i)
+        const gateFailures: Array<{ index: number; statement: string; error: string }> = [...gateRefused].map(([index, error]) => ({
+          index, statement: items[index].statement.slice(0, 80), error,
+        }))
+        let admitted: number[] = items.map((_, i) => i).filter(i => !gateRefused.has(i))
         // Overhaul D2: only a pin this caller may make costs quota; a denied
         // one fails in core per item, a requested one is stored unpinned.
         if (items.some(it => it.context.pinned === true) && plur.pinPolicyFor('agent') === 'allow') {
@@ -2113,6 +2123,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           let free = q.free
           admitted = []
           items.forEach((it, i) => {
+            if (gateRefused.has(i)) return
             if (it.context.pinned !== true) { admitted.push(i); return }
             if (free <= 0) {
               const claimed = q.free - free
@@ -2274,6 +2285,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
           ...batchDomainHint,
           ...(failures.length > 0 ? { failures } : {}),
           ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}),
+          // What the write gate repaired before storing, per item. Never blocking.
+          ...(gateWarnings.length > 0 ? { warnings: gateWarnings } : {}),
         }
       },
     },
@@ -4521,7 +4534,9 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         // {statement} objects. The episode is captured below and the learns
         // point at it, so a malformed item found halfway through would leave an
         // episode and some engrams behind with the call reported as failed.
-        const items: Array<{ statement: string; type?: string; scope?: string }> = []
+        const items: Array<{ statement: string; type?: string; scope?: string; refused?: string }> = []
+        // What the write gate repaired in the suggestions. Never blocking.
+        const gateWarnings: string[] = []
         if (Array.isArray(suggestions) && suggestions.length) {
           for (let i = 0; i < suggestions.length; i++) {
             const s = suggestions[i]
@@ -4541,7 +4556,15 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
               )
             }
             if (scope !== undefined && (typeof scope !== 'string' || !scope.trim())) throw new Error(`engram_suggestions[${i}].scope must be a non-empty string`)
-            items.push({ statement, type, scope })
+            // The write gate, here with everything else that is checked
+            // before anything is written. A suggestion it refuses (empty once
+            // repeated tool-call markup is cut, too long, a credential) is
+            // reported under `engrams_failed` with that cause and is not
+            // written; the others are.
+            const admission = plur.admitWrite({ operation: 'learn', caller: 'plur_session_end', statement, toolSupplied: true, inferred: true })
+            if (!admission.ok) { items.push({ statement, type, scope, refused: admission.reason }); continue }
+            for (const w of changeWarnings(admission.changes)) gateWarnings.push(`engram_suggestions[${i}]: ${w}`)
+            items.push({ statement: admission.statement!, type, scope })
           }
         }
 
@@ -4575,15 +4598,15 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         const engrams_failed: Array<{ index: number; statement: string; error: string }> = []
         const unsaved: Array<{ index: number; statement: string } & RootsDisagreeError['refusal']> = []
         for (let i = 0; i < items.length; i++) {
-          const { statement, type, scope } = items[i]
+          const { statement, type, scope, refused } = items[i]
+          if (refused !== undefined) {
+            engrams_failed.push({ index: i, statement: statement.slice(0, 80), error: refused })
+            continue
+          }
           try {
-            // Sanitise here too. core's learn() collapses line terminators, so
-            // this is not the only thing standing between a forged boundary and
-            // the corpus — but sanitizeStatement ALSO cuts at the tool-call
-            // markers (`</statement>`, `<parameter name=`), and session_end is
-            // the write path where an agent transcribing its own session is
-            // most likely to carry them in.
-            const saved = await plur.learnRouted(sanitizeStatement(statement), {
+            // The statement is already the gate's normalised text (the loop
+            // above); learnRouted asks the gate again and changes nothing.
+            const saved = await plur.learnRouted(statement, {
               type: type as any,
               // No resolvable session → no session default; through the
               // server, the workspace's answer.
@@ -4757,6 +4780,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           engram_results,
           ...(unsaved.length ? { unsaved } : {}),
           ...(engrams_failed.length ? { engrams_failed } : {}),
+          ...(gateWarnings.length ? { warnings: gateWarnings } : {}),
           episode_id: episode?.id ?? null,
           total_engrams: status.engram_count,
           ...(checkpoint_hash !== undefined ? { checkpoint_hash } : {}),

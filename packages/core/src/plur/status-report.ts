@@ -4,6 +4,7 @@ import { queryTimeline } from '../episodes.js'
 import { normalizeIsoDate } from '../expiry.js'
 import { countInjectionEvents, generateEventId, readHistoryForEngram } from '../history.js'
 import { Plur } from '../index.js'
+import { refusalError } from '../write-gate.js'
 import { logger } from '../logger.js'
 import { type OutboxSummary } from '../outbox-health.js'
 import { listPacks } from '../packs.js'
@@ -133,6 +134,13 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
       throw new Error(`Rate limit: engram ${engramId} has been evolved ${recentEvolutions.length} times in the last 24h (max 3)`)
     }
 
+    // The failure text is kept in the timeline and in the history, so it goes
+    // through the write gate first: normalised, and refused when it holds a
+    // credential. Nothing has been written yet.
+    failureContext = this._admitWrite({
+      operation: 'timeline', caller: 'plur.reportFailure', fields: { summary: failureContext },
+    }).fields!.summary as string
+
     // Create failure episode
     const episode = this.capture(`Failure report for ${engramId}: ${failureContext}`, {
       tags: ['failure', 'procedure-evolution'],
@@ -149,6 +157,10 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
 
     // Try to evolve the procedure with LLM
     let evolved = false
+    // Set when the write gate refuses the rewritten text. The failure report
+    // is still linked below; then the refusal is thrown, so the caller learns
+    // why the procedure was not rewritten.
+    let refusal: Error | null = null
     if (llm) {
       try {
         const prompt = `You are improving a procedural memory based on a failure report.
@@ -159,8 +171,15 @@ ${recentEvolutions.length > 0 ? `\nPrevious revisions in last 24h: ${recentEvolu
 
 Generate an improved version of the procedure that prevents this failure. Return ONLY the improved procedure statement, nothing else.`
 
-        const improved = await llm(prompt)
-        if (improved && improved.trim().length > 0) {
+        const reply = await llm(prompt)
+        // The write gate judges the rewritten text like any other change of
+        // a memory's text. An extension's write hook attaches after it.
+        const admission = reply && reply.trim().length > 0
+          ? this.admitWrite({ operation: 'failure_report', caller: 'plur.reportFailure', statement: reply })
+          : null
+        if (admission && !admission.ok) refusal = refusalError(admission)
+        const improved = admission?.ok ? admission.statement! : ''
+        if (improved.length > 0) {
           const eventId = generateEventId()
           const now = this._now().toISOString()
 
@@ -180,7 +199,7 @@ Generate an improved version of the procedure that prevents this failure. Return
             const oldStatement = raw.statement
             const oldVersion = raw.engram_version ?? 1
 
-            raw.statement = improved.trim()
+            raw.statement = improved
             // The hash MUST follow the statement. `_hashDedup` matches on
             // `content_hash`, so an engram whose hash still describes its
             // PRE-evolution text becomes an attractor: a later write matching
@@ -190,7 +209,9 @@ Generate an improved version of the procedure that prevents this failure. Return
             // Leak guard: the LLM-improved statement can introduce
             // sensitive content. This is a local write, so demotion is coherent:
             // hold it back from the shared scope by demoting to local/private.
-            const localOffending = this._offendingHitsForScope(raw.statement, raw.scope ?? 'global')
+            const localOffending = this._admitWrite({
+              operation: 'failure_report', caller: 'plur.reportFailure', statement: improved, scope: raw.scope ?? 'global',
+            }).offending
             if (localOffending.length > 0) {
               const patterns = [...new Set(localOffending.map(h => h.pattern))].join(', ')
               logger.warning(
@@ -216,7 +237,7 @@ Generate an improved version of the procedure that prevents this failure. Return
               data: {
                 event_id: eventId,
                 old_statement: oldStatement,
-                new_statement: improved.trim(),
+                new_statement: improved,
                 old_version: oldVersion,
                 new_version: oldVersion + 1,
                 failure_context: failureContext,
@@ -241,7 +262,9 @@ Generate an improved version of the procedure that prevents this failure. Return
             // someone else's remote engram). If the improved statement carries
             // content this scope forbids, SKIP the push entirely and warn. Never
             // throw: reportFailure is a background flow and must not crash.
-            const remoteOffending = this._offendingHitsForScope(improved.trim(), entry.scope)
+            const remoteOffending = this._admitWrite({
+              operation: 'failure_report', caller: 'plur.reportFailure', statement: improved, scope: entry.scope,
+            }).offending
             if (remoteOffending.length > 0) {
               const patterns = [...new Set(remoteOffending.map(h => h.pattern))].join(', ')
               logger.warning(
@@ -256,7 +279,7 @@ Generate an improved version of the procedure that prevents this failure. Return
             // The team store's host may also hold personal rows under the same token:
             // act on a bare id only when its row there is in a team scope.
             if (this._remoteOnly && !(await this._remoteRowOwnedByTeam(driver, this._stripRemotePrefix(engramId, entry.scope)))) continue
-            const patched = await driver.patch(serverId, { statement: improved.trim() })
+            const patched = await driver.patch(serverId, { statement: improved })
             if (patched) {
               this._appendHistory({
                 event: 'procedure_evolved',
@@ -265,7 +288,7 @@ Generate an improved version of the procedure that prevents this failure. Return
                 data: {
                   event_id: eventId,
                   old_statement: engram.statement,
-                  new_statement: improved.trim(),
+                  new_statement: improved,
                   old_version: (engram as any).engram_version ?? 1,
                   new_version: ((engram as any).engram_version ?? 1) + 1,
                   failure_context: failureContext,
@@ -326,6 +349,8 @@ Generate an improved version of the procedure that prevents this failure. Return
         await this._syncIndex()
       }
     })
+
+    if (refusal) throw refusal
 
     const updated = await this.getById(engramId)
     return { engram: updated ?? engram, episode, evolved }

@@ -910,6 +910,8 @@ export interface ConsolidateApplyOptions {
 export type ConsolidateSkipReason =
   | 'already_applied' | 'not_decided' | 'split' | 'needs_approval' | 'drifted'
   | 'sensitive' | 'polarity_changed' | 'not_local' | 'limit'
+  /** The write gate refused the merged statement (empty after normalising, or over the size limit); `detail` says why. */
+  | 'refused'
 
 export interface ConsolidateApplyResult {
   plan_id: string

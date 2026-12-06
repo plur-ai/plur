@@ -86,6 +86,13 @@ export interface LearnAsyncDeps {
    */
   offendingHitsForScope: (statement: string, scope: string) => SecretMatch[]
   /**
+   * The write gate, asked before anything else looks at the statement: the
+   * normalised statement and context, or a thrown refusal. The duplicate
+   * check (and any model it asks) then only sees text that may be stored.
+   * Absent for a caller constructing deps by hand: `learn` still asks it.
+   */
+  admit?: (statement: string, context?: LearnAsyncContext) => { statement: string; context: LearnAsyncContext | undefined }
+  /**
    * True when a save to `scope` is sent to a server (a writable url store
    * serves it). An unscoped save never inherits such a scope from a dedup
    * target. Absent: no scope is treated as server-backed.
@@ -374,6 +381,10 @@ export async function learnAsync(
   context?: LearnAsyncContext,
   opts: LearnAsyncOptions = {},
 ): Promise<LearnAsyncResult> {
+  // Step 0: the write gate. A refused statement goes no further: not to the
+  // hash lookup, not to the similarity search, not into a model's prompt.
+  if (deps.admit) ({ statement, context } = deps.admit(statement, context))
+
   // Step 1: Content hash fast-path (scope-aware)
   const hashMatch = await deps.hashDedup(statement, context?.scope)
   if (hashMatch) {

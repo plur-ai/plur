@@ -3,7 +3,6 @@ import { computeContentHash, isHashable } from '../content-hash.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
-import { collapseLineTerminators } from '../sanitize.js'
 import type { ScopeRoutingConfig } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { MeasuredUnderSchema, type MeasuredUnder } from '../schemas/engram.js'
@@ -12,7 +11,8 @@ import { decideAutoRoute, rankScopes, SCOPE_MATCH_THRESHOLD, type AutoRouteDecis
 import { isSharedScope } from '../scope-util.js'
 import { operatorScopeProblem } from '../scope-target.js'
 import type { SecretMatch } from '../secrets.js'
-import { detectPromptInjection, detectSecrets, detectSensitive, SCAN_TRUNCATED, sensitivityCategory } from '../secrets.js'
+import { detectSensitive, SCAN_TRUNCATED, sensitivityCategory } from '../secrets.js'
+import { admitWrite, refusalError, type WriteAdmission, type WriteAdmitted, type WriteChange, type WriteRequest } from '../write-gate.js'
 import type {
     LearnContext
 } from '../types.js'
@@ -158,16 +158,32 @@ export interface ScopeGuardsMethods {
   _validatedMeasuredUnder(context: LearnContext | undefined): MeasuredUnder | undefined
 
   /**
-   * The input gate every learn path runs before touching a store: non-empty
-   * statement with line terminators collapsed (no forged prompt boundaries);
-   * known engram type, checked BEFORE the secret scan; and, unless
-   * `config.allow_secrets`, no secret in the statement or any field listed in
-   * `LEARN_CONTEXT_FIELD_ROLES`. Both `learn()` and `learnRouted()` call it —
-   * learnRouted's remote route never enters learn(). Idempotent. Returns the
-   * sanitised statement, which every downstream gate and the content hash must see.
+   * Ask the write gate (`write-gate.ts`) about a write without making it:
+   * the normalised text and what was repaired, or why it is refused. Reads
+   * the current `allow_secrets` and the scope's sensitivity policy. An
+   * importer's dry run and a tool's "check everything first" loop use it, so
+   * what they predict is what the save then does.
+   */
+  admitWrite(request: WriteRequest): WriteAdmission
+
+  /**
+   * The write gate for a path that is about to store: {@link admitWrite},
+   * throwing the refusal. Every way of saving calls this (or `learn`, which
+   * does) before it touches a store. Extension write hooks attach right after
+   * this call, so a hook sees normalised text.
    */
   /** @internal */
-  _validateLearnInput(fn: 'learn' | 'learnRouted', statement: string, context?: LearnContext): string
+  _admitWrite(request: WriteRequest): WriteAdmitted
+
+  /**
+   * The input check both `learn()` and `learnRouted()` run before touching a
+   * store (learnRouted's remote route never enters learn()): the shape of the
+   * context (a known type, a valid pin tier and priority), then the write
+   * gate. Idempotent. Returns the normalised statement and context, which
+   * every later step and the content hash see, and what the gate repaired.
+   */
+  /** @internal */
+  _validateLearnInput(fn: 'learn' | 'learnRouted', statement: string, context?: LearnContext): { statement: string; context: LearnContext | undefined; changes: WriteChange[] }
 
   /** learn()'s delegation test — the capability SET, see learn(). */
   /** @internal */
@@ -567,11 +583,21 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     return parsed.data
   },
 
-  _validateLearnInput(fn: 'learn' | 'learnRouted', statement: string, context?: LearnContext): string {
-    if (typeof statement !== 'string' || statement.length === 0) {
-      throw new TypeError(`plur.${fn}: statement must be a non-empty string, got ${typeof statement}`)
-    }
-    statement = collapseLineTerminators(statement)
+  admitWrite(request: WriteRequest): WriteAdmission {
+    this.reloadConfigIfChanged()
+    return admitWrite(request, {
+      allowSecrets: this.config.allow_secrets === true,
+      offendingForScope: (text, scope) => this._offendingHitsForScope(text, scope),
+    })
+  },
+
+  _admitWrite(request: WriteRequest): WriteAdmitted {
+    const admission = this.admitWrite(request)
+    if (!admission.ok) throw refusalError(admission)
+    return admission
+  },
+
+  _validateLearnInput(fn: 'learn' | 'learnRouted', statement: string, context?: LearnContext): { statement: string; context: LearnContext | undefined; changes: WriteChange[] } {
     if (context?.type !== undefined && !VALID_ENGRAM_TYPES.has(context.type)) {
       throw new TypeError(
         `plur.${fn}: invalid type '${context.type}'. Must be one of: behavioral, terminological, procedural, architectural`
@@ -601,33 +627,27 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     if (context?.pinned === true && this._pinDecisionFor(context.actor) === 'deny') {
       throw new PinDeniedError(null, 'learn')
     }
-    if (!this.config.allow_secrets) {
-      // Scan the statement AND every caller-supplied content field. The field
-      // set comes from ONE table, `LEARN_CONTEXT_FIELD_ROLES`, checked against
-      // `LearnContext` by the compiler, so no field goes unscanned.
-      // Shared/remote writes are additionally policy-scanned by
-      // _guardSensitiveScope below.
-      const secrets = detectSecrets(this._hardScanText(statement, learnContextContent(context)))
-      if (secrets.length > 0) {
-        throw new Error(`Secret detected in statement or context: ${secrets[0].pattern}. Use config.allow_secrets to override.`)
-      }
+    // The write gate: normalise, then refuse an empty or over-long statement
+    // and a credential in the statement or in any content field. The field
+    // set comes from ONE table, `LEARN_CONTEXT_FIELD_ROLES`, checked against
+    // `LearnContext` by the compiler. Instruction-override text is refused
+    // for an auto-harvested write only (`claim_class: 'inferred'`, set by
+    // every automatic harvester and by no human `plur_learn`). The scope is
+    // not known yet, so the sensitivity step runs in `_guardSensitiveScope`.
+    const content = learnContextContent(context)
+    const admitted = this._admitWrite({
+      operation: 'learn',
+      caller: `plur.${fn}`,
+      statement,
+      fields: content,
+      inferred: context?.claim_class === 'inferred',
+    })
+    return {
+      statement: admitted.statement!,
+      // A new object only when the gate repaired a field.
+      context: admitted.fields !== content && context ? { ...context, ...(admitted.fields as Partial<LearnContext>) } : context,
+      changes: admitted.changes,
     }
-    // Prompt-injection check for auto-harvested writes: text an agent merely
-    // READ can carry attacker-authored content. Gate on `claim_class: 'inferred'`
-    // (set by every automatic harvester, never by a human `plur_learn`), not on
-    // free-text `source`, so human writes are untouched. Refuse rather than
-    // quarantine, like the secret check: there is no review queue for engram
-    // writes, and a genuine user statement can be written as `asserted`.
-    if (context?.claim_class === 'inferred') {
-      const injections = detectPromptInjection(this._hardScanText(statement, learnContextContent(context)))
-      if (injections.length > 0) {
-        throw new Error(
-          `Prompt injection pattern detected in an auto-harvested (claim_class: 'inferred') statement or context: `
-          + `${injections[0].pattern}. Refusing the write.`,
-        )
-      }
-    }
-    return statement
   },
 
   _learnCanDelegate(): boolean {

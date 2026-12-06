@@ -6,6 +6,7 @@ import { buildTemporal, resolveValidity, type ResolvedValidity } from '../expiry
 import { searchTextFrom } from '../fts.js'
 import { type GitScopeOutcome } from '../git-origin.js'
 import { Plur } from '../index.js'
+import { learnContextContent } from '../content-fields.js'
 import { isHardPinned } from '../inject.js'
 import { logger } from '../logger.js'
 import { classifyOutboxFailure } from '../outbox-health.js'
@@ -121,7 +122,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
   async learn(statement: string, context?: LearnContext): Promise<Engram> {
     this._assertWritable()
     context = this._withRuntimeAttribution(context)
-    statement = this._validateLearnInput('learn', statement, context)
+    // The write gate runs first; an extension's write hook attaches after it and sees normalised text.
+    ;({ statement, context } = this._validateLearnInput('learn', statement, context))
     const guarded = await this._guardSensitiveScope(statement, context)
     this._refuseScopeConflict(guarded.scope)
     context = guarded.context
@@ -601,7 +603,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     }
     this._assertWritable()
     context = this._withRuntimeAttribution(context)
-    statement = this._validateLearnInput('learnRouted', statement, context)
+    // The write gate runs first; an extension's write hook attaches after it and sees normalised text.
+    ;({ statement, context } = this._validateLearnInput('learnRouted', statement, context))
     const guarded = await this._guardSensitiveScope(statement, context)
     const scope = guarded.scope
     this._refuseScopeConflict(scope)
@@ -1150,6 +1153,17 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       recordLlmFailure: () => this._recordLlmFailure(),
       syncIndex: () => this._syncIndex(),
       offendingHitsForScope: (statement: string, scope: string) => this._offendingHitsForScope(statement, scope),
+      admit: (statement: string, context?: LearnAsyncContext) => {
+        const content = learnContextContent(context)
+        const admitted = this._admitWrite({
+          operation: 'learn', caller: 'plur.learnAsync', statement, fields: content,
+          inferred: context?.claim_class === 'inferred',
+        })
+        return {
+          statement: admitted.statement!,
+          context: admitted.fields !== content && context ? { ...context, ...(admitted.fields as Partial<LearnAsyncContext>) } : context,
+        }
+      },
       sendsToServer: (scope: string) => this._resolveRemoteStoreForScope(scope) !== null,
       // An UPDATE onto a locked memory waits in the review queue the
       // user already resolves (tension records, plur_tensions).

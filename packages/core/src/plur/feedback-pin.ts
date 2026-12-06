@@ -8,7 +8,7 @@ import { logger } from '../logger.js'
 import type { Engram } from '../schemas/engram.js'
 import { assertScopeNamesATarget, isLocalOnlyScope } from '../scope-target.js'
 import { isScopeWithin } from '../scope-util.js'
-import { detectPromptInjection, detectSecrets } from '../secrets.js'
+import { applyRepairedFields, refusalError, WriteRefusedError, type WriteAdmission } from '../write-gate.js'
 import { randomUUID } from 'crypto'
 import { computeRecordHash } from '../session-manifest.js'
 import { resolveScopeTarget, ScopeConflictError } from '../store-resolver.js'
@@ -51,13 +51,26 @@ export interface FeedbackPinMethods {
   _logInjectionOutcome(engramId: string, signal: 'positive' | 'negative' | 'neutral', source?: FeedbackSource): void
 
   /**
-   * Save extracted meta-engrams, skipping ids that already exist, behind the same
-   * scope-security guard as learn/updateEngram:
-   *  - HARD `detectSecrets`: a raw secret at a shared scope THROWS unless `config.allow_secrets`.
-   *  - SOFT `_offendingHitsForScope`: infra-sensitive content at a shared scope is DEMOTED
-   *    to local/private and stamped with `_demoted{from,to,patterns}`.
+   * Save extracted meta-engrams, skipping ids that already exist. Each one goes
+   * through the write gate like any other save:
+   *  - a credential in the statement or in any field THROWS unless `config.allow_secrets`;
+   *  - so does a statement that is empty after normalising or over the size limit;
+   *  - instruction-override text skips that one meta-engram (`injection_refused`);
+   *  - content the scope's sensitivity policy holds back is DEMOTED to
+   *    local/private and stamped with `_demoted{from,to,patterns}`.
    */
   saveMetaEngrams(metas: Engram[]): Promise<{ saved: number; skipped: number; injection_refused?: string[] }>
+
+  /**
+   * The write gate for an update of a row that is already stored. Only what
+   * the update changes is judged: a new statement is normalised and held to
+   * the empty and size rules, and a credential in the new statement or in any
+   * changed field refuses the update. A row whose text is untouched (a pin, a
+   * counter, a scope move) is not re-judged, so a memory stored before a rule
+   * existed can still be updated. Returns the row to store.
+   */
+  /** @internal */
+  _admitUpdate(updated: Engram, stored: Engram): Engram
 
   /**
    * Update an existing engram by ID. Returns true if it was found and written,
@@ -452,40 +465,42 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           skipped++
           continue
         }
-        // security audit 2026-11-06: model-inferred metas get learn()'s injection gate; a flagged one is skipped, not thrown
-        const injections = detectPromptInjection(this._hardScanText(meta.statement, this._engramContextFields(meta)))
-        if (injections.length > 0) {
-          logger.warning(
-            `[plur] meta-engram ${meta.id} skipped: prompt injection pattern (${injections[0].pattern}) in a model-inferred statement.`,
-          )
-          injectionRefused.push(meta.id)
-          skipped++
-          continue
+        // The write gate, on the whole meta memory (the statement and every
+        // other field) at its scope. A meta memory is model-inferred, so
+        // instruction-override text is refused too (security audit
+        // 2026-11-06): that one is skipped, not thrown. An extension's write
+        // hook attaches after this call and sees normalised text.
+        const scope = meta.scope ?? 'global'
+        const contextFields = this._engramContextFields(meta)
+        const admission = this.admitWrite({
+          operation: 'meta', caller: 'plur.saveMetaEngrams',
+          statement: meta.statement, fields: contextFields, scope, inferred: true,
+        })
+        if (!admission.ok) {
+          if (admission.code === 'injection') {
+            logger.warning(
+              `[plur] meta-engram ${meta.id} skipped: prompt injection pattern (${admission.pattern}) in a model-inferred statement.`,
+            )
+            injectionRefused.push(meta.id)
+            skipped++
+            continue
+          }
+          throw admission.code === 'credential'
+            ? new WriteRefusedError({
+              ...admission,
+              reason: `Secret detected in meta-engram ${meta.id}: ${admission.pattern}. Use config.allow_secrets to override.`,
+            })
+            : refusalError(admission)
         }
+        ;(meta as any).statement = admission.statement
+        applyRepairedFields(meta as unknown as Record<string, unknown>, contextFields, admission.fields)
         // Model-inferred, so marked as such (ClaimClassSchema 'inferred').
         if ((meta as any).claim_class === undefined) (meta as any).claim_class = 'inferred'
         pendingHard += await this._assertHardTierFits(meta, pendingHard)
-        // Guard each meta on the FULL content (statement + context
-        // fields) at its scope before persist. Do NOT call _guardExplicitUpdate
-        // (its warning text is the EXPLICIT-update path); inline the demotion
-        // shape here so the message is meta-specific.
-        const scope = meta.scope ?? 'global'
-        const contextFields = this._engramContextFields(meta)
-        const scanText = contextFields
-          ? `${meta.statement}\n${JSON.stringify(contextFields)}`
-          : meta.statement
-        // HARD secret check — mirror learn()/learnRouted.
-        if (!this.config.allow_secrets) {
-          const secrets = detectSecrets(scanText)
-          if (secrets.length > 0) {
-            throw new Error(
-              `Secret detected in meta-engram ${meta.id}: ${secrets[0].pattern}. ` +
-              `Use config.allow_secrets to override.`,
-            )
-          }
-        }
-        // SOFT infra demotion — mirror the explicit-update / learnAsync paths.
-        const hits = this._offendingHitsForScope(scanText, scope)
+        // What the scope's sensitivity policy holds back (the gate's last
+        // step): the meta memory is kept on this machine instead. The warning
+        // is meta-specific, so `_guardExplicitUpdate` is not used here.
+        const hits = admission.offending
         if (hits.length > 0) {
           const patterns = [...new Set(hits.map(h => h.pattern))].join(', ')
           logger.warning(
@@ -509,6 +524,25 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       }
       return { saved, skipped, ...(injectionRefused.length > 0 ? { injection_refused: injectionRefused } : {}) }
     })
+  },
+
+  _admitUpdate(updated: Engram, stored: Engram): Engram {
+    const before = stored as unknown as Record<string, unknown>
+    const textChanged = updated.statement !== stored.statement
+    const fields: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(updated as unknown as Record<string, unknown>)) {
+      if (key === 'statement' || value == null) continue
+      if (JSON.stringify(value) !== JSON.stringify(before[key])) fields[key] = value
+    }
+    if (!textChanged && Object.keys(fields).length === 0) return updated
+    const admitted = this._admitWrite({
+      operation: 'update',
+      caller: 'plur.updateEngram',
+      ...(textChanged ? { statement: updated.statement } : {}),
+      fields,
+    })
+    if (admitted.changes.length === 0) return updated
+    return { ...updated, ...admitted.fields, ...(textChanged ? { statement: admitted.statement! } : {}) } as Engram
   },
 
   async updateEngram(updated: Engram, options?: { actor?: PinActor }): Promise<boolean> {
@@ -584,6 +618,9 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           ?? (unchecked ? `remote scope "${unchecked.scope ?? unchecked.url}" could not be checked for an engram with this id` : null)
         if (twin) throw this._scopeMoveRefusal(updated, engrams[idx].scope, twin)
       }
+      // The write gate, before anything else reads the new text. An
+      // extension's write hook attaches after it and sees normalised text.
+      updated = this._admitUpdate(updated, engrams[idx])
       // Leak guard: local-resident → demote a sensitive update in place.
       // Scans context fields too, not just the statement.
       const demote = this._guardExplicitUpdate(updated.statement, updated.scope, false, this._engramContextFields(updated))
@@ -690,6 +727,14 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           const named = target && target.kind === 'remote' && target.writable ? target.entry : undefined
           return named ? writableRemotes.filter(e => e.url === named.url && e.scope === named.scope) : []
         })()
+    // The write gate. No local row to compare with, so the row is judged
+    // whole, as a change of text. Only the size rule is deferred: a row whose
+    // statement is unchanged on the server is not a text update (below).
+    const remoteGate: WriteAdmission | null = walk.length > 0
+      ? this.admitWrite({ operation: 'update', caller: 'plur.updateEngram', statement: updated.statement, fields: this._engramContextFields(updated) })
+      : null
+    if (remoteGate && !remoteGate.ok && remoteGate.code !== 'too_long') throw refusalError(remoteGate)
+    if (remoteGate?.ok && remoteGate.statement !== updated.statement) updated = { ...updated, statement: remoteGate.statement! }
     for (const entry of walk) {
       // Leak guard: remote-resident, explicit update → THROW on a
       // forbidden hit (no coherent demotion for a remote engram).
@@ -697,6 +742,13 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       this._guardExplicitUpdate(updated.statement, entry.scope, true, this._engramContextFields(updated))
       const serverId = this._stripRemotePrefix(updated.id, entry.scope)
       const driver = this._getRemoteDriver({ url: entry.url!, token: entry.token, scope: entry.scope })
+      if (remoteGate && !remoteGate.ok) {
+        // Over the size limit: allowed only when the server already holds
+        // exactly this statement, which makes the update a pin or a status
+        // change. Anything else, or a server that cannot say, is refused.
+        const held = await driver.getById(serverId).catch(() => null)
+        if (!held || (held as { statement?: unknown }).statement !== updated.statement) throw refusalError(remoteGate)
+      }
       // remote-only: the row the id names on this host must be in a team
       // scope; the host can also hold personal rows.
       if (this._activeBinding() && !(await this._remoteRowOwnedByTeam(driver, serverId))) continue
@@ -747,7 +799,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         }
       } catch (err) {
         // A pin refusal is the answer, never "try the next store" (S3).
-        if (serverId !== updated.id || err instanceof PinDeniedError) throw err
+        if (serverId !== updated.id || err instanceof PinDeniedError || err instanceof WriteRefusedError) throw err
         continue
       }
     }

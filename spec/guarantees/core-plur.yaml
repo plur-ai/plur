@@ -356,6 +356,15 @@ anchors:
     why: >-
       Explains that a revert always restores "not pinned" because a memory pinned before the call never reaches this
       branch; the re-pin rule itself is anchored on setPinned.
+  packages/core/src/plur/feedback-pin.ts#scope:
+    kind: guarantee
+    rule: >-
+      A meta memory goes through the write gate whole before it is saved: a credential or an over-long statement refuses
+      the batch, and instruction-override text skips that one meta memory.
+    tests:
+      - packages/core/test/write-gate-entry-points.test.ts
+      - "packages/core/test/write-gate.test.ts::a credential in the rationale or source is refused on each path that takes them"
+      - packages/core/test/meta-engram-injection-gate.test.ts
   packages/core/src/plur/feedback-pin.ts#scopedEntry:
     kind: guarantee
     rule: >-
@@ -1058,11 +1067,14 @@ anchors:
       Rating a pack memory that is not found never claims absence when a store could not be reached; the message names
       the unreached store.
     none: no test rates a missing pack id with an unreachable store
-  packages/core/src/plur/maintenance.ts#maintenanceMethods.ingest:
+  packages/core/src/plur/maintenance.ts#admission:
     kind: guarantee
-    rule: Ingest drops harvested text that carries a prompt injection, even from extract-only previews.
+    rule: >-
+      Ingest asks the write gate about every candidate: harvested text that carries a prompt injection or a credential
+      is dropped, even from extract-only previews, and a candidate over the size limit is an error the caller sees.
     tests:
       - packages/core/test/ingest-injection-gate.test.ts::drops injection text and stamps saved rows inferred
+      - packages/core/test/write-gate-entry-points.test.ts
   packages/core/src/plur/maintenance.ts#primary:
     kind: guarantee
     rule: A write never waits for the background embedding pass it starts.
@@ -1524,6 +1536,16 @@ anchors:
       - >-
         packages/core/test/user-scope-remote-recall.test.ts::an auto-routed write to a path-backed personal store is not
         redirected to its url case twin (N1)
+  packages/core/src/plur/scope-guards.ts#content:
+    kind: guarantee
+    rule: >-
+      learn and learnRouted pass the statement and every content field through the write gate before touching a store:
+      an empty or over-long statement and a credential in any field are refused, and instruction-override text is
+      refused for an auto-harvested save only.
+    tests:
+      - "packages/core/test/write-gate.test.ts::refuses a statement that is empty after normalising, instead of writing a row the loader quarantines"
+      - "packages/core/test/write-gate.test.ts::a credential in the rationale or source is refused on each path that takes them"
+      - packages/core/test/plur.test.ts::rejects an injection pattern in the statement when claim_class is inferred
   packages/core/src/plur/scope-guards.ts#decision:
     kind: guarantee
     rule: >-
@@ -1550,9 +1572,9 @@ anchors:
   packages/core/src/plur/scope-guards.ts#ScopeGuardsMethods:
     kind: guarantee
     rule: >-
-      Every save passes one input gate before touching a store (line breaks collapsed, known type, no secret in any
-      content field unless allowed), and content going to a shared or remote-backed scope is checked against that
-      scope's sensitivity policy.
+      Every save passes the write gate before touching a store (text normalised and a statement kept to one line, a
+      statement that is empty or over 4,096 bytes refused, no secret in any content field unless allowed), and content
+      going to a shared or remote-backed scope is checked against that scope's sensitivity policy.
     lean:
       - PlurSpec/WritePath.lean:no_offending_egress
     tests:
@@ -1560,6 +1582,7 @@ anchors:
       - >-
         packages/core/test/route-unscoped.test.ts::an EXPLICIT shared scope with sensitive content is still DEMOTED to
         local (guard unchanged)
+      - packages/core/test/write-gate-entry-points.test.ts
   packages/core/src/plur/scope-guards.ts#scopeGuardsMethods._guardSensitiveScope:
     kind: guarantee
     rule: >-
@@ -1621,6 +1644,13 @@ anchors:
     tests:
       - packages/core/test/route-unscoped.test.ts::excludes a readonly URL-based store from auto-route targets
       - packages/core/test/route-unscoped.test.ts::excludes a readonly PATH-based store from auto-route targets (MED-12)
+  packages/core/src/plur/status-report.ts#refusal:
+    kind: guarantee
+    rule: >-
+      When the write gate refuses the text a model rewrote, the stored procedure is left as it was, the failure report
+      is still linked to it, and the refusal is thrown so the caller learns why nothing was rewritten.
+    tests:
+      - "packages/core/test/write-gate.test.ts::reportFailure: a rewritten text holding a credential is refused, the stored text is unchanged, the report is still linked"
   packages/core/src/plur/status-report.ts#remoteOffending:
     kind: guarantee
     rule: >-
@@ -1884,6 +1914,15 @@ anchors:
       answer, never "try the next store".
     tests:
       - packages/core/test/pin-policy.test.ts
+  packages/core/src/plur/feedback-pin.ts#held:
+    kind: guarantee
+    rule: >-
+      An update of a row on a remote store whose statement is over the size limit goes through only when the server
+      already holds exactly that statement (a pin or a status change); a changed text, or a server that cannot say, is
+      refused.
+    tests:
+      - "packages/core/test/write-gate.test.ts::an empty or over-long new statement is refused before the server is asked to change anything"
+      - "packages/core/test/write-gate.test.ts::a row whose long statement the server already holds can still be pinned: that is not a change of text"
   packages/core/src/plur/feedback-pin.ts#localResult:
     kind: guarantee
     rule: already pinned is not a new pin and is never restricted.

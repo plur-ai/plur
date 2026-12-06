@@ -195,8 +195,12 @@ export function planPinApply(
   opts?: {
     limit?: number
     now?: string
-    /** True when a short form would carry a secret or text the row's scope may not hold; that item is refused. */
-    sensitive?: (text: string, scope: string) => boolean
+    /**
+     * The write gate for a short form about to replace a statement: the
+     * normalised text, or why it is refused (empty, too long, a credential,
+     * text the row's scope may not hold).
+     */
+    admit?: (text: string, scope: string) => { statement: string } | { refused: string }
   },
 ): Array<PinApplyOutcome & { row?: Engram }> {
   const limit = opts?.limit ?? Infinity
@@ -222,8 +226,12 @@ export function planPinApply(
       continue
     }
     // shorten
-    // One line, as every write path stores a statement (S8).
-    const short = collapseLineTerminators(item.short_form ?? '').trim()
+    // The proposal file is editable: a short form is judged like any save
+    // (S8). One line, as every write path stores a statement.
+    const gate = opts?.admit && typeof item.short_form === 'string' && item.short_form.length > 0
+      ? opts.admit(item.short_form, e.scope)
+      : undefined
+    const short = gate && 'statement' in gate ? gate.statement : gate ? '' : collapseLineTerminators(item.short_form ?? '').trim()
     if (e.statement === short && original === item.statement) { out.push({ id: item.id, action: 'shorten', status: 'skipped', detail: 'already shortened' }); continue }
     if (e.statement !== item.statement) { out.push({ id: item.id, action: 'shorten', status: 'skipped', detail: 'statement changed since the audit' }); continue }
     if (e.pinned !== true) { out.push({ id: item.id, action: 'shorten', status: 'skipped', detail: 'no longer pinned' }); continue }
@@ -233,11 +241,8 @@ export function planPinApply(
       out.push({ id: item.id, action: 'shorten', status: 'refused', detail: 'a short form for a prohibition needs "approved": true on this item (read the diff first)' })
       continue
     }
+    if (gate && 'refused' in gate) { out.push({ id: item.id, action: 'shorten', status: 'refused', detail: gate.refused }); continue }
     if (!short) { out.push({ id: item.id, action: 'shorten', status: 'refused', detail: 'empty short form' }); continue }
-    if (opts?.sensitive?.(short, e.scope)) {
-      out.push({ id: item.id, action: 'shorten', status: 'refused', detail: 'the short form would carry a secret or sensitive text this scope may not hold' })
-      continue
-    }
     if (applied >= limit) { out.push({ id: item.id, action: 'shorten', status: 'skipped', detail: 'over --limit' }); continue }
     const row = {
       ...e,
