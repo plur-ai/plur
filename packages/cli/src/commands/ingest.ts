@@ -1,4 +1,5 @@
-import { extractUserFacts, type ConversationTurn, type Plur } from '@plur-ai/core'
+import { join } from 'path'
+import { loadConfig, extractUserFacts, type ConversationTurn, type Plur } from '@plur-ai/core'
 import { missingLlmMessage, resolveLlmOrExit } from '../lib/llm-bridge.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
@@ -15,7 +16,7 @@ function turnsOf(content: string): ConversationTurn[] {
 
 /** `--session`: save the lasting facts about the user, through the CLI's model bridge. */
 async function ingestUserFacts(plur: Plur, flags: GlobalFlags, content: string, opts: { session: string; scope?: string; llmCmd?: string; extractOnly: boolean }): Promise<void> {
-  if (plur.config.user_facts !== true) exit(1, 'Saving facts about you from a conversation is off. To turn it on, set user_facts: true in config.yaml.')
+  if (loadConfig(join(plur.storageRoot, 'config.yaml')).user_facts !== true) exit(1, 'Saving facts about you from a conversation is off. To turn it on, set user_facts: true in config.yaml.')
   const bridge = resolveLlmOrExit({ llmCmd: opts.llmCmd })
   if (!bridge) return exit(1, missingLlmMessage('plur ingest --session'))
   const turns = turnsOf(content)
