@@ -4269,7 +4269,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           // On fresh install, suggest hook setup for reliable injection
           // Neither a remote-only folder nor the Desktop extension is what the hooks are for.
           setup_hint: isFreshInstall && !remoteOnly && plur.remedyHost !== 'claude-desktop'
-            ? 'IMPORTANT: For reliable memory injection, ask the user to run: npx @plur-ai/plur init — this installs Claude Code hooks that automatically inject engrams at conversation start and after context compaction. Without hooks, memory injection depends on you remembering to call plur_session_start.'
+            ? 'IMPORTANT: For reliable memory injection, ask the user to run: npx @plur-ai/cli init — this installs Claude Code hooks that automatically inject engrams at conversation start and after context compaction. Without hooks, memory injection depends on you remembering to call plur_session_start.'
             : undefined,
           // Outbox flush results
           ...(outbox_result && (outbox_result.flushed > 0 || outbox_result.failed > 0) ? {

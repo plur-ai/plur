@@ -47,7 +47,7 @@ describe('Session & store tools', () => {
     expect(result.store_stats.engram_count).toBe(0)
     expect(result.guide).toContain('0 engrams')
     expect(result.follow_up).toContain('fresh store')
-    expect(result.setup_hint).toContain('npx @plur-ai/plur init')
+    expect(result.setup_hint).toContain('npx @plur-ai/cli init')
   })
 
   // Changed with the owner's approval (2026-11-22) when unified injection
