@@ -165,20 +165,39 @@ export function correctAlso(write: QueuedWrite, ids: string[], url: string): voi
   write.corrects = { ids: [...new Set([...known, ...ids])], url }
 }
 
+/** What the server answered a send with. */
+export interface SentCopy {
+  url: string
+  scope: string
+  id: string | undefined
+  key: string | undefined
+  /** It named a memory it already had, without saying that this key stored it. */
+  maybeTheirs: boolean
+}
+
+/** The pending deletion of a copy the server stored for a send that was cancelled meanwhile. */
+export function retireTarget(sent: SentCopy): { target_url: string; target_scope: string; server_id: string; verify_key?: string } {
+  return { target_url: sent.url, target_scope: sent.scope, server_id: sent.id ?? '', ...(sent.maybeTheirs ? { verify_key: sent.key ?? '' } : {}) }
+}
+
 /**
  * The server stored a version of this row that has been edited since. When the
  * row is still bound for that server and scope, the edit becomes its
  * correction. False: the delivery was cancelled or moved, and the caller
  * retires the stored copy.
  */
-export function correctsDelivered(row: Engram, sent: { url: string; scope: string; id: string | undefined; key: string | undefined }): boolean {
+export function correctsDelivered(row: Engram, sent: SentCopy): boolean {
   const write = (row as { structured_data?: { _outbox?: QueuedWrite } }).structured_data?._outbox
   if (!write || !sent.id || row.status === 'retired' || write.target_scope !== sent.scope || !sameServer(write.target_url, sent.url)) return false
-  correctAlso(write, [sent.id], sent.url)
-  // The version just stored is settled; older ones are not.
-  const open = (write.unsettled ?? []).filter(u => u.key !== sent.key)
-  if (open.length > 0) write.unsettled = open
-  else delete write.unsettled
+  // A memory the server already had may be a teammate's: the sent version stays
+  // unsettled, and the next flush looks its key up.
+  if (!sent.maybeTheirs) {
+    correctAlso(write, [sent.id], sent.url)
+    // The version just stored is settled; older ones are not.
+    const open = (write.unsettled ?? []).filter(u => u.key !== sent.key)
+    if (open.length > 0) write.unsettled = open
+    else delete write.unsettled
+  }
   delete write.body
   return true
 }
@@ -188,10 +207,10 @@ export function correctsDelivered(row: Engram, sent: { url: string; scope: strin
  * held in the queue under a new key, and the copy the server just stored is
  * queued for retirement. False: not marked.
  */
-export function holdsMarkedRow(row: Engram, sent: { url: string; scope: string; id: string | undefined }, at: string): boolean {
+export function holdsMarkedRow(row: Engram, sent: SentCopy, at: string): boolean {
   const sd = (row as { structured_data?: { _outbox?: QueuedWrite; _retireRemote?: unknown } }).structured_data
   if (!isStoredPrivate(row) || !sd?._outbox || !sent.id) return false
   sd._outbox = reviseWrite(sd._outbox, true)
-  sd._retireRemote ??= { target_url: sent.url, target_scope: sent.scope, server_id: sent.id, queued_at: at, last_attempt: '', attempt_count: 0, last_error: '' }
+  sd._retireRemote ??= { ...retireTarget(sent), queued_at: at, last_attempt: '', attempt_count: 0, last_error: '' }
   return true
 }

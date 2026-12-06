@@ -1209,7 +1209,7 @@ export class RemoteStore {
     engram: Engram,
     /** `body`: the body already built for this key; sent as it is. */
     opts?: { signal?: AbortSignal; idempotencyKey?: string; body?: string },
-  ): Promise<{ id: string; review_required?: true; deduplicated?: true }> {
+  ): Promise<{ id: string; review_required?: true; deduplicated?: true; by_key?: true }> {
     // The last gate before the wire: an engram that says `private` is never
     // POSTed. Every caller already keeps such a row back (learn, learnRouted,
     // upload, rescope, the outbox flush) or removes the mark on the user's
@@ -1234,7 +1234,7 @@ export class RemoteStore {
     // The key was used before, and the server names what it stored under it.
     if (r.status === 409 && idempotencyKey && r.errorId) {
       this.cache = null
-      return { id: r.errorId, deduplicated: true }
+      return { id: r.errorId, deduplicated: true, by_key: true }
     }
     if (!r.ok) throw new RemoteHttpError(r.status, `Remote store append failed: ${r.status} ${r.text}`, r.code)
     const data = (r.json ?? {}) as { id?: unknown; review_required?: unknown; deduplicated?: unknown }

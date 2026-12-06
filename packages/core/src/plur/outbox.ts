@@ -7,7 +7,7 @@ import { logger } from '../logger.js'
 import { classifyOutboxFailure, credentialChanged, NEEDS_ACTION_RETRY_MS, OUTBOX_CLAIM_ERROR_PREFIX, recordedFailureKind, summarizeOutbox, type OutboxState, type OutboxSummary } from '../outbox-health.js'
 import { orderBySupersedes } from '../outbox-order.js'
 import { outboxFileProblem } from '../outbox-store.js'
-import { addressCorrected, sameServerCorrected, correctAlso, correctsDelivered, freezeBody, frozenBody, holdsMarkedRow, needsSendMark, recordAttempt, reviseWrite, sameServer, type QueuedWrite, type WireEdges } from '../outbox-write.js'
+import { addressCorrected, sameServerCorrected, correctAlso, correctsDelivered, freezeBody, frozenBody, holdsMarkedRow, needsSendMark, recordAttempt, retireTarget, reviseWrite, sameServer, type QueuedWrite, type WireEdges } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
@@ -945,7 +945,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       if (r.skip === 'failed') failed++
       else skipped++
     }
-    type RetireEntry = { target_url: string; target_scope: string; server_id: string; queued_at: string; last_attempt: string; attempt_count: number; last_error: string } & FailureRecord
+    type RetireEntry = { target_url: string; target_scope: string; server_id: string; verify_key?: string; queued_at: string; last_attempt: string; attempt_count: number; last_error: string } & FailureRecord
     const retireStoreFor = (entry: RetireEntry): StoreEntry | undefined => (this.config.stores ?? []).find(
       s => s.url && s.scope === entry.target_scope && sameServerCorrected(entry.target_url, s.url),
     )
@@ -1092,6 +1092,13 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       }
       const driver = this._getRemoteDriver({ url: storeEntry.url!, token: storeEntry.token, scope: storeEntry.scope })
       try {
+        // The server had this memory already. Only its key shows it is ours to retire.
+        if (entry.verify_key !== undefined && !(await driver.findWrites([{ key: entry.verify_key, text: '' }])).ours.includes(entry.server_id)) {
+          retireOutcome.set(row.id, { serverId: entry.server_id, next: undefined })
+          expired_warnings.push(`${row.id}: ${entry.server_id} on "${entry.target_scope}" has the same text, but the server does not show that it came from here, so it was not retired. If it is yours, retire it there.`)
+          metadataDirty = true
+          continue
+        }
         await driver.removeIdempotent(entry.server_id)
         retireOutcome.set(row.id, { serverId: entry.server_id, next: undefined })
         flushed++
@@ -1113,6 +1120,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     }
     /** Where each pushed id went, for queuing a retire if it was cancelled meanwhile. */
     const pushedTo = new Map<string, { url: string; scope: string }>()
+    /** Pushes the server answered with a memory it already had. */
+    const maybeTheirs = new Set<string>()
     // A configuration-only server replacement changes the endpoint, not the
     // queued write. Keep its admitted identity separate from the actual
     // receipt endpoint so acknowledgment cannot erase a newer queued write.
@@ -1351,6 +1360,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         pushedTo.set(engram.id, { url: storeEntry.url!, scope: outbox.target_scope })
         if (pushed?.id) {
           localToServer.set(engram.id, pushed.id)
+          if (pushed.deduplicated && !pushed.by_key) maybeTheirs.add(engram.id)
           persistedIdMap[engram.id] = { server_id: pushed.id, url: storeEntry.url!, at: Date.now() }
           // Also in the seen-on-server record: the id map
           // is capped and lives under cache/, so it can drop this evidence.
@@ -1432,14 +1442,15 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
             // original identity survives; cancellation, rescope and requeue
             // still preserve the fresh row and retire the actual remote copy.
             const admitted = admittedWrites.get(e.id)
-            if (dest && holdsMarkedRow(e, { ...dest, id: localToServer.get(e.id) }, retiredAt)) {
+            const serverId = localToServer.get(e.id)
+            const sent = dest && { ...dest, id: serverId, key: admitted?.key, maybeTheirs: maybeTheirs.has(e.id) }
+            if (sent && holdsMarkedRow(e, sent, retiredAt)) {
               expired_warnings.push(`${e.id}: marked private while its text was on the wire. The row stays on this machine, and the copy the server stored is queued for retirement (next flush).`)
               return true
             }
             if (admitted && e.scope === admitted.scope && Plur._stillQueuedFor(e, admitted)
               && (e as any).structured_data._outbox.idempotency_key === admitted.key) return false
-            const serverId = localToServer.get(e.id)
-            if (dest && correctsDelivered(e, { ...dest, id: serverId, key: admitted?.key })) {
+            if (sent && correctsDelivered(e, sent)) {
               expired_warnings.push(`${e.id}: edited while its push was in flight. The server stored the earlier version; the edit is queued as its correction.`)
               return true
             }
@@ -1447,7 +1458,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
             // Queue the accepted copy for retirement on the remote
             // (durable, on this kept row); the next flush DELETEs it.
             const queuedRetire = !!(serverId && dest)
-              && Plur._queueRetireRemote(e, { target_url: dest!.url, target_scope: dest!.scope, server_id: serverId! }, retiredAt)
+              && Plur._queueRetireRemote(e, retireTarget(sent!), retiredAt)
             expired_warnings.push(
               `${e.id}: delivery was ${retargeted ? 'retargeted to another store' : 'cancelled locally (forget/rescope)'} `
               + `while the push was in flight, but the remote accepted it${serverId ? ` as ${serverId}` : ''}. `

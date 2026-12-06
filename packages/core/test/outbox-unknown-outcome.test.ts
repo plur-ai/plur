@@ -163,3 +163,43 @@ describe('a write that cannot leave is reported', () => {
     expect((await plur.listOutbox())[0].state).toBe('needs_action')
   })
 })
+
+describe('the server answered with a memory it already had', () => {
+  /** A teammate already has this text: the server stores nothing and names theirs. */
+  const alreadyThere = (during: (id: string) => Promise<unknown>) => {
+    stub.seedEngram({ id: 'ENG-SRV-800', scope: SCOPE, status: 'active', data: { statement: 'A shared fact', idempotency_key: 'a-teammates-key' } })
+    const inner = stub as unknown as { handleRequest(q: any, r: any): void }
+    const handle = inner.handleRequest.bind(stub)
+    let first = true
+    inner.handleRequest = (q, r) => {
+      if (q.method !== 'POST' || !first) return handle(q, r)
+      first = false
+      void during(storeRows(root)[0].id).then(() => { r.writeHead(200); r.end(JSON.stringify({ id: 'ENG-SRV-800', deduplicated: true })) })
+    }
+  }
+  const queue = async () => {
+    stub.appendErrorResponse = { status: 503, body: 'down' }
+    await plur.learnRouted('A shared fact', { scope: SCOPE })
+    stub.appendErrorResponse = null
+  }
+
+  it('an edit made meanwhile does not replace it', async () => {
+    await queue()
+    alreadyThere(id => edit(id, 'My own version'))
+    await plur.flushOutbox({ force: true })
+    await plur.flushOutbox({ force: true })
+    expect(stub.lastAppendBody).toMatchObject({ statement: 'My own version' })
+    expect(stub.lastAppendBody).not.toHaveProperty('supersedes')
+  })
+
+  it.each(['forget', 'mark private'])('a %s made meanwhile does not retire it', async what => {
+    await queue()
+    alreadyThere(async id => what === 'forget' ? plur.forget(id, 'x', { scope: 'primary', force: true })
+      : plur.updateEngram({ ...(await plur.getById(id))!, visibility: 'private' }))
+    await plur.flushOutbox({ force: true })
+    const r = await plur.flushOutbox({ force: true })
+    expect(stub.deleteCalls).toBe(0)
+    expect(r.expired_warnings.join('\n')).toContain('ENG-SRV-800')
+    expect((await plur.listOutbox()).filter(e => e.kind === 'retire')).toEqual([])
+  })
+})

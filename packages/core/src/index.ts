@@ -1188,7 +1188,8 @@ export class Plur {
    */
   /** @internal */ static _queueRetireRemote(
     row: Engram,
-    target: { target_url: string; target_scope: string; server_id: string },
+    /** `verify_key`: retire it only if the server shows it was stored under this key. */
+    target: { target_url: string; target_scope: string; server_id: string; verify_key?: string },
     now: string,
   ): boolean {
     if (!target.server_id || !target.target_url) return false

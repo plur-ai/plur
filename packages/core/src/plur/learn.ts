@@ -406,8 +406,11 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
             // cancels the delivery while this POST is on the wire, the accepted
             // remote copy is queued for retirement by that id.
             let serverId: string | undefined
+            let maybeTheirs = false
             try {
-              ;({ id: serverId } = await remoteDriver.appendAndGetServerId(engram, { idempotencyKey: pushKey, body }))
+              const answer = await remoteDriver.appendAndGetServerId(engram, { idempotencyKey: pushKey, body })
+              serverId = answer.id
+              maybeTheirs = answer.deduplicated === true && !answer.by_key
               this._noteSeenOnServer([{ id: serverId, scope: engram.scope }])
               if (write) this._noteDelivered(engram.id, serverId, write.target_url)
               pushed = true
@@ -456,14 +459,14 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                 // but for a store that has not received it. Deleting the row in
                 // either case loses a decision; keep it and say so.
                 const pushedTarget = storeEntry ? { url: storeEntry.url!, scope } : undefined
-                if (idx !== -1 && pushedTarget && holdsMarkedRow(fresh[idx], { ...pushedTarget, id: serverId }, now)) {
+                if (idx !== -1 && pushedTarget && holdsMarkedRow(fresh[idx], { ...pushedTarget, id: serverId, key: pushKey, maybeTheirs }, now)) {
                   await this._updateEngrams(fresh, [fresh[idx]])
                   return
                 }
                 // Edited during the push: the edit stays queued, as a correction
                 // of the version the server just stored.
                 if (idx !== -1 && pushedTarget && (fresh[idx] as any).structured_data?._outbox?.idempotency_key !== pushKey
-                  && correctsDelivered(fresh[idx], { ...pushedTarget, id: serverId, key: pushKey })) {
+                  && correctsDelivered(fresh[idx], { ...pushedTarget, id: serverId, key: pushKey, maybeTheirs })) {
                   await this._updateEngrams(fresh, [fresh[idx]])
                   return
                 }
@@ -477,6 +480,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                         target_url: pushedTarget?.url ?? '',
                         target_scope: scope,
                         server_id: serverId,
+                        ...(maybeTheirs ? { verify_key: pushKey } : {}),
                       }, new Date().toISOString())
                     : false
                   if (queuedRetire) await this._updateEngrams(fresh, [fresh[idx]])
