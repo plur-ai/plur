@@ -17,6 +17,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows } from './queued-rows.js'
 
 const REMOTE = 'https://plur.example.com/sse'
 
@@ -47,10 +48,7 @@ describe('formal WritePath — routing pipeline and scope_source (candidate 3)',
   })
 
   const rowOf = (id: string): any => {
-    const p = join(dir, 'engrams.yaml')
-    if (!existsSync(p)) return undefined
-    const doc = yaml.load(readFileSync(p, 'utf8')) as { engrams?: any[] } | null
-    return (doc?.engrams ?? []).find(e => e.id === id)
+    return storeRows(dir).find(e => e.id === id)
   }
 
   it('Decision E1 (me-only): an unscoped write does NOT auto-route into a url-backed personal scope whose /me identity is unknown', async () => {

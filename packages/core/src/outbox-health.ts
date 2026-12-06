@@ -1,15 +1,19 @@
 /**
  * Outbox entry classification, so session start, status, doctor and `plur outbox` report a refused write in one line:
- *   - `retrying`     — network, 5xx, 429, timeout: the next flush may succeed.
- *   - `needs_action` — 401, 403, 404, 422, a scope write refusal, or no writable store: a person must act.
+ *   - `retrying`     — the next flush may succeed (no answer, 408/425/429, 5xx).
+ *   - `needs_action` — a person must act (any other 4xx, no writable store, or a write the server keeps failing on).
+ * Which failure means which is `FAILURE_POLICY` in remote-failure.ts; this file words it.
  * Pure: reads the recorded failure only. Ambiguous evidence → `retrying` (a false `needs_action` turns doctor red
  * and backs off an entry that may succeed).
  */
+import { FAILURE_POLICY, failureKindOfStatus, PER_WRITE_FAILURE_LIMIT, type FailureRecord, type RemoteFailureKind } from './remote-failure.js'
 
 export type OutboxState = 'retrying' | 'needs_action'
 
 /** HTTP statuses a retry cannot change. */
-export const NEEDS_ACTION_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 422])
+export const NEEDS_ACTION_STATUSES: ReadonlySet<number> = new Set(
+  Array.from({ length: 100 }, (_, i) => 400 + i).filter(s => FAILURE_POLICY[failureKindOfStatus(s)].state === 'needs_action'),
+)
 
 /**
  * How long an automatic flush waits before re-dialling a `needs_action`
@@ -24,7 +28,6 @@ export function credentialChanged(previous: string | undefined, current: string 
   return !!previous && !!current && previous !== current
 }
 
-/**
 /**
  * Text a server sends when it refuses a write to a scope outright. Matched only
  * when no status was recorded (older entries may lack one).
@@ -45,6 +48,19 @@ export function statusFromErrorText(text: string | undefined): number | undefine
 }
 
 /**
+ * The kind of failure a queue entry records: its status, else the kind stored
+ * for a failure without one. An entry from an older version may have neither;
+ * then the status this client wrote into its message, or a refusal's text.
+ */
+export function recordedFailureKind(entry: FailureRecord & { last_error?: string }): RemoteFailureKind | undefined {
+  const status = typeof entry.last_status === 'number' ? entry.last_status
+    : entry.last_failure === undefined ? statusFromErrorText(entry.last_error) : undefined
+  if (status !== undefined) return failureKindOfStatus(status)
+  if (typeof entry.last_failure === 'string' && entry.last_failure in FAILURE_POLICY) return entry.last_failure
+  return REFUSAL_TEXT.test(entry.last_error ?? '') ? 'forbidden' : undefined
+}
+
+/**
  * Where the user acts on a queued write: a terminal (the default), or the
  * Claude Desktop extension, whose user has its settings and a restart, not
  * terminal commands (#1977).
@@ -56,6 +72,10 @@ export interface OutboxFailureInput {
   host?: RemedyHost
   /** HTTP status of the last failed push, when one was recorded. */
   last_status?: number
+  /** Kind of the last failed push, when it got no status. */
+  last_failure?: RemoteFailureKind
+  /** Failures in a row that point at this write's own content. */
+  write_failures?: number
   /** Message of the last failed push. */
   last_error?: string
   /** False when config has no writable url store for the entry's scope. */
@@ -80,6 +100,9 @@ export interface OutboxVerdict {
  */
 export const OUTBOX_CLAIM_ERROR_PREFIX = 'push claim could not be recorded: '
 
+/** The message of a token whose `token_env` variable is unset; names the variable. */
+const TOKEN_ENV_UNSET = /environment variable (\S+), which is unset or empty/
+
 export function classifyOutboxFailure(input: OutboxFailureInput): OutboxVerdict {
   const v = classifyForTerminal(input)
   return input.host === 'claude-desktop' ? forClaudeDesktop(input, v) : v
@@ -93,14 +116,16 @@ export function classifyOutboxFailure(input: OutboxFailureInput): OutboxVerdict 
 function forClaudeDesktop(input: OutboxFailureInput, v: OutboxVerdict): OutboxVerdict {
   if (v.state !== 'needs_action') return v
   const scope = input.scope ?? '<scope>'
-  const status = typeof input.last_status === 'number' ? input.last_status : statusFromErrorText(input.last_error)
+  const kind = recordedFailureKind(input)
   const settings = "the PLUR extension's settings in Claude Desktop"
   const sends = 'then restart Claude Desktop; the next session start sends it'
   let next: string | undefined
-  if (input.has_store === false || status === 404) next = `check the server address in ${settings}, ${sends}`
-  else if (status === 401) next = `put a working key in ${settings}, ${sends}`
-  else if (status === 403 || (status === undefined && REFUSAL_TEXT.test(input.last_error ?? ''))) next = `ask the server's admin for write access to ${scope}, ${sends}`
-  else if (status === 422) next = 'read the error with the plur_outbox tool, and retire the write with plur_forget'
+  if (input.has_store === false || kind === 'not_found') next = `check the server address in ${settings}, ${sends}`
+  else if (TOKEN_ENV_UNSET.test(input.last_error ?? '')) next = v.next_step?.replace(/,? then `plur outbox --flush`/g, `, ${sends}`)
+  else if (kind === 'auth') next = `put a working key in ${settings}, ${sends}`
+  else if (kind === 'local') next = `check the key and the server address in ${settings}, ${sends}`
+  else if (kind === 'forbidden') next = `ask the server's admin for write access to ${scope}, ${sends}`
+  else if (kind !== undefined) next = 'read the error with the plur_outbox tool, and retire the write with plur_forget'
   else next = v.next_step?.replace(/,? then `plur outbox --flush`/g, `, ${sends}`)
   return { ...v, ...(next ? { next_step: next } : {}) }
 }
@@ -130,7 +155,7 @@ function classifyForTerminal(input: OutboxFailureInput): OutboxVerdict {
 
   // The token's `token_env` variable is unset: nothing was sent, and only
   // setting the variable fixes it.
-  const unsetVar = /environment variable (\S+), which is unset or empty/.exec(input.last_error ?? '')?.[1]
+  const unsetVar = TOKEN_ENV_UNSET.exec(input.last_error ?? '')?.[1]
   if (unsetVar) {
     return {
       state: 'needs_action',
@@ -139,39 +164,51 @@ function classifyForTerminal(input: OutboxFailureInput): OutboxVerdict {
     }
   }
 
-  const status = typeof input.last_status === 'number'
-    ? input.last_status
-    : statusFromErrorText(input.last_error)
+  const kind = recordedFailureKind(input)
+  if (kind === undefined) return { state: 'retrying' }
+  const status = typeof input.last_status === 'number' ? input.last_status
+    : input.last_failure === undefined ? statusFromErrorText(input.last_error) : undefined
+  const said = status === undefined ? '' : ` (${status})`
+  const rejected = `read the error with \`plur outbox\`; move it with ${rescope}, or retire it with \`plur forget <id>\``
+  if (FAILURE_POLICY[kind].perWrite && (input.write_failures ?? 0) >= PER_WRITE_FAILURE_LIMIT) {
+    return { state: 'needs_action', reason: `the store fails on this write's content${said}, ${PER_WRITE_FAILURE_LIMIT} or more times in a row`, next_step: rejected }
+  }
+  if (FAILURE_POLICY[kind].state === 'retrying') return { state: 'retrying' }
+  const action = (reason: string, next_step: string): OutboxVerdict => ({ state: 'needs_action', reason, next_step })
+  switch (kind) {
+    case 'auth':
+      return action(`the store rejected the credentials${said}`, `refresh the token for the ${scope} store in config.yaml, ${retry}`)
+    case 'forbidden':
+      return action(`the store refused writes to ${scope}${said}`, `get write access to ${scope} from the store's admin, ${retry}; or move it with ${rescope}`)
+    case 'not_found':
+      return action(`the store does not know ${scope}${said}`, `check the url and scope registered for ${scope} (\`plur stores list\`), ${retry}; or move it with ${rescope}`)
+    case 'local':
+      return action(`the request for ${scope} could not be built on this machine`, `check the url and token of the ${scope} store in config.yaml, ${retry}`)
+    case 'key_conflict':
+      return action(`the store already has another version of this write${said}`, `check on the server what it holds; then retire this copy with \`plur forget <id>\`, or move it with ${rescope}`)
+    default:
+      return action(`the store rejected the engram as invalid${said}`, rejected)
+  }
+}
 
-  if (status === 401) {
-    return {
-      state: 'needs_action',
-      reason: `the store rejected the credentials (401)`,
-      next_step: `refresh the token for the ${scope} store in config.yaml, ${retry}`,
-    }
+/**
+ * A failed git step, with what became of the queue in the same sync: the two
+ * are independent, and the caller asked for both.
+ */
+export async function flushAfterFailedSync(
+  gitError: unknown,
+  plur: { flushOutbox(): Promise<{ flushed: number }>; outboxCount(): Promise<number> },
+): Promise<Error> {
+  const message = gitError instanceof Error ? gitError.message : String(gitError)
+  let queue: string
+  try {
+    const { flushed } = await plur.flushOutbox()
+    const left = await plur.outboxCount()
+    queue = flushed === 0 && left === 0 ? '' : `\nThe git step failed; ${flushed} queued team write(s) were delivered, ${left} still queued.`
+  } catch (err) {
+    queue = `\nThe queued team writes were not sent either: ${(err as Error).message}`
   }
-  if (status === 403 || (status === undefined && REFUSAL_TEXT.test(input.last_error ?? ''))) {
-    return {
-      state: 'needs_action',
-      reason: `the store refused writes to ${scope}${status ? ` (${status})` : ''}`,
-      next_step: `get write access to ${scope} from the store's admin, ${retry}; or move it with ${rescope}`,
-    }
-  }
-  if (status === 404) {
-    return {
-      state: 'needs_action',
-      reason: `the store does not know ${scope} (404)`,
-      next_step: `check the url and scope registered for ${scope} (\`plur stores list\`), ${retry}; or move it with ${rescope}`,
-    }
-  }
-  if (status === 422) {
-    return {
-      state: 'needs_action',
-      reason: `the store rejected the engram as invalid (422)`,
-      next_step: `read the error with \`plur outbox\`; move it with ${rescope}, or retire it with \`plur forget <id>\``,
-    }
-  }
-  return { state: 'retrying' }
+  return new Error(message + queue, { cause: gitError })
 }
 
 export interface OutboxEntryLike {

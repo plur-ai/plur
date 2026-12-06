@@ -24,6 +24,7 @@ import { PLUR_BOOKKEEPING_KEYS, userStructuredData } from '../src/content-fields
 import { StubServer } from './helpers/stub-server.js'
 import { withAsyncLock, DEFAULT_ACQUIRE_TIMEOUT } from '../src/store/async-lock.js'
 import { recordWriteOutcome } from '../src/remote-recall.js'
+import { storeRows, storeText, writeStoreRows } from './queued-rows.js'
 
 const TOKEN = 'lease-token'
 const SCOPE = 'group:test'
@@ -63,17 +64,14 @@ describe('outbox lease — two processes flushing one store', () => {
 
   const engramsFile = () => join(dir, 'engrams.yaml')
   const readRows = (): any[] => {
-    if (!existsSync(engramsFile())) return []
-    const doc = yaml.load(readFileSync(engramsFile(), 'utf8')) as { engrams?: any[] } | null
-    return doc?.engrams ?? []
+    return storeRows(dir)
   }
   const rowOf = (id: string): any => readRows().find(e => e.id === id)
   /** Hand-edit one row, as another process (or an older client) would leave it. */
   const editRow = (id: string, f: (row: any) => void) => {
-    const doc = yaml.load(readFileSync(engramsFile(), 'utf8')) as { engrams: any[] }
-    const row = doc.engrams.find(e => e.id === id)
-    f(row)
-    writeFileSync(engramsFile(), yaml.dump(doc, { lineWidth: -1, noRefs: true }))
+    const all = storeRows(dir)
+    f(all.find(e => e.id === id))
+    writeStoreRows(dir, all)
   }
 
   /** Hold the next POST on the wire until `release()`. */
@@ -169,7 +167,7 @@ describe('outbox lease — two processes flushing one store', () => {
     const a = new Plur({ path: dir })
     const e = await queued(a, 'a team fact queued for a host whose breaker is open')
     for (let i = 0; i < 10; i++) recordWriteOutcome(url, false, Date.now(), a.remoteHealthStatePath())
-    const before = readFileSync(engramsFile(), 'utf8')
+    const before = storeText(dir)
     let writes = 0
     const orig = (a as any)._writeEngrams.bind(a)
     ;(a as any)._writeEngrams = async (...args: any[]) => { writes++; return orig(...args) }
@@ -179,7 +177,7 @@ describe('outbox lease — two processes flushing one store', () => {
     expect(r.flushed).toBe(0)
     expect(r.expired_warnings.some(w => w.includes('circuit breaker open'))).toBe(true)
     expect(writes, 'the store was rewritten for a flush that attempted nothing').toBe(0)
-    expect(readFileSync(engramsFile(), 'utf8')).toBe(before)
+    expect(storeText(dir)).toBe(before)
     expect(rowOf(e.id)?.structured_data?._outbox).toBeTruthy()
     expect(server.appendCalls).toBe(0)
   })

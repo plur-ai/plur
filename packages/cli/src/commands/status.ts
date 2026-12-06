@@ -42,6 +42,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     }
     // Queued writes are otherwise invisible here, and the ones no retry will
     // deliver are exactly the ones a person has to act on.
+    if (result.outbox_file_problem) outputText(`  Outbox:       outbox.yaml cannot be read (${result.outbox_file_problem})`)
     if (result.outbox_count) {
       const needs = result.outbox_needs_action ?? 0
       outputText(`  Outbox:       ${result.outbox_count} queued` + (needs > 0 ? ` (${needs} need action)` : ''))

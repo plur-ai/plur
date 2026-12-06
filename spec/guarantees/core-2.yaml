@@ -636,6 +636,36 @@ anchors:
       - >-
         packages/cli/test/cli-actor-s1.test.ts::plur pin from a non-terminal is refused, even with PLUR_ACTOR=owner and
         a piped yes
+  packages/core/src/outbox-store.ts#(module):
+    kind: guarantee
+    rule: >-
+      A queued team write lives in this machine's outbox.yaml, and one that changes file is written to its new place
+      before it leaves the old one, so a crash in between neither loses nor doubles it.
+    tests:
+      - >-
+        packages/core/test/outbox-per-machine.test.ts::a crash before, during or after any write of the move loses and
+        duplicates nothing
+      - packages/core/test/outbox-per-machine.test.ts::two processes moving it at once end with one whole queue
+  packages/core/src/outbox-store.ts#outboxFileProblem:
+    kind: guarantee
+    rule: An outbox.yaml that does not parse is left as it is, and its writes are neither listed nor sent.
+    tests:
+      - >-
+        packages/core/test/outbox-per-machine.test.ts::does not stop local memory, is never overwritten, and refuses a
+        save it cannot queue
+  packages/core/src/outbox-store.ts#savedAt:
+    kind: note
+    why: Says which timestamp identifies a saved memory.
+  packages/core/src/outbox-write.ts#(module):
+    kind: guarantee
+    rule: >-
+      One idempotency key goes with one request body: every retry sends the bytes of the first attempt, and an edit is a
+      new write under a new key.
+    tests:
+      - "packages/core/test/outbox-stable-write.test.ts::made while the %s is on the wire, it arrives as a correction of the first"
+      - >-
+        packages/core/test/outbox-stable-write.test.ts::after a lost answer it corrects the copy that did land, without
+        sending the old text again
   packages/core/src/owner-only.ts#(module):
     kind: guarantee
     rule: >-

@@ -22,6 +22,7 @@ import yaml from 'js-yaml'
 import { Plur, RemoteOnlyWriteError, YamlPrimaryStore, MemoryPrimaryStore } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
 import { backgroundPushesSettled } from './helpers/background-pushes.js'
+import { storeRows, writeStoreRows } from './queued-rows.js'
 
 const TOKEN = 'reaudit3-token'
 const TEAM = 'group:acme/client'
@@ -39,9 +40,7 @@ function config(extra: unknown[] = [], teamExtra: Record<string, unknown> = {}):
   }))
 }
 function rows(): any[] {
-  const f = join(root, 'engrams.yaml')
-  if (!existsSync(f)) return []
-  return ((yaml.load(readFileSync(f, 'utf8')) as { engrams?: any[] } | null)?.engrams) ?? []
+  return storeRows(root)
 }
 const row = (id: string) => rows().find(r => r.id === id)
 async function refused(fn: () => unknown): Promise<unknown> { try { await fn() } catch (e) { return e } return null }
@@ -154,7 +153,7 @@ describe('R3-2 / R3-3: the hold is on the row, for every writer', () => {
     const r = all.find(x => x.id === q.id)
     r.scope = 'user:me'
     r.structured_data._outbox.target_scope = 'user:me'
-    writeFileSync(join(root, 'engrams.yaml'), yaml.dump({ engrams: all }))
+    writeStoreRows(root, all)
     const plur = new Plur({ path: root }); plur.bindFolder(work)
     // learn() writes the save locally (queued) before it pushes it.
     const e = await plur.learn('a new client fact after the broken row')

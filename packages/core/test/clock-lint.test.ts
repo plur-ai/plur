@@ -68,7 +68,7 @@ const ALLOWED: Allowed[] = [
   { file: 'plur/outbox.ts', has: 'now = new Date()', lines: 2, why: 'outbox flush: retry timers, entry age and last attempt (the read after the store load)' },
   { file: 'plur/outbox.ts', has: 'isHostInCooldown(storeEntry.url!, Date.now()', why: 'retry timer: host cooldown' },
   { file: 'plur/outbox.ts', has: '(cooldown.until ?? 0) - Date.now()', why: 'retry timer: seconds of cooldown left' },
-  { file: 'plur/outbox.ts', has: 'at: Date.now() }', why: 'outbox id map: when the server accepted the write' },
+  { file: 'plur/outbox.ts', has: 'at: Date.now() }', lines: 2, why: 'outbox id map: when the server accepted the write' },
   { file: 'plur/outbox.ts', has: 'recordWriteOutcome(storeEntry.url!, true, Date.now()', why: 'remote health record' },
   { file: 'plur/outbox.ts', has: 'recordWriteOutcome(storeEntry.url!, false, Date.now()', why: 'remote health record' },
   { file: 'plur/outbox.ts', has: 'const retiredAt = new Date().toISOString()', why: 'outbox entry: when a remote retire was queued' },

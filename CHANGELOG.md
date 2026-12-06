@@ -68,6 +68,19 @@
 - The check is exported from `@plur-ai/core` (`requireOwnerTerminal`,
   `checkOwnerTerminal`, `confirmOwner`) for other commands that need it.
 
+### Changed
+
+- **Waiting team saves belong to the machine that made them.** They are kept in
+  `outbox.yaml` in the PLUR folder (owner-only, in the local daily backup, left
+  out of `plur sync`) instead of in `engrams.yaml`, so a second machine no longer
+  inherits, retries or warns about them. They are still found by recall and
+  loaded at session start here. Saves an older version left waiting move over on
+  the first write, sync or retry. On a synced store, a machine takes over the
+  ones it saved itself and the ones it has a store for; `plur doctor` lists the
+  rest as queued on another machine.
+  **If you go back to 0.24:** saves waiting in `outbox.yaml` are not lost and not
+  sent twice, but 0.24 neither sends nor recalls them until you upgrade again.
+
 ### Fixed
 
 - **Two PLUR processes on one machine can no longer hold the store lock at once, and
@@ -81,6 +94,28 @@
   instead of using the processor while they wait.
 - **Two processes that register a store at the same moment both keep their
   entry** in `config.yaml` (#709).
+- **A retried team save sends exactly what the first attempt sent**, so a server
+  that checks its retry key no longer refuses the retry.
+- **An edit made while a team save is being sent is no longer lost.** It is sent
+  as a correction of the version the server stored. The old text is not sent again.
+- **Replacing a scope's server with `plur stores add --overwrite-scope` no longer
+  sends the old server's waiting saves to the new one.** The command says how
+  many there are, and `plur outbox` shows them as needing action.
+- **`plur sync` sends waiting team saves even when the git step fails**, and
+  reports both.
+- **One bad team save no longer blocks the others.** A 500 counts against that
+  save, not against the server: the rest of the queue is sent, the save is
+  retried with growing pauses, and after five in a row it is shown as needing
+  action. Every refusal of a save's content (400, 409, 410, 413 and the like)
+  now needs action at once instead of being retried for ever. Only a server
+  that cannot be reached, or answers 502, 503 or 504, pauses its queue.
+- **The reason a team save waits comes from the server's status, not from words
+  in its answer.** A refusal whose text happened to contain "401" was reported
+  as a rejected key. A 403 now says to ask for write access.
+- **`plur outbox` no longer shows an old refusal as current.** After the key is
+  replaced it says the refusal is from before the current key, when the save was
+  last tried, and whether the server is still cooling down.
+
 - **`plur verify` no longer accepts an edited history whose hashes were
   removed.** An event with no hash after the chain began is a break
   (`unchained_after_chain`). If an older PLUR wrote to the store, accept those

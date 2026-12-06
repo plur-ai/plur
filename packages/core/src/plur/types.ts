@@ -86,6 +86,8 @@ export interface StatusResult {
   /** Queued writes held on this machine for a stated reason, e.g. a push claim
    *  that could not be recorded. Present only when there are some. */
   outbox_held?: OutboxSummary['held']
+  /** Set when outbox.yaml does not parse: why. Its queued writes are not counted above. */
+  outbox_file_problem?: string
   /** Present when the most recent background index pass failed. */
   index_error?: IndexSyncError
   /** Injection-provenance event/label counts. */
@@ -382,8 +384,10 @@ export type LearnDelivery = 'remote' | 'outbox' | 'local'
  * `unreachable`: no answer (network error or the caller's deadline passed).
  * `server_error`: the store answered with another error status.
  * `no_store`: no writable url store is registered for the scope.
+ * `waiting`: it corrects a write that has not reached the server yet.
+ * `not_sent`: the request could not be built here (a malformed key or address).
  */
-export type OutboxReasonCode = 'auth_rejected' | 'unreachable' | 'server_error' | 'no_store' | 'token_env_unset'
+export type OutboxReasonCode = 'auth_rejected' | 'unreachable' | 'server_error' | 'no_store' | 'token_env_unset' | 'not_sent' | 'waiting'
 
 
 /** Options for {@link Plur.learnRouted}. */

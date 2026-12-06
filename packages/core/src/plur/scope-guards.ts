@@ -673,8 +673,9 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
   _hashDedupPredicate(statement: string, scope?: string): ((e: Engram) => boolean) | null {
     if (!isHashable(statement)) return null
     const hash = computeContentHash(statement)
+    // A row waiting in another machine's queue does not stand in for a save made here.
     return e => e.status === 'active' && (e as any).content_hash === hash
-      && (scope === undefined || e.scope === scope)
+      && (scope === undefined || e.scope === scope) && !(e as any).structured_data?._queuedElsewhere
   },
 
   _crossScopePredicate(statement: string, scope: string): ((e: Engram) => boolean) | null {

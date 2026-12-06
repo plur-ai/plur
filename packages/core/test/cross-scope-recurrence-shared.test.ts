@@ -4,6 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows } from './queued-rows.js'
 
 /**
  * #1268 — cross-scope recurrence matched any active engram with the same
@@ -131,7 +132,7 @@ describe('shared-scope saves and cross-scope recurrence (#1268)', () => {
   // queued for or pushed to a team store.
   describe('3: copy-on-promote for an engram bound for a team store', () => {
     const primaryRows = (): any[] =>
-      (yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as any)?.engrams ?? []
+      storeRows(dir)
     const copiesOf = (statement: string) =>
       primaryRows().filter(e => e.statement === statement && e.scope === 'global')
 

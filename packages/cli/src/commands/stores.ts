@@ -89,11 +89,13 @@ async function addRemote(args: string[], plur: ReturnType<typeof createPlur>, fl
     overwritten: `Reassigned scope ${result.scope} to ${url}.`,
   }[result.status] + (result.status === 'already_registered' ? '' : kept) +
     // A server entry has one key for all its scopes: say which ones it now serves.
-    (result.token_scopes ? ` The key is shared by every scope of that server entry: ${result.token_scopes.join(', ')}.` : '')
+    (result.token_scopes ? ` The key is shared by every scope of that server entry: ${result.token_scopes.join(', ')}.` : '') +
+    (result.stranded_outbox ? ` ${result.stranded_outbox} queued write(s) were for the old server; they stay queued and are not sent to this one (\`plur outbox\`).` : '')
   if (shouldOutputJson(flags)) {
     outputJson(redactTokenDeep({
       success: true, status: result.status, url, scope: result.scope,
       ...(result.username ? { username: result.username } : {}),
+      ...(result.stranded_outbox ? { stranded_outbox: result.stranded_outbox } : {}),
       message,
     }, token))
   } else {

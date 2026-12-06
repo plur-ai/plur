@@ -1,4 +1,4 @@
-import type { IndexSyncError } from '@plur-ai/core'
+import { flushAfterFailedSync, RemoteOnlyWriteError, type IndexSyncError } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.js'
 
@@ -8,7 +8,8 @@ import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.
  * index from YAML (the source of truth; use after embedder upgrades, schema
  * migrations, or a suspect index).
  * Then retries queued team writes (the outbox), like MCP `plur_sync`; a failed
- * flush is reported, never swallowed, and does not fail the sync.
+ * flush is reported, never swallowed, and does not fail the sync. A failed git
+ * step still sends the queue, then fails the command.
  */
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
@@ -24,7 +25,13 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     else { i++ }
   }
 
-  const result = await plur.sync(remote, { full })
+  let result: Awaited<ReturnType<typeof plur.sync>>
+  try {
+    result = await plur.sync(remote, { full })
+  } catch (err) {
+    // A refused sync is not a failed git step: nothing else runs.
+    throw err instanceof RemoteOnlyWriteError ? err : await flushAfterFailedSync(err, plur)
+  }
   // Block on any background PGLite work so the CLI returns a quiescent state.
   if (typeof (plur as { waitForIndex?: () => Promise<void> }).waitForIndex === 'function') {
     await (plur as { waitForIndex: () => Promise<void> }).waitForIndex()

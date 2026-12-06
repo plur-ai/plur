@@ -73,15 +73,14 @@ function storeRoot(flags: GlobalFlags): string {
 
 /**
  * Could this store have queued writes? Cheap on purpose: no YAML parse, no
- * engine. A queued write is `structured_data._outbox` inside `engrams.yaml`,
- * so the key's absence proves the outbox is empty. Its presence is only a
- * "maybe" (a retired engram can still carry it) — the flush decides.
+ * engine. A queued write is an entry of `outbox.yaml`, or, left by an older
+ * version, `structured_data._outbox` inside `engrams.yaml`. Neither there: the
+ * outbox is empty. Otherwise "maybe", and the flush decides.
  */
 export function outboxMayHaveEntries(root: string): boolean {
-  const file = join(root, 'engrams.yaml')
+  const has = (file: string, text: RegExp) => existsSync(join(root, file)) && text.test(readFileSync(join(root, file), 'utf8'))
   try {
-    if (!existsSync(file)) return false
-    return readFileSync(file, 'utf8').includes('_outbox')
+    return (existsSync(join(root, 'outbox.yaml')) && !has('outbox.yaml', /^entries: \[\]$/m)) || has('engrams.yaml', /_outbox|_retireRemote/)
   } catch {
     return false
   }

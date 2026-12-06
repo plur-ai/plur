@@ -315,6 +315,10 @@ interface DoctorReport {
     held?: Array<{ count: number; reason: string; next_step: string }>
     /** With writes queued: why the push-claims folder cannot be written. */
     claims_problem?: string
+    /** Why outbox.yaml cannot be read; what it holds is then not counted here. */
+    file_problem?: string
+    /** Writes an older version queued on another machine that shares this store through git. */
+    elsewhere?: Array<{ scope: string; count: number }>
   } | null
   /**
    * The folder map (`folders.yaml`) when it exists but cannot be used:
@@ -632,7 +636,12 @@ async function checkOutbox(flags: GlobalFlags): Promise<DoctorReport['outbox']> 
     // A push claim that cannot be recorded holds every queued write here.
     // Checked only when something is queued.
     const claims_problem = summary.pending > 0 ? plur.outboxClaimsProblem() : undefined
-    return { ok: summary.needs_action === 0 && !claims_problem, ...summary, ...(claims_problem ? { claims_problem } : {}) }
+    const file_problem = plur.outboxFileProblem()
+    const elsewhere = await plur.queuedElsewhere()
+    return {
+      ok: summary.needs_action === 0 && !claims_problem && !file_problem, ...summary,
+      ...(claims_problem ? { claims_problem } : {}), ...(file_problem ? { file_problem } : {}), ...(elsewhere.length > 0 ? { elsewhere } : {}),
+    }
   } catch {
     return null
   }
@@ -2166,6 +2175,12 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     outputText(`${e.state === 'approved' ? tick(true) : '!'} Extension ${e.name}${e.version ? ` ${e.version}` : ''}: ${e.state === 'approved' ? 'approved' : 'not running'}${e.note ? `, ${e.note}` : ''}`)
   }
   // Queued team writes.
+  if (report.outbox?.file_problem) {
+    outputText(`${tick(false)} Outbox: outbox.yaml cannot be read (${report.outbox.file_problem}), so its queued team writes are not sent. The file is left as it is; repair it, or restore a copy from backups/.`)
+  }
+  for (const e of report.outbox?.elsewhere ?? []) {
+    outputText(`  ${e.count} team write(s) for ${e.scope} are queued on another machine that syncs with this one. That machine sends them once it runs this version; registering a store for ${e.scope} here sends them from here.`)
+  }
   if (report.outbox && report.outbox.pending > 0) {
     const o = report.outbox
     const heldLines = describeHeld({ ...o })
@@ -2548,7 +2563,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
       outputText('       — or replace the plur entry command with an absolute path to your shell.')
     }
     if (report.outbox && !report.outbox.ok) {
-      outputText(report.outbox.claims_problem
+      if (!report.outbox.file_problem) outputText(report.outbox.claims_problem
         ? '  Fix: make the PLUR store\'s cache/outbox-claims folder writable (disk space, permissions), then `plur outbox --flush`.'
         : '  Fix: see the Outbox line above — queued team writes need a person to act.')
     }

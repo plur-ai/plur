@@ -25,6 +25,7 @@ import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
 
 import { backgroundPushesSettled } from './helpers/background-pushes.js'
+import { storeRows, writeStoreRows } from './queued-rows.js'
 
 const REMOTE = 'https://plur.example.com/sse'
 const SCOPE = 'group:acme/team'
@@ -124,10 +125,7 @@ describe('supersedes survives the flush (#863)', () => {
 
     // Remove the target from the store entirely, so it is neither pending nor
     // local — the "cannot be resolved" case.
-    const path = join(dir, 'engrams.yaml')
-    const doc = yaml.load(readFileSync(path, 'utf8')) as { engrams: Array<{ id: string }> }
-    doc.engrams = doc.engrams.filter(e => e.id !== orphan.id)
-    writeFileSync(path, yaml.dump(doc))
+    writeStoreRows(dir, storeRows(dir).filter(e => e.id !== orphan.id))
 
     remoteUp()
     const res = await plur.flushOutbox()

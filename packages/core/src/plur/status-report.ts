@@ -447,6 +447,7 @@ Generate an improved version of the procedure that prevents this failure. Return
           outbox_needs_action: summary.needs_action,
           ...(summary.needs_action > 0 ? { outbox_attention: summary.scopes } : {}),
           ...(summary.held?.length ? { outbox_held: summary.held } : {}),
+          ...(this.outboxFileProblem() ? { outbox_file_problem: this.outboxFileProblem() } : {}),
         }
       })()),
       history_events: readOr('history', () => countInjectionEvents(this.paths.root), undefined as any),

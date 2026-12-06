@@ -27,6 +27,7 @@ function pushedContentSignature(engram: Engram): string {
   ])
 }
 
+import { reviseWrite, type QueuedWrite } from '../outbox-write.js'
 import { type PinActor, PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied, withoutPinRequest } from '../pin-policy.js'
 import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 export interface FeedbackPinMethods {
@@ -812,7 +813,16 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     let changed = false
     if (storedSd && '_retireRemote' in storedSd) { sd._retireRemote = storedSd._retireRemote; changed = true }
     else if ('_retireRemote' in sd) { delete sd._retireRemote; changed = true }
+    // Queue bookkeeping is PLUR's own, like the flag above: a caller's version
+    // would be sent as the idempotency key without a scan.
     const pending = storedSd?._outbox as { target_url?: string; target_scope?: string } | undefined
+    if (pending) { if (sd._outbox !== pending) { sd._outbox = pending; changed = true } }
+    else if ('_outbox' in sd) { delete sd._outbox; changed = true }
+    if (storedSd?._queuedElsewhere !== sd._queuedElsewhere) {
+      if (storedSd?._queuedElsewhere) sd._queuedElsewhere = storedSd._queuedElsewhere
+      else delete sd._queuedElsewhere
+      changed = true
+    }
     // A queued remote-only save keeps its queue entry through a same-scope
     // update: it is read from the STORED row, so a
     // caller's object without `_outbox` cannot turn it into a local row.
@@ -869,7 +879,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     const moved = toWrite.scope !== stored.scope
     if (pending && stored.status !== 'retired' && sd._outbox
       && (moved || pushedContentSignature(stored) !== pushedContentSignature(toWrite))) {
-      sd._outbox = { ...((moved ? sd._outbox : storedSd!._outbox) as object), idempotency_key: randomUUID(), attempt_count: 0, last_error: '' }
+      sd._outbox = reviseWrite((moved ? sd._outbox : storedSd!._outbox) as QueuedWrite, moved)
       changed = true
     }
     if (changed) (toWrite as any).structured_data = Object.keys(sd).length > 0 ? sd : undefined

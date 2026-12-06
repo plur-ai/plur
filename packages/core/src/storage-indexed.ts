@@ -2,6 +2,7 @@ import { chmodSync, closeSync, existsSync, openSync, statSync, unlinkSync } from
 import { createRequire } from 'module'
 import { loadEngrams, storePrefix, namespaceEngramId } from './engrams.js'
 import { escapeRegExp } from './redact-token.js'
+import { loadPrimaryRows } from './outbox-store.js'
 import { withoutRemoteOnlyQueued } from './remote-only-rows.js'
 import { isPersonalScope, isScopeWithin } from './scope-util.js'
 import type { Engram } from './schemas/engram.js'
@@ -246,7 +247,7 @@ export class IndexedStorage {
     const tx = db.transaction(() => {
       // Sync primary store
       // A queued remote-only save is never mirrored here.
-      const primaryEngrams = withoutRemoteOnlyQueued(loadEngrams(this.engramsPath))
+      const primaryEngrams = withoutRemoteOnlyQueued(loadPrimaryRows(this.engramsPath))
       for (const e of primaryEngrams) {
         // `personal` mirrors isPersonalScope of the stored scope so loadFiltered
         // can pass personal-family scopes under any project-scope filter.

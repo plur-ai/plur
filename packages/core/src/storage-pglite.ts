@@ -12,7 +12,8 @@ import { createHash } from 'crypto'
 import type { Engram } from './schemas/engram.js'
 import { EngramSchemaPassthrough } from './schemas/engram.js'
 import { normalizeEngramInput } from './normalize-engram.js'
-import { loadEngrams, resolveDuplicateIds } from './engrams.js'
+import { resolveDuplicateIds } from './engrams.js'
+import { loadPrimaryRows, outboxPathFor } from './outbox-store.js'
 import { withoutRemoteOnlyQueued } from './remote-only-rows.js'
 import { searchEngrams } from './fts.js'
 import { logger } from './logger.js'
@@ -495,10 +496,13 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
   private yamlStat(): { key: string; mtimeMs: number; ctimeMs: number } | null {
     try {
       const st = statSync(this.yamlPath, { bigint: true })
+      const key = `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}`
+      // This machine's queued team writes are indexed with the store.
+      const queue = statSync(outboxPathFor(this.yamlPath), { bigint: true, throwIfNoEntry: false })
       return {
-        key: `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}`,
-        mtimeMs: Number(st.mtimeMs),
-        ctimeMs: Number(st.ctimeMs),
+        key: queue ? `${key}|${queue.size}:${queue.mtimeNs}:${queue.ctimeNs}:${queue.ino}` : key,
+        mtimeMs: Math.max(Number(st.mtimeMs), Number(queue?.mtimeMs ?? 0)),
+        ctimeMs: Math.max(Number(st.ctimeMs), Number(queue?.ctimeMs ?? 0)),
       }
     } catch {
       return null // missing file — let the sync run and clear the table
@@ -546,7 +550,10 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
       let fingerprint: YamlFingerprint | null = null
       if (st) {
         try {
-          const hash = createHash('sha256').update(readFileSync(this.yamlPath)).digest('hex')
+          const digest = createHash('sha256').update(readFileSync(this.yamlPath))
+          const queuePath = outboxPathFor(this.yamlPath)
+          if (existsSync(queuePath)) digest.update('\0').update(readFileSync(queuePath))
+          const hash = digest.digest('hex')
           const now = Date.now()
           const racy = now - st.mtimeMs < RACY_FINGERPRINT_MS || now - st.ctimeMs < RACY_FINGERPRINT_MS
           fingerprint = { stat: st.key, hash, racy }
@@ -566,7 +573,7 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
         const ids = new Set<string>()
         if (existsSync(this.yamlPath)) {
           // A queued remote-only save is never mirrored here.
-          const engrams = withoutRemoteOnlyQueued(loadEngrams(this.yamlPath))
+          const engrams = withoutRemoteOnlyQueued(loadPrimaryRows(this.yamlPath))
           await this.upsertEngramsTx(db, engrams, 'primary')
           for (const e of engrams) ids.add(e.id)
         }
@@ -607,7 +614,7 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
 
   private async insertEngramsTx(db: any): Promise<void> {
     if (!existsSync(this.yamlPath)) return
-    await this.upsertEngramsTx(db, withoutRemoteOnlyQueued(loadEngrams(this.yamlPath)), 'primary')
+    await this.upsertEngramsTx(db, withoutRemoteOnlyQueued(loadPrimaryRows(this.yamlPath)), 'primary')
   }
 
   /**

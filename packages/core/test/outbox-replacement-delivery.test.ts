@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Plur } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
 import yaml from 'js-yaml'
+import { storeRows, writeStoreRows } from './queued-rows.js'
 
 const scope = 'group:example/engineering'
 const key = 'fixture-valid-key'
@@ -72,13 +73,12 @@ it.each([
 ])('uses explicit refusal status before legacy text: $status / $message', async ({ status, message, held }) => {
   await queue()
   plur.close()
-  const file = join(root, 'engrams.yaml')
-  const stored = yaml.load(readFileSync(file, 'utf8')) as { engrams: any[] }
-  const entry = stored.engrams[0].structured_data._outbox
+  const stored = storeRows(root)
+  const entry = stored[0].structured_data._outbox
   if (status === undefined) delete entry.last_status
   else entry.last_status = status
   entry.last_error = message
-  writeFileSync(file, yaml.dump(stored))
+  writeStoreRows(root, stored)
   configure(originalUrl, key)
   plur = new Plur({ path: root, autoDiscover: false })
   expect(await plur.flushOutbox()).toMatchObject({ held, flushed: 1 - held, failed: 0 })
@@ -90,19 +90,18 @@ it('preserves a newer queued write while retiring only the copy accepted by the 
   await queue()
   configure(replacementUrl, key)
   replacement.appendHook = async () => {
-    const file = join(root, 'engrams.yaml')
-    const stored = yaml.load(readFileSync(file, 'utf8')) as { engrams: any[] }
-    stored.engrams[0].structured_data._outbox.idempotency_key = 'fixture-new-logical-write'
-    writeFileSync(file, yaml.dump(stored))
+    const stored = storeRows(root)
+    stored[0].structured_data._outbox.idempotency_key = 'fixture-new-logical-write'
+    writeStoreRows(root, stored)
   }
   const first = await plur.flushOutbox()
   expect(first.expired_warnings.join(' ')).toContain('queued for retirement')
   // The listing has one pending write and one pending retirement.
   expect(await plur.listOutbox()).toHaveLength(2)
-  const stored = yaml.load(readFileSync(join(root, 'engrams.yaml'), 'utf8')) as { engrams: any[] }
-  expect(stored.engrams).toHaveLength(1)
-  expect(stored.engrams[0].structured_data._outbox.idempotency_key).toBe('fixture-new-logical-write')
-  expect(stored.engrams[0].structured_data._retireRemote.target_url).toBe(replacementUrl)
+  const stored = storeRows(root)
+  expect(stored).toHaveLength(1)
+  expect(stored[0].structured_data._outbox.idempotency_key).toBe('fixture-new-logical-write')
+  expect(stored[0].structured_data._retireRemote.target_url).toBe(replacementUrl)
   replacement.appendHook = null
   await plur.flushOutbox({ force: true })
   expect(replacement.deleteCalls).toBe(1)
@@ -116,17 +115,16 @@ it('does not restore obsolete failure bookkeeping over a concurrently requeued l
   configure(replacementUrl, key)
   let newer: Record<string, unknown> | undefined
   replacement.appendHook = async () => {
-    const file = join(root, 'engrams.yaml')
-    const stored = yaml.load(readFileSync(file, 'utf8')) as { engrams: any[] }
-    newer = { ...stored.engrams[0].structured_data._outbox,
+    const stored = storeRows(root)
+    newer = { ...stored[0].structured_data._outbox,
       idempotency_key: 'fixture-new-logical-write', attempt_count: 0, last_error: 'new writer bookkeeping' }
-    stored.engrams[0].structured_data._outbox = newer
-    writeFileSync(file, yaml.dump(stored))
+    stored[0].structured_data._outbox = newer
+    writeStoreRows(root, stored)
   }
   replacement.appendErrorResponse = { status: 503, body: 'fixture transient refusal' }
   expect(await plur.flushOutbox()).toMatchObject({ failed: 1, flushed: 0 })
-  const stored = yaml.load(readFileSync(join(root, 'engrams.yaml'), 'utf8')) as { engrams: any[] }
-  expect(stored.engrams[0].structured_data._outbox).toEqual(newer)
+  const stored = storeRows(root)
+  expect(stored[0].structured_data._outbox).toEqual(newer)
   expect(await plur.listOutbox()).toHaveLength(1)
   expect(replacement.deleteCalls).toBe(0)
 })

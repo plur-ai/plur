@@ -4,6 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows, writeStoreRows } from './queued-rows.js'
 
 /**
  * Defects the formal model of the write path (field-report cluster 1) replayed
@@ -30,12 +31,11 @@ describe('#1268 formal replays', () => {
   })
   afterEach(() => { globalThis.fetch = originalFetch; rmSync(dir, { recursive: true, force: true }) })
 
-  const file = () => join(dir, 'engrams.yaml')
-  const rows = (): any[] => (yaml.load(readFileSync(file(), 'utf8')) as any)?.engrams ?? []
+  const rows = (): any[] => storeRows(dir)
   const editRows = (fn: (engrams: any[]) => void) => {
-    const doc = yaml.load(readFileSync(file(), 'utf8')) as any
-    fn(doc.engrams)
-    writeFileSync(file(), yaml.dump(doc, { lineWidth: 200, noRefs: true }))
+    const all = rows()
+    fn(all)
+    writeStoreRows(dir, all)
   }
   const patchRow = (id: string, patch: Record<string, unknown>) =>
     editRows(es => Object.assign(es.find(e => e.id === id), patch))
@@ -61,11 +61,14 @@ describe('#1268 formal replays', () => {
       it(`a ${commitment} engram hit by the ladder keeps its commitment`, async () => {
         const plur = new Plur({ path: dir })
         const d = await plur.learn(STMT, { scope: 'project:a' })
-        patchRow(d.id, { commitment })
+        // By hand: an extension's value does not pass the schema, so the engine would not write it.
+        const file = join(dir, 'engrams.yaml')
+        const stored = () => (yaml.load(readFileSync(file, 'utf8')) as any).engrams as any[]
+        writeFileSync(file, yaml.dump({ engrams: stored().map(e => (e.id === d.id ? { ...e, commitment } : e)) }))
         await plur.learn(STMT, { scope: 'local' })       // recurrence 1
         await plur.learn(STMT, { scope: 'user:alice' })  // recurrence 2 → ladder
         await plur.learn(STMT, { scope: 'agent:b' })     // recurrence 3
-        expect(rows().find(e => e.id === d.id).commitment).toBe(commitment)
+        expect(stored().find(e => e.id === d.id).commitment).toBe(commitment)
       })
     }
 
@@ -112,10 +115,10 @@ describe('#1268 formal replays', () => {
       const plur = new Plur({ path: dir })
       const queued = await plur.learnRouted(STMT, { scope: ENG })
       patchRow(queued.id, { commitment: 'decided' })
-      // A global engram with the same text, placed after the queued row.
+      // A global engram with the same text, saved after the queued row.
       editRows(es => {
         const src = es.find(e => e.id === queued.id)
-        es.push({ ...structuredClone(src), id: 'ENG-2026-09-29-777', scope: 'global', commitment: 'decided', structured_data: undefined })
+        es.push({ ...structuredClone(src), id: 'ENG-2026-09-29-777', created_at: new Date(Date.parse(src.created_at) + 1).toISOString(), scope: 'global', commitment: 'decided', structured_data: undefined })
       })
       writeFileSync(join(dir, 'tensions.yaml'), yaml.dump([tension(queued.id, 'ENG-2026-09-29-999')]))
       await plur.learn(STMT, { scope: 'local' })

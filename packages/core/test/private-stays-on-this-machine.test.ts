@@ -18,6 +18,7 @@ import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
 import { RemoteStore } from '../src/store/remote-store.js'
 import { recordingStubServer, type RecordingStubServer } from './recording-stub-server.js'
+import { storeRows, writeStoreRows } from './queued-rows.js'
 
 const TOKEN = 'private-egress-token'
 const TEAM = 'group:test'
@@ -51,9 +52,7 @@ function unregister(): void {
   writeFileSync(join(dir, 'config.yaml'), yaml.dump({ index: false, embeddings: { enabled: false } }))
 }
 function rows(): any[] {
-  const file = join(dir, 'engrams.yaml')
-  if (!existsSync(file)) return []
-  return ((yaml.load(readFileSync(file, 'utf8')) as { engrams?: unknown[] } | null)?.engrams ?? []) as any[]
+  return storeRows(dir)
 }
 const row = (id: string) => rows().find(r => r.id === id)
 /** Requests of any kind whose body carries `marker`. */
@@ -67,7 +66,7 @@ async function until(check: () => boolean, ms = 3000): Promise<void> {
 function editRow(id: string, edit: (r: any) => void): void {
   const data = rows()
   edit(data.find(r => r.id === id))
-  writeFileSync(join(dir, 'engrams.yaml'), yaml.dump({ engrams: data }))
+  writeStoreRows(dir, data)
 }
 function reopen(): void { plur.close(); plur = new Plur({ path: dir }) }
 
@@ -380,7 +379,7 @@ describe('a save queued from a remote-only folder', () => {
   afterEach(() => { process.env.HOME = prevHome; rmSync(base, { recursive: true, force: true }) })
 
   const queuedRows = (): any[] =>
-    (((yaml.load(readFileSync(join(root, 'engrams.yaml'), 'utf8')) as { engrams?: any[] } | null)?.engrams) ?? [])
+    storeRows(root)
 
   it('is held while its stored visibility is private, and sent by an explicit flush with includePrivate', async () => {
     let bound = new Plur({ path: root })
@@ -398,7 +397,7 @@ describe('a save queued from a remote-only folder', () => {
     // The row as an earlier version left it: queued, with the default written on it.
     const data = queuedRows()
     data.find(r => r.id === old.id).visibility = 'private'
-    writeFileSync(join(root, 'engrams.yaml'), yaml.dump({ engrams: data }))
+    writeStoreRows(root, data)
     server.appendErrorResponse = null
     server.requestLog = []
 

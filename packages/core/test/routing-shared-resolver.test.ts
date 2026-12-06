@@ -4,6 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur, ScopeConflictError } from '../src/index.js'
+import { storeRows } from './queued-rows.js'
 
 /**
  * #1631: write routing and the leak guard read ONE resolver
@@ -25,10 +26,7 @@ function writeConfig(dir: string, stores: Array<Record<string, unknown>>) {
 }
 
 function localRows(dir: string): Array<{ statement: string; scope: string; structured_data?: Record<string, unknown> }> {
-  const p = join(dir, 'engrams.yaml')
-  if (!existsSync(p)) return []
-  const doc = yaml.load(readFileSync(p, 'utf-8')) as { engrams?: any[] } | null
-  return doc?.engrams ?? []
+  return storeRows(dir)
 }
 
 describe('routing through the shared resolver (#1631)', () => {

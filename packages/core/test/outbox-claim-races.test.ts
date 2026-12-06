@@ -26,6 +26,7 @@ import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
 import { backgroundPushesSettled } from './helpers/background-pushes.js'
+import { storeRows } from './queued-rows.js'
 
 const TOKEN = 'race-token'
 const SCOPE = 'group:test'
@@ -96,8 +97,7 @@ async function queue(statement: string): Promise<string> {
 }
 
 function outboxRowCount(): number {
-  const doc = yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as { engrams?: any[] } | null
-  return (doc?.engrams ?? []).filter(e => e?.structured_data?._outbox).length
+  return storeRows(dir).filter(e => e?.structured_data?._outbox).length
 }
 
 describe('C3 across processes: a claim is checked against the row, not the snapshot', () => {

@@ -4,6 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows } from './queued-rows.js'
 
 /**
  * Wait until `cond` holds, or fail after `timeoutMs`.
@@ -121,10 +122,7 @@ describe('learn() — remote routing (issue #25)', () => {
     // removed — no engram left in local YAML.
     const localYaml = join(primaryDir, 'engrams.yaml')
     const localCopyGone = (): boolean => {
-      if (!existsSync(localYaml)) return true
-      const local = yaml.load(readFileSync(localYaml, 'utf-8')) as { engrams?: unknown[] } | null
-      const engrams = (local?.engrams ?? []) as Array<{ statement?: string }>
-      return engrams.find(e => e.statement === 'test engram for remote') === undefined
+      return storeRows(primaryDir).find(e => e.statement === 'test engram for remote') === undefined
     }
     await waitFor(localCopyGone)
     if (existsSync(localYaml)) {
@@ -301,10 +299,8 @@ describe('learn() — remote routing (issue #25)', () => {
     // Wait for the fire-and-forget push attempt to settle.
     await new Promise(r => setTimeout(r, 50))
 
-    // Engram should be in local YAML with outbox metadata (issue #26).
-    const localYaml = join(primaryDir, 'engrams.yaml')
-    const local = yaml.load(readFileSync(localYaml, 'utf-8')) as { engrams: Array<{ statement: string; structured_data?: any }> }
-    const found = local.engrams.find(e => e.statement === 'engram-with-failing-remote')
+    // Engram should be kept here with outbox metadata (issue #26).
+    const found = storeRows(primaryDir).find(e => e.statement === 'engram-with-failing-remote')
     expect(found).toBeDefined()
     expect(found!.structured_data?._outbox).toBeDefined()
     expect(found!.structured_data._outbox.target_scope).toBe('group:plur/plur-ai/engineering')

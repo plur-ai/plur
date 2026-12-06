@@ -187,10 +187,34 @@ export class PrivateEngramNotSentError extends Error {
  */
 export class RemoteHttpError extends Error {
   readonly status: number
-  constructor(status: number, message: string, readonly code?: 'scope_lookup_failed') {
+  /**
+   * @param code the body's own `error` code, read before the body was shortened for display.
+   */
+  constructor(status: number, message: string, readonly code?: string) {
     super(message)
     this.name = 'RemoteHttpError'
     this.status = status
+  }
+}
+
+/** The server answered 2xx with an unusable answer (an invalid id). */
+export class RemoteProtocolError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'RemoteProtocolError'
+  }
+}
+
+/**
+ * The request could not be built on this machine (a key or address with
+ * characters HTTP does not allow), so nothing was sent and it says nothing
+ * about the host. The platform's own message quotes the header value, which is
+ * the key, so it is left out.
+ */
+export class RemoteRequestError extends Error {
+  constructor(url: string) {
+    super(`the request to ${safeOrigin(url)} could not be built: the configured key or address has characters HTTP does not allow`)
+    this.name = 'RemoteRequestError'
   }
 }
 
@@ -293,6 +317,25 @@ interface BoundedResponse {
   readonly status: number
   readonly json?: unknown
   readonly text?: string
+  /** A non-2xx body's `error` code and `id`, read from the raw body. */
+  readonly code?: string
+  readonly errorId?: string
+}
+
+/** A server-assigned engram id this client accepts. */
+function isServerId(id: unknown): id is string {
+  return typeof id === 'string' && id.length > 0 && id.length <= 128 && /^[\w:./-]+$/.test(id)
+}
+
+/** The machine-readable part of an error body: parsed whole, not from the shortened display text. */
+function errorBodyFields(raw: string | null): { code?: string; errorId?: string } {
+  let body: unknown
+  try { body = JSON.parse(raw ?? '') } catch { return {} }
+  if (!isPlainObject(body)) return {}
+  return {
+    ...(typeof body.error === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(body.error) ? { code: body.error } : {}),
+    ...(isServerId(body.id) ? { errorId: body.id } : {}),
+  }
 }
 
 /**
@@ -477,6 +520,83 @@ export function _resetRemoteCapabilityCache(): void {
 }
 
 /**
+ * The POST body for a team write: the one builder, for a first attempt and for
+ * the copy the outbox keeps. `undefined` fields drop out.
+ */
+export function buildWireBody(engram: Engram, idempotencyKey?: string): string {
+  // Transmit the full engram, not just the core four, so pins, validity
+  // windows, supersedes etc. round-trip. Optional fields are included only
+  // when set, so older servers that ignore unknown keys see no change.
+  const e = engram as any
+  // Canonical engrams carry the validity window nested under `temporal`
+  // (temporal.valid_from / temporal.valid_until) and supersession
+  // under `relations.supersedes` — the wire contract
+  // (POST /api/v1/engrams) takes them as FLAT top-level
+  // keys, so flatten here. Top-level reads are kept as a fallback for
+  // non-canonical shapes; they are always undefined on production engrams.
+  const valid_from  = e.temporal?.valid_from  ?? e.valid_from
+  const valid_until = e.temporal?.valid_until ?? e.valid_until
+  const supersedes  = Array.isArray(e.relations?.supersedes) && e.relations.supersedes.length > 0
+    ? e.relations.supersedes
+    : e.supersedes
+  // Who chose the scope. Stamped by learnRouted on the shape that crosses
+  // the wire; `structured_data` itself is not transmitted, so without this
+  // the server could not tell a scope the user typed from one the router
+  // picked out of `covers`. Omitted when absent rather than claiming
+  // `explicit` it cannot vouch for.
+  //
+  // `structured_data` is caller-settable on update, so the value is checked
+  // against the four `ScopeSource` values rather than trusted: anything else
+  // is omitted.
+  const rawScopeSource: unknown = e.structured_data?._scopeSource
+  const scope_source = typeof rawScopeSource === 'string' && SCOPE_SOURCES.has(rawScopeSource)
+    ? rawScopeSource
+    : undefined
+  return JSON.stringify({
+    // docs/remote-store-contract.md: the key is also recorded with the row,
+    // so a retry can find what an earlier, cut attempt stored.
+    ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+    statement: e.statement,
+    scope:     engram.scope,
+    domain:    e.domain,
+    type:      e.type,
+    ...(scope_source != null ? { scope_source } : {}),
+    ...(Array.isArray(e.tags) && e.tags.length > 0 ? { tags: e.tags } : {}),
+    ...(e.pinned !== undefined            ? { pinned: e.pinned }             : {}),
+    ...(e.rationale != null               ? { rationale: e.rationale }       : {}),
+    ...(e.commitment !== undefined        ? { commitment: e.commitment }     : {}),
+    ...(valid_from != null                ? { valid_from }                   : {}),
+    ...(valid_until != null               ? { valid_until }                  : {}),
+    ...(Array.isArray(supersedes) && supersedes.length > 0 ? { supersedes } : {}),
+    ...(e.locked_reason != null           ? { locked_reason: e.locked_reason } : {}),
+    // Provenance rides the wire when present (e.g. a rescoped copy carries
+    // "rescoped from <original id>" in `source`). Additive — servers that
+    // don't model `source` ignore the field, and it is omitted when unset.
+    ...(e.source != null                  ? { source: e.source }             : {}),
+    // Carry provenance records so the receiving store can answer
+    // origin/chain/licence questions. Omitted when unset.
+    ...(e.provenance != null              ? { provenance: e.provenance }     : {}),
+    // The conditions a measurement was taken under, the material that
+    // supports it, and its worked example. `measured_under` matters most: a
+    // measured claim carries what makes it true (hardware, dataset, source,
+    // date); without it, a result that held on one machine arrives at a
+    // teammate as an unconditional fact.
+    ...(e.measured_under != null          ? { measured_under: e.measured_under } : {}),
+    ...(Array.isArray(e.knowledge_anchors) && e.knowledge_anchors.length > 0
+      ? { knowledge_anchors: e.knowledge_anchors } : {}),
+    ...(e.dual_coding != null             ? { dual_coding: e.dual_coding }   : {}),
+    // Who is answerable for the claim, and what kind of claim it is, so the
+    // receiving side can tell a person's statement from a model's inference
+    // (`inject.ts` marks `claim_class: 'inferred'` at layers 1 and 2).
+    //
+    // `license` needs no line here: it lands in `provenance.license`, and
+    // `provenance` is already above.
+    ...(e.attribution != null             ? { attribution: e.attribution }   : {}),
+    ...(e.claim_class != null             ? { claim_class: e.claim_class }   : {}),
+  })
+}
+
+/**
  * Remote engram store — speaks to a PLUR Enterprise server over its REST API
  * (/api/v1), with the same load/append/getById/remove shape as file-backed stores.
  * load() holds a per-instance TTL cache (default 60s), since recall calls it every
@@ -527,7 +647,7 @@ export class RemoteStore {
     // security audit 2026-11-06: the caller's token is redacted from every error body, before truncation
     if (!res.ok) {
       const text = await readBodyCapped(res, MAX_REMOTE_STORE_RESPONSE_BYTES).catch(() => '')
-      return { ok: false, status: res.status, text: sanitiseResponseBody(redactToken(text ?? '(error body too large)', this.token)) }
+      return { ok: false, status: res.status, text: sanitiseResponseBody(redactToken(text ?? '(error body too large)', this.token)), ...errorBodyFields(text) }
     }
     const body = await readJsonCapped(res, MAX_REMOTE_STORE_RESPONSE_BYTES).catch(() => ({ json: undefined }))
     if (body === null) throw new Error(`remote response from ${safeOrigin(res.url || 'remote')} is too large (over ${MAX_REMOTE_STORE_RESPONSE_BYTES} bytes); refused`)
@@ -559,6 +679,9 @@ export class RemoteStore {
     // breaker's recovery check: on success the next failure window starts
     // clean; on failure the mark is refreshed.
     const ctrl = new AbortController()
+    // A request that does not build is this machine's problem. Found here,
+    // ahead of the fetch whose failures mark the host down.
+    try { new Request(url, init) } catch { throw new RemoteRequestError(url) }
     const timer = setTimeout(() => ctrl.abort(), LOAD_FETCH_TIMEOUT_MS)
     const timedOut = () => callerSignal?.aborted
       ? new RemoteAbortedError(url)
@@ -707,14 +830,13 @@ export class RemoteStore {
    * scope set plus `scopes_status`, `scope_metadata_status`, `gitlab_host`,
    * `project_paths` and `key_expires_at`, validated at this trust boundary.
    * Scope-independent (keyed on the token alone).
-   * Throws {@link RemoteHttpError} on non-2xx; keeps the `Remote /me failed: <status>`
-   * message so callers' `/\b40[13]\b/` auth-expired checks still match.
+   * Throws {@link RemoteHttpError} on non-2xx; callers classify it by status.
    */
   async me(signal?: AbortSignal): Promise<MeResponse> {
     const r = await this.fetchBounded(`${this.apiBase}/me`, { headers: this.headers() }, this.readBounded, signal)
     if (!r.ok) {
-      let code: 'scope_lookup_failed' | undefined
-      try { if (r.status === 503 && JSON.parse(r.text ?? '').error === 'scope_lookup_failed') code = 'scope_lookup_failed' } catch { /* generic errors are not authentication evidence */ }
+      // Only a 503 with this code is evidence that the key was accepted.
+      const code = r.code === 'scope_lookup_failed' && r.status !== 503 ? undefined : r.code
       throw new RemoteHttpError(r.status, `Remote /me failed: ${r.status} ${r.text}`, code)
     }
     // A 200 whose JSON body is not an object (a string, number, array or null) is
@@ -998,7 +1120,8 @@ export class RemoteStore {
    */
   async appendAndGetServerId(
     engram: Engram,
-    opts?: { signal?: AbortSignal; idempotencyKey?: string },
+    /** `body`: the body already built for this key; sent as it is. */
+    opts?: { signal?: AbortSignal; idempotencyKey?: string; body?: string },
   ): Promise<{ id: string; review_required?: true; deduplicated?: true }> {
     // The last gate before the wire: an engram that says `private` is never
     // POSTed. Every caller already keeps such a row back (learn, learnRouted,
@@ -1006,77 +1129,8 @@ export class RemoteStore {
     // explicit say-so; this holds if one of them is changed or a new caller
     // forgets. Thrown before any request is built.
     if (isStoredPrivate(engram)) throw new PrivateEngramNotSentError(engram.id)
-    // Transmit the full engram, not just the core four, so pins, validity
-    // windows, supersedes etc. round-trip. Optional fields are included only
-    // when set, so older servers that ignore unknown keys see no change.
-    const e = engram as any
-    // Canonical engrams carry the validity window nested under `temporal`
-    // (temporal.valid_from / temporal.valid_until) and supersession
-    // under `relations.supersedes` — the wire contract
-    // (POST /api/v1/engrams) takes them as FLAT top-level
-    // keys, so flatten here. Top-level reads are kept as a fallback for
-    // non-canonical shapes; they are always undefined on production engrams.
-    const valid_from  = e.temporal?.valid_from  ?? e.valid_from
-    const valid_until = e.temporal?.valid_until ?? e.valid_until
-    const supersedes  = Array.isArray(e.relations?.supersedes) && e.relations.supersedes.length > 0
-      ? e.relations.supersedes
-      : e.supersedes
-    // Who chose the scope. Stamped by learnRouted on the shape that crosses
-    // the wire; `structured_data` itself is not transmitted, so without this
-    // the server could not tell a scope the user typed from one the router
-    // picked out of `covers`. Omitted when absent rather than claiming
-    // `explicit` it cannot vouch for.
-    //
-    // `structured_data` is caller-settable on update, so the value is checked
-    // against the four `ScopeSource` values rather than trusted: anything else
-    // is omitted.
-    const rawScopeSource: unknown = e.structured_data?._scopeSource
-    const scope_source = typeof rawScopeSource === 'string' && SCOPE_SOURCES.has(rawScopeSource)
-      ? rawScopeSource
-      : undefined
     const idempotencyKey = opts?.idempotencyKey
-    const body = JSON.stringify({
-      // docs/remote-store-contract.md: the key is also recorded with the row,
-      // so a retry can find what an earlier, cut attempt stored.
-      ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
-      statement: e.statement,
-      scope:     engram.scope,
-      domain:    e.domain,
-      type:      e.type,
-      ...(scope_source != null ? { scope_source } : {}),
-      ...(Array.isArray(e.tags) && e.tags.length > 0 ? { tags: e.tags } : {}),
-      ...(e.pinned !== undefined            ? { pinned: e.pinned }             : {}),
-      ...(e.rationale != null               ? { rationale: e.rationale }       : {}),
-      ...(e.commitment !== undefined        ? { commitment: e.commitment }     : {}),
-      ...(valid_from != null                ? { valid_from }                   : {}),
-      ...(valid_until != null               ? { valid_until }                  : {}),
-      ...(Array.isArray(supersedes) && supersedes.length > 0 ? { supersedes } : {}),
-      ...(e.locked_reason != null           ? { locked_reason: e.locked_reason } : {}),
-      // Provenance rides the wire when present (e.g. a rescoped copy carries
-      // "rescoped from <original id>" in `source`). Additive — servers that
-      // don't model `source` ignore the field, and it is omitted when unset.
-      ...(e.source != null                  ? { source: e.source }             : {}),
-      // Carry provenance records so the receiving store can answer
-      // origin/chain/licence questions. Omitted when unset.
-      ...(e.provenance != null              ? { provenance: e.provenance }     : {}),
-      // The conditions a measurement was taken under, the material that
-      // supports it, and its worked example. `measured_under` matters most: a
-      // measured claim carries what makes it true (hardware, dataset, source,
-      // date); without it, a result that held on one machine arrives at a
-      // teammate as an unconditional fact.
-      ...(e.measured_under != null          ? { measured_under: e.measured_under } : {}),
-      ...(Array.isArray(e.knowledge_anchors) && e.knowledge_anchors.length > 0
-        ? { knowledge_anchors: e.knowledge_anchors } : {}),
-      ...(e.dual_coding != null             ? { dual_coding: e.dual_coding }   : {}),
-      // Who is answerable for the claim, and what kind of claim it is, so the
-      // receiving side can tell a person's statement from a model's inference
-      // (`inject.ts` marks `claim_class: 'inferred'` at layers 1 and 2).
-      //
-      // `license` needs no line here: it lands in `provenance.license`, and
-      // `provenance` is already above.
-      ...(e.attribution != null             ? { attribution: e.attribution }   : {}),
-      ...(e.claim_class != null             ? { claim_class: e.claim_class }   : {}),
-    })
+    const body = opts?.body ?? buildWireBody(engram, idempotencyKey)
     const r = await this.fetchBounded(`${this.apiBase}/engrams`, {
       method: 'POST',
       // Unique per LOGICAL write and stable across that write's retries — a
@@ -1090,16 +1144,21 @@ export class RemoteStore {
       }),
       body,
     }, this.readBounded, opts?.signal)
-    if (!r.ok) throw new RemoteHttpError(r.status, `Remote store append failed: ${r.status} ${r.text}`)
+    // The key was used before, and the server names what it stored under it.
+    if (r.status === 409 && idempotencyKey && r.errorId) {
+      this.cache = null
+      return { id: r.errorId, deduplicated: true }
+    }
+    if (!r.ok) throw new RemoteHttpError(r.status, `Remote store append failed: ${r.status} ${r.text}`, r.code)
     const data = (r.json ?? {}) as { id?: unknown; review_required?: unknown; deduplicated?: unknown }
     // Validate the server-assigned id's SHAPE, not just truthiness. It
     // becomes this engram's id (cached, rendered, used as a key), so a non-string,
     // empty, over-long, or control-char-bearing id from a buggy/hostile endpoint
     // must be rejected rather than trusted.
     const id = data.id
-    if (typeof id !== 'string' || id.length === 0 || id.length > 128 || !/^[\w:./-]+$/.test(id)) {
+    if (!isServerId(id)) {
       const shown = typeof id === 'string' ? `"${id.slice(0, 64).replace(/[^\w:./-]/g, '?')}"` : typeof id
-      throw new Error(`Remote store append: server returned an invalid id (${shown})`)
+      throw new RemoteProtocolError(`Remote store append: server returned an invalid id (${shown})`)
     }
     // Optimistic cache insert: the POST succeeded so the server
     // has the engram. Insert with the server-assigned id so the very next
@@ -1222,7 +1281,7 @@ export class RemoteStore {
     }, this.readBounded)
     if (r.ok) { this.cache = null; return 'removed' }
     if (r.status === 404 || r.status === 410) return 'absent'
-    throw new Error(`Remote delete failed: ${r.status} ${r.text}`)
+    throw new RemoteHttpError(r.status, `Remote delete failed: ${r.status} ${r.text}`)
   }
 
   /** Remove → DELETE /api/v1/engrams/:id (server soft-retires). */

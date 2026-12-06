@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows, writeStoreRows } from './queued-rows.js'
 
 const TEAM = 'project:example/team/app'
 let root: string, plur: Plur, server: Server, url: string
@@ -36,7 +37,7 @@ function register(extra: Record<string, unknown> = {}) {
   const previous = yaml.load(readFileSync(join(root, 'config.yaml'), 'utf8')) as { stores?: Array<Record<string, unknown>> }
   writeFileSync(join(root, 'config.yaml'), JSON.stringify({ index: false, embeddings: { enabled: false }, stores: [...(previous.stores ?? []).filter(s => s.path), { url, token: 'fixture-key', scopes: [TEAM], enterprise: {}, ...extra }] }))
 }
-const rows = () => (yaml.load(readFileSync(join(root, 'engrams.yaml'), 'utf8')) as { engrams: any[] }).engrams
+const rows = () => storeRows(root)
 it('proposes only authorized existing scopes and excludes retired or secondary-store rows', async () => {
   const team = await local(), other = await local('Other workspace uses a separate checklist', 'project:other/app'), global = await local('Prefer concise prose', 'global')
   const retired = await local('Retired guidance is no longer useful'); await plur.forget(retired.id, 'fixture', { force: true })
@@ -98,7 +99,7 @@ it('refuses unknown ids, local-only scopes and readonly routes without sending',
 it('demotes sensitive content without a request', async () => {
   const row = await local(); register()
   const data = rows(); data[0].statement = 'Access key ' + 'AKIA' + 'IOSFODNN7EXAMPLE'
-  writeFileSync(join(root, 'engrams.yaml'), yaml.dump({ engrams: data }))
+  writeStoreRows(root, data)
   expect((await plur.uploadLocal([row.id])).results[0].outcome).toBe('demoted_secret')
   expect(requests).toEqual([]); expect(rows()[0]).toMatchObject({ scope: 'local', visibility: 'private' })
 })

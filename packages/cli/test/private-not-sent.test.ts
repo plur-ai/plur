@@ -16,6 +16,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { builtCliPath } from './helpers/built-cli.js'
+import { storeRows } from '../../core/test/queued-rows.js'
 
 const CLI = builtCliPath(join(__dirname, '..')), TEAM = 'project:example/team/app'
 const PLAIN = 'CONTROL-MARKER release checks run before publishing'
@@ -69,7 +70,7 @@ async function cli(args: string[], command = 'upload') {
   return { code, stdout, stderr }
 }
 const sent = (marker: string) => bodies.filter(b => b.includes(marker))
-const stored = (id: string) => (yaml.load(readFileSync(join(root, 'engrams.yaml'), 'utf8')) as { engrams: any[] }).engrams.find(e => e.id === id)
+const stored = (id: string) => storeRows(root).find(e => e.id === id)
 
 it('--yes sends the plain memory, does not send the private ones, and names them as skipped', async () => {
   const run = await cli(['--yes']); expect(run.code, run.stderr).toBe(0)

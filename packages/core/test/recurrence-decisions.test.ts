@@ -4,6 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows } from './queued-rows.js'
 
 /**
  * Owner decisions A1–A3 (2026-09-29, field-report formal verification board),
@@ -29,7 +30,7 @@ describe('recurrence decisions A1–A3', () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plur-decisions-')); originalFetch = globalThis.fetch })
   afterEach(() => { globalThis.fetch = originalFetch; rmSync(dir, { recursive: true, force: true }) })
 
-  const rows = (): any[] => (yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as any)?.engrams ?? []
+  const rows = (): any[] => storeRows(dir)
 
   describe('A1: a team save is never absorbed into another team scope', () => {
     it('learn(): the second team gets its own engram; the first is credited', async () => {

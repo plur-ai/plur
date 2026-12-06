@@ -12,6 +12,7 @@ import { isSharedScope } from '../scope-util.js'
 import { acceptDiscoveredScopes } from '../server-discovery.js'
 import { isSafeScopeName, safeOrigin, withCompatScope } from '../store-expand.js'
 import type { MeResponse } from '../store/remote-store.js'
+import { classifyRemoteFailure, isAuthFailure } from '../remote-failure.js'
 import { normalizeEndpointUrl, RemoteHttpError, RemoteStore, tokenEnvUnsetMessage } from '../store/remote-store.js'
 import { checkStoreWrite, StoreWriteConflictError, type StoreWriteAuthority } from '../store-additions.js'
 import { type PinActor, PinDeniedError } from '../pin-policy.js'
@@ -835,7 +836,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
       } catch (err) {
         this._noteMeIdentity(url, token, null)
         const msg = err instanceof Error ? err.message : String(err)
-        const isAuth = /\b40[13]\b/.test(msg)
+        const isAuth = isAuthFailure(classifyRemoteFailure(err))
         return { url, scopes, status: (isAuth ? 'auth_expired' : 'unreachable') as RemoteHealth['status'],
           ok: false, reason: msg, ...expiryFields }
       }
