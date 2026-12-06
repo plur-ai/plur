@@ -263,6 +263,6 @@ describe('diagnostics (#1011, #1821)', () => {
     const messages = [{ role: 'user', content: [{ type: 'text', text: 'how do we deploy?' }] }]
     await h.fire('agent/pre-step', preStepInput(), async () => ({ kind: 'enter', messages }))
     const status = h.commands.find(c => c.name === 'plur')
-    await vi.waitFor(() => expect(status.handler().text).toMatch(/constraints_withheld: 1\n(.*\n)*degraded_refreshes: 1/))
+    await vi.waitFor(async () => expect((await status.handler()).text).toMatch(/constraints_withheld: 1\n(.*\n)*degraded_refreshes: 1/))
   })
 })
