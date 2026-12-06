@@ -29,6 +29,7 @@ import {
 } from '@plur-ai/core'
 import {
   hookCommandPrefix,
+  posixLauncher,
   isPlurHookSpec,
   isThisMachinesPlurHookSpec,
   claudeHookSpec,
@@ -143,7 +144,7 @@ function installHookBinary(): { shimPath: string; status: string } {
   if (platform() === 'win32') {
     writeFileSync(target, windowsLauncher(nodeBin, entrypoint))
   } else {
-    writeFileSync(target, `#!/bin/sh\nexec "${nodeBin}" "${entrypoint}" "$@"\n`, { mode: 0o755 })
+    writeFileSync(target, posixLauncher(nodeBin, entrypoint), { mode: 0o755 })
     try { chmodSync(target, 0o755) } catch { /* masked umask fallback */ }
   }
 
@@ -235,7 +236,7 @@ function installMcpBinary(): { shimPath: string; status: string } {
   if (platform() === 'win32') {
     writeFileSync(target, windowsLauncher(nodeBin, entrypoint))
   } else {
-    writeFileSync(target, `#!/bin/sh\nexec "${nodeBin}" "${entrypoint}" "$@"\n`, { mode: 0o755 })
+    writeFileSync(target, posixLauncher(nodeBin, entrypoint), { mode: 0o755 })
     try { chmodSync(target, 0o755) } catch { /* masked umask fallback */ }
   }
 
@@ -1391,7 +1392,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // Fallback PINNED, never floating: an unpinned spec re-resolves on every
   // publish and races the npx cache rewrite that SIGKILLs whatever pages in a
   // native binary mid-rewrite.
-  // darwin/linux: the shim path, quoted only if it contains whitespace.
+  // darwin/linux: the shim path, quoted when the shell would read it otherwise.
   const npxCmd = `npx -y @plur-ai/cli@${CLI_VERSION}` // fallback if shim failed
   const cmd = shim.shimPath ? hookCommandPrefix(shim.shimPath) : npxCmd
   const win32 = platform() === 'win32'

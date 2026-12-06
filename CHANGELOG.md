@@ -254,6 +254,15 @@
   error. The `plur_admin` description's example call now uses a current action
   (`plur_packs_list`).
 
+### Installing
+
+- **Hooks run whatever your home folder is called.** A home path with a quote,
+  `&`, parentheses or another character the shell reads specially gave hook
+  commands that did not start, and on Windows each `plur init` added another
+  copy. Such paths are now quoted for the shell that runs them (#1483, #1465).
+- **`plur init` no longer claims a hook whose quoted path runs a command**
+  (`"$(…)/.plur/bin/plur-hook"`). Such a hook is yours and is left alone (#1480).
+
 ## 0.24.1
 
 PLUR is now a Claude Desktop extension.

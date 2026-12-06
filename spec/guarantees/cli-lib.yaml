@@ -334,9 +334,6 @@ anchors:
   packages/cli/src/lib/hook-command.ts#claudeVersionOutput:
     kind: note
     why: The matched words describe a lookup that can fail and return null; no rule.
-  packages/cli/src/lib/hook-command.ts#hookCommandPrefix:
-    kind: note
-    why: Notes which platform uses this helper; no rule of the code.
   packages/cli/src/lib/hook-command.ts#resolveShortPath:
     kind: note
     why: The matched words describe a lookup that can fail and return null; no rule.

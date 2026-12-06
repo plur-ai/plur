@@ -64,9 +64,9 @@ describe('plur init on a home with a quote or metacharacter keeps one hook set (
 
     runInit()
     const once = counts()
-    // The shim path really is unquoted and holds the metacharacter.
+    // The shim path really holds the metacharacter (since #1483 quoted for the shell).
     const written = commands(JSON.parse(readFileSync(files.codex, 'utf-8')))
-    expect(written.some((c) => c.includes(`${name}/.plur/bin/plur-hook`))).toBe(true)
+    expect(written.some((c) => c.replaceAll(`'\\''`, `'`).includes(`${name}/.plur/bin/plur-hook`))).toBe(true)
     expect(once.claude).toBeGreaterThan(0)
     expect(once.codex).toBeGreaterThan(0)
     expect(once.cursor).toBeGreaterThan(0)

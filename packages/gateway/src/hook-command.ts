@@ -7,7 +7,7 @@
  * check), so tests can import it without loading either bin entry.
  */
 import { homedir } from 'os'
-import { readFileSync } from 'fs'
+import { readFileSync, realpathSync } from 'fs'
 import { join } from 'path'
 
 /**
@@ -106,14 +106,18 @@ const SHIM_FILE = '(?:plur-hook(?:\\.cmd)?|(?<=/(?:\\.plur|plur~\\d+)/bin/)plur-
 /**
  * The shim path in the forms any command may use, whoever's machine wrote it:
  *  - unquoted, no whitespace (darwin/linux, and Windows short or space-free paths);
- *  - quoted, any characters but a quote (a path with whitespace).
+ *  - double-quoted, any characters but a quote, `$` or a backtick, which a
+ *    shell still expands there (a path with whitespace);
+ *  - single-quoted, where nothing expands. A `'` in the path is the sh idiom
+ *    `'\''`, which the slash normalisation below turns into `'/''`.
  * An unquoted path with a space or a shell metacharacter is not in this
  * pattern: it is claimed only when it is this machine's own shim (see
- * `homeShimPaths`).
+ * `runsHomeShim`).
  */
 const SHIM_PATH = [
   `(?:${PLAIN}*/)?${SHIM_FILE}`,
-  `"(?:[^"]*/)?${SHIM_FILE}"`,
+  `"(?:[^"$\`]*/)?${SHIM_FILE}"`,
+  `'(?:(?:[^'\\r\\n]|'/'')*/)?${SHIM_FILE}'`,
 ].join('|')
 
 const SHIM_FORM = new RegExp(`^(?:&[ \\t]+)?(?:${SHIM_PATH})${HOOK_TAIL}`)
@@ -125,16 +129,51 @@ const NPX_FORM = new RegExp(`^npx(?:[ \\t]+-y)?[ \\t]+@plur-ai/cli(?:@${PLAIN}+)
 const HOME_SHIM_TAIL = new RegExp(`^${HOOK_TAIL}`)
 
 /**
- * This machine's own shim, `<homedir>/.plur/bin/plur-hook` (`.cmd` on Windows), normalised like the command.
- * Init and older installs may write it unquoted even when it holds spaces or characters PLAIN rejects, which the
- * patterns cannot recognise. So a command is claimed through this path only when it STARTS with it (literal
- * compare, never a regex) followed by the hook tail; e.g. `/usr/bin/time ~/.plur/bin/plur-hook hook-x` is not ours.
- * When in doubt the command is the user's: an unclaimed PLUR hook costs a duplicate, a wrong claim deletes theirs.
+ * This machine's own shim, `<homedir>/.plur/bin/plur-hook` (`.cmd` on Windows), normalised like the command, under
+ * the home as spelled and as resolved (a symlinked HOME).
  */
 function homeShimPaths(): string[] {
-  const bin = `${homedir().replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '')}/.plur/bin/`
-  if (/[\r\n]/.test(bin)) return []
-  return [`${bin}plur-hook.cmd`, `${bin}plur-hook`]
+  const homes = [homedir()]
+  try { homes.push(realpathSync(homedir())) } catch { /* no such home: the spelled one only */ }
+  return homes
+    .map((h) => `${h.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '')}/.plur/bin/`)
+    .filter((bin) => !/[\r\n]/.test(bin))
+    .flatMap((bin) => [`${bin}plur-hook.cmd`, `${bin}plur-hook`])
+}
+
+/** The first word of a normalised command when it is quoted, and what follows it; null when it is not. */
+function quotedWord(text: string): { word: string; rest: string } | null {
+  if (text[0] === '"') {
+    const end = text.indexOf('"', 1)
+    return end === -1 ? null : { word: text.slice(1, end), rest: text.slice(end + 1) }
+  }
+  if (text[0] !== "'") return null
+  let word = ''
+  for (let i = 1; ;) {
+    const end = text.indexOf("'", i)
+    if (end === -1) return null
+    word += text.slice(i, end)
+    // A `'` inside the quotes: `'\''` in sh (normalised to `'/''`), `''` in PowerShell.
+    const escape = ["'/''", "''"].find((e) => text.startsWith(e, end))
+    if (!escape) return { word, rest: text.slice(end + 1) }
+    word += "'"
+    i = end + escape.length
+  }
+}
+
+/**
+ * Does this normalised command run this machine's own shim with a hook subcommand? Init and older installs may write
+ * a path the patterns cannot recognise (unquoted with spaces or metacharacters, or quoted with `$`), so it is claimed
+ * only when its first word IS that path (literal compare, never a pattern) followed by the hook tail; e.g.
+ * `/usr/bin/time ~/.plur/bin/plur-hook hook-x` is not ours. When in doubt the command is the user's: an unclaimed
+ * PLUR hook costs a duplicate, a wrong claim deletes theirs.
+ */
+function runsHomeShim(normalised: string): boolean {
+  const text = normalised.replace(/^&[ \t]+/, '')
+  const quoted = quotedWord(text)
+  return homeShimPaths().some((p) => quoted
+    ? quoted.word === p && HOME_SHIM_TAIL.test(quoted.rest)
+    : text.startsWith(p) && HOME_SHIM_TAIL.test(text.slice(p.length)))
 }
 
 /**
@@ -168,7 +207,7 @@ export function isPlurHookCommand(command: string): boolean {
 export function matchesPlurHookLauncher(command: string): boolean {
   const normalised = command.trim().replace(/\\/g, '/').toLowerCase()
   if (SHIM_FORM.test(normalised) || NPX_FORM.test(normalised)) return true
-  return homeShimPaths().some((p) => normalised.startsWith(p) && HOME_SHIM_TAIL.test(normalised.slice(p.length)))
+  return runsHomeShim(normalised)
 }
 
 /** How many CLI js entries plur-hook.meta.json remembers (most recent kept). */
@@ -203,7 +242,5 @@ export function isThisMachinesPlurHookSpec(spec: { command?: string; args?: unkn
     // node + a recorded CLI entry (machine-bound via ~/.plur/bin); cmd.exe /c npx is not.
     return /(^|\/)node(\.exe)?$/.test(command.replace(/\\/g, '/').replace(/"/g, '').toLowerCase())
   }
-  const normalised = command.trim().replace(/^&[ \t]+/, '').replace(/\\/g, '/').toLowerCase()
-  const unquoted = normalised.startsWith('"') ? normalised.replace(/^"([^"]*)"/, '$1') : normalised
-  return homeShimPaths().some((p) => unquoted.startsWith(p) && HOME_SHIM_TAIL.test(unquoted.slice(p.length)))
+  return runsHomeShim(command.trim().replace(/\\/g, '/').toLowerCase())
 }

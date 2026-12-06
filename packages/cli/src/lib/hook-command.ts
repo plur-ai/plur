@@ -1,29 +1,53 @@
 import { spawnSync } from 'child_process'
-import { join } from 'path'
+import { shellArg } from '@plur-ai/core/shell'
 import { cmdExeSpawn } from './command-spawn.js'
+
+/** What a POSIX shell reads specially in an unquoted word. */
+const SH_SPECIAL = /[\s'"`$&;|<>()\\*?[\]{}!#]/
+/** What it still reads specially (or what ends the string) inside double quotes. */
+const SH_SPECIAL_IN_DOUBLE_QUOTES = /["`$\\!]/
+
+/**
+ * A path as one word of a command that sh or bash runs. A path that
+ * already ran keeps the form earlier versions wrote, bare or (with a space) in double
+ * quotes, so re-running init does not rewrite a working hook and Codex does
+ * not ask to trust it again. Any other path is single-quoted (#1483).
+ */
+export function shPath(path: string): string {
+  if (!SH_SPECIAL.test(path)) return path
+  if (!SH_SPECIAL.test(path.replace(/\s/g, ''))) return `"${path}"`
+  return shellArg(path, 'linux', { shell: 'sh' }) ?? `'${path.replace(/'/g, `'\\''`)}'`
+}
+
+/** The body of a POSIX launcher script: `node <entrypoint>` with the caller's arguments. */
+export function posixLauncher(nodeBin: string, entrypoint: string): string {
+  const word = (p: string) => SH_SPECIAL_IN_DOUBLE_QUOTES.test(p) ? shPath(p) : `"${p}"`
+  return `#!/bin/sh\nexec ${word(nodeBin)} ${word(entrypoint)} "$@"\n`
+}
 
 /**
  * The command prefix every PLUR hook entry starts with on darwin/linux,
- * given the shim path `plur init` installed. Quoted only when the path
- * contains whitespace, so a path without one stays byte-identical to what
- * earlier versions wrote. Windows never uses this: see `windowsHookCommand`
- * and `claudeHookSpec`.
+ * given the shim path `plur init` installed. Windows uses
+ * `windowsHookCommand` and `claudeHookSpec` instead.
  */
 export function hookCommandPrefix(binPath: string): string {
-  if (/\s/.test(binPath)) return `"${binPath}"`
-  return binPath
+  return shPath(binPath)
 }
 
 /** The editors whose hooks are a single command string. */
 export type StringHookHost = 'codex' | 'cursor' | 'agy'
 
+/** What cmd, PowerShell or Git Bash reads specially in an unquoted path. */
+const WINDOWS_SPECIAL = /[\s'()&$`;,{}%^!]/
+
 /**
  * Windows hook commands never rely on shell quoting: editors use different
  * shells (pwsh, PowerShell, `cmd /C` with escaped quotes) and a quoted path
  * breaks in some. Use the unquoted forward-slash shim path, or its 8.3 short
- * name if it has whitespace. Without a short name, fall back to `& "<path>"` for
- * PowerShell editors and the plain path for Antigravity; `fallback: true` marks
- * it for `plur doctor`.
+ * name if the path has whitespace or a character one of those shells reads
+ * specially (a short name keeps `( ) ' & $`: `JOHN(W~1`, #1465). Without a
+ * usable short name, fall back to `& "<path>"` for PowerShell editors and the
+ * plain path for Antigravity; `fallback: true` marks it for `plur doctor`.
  */
 export function windowsHookCommand(
   shimPath: string,
@@ -31,11 +55,13 @@ export function windowsHookCommand(
   shortPath: (p: string) => string | null = resolveShortPath,
 ): { command: string; fallback: boolean } {
   const fwd = (p: string) => p.replace(/\\/g, '/')
-  if (!/\s/.test(shimPath)) return { command: fwd(shimPath), fallback: false }
+  if (!WINDOWS_SPECIAL.test(shimPath)) return { command: fwd(shimPath), fallback: false }
   const short = shortPath(shimPath)
-  if (short && !/\s/.test(short)) return { command: fwd(short), fallback: false }
+  if (short && !WINDOWS_SPECIAL.test(short)) return { command: fwd(short), fallback: false }
   if (host === 'agy') return { command: fwd(shimPath), fallback: true }
-  return { command: `& "${fwd(shimPath)}"`, fallback: true }
+  // PowerShell expands `$` and backticks in double quotes, so such a path is single-quoted.
+  const path = fwd(shimPath)
+  return { command: /[$`]/.test(path) ? `& '${path.replace(/'/g, "''")}'` : `& "${path}"`, fallback: true }
 }
 
 /**
