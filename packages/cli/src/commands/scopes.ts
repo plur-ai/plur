@@ -1,5 +1,6 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
+import { confirmOwner } from '@plur-ai/core'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
 
 /**
@@ -8,6 +9,7 @@ import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
  *   plur scopes register <s>    register one scope
  *   plur scopes dismiss  <s>    stop offering it (persisted; also hides it from the session-start hint)
  *   plur scopes --reoffer       clear all dismissals
+ *   plur scopes accept          accept the repositories and scopes a team server added after sign-in (owner only)
  * Personal-family scopes are never offered. A refused `register` exits 1 in text and JSON mode; JSON still goes
  * to stdout.
  */
@@ -52,6 +54,34 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     }
   }
 
+  if (subcommand === 'accept') {
+    const held = plur.heldServerClaims()
+    if (held.length === 0) {
+      if (json) return outputJson({ success: true, action: 'accept', accepted: [] })
+      return outputText('Nothing to accept: no team server asks for more than you accepted at sign-in.')
+    }
+    const asked = held.flatMap(h => [
+      ...Object.entries(h.paths).map(([scope, path]) => `  ${h.git_host}/${path}: saves without a scope go to ${scope} on ${h.server}`),
+      ...(h.git_host ? [`  Other repositories in ${[...new Set(Object.values(h.paths).map(p => `${h.git_host}/${p.split('/')[0]}/`))].join(', ')} are then accepted too.`] : []),
+      ...h.scopes.map(s => `  ${s}: saves without a scope may be routed there, on ${h.server}`),
+    ])
+    const r = await confirmOwner({
+      what: 'plur scopes accept', because: 'it decides where saves without a scope are sent',
+      question: `${asked.join('\n')}\nAccept this? Type "yes": `,
+    })
+    if (!r.confirmed) {
+      const error = r.reason === 'refused' ? r.refusal.message : 'Nothing was changed.'
+      if (json) {
+        process.exitCode = 1
+        return outputJson({ success: false, action: 'accept', error, held })
+      }
+      return exit(1, error)
+    }
+    plur.acceptServerClaims(held)
+    if (json) return outputJson({ success: true, action: 'accept', accepted: held })
+    return outputInfo('Accepted.', flags)
+  }
+
   if (subcommand === 'dismiss') {
     const scope = args[1]
     if (!scope) exit(1, 'Usage: plur scopes dismiss <scope>')
@@ -62,7 +92,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   // Default (or `list`): show the offerable set.
   if (subcommand && subcommand !== 'list') {
-    exit(1, `Unknown subcommand "${subcommand}". Usage: plur scopes [list] | register <scope> | dismiss <scope> | --reoffer`)
+    exit(1, `Unknown subcommand "${subcommand}". Usage: plur scopes [list] | register <scope> | dismiss <scope> | accept | --reoffer`)
   }
 
   const { scopes: offered, failures } = await plur.offerableScopes()

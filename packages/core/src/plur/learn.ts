@@ -397,7 +397,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                 const target = fresh.find(e => e.id === engram.id) as any
                 // An edit made meanwhile is another write, which was not attempted.
                 if (target?.structured_data?._outbox?.idempotency_key === pushKey) {
-                  recordAttempt(target.structured_data._outbox, classifyRemoteFailure(err), now, attemptedTokenFp)
+                  recordAttempt(target.structured_data._outbox, classifyRemoteFailure(err), now, attemptedTokenFp, remoteDriver.endpointUrl)
                   target.structured_data._outbox.last_error = (err as Error).message
                   // Incremental write: only the outbox bookkeeping changed.
                   await this._updateEngrams(fresh, [target as Engram])
@@ -773,7 +773,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         if (storeEntry) {
           // The same key and body the failed attempt carried: if that POST did
           // land (a timeout after the server stored it), the retry is collapsed.
-          if (!write.waits_for) recordAttempt(write, classifyRemoteFailure(err), now, attemptedTokenFp)
+          if (!write.waits_for) recordAttempt(write, classifyRemoteFailure(err), now, attemptedTokenFp, storeEntry.url)
           ;(localPlaceholder as any).structured_data = {
             ...((localPlaceholder as any).structured_data ?? {}),
             _outbox: {
