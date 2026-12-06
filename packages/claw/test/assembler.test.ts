@@ -21,6 +21,7 @@ describe('assembler', () => {
         consider: '- Production DB is on port 5433',
         count: 2,
         tokens_used: 50,
+        injection_id: 'INJ-test',
         injected_ids: ['ENG-2026-0101-001', 'ENG-2026-0101-002'],
       },
     })
@@ -39,6 +40,7 @@ describe('assembler', () => {
         consider: '- Suggestion 1',
         count: 2,
         tokens_used: 30,
+        injection_id: 'INJ-test',
         injected_ids: ['ENG-2026-0101-003', 'ENG-2026-0101-004'],
       },
     })
@@ -55,6 +57,7 @@ describe('assembler', () => {
         consider: '',
         count: 1,
         tokens_used: 10,
+        injection_id: 'INJ-test',
         injected_ids: ['ENG-2026-0101-005'],
       },
     })
@@ -70,6 +73,7 @@ describe('assembler', () => {
         consider: '',
         count: 0,
         tokens_used: 0,
+        injection_id: 'INJ-test',
         injected_ids: [],
       },
     })
