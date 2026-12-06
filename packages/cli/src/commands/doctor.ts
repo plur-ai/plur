@@ -2,7 +2,7 @@ import { readCodexEntry, configuredTokenVariables, codexMcpEnvironment, codexSto
 import { CLI_VERSION } from '../version.js'
 import { codexConfigTomlPath } from '../mcp-config.js'
 import { spawn, type ChildProcess } from 'child_process'
-import { stopProcessTree, stopTreeOnSignal } from '../lib/process-tree.js'
+import { stopProcessTree, stopTreeOnSignal } from '@plur-ai/gateway/harness'
 import { existsSync, readFileSync, realpathSync, statSync, accessSync, constants } from 'fs'
 import { join, extname, dirname, resolve, win32 } from 'path'
 import { homedir, platform } from 'os'

@@ -6,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ExtensionLlmError, ExtensionNotAllowedError, heldBy, Plur, type ExtensionMemory, type ExtensionRegistration, type JobContext, type PlurExtension } from '../../src/index.js'
-import { setEmbeddingsEnabled } from '../../src/embeddings.js'
+import { approvalRequest, approveExtension, extensionRecords, extensionsDir, FileAppendLog, setFolderEntry, ExtensionLlmError, ExtensionNotAllowedError, heldBy, Plur, type ExtensionMemory, type ExtensionRegistration, type JobContext, type PlurExtension } from '../../src/index.js'
+import { _setCachedEmbedder, setEmbeddingsEnabled } from '../../src/embeddings.js'
+import { installFake } from './installed-fixture.js'
 
 let dir: string
 beforeEach(() => {
@@ -143,6 +144,107 @@ describe('permissions (L17: a judge that cannot touch what it judges)', () => {
       (m: ExtensionMemory) => m.learn('x y z'), (m: ExtensionMemory) => m.update(mine.id, { slot: 1 }), (_m: ExtensionMemory, ctx: JobContext) => ctx.llm('x'),
     ]) await expect(as<unknown>(attempt, judge, { plur: { extensionLlm: llm } })).rejects.toBeInstanceOf(ExtensionNotAllowedError)
     await as((_m, ctx) => ctx.records.append('verdict', { ok: true }), judge)
+  })
+})
+
+describe('an installed extension approved for outcomes only', () => {
+  const MARK = 'zebrafact'
+  it('gets each outcome with its payload, and no text of a memory, a save or a question by any route', async () => {
+    const work = mkdtempSync(join(tmpdir(), 'plur-ext-judge-'))
+    try {
+      setFolderEntry(dir, work, { mode: 'on' }, { configuredScopes: [] })
+      installFake(dir, {
+        name: 'judge', declares: { hooks: ['rank', 'outcome'], permissions: ['operations', 'local-records'] },
+        code: `const seen = globalThis.judgeSaw = []
+const tryAll = async (at, event, ctx) => {
+  seen.push({ at, event: structuredClone(event), hints: { ...ctx.hints }, prior: structuredClone(ctx.prior ?? {}), keys: Object.keys(ctx) })
+  const id = event?.engramId ?? event?.id ?? event?.[0]?.id
+  const tries = { recall: ['${MARK}'], list: [], getById: [id], similarity: [[id, id]], coInjections: [], learn: ['x y z'], update: [id, { slot: 1 }], noteContradiction: [id, id] }
+  for (const [name, args] of Object.entries(tries)) if (typeof ctx.memory[name] === 'function') seen.push({ name, got: await Promise.resolve().then(() => ctx.memory[name](...args)).then(v => JSON.stringify(v) ?? 'nothing', e => e.name) })
+  if (ctx.llm) seen.push({ name: 'llm', got: await ctx.llm('x').then(v => v, e => e.name) })
+}
+export default { apiVersion: 1, name: 'judge', version: '1.0.0',
+  hooks: { rank: (pool, ctx) => tryAll('rank', pool, ctx).then(() => ({})), async outcome(e, ctx) { await ctx.records.append('verdict', e.payload); await tryAll('outcome', e, ctx) } },
+  operations: { look: { run: (args, ctx) => tryAll('operation', args, ctx) } },
+  jobs: [{ name: 'look', run: ctx => tryAll('job', {}, ctx) }] }
+`,
+      })
+      const request = approvalRequest(dir, 'judge')
+      expect(request.manifest.permissions).toEqual(['local-records', 'operations'])
+      approveExtension(dir, request, new Date())
+      // Another extension's reworded question is text too.
+      const plur = new Plur({ path: dir, autoDiscover: false, configExtensions: true, extensionLlm: async () => MARK })
+      const runner = (await (plur as unknown as { _extensionHooks(d: string): Promise<{ _registered: Array<Record<string, unknown>> }> })._extensionHooks(work))
+      expect(runner._registered).toHaveLength(1)
+      ;(plur as unknown as { _extensionHooks: unknown })._extensionHooks = async () => runner
+      const row = await plur.learn(`The ${MARK} is striped`, { scope: 'global' })
+      const { injection_id } = await plur.inject(`what is the ${MARK}`)
+      await plur.recall(MARK)
+      await plur.feedback(row.id, 'neutral', undefined, { injectionId: injection_id, payload: { value: 0.5 } })
+      await plur.extensionsSettled()
+      await plur.callExtension('judge', 'look', { id: row.id })
+      await plur.runExtensionJobs()
+      const seen = (globalThis as unknown as { judgeSaw: Array<{ at?: string; name?: string; got?: string; event?: unknown }> }).judgeSaw
+      expect(new Set(seen.flatMap(s => s.at ?? []))).toEqual(new Set(['rank', 'outcome', 'operation', 'job']))
+      expect(seen.find(s => s.at === 'outcome')!.event).toMatchObject({ engramId: row.id, signal: 'neutral', payload: { value: 0.5 } })
+      expect(JSON.stringify(seen)).not.toContain(MARK)
+      const tried = seen.filter(s => s.name)
+      expect(new Set(tried.map(s => s.name))).toEqual(new Set(['recall', 'list', 'getById', 'similarity', 'coInjections', 'learn', 'update', 'noteContradiction', 'llm']))
+      expect(tried.filter(s => s.got !== 'ExtensionNotAllowedError')).toEqual([])
+      expect((await extensionRecords(new FileAppendLog(extensionsDir(dir)), 'judge').list('verdict')).map(r => r.data)).toEqual([{ value: 0.5 }])
+    } finally { rmSync(work, { recursive: true, force: true }) }
+  })
+
+  it('is not shown what another extension did with the question', async () => {
+    const seen: unknown[] = []
+    const reword = ext({ hooks: { beforeServe: () => ({ query: MARK, data: MARK }) } })
+    const rank = (name: string): PlurExtension => ({ apiVersion: 1, name, version: '1.0.0', hooks: { rank: (_p, ctx) => { seen.push([name, Object.keys(ctx.prior)]) } } })
+    const plur = engine([reword, { extension: rank('judge'), permissions: ['local-records'] }, { extension: rank('reader'), permissions: ['memory-text'] }])
+    await plur.learn(`The ${MARK} is striped`, { scope: 'global' })
+    await plur.recall('x')
+    expect(seen).toEqual([['judge', []], ['reader', ['loop']]])
+  })
+})
+
+describe('what the plugins asked for', () => {
+  it('an operation may ask for more time than 10 seconds, or less', async () => {
+    const left: number[] = []
+    const op = (timeout_ms?: number) => ({ ...(timeout_ms ? { timeout_ms } : {}), run: (_a: object, ctx: JobContext) => { left.push(Math.ceil(ctx.deadline.remainingMs() / 1000)) } })
+    const plur = engine([ext({ operations: { usual: op(), long: op(60_000), greedy: op(1e9), short: { timeout_ms: 20, run: () => new Promise(() => {}) } } })])
+    for (const name of ['usual', 'long', 'greedy']) await plur.callExtension('loop', name)
+    expect(left).toEqual([10, 60, 300])
+    await expect(plur.callExtension('loop', 'short')).rejects.toThrow(/20 ms/)
+  })
+
+  it('an extension lists its own partitions', async () => {
+    const { value } = await as(async (_m, ctx) => {
+      await ctx.records.append('k', 1)
+      for (const key of ['agent two', 'Agent/1']) await ctx.records.partition(key).append('k', 1)
+      return [await ctx.records.partitions(), await ctx.records.partition('agent two').partitions()]
+    })
+    expect(value.map(keys => [...keys].sort())).toEqual([['Agent/1', 'agent two'], []])
+  })
+
+  it('a hook is told the app that asked, as that app names itself, beside who PLUR says acts', async () => {
+    const seen: unknown[] = []
+    const plur = engine([ext({ hooks: { beforeWrite: (_e, ctx) => { seen.push([ctx.actor, ctx.claimedClient]); return { allow: true } } } })])
+    plur.setDefaultActor('agent')
+    await Plur.withRuntime(plur, { name: 'owner', version: '2' }, () => plur.learn(DEPLOY, { scope: 'global' }))
+    await plur.learn('Walruses enjoy quiet beaches', { scope: 'global' })
+    expect(seen).toEqual([['agent', { name: 'owner', version: '2' }], ['agent', undefined]])
+  })
+
+  it('afterServe says whether a meaning model ran, also when nothing was found', async () => {
+    const seen: boolean[] = []
+    const plur = engine([ext({ hooks: { afterServe: e => { seen.push(e.embedder) } } })])
+    const all = async () => { seen.length = 0; await plur.recall('walrus'); await plur.recallSemantic('walrus'); await plur.recallHybrid('walrus'); await plur.injectHybrid('walrus'); return [...seen] }
+    expect(await all()).toEqual([false, false, false, false])
+    const embed = async () => new Float32Array([1, 0])
+    setEmbeddingsEnabled(true)
+    _setCachedEmbedder({ name: 'one', dim: 2, modelId: 'stub', embed, embedBatch: (ts: string[]) => Promise.all(ts.map(embed)) } as never)
+    expect(await all()).toEqual([false, true, true, true])
+    await plur.learn(DEPLOY, { scope: 'global' })
+    expect(await all()).toEqual([false, true, true, true])
   })
 })
 

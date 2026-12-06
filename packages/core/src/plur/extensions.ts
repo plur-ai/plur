@@ -15,7 +15,7 @@ import { boundedReason } from '../extensions/report.js'
 import { createHookRunner, HOOK_LIMITS, HOOK_TOTALS, noActivity, WORK_LIMITS, type HookRunner, type Registered, type WorkContext } from '../extensions/runner.js'
 import { ftsTokenize } from '../fts.js'
 import { hasExtensionSlot, knownExtensionNames, withoutExtensionSlots, knownExtensionsPath, readKnownExtensions, rememberExtension, withExtensionSlot } from '../extensions/slots.js'
-import type { CoInjection, ExtensionActivity, ExtensionJob, ExtensionOperationDefinition, MemoryPair, ExtensionRecords, ExtensionRegistration, ExtensionsResult, ServeOperation, PlurExtension, SetupContext } from '../extensions/types.js'
+import type { CoInjection, ExtensionActivity, ExtensionJob, HookContext, ExtensionOperationDefinition, MemoryPair, ExtensionRecords, ExtensionRegistration, ExtensionsResult, ServeOperation, PlurExtension, SetupContext } from '../extensions/types.js'
 import type { Engram } from '../schemas/engram.js'
 import { logger } from '../logger.js'
 import { withAsyncLock } from '../store/async-lock.js'
@@ -104,7 +104,7 @@ export interface ExtensionMethods {
   extensionChecks(): Promise<Array<{ extension: string; check: string; status: 'ok' | 'warn' | 'fail'; detail?: string }>>
 
   /** The few words each extension adds to the receipt, one line each. */
-  extensionReceiptSections(): Promise<Record<string, string>>
+  extensionReceiptSections(options?: { session_id?: string }): Promise<Record<string, string>>
 
   /** What running extensions offer: their operations and jobs. */
   describeExtensions(): Promise<ExtensionDescription[]>
@@ -117,6 +117,7 @@ export interface ExtensionMethods {
   /** @internal */ _pairwiseSimilarity(rows: Engram[]): Promise<{ mode: 'cosine' | 'lexical'; pairs: MemoryPair[] }>
   /** The context of a job or an operation. */
   /** @internal */ _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }, readOnly?: boolean): WorkContext
+  /** @internal The app behind the current call, as it named itself. */ _claimedClient(): { claimedClient?: HookContext['claimedClient'] }
   /** @internal */ _extensionLlm(reg: Registered, prompt: string): Promise<string>
 
   /** What extensions returned for a save, or undefined. */
@@ -197,7 +198,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     const scopes = options?.scopes
     const session = options?.session_id === NO_SESSION ? undefined : options?.session_id
     const op = runner.begin({
-      operation, remoteOnly, totalMs: HOOK_TOTALS.serveMs, actor: this._defaultActor,
+      operation, remoteOnly, totalMs: HOOK_TOTALS.serveMs, actor: this._defaultActor, ...this._claimedClient(),
       ...(session ? { session } : {}),
       ...(scopes ? { scopes } : {}),
       ...(options?.hints ? { hints: options.hints } : {}),
@@ -227,7 +228,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     }
     const pool = pass.wide ? Math.max(limit * 3, 50) : limit
     const { ranking, ...found } = await search({ query: pass.searchText(query), options: { ...pass.narrowed(options), limit: pool }, limit: pool })
-    const result = { ...found, engrams: await pass.finishRecall(found.engrams, ranking, options, limit) } as T
+    const result = { ...found, engrams: await pass.finishRecall(found.engrams, ranking, options, limit, (found as { mode?: string }).mode) } as T
     const extensions = pass.done()
     if (options?.track !== false) await after(result)
     return { ...result, injection_id: pass.injectionId, ...(extensions ? { extensions } : {}) }
@@ -300,7 +301,9 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     if (!isRecord(args)) throw new TypeError('The arguments of an operation are an object.')
     this._countExtensionWork(name, 'ran', options.session_id)
     try {
-      return await runner!.work(reg, `operation ${operation}`, WORK_LIMITS.operationMs, this._workContext(runner!, reg, options), ctx => found[1].run(structuredClone(args), ctx))
+      const asked = found[1].timeout_ms
+      const limitMs = Math.min(typeof asked === 'number' && asked > 0 ? asked : WORK_LIMITS.operationMs, WORK_LIMITS.operationMaxMs)
+      return await runner!.work(reg, `operation ${operation}`, limitMs, this._workContext(runner!, reg, options), ctx => found[1].run(structuredClone(args), ctx))
     } catch (err) {
       this._countExtensionWork(name, 'failed', options.session_id)
       throw err
@@ -312,7 +315,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     const runner = await this._extensionHooks()
     const remoteOnly = this._remoteOnly !== null
     if (!runner?.has(['sessionEnd'], remoteOnly)) return { saved }
-    const op = runner.begin({ operation: 'sessionEnd', remoteOnly, actor: this._defaultActor, totalMs: HOOK_LIMITS.observerMs, ...(session_id ? { session: session_id } : {}) })
+    const op = runner.begin({ operation: 'sessionEnd', remoteOnly, actor: this._defaultActor, ...this._claimedClient(), totalMs: HOOK_LIMITS.observerMs, ...(session_id ? { session: session_id } : {}) })
     for (const { reg, propose } of await op.sessionEnd({ summary })) {
       const memory = runner._memory.access(runner._memoryCaller(reg))
       for (const { statement, ...context } of propose) {
@@ -366,13 +369,13 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     return out
   },
 
-  async extensionReceiptSections(): Promise<Record<string, string>> {
+  async extensionReceiptSections(options: { session_id?: string } = {}): Promise<Record<string, string>> {
     const runner = await this._extensionHooks()
     const out: Record<string, string> = {}
     for (const reg of runner ? await runner.started(this._remoteOnly !== null) : []) {
       if (typeof reg.extension.receipt !== 'function') continue
       try {
-        const text = await runner!.work(reg, 'receipt', CHECK_MS, this._workContext(runner!, reg, {}, true), ctx => reg.extension.receipt!(ctx))
+        const text = await runner!.work(reg, 'receipt', CHECK_MS, this._workContext(runner!, reg, options, true), ctx => reg.extension.receipt!(ctx))
         if (typeof text === 'string' && text.trim()) out[reg.name] = boundedReason(text.replace(/[\p{Cc}\p{Cf}]/gu, ' '))
       } catch (err) { out[reg.name] = boundedReason((err as Error).message) }
     }
@@ -438,12 +441,18 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     return {
       ...(scopes ? { scopes: Object.freeze([...scopes]) } : {}),
       ...(this._defaultActor ? { actor: this._defaultActor } : {}),
+      ...this._claimedClient(),
       hints: Object.freeze({ ...hints }),
       remoteOnly: this._remoteOnly !== null,
       ...(session_id ? { session: session_id } : {}),
       memory: readOnly ? { ...runner._memory.reads(caller), learn: writing, update: writing, noteContradiction: writing } : runner._memory.access(caller),
       llm: readOnly ? async () => writing() : prompt => this._extensionLlm(reg, prompt),
     }
+  },
+
+  _claimedClient(): { claimedClient?: HookContext['claimedClient'] } {
+    const client = (this.constructor as typeof Plur)._clientRuntime.getStore()
+    return client?.plur === this ? { claimedClient: Object.freeze({ ...client.runtime }) } : {}
   },
 
   async _extensionLlm(reg: Registered, prompt: string): Promise<string> {

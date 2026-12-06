@@ -83,6 +83,13 @@ describe('add', () => {
     expect(readdirSync(join(extensionsDir(home), '.packages'))).toEqual(['plur-router'])
   }, 120_000)
 
+  it.runIf(npmOk)('a peer dependency on PLUR is not looked up, and no second copy of it is installed', async () => {
+    await plur(['add', writePackage({}, { peerDependencies: { '@plur-ai/core': '>=999.0.0' } })])
+    const files = readdirSync(packageDir(home, 'plur-router'), { recursive: true }).map(String)
+    expect(files.some(f => f.includes('dep'))).toBe(true)
+    expect(files.filter(f => f.includes('@plur-ai'))).toEqual([])
+  }, 120_000)
+
   it.runIf(npmOk)('another package cannot take the name of an installed one', async () => {
     await plur(['add', writePackage()])
     const other = writePackage({ name: 'plur-router' }, { name: 'lookalike', dependencies: {} }, join(base, 'other'))

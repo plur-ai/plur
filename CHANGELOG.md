@@ -66,7 +66,9 @@
   their jobs once, for you or your scheduler; PLUR starts none itself.
   `plur ext <name> <operation>` and the MCP tool `plur_extension` ask one to do
   something it offers. A job has 10 minutes unless it asks for up to an hour,
-  an operation 10 seconds, and an answer may be 64 KB.
+  an operation 10 seconds unless it asks for up to 5 minutes, and an answer
+  may be 64 KB. A model they ask is the command in `PLUR_LLM_CMD`, at most 50
+  calls a day each unless `llm_calls_per_day` says otherwise.
 - **What an extension saves is a draft for your review.** It carries the
   extension's name and passes the same checks as any save. An extension can
   change a memory's tags, domain, links and firmness, and its own data on it.

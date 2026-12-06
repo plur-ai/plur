@@ -377,6 +377,8 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // remote-only: the read corpus (team store rows + packs), and no PGLite
     // index, which mirrors the personal store.
     const engrams = (await this._readCorpus()).filter(e => e.status === 'active')
+    // Nothing to compare with: a search that found nothing, not one that did not run.
+    if (engrams.length === 0) return embedderStatus().available ? new Map() : undefined
     // Route through PGLite/pgvector when active, intersecting hits
     // with the YAML-rooted `engrams` set; else the JSON cache path.
     let results: SimilarityResult[] = []
@@ -901,7 +903,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         && isInjectVisible(e.scope, options?.scope, this._grantedScopes()))
       .map(e => e.id))
     pass.noteIncluded(new Set([...asked].filter(id => served.has(id))))
-    const after = await pass.afterServe(items.filter(i => served.has(i.id)))
+    const after = await pass.afterServe(items.filter(i => served.has(i.id)), meaning)
     const context = renderContext([...pass.plan.context, ...after], Math.min(contextTokens, budget))
     pass.noteContextDropped(context.dropped)
     // Labels come out of what extensions' text left of its share.

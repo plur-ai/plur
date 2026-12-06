@@ -43,6 +43,8 @@ export interface ExtensionRecords {
   update(kind: string, fn: (records: ExtensionRecord[]) => ExtensionRecord[] | void | Promise<ExtensionRecord[] | void>): Promise<void>
   /** A separate set of records under a key, for example one per agent. */
   partition(key: string): ExtensionRecords
+  /** The keys of the partitions that hold records. */
+  partitions(): Promise<string[]>
 }
 
 /** Two memories and how alike they are (cosine, or shared words when no meaning model runs). */
@@ -120,6 +122,8 @@ export interface HookContext {
   scopes?: readonly string[]
   /** Who is acting (agent, user, cli), as core knows it. */
   actor?: string
+  /** The app that asked, as it named itself. Anyone can claim any name: not a basis for a permission. */
+  claimedClient?: Readonly<{ name: string; version?: string }>
   /** Opaque values the caller passed. Core passes them through and does not read them. */
   hints: Readonly<Record<string, unknown>>
   /** True when this folder keeps nothing on this machine. */
@@ -170,6 +174,8 @@ export interface JobContext extends Omit<HookContext, 'operation' | 'memory' | '
 export interface ExtensionOperationDefinition {
   /** One line, shown to whoever may call it. */
   description?: string
+  /** How long it may run. Default 10 seconds, at most 5 minutes. */
+  timeout_ms?: number
   /** Its answer is JSON, at most 64 KB. */
   run(args: Record<string, unknown>, ctx: JobContext): unknown
 }
@@ -291,6 +297,8 @@ export interface AfterServeEvent {
   task: string
   items: readonly ServedItem[]
   injectionId?: string
+  /** False when no meaning model compared memories with the task, so an item without `closeness` says nothing. */
+  embedder: boolean
 }
 
 export interface AfterServeResult extends ObserverResult {
