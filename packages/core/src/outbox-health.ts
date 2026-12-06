@@ -175,8 +175,8 @@ function classifyForTerminal(input: OutboxFailureInput): OutboxVerdict {
     : input.last_failure === undefined ? statusFromErrorText(input.last_error) : undefined
   const said = status === undefined ? '' : ` (${status})`
   const rejected = `read the error with \`plur outbox\`; move it with ${rescope}, or retire it with \`plur forget <id>\``
-  if (FAILURE_POLICY[kind].perWrite && (input.write_failures ?? 0) >= PER_WRITE_FAILURE_LIMIT) {
-    return { state: 'needs_action', reason: `the store fails on this write's content${said}, ${PER_WRITE_FAILURE_LIMIT} or more times in a row`, next_step: rejected }
+  if ((input.write_failures ?? 0) >= PER_WRITE_FAILURE_LIMIT) {
+    return { state: 'needs_action', reason: `the store fails on this write's content${FAILURE_POLICY[kind].perWrite ? said : ''}, ${PER_WRITE_FAILURE_LIMIT} or more times`, next_step: rejected }
   }
   if (FAILURE_POLICY[kind].state === 'retrying') return { state: 'retrying' }
   const action = (reason: string, next_step: string): OutboxVerdict => ({ state: 'needs_action', reason, next_step })

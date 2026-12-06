@@ -74,7 +74,7 @@ export const FAILURE_POLICY: Readonly<Record<RemoteFailureKind, FailurePolicy>> 
   protocol: { state: 'retrying', breaker: false, perWrite: true, outcomeUnknown: true, reason_code: 'server_error' },
 }
 
-/** Consecutive `perWrite` failures after which a queued write needs a person. */
+/** `perWrite` failures after which a queued write needs a person. */
 export const PER_WRITE_FAILURE_LIMIT = 5
 const PER_WRITE_BACKOFF_MS = 60_000
 
@@ -115,13 +115,14 @@ export function isAuthFailure(failure: RemoteFailure): boolean {
 export interface FailureRecord {
   last_status?: number
   last_failure?: RemoteFailureKind
-  /** Consecutive `perWrite` failures. */
+  /** `perWrite` failures since the last clear answer. One that got no answer in between does not restart the count. */
   write_failures?: number
 }
 
 /** Record `failure` on a queue entry, replacing whatever the attempt before it left. */
 export function recordFailure(entry: FailureRecord, failure: RemoteFailure): void {
-  const failures = FAILURE_POLICY[failure.kind].perWrite ? (entry.write_failures ?? 0) + 1 : undefined
+  const policy = FAILURE_POLICY[failure.kind]
+  const failures = policy.perWrite ? (entry.write_failures ?? 0) + 1 : policy.state === 'retrying' ? entry.write_failures : undefined
   delete entry.last_status
   delete entry.last_failure
   delete entry.write_failures

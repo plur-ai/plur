@@ -7,7 +7,7 @@ import { logger } from '../logger.js'
 import { classifyOutboxFailure, credentialChanged, NEEDS_ACTION_RETRY_MS, OUTBOX_CLAIM_ERROR_PREFIX, recordedFailureKind, summarizeOutbox, type OutboxState, type OutboxSummary } from '../outbox-health.js'
 import { orderBySupersedes } from '../outbox-order.js'
 import { outboxFileProblem } from '../outbox-store.js'
-import { correctsDelivered, freezeBody, holdsMarkedRow, frozenBody, recordAttempt, reviseWrite, sameServer, type QueuedWrite } from '../outbox-write.js'
+import { correctAlso, correctsDelivered, freezeBody, frozenBody, holdsMarkedRow, needsSendMark, recordAttempt, reviseWrite, sameServer, type QueuedWrite, type WireEdges } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
@@ -18,7 +18,7 @@ import {
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
-import { normalizeEndpointUrl, RemoteStore, safeOrigin } from '../store/remote-store.js'
+import { normalizeEndpointUrl, safeOrigin } from '../store/remote-store.js'
 import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import { withLock } from '../file-lock.js'
 import { getSyncStatus, sync as gitSync, type SyncRemoteType, type SyncResult, type SyncStatus } from '../sync.js'
@@ -31,11 +31,14 @@ export interface RowsSeen {
   keys: Map<string, string | undefined>
   /** Rows that say `private`. */
   marked: Set<string>
+  /** The delivery state each queued row has now. */
+  writes?: Map<string, QueuedWrite>
 }
 
 function noteRows(seen: RowsSeen, rows: Engram[]): void {
   seen.keys = queuedOutboxKeys(rows)
   seen.marked = new Set(rows.filter(isStoredPrivate).map(e => e.id))
+  seen.writes = new Map(rows.filter(e => seen.keys.has(e.id)).map(e => [e.id, (e as any).structured_data._outbox as QueuedWrite]))
 }
 
 export interface OutboxMethods {
@@ -76,7 +79,7 @@ export interface OutboxMethods {
    * unrecorded claim would let two processes push the same engram.
    */
   /** @internal */
-  _claimOutboxEntry(id: string, keyFor: () => string): { status: 'busy'; error?: string } | { status: 'claimed'; key: string }
+  _claimOutboxEntry(id: string, keyFor: () => string): { status: 'busy'; error?: string } | { status: 'claimed'; key: string; tookOver?: true }
 
   /**
    * Is this claim still held by a live writer?
@@ -278,10 +281,11 @@ export interface OutboxMethods {
   /**
    * A write's supersedes edges as ids on the server at `url`: mapped ones,
    * `dropped` ones (the target lives only here), or the target it `waits_for`.
-   * `keepUnknown` passes an id this machine does not hold through, as the caller gave it.
+   * `keepUnknown` passes an id this machine does not hold through, as the caller
+   * gave it; `serverKnows` are the ids passed through when the write was saved.
    */
   /** @internal */
-  _wireSupersedes(engram: Engram, url: string, rows: readonly Engram[], opts?: { idMap?: Record<string, { server_id: string; url: string; at: number }>; keepUnknown?: boolean }): { ids: string[]; dropped: string[]; waits_for?: string }
+  _wireSupersedes(engram: Engram, url: string, rows: readonly Engram[], opts?: { idMap?: Record<string, { server_id: string; url: string; at: number }>; keepUnknown?: boolean; serverKnows?: string[] }): WireEdges
 
   /** Remember the server's id for a write just delivered, for the corrections that name it. */
   /** @internal */
@@ -323,7 +327,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     return join(this.outboxClaimsDir(), `${id.replace(/[^\w.-]/g, '_')}.json`)
   },
 
-  _claimOutboxEntry(id: string, keyFor: () => string): { status: 'busy'; error?: string } | { status: 'claimed'; key: string } {
+  _claimOutboxEntry(id: string, keyFor: () => string): { status: 'busy'; error?: string } | { status: 'claimed'; key: string; tookOver?: true } {
     const path = this._outboxClaimPath(id)
     const readRaw = (at: string): string | undefined => {
       try { return fs.readFileSync(at, 'utf8') } catch (err) {
@@ -415,7 +419,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         }
         changedHands = true
         this._outboxClaimTokens.set(id, token)
-        return { status: 'claimed', key }
+        return { status: 'claimed', key, tookOver: true }
       } finally {
         // Best effort: the claim is already decided. A marker
         // that cannot be removed now is dead once we exit, and is judged and
@@ -597,6 +601,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       target_scope?: string; queued_at?: string; attempt_count?: number; last_error?: string
       last_attempt?: string; last_token_fp?: string; target_url?: string
     } & FailureRecord
+    const idMap = this._readOutboxIdMap()
     const cooldownOf = (scope: string): number | undefined => {
       const store = this._writableStoreFor(scope)
       if (!store?.url) return undefined
@@ -631,6 +636,15 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
           reason: `the refusal${last_status !== undefined ? ` (${last_status})` : ''} is from before the current key, and it has not been sent with the current one`
             + (cooldown !== undefined ? ': the host is cooling down after failed requests' : ''),
           next_step: cooldown !== undefined ? 'wait for the cool-down to end; the next flush sends it' : 'the next flush sends it',
+        }
+      }
+      // It corrects a write that is neither queued nor known on a server any more.
+      const waits = (ob as Partial<QueuedWrite>).waits_for
+      if (waits !== undefined && verdict.state === 'retrying' && !idMap[waits] && !engrams.some(e => e.id === waits)) {
+        verdict = {
+          state: 'needs_action',
+          reason: `it corrects ${waits}, which is no longer on this machine and has no known copy on the server`,
+          next_step: 'save it again as a new memory, then drop this one with `plur forget <id>`',
         }
       }
       const store = this._writableStoreFor(target_scope)
@@ -1004,6 +1018,11 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       return { flushed, failed, deferred, held, skipped, expired_warnings }
     }
 
+    /** Rows an earlier flush or save may have sent, whatever it recorded. */
+    const sentBefore = new Set(pending.filter(e => {
+      const ob = (e as any).structured_data._outbox as OutboxEntry
+      return !!ob.body && ob.outcome_unknown === true
+    }).map(e => e.id))
     // Every entry's idempotency key is ON ITS ROW before its first
     // POST. Rows queued by clients that predate keys get one minted and
     // persisted here, under the store lock, before anything is posted — so a
@@ -1137,6 +1156,14 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         leftToOthers.add(engram.id)
         continue
       }
+      // Another writer attempted it since the snapshot, or died while sending it
+      // and left its claim: either send may have landed.
+      const current = rowsSeen.writes?.get(engram.id)
+      if (current && current.attempt_count !== outbox.attempt_count) {
+        if (current.outcome_unknown) sentBefore.add(engram.id)
+        Object.assign(outbox, current)
+      }
+      if (claim.tookOver) sentBefore.add(engram.id)
       // Marked private since the snapshot: `routeFor` below holds it.
       if (rowsSeen.marked.has(engram.id)) engram.visibility = 'private'
 
@@ -1235,26 +1262,41 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       }
 
       // The first attempt under this key builds the body; a retry sends that one.
+      let earlierSend = sentBefore.has(engram.id)
       let body = frozenBody(outbox, cleanEngram, storeEntry.url!)
       if (body === undefined) {
         const admittedKey: string = outbox.idempotency_key
+        earlierSend = false
         // Built before for this server, so the content was changed since.
         if (outbox.body && sameServer(outbox.body_url ?? '', storeEntry.url!)) {
           const revised = reviseWrite(outbox, false)
           for (const k of Object.keys(outbox)) delete (outbox as unknown as Record<string, unknown>)[k]
           Object.assign(outbox, revised)
         }
-        // Sent before an edit, and no answer came back. If that version did
-        // land, this one corrects it. Looked up, so the old text is not sent again.
-        if (outbox.unsettled_keys?.length) {
-          const rows = await new RemoteStore(storeEntry.url!, storeEntry.token ?? '', storeEntry.scope).load() as Array<Engram & { idempotency_key?: unknown }>
-          const landed = rows.filter(e => outbox.unsettled_keys!.includes(e.idempotency_key as string)).pop()
-          if (landed) outbox.corrects = { id: landed.id, url: storeEntry.url! }
+        // Earlier versions were sent and no answer came back. Those that did
+        // land are corrected by this one. Looked up, so the old text is not sent
+        // again; until the server can be asked, this one waits.
+        if (outbox.unsettled?.length) {
+          try {
+            correctAlso(outbox, await driver.findWrites(outbox.unsettled), storeEntry.url!)
+            delete outbox.unsettled
+          } catch (err) {
+            const failure = classifyRemoteFailure(err)
+            recordFailure(outbox, failure)
+            outbox.last_error = `could not check what the server holds of an earlier version: ${(err as Error).message}`
+            outbox.last_attempt = now.toISOString()
+            outbox.attempt_count += 1
+            outbox.last_token_fp = attemptedTokenFp
+            if (FAILURE_POLICY[failure.kind].breaker) recordWriteOutcome(storeEntry.url!, false, Date.now(), this.remoteHealthStatePath())
+            if (!(await this._saveQueuedWrite(engram.id, admittedKey, outbox))) leftToOthers.add(engram.id)
+            failed++
+            continue
+          }
         }
         // An edge to a write still queued is not representable yet: a half-record
         // would leave two live, contradictory statements. An edge to a purely
         // local engram never is, so it is dropped, and said.
-        const edges = this._wireSupersedes(cleanEngram as Engram, storeEntry.url!, engrams, { idMap: persistedIdMap })
+        const edges = this._wireSupersedes(cleanEngram as Engram, storeEntry.url!, engrams, { idMap: persistedIdMap, serverKnows: outbox.server_edges })
         if (edges.waits_for) {
           expired_warnings.push(
             `${engram.id}: NOT pushed — it supersedes ${edges.waits_for}, which could not be resolved in `
@@ -1262,6 +1304,10 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
             + `for the same fact, and tension scans skip supersedes-linked pairs so nothing would flag it. `
             + `Still queued; flush again once ${edges.waits_for} has been pushed.`,
           )
+          if (outbox.waits_for !== edges.waits_for || outbox.idempotency_key !== admittedKey) {
+            outbox.waits_for = edges.waits_for
+            if (!(await this._saveQueuedWrite(engram.id, admittedKey, outbox))) leftToOthers.add(engram.id)
+          }
           failed++
           continue
         }
@@ -1323,7 +1369,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         const failure = classifyRemoteFailure(err)
         // Replaces what the attempt before left: an older 403 must not keep
         // classifying an entry whose last attempt got no answer.
-        recordAttempt(outbox, failure, now.toISOString(), attemptedTokenFp)
+        recordAttempt(outbox, failure, now.toISOString(), attemptedTokenFp, earlierSend)
         if (failure.kind === 'cut') {
           outbox.last_error = 'cut at the flush time budget before the remote answered — retried on the next flush'
           metadataDirty = true
@@ -1349,6 +1395,11 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     // delete engrams created meanwhile). Only outbox engrams in `pending` are touched, and only the fields the
     // flush changes (outbox metadata, demotion marker, scope/visibility on demotion) — so concurrent feedback,
     // activation, pins or rescopes survive.
+    // Marked as sent ahead of a send that did not happen: the mark comes off.
+    for (const e of pending) {
+      const ob = (e as any).structured_data?._outbox as OutboxEntry | undefined
+      if (ob?.body && entryClaims.has(e.id) && !admittedWrites.has(e.id) && !sentBefore.has(e.id)) ob.outcome_unknown = false
+    }
     if (flushed > 0 || failed > 0 || metadataDirty) {
       const consideredIds = new Set(pending.map(e => e.id).filter(id => !leftToOthers.has(id)))
       const retiredAt = new Date().toISOString()
@@ -1378,7 +1429,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
             if (admitted && e.scope === admitted.scope && Plur._stillQueuedFor(e, admitted)
               && (e as any).structured_data._outbox.idempotency_key === admitted.key) return false
             const serverId = localToServer.get(e.id)
-            if (dest && correctsDelivered(e, { ...dest, id: serverId })) {
+            if (dest && correctsDelivered(e, { ...dest, id: serverId, key: admitted?.key })) {
               expired_warnings.push(`${e.id}: edited while its push was in flight. The server stored the earlier version; the edit is queued as its correction.`)
               return true
             }
@@ -1475,6 +1526,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         const row = (await this._loadTargeted([id])).find(e => e.id === id)
         if (isStoredPrivate(row)) seen.marked.add(id)
         else seen.marked.delete(id)
+        if (row) seen.writes = new Map([[id, (row as any).structured_data?._outbox as QueuedWrite]])
         return row !== undefined && queuedOutboxKeys([row]).get(id) === key
       }
       if (stamp !== seen.stamp) {
@@ -1488,25 +1540,28 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     }
   },
 
-  _wireSupersedes(engram: Engram, url: string, rows: readonly Engram[], opts: { idMap?: ReturnType<OutboxMethods['_readOutboxIdMap']>; keepUnknown?: boolean } = {}): { ids: string[]; dropped: string[]; waits_for?: string } {
+  _wireSupersedes(engram: Engram, url: string, rows: readonly Engram[], opts: { idMap?: ReturnType<OutboxMethods['_readOutboxIdMap']>; keepUnknown?: boolean; serverKnows?: string[] } = {}): WireEdges {
     const wanted = (engram as any).relations?.supersedes
     const targets: string[] = Array.isArray(wanted) ? wanted.filter((t: unknown): t is string => typeof t === 'string') : []
     const ids: string[] = []
     const dropped: string[] = []
-    if (targets.length === 0) return { ids, dropped }
+    const kept: string[] = []
+    if (targets.length === 0) return { ids, dropped, kept }
     const idMap = opts.idMap ?? this._readOutboxIdMap()
     for (const t of targets) {
       const known = idMap[t]
       if (known?.url !== undefined && sameServer(known.url, url)) { ids.push(known.server_id); continue }
       // Rows of other stores and packs are not this machine's own.
       const row = rows.find(e => e.id === t && (e as any)._storeScope === undefined && !(e as any)._pack)
-      if (row && Plur._stillQueued(row)) return { ids, dropped, waits_for: t }
+      if (row && Plur._stillQueued(row)) return { ids, dropped, kept, waits_for: t }
       // The caller may mean the server's engram with that id.
-      if (opts.keepUnknown && (!row || this._idSeenRemotely(t))) ids.push(t)
-      else if (row) dropped.push(t)
-      else return { ids, dropped, waits_for: t }
+      if (opts.serverKnows?.includes(t) || (opts.keepUnknown ? !row || this._idSeenRemotely(t) : !row && this._idSeenRemotely(t))) {
+        ids.push(t)
+        kept.push(t)
+      } else if (row) dropped.push(t)
+      else return { ids, dropped, kept, waits_for: t }
     }
-    return { ids, dropped }
+    return { ids, dropped, kept }
   },
 
   _noteDelivered(id: string, serverId: string, url: string): void {
@@ -1541,9 +1596,14 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     /** A first body that needs nothing from the server or from this flush, so all of them take one write. */
     const bodyUrl = (e: Engram): string | undefined => {
       const ob = (e as any).structured_data?._outbox as QueuedWrite
-      return ob.body || ob.unsettled_keys?.length || (e as any).relations?.supersedes?.length ? undefined : this._writableStoreFor(ob.target_scope)?.url
+      return ob.body || ob.unsettled?.length || (e as any).relations?.supersedes?.length ? undefined : this._writableStoreFor(ob.target_scope)?.url
     }
-    const keyless = pending.filter(e => !(e as any).structured_data?._outbox?.idempotency_key || bodyUrl(e) !== undefined)
+    /** A retry is marked "may have landed" on disk before it is sent, like a first attempt. */
+    const unmarked = (e: Engram): boolean => {
+      const ob = (e as any).structured_data?._outbox as QueuedWrite
+      return needsSendMark(ob, e, this._writableStoreFor(ob.target_scope)?.url)
+    }
+    const keyless = pending.filter(e => !(e as any).structured_data?._outbox?.idempotency_key || bodyUrl(e) !== undefined || unmarked(e))
     if (keyless.length === 0) return
     try {
       await this._withStoreLock(this.paths.engrams, async () => {
@@ -1555,9 +1615,11 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
           if (!ob || !mine) continue
           const had = mine.structured_data._outbox.idempotency_key
           const url = bodyUrl(row)
+          const mark = unmarked(row)
           if (!ob.idempotency_key) ob.idempotency_key = randomUUID()
-          else if (url === undefined && had === ob.idempotency_key) continue
-          if (url !== undefined) freezeBody(ob, row, url, { ids: [], dropped: [] })
+          else if (url === undefined && !mark && had === ob.idempotency_key) continue
+          if (url !== undefined) freezeBody(ob, row, url, { ids: [], dropped: [], kept: [] })
+          if (mark) ob.outcome_unknown = true
           changed.push(row)
           // Another writer's newer version keeps its own state.
           if (had === undefined || had === ob.idempotency_key) mine.structured_data._outbox = { ...ob }

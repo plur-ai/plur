@@ -70,7 +70,7 @@ const ALLOWED: Allowed[] = [
   { file: 'plur/outbox.ts', has: '(cooldown.until ?? 0) - Date.now()', why: 'retry timer: seconds of cooldown left' },
   { file: 'plur/outbox.ts', has: 'at: Date.now() }', lines: 2, why: 'outbox id map: when the server accepted the write' },
   { file: 'plur/outbox.ts', has: 'recordWriteOutcome(storeEntry.url!, true, Date.now()', why: 'remote health record' },
-  { file: 'plur/outbox.ts', has: 'recordWriteOutcome(storeEntry.url!, false, Date.now()', why: 'remote health record' },
+  { file: 'plur/outbox.ts', has: 'recordWriteOutcome(storeEntry.url!, false, Date.now()', lines: 2, why: 'remote health record' },
   { file: 'plur/outbox.ts', has: 'const retiredAt = new Date().toISOString()', why: 'outbox entry: when a remote retire was queued' },
   { file: 'plur/recall.ts', has: 'const remaining = deadlineAt - Date.now()', lines: 2, why: 'deadline: time left for recall bookkeeping' },
   { file: 'plur/recall.ts', has: 'abandoned || Date.now() >= deadlineAt', why: 'deadline: the reply has gone out' },

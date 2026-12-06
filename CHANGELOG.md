@@ -136,6 +136,12 @@
   entry** in `config.yaml` (#709).
 - **A retried team save sends exactly what the first attempt sent**, so a server
   that checks its retry key no longer refuses the retry.
+- **A team save edited after a send that got no answer never becomes two
+  memories on the server.** PLUR first asks the server what it stored, and waits
+  when it cannot ask.
+- **A waiting save that cannot leave is reported.** An edited correction of a team
+  memory is delivered, and a server that fails on a save five times, also with
+  missing answers in between, shows it as needing action.
 - **An edit made while a team save is being sent is no longer lost.** It is sent
   as a correction of the version the server stored. The old text is not sent again.
 - **Replacing a scope's server with `plur stores add --overwrite-scope` no longer

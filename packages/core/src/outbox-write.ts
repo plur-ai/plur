@@ -26,12 +26,14 @@ export interface QueuedWrite extends FailureRecord {
   body?: string
   body_url?: string
   body_hash?: string
-  /** An attempt under this key may have been stored although no usable answer came back. */
+  /** A send under this key may have been stored although no usable answer came back. Saved before every send. */
   outcome_unknown?: boolean
-  /** Keys this row was sent under before an edit, whose outcome is still unknown. */
-  unsettled_keys?: string[]
-  /** An earlier version of this write that a server holds; this one corrects it. */
-  corrects?: { id: string; url: string }
+  /** Earlier versions of this row whose outcome is still unknown: the key each was sent under, and a hash of its text. */
+  unsettled?: Array<{ key: string; text: string }>
+  /** Earlier versions of this write that a server holds; this one corrects them. */
+  corrects?: { ids: string[]; url: string }
+  /** Ids it supersedes that only the server knows, as the caller gave them. */
+  server_edges?: string[]
   /** Local-only engrams it supersedes; the body leaves those edges out, and the flush says so. */
   dropped_edges?: string[]
   /** The write it corrects, which has no id on the server yet. */
@@ -49,9 +51,25 @@ export function contentHash(engram: Engram): string {
   return createHash('sha256').update(buildWireBody(read)).digest('hex').slice(0, 32)
 }
 
+/** A write's supersedes edges, as ids on one server. */
+export interface WireEdges {
+  ids: string[]
+  /** Targets that live only on this machine: left out of the body. */
+  dropped: string[]
+  /** Those of `ids` that only the server knows. */
+  kept: string[]
+  /** A target with no id on the server yet; the write waits for it. */
+  waits_for?: string
+}
+
+/** Hash of a statement, to recognise it in a server's listing without keeping the text. */
+export function textHash(statement: string): string {
+  return createHash('sha256').update(statement).digest('hex')
+}
+
 /** Build the body for the first attempt and keep it with the key. */
-export function freezeBody(write: QueuedWrite, engram: Engram, url: string, edges: { ids: string[]; dropped: string[] }): string {
-  const corrects = write.corrects && sameServer(write.corrects.url, url) ? [write.corrects.id] : []
+export function freezeBody(write: QueuedWrite, engram: Engram, url: string, edges: WireEdges): string {
+  const corrects = write.corrects && sameServer(write.corrects.url, url) ? write.corrects.ids : []
   const relations = (engram as { relations?: object }).relations
   write.body = buildWireBody(
     { ...engram, relations: { ...relations, supersedes: [...new Set([...edges.ids, ...corrects])] } } as Engram,
@@ -61,6 +79,7 @@ export function freezeBody(write: QueuedWrite, engram: Engram, url: string, edge
   write.body_hash = contentHash(engram)
   write.outcome_unknown = true
   delete write.waits_for
+  if (edges.kept.length > 0) write.server_edges = edges.kept
   if (edges.dropped.length > 0) write.dropped_edges = edges.dropped
   else delete write.dropped_edges
   return write.body
@@ -87,27 +106,45 @@ export function frozenBody(write: QueuedWrite, engram: Engram, url: string): str
  */
 export function reviseWrite(write: QueuedWrite, moved: boolean): QueuedWrite {
   const {
-    body: _body, body_url: _url, body_hash: _hash, outcome_unknown, last_status: _status, last_failure: _failure,
-    write_failures: _failures, unsettled_keys, corrects, waits_for: _waits, dropped_edges: _dropped, store_changed, ...rest
+    body, body_url: _url, body_hash: _hash, outcome_unknown, last_status: _status, last_failure: _failure,
+    write_failures: _failures, unsettled, corrects, server_edges, waits_for: _waits, dropped_edges: _dropped, store_changed, ...rest
   } = write
-  const unsettled = [...(unsettled_keys ?? []), ...(outcome_unknown && write.idempotency_key ? [write.idempotency_key] : [])]
+  const open = [...(unsettled ?? []), ...(outcome_unknown && body && write.idempotency_key
+    ? [{ key: write.idempotency_key, text: textHash(JSON.parse(body).statement) }] : [])]
   return {
     ...rest, idempotency_key: randomUUID(), attempt_count: 0, last_error: '',
+    ...(server_edges ? { server_edges } : {}),
     ...(moved ? {} : {
-      ...(unsettled.length > 0 ? { unsettled_keys: unsettled } : {}),
+      ...(open.length > 0 ? { unsettled: open } : {}),
       ...(corrects ? { corrects } : {}),
       ...(store_changed ? { store_changed } : {}),
     }),
   }
 }
 
-/** Record a failed attempt. Only a first attempt the server refused is known not to have landed. */
-export function recordAttempt(write: QueuedWrite, failure: RemoteFailure, at: string, tokenFp: string | undefined): void {
-  if (write.attempt_count === 0 && !FAILURE_POLICY[failure.kind].outcomeUnknown) write.outcome_unknown = false
+/**
+ * Record a failed attempt. A refusal says this send did not land, and nothing
+ * about the ones before it: `earlierSend` says whether one of those may have.
+ */
+export function recordAttempt(write: QueuedWrite, failure: RemoteFailure, at: string, tokenFp: string | undefined, earlierSend: boolean): void {
+  write.outcome_unknown = earlierSend || FAILURE_POLICY[failure.kind].outcomeUnknown === true
   write.last_attempt = at
   write.attempt_count += 1
   write.last_token_fp = tokenFp
   recordFailure(write, failure)
+}
+
+/** Is this the body a retry to `url` sends, with its send not marked yet? */
+export function needsSendMark(write: QueuedWrite, engram: Engram, url: string | undefined): boolean {
+  return !!write.body && write.outcome_unknown !== true && url !== undefined && !!write.body_url
+    && sameServer(write.body_url, url) && write.body_hash === contentHash(engram)
+}
+
+/** This write corrects these rows of the server at `url` as well. */
+export function correctAlso(write: QueuedWrite, ids: string[], url: string): void {
+  if (ids.length === 0) return
+  const known = write.corrects && sameServer(write.corrects.url, url) ? write.corrects.ids : []
+  write.corrects = { ids: [...new Set([...known, ...ids])], url }
 }
 
 /**
@@ -116,11 +153,14 @@ export function recordAttempt(write: QueuedWrite, failure: RemoteFailure, at: st
  * correction. False: the delivery was cancelled or moved, and the caller
  * retires the stored copy.
  */
-export function correctsDelivered(row: Engram, sent: { url: string; scope: string; id: string | undefined }): boolean {
+export function correctsDelivered(row: Engram, sent: { url: string; scope: string; id: string | undefined; key: string | undefined }): boolean {
   const write = (row as { structured_data?: { _outbox?: QueuedWrite } }).structured_data?._outbox
   if (!write || !sent.id || row.status === 'retired' || write.target_scope !== sent.scope || !sameServer(write.target_url, sent.url)) return false
-  write.corrects = { id: sent.id, url: sent.url }
-  delete write.unsettled_keys
+  correctAlso(write, [sent.id], sent.url)
+  // The version just stored is settled; older ones are not.
+  const open = (write.unsettled ?? []).filter(u => u.key !== sent.key)
+  if (open.length > 0) write.unsettled = open
+  else delete write.unsettled
   delete write.body
   return true
 }

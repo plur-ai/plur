@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import { z } from 'zod'
 import { ActivationSchema, type Engram } from '../schemas/engram.js'
 import { logger } from '../logger.js'
@@ -703,7 +704,10 @@ export class RemoteStore {
    * body to read after the timer has been cleared. Callers branch on
    * `ok`/`status`; the payload is already here.
    */
-  private readBounded = async (res: Response): Promise<BoundedResponse> => {
+  private readBounded = (res: Response): Promise<BoundedResponse> => this.readBody(res, MAX_REMOTE_STORE_RESPONSE_BYTES)
+  private readBoundedPage = (res: Response): Promise<BoundedResponse> => this.readBody(res, MAX_REMOTE_PAGE_BYTES)
+
+  private async readBody(res: Response, cap: number): Promise<BoundedResponse> {
     // 2xx carries the payload; anything else carries an error body that gets
     // sanitised before it can reach a log line or an exception message.
     // security audit 2026-11-06: the caller's token is redacted from every error body, before truncation
@@ -711,8 +715,8 @@ export class RemoteStore {
       const text = await readBodyCapped(res, MAX_REMOTE_STORE_RESPONSE_BYTES).catch(() => '')
       return { ok: false, status: res.status, text: sanitiseResponseBody(redactToken(text ?? '(error body too large)', this.token)), ...errorBodyFields(text) }
     }
-    const body = await readJsonCapped(res, MAX_REMOTE_STORE_RESPONSE_BYTES).catch(() => ({ json: undefined }))
-    if (body === null) throw new Error(`remote response from ${safeOrigin(res.url || 'remote')} is too large (over ${MAX_REMOTE_STORE_RESPONSE_BYTES} bytes); refused`)
+    const body = await readJsonCapped(res, cap).catch(() => ({ json: undefined }))
+    if (body === null) throw new Error(`remote response from ${safeOrigin(res.url || 'remote')} is too large (over ${cap} bytes); refused`)
     return { ok: true, status: res.status, json: body.json }
   }
 
@@ -1147,6 +1151,32 @@ export class RemoteStore {
       }
     })()
     return this.inFlight
+  }
+
+  /**
+   * Which of these writes does the server hold? Matched by idempotency key, and
+   * on a server that records none, by the hash of the statement. Throws when
+   * the whole scope could not be read: "could not look" is not "not there".
+   */
+  async findWrites(writes: ReadonlyArray<{ key: string; text: string }>): Promise<string[]> {
+    const keys = new Set(writes.map(w => w.key)), texts = new Set(writes.map(w => w.text))
+    const found: string[] = []
+    const limit = 200
+    for (let offset = 0; ;) {
+      const r = await this.fetchBounded(`${this.apiBase}/engrams?scope=${encodeURIComponent(this.scope)}&limit=${limit}&offset=${offset}`, { headers: this.headers() }, this.readBoundedPage)
+      if (!r.ok) throw new RemoteHttpError(r.status, `Remote look-up failed: ${r.status} ${r.text}`, r.code)
+      const { rows, total_count } = (isPlainObject(r.json) ? r.json : {}) as { rows?: unknown; total_count?: unknown }
+      if (!Array.isArray(rows)) throw new RemoteProtocolError('Remote look-up: the server sent no list')
+      for (const row of rows) {
+        if (!isPlainObject(row) || !isServerId(row.id)) continue
+        const data = isPlainObject(row.data) ? row.data : {}
+        if (typeof data.idempotency_key === 'string' ? keys.has(data.idempotency_key)
+          : typeof data.statement === 'string' && texts.has(createHash('sha256').update(data.statement).digest('hex'))) found.push(row.id)
+      }
+      offset += rows.length
+      if (typeof total_count === 'number' ? offset >= total_count : rows.length < limit) return found
+      if (rows.length === 0) throw new RemoteProtocolError(`Remote look-up: the list ended after ${offset} of ${String(total_count)} rows`)
+    }
   }
 
   /**

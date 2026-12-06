@@ -347,6 +347,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           // The body is on the row before it is sent, like the key. A correction
           // whose target has no id on the server yet waits for a flush.
           const edges = this._wireSupersedes(engram, storeEntry.url!, canDelegate && context?.supersedes?.length ? await ps.loadByIds!(context.supersedes) : engrams, { keepUnknown: true })
+          if (edges.kept.length > 0) write.server_edges = edges.kept
           if (edges.waits_for) write.waits_for = edges.waits_for
           else freezeBody(write, engram, storeEntry.url!, edges)
           ;(engram as any).structured_data = { ...((engram as any).structured_data ?? {}), _outbox: write }
@@ -372,9 +373,10 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         if (!write?.waits_for) this._afterStoreCommit(() => {
           this._outboxInFlight.add(engram.id)
           void (async () => {
-            // One pusher per entry: a flush that started
-            // between the local write and this push must not POST it too.
-            if (this._claimOutboxEntry(engram.id, () => pushKey).status === 'busy') return
+            // One pusher per entry: a flush that started between the local write
+            // and this push does not POST it too.
+            const claim = this._claimOutboxEntry(engram.id, () => pushKey)
+            if (claim.status === 'busy') return
             // Forgotten, moved or marked private since the save: not sent.
             if (write && (!(await this._outboxRowStillQueued(engram.id, pushKey, rowsSeen)) || rowsSeen.marked.has(engram.id))) {
               this._releaseOutboxClaim(engram.id)
@@ -404,7 +406,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                 const target = fresh.find(e => e.id === engram.id) as any
                 // An edit made meanwhile is another write, which was not attempted.
                 if (target?.structured_data?._outbox?.idempotency_key === pushKey) {
-                  recordAttempt(target.structured_data._outbox, classifyRemoteFailure(err), now, attemptedTokenFp)
+                  // A flush may have sent it first: it recorded that, or died and left its claim.
+                  const earlierSend = claim.tookOver === true || target.structured_data._outbox.attempt_count > 0
+                  recordAttempt(target.structured_data._outbox, classifyRemoteFailure(err), now, attemptedTokenFp, earlierSend)
                   target.structured_data._outbox.last_error = (err as Error).message
                   // Incremental write: only the outbox bookkeeping changed.
                   await this._updateEngrams(fresh, [target as Engram])
@@ -440,7 +444,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
                 // Edited during the push: the edit stays queued, as a correction
                 // of the version the server just stored.
                 if (idx !== -1 && pushedTarget && (fresh[idx] as any).structured_data?._outbox?.idempotency_key !== pushKey
-                  && correctsDelivered(fresh[idx], { ...pushedTarget, id: serverId })) {
+                  && correctsDelivered(fresh[idx], { ...pushedTarget, id: serverId, key: pushKey })) {
                   await this._updateEngrams(fresh, [fresh[idx]])
                   return
                 }
@@ -749,7 +753,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       attempt_count: 0, last_error: '', idempotency_key: writeKey,
     }
     const edges = this._wireSupersedes(localPlaceholder, remoteDriver.endpointUrl, allEngrams, { keepUnknown: true })
-    if (edges.waits_for) write.waits_for = edges.waits_for
+    if (edges.kept.length > 0) write.server_edges = edges.kept
+          if (edges.waits_for) write.waits_for = edges.waits_for
     else freezeBody(write, localPlaceholder, remoteDriver.endpointUrl, edges)
     try {
       // Not attempted: the write it corrects has no id on the server yet.
@@ -784,7 +789,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         if (storeEntry) {
           // The same key and body the failed attempt carried: if that POST did
           // land (a timeout after the server stored it), the retry is collapsed.
-          if (!write.waits_for) recordAttempt(write, classifyRemoteFailure(err), now, attemptedTokenFp)
+          if (!write.waits_for) recordAttempt(write, classifyRemoteFailure(err), now, attemptedTokenFp, false)
           ;(localPlaceholder as any).structured_data = {
             ...((localPlaceholder as any).structured_data ?? {}),
             _outbox: {

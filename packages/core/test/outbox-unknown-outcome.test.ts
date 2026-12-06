@@ -1,0 +1,151 @@
+/**
+ * A send nobody heard back from stays "may have landed" until the server says
+ * otherwise, so an edit after it corrects that copy instead of adding a second
+ * one. And a queued write that cannot leave is reported, not retried for ever.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { Plur } from '../src/index.js'
+import { PER_WRITE_FAILURE_LIMIT } from '../src/remote-failure.js'
+import { storeRows, writeStoreRows } from './queued-rows.js'
+import { recordingStubServer, type RecordingStubServer } from './recording-stub-server.js'
+
+const KEY = 'unknown-outcome-fixture-key', SCOPE = 'group:test'
+let root: string, stub: RecordingStubServer, plur: Plur
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), 'plur-unknown-'))
+  stub = recordingStubServer(KEY); stub.honourIdempotency = true
+  const { url } = await stub.start()
+  writeFileSync(join(root, 'config.yaml'), JSON.stringify({ index: false, embeddings: { enabled: false }, stores: [{ url, token: KEY, scope: SCOPE }] }))
+  plur = new Plur({ path: root, autoDiscover: false })
+})
+afterEach(async () => { plur.close(); await stub.stop(); rmSync(root, { recursive: true, force: true }) })
+
+const edit = async (id: string, statement: string) => expect(await plur.updateEngram({ ...(await plur.getById(id))!, statement })).toBe(true)
+const lostAnswer = async (run: () => Promise<unknown>) => { stub.appendDelayMs = 3_000; await run(); stub.appendDelayMs = 0 }
+/** Answer some requests differently. */
+const intercept = (answer: (method: string, url: string) => { status: number; json: unknown } | undefined) => {
+  const inner = stub as unknown as { handleRequest(q: any, r: any): void }
+  const handle = inner.handleRequest.bind(stub)
+  inner.handleRequest = (q, r) => {
+    const a = answer(q.method, q.url)
+    if (!a) return handle(q, r)
+    r.writeHead(a.status, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(a.json))
+  }
+}
+const refused = { status: 401, body: 'no' }
+
+describe('never two live copies after an edit', () => {
+  it('first attempt refused, then one that landed unheard', async () => {
+    stub.appendErrorResponse = refused
+    const s = await plur.learnRouted('First version', { scope: SCOPE })
+    stub.appendErrorResponse = null
+    await lostAnswer(() => plur.flushOutbox({ force: true, timeoutMs: 300 }))
+    expect(stub.engramCount).toBe(1)
+    await edit(s.id, 'Second version')
+    await plur.flushOutbox({ force: true })
+    expect(stub.lastAppendBody).toMatchObject({ statement: 'Second version', supersedes: ['ENG-SRV-001'] })
+  })
+
+  it('killed after the send, then refused', async () => {
+    stub.appendErrorResponse = { status: 503, body: 'down' }
+    const s = await plur.learnRouted('First version', { scope: SCOPE })
+    stub.appendErrorResponse = null
+    // What a process killed right after its first send leaves: the send landed, no attempt is recorded.
+    const rows = storeRows(root)
+    const ob = rows[0].structured_data._outbox
+    rows[0].structured_data._outbox = { ...ob, attempt_count: 0, last_error: '', last_status: undefined }
+    writeStoreRows(root, JSON.parse(JSON.stringify(rows)))
+    stub.seedEngram({ id: 'ENG-SRV-900', scope: SCOPE, status: 'active', data: { statement: 'First version', idempotency_key: ob.idempotency_key } })
+    stub.appendErrorResponse = refused
+    await plur.flushOutbox({ force: true })
+    stub.appendErrorResponse = null
+    await edit(s.id, 'Second version')
+    await plur.flushOutbox({ force: true })
+    expect(stub.lastAppendBody).toMatchObject({ statement: 'Second version', supersedes: ['ENG-SRV-900'] })
+  })
+
+  it('the look-up fails: the edit waits, and is sent as a correction once the server can be asked', async () => {
+    let s!: { id: string }
+    await lostAnswer(async () => { s = await plur.learnRouted('First version', { scope: SCOPE }, { remoteTimeoutMs: 300 }) })
+    await edit(s.id, 'Second version')
+    let down = true
+    intercept((method, url) => down && method === 'GET' && url.includes('/engrams?') ? { status: 503, json: {} } : undefined)
+    expect(await plur.flushOutbox({ force: true })).toMatchObject({ flushed: 0, failed: 1 })
+    expect(stub.appendStatements).toEqual(['First version'])
+    down = false
+    expect(await plur.flushOutbox({ force: true })).toMatchObject({ flushed: 1 })
+    expect(stub.lastAppendBody).toMatchObject({ supersedes: ['ENG-SRV-001'] })
+  })
+
+  it('a listing cut short is a failed look-up too', async () => {
+    let s!: { id: string }
+    await lostAnswer(async () => { s = await plur.learnRouted('First version', { scope: SCOPE }, { remoteTimeoutMs: 300 }) })
+    await edit(s.id, 'Second version')
+    intercept((method, url) => method === 'GET' && url.includes('/engrams?') ? { status: 200, json: { rows: [], total_count: 5 } } : undefined)
+    expect(await plur.flushOutbox({ force: true })).toMatchObject({ flushed: 0, failed: 1 })
+  })
+
+  it('a server that keeps no keys: the copy is found by its text', async () => {
+    let s!: { id: string }
+    await lostAnswer(async () => { s = await plur.learnRouted('First version', { scope: SCOPE }, { remoteTimeoutMs: 300 }) })
+    delete (stub.getEngram('ENG-SRV-001')!.data as any).idempotency_key
+    await edit(s.id, 'Second version')
+    await plur.flushOutbox({ force: true })
+    expect(stub.lastAppendBody).toMatchObject({ statement: 'Second version', supersedes: ['ENG-SRV-001'] })
+  })
+
+  it('two versions that both landed unheard are both corrected', async () => {
+    let s!: { id: string }
+    await lostAnswer(async () => { s = await plur.learnRouted('First version', { scope: SCOPE }, { remoteTimeoutMs: 300 }) })
+    await edit(s.id, 'Second version')
+    await lostAnswer(() => plur.flushOutbox({ force: true, timeoutMs: 1_000 }))
+    expect(stub.engramCount).toBe(2)
+    await edit(s.id, 'Third version')
+    await plur.flushOutbox({ force: true })
+    expect(stub.lastAppendBody).toMatchObject({ statement: 'Third version' })
+    expect([...(stub.lastAppendBody!.supersedes as string[])].sort()).toEqual(['ENG-SRV-001', 'ENG-SRV-002'])
+  })
+})
+
+describe('a write that cannot leave is reported', () => {
+  it('an edited correction of a server memory is delivered', async () => {
+    stub.seedEngram({ id: 'ENG-2026-01-01-007', scope: SCOPE, status: 'active', data: { statement: 'Old team fact' } })
+    stub.appendErrorResponse = { status: 503, body: 'down' }
+    const s = await plur.learnRouted('New team fact', { scope: SCOPE, supersedes: ['ENG-2026-01-01-007'] })
+    await edit(s.id, 'New team fact, reworded')
+    stub.appendErrorResponse = null
+    expect(await plur.flushOutbox({ force: true })).toMatchObject({ flushed: 1 })
+    expect(stub.lastAppendBody).toMatchObject({ statement: 'New team fact, reworded', supersedes: ['ENG-2026-01-01-007'] })
+  })
+
+  it('a correction whose target is gone needs a person', async () => {
+    stub.appendErrorResponse = { status: 503, body: 'down' }
+    const first = await plur.learnRouted('First', { scope: SCOPE })
+    const second = await plur.learnRouted('Second', { scope: SCOPE, supersedes: [first.id] })
+    expect((await plur.listOutbox()).find(e => e.id === second.id)).toMatchObject({ state: 'retrying' })
+    writeStoreRows(root, storeRows(root).filter(r => r.id !== first.id))
+    await plur.flushOutbox({ force: true })
+    const [entry] = await plur.listOutbox()
+    expect(entry).toMatchObject({ id: second.id, state: 'needs_action' })
+    expect(entry.reason).toContain(first.id)
+  })
+
+  it('a host alternating between 500 and no answer is reported after five 500s', async () => {
+    stub.appendErrorResponse = { status: 500, body: 'x' }
+    await plur.learnRouted('A fact', { scope: SCOPE })
+    for (let i = 1; i < PER_WRITE_FAILURE_LIMIT; i++) {
+      stub.appendErrorResponse = { status: 503, body: 'x' }
+      await plur.flushOutbox({ force: true })
+      rmSync(join(root, 'cache', 'remote-health.json'), { force: true })
+      stub.appendErrorResponse = { status: 500, body: 'x' }
+      await plur.flushOutbox({ force: true })
+    }
+    expect((await plur.listOutbox())[0].state).toBe('needs_action')
+    stub.appendErrorResponse = { status: 503, body: 'x' }
+    await plur.flushOutbox({ force: true })
+    expect((await plur.listOutbox())[0].state).toBe('needs_action')
+  })
+})
