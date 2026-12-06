@@ -4905,7 +4905,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         // review): it creates a file and adds a source of rows; the owner adds
         // it with `plur stores add <path> <scope>`. A configured path still answers.
         if (url && !token) return { error: 'A remote store needs a token that the server accepts (token is required with url).' }
-        let result: { status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string; token_scopes?: string[] }
+        let result: { status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated'; scope: string; token_scopes?: string[] }
         try {
           result = url
             ? await plur.addRemoteStore({ url, token: token!, scope: requestedScope, requireConfiguredServer: true, shared: args.shared as boolean | undefined, readonly: args.readonly as boolean | undefined })

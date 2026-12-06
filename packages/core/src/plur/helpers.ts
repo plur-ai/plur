@@ -505,6 +505,8 @@ export class AddRemoteStoreError extends Error {
     readonly code: 'invalid_url' | 'missing_token' | 'invalid_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict' | 'owner_required',
     message: string,
     readonly authorised: string[] = [],
+    /** On a `scope_conflict` that `overwriteScope` would replace: the store that has the scope. */
+    readonly holder?: string,
   ) {
     super(message)
     this.name = 'AddRemoteStoreError'

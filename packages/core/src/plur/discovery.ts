@@ -202,7 +202,7 @@ export interface DiscoveryMethods {
    * configured remote authorizes the scope. A new scope follows
    * {@link addStore}'s store-registration policy for `actor`.
    */
-  registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated' }>
+  registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated' }>
 
   /**
    * Dismiss a scope from the "authorized but unregistered" offer. It is
@@ -990,7 +990,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     return { scopes, failures }
   },
 
-  async registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated' }> {
+  async registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated' }> {
     if (!isSharedScope(scope)) {
       throw new Error(`refusing to register non-shared scope "${scope}" — only shared-family scopes (group:/project:/space:/team:/org:/public) can be registered from discovery; add a personal-backed store explicitly with \`plur stores add\``)
     }
