@@ -2,6 +2,7 @@ import { shouldOutputJson, outputJson, setQuiet, exit } from './output.js'
 import { helpText, commandHelpText } from './help.js'
 import { parseGlobalFlags, createPlur, setCliActor } from './plur.js'
 import { unknownFlagMessage } from './known-flags.js'
+import { refuseWhereMemoryIsOff } from './lib/command-access.js'
 import { exitWhenStoreIdle } from './lib/store-lock-exit.js'
 
 export type { GlobalFlags } from './plur.js'
@@ -202,6 +203,9 @@ if (!command || !COMMANDS[command]) {
 
 // Overhaul D2: hooks run inside an agent session, so their writes are an agent's.
 if (command.startsWith('hook-')) setCliActor('agent')
+
+// The folder decision, before the command is loaded (lib/command-access.ts).
+refuseWhereMemoryIsOff(command, commandArgs, flags)
 
 try {
   const mod = await import(COMMANDS[command])

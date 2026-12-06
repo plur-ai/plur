@@ -60,8 +60,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // context. Without --scope, the folder's scope is the dialing context, by
   // the same rule as MCP plur_inject_hybrid. `dial_session`, not `session_id`:
   // the internal key is never recorded as a session. The keyword path
-  // (--fast) never dials. An off folder, an undecided one (unscoped) or a
-  // broken folder map contacts no store at all.
+  // (--fast) never dials. An undecided folder (the owner at a
+  // terminal, unscoped) contacts no store.
   const { session: dial_session, remote } = folderReadContext(plur, scope)
   const result = flags.fast
     ? await plur.inject(task, { budget, scope, include_pinned: includePinned })

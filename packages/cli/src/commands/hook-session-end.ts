@@ -150,7 +150,8 @@ async function closeSession(flags: GlobalFlags): Promise<{ dir: string; policy: 
   }
   // An unresolvable folder: no capture; the checkpoint stays for a later,
   // resolvable session to decide.
-  if (checkpointPolicy?.reason === 'malformed-map' || checkpointPolicy?.reason === 'resolver-error') return folder
+  // The same for one that is off or undecided by now.
+  if (checkpointPolicy && checkpointPolicy.mode !== 'on') return folder
 
   // Build a conservative, metadata-only summary — the same information the
   // deferred wrap-up reports, but captured as a durable episode.

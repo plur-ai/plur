@@ -1,5 +1,6 @@
 import { readSync } from 'fs'
 import { type GlobalFlags } from '../plur.js'
+import { hookFolderOn, payloadDir } from '../lib/folder-gate.js'
 
 /**
  * plur hook-revert-detect — PostToolUse hook for revert-style operations (git
@@ -67,7 +68,7 @@ function readStdinRaw(): string {
   }
 }
 
-export async function run(_args: string[], _flags: GlobalFlags): Promise<void> {
+export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
   const raw = readStdinRaw()
   if (!raw.trim()) return
 
@@ -85,6 +86,8 @@ export async function run(_args: string[], _flags: GlobalFlags): Promise<void> {
 
   const result = detectRevert(toolName, command)
   if (!result.matched) return
+  // Silent unless the folder map says on: there is nothing to save to.
+  if (!hookFolderOn(payloadDir(data), flags)) return
 
   const reminder =
     'REVERT DETECTED: just ran "' + (result.description ?? 'revert command') + '" — ' +

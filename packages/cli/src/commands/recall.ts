@@ -51,9 +51,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   // An explicit scope is also the remote leg's dialing context. Without one,
-  // the folder's scope is, by the same rule as MCP. An off folder, an
-  // undecided one (unscoped) or a broken folder map contacts no store at all;
-  // local memory is read either way.
+  // the folder's scope is, by the same rule as MCP. An undecided
+  // folder (the owner at a terminal, unscoped) contacts no store.
   const { session, remote } = folderReadContext(plur, scope)
   // A call that contacts no store does not use up the warm-up.
   const remote_timeout_ms = remote !== false && !warmUpSpent ? WARM_REMOTE_RECALL_TIMEOUT_MS : undefined
