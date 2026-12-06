@@ -1,3 +1,7 @@
+# `lean:` names theorems RELATED to a promise. It is not a claim that the theorem proves the
+# promise sentence: the models transcribe the code, and the audit of 2026-12-06 found each
+# theorem cited by a promise weaker than its sentence. A theorem about code that no longer
+# exists is removed (fixed_never_writes_locked, for LRN-6 and LRN-9, on 2026-12-06).
 promises:
   REC-1:
     lean: []
@@ -24,15 +28,13 @@ promises:
   LRN-5:
     lean: []
   LRN-6:
-    lean:
-      - PlurSpec/Persistence.lean:fixed_never_writes_locked
+    lean: []
   LRN-7:
     lean: []
   LRN-8:
     lean: []
   LRN-9:
-    lean:
-      - PlurSpec/Persistence.lean:fixed_never_writes_locked
+    lean: []
   COR-1:
     lean: []
   COR-2:
@@ -273,3 +275,43 @@ promises:
     lean:
       - PlurSpec/UploadLocal.lean:dry_run_no_mutation
       - PlurSpec/UploadCommand.lean:preview_never_sends
+  LRN-10:
+    lean: []
+  FDB-6:
+    lean: []
+  PRV-8:
+    lean: []
+  PRV-9:
+    lean: []
+  PRV-10:
+    lean: []
+  PRV-11:
+    lean: []
+  PRV-12:
+    lean: []
+  SYN-7:
+    lean: []
+  EXT-1:
+    lean: []
+  EXT-2:
+    lean: []
+  EXT-3:
+    lean: []
+  EXT-4:
+    lean: []
+  EXT-5:
+    lean: []
+  EXT-6:
+    lean: []
+  EXT-7:
+    lean: []
+  EXT-8:
+    lean: []
+  EXT-9:
+    lean: []
+  EXT-10:
+    lean: []
+  EXT-11:
+    lean: []
+  EXT-12:
+    lean: []
