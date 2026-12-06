@@ -5,7 +5,10 @@
  *   pnpm --filter @plur-ai/core exec tsx test/fixtures/zod-compat/generate.ts
  *
  * The committed golden.json was generated on @plur-ai/core 0.22.1 with
- * zod 3.25.76, before the zod 4 migration.
+ * zod 3.25.76, before the zod 4 migration. One deliberate change since:
+ * `visibility` is no longer defaulted, so the eleven engram results whose
+ * input named no visibility lost their `"visibility": "private"` line
+ * (regenerated; nothing else moved).
  */
 import * as fs from 'fs'
 import * as path from 'path'

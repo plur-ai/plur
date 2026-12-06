@@ -11,6 +11,7 @@ import type { AsyncPrimaryStore } from './store/primary-store.js'
 import type { SecretMatch } from './secrets.js'
 import type { TensionPair } from './tensions.js'
 import type { LearnContext, LearnAsyncContext, LearnAsyncResult, LearnBatchResult, LearnBatchFailure, DedupDecision, LlmFunction } from './types.js'
+import { isStoredPrivate } from './visibility.js'
 
 /**
  * Similarity below which a near-duplicate observation is not worth recording.
@@ -303,7 +304,7 @@ async function executeDedupDecision(
       // so without this a private team memory's replacement is sent to the
       // team server.
       const visibility = context?.visibility
-        ?? (context?.scope === undefined && (existing as any).visibility === 'private' ? 'private' as const : undefined)
+        ?? (context?.scope === undefined && isStoredPrivate(existing) ? 'private' as const : undefined)
       // `supersedes_unless_locked`: learn() re-checks the lock under the store
       // lock, so a memory locked after the read above is not superseded either.
       const engram = await deps.learn(statement, { ...context, ...(scope ? { scope } : {}), ...(visibility ? { visibility } : {}), supersedes, supersedes_unless_locked: true })

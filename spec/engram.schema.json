@@ -52,8 +52,7 @@
         "public",
         "template"
       ],
-      "default": "private",
-      "description": "Sharing posture. 'private' engrams MUST NOT be exported in packs."
+      "description": "Sharing posture. Absent means private. 'private' engrams, and engrams with no visibility, MUST NOT be exported in packs."
     },
     "created_at": {
       "type": "string",

@@ -46,6 +46,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { computePackHash, computePackIntegrity, verifyPackIntegrity, previewPack, installPack, listPacks } from '../src/packs.js'
 import { loadEngrams } from '../src/engrams.js'
+import { effectiveVisibility } from '../src/visibility.js'
 import { readCapsule } from '../src/capsule.js'
 
 const SPEC = resolve(__dirname, '..', '..', '..', 'spec')
@@ -243,7 +244,8 @@ describe('golden pack vectors — what each rule looks like on the reference', (
     const v = byName('omitted-visibility')
     const result = await install(v)
     const installed = loadEngrams(join(packsDir, v.pack, 'engrams.yaml'))
-    expect(installed.find(e => e.id === 'ENG-PACK-VEC-002')?.visibility).toBe('private')
+    // Held as private without a value being written: absent reads as private.
+    expect(effectiveVisibility(installed.find(e => e.id === 'ENG-PACK-VEC-002'))).toBe('private')
     expect(installed.find(e => e.id === 'ENG-PACK-VEC-001')?.visibility).toBe('public')
     expect(result.security.issues.find(i => i.engram_id === 'ENG-PACK-VEC-002')?.declared).toBe(false)
   })
