@@ -416,7 +416,8 @@ for (const key of editors) {
 
 // ── (c) hooks ────────────────────────────────────────────────────────────────
 console.log('\n=== (c) hooks: the expected set, this build, recorded payloads, four folders ===')
-const seed = run('plur', ['learn', CODEWORD, '--json'])
+// From the home folder, which needs no folder decision.
+const seed = run('plur', ['learn', CODEWORD, '--json'], { cwd: home })
 check(seed.status === 0, `seed one memory (exit ${seed.status}) ${seed.stderr.slice(0, 200)}`)
 // Test fixture, not a user's config: the folder decisions for this run.
 const q = (p) => JSON.stringify(p)

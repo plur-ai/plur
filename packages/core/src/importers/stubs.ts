@@ -15,7 +15,7 @@ function stub(name: string, description: string, detail: string): ImportSource {
     parse() {
       throw new Error(
         `The "${name}" importer is not implemented yet. ${detail} ` +
-        'The adapter interface is stubbed so it can be added — see https://github.com/plur-ai/plur/issues/441. ' +
+        'The adapter interface is stubbed so it can be added. ' +
         'In the meantime, export to JSON and use --from generic with a --mapping config.'
       )
     },

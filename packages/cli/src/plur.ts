@@ -1,6 +1,4 @@
-import { Plur, commandFolderPolicy, commandFolders, folderMapProblem, resolveFolderPolicy, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type ProjectConfig } from '@plur-ai/core'
-import { join } from 'path'
-import { homedir } from 'os'
+import { plurRoot, Plur, commandFolderPolicy, commandFolders, folderMapProblem, resolveFolderPolicy, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type ProjectConfig } from '@plur-ai/core'
 import type { OutputOptions } from './output.js'
 
 export interface GlobalFlags extends OutputOptions {
@@ -106,11 +104,14 @@ export function parseGlobalFlags(rawArgv: string[]): {
  * same store — `import` with `--store` routes through createPlur precisely
  * so this stays true.
  */
-let lastInstance: Plur | null = null
+// On globalThis: the build gives the dispatcher and the commands a copy of
+// this module each, and both must see the one instance.
+const LAST = Symbol.for('@plur-ai/cli/last-instance')
+const shared = globalThis as { [LAST]?: Plur }
 
 /** The last Plur constructed in this process, or null if none was. */
 export function getLastPlurInstance(): Plur | null {
-  return lastInstance
+  return shared[LAST] ?? null
 }
 
 /**
@@ -149,8 +150,7 @@ export function resolveCliActor(env: NodeJS.ProcessEnv = process.env, stdinIsTTY
 }
 
 export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; autoDiscover?: boolean }): Plur {
-  const path = flags.path || process.env.PLUR_PATH || undefined
-  const root = path ?? join(homedir(), '.plur')
+  const root = plurRoot(flags.path)
   // Every command is bound to the folder it runs in, so `plur learn`,
   // `recall`, `inject`, `capture`, `import` … obey a remote-only folder
   // exactly as the hooks and the MCP server do. Hooks re-bind to the folder
@@ -168,14 +168,13 @@ export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; a
     off = folderMapProblem(root) !== null || dirs.some(d => resolveFolderPolicy(d, { root, readOnly: true }).mode === 'off')
   } catch { /* off: nothing of this folder is registered */ }
   const autoDiscover = off ? false : options?.autoDiscover
-  lastInstance = new Plur({
-    path,
+  const instance = shared[LAST] = new Plur({
+    path: root,
     readonly: options?.readonly,
     actor: resolveCliActor(),
     configExtensions: true,
     ...(autoDiscover !== undefined ? { autoDiscover } : {}),
   })
-  const instance = lastInstance
   try {
     const { dir, policy } = commandFolderPolicy(d => instance.resolveFolderPolicy(d, { readOnly: true }), dirs)
     const unreadable = policy.reason === 'malformed-map' || policy.reason === 'resolver-error'
@@ -188,7 +187,7 @@ export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; a
 
 /** Give extensions' observers a moment before a process that exits on its own terms ends. At once when none runs. */
 export async function settleExtensions(maxMs = 1_000): Promise<void> {
-  await lastInstance?.extensionsSettled(maxMs)
+  await getLastPlurInstance()?.extensionsSettled(maxMs)
 }
 
 // The trust command a notice tells the user to run is core's (project-remote.ts),

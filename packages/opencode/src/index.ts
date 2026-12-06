@@ -59,7 +59,7 @@ export const PlurPlugin: Plugin = async (ctx) => {
   let plur: Plur
   try {
     plur = (ctx as { _plur?: Plur })?._plur
-      ?? new Plur({ path: process.env.PLUR_PATH, cwd: scopeRoot, autoDiscover: false })
+      ?? new Plur({ cwd: scopeRoot, autoDiscover: false })
   } catch (err) {
     warn(`memory layer failed to initialize — running this session with no memory: ${(err as Error).message}`)
     return {} satisfies Hooks

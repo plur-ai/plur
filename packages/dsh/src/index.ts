@@ -162,7 +162,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
     const support: TrustSupport = typeof p.trustSupport === 'function'
       ? await p.trustSupport()
       : typeof p.isDirectoryTrusted === 'function' ? 'ok' : 'no-trust'
-    return trustRemedy(dir, support, config.path || process.env.PLUR_PATH)
+    return trustRemedy(dir, support, config.path)
   }), {
     // One scope-name rule with core (#2003): isStorelessScope or a configured store.
     refusal: async (scope) => {

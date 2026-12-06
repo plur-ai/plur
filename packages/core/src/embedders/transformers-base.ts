@@ -3,6 +3,7 @@
  * adapter declares only model id, dim, pooling and dtype. Pipelines are cached per name in a module-local Map,
  * since each load is 100MB+ of WASM/ONNX setup.
  */
+import { modelSessionOptions } from './session-options.js'
 import { join, dirname } from 'path'
 import { createHash } from 'crypto'
 import { createReadStream, existsSync, readFileSync, statSync, mkdirSync, linkSync, copyFileSync, writeFileSync } from 'fs'
@@ -394,7 +395,7 @@ async function loadPipeline(modelId: string, dtype: TransformersAdapterConfig['d
       const pinned = { ...pinnedLoadOptions(modelId), ...localOnlyOptions() }
       const [tokenizer, model] = await Promise.all([
         T.AutoTokenizer.from_pretrained(modelId, pinned),
-        T.AutoModel.from_pretrained(modelId, { ...pinned, ...(dtype ? { dtype } : {}) }),
+        T.AutoModel.from_pretrained(modelId, { ...pinned, ...modelSessionOptions(), ...(dtype ? { dtype } : {}) }),
       ])
       try {
         await verifyDownload()
@@ -416,6 +417,13 @@ async function loadPipeline(modelId: string, dtype: TransformersAdapterConfig['d
 /** Release a loaded model's ONNX session; a failure to do so is not the error to report. */
 export async function disposeQuietly(model: unknown): Promise<void> {
   try { await (model as { dispose?: () => Promise<unknown> } | null)?.dispose?.() } catch { /* ignore */ }
+}
+
+/** Release every loaded pipeline. One still loading is released once it has loaded; the next call loads afresh. */
+export async function disposePipelines(): Promise<void> {
+  const loading = [...pipelineCache.values()]
+  _resetTransformersPipelineCache()
+  for (const p of loading) await disposeQuietly(await p.catch(() => null))
 }
 
 /** Reset the shared pipeline cache. Test-only. */

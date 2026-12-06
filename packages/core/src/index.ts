@@ -40,6 +40,11 @@ import { detectPlurStorage, type PlurPaths } from './storage.js'
 import type { DegradedReason } from './types.js'
 export { engramContentFields, LEARN_CONTENT_FIELDS, LEARN_CONTEXT_FIELD_ROLES, learnContextContent } from './content-fields.js'
 export { ENTERPRISE_SETUP_COMMAND, enterpriseRecoveryHint } from './enterprise.js'
+export { inspectStoreUpkeep, describeLeftovers, type StoreUpkeep, type SchemaHealth, type LeftoverKind } from './store-upkeep.js'
+export { SyncJoinNeededError } from './sync-join.js'
+export { shutdownModels } from './shutdown-models.js'
+export { plurRoot } from './plur-home.js'
+export { probeGit, samePath, type GitProbeResult } from './git-probe.js'
 export { gitDefaultScope, loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from './git-origin.js'
 export { AddRemoteStoreError, BOOKKEEPING_RESERVE_MS, DEFAULT_REMOTE_WRITE_TIMEOUT_MS, sanitizeClientRuntime } from './plur/helpers.js'
 export type { CheckResult, IndexSyncError, IngestCandidate, IngestOptions, LearnDelivery, LearnRoutedOptions, MutationOutcome, OutboxReasonCode, RegisterDiscoveredResult, RemoteHealth, RemoteScopeDiscovery, RescopeOptions, RescopeResult, RescopePlan, RescopePlanItem, RescopeApplyResult, EnrichPlan, EnrichPlanItem, EnrichApplyResult, ServerDiscoveryOutcome, ServerStoreCheck, StatusResult, StoreSummary } from './plur/types.js'
@@ -172,12 +177,12 @@ export type { DomainCoverage, EvidenceEntry, Falsification, HierarchyPosition, M
 // would then miss stale rows and try to "fix" pack entries it does not own.
 export { loadEngrams, saveEngrams } from './engrams.js'
 export {
-    BACKUP_DIR, listBackups, maybeDailyBackup, planRestore,
-    restoreBackup,
+    BACKUP_DIR, listBackups, maybeDailyBackup,
     validateStore
 } from './backup.js'
-export type { BackupEntry, BackupOutcome, RestorePlan, RestoreResult, StoreValidity } from './backup.js'
-export { computeContentHash, isHashable, normalizeStatement } from './content-hash.js'
+export type { BackupEntry, BackupOutcome, StoreValidity } from './backup.js'
+export { planRestore, restoreBackup, type RestorePlan, type RestoreResult, restoreFolderRefusal, type ForgottenMemory, type RestoreOptions } from './restore.js'
+export { computeContentHash, legacyContentHash, sameContent, isHashable, normalizeStatement, HASH_NORMALIZER_VERSION } from './content-hash.js'
 export { buildBatchDedupPrompt, buildDedupPrompt, parseDedupResponse } from './dedup.js'
 export { bareEngramId, legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from './engrams.js'
 export { freshTailBoost } from './fresh-tail.js'
@@ -188,7 +193,7 @@ export { assignLayer, formatLayer1, formatLayer2, formatLayer3, formatWithLayer,
 export { selectUnified, buildUnifiedPool, buildInjectionQuery, rankForInjection, packUnified, type RelevanceSignals, type RelevanceSignalName, type UnifiedConfig, type UnifiedResult } from './inject-unified.js'
 export { estimateTokens, pinnedShareRatio, pinnedHardCap, effectivePinnedPriority } from './inject.js'
 export { scanForInversions, type InversionSuspect } from './inversion-scan.js'
-export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, setSchemaVersion, type Migration, type MigrationResult } from './migrations/index.js'
+export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, runMigrationsAsync, setSchemaVersion, type Migration, type MigrationResult, type StoreMigration } from './migrations/index.js'
 export { resolveOperationTier, selectModel, selectModelForOperation, type LlmTierConfig, type ModelTier } from './model-routing.js'
 export {
     classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, flushAfterFailedSync, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict, type RemedyHost
@@ -722,6 +727,7 @@ export class Plur {
   /** @internal */ _warnedDuplicateStores = new Set<string>()
   /** What in config.yaml was not used as written, as of the last load; see {@link configIssues}. */
   /** @internal */ _configIssues: ConfigIssue[] = []
+  /** @internal */ _autoMigrate = false
   /** @internal */ _configStatus: ConfigStatus = 'missing'
   /** key\0reason of the config issues already logged by this instance. */
   /** @internal */ _warnedConfigIssues = new Set<string>()
@@ -830,7 +836,15 @@ export class Plur {
      * machine's clock.
      */
     now?: ClockOption
+    /**
+     * Apply pending schema migrations when the instance opens: to the primary
+     * store, this machine's queued team writes and every other local store,
+     * each under its lock and after a backup. `ready()` waits for it. Off by
+     * default; the MCP server turns it on.
+     */
+    autoMigrate?: boolean
   }) {
+    this._autoMigrate = options?.autoMigrate === true
     this._clock = resolveClock(options?.now)
     this.paths = detectPlurStorage(options?.path)
     this._extensionLog = options?.extensionRecords
@@ -1025,12 +1039,13 @@ export class Plur {
     if (this.config.embeddings?.enabled === false) {
       setEmbeddingsEnabled(false, 'embeddings disabled in config.yaml (embeddings.enabled = false)')
     }
-    // One-time auto-purge of tension false positives left by an older dedup
+    // Clean-up of what interrupted processes left beside the local stores, then
+    // a one-time auto-purge of tension false positives left by an older dedup
     // prompt that created conflicts, guarded by a sentinel file. A constructor
     // cannot await, and this must never take the constructor down, so callers
     // that need it finished await `ready()`.
     const startDir = options?.cwd || process.cwd()
-    this._readyPromise = this._autoPurgeLegacyTensions(startDir).catch((err: unknown) => {
+    this._readyPromise = this._openingUpkeep(startDir).then(() => this._autoPurgeLegacyTensions(startDir)).catch((err: unknown) => {
       logger.warning(`[plur] legacy tension auto-purge failed: ${(err as Error).message}`)
     })
   }

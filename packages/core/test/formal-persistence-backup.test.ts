@@ -10,7 +10,8 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import * as yaml from 'js-yaml'
-import { maybeDailyBackup, planRestore, _resetBackupProcessState } from '../src/backup.js'
+import { maybeDailyBackup, _resetBackupProcessState } from '../src/backup.js'
+import { planRestore } from '../src/restore.js'
 import { EngramSchemaPassthrough } from '../src/schemas/engram.js'
 
 let root: string

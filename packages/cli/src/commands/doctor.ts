@@ -35,7 +35,7 @@ import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
 import { inspectExtensions } from '@plur-ai/core'
 import yaml from 'js-yaml'
-import { describeHeldClaims, type HeldServerClaims, computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
+import { describeHeldClaims, type HeldServerClaims, computeContentHash, describeLeftovers, inspectStoreUpkeep, type StoreUpkeep, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
 import { readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
 import type { ServerStoreCheck } from '@plur-ai/core'
@@ -200,6 +200,12 @@ interface DoctorReport {
    * check); fix with `plur reindex-hashes --apply`.
    */
   staleContentHashes: number
+  /**
+   * Schema version, files left by interrupted processes and config problems:
+   * the report `plur_doctor` and `plur_status` show. A pending migration
+   * fails `overall`; the rest is advisory. Absent when it could not be made.
+   */
+  upkeep?: StoreUpkeep & { root: string }
   /**
    * Pins against the pinned share of the injection budget (overhaul D3).
    * Pins that do not fit are not loaded at injection; a pin is never dropped
@@ -574,6 +580,16 @@ function commandIsExecutableFile(path: string): boolean {
   }
 }
 
+/** Absent when the store is not a YAML file here, or the report could not be made. */
+function readUpkeep(flags: GlobalFlags): DoctorReport['upkeep'] {
+  try {
+    const root = plurRoot(flags)
+    return { ...inspectStoreUpkeep(join(root, 'engrams.yaml'), join(root, 'config.yaml')), root }
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Count engrams whose `content_hash` does not match the current
  * `computeContentHash(statement)` result. Pure read — no writes, no
@@ -582,7 +598,7 @@ function commandIsExecutableFile(path: string): boolean {
  */
 function countStaleContentHashes(flags: GlobalFlags): number {
   try {
-    const paths = detectPlurStorage(flags.path || process.env.PLUR_PATH || undefined)
+    const paths = detectPlurStorage(flags.path)
     const engrams = loadEngrams(paths.engrams)
     let count = 0
     for (const e of engrams) {
@@ -618,7 +634,7 @@ export async function readPinOverflow(flags: GlobalFlags): Promise<{ pinOverflow
 /** The configured extensions and why one does not run. Reads files only. */
 function checkExtensions(flags: GlobalFlags): DoctorReport['extensions'] {
   try {
-    const found = inspectExtensions(flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')).map(e => ({
+    const found = inspectExtensions(plurRoot(flags)).map(e => ({
       name: e.name, state: e.state, ...(e.manifest ? { version: e.manifest.version } : {}),
       ...(e.reason ? { note: e.reason } : e.manifest?.needsLocalRecords ? { note: 'needs records on this machine, so it is not loaded in a remote-only folder' } : {}),
     }))
@@ -665,7 +681,7 @@ async function checkServers(flags: GlobalFlags): Promise<ServerStoreCheck[]> {
  */
 function findIgnoredDuplicateStores(flags: GlobalFlags): DoctorReport['ignoredDuplicateStores'] {
   try {
-    const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+    const root = plurRoot(flags)
     const stores = loadConfig(join(root, 'config.yaml')).stores ?? []
     return classifyStoreDuplicates(stores, join(root, 'engrams.yaml')).ignored.map(d => ({
       path: d.entry.path ?? '', scope: d.entry.scope, duplicateOf: d.duplicateOf, primary: d.primary,
@@ -759,17 +775,13 @@ function quoted(scopes: string[]): string {
 /** The `stores` list of config.yaml as written, or `[]` when it is absent or unreadable. */
 function readRawStores(flags: GlobalFlags): unknown[] {
   try {
-    const path = join(plurRootOf(flags), 'config.yaml')
+    const path = join(plurRoot(flags), 'config.yaml')
     if (!existsSync(path)) return []
     const stores = (yaml.load(readFileSync(path, 'utf8')) as { stores?: unknown } | null)?.stores
     return Array.isArray(stores) ? stores : []
   } catch {
     return []
   }
-}
-
-function plurRootOf(flags: GlobalFlags): string {
-  return flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
 }
 
 /**
@@ -939,7 +951,7 @@ async function checkScopeStores(flags: GlobalFlags, rawStores: unknown[], skip: 
  * here and its `error` instead (H15), so doctor says it could not check.
  */
 export function readInvalidConfigKeys(flags: GlobalFlags): { keys: string[]; error?: string } {
-  const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+  const root = plurRoot(flags)
   const path = join(root, 'config.yaml')
   try {
     if (!existsSync(path)) return { keys: [] }
@@ -1021,7 +1033,7 @@ function findTokenEnv(flags: GlobalFlags): { unset: DoctorReport['tokenEnvUnset'
   const unset: DoctorReport['tokenEnvUnset'] = []
   const found: DoctorReport['tokenEnvFound'] = []
   try {
-    const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+    const root = plurRoot(flags)
     const stores = loadConfig(join(root, 'config.yaml')).stores ?? []
     const entries = declaredPlurMcpEnvs()
     for (const s of stores) {
@@ -1983,10 +1995,12 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       }
     } catch { /* doctor never fails on its own probe */ }
     const { unset: tokenEnvUnset, found: tokenEnvFound } = findTokenEnv(flags)
+    const upkeep = readUpkeep(flags)
     // Every check except the live handshake. The handshake then decides
     // between ok (reachable), fail (refused) and unverified (not run): a
     // connection the doctor did not check is never reported as ok.
     const staticChecksPass =
+      (upkeep?.schema.ok ?? true) &&
       folderMap === null &&
       serverStores.every(s => s.ok) && hookTrust.every(h => h.ok) &&
       hooksInstalled && mcpRegistered &&
@@ -2009,7 +2023,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // PGLite + embedding-gemma: the vector cache is keyed on dimension only, so
     // the role-prefix change needs a one-time re-embed. The backend half uses
     // the real resolver (config or PLUR_BACKEND); the embedder half is env-only.
-    const gemmaRoot = process.env.PLUR_PATH || join(homedir(), '.plur')
+    const gemmaRoot = plurRoot(flags)
     const pgliteGemmaReembedNeeded =
       resolveBackendTier({
         env: process.env.PLUR_BACKEND,
@@ -2028,7 +2042,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // `--json` consumers see it too. "Selected" goes through the real
     // resolver: `backend: pglite` in config.yaml counts exactly as
     // PLUR_BACKEND=pglite does.
-    const orphanRoot = process.env.PLUR_PATH || join(homedir(), '.plur')
+    const orphanRoot = plurRoot(flags)
     const orphanPglitePath = join(orphanRoot, 'store.pglite')
     const pgliteSelected = resolveBackendTier({
       env: process.env.PLUR_BACKEND,
@@ -2042,7 +2056,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
 
     const ignoredDuplicateStores = findIgnoredDuplicateStores(flags)
     const legacyScopeEntries = findLegacyScopeEntries(flags)
-    const storeProblems = findStoreProblems(rawStores, { legacy: legacyScopeEntries, primaryPath: join(plurRootOf(flags), 'engrams.yaml') })
+    const storeProblems = findStoreProblems(rawStores, { legacy: legacyScopeEntries, primaryPath: join(plurRoot(flags), 'engrams.yaml') })
     const { keys: invalidConfigKeys, error: invalidConfigKeysError } = readInvalidConfigKeys(flags)
     const skippedProjectStores = findSkippedProjectStores(flags)
 
@@ -2052,7 +2066,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
-      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), folderMap, overall, serverStores, hookTrust,
+      pgliteGemmaReembedNeeded, staleContentHashes, ...(upkeep ? { upkeep } : {}), pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), folderMap, overall, serverStores, hookTrust,
     }
   })
 }
@@ -2394,14 +2408,23 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     command('plur pin audit')
   }
 
+  if (report.upkeep && !report.upkeep.schema.ok) {
+    outputText('')
+    outputText(`✗ Store schema: ${report.upkeep.schema.detail}`)
+    if (report.upkeep.schema.pending > 0) command('plur migrate up')
+  }
+  const leftovers = report.upkeep ? describeLeftovers(report.upkeep, report.upkeep.root) : null
+  if (leftovers) {
+    outputText('')
+    outputText(`⚠  ${leftovers}`)
+  }
+
   if (report.staleContentHashes > 0) {
     outputText('')
     outputText(`⚠  ${report.staleContentHashes} engram${report.staleContentHashes === 1 ? '' : 's'} have a stale content_hash.`)
-    outputText('   This happens after upgrading from a version where normalizeStatement used ASCII \\w')
-    outputText('   — any statement containing non-ASCII letters hashes differently under the new')
-    outputText('   normalizer. Stale hashes act as dedup attractors: re-learns that hash-match the')
-    outputText('   old value are absorbed into the wrong engram. Pure-ASCII stores are unaffected.')
-    outputText('   Fix: run `plur migrate` (migration 006 recomputes them, with backup and rollback)')
+    outputText('   An older PLUR version wrote them, or the text was edited by hand. Saved again, such a')
+    outputText('   memory may be stored a second time.')
+    outputText('   Fix: run `plur migrate` (it recomputes them after a backup)')
     outputText('   or `plur reindex-hashes --apply` for the repair alone.')
   }
 
