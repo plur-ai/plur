@@ -109,6 +109,8 @@
   `--host` beyond this machine, or an `--allow-host` network name, the printed
   address holds a new random token at every start; a request without it gets
   401. Plain `plur ui` works as before (#1016).
+- **OpenClaw: `/learn` and `/sync-status` are for the owner only**, like
+  `/forget`, `/sync` and `/packs` (#1874).
 
 ### Team servers
 
