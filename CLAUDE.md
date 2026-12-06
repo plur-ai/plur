@@ -16,7 +16,7 @@ Eight packages (five npm, three Python/PyPI):
 @plur-ai/cli         — CLI (plur learn / recall / inject / status)
 plur-hermes          — Hermes Agent plugin (Python, via CLI bridge)
 plur-ai              — Python SDK (LangChain, llama.cpp, scripts)
-plur-langchain       — LangChain BaseMemory + BaseChatMessageHistory adapter
+plur-langchain       — LangChain 1.x middleware, LangGraph store, retriever, tools, chat history
 ```
 
 Core is the engine. MCP and Claw are thin wrappers — MCP exposes tools via Model Context Protocol, Claw hooks into OpenClaw's lifecycle (auto-inject on session start, auto-learn on corrections).

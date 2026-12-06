@@ -560,7 +560,7 @@ While search is a core part of PLUR (finding the right engram to inject), the se
 | [`@plur-ai/migrate`](packages/migrate) | Store migrations, shipped with the release they migrate to |
 | [`plur-hermes`](packages/hermes) | Hermes Agent plugin (Python, via CLI bridge) |
 | [`plur-ai`](packages/python) | Python SDK — learn/recall/inject for LangChain, llama.cpp, scripts |
-| [`plur-langchain`](packages/langchain) | LangChain BaseMemory + BaseChatMessageHistory adapter |
+| [`plur-langchain`](packages/langchain) | LangChain 1.x: agent middleware, LangGraph store, retriever, tools, chat history |
 
 `packages/ui` is internal — the memory viewer's pages, bundled into the CLI and
 the DeepSeek Harness plugin rather than published. It is not on npm.
