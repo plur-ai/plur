@@ -1,3 +1,4 @@
+import { dropForgottenQuotes } from '../forgotten-quotes.js'
 import { redactPlanFiles } from '../plan-files.js'
 import { dropProfileOf } from '../profile.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
@@ -56,6 +57,10 @@ export interface ConsolidationMethods {
    */
   /** @internal */
   _dropForgottenText(row: Pick<Engram, 'id' | 'statement'>): Promise<string[]>
+
+  /** Take the words of these memories out of the contradiction records. Returns what could not be cleaned. */
+  /** @internal */
+  _dropQuotes(ids: readonly string[]): string[]
 
   /** Every journalled change, oldest first. */
   listChanges(): ChangeRecord[]
@@ -230,8 +235,20 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     } catch (err) {
       left.push(`the change journal could not be redacted for ${row.id}: ${(err as Error).message}. Its earlier content may still be in ${CHANGE_JOURNAL_FILE}; run forget again once the cause is fixed.`)
     }
+    left.push(...this._dropQuotes([row.id]))
     for (const file of redactPlanFiles(this.paths.root, [row.id], [row.statement])) left.push(`${file} still quotes ${row.id} and could not be rewritten; delete it.`)
     return left
+  },
+
+  _dropQuotes(ids: readonly string[]): string[] {
+    // A remote-only folder leaves the personal files alone.
+    if (ids.length === 0 || this._remoteOnly || this._readonly) return []
+    try {
+      dropForgottenQuotes(this.paths.root, new Set(ids.flatMap(id => [...this._idWithOldForms(id)])))
+      return []
+    } catch (err) {
+      return [`the contradiction records may still quote ${ids.join(', ')}: ${(err as Error).message}. Run \`plur migrate\` once the cause is fixed.`]
+    }
   },
 
   async redactChangeJournal(ids: readonly string[]): Promise<number> {
@@ -550,7 +567,10 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       if (this._isRemoteBackedScope(cluster.scope)) { skip('not_local', cluster.scope); continue }
       const outcome = await this._applyConsolidationCluster(plan, cluster, statement, options.now ?? this._now(), options)
       if ('skip' in outcome) skip(outcome.skip, outcome.detail)
-      else result.applied.push(outcome)
+      else {
+        result.applied.push(outcome)
+        for (const m of this._dropQuotes(outcome.retired)) logger.warning(`[plur] consolidate: ${m}`)
+      }
     }
     return result
   },

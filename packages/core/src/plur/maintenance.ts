@@ -1,3 +1,4 @@
+import { dropForgottenQuotes } from '../forgotten-quotes.js'
 import { knownExtensionNames } from '../extensions/slots.js'
 import * as fs from 'fs'
 import { getEmbedder, resolveEmbedderName } from '../embedders/index.js'
@@ -203,6 +204,12 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
           })
         } catch { /* history is an audit trail, never a gate on the write */ }
         await this._syncIndex()
+      }
+      const held = new Set(active.map(e => e.id))
+      warnings.push(...this._dropQuotes(engrams.filter(e => !held.has(e.id)).map(e => e.id)))
+      // What earlier versions left, too.
+      if (this._primaryStore.kind === 'yaml') {
+        try { dropForgottenQuotes(this.paths.root) } catch (err) { warnings.push(`the contradiction records may still quote forgotten memories: ${(err as Error).message}`) }
       }
       return { removed, remaining: active.length, warnings }
     })

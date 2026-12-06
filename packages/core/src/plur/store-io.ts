@@ -1,3 +1,4 @@
+import { dropOldQuotesOnce } from '../forgotten-quotes.js'
 import { SharedFileStore } from '../extensions/shared-file-store.js'
 import * as fs from 'fs'
 import { join, resolve } from 'path'
@@ -391,6 +392,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     if (this._primaryStore.kind !== 'yaml') return
     // Nothing saved yet: a new home is not given files just for opening it.
     if (!fs.existsSync(this._primaryStore.location ?? this.paths.engrams) && !this.config.stores?.some(s => s.path)) return
+    dropOldQuotesOnce(this.paths.root)
     try {
       const { applied, schema_version, backup_path, stores } = await runMigrationsAsync(this._primaryStore.location ?? this.paths.engrams, this.paths.config)
       if (applied.length > 0) logger.info(`[plur] store migrated to schema ${schema_version}${backup_path ? `; the previous version is in ${backup_path}` : ''}`)
