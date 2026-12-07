@@ -76,6 +76,8 @@ export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
  * The tools that stay available where memory is off or undecided. There they
  * answer from local state: the server passes the reason as
  * FolderScopeContext.memoryOff, and they write nothing and contact nobody.
+ * plur_doctor still checks the team servers where nothing was decided
+ * (MemoryOff.decided is false).
  */
 export const ADMIN_UNGATED_TOOLS: ReadonlySet<string> = new Set([
   'plur_status',
@@ -86,6 +88,9 @@ export const ADMIN_UNGATED_TOOLS: ReadonlySet<string> = new Set([
   'plur_packs_discover',
   'plur_suggest_scope',
 ])
+
+/** Why memory does nothing here. `decided`: it was turned off, or the folder map is broken. */
+export interface MemoryOff { why: string; decided: boolean }
 
 /** The non-error answer a gated tool gives in an `off` folder (or under a broken map). */
 export interface FolderOffAnswer {
@@ -426,8 +431,8 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
    * the unscoped writes.
    */
   check(workspace: Workspace): FolderOffAnswer | FolderAskPayload | FolderOn
-  /** Why memory does nothing in this workspace (null: it was not found), or null where it works. Asks no question, writes nothing. */
-  whyOff(workspace: Workspace | null): string | null
+  /** Why memory does nothing in this workspace, or null where it works. `cwd` alone: the editor's folders could not be read. Asks no question, writes nothing. */
+  whyOff(workspace: Workspace | { cwd: string }): MemoryOff | null
   end(): void
 } {
   const sessionId = opts.sessionId ?? `mcp-${randomBytes(8).toString('hex')}`
@@ -653,15 +658,18 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
       return { plur: 'on', ...(scope ? { scope } : {}) }
     },
     whyOff(workspace) {
-      if (workspace === null) return "the editor's workspace folders could not be read"
-      const off = folderOffAnswer(plur, [...new Set([...workspace.roots, workspace.cwd])], { readOnly: true })
-      if (off) return off.reason === 'folder-map-unreadable' ? 'the folder map cannot be read' : 'memory is off in this folder'
-      for (const dir of askableFolders(workspace)) {
+      const unreadableMap = { why: 'the folder map cannot be read', decided: true }
+      const turnedOff = { why: 'memory is off in this folder', decided: true }
+      const known = 'roots' in workspace ? workspace : null
+      const off = folderOffAnswer(plur, [...new Set([...known?.roots ?? [], workspace.cwd])], { readOnly: true })
+      if (off) return off.reason === 'folder-map-unreadable' ? unreadableMap : turnedOff
+      if (!known) return { why: "the editor's workspace folders could not be read", decided: false }
+      for (const dir of askableFolders(known)) {
         try {
           const { mode, reason } = plur.resolveFolderPolicy(dir, { readOnly: true })
-          if (mode === 'ask') return 'there is no decision about memory in this folder yet'
-          if (mode === 'off' || (reason === 'untrusted-plur-yaml' && (notNow.has(dir) || notNowGiven(dir)))) return 'memory is off in this folder'
-        } catch { return 'the folder map cannot be read' }
+          if (mode === 'off' || ((mode === 'ask' || reason === 'untrusted-plur-yaml') && (notNow.has(dir) || notNowGiven(dir)))) return turnedOff
+          if (mode === 'ask') return { why: 'there is no decision about memory in this folder yet', decided: false }
+        } catch { return unreadableMap }
       }
       return null
     },

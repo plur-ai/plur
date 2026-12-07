@@ -201,8 +201,8 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     // recall dialing too.
     // A call that names a personal scope (local, global, user:, agent:) asks
     // about the user's own memories: its text goes to no team server, whatever
-    // `dial` or a project remote says. Only the user's own store for exactly
-    // that `user:` scope is asked (personalExact).
+    // `dial` or a project remote says. The user's own stores for exactly that
+    // `user:` scope are asked: personalExact, and others marked for every call.
     const personalCall = options?.scope !== undefined && !isSharedScope(options.scope)
     const dialScope = options?.scope ?? this._sessionScopes.get(options?.session) ?? undefined
     const contextOrgs = new Set((options?.scope !== undefined ? [options.scope] : options?.context_scopes ?? [dialScope]).map(scopeOrg).filter(Boolean))
@@ -248,7 +248,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
       if (dialable.length === 0) continue
       // Not a reason by itself for a server this folder sends nothing to;
       // a scope the call or its session names is.
-      const always = personalCall || this._withholdsServer(g.url) ? [] : dialable.filter(e => e.dial === 'always')
+      const always = this._withholdsServer(g.url) ? [] : dialable.filter(e => e.dial === 'always' && (!personalCall || e.scope === personalEntry?.scope))
       const shared = dialable.filter(e => isSharedScope(e.scope))
       const personal = dialable.filter(e => !isSharedScope(e.scope))
       const orgAffine = shared.filter(e => contextOrgs.has(scopeOrg(e.scope)))

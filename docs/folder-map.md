@@ -105,7 +105,8 @@ Settings and diagnostics work everywhere: `folders`, `trust`, `untrust`,
 `status`, `doctor`, `verify`, `init`, `stores`, `scopes`, `remote`, `login`,
 `extensions`, `identity`, `keys`, `packs list`, `packs preview` and
 `migrate status`. (The MCP server's tools are stricter: where memory is off or
-undecided they change no settings and contact no server.) `npx @plur-ai/claw learn|recall|forget` and `plur-mcp packs`
+undecided they change no settings and contact no server; only `plur_doctor`
+still checks your team servers in an undecided folder.) `npx @plur-ai/claw learn|recall|forget` and `plur-mcp packs`
 follow the same rule.
 
 A script or CI job that uses memory needs the folder turned on first: run

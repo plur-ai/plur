@@ -62,13 +62,14 @@ const ARGS: Record<string, Record<string, unknown>> = {
 }
 
 describe.each([
-  ['an off folder', entry('off'), {}],
-  ['an undecided folder', () => null, {}],
-  ['a folder set to ask', entry('ask'), {}],
-  ['a broken folder map', () => 'version: 1\nfolders:\n  - path: /x\n    plur: offf\n', {}],
-  ['an unknown workspace', entry('on'), { roots: () => ['file://elsewhere/x'] }],
-] as const)('%s', (_name, map, opts) => {
-  it('no tool that answers there writes or contacts anything, and doctor says what it left out', async () => {
+  ['an off folder', entry('off'), {}, false],
+  ['an undecided folder', () => null, {}, true],
+  ['a folder set to ask', entry('ask'), {}, true],
+  ['a broken folder map', () => 'version: 1\nfolders:\n  - path: /x\n    plur: offf\n', {}, false],
+  ['an unknown workspace', entry('on'), { roots: () => ['file://elsewhere/x'] }, true],
+  ['an unknown workspace, started in an off folder', entry('off'), { roots: () => ['file://elsewhere/x'] }, false],
+] as const)('%s', (_name, map, opts, doctorChecks) => {
+  it(`no tool that answers there writes or contacts anything${doctorChecks ? ', except that doctor checks the team servers' : ''}`, async () => {
     const s = await setup(map, opts)
     vi.spyOn(s.plur, 'embedderStatus').mockReturnValue({ available: true, loaded: false, disabled: false, lastError: null, disabledReason: null } as any)
     const recall = vi.spyOn(s.plur, 'recallSemantic')
@@ -76,6 +77,7 @@ describe.each([
     for (const name of ADMIN_UNGATED_TOOLS) {
       const r = await s.call(name, ARGS[name])
       expect(r.error, `${name}: ${JSON.stringify(r)}`).toBeUndefined()
+      if (name === 'plur_doctor' && doctorChecks) { expect(hits).toContain('GET /api/v1/me'); hits = [] }
       expect({ name, hits, changed: files(s.home).filter(f => !before.includes(f)).map(f => f.split(' ')[0]) }).toEqual({ name, hits: [], changed: [] })
     }
     // A call with missing arguments is not logged there either.
@@ -84,7 +86,8 @@ describe.each([
     expect(recall).not.toHaveBeenCalled()
     const doctor = await s.call('plur_doctor')
     expect(doctor.not_checked).toMatch(/memory is off|no decision|folder map|workspace/)
-    expect(doctor.checks.find((c: any) => c.check === 'team servers')).toMatchObject({ result: 'not-checked', detail: expect.stringContaining(doctor.not_checked) })
+    if (doctorChecks) expect(doctor.checks.find((c: any) => c.check === `remote store: ${url}`)).toMatchObject({ ok: true })
+    else expect(doctor.checks.find((c: any) => c.check === 'team servers')).toMatchObject({ result: 'not-checked', detail: expect.stringContaining(doctor.not_checked) })
     expect(doctor.checks.find((c: any) => c.check === 'engram store')).toMatchObject({ ok: true })
     expect((await s.call('plur_stores_list')).not_checked).toBe(doctor.not_checked)
   }, 60_000)

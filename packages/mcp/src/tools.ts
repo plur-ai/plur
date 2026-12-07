@@ -960,8 +960,8 @@ export const FOLDER_SCOPE: unique symbol = Symbol('plur.folderScope')
  * also means no scope.
  */
 export interface FolderScopeContext {
-  /** Set where memory is off or undecided, to the reason: the tool writes nothing and contacts nobody. */
-  memoryOff?: string
+  /** Set where memory is off or undecided: the tool writes nothing and contacts nobody, but see plur_doctor. */
+  memoryOff?: { why: string; decided: boolean }
   resolve(): Promise<{ scope: string | null; key: string; roots?: Array<{ root: string; scope: string | null }> } | null>
   /** Cached status for the policy admitted by the gate, never process cwd. */
   serverStatus?(explicitScope?: string): Promise<string[]>
@@ -1000,7 +1000,7 @@ function _folderContext(args: Record<string, unknown>): FolderScopeContext | nul
   return c && typeof c === 'object' && typeof c.resolve === 'function' ? c : null
 }
 
-const _memoryOff = (args: Record<string, unknown>): string | undefined => _folderContext(args)?.memoryOff
+const _memoryOff = (args: Record<string, unknown>): string | undefined => _folderContext(args)?.memoryOff?.why
 
 export function readTrustedProjectConfig(
   trust: { isDirectoryTrusted(dir: string): boolean; readonly storageRoot?: string },
@@ -3570,6 +3570,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         const status = await plur.status()
         const before = plur.embedderStatus()
         const not_checked = _memoryOff(args)
+        const skipServers = _folderContext(args)?.memoryOff?.decided === true
         // Skip the load probe when explicitly disabled — would short-circuit
         // anyway and pollute the report with a misleading "load attempt".
         // A text of its own, not a recall: that would count as use of a memory.
@@ -3810,8 +3811,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // below can defer to live evidence instead of contradicting it.
         const probedOkHosts = new Set<string>()
         try {
-          if (not_checked && hasUrlStore) checks.push({ check: 'team servers', ok: true, result: 'not-checked', detail: `not checked: ${not_checked}` })
-          const remotes = not_checked ? [] : await plur.checkRemoteHealth({ timeoutMs: 5000 })
+          if (skipServers && hasUrlStore) checks.push({ check: 'team servers', ok: true, result: 'not-checked', detail: `not checked: ${not_checked}` })
+          const remotes = skipServers ? [] : await plur.checkRemoteHealth({ timeoutMs: 5000 })
           for (const h of remotes) {
             if (h.status === 'ok') probedOkHosts.add(normalizeEndpointUrl(h.url))
             const expiresNote = typeof h.tokenExpiresInDays === 'number'
@@ -3939,7 +3940,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           checks.push({ check: 'forgotten values', ok: false, detail: suppressions })
           remediation.push(suppressions)
         }
-        const server_stores = not_checked ? [] : await plur.checkServerStores().catch(() => [{
+        const server_stores = skipServers ? [] : await plur.checkServerStores().catch(() => [{
           url: 'configuration', ok: false,
           checks: [{ name: 'reachable', result: 'could-not-check', detail: 'server diagnostics could not be completed' }],
         }])
@@ -3960,7 +3961,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           },
           capabilities: canaryStatuses,
           tool_surface,
-          remediation: remediation.length > 0 ? remediation : [checks.every(c => c.ok) ? (not_checked ? `The checks that ran passed. The model and the servers were not checked: ${not_checked}.` : 'All checks passed — PLUR is healthy.') : 'Resolve the failed checks above.'],
+          remediation: remediation.length > 0 ? remediation : [checks.every(c => c.ok) ? (not_checked ? `The checks that ran passed. The model ${skipServers ? 'and the servers were' : 'was'} not checked: ${not_checked}.` : 'All checks passed — PLUR is healthy.') : 'Resolve the failed checks above.'],
         }
       },
     },
