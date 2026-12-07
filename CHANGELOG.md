@@ -87,6 +87,9 @@ happened when two machines had both saved memories before syncing.
   a git hook or the folder above is under git.
 - **A memory waiting for a team server is not a lost one.** Your other machines
   keep their copy until the server has it.
+- **An edit that loses is kept.** When two machines changed the same text, or
+  memories went with no record of a forget, sync names them and keeps the other
+  text in `backups/`. Ratings of one pack on two machines are merged.
 - **An unreadable store on the remote is refused**, not taken over. A remote that
   cannot be reached is reported, not called "in sync".
 
@@ -168,6 +171,9 @@ happened when two machines had both saved memories before syncing.
   names memories the repository has, and no others, still does, such as a failure
   report. A personal repository gets them all. Summaries already in a shared one
   stay until their author removes them.
+- **A pack goes to a shared sync repository only if all its memories may:** each is
+  marked `public` or `template`, and none is local, personal, a draft or for named
+  readers. Sync names packs already there that break this.
 - **A shared repository cannot replace a memory that is only on your machine.**
   Links and contradictions that arrive from it apply to memories in it.
 - **Only the author takes a memory out of a shared repository** by marking it
