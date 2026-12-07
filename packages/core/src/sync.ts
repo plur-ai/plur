@@ -21,7 +21,7 @@ import { basename, dirname, join, relative, sep } from 'path'
 import { atomicWrite } from './atomic-write.js'
 import { withLock } from './file-lock.js'
 import { BACKUP_DIR, recordLastWritten } from './backup.js'
-import { engramStoreEntries, recordIdRenames, SYNC_HELD_RENAME_REASON } from './engrams.js'
+import { engramStoreEntries, parseEngramEntry, recordIdRenames, SYNC_HELD_RENAME_REASON } from './engrams.js'
 import { knownExtensionNames, withoutExtensionSlots } from './extensions/slots.js'
 import { recordStoreSync, storeRecordMap } from './history.js'
 import { isPlainObject } from './plain-object.js'
@@ -32,8 +32,8 @@ import { assertLocksHeld, LockLostError } from './store/async-lock.js'
 import { assertOwnRepository, git, gitEnv, gitRaw, gitSafe, isGitRepo, repositoryProblem, storeGitEnv } from './sync-git.js'
 import { repairOldSync } from './sync-interrupted.js'
 import { keepBeforeJoin, remoteBranch, SyncJoinNeededError } from './sync-join.js'
-import { assertNoUnrecordedLoss, idOf, isOther, removedRows } from './sync-loss.js'
-import { mergeRecordLists, mergeValue, same } from './sync-merge.js'
+import { assertNoUnrecordedLoss, idOf, removedRows } from './sync-loss.js'
+import { mergeValue, same } from './sync-merge.js'
 import { mergeNotes, noteAuthor, NOTES_FILE, notesNotice } from './sync-notes.js'
 import { authorCheck } from './sync-shared.js'
 import { mergeSide, mergeStore, type StoreMerge, type StoreRules } from './sync-store.js'
@@ -465,13 +465,13 @@ const some = (names: string[]): string => names.slice(0, 5).join(', ') + (names.
 /** Keep what this sync does not, in a folder named by its content: the same sync again makes the same one. */
 function keepLosing(root: string, plan: Plan): string | undefined {
   const { files, names } = plan.losing
-  if (files.size === 0) return undefined
+  if (names.length === 0) return undefined
   const dir = join(root, BACKUP_DIR, `sync-kept-${createHash('sha256').update(JSON.stringify([...files])).digest('hex').slice(0, 12)}`)
   for (const [file, text] of files) {
     mkdirSync(dirname(join(dir, file)), { recursive: true, mode: 0o700 })
     atomicWrite(join(dir, file), text, { mode: 0o600 })
   }
-  return `Sync did not keep everything. ${names.join('. ')}.\nThe rest is in ${dir}`
+  return `Sync did not keep everything. ${names.join('. ')}.${files.size > 0 ? `\nThe rest is in ${dir}` : ''}`
 }
 
 /** Said once for each such pack. */
@@ -498,25 +498,20 @@ function packStaysHere(text: string | null): boolean {
   } catch { return true }
 }
 
-/** The memories of one version of a pack that two machines changed, or null: they do not go together. */
-function mergePack(plan: Plan, base: string | null, ours: string | null, theirs: string | null): string | null {
+/** A pack file as it counts for "changed": without ratings and use. */
+function packContent(file: string, text: string | null): unknown {
+  if (text === null || basename(file) !== 'engrams.yaml') return text
   try {
-    const [b, o, t] = [base, ours, theirs].map(x => (x === null ? { engrams: [] } : yaml.load(x)) as { engrams: unknown[] })
-    const conflicts: StoreMerge['conflicts'] = []
-    const engrams = mergeRecordLists(b.engrams, o.engrams, t.engrams, (was, x, y) => {
-      if (isOther(x, y)) throw new Error('two memories under one id')
-      return mergeValue(was, x, y, undefined, false, (field, kept, other) => conflicts.push({ id: String(idOf(x)), field, kept: kept ?? null, other }))
-    })
-    plan.store.conflicts.push(...conflicts)
-    return yaml.dump({ ...t, engrams }, YAML_DUMP_OPTS)
-  } catch { return null }
+    const { engrams, ...top } = yaml.load(text) as { engrams: unknown[] }
+    return JSON.stringify([top, engrams.map(e => ({ ...(parseEngramEntry(e) ?? e as object), activation: 0, feedback_signals: 0 }))])
+  } catch { return text }
 }
 
 /**
- * Packs are taken over whole: the side that changed one. Both did: the memories
- * of the same version are merged; else the remote's is taken and the one here
- * kept aside. The packs folder gone altogether is an accident, and is
- * put back.
+ * Packs are taken over whole: the side that changed one. Both did: the remote's,
+ * and the one here is kept aside. The packs folder gone altogether is an
+ * accident, and is put back. A shared repository gets what is here only when
+ * {@link packStaysHere} says nothing of it stays; else it keeps what it has.
  */
 function planPacks(root: string, plan: Plan, base: Tree, theirs: Tree, shared: boolean): void {
   const here = livePackFiles(root)
@@ -536,20 +531,19 @@ function planPacks(root: string, plan: Plan, base: Tree, theirs: Tree, shared: b
     const stays = shared && of.some(f => isRows(f) && packStaysHere(liveOf(f)))
     if (stays) plan.heldPacks++
     if (shared && of.some(f => isRows(f) && packStaysHere(text(theirs, f)))) plan.sentPacks.push(pack)
-    const merged = new Map<string, string | null>()
-    // Changed here to something the remote does not have, while it changed there.
-    if (!stays && !missing && changedThere && of.some(f => here.has(f) && ![text(base, f), text(theirs, f)].includes(liveOf(f)))) {
-      const sameVersion = of.every(f => isRows(f) || (liveOf(f) === text(theirs, f) && liveOf(f) === text(base, f)))
-      if (sameVersion) for (const f of of.filter(isRows)) merged.set(f, mergePack(plan, text(base, f), liveOf(f), text(theirs, f)))
-      if (!sameVersion || [...merged.values()].includes(null)) {
-        merged.clear()
+    if (!stays && !missing && changedThere) {
+      const changedHere = of.some(f => {
+        const [b, l, t] = [text(base, f), liveOf(f), text(theirs, f)].map(x => packContent(f, x))
+        return l !== b && l !== t
+      })
+      if (changedHere) {
         for (const f of of) if (here.has(f)) plan.losing.files.set(f, here.get(f)!)
         plan.losing.names.push(`${pack} changed on two machines, and the other one's was taken`)
       }
     }
     for (const f of of) {
       const live = liveOf(f)
-      const next = stays ? live : merged.get(f) ?? (changedThere || missing ? text(theirs, f) : live)
+      const next = !stays && (changedThere || missing) ? text(theirs, f) : live
       const repo = stays ? text(theirs, f) : next
       plan.read.set(f, live)
       plan.live.set(f, next)

@@ -14,7 +14,7 @@ export function same(a: unknown, b: unknown): boolean {
 }
 
 /** Keys PLUR keeps for itself: nobody edits them. */
-const BOOKKEEPING = /^(_|last_|version$|activation$|structured_data$|attribution$|provenance$)|_(at|hash|id)$/
+const BOOKKEEPING = /^_|^(activation|last_accessed|updated_at|content_hash)$/
 
 /** Most private first. A row without a mark is treated as private, but says less than `private` does. */
 const MARKS = ['private', undefined, 'template', 'public']

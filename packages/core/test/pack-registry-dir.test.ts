@@ -14,13 +14,14 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import yaml from 'js-yaml'
+import { withLock } from '../src/file-lock.js'
 import { installPack, uninstallPack, listPacks } from '../src/packs.js'
 
-const full = vi.hoisted(() => ({ disk: false }))
+const full = vi.hoisted(() => ({ disk: false, then: undefined as undefined | (() => void) }))
 vi.mock('../src/atomic-write.js', async original => {
   const real = await original<typeof import('../src/atomic-write.js')>()
   return { ...real, atomicWrite: (...a: Parameters<typeof real.atomicWrite>) => {
-    if (full.disk && a[0].endsWith('registry.yaml')) throw new Error('ENOSPC')
+    if (full.disk && a[0].endsWith('registry.yaml')) { full.then?.(); throw new Error('ENOSPC') }
     return real.atomicWrite(...a)
   } }
 })
@@ -67,6 +68,15 @@ describe('registry rows keyed by directory', () => {
     expect(rows()).toEqual(before)
     expect(status()).toEqual({ 'pack-one': 'ok' })
     expect(readdirSync(packs).filter(n => n.startsWith('pack-'))).toEqual(['pack-one'])
+  })
+
+  it('a failed install is undone before another one can change the folder', async () => {
+    await installPack(packs, source('pack-one', 'n'))
+    let free = true
+    full.disk = true
+    full.then = () => { try { withLock(packs, () => {}, { maxRetries: 0 }) } catch { free = false } }
+    try { await expect(installPack(packs, source('pack-one', 'n', 'Second.'))).rejects.toThrow('ENOSPC') } finally { full.disk = false; full.then = undefined }
+    expect(free).toBe(false)
   })
 
   it('install records the directory in the row', async () => {
