@@ -59,6 +59,7 @@ beforeAll(() => {
   writeFileSync(join(bin, 'sed'), `#!/bin/bash\nif [ "$1" = -i ] && [ "$2" = "" ] && /usr/bin/sed --version >/dev/null 2>&1; then shift 2; exec /usr/bin/sed -i "$@"; fi\nexec /usr/bin/sed "$@"\n`, { mode: 0o755 })
   stub('pnpm', `if [ "$1" = test ]; then printf '%b' "$STUB_TESTS"; fi`)
   stub('npm', `case "$1 $2" in
+  "view $STUB_NPM_FAILS") echo "npm error code $STUB_NPM_ERROR" >&2; exit 1 ;;
   "dist-tag add") if [ "$3" = "$STUB_TAG_FAILS" ]; then echo "npm error E500 registry said no"; exit 1; fi ;;
   "install --no-save") mkdir -p node_modules/@plur-ai/core && cd node_modules/@plur-ai/core \\
     && echo '{"name":"@plur-ai/core","version":"${VERSION}","type":"module","exports":{".":"./i.js","./package.json":"./package.json"}}' > package.json \\
@@ -142,6 +143,17 @@ describe('release.sh refuses before anything irreversible', () => {
   it('when there is no deploy key and the live site is behind (#1012)', () => {
     const r = release([VERSION, '--skip-tweet'], { STUB_LIVE: '0.98.0' })
     expect(r.out).toMatch(/No deploy key at .*plur\.ai serves 0\.98\.0, not 0\.99\.0/)
+    expect(r.status).toBe(1)
+    expectNothingPublished(r.calls)
+  })
+
+  it.each([
+    ['a package name npm has never seen', 'E404', /@plur-ai\/plur is not on npm yet/],
+    ['npm that does not answer', 'ENOTFOUND', /@plur-ai\/plur: npm did not answer: .*ENOTFOUND/],
+  ])('on %s, in a dry run too', (_label, error, message) => {
+    const r = release([VERSION, '--skip-tweet', '--dry-run'], { STUB_NPM_FAILS: '@plur-ai/plur', STUB_NPM_ERROR: error })
+    expect(r.out).toMatch(message)
+    expect(r.out).toContain('✓ @plur-ai/core@0.99.0 available')
     expect(r.status).toBe(1)
     expectNothingPublished(r.calls)
   })

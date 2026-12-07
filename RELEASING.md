@@ -115,6 +115,22 @@ If Step 5a fails part-way, nothing has been published: the step prints what it s
 stage ids. Finish by hand (stage the rest, approve, continue from Step 5b) or drop them with
 `npm stage reject <id>`.
 
+### A new npm name
+
+The first publish of a package creates its name. npm's website says `npm stage publish` can do
+that; its command help says the package must already exist; and nobody has tried it with our
+stage-only token. Step 3.7 therefore refuses a package that is not on npm. Once per new
+`@plur-ai/*` package, before the release, the owner publishes an empty 0.0.0 from their own
+terminal, signed in with the passkey:
+
+```sh
+d=$(mktemp -d) && cd "$d" && npm init -y >/dev/null \
+  && npm pkg set name=@plur-ai/<name> version=0.0.0 license=Apache-2.0 description="Name reserved; the first release follows." \
+  && npm publish --access public
+```
+
+Then check that the stage-only token covers the new package (npmjs.com, Access Tokens).
+
 ## Manifest gate — the CHANGELOG must declare what ships (issue #544)
 
 `scripts/release.sh` runs a **manifest gate** (Step 3.6) before any irreversible
@@ -234,7 +250,7 @@ and nothing crashed or reported a wrong version, the artefacts are good and the 
 timeout would burn a version number for no reason, which is what the v0.17.2 message did.
 
 **Website version pre-flight (Step 3.8).** Step 8 only *deploys* the website (rsync); it does
-not update content. The content bump (`softwareVersion` + `@plur-ai/cli@<version>` install
+not update content. The content bump (`softwareVersion` + `@plur-ai/plur@<version>` install
 commands in `index.html`, plus any `spec.html` feature changes) is a **manual pre-step**. Step
 3.8 aborts *before any publish* if `../website/index.html`'s `softwareVersion` ≠ `$VERSION`, so
 a forgotten site bump fails fast instead of silently shipping a stale site (ENG-2026-0422-052).
