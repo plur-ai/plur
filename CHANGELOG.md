@@ -728,6 +728,9 @@
 - **Automatic ratings read a reply clause by clause.** "If not, use pnpm" and "npm
   is no longer needed" no longer count against the memory they follow (#1411,
   #1412), and two workers can no longer apply one verdict twice (#1461).
+- **Pinned memories are not skipped by mistake.** A project's pin that only matched
+  the prompt no longer counts as having sent your pins, and pins that did not fit
+  are offered again when the budget is raised (#1941).
 - **Cursor: the question about a new folder stays out of the repository.** Git does
   not see the file it is shown in (#1429). In every editor, a session that was
   already asked no longer opens the store on each prompt (#1495).
