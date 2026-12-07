@@ -7,7 +7,7 @@ import { homedir } from 'os'
 import { Plur, PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate, disagreeingRoots, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, mergeWithheld, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
 import { FOLDER_SCOPE, type FolderScopeContext, getToolDefinitions, removedToolAnswer, mcpCanary, validateToolArgs, CURSOR_CORE_TOOL_NAMES, type ToolProfile, resolveToolProfile, setActiveToolProfile } from './tools.js'
 import { payloadDropLogPath, recordPayloadDrop } from './drop-log.js'
-import { FOLDER_GATED_TOOLS, createFolderGate, createWorkspaceDirs, workspaceUnknownAnswer, workspaceWriteScope, workspaceKey } from './folder-gate.js'
+import { type MemoryOff, FOLDER_GATED_TOOLS, createFolderGate, createWorkspaceDirs, workspaceUnknownAnswer, workspaceWriteScope, workspaceKey } from './folder-gate.js'
 import { registerFlushOnExit } from './telemetry.js'
 import { setBackgroundDiscovery, startBackgroundDiscovery } from './background-discovery.js'
 import { VERSION } from './version.js'
@@ -451,7 +451,7 @@ export async function createServer(plur?: Plur, options?: {
     // scope comes from it, so a read costs no second roots request and is
     // answered in the workspace it was admitted in.
     let admittedWs: Awaited<ReturnType<typeof workspace.workspace>> = null
-    let memoryOff: string | null = null
+    let memoryOff: MemoryOff | null = null
     if (typeof gated === 'string' && FOLDER_GATED_TOOLS.has(gated)) {
       const ws = await workspace.workspace()
       const decision = ws === null ? workspaceUnknownAnswer() : folderGate.check(ws)
@@ -464,7 +464,7 @@ export async function createServer(plur?: Plur, options?: {
       // Not a gated tool: bound to the workspace too. Where memory is off,
       // undecided or the workspace is unknown, it answers from local state.
       const ws = await workspace.workspace()
-      memoryOff = folderGate.whyOff(ws)
+      memoryOff = folderGate.whyOff(ws ?? { cwd: folder })
       if (memoryOff !== null) bindNothing()
       else bindWorkspace([...new Set([...ws!.roots, ws!.cwd])])
     }

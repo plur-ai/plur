@@ -32,6 +32,9 @@ export interface ExtractionResult {
   duration_ms: number
 }
 
+const notHeldBack = (e: Engram): boolean =>
+  !hasRestrictedReaders(e) && !isStoredPrivate(e) && e.commitment !== 'draft' && e.scope !== 'local'
+
 /**
  * Full meta-engram extraction pipeline: Stages 1 → 2 → 3 → 4 → 5(optional) → 6
  */
@@ -41,15 +44,15 @@ export async function extractMetaEngrams(
   options: ExtractOptions = {},
 ): Promise<ExtractionResult> {
   // A meta memory is for everyone in its scope, so it is not made from memories that were held back.
-  engrams = engrams.filter(e => !hasRestrictedReaders(e) && !isStoredPrivate(e) && e.commitment !== 'draft' && e.scope !== 'local')
+  engrams = engrams.filter(notHeldBack)
   const scopeOf = new Map(engrams.map(e => [e.id, e.scope]))
   const start = Date.now()
   const {
     run_validation = false,
-    validation_engrams = [],
     existing_metas = [],
     min_cluster_size = 2,
   } = options
+  const validation_engrams = (options.validation_engrams ?? []).filter(notHeldBack)
 
   let rejected_as_platitudes = 0
 
