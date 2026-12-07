@@ -307,6 +307,7 @@ Generate an improved version of the procedure that prevents this failure. Return
             // The team store's host may also hold personal rows under the same token:
             // act on a bare id only when its row there is in a team scope.
             if (this._remoteOnly && !(await this._remoteRowOwnedByTeam(driver, this._stripRemotePrefix(engramId, entry.scope)))) continue
+            if (!(await this._mayChangeRemoteRow(entry, driver, engramId, 'evolve'))) continue
             if (pass) await pass.ask('update', { ...engram, statement: improved }, { hold: false })
             const patched = await driver.patch(serverId, { statement: improved }, engram)
             if (patched) {

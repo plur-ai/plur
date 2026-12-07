@@ -98,6 +98,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       scope = args[++i]; i++
     }
     else if (arg === '--search') { isSearch = true; i++ }
+    // Every forget from the command line is a full one; the flag is accepted and changes nothing.
+    else if (arg === '--force') i++
     // `--` ends flag parsing: the next token is the target, verbatim, even when
     // it starts with `-`.
     else if (arg === '--') { if (!target && i + 1 < args.length) target = args[i + 1]; break }

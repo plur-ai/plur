@@ -418,8 +418,8 @@
 
 ### Team servers
 
-- **A read-only team store stays read-only for a bare id.** Forgetting, rating
-  or pinning by a bare id no longer reaches its rows through a writable parent
+- **A read-only team store stays read-only for a bare id.** Forgetting, rating,
+  pinning or updating by a bare id no longer reaches its rows through a writable parent
   store on the same server, whichever is listed first (#1577).
 - **Forget says which stores it could not reach**, also when it succeeded, and
   a server's refusal is reported before a store that did not answer (#1217,
@@ -566,6 +566,10 @@
 
 ### Changed
 
+- **Every command refuses a flag it does not know**, and a flag left without its
+  value, and names the command's help (#998). Before, about 20 commands ignored
+  them or took them as text. A script that passes a stray flag now gets exit
+  code 1. Hooks still ignore what they do not know.
 - **Waiting team saves belong to the machine that made them.** They are kept in
   `outbox.yaml` in the PLUR folder (owner-only, in the local daily backup, left
   out of `plur sync`) instead of in `engrams.yaml`, so a second machine no longer

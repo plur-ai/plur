@@ -66,6 +66,6 @@ describe('plur rerank-eval (CLI surface, #451)', () => {
   it('rejects unknown arguments with usage help', () => {
     const { status, stderr } = run('--bogus')
     expect(status).toBe(1)
-    expect(stderr).toContain('Usage: plur rerank-eval')
+    expect(stderr).toContain('plur rerank-eval --help')
   })
 })

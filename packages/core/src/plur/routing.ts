@@ -177,9 +177,15 @@ export interface RoutingMethods {
   /** @internal */
   _rowInStore(row: { scope?: unknown } | null | undefined, entry: StoreEntry): boolean
 
-  /** Is this row, found through `entry`, inside a readonly store on the same server? Then a bare id does not act on it, whichever store is listed first. */
+  /**
+   * Asked before every change of a server's row. A bare id names no store, so
+   * the row it finds through `entry` can belong to a readonly store on the same
+   * server: then this throws, whichever store is listed first. False when the
+   * server does not show the row, so the caller goes on to the next store.
+   * `row`: the server's row, when the caller has read it.
+   */
   /** @internal */
-  _inReadonlyStore(row: { scope?: unknown }, entry: StoreEntry): boolean
+  _mayChangeRemoteRow(entry: StoreEntry, driver: RemoteStore, id: string, verb: string, row?: { scope?: unknown }): Promise<boolean>
 
   /** @internal */
   _sharedPrefixRefusal(id: string, verb: string, prefix: string, scopes: string[]): Error
@@ -396,10 +402,15 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
     return typeof sc !== 'string' || sc === '' || sc === 'global' || isScopeWithin(sc, entry.scope)
   },
 
-  _inReadonlyStore(row: { scope?: unknown }, entry: StoreEntry): boolean {
-    const sc = row.scope
-    return typeof sc === 'string' && (this.config.stores ?? []).some(s =>
-      s.readonly === true && !!s.url && normalizeEndpointUrl(s.url) === normalizeEndpointUrl(entry.url!) && isScopeWithin(sc, s.scope))
+  async _mayChangeRemoteRow(entry: StoreEntry, driver: RemoteStore, id: string, verb: string, row?: { scope?: unknown }): Promise<boolean> {
+    if (this._stripRemotePrefix(id, entry.scope) !== id) return true
+    const readonly = (this.config.stores ?? []).filter(s => s.readonly === true && !!s.url && normalizeEndpointUrl(s.url) === normalizeEndpointUrl(entry.url!))
+    if (readonly.length === 0) return true
+    const held = row ?? await driver.getById(id).catch(() => null)
+    if (!held) return false
+    const scope = held.scope
+    if (typeof scope === 'string' && readonly.some(s => isScopeWithin(scope, s.scope))) throw new Error(`Cannot ${verb} ${id}: it is in a readonly store`)
+    return true
   },
 
   _sharedPrefixRefusal(id: string, verb: string, prefix: string, scopes: string[]): Error {
