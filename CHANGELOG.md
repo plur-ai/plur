@@ -74,7 +74,8 @@ happened when two machines had both saved memories before syncing.
   (`plur restore`) and in the store's git history.
 - **Now:** a file git cannot read stops the sync. A sync that would remove more
   than a tenth of your memories, with no record that they were forgotten, is
-  refused on both machines. `PLUR_SYNC_ACCEPT_REMOVALS=1` accepts it once.
+  refused on both machines. Small removals add up over syncs.
+  `PLUR_SYNC_ACCEPT_REMOVALS=1` accepts it once.
 
 ### New
 
@@ -151,6 +152,8 @@ happened when two machines had both saved memories before syncing.
 - **A shared sync repository does not get your private history.** If the local
   history holds some, `plur sync <remote> --fresh-history` pushes one clean
   commit.
+- **Only the author takes a memory out of a shared repository** by marking it
+  private, a draft or for named readers. Forgetting still takes it out for everyone.
 - **A forgotten memory's text** is no longer returned by any read, and leaves more
   of PLUR's files. Commits already in your git repository keep it (#1942).
 - **A pack without an integrity file is refused;** `--force` installs it. Installs

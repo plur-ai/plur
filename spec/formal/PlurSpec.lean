@@ -34,5 +34,6 @@ import PlurSpec.KernelLock
 import PlurSpec.SaveDurable
 import PlurSpec.OutboxQueue
 import PlurSpec.PrivateEgress
+import PlurSpec.SyncMerge
 
 /-! Root of the PlurSpec models. One file per component; R2* = second verification round. -/

@@ -235,4 +235,43 @@ theorem stale_knowledge_leaks (p : Path) (hp : basis p ≠ .unsaved) : ∃ s,
   refine ⟨_, .step _ _ hr (.send p 7 (some .open_) (by cases p <;> rfl) ?_), by simp [hl]⟩
   cases p <;> simp_all [basis, Told, without]
 
+/-! ## 4. Memories that name their readers, and drafts
+
+`may-leave.ts` `staysHere` is the one rule for a team server: named readers stay, a stored `private`
+stays, a draft stays unless the server says it takes drafts. It is asked when a save is queued, at
+the last look before the send, and in the client, so named readers rest on the same `basis` as the
+private mark. A shared remote (`pushKeep`) and a pack (the serving rule) refuse named readers and
+drafts. Replayed by `outbox-withdrawn.test.ts`, `private-at-send-time.test.ts` and the sync tests. -/
+
+/-- The fields the rule reads. -/
+structure Leaving where
+  vis : Option Vis := none
+  named : Bool := false
+  draft : Bool := false
+
+/-- May a path send this row? A PATCH changes a memory the server already has, so a draft there is
+the server's own. -/
+def mayLeave (takesDrafts : Bool) : Path → Leaving → Bool
+  | .learnPush, r | .learnRouted, r | .flush, r | .rescope, r =>
+    !r.named && notStoredPrivate r.vis && (!r.draft || takesDrafts)
+  | .updatePatch, r | .failurePatch, r => !r.named && notStoredPrivate r.vis
+  | .sharedSync, r | .packExport, r => !r.named && !r.draft && statedOpen r.vis
+
+/-- **A row that names its readers leaves by no path**, whatever else it says. -/
+theorem named_readers_stay (t : Bool) (p : Path) (r : Leaving) (h : r.named = true) : mayLeave t p r = false := by
+  cases p <;> simp [mayLeave, h]
+
+/-- **A draft leaves only to a server that takes drafts**: no shared remote, no pack. -/
+theorem draft_needs_capability (t : Bool) (p : Path) (r : Leaving) (hd : r.draft = true)
+    (hp : p ≠ .updatePatch ∧ p ≠ .failurePatch) (h : mayLeave t p r = true) : t = true ∧ dest p = .teamServer := by
+  cases p <;> simp_all [mayLeave, dest]
+
+/-- This rule is never weaker than the one §2 is proved for. -/
+theorem mayLeave_admits (t : Bool) (p : Path) (r : Leaving) (h : mayLeave t p r = true) : admits p r.vis = true := by
+  cases p <;> simp_all [mayLeave, admits]
+
+/-- Non-vacuity. -/
+theorem some_leave : mayLeave false .flush {} = true ∧ mayLeave true .flush { draft := true } = true ∧
+    mayLeave false .sharedSync { vis := some .open_ } = true := by decide
+
 end PlurSpec.PrivateEgress

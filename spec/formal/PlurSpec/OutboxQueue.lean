@@ -34,8 +34,10 @@ Not tied to code: that flushes keep running, that a lapsed claim's push has ende
 scope or server, a pin or commitment change (it keeps its key), and two queued saves that correct
 each other. A 429, 408, 425 or 503 is taken to mean the server did not store the request.
 Part 3 takes the server's list as complete and final: a copy held for review and left out of the
-list, and a request that lands after the look-up, are outside it. So are a move, and a retirement
-by update, in a store that is not PLUR's own file store.
+list, and a request that lands after its sender gave up or died and the look-up was made, are
+outside it. So are a move, and a retirement by update, in a store that is not PLUR's own file
+store. A move to a team scope is in it too: its key is on record before the request
+(`move-record.ts`), and a withdrawal of a memory still in the store turns the record into a removal.
 -/
 
 namespace PlurSpec.OutboxQueue
@@ -681,10 +683,14 @@ structure W where
   rows : List SRow
   ids  : List Nat
   keys : List Nat
+  /-- A send of ours still under way when the memory was withdrawn: its claim is held. -/
+  wire : Option Nat := none
+  /-- The owner said, in a terminal, that the rows nobody can attribute are not theirs. -/
+  dismissed : Bool := false
 
 def Listed (w : W) : Prop := w.ids ≠ [] ∨ w.keys ≠ []
 
-def GoneOrListed (w : W) : Prop := (∀ r ∈ w.rows, r.mine = false) ∨ Listed w
+def GoneOrListed (w : W) : Prop := (∀ r ∈ w.rows, r.mine = false) ∨ Listed w ∨ w.dismissed = true
 
 /-- `K` holds every key this client ever sent the memory under. -/
 def hit (keys : List Nat) (r : SRow) : Bool := match r.key with | some k => decide (k ∈ keys) | none => false
@@ -696,10 +702,18 @@ inductive Step (K : List Nat) (w : W) : W → Prop
   /-- The server confirmed that the row is gone. -/
   | removed (i : Nat) : i ∈ w.ids →
       Step K w { w with rows := w.rows.filter (·.id != i), ids := w.ids.filter (· != i) }
-  /-- The whole list was read and every row under one of our keys removed. While an unclear row
-  is there the removal stays, for a person to decide. A failed look-up is no step at all. -/
-  | looked : Step K w { w with rows := w.rows.filter (!hit w.keys ·),
-                               keys := if w.rows.any unclear then w.keys else [] }
+  /-- The whole list was read and every row under one of our keys removed. Not while a send of ours
+  is under way: "not there" would prove nothing. While an unclear row is there the removal stays,
+  for a person to decide. A failed look-up is no step at all. -/
+  | looked : w.wire = none →
+      Step K w { w with rows := w.rows.filter (!hit w.keys ·), keys := if w.rows.any unclear then w.keys else [] }
+  /-- The send under way is stored. -/
+  | lands (k : Nat) (r : SRow) : w.wire = some k → r.mine = true →
+      (r.key = some k ∨ (r.key = none ∧ r.sameText = true)) → Step K w { w with rows := r :: w.rows }
+  /-- It ends, heard or not, and its claim is let go. Without a usable answer its key is listed again. -/
+  | ends (k : Nat) : w.wire = some k → Step K w { w with wire := none, keys := k :: w.keys }
+  /-- `plur outbox --dismiss`: only while an unclear row is there. -/
+  | dismiss : w.rows.any unclear = true → Step K w { w with keys := [], dismissed := true, wire := none }
   /-- The answer to a send that was on the wire names the row it stored. -/
   | answered (r : SRow) : r ∈ w.rows → r.mine = true → Step K w { w with ids := r.id :: w.ids }
   /-- It names a row the server already had, without saying that our key stored it. -/
@@ -709,9 +723,10 @@ inductive Step (K : List Nat) (w : W) : W → Prop
       Step K w { w with rows := r :: w.rows }
 
 structure Inv (K : List Nat) (w : W) : Prop where
-  cover : ∀ r ∈ w.rows, r.mine = true → r.id ∈ w.ids ∨ hit w.keys r = true ∨ (unclear r = true ∧ w.keys ≠ [])
+  cover : w.dismissed = false → ∀ r ∈ w.rows, r.mine = true → r.id ∈ w.ids ∨ hit w.keys r = true ∨ (unclear r = true ∧ w.keys ≠ [])
   own   : ∀ r ∈ w.rows, r.mine = false → r.id ∉ w.ids ∧ hit K r = false
   keys  : ∀ k ∈ w.keys, k ∈ K
+  wire  : ∀ k, w.wire = some k → k ∈ w.keys
 
 theorem hit_mono (K keys : List Nat) (h : ∀ k ∈ keys, k ∈ K) (r : SRow) (hr : hit keys r = true) : hit K r = true := by
   unfold hit at *; split <;> simp_all
@@ -720,17 +735,17 @@ theorem hit_mono (K keys : List Nat) (h : ∀ k ∈ keys, k ∈ K) (r : SRow) (h
 def Distinct (w : W) : Prop := ∀ r ∈ w.rows, ∀ r' ∈ w.rows, r.id = r'.id → r.mine = r'.mine
 
 theorem inv_step (K : List Nat) (w w' : W) (hd : Distinct w) (hi : Inv K w) (h : Step K w w') : Inv K w' := by
-  obtain ⟨cover, own, keys⟩ := hi
+  obtain ⟨cover, own, keys, wire⟩ := hi
   cases h with
   | removed i _ =>
-    refine ⟨?_, ?_, keys⟩
-    · intro r hr hm; have := cover r; simp at hr ⊢; grind
+    refine ⟨?_, ?_, keys, wire⟩
+    · intro hq r hr hm; have := cover hq r; simp at hr ⊢; grind
     · intro r hr hm; have := own r; simp at hr ⊢; grind
-  | looked =>
-    refine ⟨?_, ?_, ?_⟩
-    · intro r hr hm
+  | looked hw =>
+    refine ⟨?_, ?_, ?_, by simp [hw]⟩
+    · intro hq r hr hm
       simp only [List.mem_filter] at hr
-      rcases cover r hr.1 hm with h | h | h
+      rcases cover hq r hr.1 hm with h | h | h
       · exact Or.inl h
       · simp [h] at hr
       · have : w.rows.any unclear = true := List.any_eq_true.mpr ⟨r, hr.1, h.1⟩
@@ -739,9 +754,32 @@ theorem inv_step (K : List Nat) (w w' : W) (hd : Distinct w) (hi : Inv K w) (h :
     · intro k hk; simp only at hk; split at hk
       · exact keys k hk
       · simp at hk
+  | lands k r0 hw hm0 hk0 =>
+    have hk := wire k hw
+    refine ⟨?_, ?_, keys, wire⟩
+    · intro hq r hr hm; rcases List.mem_cons.mp hr with rfl | hr
+      · right
+        rcases hk0 with h | ⟨h1, h2⟩
+        · left; simp [hit, h, hk]
+        · right; exact ⟨by simp [unclear, h1, h2], List.ne_nil_of_mem hk⟩
+      · exact cover hq r hr hm
+    · intro r hr hm; rcases List.mem_cons.mp hr with rfl | hr
+      · rw [hm0] at hm; cases hm
+      · exact own r hr hm
+  | ends k hw =>
+    have hk := keys k (wire k hw)
+    refine ⟨?_, own, ?_, by simp⟩
+    · intro hq r hr hm; rcases cover hq r hr hm with h | h | h
+      · exact Or.inl h
+      · exact Or.inr (Or.inl (hit_mono _ _ (fun x hx => List.mem_cons_of_mem _ hx) r h))
+      · exact Or.inr (Or.inr ⟨h.1, by simp⟩)
+    · intro x hx; rcases List.mem_cons.mp hx with rfl | hx
+      · exact hk
+      · exact keys x hx
+  | dismiss _ => exact ⟨by simp, own, by simp, by simp⟩
   | answered r0 h0 hm0 =>
-    refine ⟨?_, ?_, keys⟩
-    · intro r hr hm; rcases cover r hr hm with h | h
+    refine ⟨?_, ?_, keys, wire⟩
+    · intro hq r hr hm; rcases cover hq r hr hm with h | h
       · exact Or.inl (List.mem_cons_of_mem _ h)
       · exact Or.inr h
     · intro r hr hm
@@ -750,8 +788,8 @@ theorem inv_step (K : List Nat) (w w' : W) (hd : Distinct w) (hi : Inv K w) (h :
       · have := hd r hr r0 h0 h; rw [hm, hm0] at this; cases this
       · exact (own r hr hm).1 h
   | maybeTheirs k hk =>
-    refine ⟨?_, own, ?_⟩
-    · intro r hr hm; rcases cover r hr hm with h | h | h
+    refine ⟨?_, own, ?_, fun x hx => List.mem_cons_of_mem _ (wire x hx)⟩
+    · intro hq r hr hm; rcases cover hq r hr hm with h | h | h
       · exact Or.inl h
       · exact Or.inr (Or.inl (hit_mono _ _ (fun x hx => List.mem_cons_of_mem _ hx) r h))
       · exact Or.inr (Or.inr ⟨h.1, by simp⟩)
@@ -759,10 +797,10 @@ theorem inv_step (K : List Nat) (w w' : W) (hd : Distinct w) (hi : Inv K w) (h :
       · exact hk
       · exact keys x hx
   | teammate r0 hm0 hh0 hid =>
-    refine ⟨?_, ?_, keys⟩
-    · intro r hr hm; rcases List.mem_cons.mp hr with rfl | hr
+    refine ⟨?_, ?_, keys, wire⟩
+    · intro hq r hr hm; rcases List.mem_cons.mp hr with rfl | hr
       · rw [hm0] at hm; cases hm
-      · exact cover r hr hm
+      · exact cover hq r hr hm
     · intro r hr hm; rcases List.mem_cons.mp hr with rfl | hr
       · exact ⟨hid, hh0⟩
       · exact own r hr hm
@@ -777,7 +815,8 @@ theorem inv_reach (K : List Nat) (w0 w : W) (h0 : Inv K w0) (hr : Reach K w0 w) 
   | step w w' _ h hd ih => exact inv_step K w w' hd ih h
 
 /-- **After a withdrawal, the server copy is gone or the removal is still listed.** At every moment,
-whatever fails or is retried, and on a server that records no keys too. -/
+whatever fails or is retried, with a send of ours still under way, and on a server that records no
+keys too. The one way out is the owner dismissing it. -/
 theorem gone_or_listed (K : List Nat) (w0 w : W) (h0 : Inv K w0) (hr : Reach K w0 w) : GoneOrListed w := by
   have hi := inv_reach K w0 w h0 hr
   by_cases h : ∀ r ∈ w.rows, r.mine = false
@@ -785,7 +824,11 @@ theorem gone_or_listed (K : List Nat) (w0 w : W) (h0 : Inv K w0) (hr : Reach K w
   · simp only [Classical.not_forall] at h
     obtain ⟨r, hr, hm⟩ := h
     right
-    rcases hi.cover r hr (by simpa using hm) with h | h | h
+    cases hq : w.dismissed with
+    | true => exact Or.inr rfl
+    | false =>
+    left
+    rcases hi.cover hq r hr (by simpa using hm) with h | h | h
     · left; intro h'; rw [h'] at h; simp at h
     · right; intro h'; simp only [hit, h'] at h; split at h <;> simp at h
     · exact Or.inr h.2
@@ -799,6 +842,9 @@ theorem teammate_untouched (K : List Nat) (w0 w w' : W) (h0 : Inv K w0) (hr : Re
   | removed i hin =>
     refine List.mem_filter.mpr ⟨hm, ?_⟩
     simp only [bne_iff_ne]; rintro rfl; exact ho.1 hin
+  | lands => exact List.mem_cons_of_mem _ hm
+  | ends => exact hm
+  | dismiss => exact hm
   | looked =>
     refine List.mem_filter.mpr ⟨hm, ?_⟩
     cases hh : hit w.keys r with
@@ -810,13 +856,13 @@ theorem teammate_untouched (K : List Nat) (w0 w w' : W) (h0 : Inv K w0) (hr : Re
 
 /-- Not vacuous: one look-up removes our copy and ends the removal; the teammate's row with the
 same text under another key stays. -/
-theorem look_settles : ∃ w, Reach [7] ⟨[⟨1, some 7, true, true⟩, ⟨2, some 9, true, false⟩], [], [7]⟩ w ∧
+theorem look_settles : ∃ w, Reach [7] ⟨[⟨1, some 7, true, true⟩, ⟨2, some 9, true, false⟩], [], [7], none, false⟩ w ∧
     w.rows = [⟨2, some 9, true, false⟩] ∧ ¬ Listed w :=
-  ⟨_, .step _ _ .start .looked (by simp [Distinct]), rfl, by simp [Listed, unclear]⟩
+  ⟨_, .step _ _ .start (.looked rfl) (by simp [Distinct]), rfl, by simp [Listed, unclear]⟩
 
 /-- Needed: a complete and final list. This is what is left when a look-up did not see the copy: it
 is there and nothing is listed. -/
-theorem unseen_copy_breaks : ¬ GoneOrListed ⟨[⟨1, some 7, true, true⟩], [], []⟩ := by
+theorem unseen_copy_breaks : ¬ GoneOrListed ⟨[⟨1, some 7, true, true⟩], [], [], none, false⟩ := by
   simp [GoneOrListed, Listed]
 
 end Withdraw

@@ -1,3 +1,4 @@
+import { computeContentHash } from '../content-hash.js'
 import { dropForgottenQuotes } from '../forgotten-quotes.js'
 import { knownExtensionNames } from '../extensions/slots.js'
 import * as fs from 'fs'
@@ -198,7 +199,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
             timestamp: this._now().toISOString(),
             data: {
               engram_ids: [...new Set(engrams.filter(e => !kept.has(e)).map(e => e.id))],
-              removed: engrams.filter(e => !kept.has(e)).map(e => ({ id: e.id, record_hash: computeRecordHashV1(e) })),
+              removed: engrams.filter(e => !kept.has(e)).map(e => ({ id: e.id, record_hash: computeRecordHashV1(e), content_hash: computeContentHash(e.statement), ...(e.created_at ? { created_at: e.created_at } : {}) })),
             },
             reason: 'compact: forgotten memories were deleted from the store',
           })
