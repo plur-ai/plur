@@ -1,3 +1,4 @@
+import { hasInterruptedSync, recoverOnOpen } from './sync-interrupted.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { getEmbedder, resolveEmbedderName } from './embedders/index.js'
 import { setEmbeddingsEnabled } from './embeddings.js'
@@ -915,6 +916,7 @@ export class Plur {
     }
     if (options?.remedyHost) this._remedyHost = options.remedyHost
     this._readonly = options?.readonly === true
+    if (!this._readonly && hasInterruptedSync(this.paths.root) && !this._startFolderOff(options?.cwd || process.cwd())) recoverOnOpen(this.paths.root)
     this._defaultRequester = options?.requester ?? requesterFromEnv()
     if (options?.actor !== undefined) this.setDefaultActor(options.actor)
     const baseStore = options?.store ?? new QueuedYamlStore(this.paths.engrams)

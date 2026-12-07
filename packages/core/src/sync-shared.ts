@@ -44,11 +44,37 @@ export function authorCheck(root: string): (row: unknown) => boolean {
   }
 }
 
-/** A row that arrived from a shared repository, without the marks that would take it out. `prior`: the row as this machine last shared it. */
-export function asReceived(row: unknown, prior: unknown): unknown {
+const LINKS = ['supersedes', 'superseded_by'] as const
+
+/** The row with replacement links only to memories in `ids`. The same object when it has no other. */
+export function withLinksInside(row: unknown, ids: ReadonlySet<unknown>): unknown {
+  if (row === null || typeof row !== 'object') return row
+  const cut = (o: Record<string, unknown>): Record<string, unknown> => {
+    let out = o
+    for (const k of LINKS) {
+      const v = o[k]
+      if (Array.isArray(v) && v.some(id => !ids.has(id))) out = { ...out, [k]: v.filter(id => ids.has(id)) }
+    }
+    return out
+  }
+  const r = cut(row as Record<string, unknown>)
+  const relations = r.relations
+  if (relations === null || typeof relations !== 'object' || Array.isArray(relations)) return r
+  const inside = cut(relations as Record<string, unknown>)
+  return inside === relations ? r : { ...r, relations: inside }
+}
+
+/**
+ * A row that arrived from a shared repository, without what PLUR does not write
+ * there: the marks that would take it out, and links to memories that are not
+ * in the repository (`ids`). Undefined for a new row of a personal scope.
+ * `prior`: the row as this machine last shared it.
+ */
+export function asReceived(row: unknown, prior: unknown, ids: ReadonlySet<unknown>): unknown {
   const r = row as Row | null
   const p = prior as Row | undefined
   if (r === null || typeof r !== 'object' || r.status === 'retired') return row
+  if (p === undefined && !isSharedScope(String(r.scope ?? ''))) return undefined
   const out: Row = { ...r }
   if (out.readers !== undefined) delete out.readers
   if (effectiveVisibility(r) === 'private') out.visibility = p && effectiveVisibility(p) !== 'private' ? p.visibility : 'public'
@@ -57,5 +83,5 @@ export function asReceived(row: unknown, prior: unknown): unknown {
     else out.commitment = p.commitment
   }
   if (p && !isSharedScope(String(r.scope ?? '')) && isSharedScope(String(p.scope ?? ''))) out.scope = p.scope
-  return out
+  return withLinksInside(out, ids)
 }

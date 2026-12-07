@@ -1,6 +1,7 @@
+import { asRunningSync, assertNothingInProgress, movingFrom, noteWrite, undoInterrupted } from './sync-interrupted.js'
 import { isPlainObject } from './plain-object.js'
 import { computeContentHash } from './content-hash.js'
-import { asReceived, authorCheck, knownAuthor } from './sync-shared.js'
+import { asReceived, authorCheck, knownAuthor, withLinksInside } from './sync-shared.js'
 import { extensionSlotsById, knownExtensionNames, reattachExtensionSlots, withoutExtensionSlots } from './extensions/slots.js'
 import { isOther, itemsOf, lostRows, readItems, withUniqueIds, type StoreItems } from './sync-loss.js'
 import { execFileSync } from 'child_process'
@@ -179,6 +180,18 @@ function hasGitCli(): boolean {
 }
 
 /** The address this store syncs with, or null. */
+/**
+ * config.yaml says whether the remote is shared, which decides what is pushed.
+ * It is this machine's own file: one that is in the store's repository may have
+ * come from the remote.
+ */
+export function assertOwnConfig(root: string): void {
+  if (!isGitRepo(root)) return
+  if (!gitSafe(['ls-files', '--cached', '--', 'config.yaml'], root)) return
+  throw new Error(`[plur] refusing to sync: config.yaml is in the git repository of the store, so it may have come from the remote, and it decides what is pushed.\n`
+    + `Check that ${join(root, 'config.yaml')} says what you set, then run: git -C ${JSON.stringify(root)} rm --cached config.yaml`)
+}
+
 export function syncRemote(root: string): string | null {
   return isGitRepo(root) ? getRemote(root) : null
 }
@@ -193,11 +206,24 @@ function isDirty(root: string): boolean {
   return status !== null && status.length > 0
 }
 
+/**
+ * The remote's version a running sync works with: the full hash of the commit
+ * it fetched. Everything a sync checks, takes over and compares with is this
+ * commit. The tracking ref can move meanwhile (`plur status` fetches too).
+ */
+let pinned: { root: string; commit: string } | null = null
+const upstream = (root: string): string => pinned?.root === root ? pinned.commit : '@{u}'
+function pin(root: string): void {
+  pinned = null
+  const commit = gitSafe(['rev-parse', '-q', '--verify', '@{u}^{commit}'], root)
+  if (commit) pinned = { root, commit }
+}
+
 function countDiff(root: string, direction: 'ahead' | 'behind'): number {
   const tracking = gitSafe(['rev-parse', '--abbrev-ref', '@{u}'], root)
   if (!tracking) return 0
   const flag = direction === 'ahead' ? '--left-only' : '--right-only'
-  const count = gitSafe(['rev-list', flag, '--count', 'HEAD...@{u}'], root)
+  const count = gitSafe(['rev-list', flag, '--count', `HEAD...${upstream(root)}`], root)
   return count ? parseInt(count, 10) : 0
 }
 
@@ -429,7 +455,7 @@ function committedRows(root: string, list: readonly EngramRecord[], remoteType: 
   if (remoteType !== 'shared') return list.filter(keep)
   let there: StoreItems | undefined
   let mine: ((row: unknown) => boolean) | undefined
-  return list.flatMap(e => {
+  const rows = list.flatMap(e => {
     if (keep(e)) return [e]
     if (e?.status === 'retired' || isRemoteOnlyQueued(e)) return []
     there ??= readItems(join(root, 'engrams.yaml'), agreedFile(root, 'engrams.yaml'))
@@ -437,6 +463,8 @@ function committedRows(root: string, list: readonly EngramRecord[], remoteType: 
     if (theirs === undefined || isOther(theirs, e) || (mine ??= authorCheck(root))(theirs)) return []
     return [theirs as EngramRecord]
   })
+  const ids = new Set(rows.map(e => e?.id))
+  return rows.map(e => withLinksInside(e, ids) as EngramRecord)
 }
 
 /**
@@ -445,7 +473,7 @@ function committedRows(root: string, list: readonly EngramRecord[], remoteType: 
  * there can have the id of a memory only this machine has.
  */
 function agreedFile(root: string, file: string): string | null {
-  const base = gitSafe(['merge-base', 'HEAD', '@{u}'], root)
+  const base = gitSafe(['merge-base', 'HEAD', upstream(root)], root)
   return base ? committedFile(root, base, file) : null
 }
 
@@ -679,11 +707,10 @@ function holdWithheld(root: string, remoteType: SyncRemoteType): WithheldFile[] 
   if (parsed) {
     const keep = pushKeep(remoteType)
     const slots = remoteType === 'shared' ? extensionSlotsById(parsed.list.filter(keep), knownExtensionNames(root)) : {}
-    const away = parsed.list.filter(e => !keep(e))
-    // Withheld here, while the repository keeps its own version of the row.
-    const stays = new Set(committedRows(root, away, remoteType).map(e => e?.id))
-    const own = away.filter(e => stays.has(e?.id))
-    candidates.push({ file: 'engrams.yaml', held: away.filter(e => !stays.has(e?.id)), ...(own.length > 0 ? { own } : {}), ...(Object.keys(slots).length > 0 ? { slots } : {}) })
+    // Rows the repository has in a version of its own: withheld here only, or with links to memories that stay here.
+    const committed = remoteType === 'shared' ? new Map(committedRows(root, parsed.list, remoteType).map(e => [e?.id, e] as const)) : new Map<unknown, EngramRecord>()
+    const own = parsed.list.filter(e => committed.has(e?.id) && !same(committed.get(e?.id), e))
+    candidates.push({ file: 'engrams.yaml', held: parsed.list.filter(e => !keep(e) && !committed.has(e?.id)), ...(own.length > 0 ? { own } : {}), ...(Object.keys(slots).length > 0 ? { slots } : {}) })
   }
   const keepSibling = siblingFilter(root, remoteType)
   for (const file of SIBLING_STRIP_FILES) {
@@ -908,7 +935,7 @@ function rewriteLocalSiblingRefs(root: string, renamed: ReadonlyMap<string, stri
 /** security audit 2026-11-06: refuse a pull whose incoming commits add or change anything but allowlisted regular files. */
 export function assertIncomingAllowlisted(root: string): void {
   const branch = gitSafe(['rev-parse', '--abbrev-ref', 'HEAD'], root) || 'main'
-  const ref = `origin/${branch}`
+  const ref = pinned?.root === root ? pinned.commit : `origin/${branch}`
   if (gitSafe(['rev-parse', '-q', '--verify', ref], root) === null) return // nothing fetched for this branch
   // Only what the incoming commits ADD or CHANGE is checked, so a remote that
   // already carries a stale extra file from an older release keeps syncing.
@@ -934,13 +961,35 @@ export function assertIncomingAllowlisted(root: string): void {
   }
 }
 
+/**
+ * The owner's own files beside the store (config.yaml, folders.yaml, keys …),
+ * as they are before a pull. The returned check puts back any the pull changed,
+ * takes out any it added, and refuses the pull.
+ */
+function ownFiles(root: string): () => void {
+  const carried = new Set<string>(SYNC_PATHS)
+  const read = () => new Map(readdirSync(root, { withFileTypes: true })
+    .filter(f => f.isFile() && /\.(ya?ml|json)$/.test(f.name) && !carried.has(f.name))
+    .map(f => [f.name, readFileSync(join(root, f.name))] as const))
+  const before = read()
+  const head = git(['rev-parse', 'HEAD'], root)
+  return () => {
+    const came = (gitSafe(['diff', '--name-only', '--no-renames', '--diff-filter=AMT', head, 'HEAD'], root) ?? '').split('\n').filter(f => f !== '' && !syncablePath(f))
+    if (came.length === 0) return
+    git(['reset', '--quiet', '--hard', head], root)
+    for (const [name, bytes] of before) atomicWrite(join(root, name), bytes, { mode: 0o600 })
+    throw new Error(`[plur] refusing to pull: it changed files outside the engram store (${came.slice(0, 10).join(', ')}). They are as they were before.`)
+  }
+}
+
 /** @returns whether the pull integrated, the sibling files rewritten after a clash rename (to commit), and held files still waiting. */
 function pullRebase(root: string, remoteType: SyncRemoteType): { ok: boolean; rewroteSiblings: string[]; unresolved: WithheldFile[] } {
   const before = readSiblingsBeforePull(root)
   // What the store held before the pull, so the memories it changes are named
   // in history (recordStoreSync).
   const recordsBefore = storeRecordMap(join(root, 'engrams.yaml'))
-  const shared = remoteType === 'shared' ? readItems(join(root, 'engrams.yaml'), headBlob(root, 'engrams.yaml')) : null
+  const shared = remoteType === 'shared' ? sharedBefore(root) : null
+  const settings = ownFiles(root)
   const held = holdWithheld(root, remoteType)
   let ok = false
   let repaired = false
@@ -948,6 +997,7 @@ function pullRebase(root: string, remoteType: SyncRemoteType): { ok: boolean; re
   const mergeRenames: IdRename[] = []
   try {
     ok = pullRebaseClean(root, remoteType, mergeRenames, shared)
+    settings()
     if (ok && shared) repaired = receiveShared(root, shared)
   } finally {
     // On a throw from the restore the recovery file stays: the next sync or
@@ -971,22 +1021,20 @@ function pullRebase(root: string, remoteType: SyncRemoteType): { ok: boolean; re
  * @param mergeRenames receives the engram renames the record merge made, so the
  *   caller can carry them into the records held aside for privacy.
  */
-function pullRebaseClean(root: string, remoteType: SyncRemoteType, mergeRenames: IdRename[], shared: StoreItems | null): boolean {
-  const branch = gitSafe(['rev-parse', '--abbrev-ref', 'HEAD'], root) || 'main'
-  const result = gitSafe(['pull', '--rebase', 'origin', branch], root)
+function pullRebaseClean(root: string, remoteType: SyncRemoteType, mergeRenames: IdRename[], shared: SharedBefore | null): boolean {
+  // The commit that was fetched and checked, not a ref: no second fetch. A
+  // dirty tree is a write from outside the lock; the caller commits it.
+  const commit = upstream(root)
+  const result = gitSafe(['-c', 'rebase.autoStash=false', 'rebase', '--no-fork-point', commit], root)
   if (result !== null) return true
   // Rebase conflict — abort and try merge
   gitSafe(['rebase', '--abort'], root)
-  // `--no-rebase` is explicit: git 2.27+ refuses a pull of divergent branches
-  // unless a reconcile mode is configured, so the bare form would fail in
-  // exactly the case this fallback exists for.
-  //
   // `--no-commit`: the merge stops before committing, clean or conflicted, so
   // the store files can be merged as records before anything is
   // committed. Git merges YAML line by line, so two devices that each saved a
   // memory offline both append to the end of engrams.yaml and always conflict;
   // and a "clean" line merge can still put two different engrams under one id.
-  const mergeResult = gitSafe(['pull', '--no-rebase', '--no-commit', 'origin', branch], root)
+  const mergeResult = gitSafe(['-c', 'merge.autoStash=false', 'merge', '--ff', '--no-commit', '--no-edit', commit], root)
   if (gitSafe(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], root) !== null) {
     let renames: IdRename[]
     const split: IdRename[] = []
@@ -1030,21 +1078,39 @@ function pullRebaseClean(root: string, remoteType: SyncRemoteType, mergeRenames:
   return mergeResult !== null
 }
 
-/** Undo the marks a pull from a shared remote brought ({@link asReceived}). `before`: the rows this machine had committed. True when a row was changed. */
-function receiveShared(root: string, before: StoreItems): boolean {
+/** What this machine had committed before a pull from a shared remote. */
+interface SharedBefore { rows: StoreItems; tensions: ReadonlySet<string> }
+function sharedBefore(root: string): SharedBefore {
+  let tensions: unknown
+  try { tensions = yaml.load(headBlob(root, 'tensions.yaml') ?? '') } catch { tensions = null }
+  return { rows: readItems(join(root, 'engrams.yaml'), headBlob(root, 'engrams.yaml')), tensions: new Set(Array.isArray(tensions) ? tensions.map(t => JSON.stringify(t)) : []) }
+}
+
+/** Leave out what a pull from a shared remote brought and PLUR does not write there ({@link asReceived}). True when something was changed. */
+function receiveShared(root: string, before: SharedBefore): boolean {
   const parsed = readEngramList(root)
   if (!parsed) return false
+  const ids = new Set(parsed.list.map(e => String(e?.id ?? '')))
   let changed = false
-  const rows = parsed.list.map(e => {
-    const prior = before.get(String(e?.id ?? ''))?.row()
-    if (prior !== undefined && same(prior, e)) return e
-    const fixed = asReceived(e, prior !== undefined && isOther(prior, e) ? undefined : prior)
-    if (same(fixed, e)) return e
+  const rows = parsed.list.flatMap(e => {
+    const prior = before.rows.get(String(e?.id ?? ''))?.row()
+    if (prior !== undefined && same(prior, e)) return [e]
+    const fixed = asReceived(e, prior !== undefined && isOther(prior, e) ? undefined : prior, ids)
+    if (fixed !== undefined && same(fixed, e)) return [e]
     changed = true
-    return fixed
+    return fixed === undefined ? [] : [fixed]
   })
-  if (changed) atomicWrite(join(root, 'engrams.yaml'), yaml.dump({ ...(parsed.raw as object), engrams: rows }, YAML_DUMP_OPTS))
-  return changed
+  if (changed) {
+    const text = yaml.dump({ ...(parsed.raw as object), engrams: rows }, YAML_DUMP_OPTS)
+    noteWrite(root, 'engrams.yaml', text)
+    atomicWrite(join(root, 'engrams.yaml'), text)
+  }
+  const tensions = readSiblingList(root, 'tensions.yaml')
+  const inside = siblingKeep(new Set(rows.map(e => String((e as EngramRecord)?.id ?? ''))))
+  const kept = tensions?.filter(t => before.tensions.has(JSON.stringify(t)) || inside(t))
+  if (!tensions || !kept || kept.length === tensions.length) return changed
+  atomicWrite(join(root, 'tensions.yaml'), yaml.dump(kept, SIBLING_DUMP_OPTS))
+  return true
 }
 
 /** Loose objects above this size (KiB) are packed after a sync. Git's own clean-up counts objects, and here each is a copy of the whole store. */
@@ -1116,7 +1182,7 @@ const REMOVED = 'plur-removed: '
 /** Is the removal of a row on record: compacted on this machine, or named by a commit one side has and the other does not? */
 function recordedRemovals(root: string): (row: unknown) => boolean {
   const compacted = compactedRows(root)
-  const log = gitSafe(['log', '--format=%B', 'HEAD...@{u}'], root) ?? ''
+  const log = gitSafe(['log', '--format=%B', `HEAD...${upstream(root)}`], root) ?? ''
   const named = new Set(log.split('\n').filter(l => l.startsWith(REMOVED)).map(l => l.slice(REMOVED.length).trim()))
   return row => named.has(String((row as { id?: unknown } | null)?.id)) || compacted(row)
 }
@@ -1173,9 +1239,9 @@ function gitMessage(args: string[], message: string, cwd: string): string {
 function assertIncomingKeepsStore(root: string): void {
   const file = 'engrams.yaml'
   const ours = committedFile(root, 'HEAD', file)
-  const theirs = committedFile(root, '@{u}', file)
+  const theirs = committedFile(root, upstream(root), file)
   if (ours === null || ours === theirs) return
-  const base = gitSafe(['merge-base', 'HEAD', '@{u}'], root)
+  const base = gitSafe(['merge-base', 'HEAD', upstream(root)], root)
   let theirItems: StoreItems
   // Unreadable there: refused by the merge and the readers, as before.
   try { theirItems = readItems(join(root, file), theirs) } catch { return }
@@ -1472,6 +1538,7 @@ function mergeStoreRecords(root: string, split: IdRename[] = []): IdRename[] {
   }
   const sides = (file: string) => ({ base: load(baseRev, file), ours: load('HEAD', file), theirs: load('MERGE_HEAD', file) })
   const write = (file: string, content: string) => {
+    noteWrite(root, file, content)
     atomicWrite(join(root, file), content)
     git(['add', '-f', '--', file], root)
   }
@@ -1753,23 +1820,45 @@ function assertShareableHistory(root: string, fresh: boolean, remote?: string): 
 }
 
 /**
- * The push. To a shared remote it names exactly one branch, so that no push
- * setting (followTags, a push refspec, `matching`) adds one that was not checked.
+ * The push of one checked commit to one branch, so that no push setting
+ * (followTags, a push refspec, `matching`) adds what was not checked.
  */
-function push(root: string, remoteType: SyncRemoteType, first: boolean): void {
-  if (remoteType !== 'shared') {
-    git(first ? ['push', '-u', 'origin', git(['rev-parse', '--abbrev-ref', 'HEAD'], root)] : ['push', 'origin'], root)
-    return
-  }
-  git(['push', '--no-follow-tags', ...(first ? ['-u'] : []), 'origin', `HEAD:refs/heads/${pushBranch(root)}`], root)
+function push(root: string, commit: string, first: boolean): void {
+  const branch = first ? git(['rev-parse', '--abbrev-ref', 'HEAD'], root) : pushBranch(root)
+  // By hash, and never forced: a remote that moved on refuses it.
+  git(['push', '--no-follow-tags', 'origin', `${commit}:refs/heads/${branch}`], root)
+  if (!first) return
+  git(['config', `branch.${branch}.remote`, 'origin'], root)
+  git(['config', `branch.${branch}.merge`, `refs/heads/${branch}`], root)
 }
 
 const keptNote = (kept: string | undefined): string => kept ? `. The earlier history stays on this machine, on the branch ${kept}.` : ''
+
+/** Undo what an interrupted sync left, and put its held records back. Returns those that still wait. */
+function recover(root: string): WithheldFile[] {
+  const saved = undoInterrupted(root)
+  const waiting = recoverHeld(root)
+  saved?.()
+  return waiting
+}
 
 export function sync(root: string, remote?: string, options?: { remoteType?: SyncRemoteType; freshHistory?: boolean }): SyncResult {
   if (!hasGitCli()) {
     throw new Error('git is not installed. Install git to enable sync.')
   }
+  // What a sync that never finished left is put right, and its held records go
+  // back, before anything else reads or commits the store.
+  const waiting = isGitRepo(root) ? recover(root) : []
+  if (isGitRepo(root)) assertNothingInProgress(root)
+  pin(root)
+  try {
+    return asRunningSync(root, () => runSync(root, remote, options, waiting))
+  } finally {
+    pinned = null
+  }
+}
+
+function runSync(root: string, remote: string | undefined, options: { remoteType?: SyncRemoteType; freshHistory?: boolean } | undefined, waiting: WithheldFile[]): SyncResult {
   // Default `personal` mirrors everything; `shared` is an explicit opt-in.
   const remoteType: SyncRemoteType = options?.remoteType ?? 'personal'
   const fresh = options?.freshHistory === true
@@ -1784,7 +1873,7 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
     initRepo(root, remoteType)
     if (remote) {
       git(['remote', 'add', 'origin', remote], root)
-      push(root, remoteType, true)
+      push(root, git(['rev-parse', 'HEAD'], root), true)
       return { action: 'initialized', message: `Initialized and pushed to ${remote}`, remote, files_changed: 0, warning: stripWarning(root, remoteType) }
     }
     return {
@@ -1795,9 +1884,7 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
     }
   }
 
-  // Held records of a sync that never finished go back before anything else
-  // reads or commits the store.
-  let heldPending = recoverHeld(root)
+  let heldPending = waiting
 
   // Add remote if provided and not yet set
   const existingRemote = getRemote(root)
@@ -1827,7 +1914,7 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
         throw err
       }
     }
-    push(root, remoteType, true)
+    push(root, git(['rev-parse', 'HEAD'], root), true)
     return { action: 'synced', message: `Remote added and pushed to ${remote}${keptNote(kept)}`, remote, files_changed: filesChanged, warning: stripWarning(root, remoteType) }
   }
 
@@ -1845,68 +1932,79 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
   assertPushKeepsStore(root)
   const filesChanged = commitChanges(root, remoteType)
 
-  // Fetch to check if we need to pull/push
-  gitSafe(['fetch', 'origin', '--quiet'], root)
-  // Before the pull, which would build merge commits on top of it.
   let kept: string | undefined
-  if (remoteType === 'shared') {
-    try {
-      kept = assertShareableHistory(root, fresh)
-    } catch (err) {
-      // A remote that does not answer is reported by the push below.
-      if (err instanceof SyncSharedHistoryError) throw err
-    }
-  }
-  const behind = countDiff(root, 'behind')
-  const aheadBefore = countDiff(root, 'ahead')
-
-  // Capture the pull result so a pull that silently failed is not reported as
-  // `synced`, and re-measure rather than trust it — `behind` below is the
-  // count BEFORE pulling, i.e. what we meant to pull, not what we actually got.
+  let behind = 0
+  let behindAfter = 0
+  let aheadBefore = 0
+  let aheadAfter = 0
   let pullFailed = false
-  if (behind > 0) {
-    assertIncomingAllowlisted(root)
-    assertIncomingKeepsStore(root)
-    const storePath = join(root, 'engrams.yaml')
-    const before = existsSync(storePath) ? readFileSync(storePath, 'utf8') : null
-    // A process outside the store lock (an older client) may have written
-    // since the commit above. Commit that write too, or git refuses the pull.
-    commitChanges(root, remoteType)
-    let pulledResult = pullRebase(root, remoteType)
-    if (!pulledResult.ok && commitChanges(root, remoteType) > 0) {
-      const rewrote = pulledResult.rewroteSiblings
-      pulledResult = pullRebase(root, remoteType)
-      pulledResult.rewroteSiblings.push(...rewrote)
-    }
-    pullFailed = !pulledResult.ok
-    if (pulledResult.unresolved.length > 0) heldPending = readHeldRecovery(root) ?? pulledResult.unresolved
-    recordPulledCount(storePath, before)
-    // Committed sibling records rewritten after a rename: commit them now so
-    // this sync pushes the correction (it is the user's own remote).
-    if (pulledResult.ok && pulledResult.rewroteSiblings.length > 0) commitChanges(root, remoteType)
-  }
-  const behindAfter = behind > 0 ? countDiff(root, 'behind') : 0
-  const pulled = behind - behindAfter
-
-  // Push if we have local commits.
-  //
   // NOT via `gitSafe`: it swallows the error and returns null, so a rejected
   // push (expired credentials, no network, non-fast-forward) would look
   // identical to a successful one, and an agent caller would report the sync
   // worked while the engrams sit unpushed.
   let pushError: string | null = null
-  const aheadAfter = countDiff(root, 'ahead')
-  if (aheadAfter > 0) {
+  // One round: fetch, check that commit, take it over, push. Again when the
+  // remote got another commit meanwhile.
+  let last: string | undefined
+  for (let round = 0; round < 4; round++) {
+    gitSafe(['fetch', 'origin', '--quiet'], root)
+    pin(root)
+    if (round > 0 && upstream(root) === last) break
+    last = upstream(root)
+    // Before the pull, which would build merge commits on top of it.
+    if (remoteType === 'shared') {
+      try {
+        kept = assertShareableHistory(root, fresh && round === 0) ?? kept
+      } catch (err) {
+        // A remote that does not answer is reported by the push below.
+        if (err instanceof SyncSharedHistoryError) throw err
+      }
+    }
+    const incoming = countDiff(root, 'behind')
+    behind += incoming
+    if (round === 0) aheadBefore = countDiff(root, 'ahead')
+    if (incoming > 0) {
+      assertIncomingAllowlisted(root)
+      assertIncomingKeepsStore(root)
+      const storePath = join(root, 'engrams.yaml')
+      const before = existsSync(storePath) ? readFileSync(storePath, 'utf8') : null
+      // A process outside the store lock (an older client) may have written
+      // since the commit above. Commit that write too, or git refuses the pull.
+      commitChanges(root, remoteType)
+      let pulledResult = movingFrom(root, () => pullRebase(root, remoteType))
+      if (!pulledResult.ok && commitChanges(root, remoteType) > 0) {
+        const rewrote = pulledResult.rewroteSiblings
+        pulledResult = movingFrom(root, () => pullRebase(root, remoteType))
+        pulledResult.rewroteSiblings.push(...rewrote)
+      }
+      // So that a pull that silently failed is not reported as `synced`.
+      pullFailed = !pulledResult.ok
+      if (pulledResult.unresolved.length > 0) heldPending = readHeldRecovery(root) ?? pulledResult.unresolved
+      recordPulledCount(storePath, before)
+      // Committed sibling records rewritten after a rename: commit them now so
+      // this sync pushes the correction (it is the user's own remote).
+      if (pulledResult.ok && pulledResult.rewroteSiblings.length > 0) commitChanges(root, remoteType)
+    }
+    behindAfter = incoming > 0 ? countDiff(root, 'behind') : 0
+    pushError = null
+    const ahead = countDiff(root, 'ahead')
+    if (ahead === 0) break
+    aheadAfter = ahead
     // Again: a process outside the store lock may have written since.
     assertPushKeepsStore(root)
     try {
-      if (remoteType === 'shared') kept = assertShareableHistory(root, false) ?? kept
-      push(root, remoteType, false)
+      let commit = git(['rev-parse', 'HEAD'], root)
+      const aside = remoteType === 'shared' ? assertShareableHistory(root, false) : undefined
+      if (aside) { kept = aside; commit = git(['rev-parse', 'HEAD'], root) }
+      push(root, commit, false)
+      pinned = { root, commit }
+      break
     } catch (err) {
       if (err instanceof SyncSharedHistoryError) throw err
       pushError = ((err as Error).message || '').trim() || 'git push failed'
     }
   }
+  const pulled = behind - behindAfter
 
   repackIfLarge(root)
 
@@ -1950,6 +2048,7 @@ export function sync(root: string, remote?: string, options?: { remoteType?: Syn
 
 /** For sync-join.ts only. */
 export const _syncInternals = {
+  recover, committedFile, mergeValue, isOther, siblingKeep,
   withUniqueIds,
   git, gitSafe, assertNoUnmergedStoreFiles, renameLocalClashes, renameSiblingClashes, renameIdRefs, mergeRecordLists, mergeReview, onePerReviewPair,
   GITIGNORE, YAML_DUMP_OPTS, SIBLING_DUMP_OPTS,

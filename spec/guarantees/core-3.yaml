@@ -1120,7 +1120,7 @@ anchors:
       - >-
         packages/core/test/sync.test.ts::does not create empty commits when only local engrams change (no infinite-dirty
         trap)
-  packages/core/src/sync.ts#heldPending:
+  packages/core/src/sync.ts#waiting:
     kind: guarantee
     rule: records held by an unfinished sync are put back before anything else reads or commits the store
     lean:
@@ -1888,7 +1888,7 @@ anchors:
       they were forgotten, does not push.
     tests:
       - packages/core/test/sync-gaps.test.ts::an emptied or missing store is not pushed, also when it was committed before
-  packages/core/src/sync.ts#sync:
+  packages/core/src/sync.ts#runSync:
     kind: guarantee
     rule: >-
       A write that lands while a sync runs is committed and the pull is tried again; it is not reported as a conflict.
@@ -1897,3 +1897,13 @@ anchors:
       - packages/core/test/sync-join.test.ts::a write that lands during a sync is committed and pulled around, never reported as a conflict
       - packages/core/test/sync-join.test.ts::is not pushed over by a new machine, which is left as it was
       - packages/core/test/sync-join.test.ts::a join killed at any git command loses nothing, and running it again finishes it
+  packages/core/src/sync.ts#ownFiles:
+    kind: guarantee
+    rule: A pull that changes a file outside the engram store is refused, and the files are put back.
+    tests:
+      - packages/core/test/sync-pinned.test.ts::files outside the store do not arrive, with %s here
+  packages/core/src/sync.ts#push:
+    kind: guarantee
+    rule: A sync pushes the commit it checked, unforced; when the remote moved on it fetches, checks and merges again.
+    tests:
+      - packages/core/test/sync-pinned.test.ts::a save pushed meanwhile is fetched, checked and merged, and the push is made again

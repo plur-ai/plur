@@ -26,7 +26,7 @@ export class EngramStoreUnreadableError extends Error {
       `It is NOT being treated as empty: the write path replaces the whole file, so a write against an ` +
       `"empty" store would destroy every engram in it.\n` +
       `Common cause: a git merge conflict in engrams.yaml after 'plur sync' — look for <<<<<<< markers. ` +
-      `Fix the file (or restore it from git history) and retry.`,
+      `An interrupted 'plur sync' is undone by running 'plur sync' again; otherwise fix the file (or restore it from git history) and retry.`,
     )
     this.name = 'EngramStoreUnreadableError'
   }

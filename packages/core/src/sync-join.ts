@@ -20,6 +20,7 @@ import { atomicWrite } from './atomic-write.js'
 import { BACKUP_DIR, recordLastWritten } from './backup.js'
 import { engramStoreEntries, recordIdRenames, sameEngramContent } from './engrams.js'
 import { recordStoreSync, storeRecordMap } from './history.js'
+import { asReceived } from './sync-shared.js'
 import { plurCommand } from './shell.js'
 import { GIT_COMMAND_TIMEOUT_MS } from './store/async-lock.js'
 import { SIBLING_STRIP_FILES, _syncInternals as s } from './sync.js'
@@ -91,7 +92,7 @@ const sameMemory = (theirs: unknown, ours: unknown): boolean => {
  * Put the store of `root` on top of the fetched history. The caller holds the
  * store locks, and runs an ordinary sync afterwards, which commits and pushes.
  */
-export function adoptHistory(root: string, remote: string, { dir, branch }: FetchedHistory): void {
+export function adoptHistory(root: string, remote: string, { dir, branch }: FetchedHistory, shared = false): void {
   if (existsSync(join(root, '.git'))) s.assertNoUnmergedStoreFiles(root)
   const list = (file: string, text: string | null): unknown[] => {
     if (text === null) return []
@@ -103,14 +104,15 @@ export function adoptHistory(root: string, remote: string, { dir, branch }: Fetc
   const local = (file: string): string | null => existsSync(join(root, file)) ? readFileSync(join(root, file), 'utf8') : null
 
   // Everything is read, checked and merged in memory before the first write.
-  const tree = s.git(['ls-tree', '-r', '-z', `refs/heads/${branch}`], dir).split('\0').filter(Boolean).map(l => {
+  const fetched = s.git(['rev-parse', `refs/heads/${branch}`], dir)
+  const tree = s.git(['ls-tree', '-r', '-z', fetched], dir).split('\0').filter(Boolean).map(l => {
     const [meta, file] = l.split('\t')
     return { mode: meta.split(' ')[0], file }
   })
   // Absent only when the tree does not list it; a failed read throws.
   const there = new Set(tree.map(t => t.file))
   const show = (file: string): string | null => there.has(file)
-    ? execFileSync('git', ['cat-file', 'blob', `refs/heads/${branch}:${file}`], { cwd: dir, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS, maxBuffer: 1 << 30 })
+    ? execFileSync('git', ['cat-file', 'blob', `${fetched}:${file}`], { cwd: dir, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS, maxBuffer: 1 << 30 })
     : null
   const foreign = tree.filter(t => !(s.syncable(t.file) || LEGACY_FILES.has(t.file)) || (t.mode !== '100644' && t.mode !== '100755'))
   if (foreign.length > 0) {
@@ -119,13 +121,15 @@ export function adoptHistory(root: string, remote: string, { dir, branch }: Fetc
   const write = new Map<string, string>()
   const put = (file: string, text: string) => { if (text !== local(file)) write.set(file, text) }
 
-  const { rows: theirs } = s.withUniqueIds(list('engrams.yaml', show('engrams.yaml')))
+  const sent = s.withUniqueIds(list('engrams.yaml', show('engrams.yaml'))).rows
+  const ids = new Set(sent.map(r => (r as { id?: unknown } | null)?.id))
+  const theirs = shared ? sent.map(r => asReceived(r, undefined, ids)).filter(r => r !== undefined) : sent
   const clash = s.renameLocalClashes([], s.withUniqueIds(list('engrams.yaml', local('engrams.yaml'))).rows, theirs, sameMemory)
   const renamed = new Map(clash.renames.map(r => [r.from, r.to] as const))
   const engrams = s.mergeRecordLists([], clash.ours, theirs)
   put('engrams.yaml', yaml.dump({ ...(yaml.load(local('engrams.yaml') ?? '') as object | null), engrams }, s.YAML_DUMP_OPTS))
   for (const file of SIBLING_STRIP_FILES) {
-    const t = list(file, show(file))
+    const t = list(file, show(file)).filter(shared && file === 'tensions.yaml' ? s.siblingKeep(new Set(theirs.map(r => String((r as { id?: unknown } | null)?.id)))) : () => true)
     if (t.length === 0) continue
     const o = s.renameSiblingClashes(file, [], list(file, local(file)).map(r => s.renameIdRefs(r, renamed)), t)
     put(file, yaml.dump(file === 'tensions.yaml' ? s.onePerReviewPair(s.mergeRecordLists([], o, t, s.mergeReview), [], t) : s.mergeRecordLists([], o, t), s.SIBLING_DUMP_OPTS))
@@ -155,7 +159,7 @@ export function adoptHistory(root: string, remote: string, { dir, branch }: Fetc
 
   if (!existsSync(join(root, '.git'))) s.git(['init', '--quiet'], root)
   s.git(['fetch', '--quiet', dir, `+refs/heads/${branch}:refs/remotes/origin/${branch}`], root)
-  const head = s.git(['rev-parse', `refs/remotes/origin/${branch}`], root)
+  const head = fetched
   const old = s.gitSafe(['rev-parse', '-q', '--verify', 'HEAD'], root)
   // What this machine had committed on its own stays, on a branch that is not pushed.
   if (old !== null && s.gitSafe(['merge-base', '--is-ancestor', old, head], root) === null) s.gitSafe(['branch', '--no-track', `plur-before-join-${stamp}`, old], root)
