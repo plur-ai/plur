@@ -150,6 +150,13 @@ describe('a confirmed contradiction: one side is given', () => {
     expect(ids(await plur.recall(QT))).toEqual([newer.id])
   })
 
+  it('a resolution whose winner is neither side hides neither', async () => {
+    const { plur, setNow } = setup()
+    const { older, newer, tension } = await pair(plur, setNow)
+    plur._mutateTension(tension, r => { r.status = 'resolved'; r.resolved_by = 'ENG-2020-01-01-001' })
+    expect(ids(await plur.recall(QT)).sort()).toEqual([older.id, newer.id].sort())
+  })
+
   it('dismissing the contradiction brings the hidden side back', async () => {
     const { plur, setNow } = setup()
     const { older, newer, tension } = await pair(plur, setNow)

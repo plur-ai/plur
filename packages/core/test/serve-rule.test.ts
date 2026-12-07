@@ -861,6 +861,7 @@ describe('generated memories', () => {
     expect(servePredicate(req('search', { context: { suppressed: () => false } })).afterQuery).toEqual(['suppressed', 'replaced', 'lost_contradiction'])
     expect(servePredicate(req('search', { context: { suppressedHashes: [{ scope: 'global', hash: 'h' }] } })).afterQuery).toEqual(['replaced', 'lost_contradiction'])
     // Where the table marks instead of refusing, nothing is left to apply.
+    expect(servePredicate(req('search', { context: { withheld: () => false } })).afterQuery).toEqual(['scope_not_permitted', 'replaced', 'lost_contradiction'])
     expect(servePredicate(req('forensic')).afterQuery).toEqual([])
     expect(servePredicate(req('search', { options: { includeReplaced: true } })).afterQuery).toEqual([])
   })

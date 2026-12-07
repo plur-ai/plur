@@ -7,7 +7,8 @@ import { join } from 'path'
 import { Plur } from '../src/index.js'
 import { blockKeyFor } from '../src/consolidate.js'
 import { hasRestrictedReaders } from '../src/readers.js'
-import type { Requester } from '../src/serve-rule.js'
+import { staysHere } from '../src/may-leave.js'
+import { decideServe, type Requester } from '../src/serve-rule.js'
 import { buildFilterClause } from '../src/storage-postgres.js'
 import { RemoteStore } from '../src/store/remote-store.js'
 import { sync } from '../src/sync.js'
@@ -94,6 +95,14 @@ describe('readers', () => {
     expect(new Set([mine.id, bobs.id, openOne.id]).size).toBe(3)
     expect(elsewhere.id).not.toBe(mine.id)
     expect((await plur.rowForChange(mine.id))).toMatchObject({ scope: 'project:home', readers: { mode: 'author' } })
+  })
+
+  it('readers that cannot be read count as restricted, exactly where the serving rule refuses them', () => {
+    for (const readers of [{ mode: 'scope', principals: 42 }, { mode: 'scope', roles: [1] }, { mode: 'scope', principals: null }, ['scope'], null, 'scope', {}]) {
+      expect(decideServe({ id: 'x', scope: 'global', status: 'active', readers } as never, { purpose: 'search', nowMs: 0 }).serve, JSON.stringify(readers)).toBe(false)
+      expect(staysHere({ readers })?.why, JSON.stringify(readers)).toBe('readers')
+    }
+    for (const row of [{}, { readers: { mode: 'scope' } }, { readers: { mode: 'scope', principals: ['ana'] } }]) expect(staysHere(row)).toBeNull()
   })
 
   it('consolidation keeps memories for different people apart', () => {
