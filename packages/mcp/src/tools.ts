@@ -2651,7 +2651,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
       handler: async (args, plur) => {
         const episode = plur.capture(args.summary as string, {
           agent: args.agent as string | undefined,
-          channel: args.channel as string | undefined,
+          // With a channel it counts as a session note, which stays out of a shared sync repository.
+          channel: args.channel as string || 'mcp',
           session_id: args.session_id as string | undefined,
           tags: args.tags as string[] | undefined,
         })

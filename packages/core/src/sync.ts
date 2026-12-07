@@ -31,7 +31,7 @@ import { assertLocksHeld, LockLostError } from './store/async-lock.js'
 import { assertOwnRepository, git, gitEnv, gitRaw, gitSafe, isGitRepo, repositoryProblem, storeGitEnv } from './sync-git.js'
 import { repairOldSync } from './sync-interrupted.js'
 import { keepBeforeJoin, remoteBranch, SyncJoinNeededError } from './sync-join.js'
-import { assertNoUnrecordedLoss, compactedRows, idOf } from './sync-loss.js'
+import { assertNoUnrecordedLoss, idOf, removedRows } from './sync-loss.js'
 import { mergeValue, same } from './sync-merge.js'
 import { mergeNotes, noteAuthor, NOTES_FILE, notesNotice } from './sync-notes.js'
 import { authorCheck } from './sync-shared.js'
@@ -421,7 +421,7 @@ function makePlan(root: string, rules: StoreRules & { remote: boolean; removedTh
     plan.repo.set('engrams.yaml', textFor(store.repo, rules.shared ? v.theirs.top : top, [{ text: v.t, ...v.theirs }, { text: live, rows: store.live, top }]))
   }
 
-  const pushed = new Set(store.live.filter(rules.keep).map(r => String(idOf(r))))
+  const pushed = new Set([...store.live.filter(rules.keep).map(r => String(idOf(r))), ...store.waiting])
   for (const file of SIBLING_STRIP_FILES) {
     const f = versions(file)
     if (f.l === null && f.t === null) continue
@@ -638,6 +638,8 @@ export interface SyncOptions {
   freshHistory?: boolean
   /** Take this user's session notes, which versions before 0.25 sent, out of a shared repository. They stay on this machine. */
   removeNotes?: boolean
+  /** Is this memory in the queue for a team server (outbox-store.ts)? Given by the caller: that module builds on this one. */
+  waiting?: StoreRules['waiting']
   /** Take over a remote that has a history of its own: `true`, or a folder that already holds that history. */
   join?: boolean | string
 }
@@ -703,7 +705,7 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
   const remoteType: SyncRemoteType = shared ? 'shared' : 'personal'
   const origin = syncRemote(root)
   const keep = pushKeep(remoteType)
-  const compacted = compactedRows(root)
+  const removedHere = removedRows(root)
   const author = authorCheck(root)
   const branch = branchOf(root)
   dropStaleLocks(root, branch)
@@ -731,9 +733,9 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
     let notes: Set<string> | undefined
     const removedThere = (row: unknown): boolean => {
       notes ??= new Set(base === null || tip === null ? [] : gitRaw(['log', '--format=%B', `${base}..${tip}`], root).split('\n').filter(l => l.startsWith(REMOVED)).map(l => l.slice(REMOVED.length).trim()))
-      return notes.has(String(idOf(row))) || compacted(row)
+      return notes.has(String(idOf(row))) || removedHere(row) !== null
     }
-    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, compacted, bare: row => row, remote: origin !== null, removedThere, noteByMe: noteAuthor(root, [base, tip]), removeNotes: options.removeNotes === true }, before, theirs)
+    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, removedHere, waiting: options.waiting ?? (() => false), bare: row => row, remote: origin !== null, removedThere, noteByMe: noteAuthor(root, [base, tip]), removeNotes: options.removeNotes === true }, before, theirs)
 
     // What a personal remote gets on top of its own history is this machine's; a shared one gets no local history.
     const ahead = head !== null && tip !== null && tip !== head && !contains(root, tip, head)

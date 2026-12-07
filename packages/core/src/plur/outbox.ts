@@ -11,7 +11,7 @@ import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { classifyOutboxFailure, credentialChanged, NEEDS_ACTION_RETRY_MS, OUTBOX_CLAIM_ERROR_PREFIX, recordedFailureKind, summarizeOutbox, type OutboxState, type OutboxSummary } from '../outbox-health.js'
 import { orderBySupersedes } from '../outbox-order.js'
-import { outboxFileProblem } from '../outbox-store.js'
+import { outboxFileProblem, waitingRows } from '../outbox-store.js'
 import {
   addressCorrected, correctAlso, correctsDelivered, freezeBody, frozenBody, hasOpenSends, holdsMarkedRow, markSend, openSends, recordAttempt, removalIds,
   reviseWrite, sameServer, sameServerCorrected, sendsSameBody, settleRemoval, textHash, unmarkSend, withdrawHeld, withdrawUnheard, withoutContent,
@@ -30,6 +30,7 @@ import type { Engram } from '../schemas/engram.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
 import { DRAFT_CAPABILITY, normalizeEndpointUrl, safeOrigin } from '../store/remote-store.js'
 import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
+import { computeContentHash } from '../content-hash.js'
 import { withLock } from '../file-lock.js'
 import { fetchHistory } from '../sync-join.js'
 import { assertOwnRemoteType, getSyncStatus, sync as gitSync, syncRemote, type SyncRemoteType, type SyncResult, type SyncStatus } from '../sync.js'
@@ -562,7 +563,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       return withLock(this.paths.tensions, () =>
         withLock(this.paths.episodes, () =>
           withLock(this.paths.candidates, () => {
-            const synced = gitSync(this.paths.root, remote, { remoteType, freshHistory: options?.freshHistory, removeNotes: options?.removeNotes, join: history?.dir ?? options?.join })
+            const synced = gitSync(this.paths.root, remote, { remoteType, freshHistory: options?.freshHistory, removeNotes: options?.removeNotes, waiting: waitingRows(this.paths.engrams), join: history?.dir ?? options?.join })
             // Another machine's records can quote what was forgotten here.
             if (this._primaryStore.kind === 'yaml') {
               try { dropForgottenQuotesLocked(this.paths.root) } catch (err) { logger.warning(`[plur] sync: the contradiction records may still quote forgotten memories: ${(err as Error).message}`) }
@@ -1596,7 +1597,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
           event: 'engram_created',
           engram_id: engram.id,
           timestamp: this._now().toISOString(),
-          data: { routed_to: 'remote', outbox_flush: true, scope: engram.scope },
+          // `left`: the row leaves the store, and sync takes that for a recorded removal of this memory.
+          data: { routed_to: 'remote', outbox_flush: true, scope: engram.scope, left: { content_hash: computeContentHash(engram.statement), ...(engram.created_at ? { created_at: engram.created_at } : {}) } },
         })
         this._countHeldSent(engram)
       } catch (err) {
