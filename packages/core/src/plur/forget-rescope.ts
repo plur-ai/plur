@@ -1,6 +1,6 @@
 import { namedStore, pushedContentSignature, type StoreOption } from './feedback-pin.js'
 import { staysHere, type Stays } from '../may-leave.js'
-import { editMoves, forgetMove, readMoves, removeSent, touchMoves, type MoveSend } from '../move-record.js'
+import { editMoves, endMove, forgetMove, readMoves, removeSent, touchMoves, type MoveSend } from '../move-record.js'
 import { addRemoval, removalOf, sameServer, textHash, withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { heldBy } from './write-pass.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
@@ -993,7 +993,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       const notMoved = (): RescopeResult => ({ id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,
         error: `Not moved: ${id} was marked private, or given named readers, while it was being moved, so it stays on this machine.` })
       if (!send || withdrawn((await this._loadCached(this.paths.engrams)).find(e => e.id === id))) return notMoved()
-      const notMoving = (): void => editMoves(this.paths.root, m => { for (const x of m[id] ?? []) if (x.key === send.key) delete x.pid })
+      const notMoving = (): void => endMove(this.paths.root, id, send.key)
       let serverId: string
       let maybeTheirs = false
       const refusedBy = await refusal(copy)

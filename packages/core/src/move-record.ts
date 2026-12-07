@@ -60,8 +60,19 @@ export function editMoves(root: string, edit: (moves: Moves) => void): void {
   })
 }
 
+/** After a request: a record that cannot be changed is left as it is, which only means one more look. */
+function tryEdit(root: string, edit: (moves: Moves) => void): void {
+  try { editMoves(root, edit) } catch (err) {
+    logger.warning(`[plur] ${fileIn(root)} could not be updated: ${(err as Error).message}`)
+  }
+}
+
 export const forgetMove = (root: string, id: string, keys: string[]): void =>
-  editMoves(root, m => { m[id] = (m[id] ?? []).filter(x => !keys.includes(x.key)) })
+  tryEdit(root, m => { m[id] = (m[id] ?? []).filter(x => !keys.includes(x.key)) })
+
+/** Nobody is moving it any more, and the outcome is not known. */
+export const endMove = (root: string, id: string, key: string): void =>
+  tryEdit(root, m => { for (const x of m[id] ?? []) if (x.key === key) delete x.pid })
 
 /** Is this send no longer wanted: the source forgotten, moved elsewhere, private or for named readers? */
 function unwanted(row: Engram, m: MoveSend): boolean {
