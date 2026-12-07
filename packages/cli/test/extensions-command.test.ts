@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { load } from 'js-yaml'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
@@ -114,6 +115,32 @@ describe('approve', () => {
     for (const part of ['plur-router', '0.1.0', join(base, 'router-src'), 'uses the network', 'reads the text of your memories', 'PLUR does not enforce', 'Type yes']) expect(question).toContain(part)
     expect(inspectExtensions(home)).toMatchObject([{ state: 'approved' }])
     expect(existsSync(canary())).toBe(false)
+  }, 120_000)
+
+  it.runIf(npmOk)('policies a package ships switched off start off, the question says so, and an update leaves the entry alone', async () => {
+    const entry = () => (load(readFileSync(join(home, 'config.yaml'), 'utf8')) as { extensions: unknown[] }).extensions
+    const decisions = async () => { await plur(['approve', 'plur-router']); return asked.at(-1)!.question!.split('\n').find(l => l.startsWith('Decisions:')) }
+    const hooks = ['beforeWrite', 'filterServed', 'afterServe']
+    await plur(['add', writePackage({ hooks, defaultPolicies: [] })])
+    expect(entry()).toEqual([{ name: 'plur-router', policies: [] }])
+    expect(await decisions()).toMatch(/^Decisions: +none on; available but off: beforeWrite, filterServed /)
+    await plur(['add', writePackage({ hooks, defaultPolicies: ['beforeWrite'] }, { version: '0.2.0' })])
+    expect(entry()).toEqual([{ name: 'plur-router', policies: [] }])
+    expect(await decisions()).toMatch(/none on/)
+    writeFileSync(join(home, 'config.yaml'), 'extensions:\n  - name: plur-router\n    policies: [filterServed]\n')
+    await plur(['add', writePackage({ hooks, defaultPolicies: [] }, { version: '0.3.0' })])
+    expect(await decisions()).toMatch(/filterServed on; available but off: beforeWrite /)
+    writeFileSync(join(home, 'config.yaml'), 'extensions:\n  - name: plur-router\n')
+    await plur(['add', writePackage({ hooks, defaultPolicies: [] }, { version: '0.4.0' })])
+    expect(entry()).toEqual([{ name: 'plur-router' }])
+    expect(await decisions()).toMatch(/beforeWrite, filterServed on$/)
+  }, 240_000)
+
+  it.runIf(npmOk)('without a default of its own, every declared policy is on', async () => {
+    await plur(['add', writePackage({ hooks: ['beforeWrite', 'beforeServe'] })])
+    expect(readFileSync(join(home, 'config.yaml'), 'utf8')).not.toContain('policies')
+    await plur(['approve', 'plur-router'])
+    expect(asked.at(-1)!.question).toMatch(/^Decisions: +beforeWrite on$/m)
   }, 120_000)
 
   it.runIf(npmOk)('after an upgrade that adds a permission, it is not approved and the question marks what is new', async () => {

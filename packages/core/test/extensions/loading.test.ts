@@ -326,6 +326,18 @@ describe('a policy extension that is approved but cannot run', () => {
     expect(await decided()).toEqual([write, serve])
   })
 
+  it.each([['not a list', 'x'], ['a hook it does not declare', ['beforeWrite']], ['a hook that decides nothing', ['afterWrite']], ['a beforeServe that is no policy', ['beforeServe']]])('defaultPolicies with %s makes the package unusable', (_what, defaultPolicies) => {
+    installFake(home, { name: 'guard', declares: { hooks: ['filterServed', 'beforeServe', 'afterWrite'], defaultPolicies } })
+    expect(inspectExtensions(home)[0]).toMatchObject({ state: 'unusable', reason: expect.stringContaining('defaultPolicies') })
+  })
+
+  it('the default in a package counts only when it is added: without it in the entry, all its policies are on', async () => {
+    const dir = installFake(home, { name: 'guard', declares: { ...declares, defaultPolicies: [] }, code: policy })
+    approveFake(home, 'guard')
+    appendFileSync(join(dir, 'node_modules/guard/index.js'), ' ')
+    await refuses(open())
+  })
+
   it('an ordinary extension that fails to load only warns', async () => {
     installFake(home, { name: 'router', declares: { hooks: ['afterServe'] }, code: 'throw new Error("no")' })
     approveFake(home, 'router')

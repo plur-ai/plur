@@ -6,10 +6,11 @@
  */
 import { lstatSync, realpathSync, rmSync } from 'fs'
 import { join } from 'path'
-import { readConfigDocument, updateConfigFile } from '../config.js'
+import { readConfig, readConfigDocument, updateConfigFile } from '../config.js'
 import { dropApproval, readApprovals, recordApproval, type ExtensionApproval } from './approvals.js'
 import { extensionsDir } from './records.js'
 import { assertExtensionName } from './names.js'
+import type { PolicyHook } from './types.js'
 import { hashPackageTree, packageDir, readExtensionManifest, type ExtensionManifest } from './package-tree.js'
 
 /** What the owner is asked to approve: the installed files as they are now. */
@@ -17,6 +18,8 @@ export interface ApprovalRequest {
   manifest: ExtensionManifest
   hash: string
   files: number
+  /** The policy hooks the owner's config entry keeps active. Absent: all it declares. */
+  policies?: readonly PolicyHook[]
   /** The approval on record, if any: what is new is told from it. */
   previous?: ExtensionApproval
 }
@@ -35,7 +38,8 @@ export function approvalRequest(root: string, name: string): ApprovalRequest {
   const read = readApprovals(root)
   if (read.status === 'unusable') throw new Error(`Extension "${name}" cannot be approved: ${read.problem}`)
   const previous = read.approvals.find(a => a.name === name)
-  return previous ? { ...request, previous } : request
+  const policies = readConfig(join(root, 'config.yaml')).config.extensions?.find(e => e.name === name)?.policies
+  return { ...request, ...(policies ? { policies } : {}), ...(previous ? { previous } : {}) }
 }
 
 /** Record the owner's yes to exactly what `request` showed, not to what is installed by now. */
@@ -48,12 +52,12 @@ type RawEntry = { name?: unknown; enabled?: unknown }
 const rawEntries = (doc: Record<string, unknown>): RawEntry[] =>
   Array.isArray(doc.extensions) ? (doc.extensions as unknown[]).filter((e): e is RawEntry => e !== null && typeof e === 'object') : []
 
-/** List an installed extension in config.yaml. An entry already there keeps its settings. */
-export function configureExtension(root: string, name: string): void {
+/** List an installed extension in config.yaml, with the policies it starts with. An entry already there keeps its settings. */
+export function configureExtension(root: string, name: string, policies?: readonly PolicyHook[]): void {
   assertExtensionName(name)
   updateConfigFile(join(root, 'config.yaml'), doc => {
     if (rawEntries(doc).some(e => e.name === name)) return false
-    doc.extensions = [...(Array.isArray(doc.extensions) ? doc.extensions as unknown[] : []), { name }]
+    doc.extensions = [...(Array.isArray(doc.extensions) ? doc.extensions as unknown[] : []), { name, ...(policies ? { policies: [...policies] } : {}) }]
   })
 }
 
