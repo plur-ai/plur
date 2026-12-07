@@ -96,10 +96,11 @@ anchors:
     kind: guarantee
     rule: A command that produced correct output does not exit non-zero because background index work failed.
     none: no test makes the index drain fail and checks the exit code
-  packages/cli/src/known-flags.ts#GLOBAL:
+  packages/cli/src/known-flags.ts#LLM:
     kind: guarantee
-    rule: A command that declares its flags refuses any flag it does not understand instead of silently skipping it.
+    rule: Every command but the hooks refuses a flag it does not understand, and a flag without its value, instead of silently skipping it.
     tests:
+      - packages/cli/test/every-command-flags.test.ts::refuses an unknown flag, names it and the help, and does nothing
       - packages/cli/test/known-flags.test.ts::refuses the flag that made a tester install a pack they meant to preview
       - packages/cli/test/known-flags.test.ts::exits non-zero on an unknown flag instead of succeeding
   packages/cli/src/mcp-config.ts#agyConfigDir:
