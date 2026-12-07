@@ -12,6 +12,8 @@ import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.
  * `--fresh-history` (shared remote only): accepted, and not needed: a shared
  * remote gets no local history. It was: push one clean commit instead of a
  * history that holds private memories; the old history stays on a local branch.
+ * `--remove-notes` (shared remote only): take your session notes, which versions
+ * before 0.25 sent, out of the repository.
  * Then retries queued team writes (the outbox), like MCP `plur_sync`; a failed
  * flush is reported, never swallowed, and does not fail the sync. A failed git
  * step still sends the queue, then fails the command.
@@ -23,6 +25,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let full = false
   let join = false
   let freshHistory = false
+  let removeNotes = false
 
   let i = 0
   while (i < args.length) {
@@ -30,13 +33,14 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     if (arg === '--full') { full = true; i++ }
     else if (arg === '--join') { join = true; i++ }
     else if (arg === '--fresh-history') { freshHistory = true; i++ }
+    else if (arg === '--remove-notes') { removeNotes = true; i++ }
     else if (!remote && !arg.startsWith('--')) { remote = arg; i++ }
     else { i++ }
   }
 
   let result: Awaited<ReturnType<typeof plur.sync>>
   try {
-    result = await plur.sync(remote, { full, freshHistory, ...(join ? { join, progress: process.stderr.isTTY === true && !flags.quiet } : {}) })
+    result = await plur.sync(remote, { full, freshHistory, removeNotes, ...(join ? { join, progress: process.stderr.isTTY === true && !flags.quiet } : {}) })
   } catch (err) {
     // A refused sync is not a failed git step: nothing else runs.
     throw err instanceof RemoteOnlyWriteError || err instanceof SyncJoinNeededError ? err : await flushAfterFailedSync(err, plur)
@@ -88,6 +92,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     // Status/confirmation lines are suppressed by --quiet…
     outputInfo(`Sync: ${result.action}${full ? ' (full reindex)' : ''}`, flags)
     if (result.message) outputInfo(`  ${result.message}`, flags)
+    if (result.notice) outputText(`  ${result.notice}`)
     if (result.files_changed > 0) outputInfo(`  Files changed: ${result.files_changed}`, flags)
     if (full) outputInfo('  Index rebuilt from YAML.', flags)
     if (indexError) {

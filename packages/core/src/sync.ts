@@ -27,11 +27,13 @@ import { isPlainObject } from './plain-object.js'
 import { hasRestrictedReaders } from './readers.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import { isSharedScope } from './scope-util.js'
-import { assertLocksHeld, GIT_COMMAND_TIMEOUT_MS, LockLostError } from './store/async-lock.js'
+import { assertLocksHeld, LockLostError } from './store/async-lock.js'
+import { assertOwnRepository, git, gitEnv, gitRaw, gitSafe, isGitRepo, repositoryProblem, storeGitEnv } from './sync-git.js'
 import { repairOldSync } from './sync-interrupted.js'
 import { keepBeforeJoin, remoteBranch, SyncJoinNeededError } from './sync-join.js'
 import { assertNoUnrecordedLoss, compactedRows, idOf } from './sync-loss.js'
 import { mergeValue, same } from './sync-merge.js'
+import { mergeNotes, noteAuthor, NOTES_FILE, notesNotice } from './sync-notes.js'
 import { authorCheck } from './sync-shared.js'
 import { mergeSide, mergeStore, type StoreMerge, type StoreRules } from './sync-store.js'
 import { effectiveVisibility } from './visibility.js'
@@ -62,6 +64,8 @@ export interface SyncResult {
   files_changed: number
   /** Present when syncing to a remote — describes what the push set includes/excludes. */
   warning?: string
+  /** Something to tell the user once. */
+  notice?: string
   /**
    * Set when there was something to push and it did NOT reach the remote.
    * A caller that cares whether the data reached the remote must read this
@@ -142,33 +146,6 @@ const SECRET_PATHS = ['config.yaml', 'secrets.yaml', 'agent-keystore.json', 'out
  */
 const PACK_ALLOW_NAMES = ['SKILL.md', 'engrams.yaml', 'INTEGRITY', 'metadata.json'] as const
 
-interface GitOptions { input?: string; index?: string }
-
-/** A git command's output as it is. Its messages are not shown: an error carries them. */
-export function gitRaw(args: string[], cwd: string, { input, index }: GitOptions = {}): string {
-  // A git command blocks the event loop for up to its timeout, so a lock held
-  // around sync cannot heartbeat from a timer. Touch it here, before each one.
-  assertLocksHeld()
-  // Node's default output limit is 1 MB, and store files are larger.
-  return execFileSync('git', args, {
-    cwd, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS, maxBuffer: 1 << 30, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-    ...(input === undefined ? {} : { input }), ...(index ? { env: { ...process.env, GIT_INDEX_FILE: index } } : {}),
-  })
-}
-export const git = (args: string[], cwd: string, options?: GitOptions): string => gitRaw(args, cwd, options).trim()
-
-/** Null when the command fails; a lost lock is not such a failure. */
-export function gitSafe(args: string[], cwd: string): string | null {
-  try {
-    return git(args, cwd)
-  } catch (err) {
-    if (err instanceof LockLostError) throw err
-    return null
-  }
-}
-
-export const isGitRepo = (root: string): boolean => existsSync(join(root, '.git'))
-
 function hasGitCli(): boolean {
   try {
     execFileSync('git', ['--version'], { cwd: homedir(), encoding: 'utf8', timeout: 5_000 })
@@ -186,6 +163,7 @@ function hasGitCli(): boolean {
  * is kept in `.git`.
  */
 export function assertOwnRemoteType(root: string, configured: SyncRemoteType | undefined): void {
+  assertOwnRepository(root)
   if (!isGitRepo(root)) return
   const kept = join(root, '.git', 'plur-remote-type')
   const last = existsSync(kept) ? readFileSync(kept, 'utf8') : undefined
@@ -199,7 +177,7 @@ export function assertOwnRemoteType(root: string, configured: SyncRemoteType | u
 
 /** The address this store syncs with, or null. */
 export function syncRemote(root: string): string | null {
-  return isGitRepo(root) ? gitSafe(['remote', 'get-url', 'origin'], root) : null
+  return isGitRepo(root) && repositoryProblem(root) === null ? gitSafe(['remote', 'get-url', 'origin'], root) : null
 }
 
 function countDiff(root: string, direction: 'ahead' | 'behind'): number {
@@ -209,7 +187,7 @@ function countDiff(root: string, direction: 'ahead' | 'behind'): number {
 }
 
 export function getSyncStatus(root: string): SyncStatus {
-  if (!isGitRepo(root)) {
+  if (!isGitRepo(root) || repositoryProblem(root) !== null) {
     return { initialized: false, remote: null, dirty: false, branch: null, ahead: 0, behind: 0 }
   }
   const remote = syncRemote(root)
@@ -407,7 +385,7 @@ function sameRecords(a: unknown[], b: unknown[]): boolean {
   })
 }
 
-function makePlan(root: string, rules: StoreRules & { remote: boolean; removedThere(row: unknown): boolean }, base: Tree, theirs: Tree): Plan {
+function makePlan(root: string, rules: StoreRules & { remote: boolean; removedThere(row: unknown): boolean; noteByMe(id: string): boolean | undefined; removeNotes: boolean }, base: Tree, theirs: Tree): Plan {
   const plan: Plan = { read: new Map(), live: new Map(), repo: new Map(), store: undefined as never, rows: [], keep: rules.keep }
   const versions = (file: string) => {
     const [b, t] = [base, theirs].map(tree => blobText(root, tree.get(file), file))
@@ -446,10 +424,12 @@ function makePlan(root: string, rules: StoreRules & { remote: boolean; removedTh
     const f = versions(file)
     if (f.l === null && f.t === null) continue
     // PLUR removes records, not these files: a missing one is an accident, and is put back.
-    const side = mergeSide(file, { base: f.base.rows, live: f.l === null ? f.base.rows : f.live.rows, theirs: f.theirs.rows }, store, pushed, rules.shared)
+    const rows = { base: f.base.rows, live: f.l === null ? f.base.rows : f.live.rows, theirs: f.theirs.rows }
+    const notes = rules.shared && file === NOTES_FILE
+    const side = notes ? mergeNotes(rows, store, rules) : mergeSide(file, rows, store, pushed, rules.shared)
     const live = textFor(side.live, null, [{ text: f.l, ...f.live }, { text: f.t, ...f.theirs }])
-    plan.live.set(file, live)
-    plan.repo.set(file, textFor(side.repo, null, [{ text: f.t, ...f.theirs }, { text: live, rows: side.live, top: {} }]))
+    if (f.l !== null || side.live.length > 0) plan.live.set(file, live)
+    if (!notes || f.t !== null) plan.repo.set(file, textFor(side.repo, null, [{ text: f.t, ...f.theirs }, { text: live, rows: side.live, top: {} }]))
   }
   planPacks(root, plan, base, theirs)
   const ignore = [readLive(root, '.gitignore'), blobText(root, theirs.get('.gitignore'), '.gitignore')]
@@ -604,13 +584,13 @@ function stripWarning(plan: Plan, remoteType: SyncRemoteType): string | undefine
   const rows = plan.rows as EngramRecord[]
   const ids = new Set(rows.filter(pushKeep(remoteType)).map(e => e.id))
   const withheld = rows.length - rows.filter(pushKeep(remoteType)).length
-  const side = [...plan.live].filter(([file]) => (SIBLING_STRIP_FILES as readonly string[]).includes(file))
+  const side = [...plan.live].filter(([file]) => (SIBLING_STRIP_FILES as readonly string[]).includes(file) && !(remoteType === 'shared' && file === NOTES_FILE))
     .reduce((n, [file, text]) => n + Math.max(0, (yaml.load(text ?? '[]') as unknown[]).length - (yaml.load(plan.repo.get(file) ?? '[]') as unknown[]).length), 0)
   if (remoteType === 'shared') {
     if (withheld === 0 && side === 0) return undefined
     const parts: string[] = []
     if (withheld > 0) parts.push(`${withheld} personal-scope, private-visibility or forgotten engram(s)`)
-    if (side > 0) parts.push(`${side} episode/candidate/tension record(s) derived from non-pushed engrams`)
+    if (side > 0) parts.push(`${side} candidate/tension record(s) derived from non-pushed engrams`)
     const repo = new Set(plan.store.repo.map(idOf))
     const stay = rows.filter(e => !ids.has(e.id) && repo.has(e.id)).length
     return `Shared remote: pushed only shared-scope, non-private engrams — ${parts.join(' and ')} stayed local.`
@@ -640,7 +620,7 @@ export function repackIfLarge(root: string, limitKiB = LOOSE_LIMIT_KIB): boolean
   if (!size || Number(size[1]) <= limitKiB) return false
   try {
     assertLocksHeld()
-    const opts = { cwd: root, timeout: 10 * 60_000, stdio: 'ignore' as const }
+    const opts = { cwd: root, env: storeGitEnv(root), timeout: 10 * 60_000, stdio: 'ignore' as const }
     execFileSync('git', ['repack', '-d', '-q'], opts)
     execFileSync('git', ['prune', '--expire=1.hour.ago'], opts)
     return true
@@ -653,6 +633,8 @@ export interface SyncOptions {
   remoteType?: SyncRemoteType
   /** Accepted since a shared remote was refused a private history; it gets no local history at all now. */
   freshHistory?: boolean
+  /** Take this user's session notes, which versions before 0.25 sent, out of a shared repository. They stay on this machine. */
+  removeNotes?: boolean
   /** Take over a remote that has a history of its own: `true`, or a folder that already holds that history. */
   join?: boolean | string
 }
@@ -668,7 +650,9 @@ export function sync(root: string, remote?: string, options: SyncOptions = {}): 
   if (options.freshHistory && !shared) {
     throw new Error('A fresh history is only for a shared remote (sync.remote_type: shared in config.yaml); a personal remote gets the whole history.')
   }
+  if (options.removeNotes && !shared) throw new Error('--remove-notes is for a shared remote (sync.remote_type: shared in config.yaml); a personal remote keeps your session notes.')
   // Nothing is created, and nothing pushed, over a remote with a history this store is not part of.
+  assertOwnRepository(root)
   const fresh = !isGitRepo(root)
   if (!fresh) repairOldSync(root)
   const connect = remote !== undefined && (fresh || syncRemote(root) === null)
@@ -676,7 +660,7 @@ export function sync(root: string, remote?: string, options: SyncOptions = {}): 
   if (fresh && theirBranch !== null && !options.join) throw new SyncJoinNeededError(root, remote!)
   // Read before anything is created: a store PLUR cannot read is refused.
   for (const file of ['engrams.yaml', ...SIBLING_STRIP_FILES]) parseFile(root, file, readLive(root, file), () => new SyncStoreUnreadableError(join(root, file)))
-  if (fresh) git(['init'], root)
+  if (fresh) execFileSync('git', ['init'], { cwd: root, env: gitEnv(root), stdio: 'pipe' })
   const state = { created: fresh, connecting: connect, pushed: false }
   if (!connect) return runSync(root, options, shared, state)
   const undo = (): void => {
@@ -746,7 +730,7 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
       notes ??= new Set(base === null || tip === null ? [] : gitRaw(['log', '--format=%B', `${base}..${tip}`], root).split('\n').filter(l => l.startsWith(REMOVED)).map(l => l.slice(REMOVED.length).trim()))
       return notes.has(String(idOf(row))) || compacted(row)
     }
-    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, compacted, bare: row => row, remote: origin !== null, removedThere }, before, theirs)
+    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, compacted, bare: row => row, remote: origin !== null, removedThere, noteByMe: noteAuthor(root, [base, tip]), removeNotes: options.removeNotes === true }, before, theirs)
 
     // What a personal remote gets on top of its own history is this machine's; a shared one gets no local history.
     const ahead = head !== null && tip !== null && tip !== head && !contains(root, tip, head)
@@ -806,8 +790,9 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
   function report(plan: Plan): SyncResult {
     repackIfLarge(root)
     const warning = origin === null ? undefined : stripWarning(plan, remoteType)
+    const notice = origin !== null && shared ? notesNotice(root, plan.repo.get(NOTES_FILE)) : undefined
     const kept = aside?.startsWith('plur-history') ? `. The earlier history stays on this machine, on the branch ${aside}.` : ''
-    const result = { remote: origin, files_changed: committed, ...(warning ? { warning } : {}), ...(pushError ? { push_error: pushError } : {}), ...(fetchError ? { fetch_error: fetchError } : {}) }
+    const result = { remote: origin, files_changed: committed, ...(warning ? { warning } : {}), ...(notice ? { notice } : {}), ...(pushError ? { push_error: pushError } : {}), ...(fetchError ? { fetch_error: fetchError } : {}) }
     if (state.created) {
       return { action: 'initialized', message: origin === null ? 'Initialized local git repo. Call plur.sync with remote to enable cross-device sync.' : `Initialized and pushed to ${origin}`, ...result, files_changed: 0 }
     }

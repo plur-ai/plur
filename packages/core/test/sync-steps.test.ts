@@ -10,7 +10,7 @@ import * as yaml from 'js-yaml'
 import { loadEngrams, saveEngrams } from '../src/engrams.js'
 import { withLock } from '../src/file-lock.js'
 import { Plur } from '../src/index.js'
-import { sync } from '../src/sync.js'
+import { getSyncStatus, repackIfLarge, sync } from '../src/sync.js'
 
 let base: string
 const at = (...p: string[]) => join(base, ...p)
@@ -155,17 +155,39 @@ describe('what PLUR 0.24 left half-done', () => {
     git(['add', '-f', 'engrams.yaml'], at('b'))
     sync(at('b')); done()
   })
-  it('something written into the file with markers: the same', () => {
+  it('something written into a file with markers: refused, and the message names a copy', () => {
     held(); conflict('rebase')
     writeFileSync(at('b', 'engrams.yaml'), readFileSync(at('b', 'engrams.yaml'), 'utf8') + dump([row(77)]).replace('engrams:\n', ''))
     expect(() => sync(at('b'))).toThrow(/git -C .* rebase --abort/)
-    expect(readFileSync(at('b', 'engrams.yaml'), 'utf8')).toContain('Fact 77')
+    expect(() => sync(at('b'))).toThrow(/interrupted-sync-/)
+    const copies = readdirSync(at('b', 'backups')).filter(n => n.startsWith('interrupted-sync-'))
+    expect(copies).toHaveLength(1)
+    for (const f of [at('b'), at('b', 'backups', copies[0])]) expect(readFileSync(join(f, 'engrams.yaml'), 'utf8')).toContain('Fact 77')
   })
-  it('something saved since: nothing is touched, and the message names the command', () => {
+  it('something saved since is kept, with what each side had', () => {
     held(); conflict('rebase')
-    write('b', [...rows(6), row(20), row(77)])
-    expect(() => sync(at('b'))).toThrow(/git -C .* rebase --abort/)
-    expect(statements(read('b'))).toContain('Fact 77')
+    // As git left the files for a person who took the remote's side; 77 has the id of a memory that is not in them.
+    const other = row(30, { statement: 'Fact 77', created_at: '2026-12-04T00:00:00.000Z' })
+    const list = [...rows(6), { ...row(20), status: 'retired' }, other]
+    write('b', list.slice(0, 7)); git(['add', '-f', 'engrams.yaml'], at('b'))
+    // 0.24 goes on committing, on no branch.
+    write('b', list); git(['commit', '-qam', 'plur sync y'], at('b'))
+    sync(at('b'))
+    expect(statements(read('b'))).toEqual([...ALL, 'Fact 77'].sort())
+    expect(read('b').find(r => r.statement === 'Fact 20').status).toBe('retired')
+    expect(statements(onRemote())).toEqual([...ALL, 'Fact 77'].filter(s => s !== LOCAL.statement).sort())
+    expect(new Set(read('b').map(r => r.id)).size).toBe(read('b').length)
+    expect(git(['symbolic-ref', '--short', 'HEAD'], at('b'))).toBe('main')
+  })
+  it('on no branch: the command it names keeps the files', () => {
+    twoMachines(rows(3))
+    git(['checkout', '-q', '--detach'], at('b')); write('b', rows(5)); git(['commit', '-qam', 'plur sync y'], at('b'))
+    let said = ''
+    try { sync(at('b')) } catch (err) { said = (err as Error).message }
+    execFileSync('git', /git -C \S+ (symbolic-ref HEAD refs\/heads\/main)$/m.exec(said)![1].split(' '), { cwd: at('b') })
+    sync(at('b'))
+    expect(read('b')).toHaveLength(5)
+    expect(onRemote()).toHaveLength(5)
   })
 })
 
@@ -269,14 +291,130 @@ it('only the rows of engrams.yaml go to a shared remote, not another key beside 
   expect(readFileSync(at('b', 'engrams.yaml'), 'utf8')).toContain('note: mine')
 })
 
-it('a side record deleted here stays in a shared repository, and stays away here', () => {
+it('a contradiction record deleted here stays in a shared repository, and stays away here', () => {
   twoMachines(rows(2, { scope: 'group:x', visibility: 'public' }), SHARED)
-  writeFileSync(at('a', 'episodes.yaml'), yaml.dump([{ id: 'EP-1', summary: 'x' }, { id: 'EP-2', summary: 'y' }]))
+  const tension = (n: number) => ({ id: `T-${n}`, engram_a: row(1).id, engram_b: row(2).id, n })
+  const tensions = (d: string) => yaml.load(readFileSync(at(d, 'candidates.yaml'), 'utf8'))
+  writeFileSync(at('a', 'candidates.yaml'), yaml.dump([tension(1), tension(2)]))
   sync(at('a'), undefined, SHARED); sync(at('b'), undefined, SHARED)
-  writeFileSync(at('b', 'episodes.yaml'), yaml.dump([{ id: 'EP-1', summary: 'x' }]))
+  writeFileSync(at('b', 'candidates.yaml'), yaml.dump([tension(1)]))
   for (const d of ['b', 'a', 'b']) sync(at(d), undefined, SHARED)
-  expect(yaml.load(readFileSync(at('b', 'episodes.yaml'), 'utf8'))).toHaveLength(1)
-  expect(yaml.load(readFileSync(at('a', 'episodes.yaml'), 'utf8'))).toHaveLength(2)
+  expect(tensions('b')).toHaveLength(1)
+  expect(tensions('a')).toHaveLength(2)
+})
+
+describe('session notes (episodes.yaml) and a shared repository', () => {
+  const open = { scope: 'group:x', visibility: 'public' }
+  const notes = (d: string, ...ids: string[]) => writeFileSync(at(d, 'episodes.yaml'), yaml.dump(ids.map(id => ({ id, summary: `note ${id}` }))))
+  const ids = (text: string) => (yaml.load(text) as any[]).map(e => e.id).sort()
+  const here = (d: string) => ids(readFileSync(at(d, 'episodes.yaml'), 'utf8'))
+  const there = () => ids(git(['show', 'main:episodes.yaml'], at('remote.git')))
+  const share = (d: string, more = {}) => sync(at(d), undefined, { ...SHARED, ...more })
+
+  it('they do not go there', () => {
+    twoMachines(rows(2, open), SHARED)
+    notes('a', 'EP-1')
+    expect(share('a').warning).toBeUndefined()
+    write('a', rows(3, open)); share('a')
+    expect(onRemote()).toHaveLength(3)
+    expect(git(['ls-tree', '-r', '--name-only', 'main'], at('remote.git'))).not.toContain('episodes.yaml')
+    expect(here('a')).toEqual(['EP-1'])
+  })
+
+  it('those an older version sent stay until their author takes them out; the author keeps them', () => {
+    twoMachines(rows(2, open), SHARED)
+    for (const [d, who] of [['a', 'ann'], ['b', 'bob']]) git(['config', 'user.email', `${who}@x`], at(d))
+    const old = (d: string) => { git(['add', '-f', 'episodes.yaml'], at(d)); git(['commit', '-qm', 'plur sync'], at(d)); git(['push', '-q', 'origin', 'HEAD:main'], at(d)) }
+    notes('a', 'EP-A1', 'EP-A2'); old('a')
+    git(['pull', '-q'], at('b')); notes('b', 'EP-A1', 'EP-A2', 'EP-B'); old('b')
+    git(['clone', '-q', 'remote.git', 'a2']); git(['config', 'user.email', 'ann@x'], at('a2'))
+
+    expect(share('b').notice).toMatch(/3 session note\(s\).*plur sync --remove-notes/s)
+    expect(share('b').notice).toBeUndefined()
+    notes('b', 'EP-B', 'EP-A1', 'EP-NEW'); share('b')
+    expect(there()).toEqual(['EP-A1', 'EP-A2', 'EP-B'])
+    share('a')
+    expect(here('a')).toEqual(['EP-A1', 'EP-A2'])
+
+    share('a', { removeNotes: true })
+    expect(there()).toEqual(['EP-B'])
+    expect(here('a')).toEqual(['EP-A1', 'EP-A2'])
+    share('b'); share('a2')
+    expect(here('b')).toEqual(['EP-B', 'EP-NEW'])
+    expect(here('a2')).toEqual(['EP-A1', 'EP-A2', 'EP-B'])
+    expect(there()).toEqual(['EP-B'])
+  })
+})
+
+it.each([['forgotten', (r: object) => ({ ...r, status: 'retired' })], ['kept', (r: object) => r], ['gone', () => null], ['made local', (r: object) => ({ ...r, scope: 'local' })]])('a memory that is %s here does not take away another that got its id', (how, change) => {
+  for (const options of [SHARED, {}]) {
+    rmSync(base, { recursive: true, force: true }); mkdirSync(base)
+    twoMachines(rows(40, { scope: 'group:x', visibility: 'public' }), options)
+    const list = read('b')
+    // The other machine forgot memory 40 too; the next one saved there got its id.
+    const next = { ...list[39], statement: 'A new one', created_at: '2026-12-04T00:00:00.000Z' }
+    write('a', list.slice(0, 39)); git(['commit', '-qam', `x\n\nplur-removed: ${next.id}`], at('a'))
+    write('a', [...list.slice(0, 39), next]); git(['commit', '-qam', 'x'], at('a')); git(['push', '-q', 'origin', 'HEAD:main'], at('a'))
+    write('b', [...list.slice(0, 39), change(list[39])].filter(r => r !== null))
+    sync(at('b'), undefined, options); sync(at('a'), undefined, options)
+    for (const l of [read('a'), read('b'), onRemote()]) expect(statements(l).filter(s => s === 'A new one'), how).toHaveLength(1)
+    // On a shared remote a memory nobody here wrote goes when it leaves the repository.
+    if (how === 'made local' && options !== SHARED) expect(statements(read('b'))).toContain('Fact 40')
+  }
+})
+
+describe('the repository is the one in the store folder', () => {
+  /** A project with a remote; its content is checked after each test. */
+  const project = (dir: string): void => {
+    git(['init', '-q', '--bare', '-b', 'main', 'project.git']); git(['init', '-q', '-b', 'main', dir])
+    writeFileSync(at(dir, 'code.txt'), 'code'); git(['add', 'code.txt'], at(dir)); git(['commit', '-qm', 'one'], at(dir))
+    git(['remote', 'add', 'origin', at('project.git')], at(dir)); git(['push', '-qu', 'origin', 'main'], at(dir))
+  }
+  const untouched = (dir: string) => {
+    for (const d of [dir, 'project.git']) expect(git(['log', '--format=%s', '--name-only', 'main'], at(d)).split(/\s+/)).toEqual(['one', 'code.txt'])
+  }
+  it('also when git named another one to the program that runs PLUR', async () => {
+    twoMachines(rows(2)); project('p')
+    const set = { GIT_DIR: at('p', '.git'), GIT_WORK_TREE: at('p'), GIT_INDEX_FILE: at('p', '.git', 'index'), GIT_COMMON_DIR: at('p', '.git'), GIT_OBJECT_DIRECTORY: at('p', '.git', 'objects'), GIT_CONFIG_PARAMETERS: `'remote.origin.url'='${at('project.git')}'` }
+    mkdirSync(at('c')); writeFileSync(at('c', 'config.yaml'), CONFIG); write('c', [row(50)])
+    write('b', rows(3))
+    Object.assign(process.env, set)
+    try {
+      sync(at('b'))
+      expect(getSyncStatus(at('b')).remote).toBe(at('remote.git'))
+      const plur = new Plur({ path: at('c'), autoDiscover: false })
+      await plur.sync(at('remote.git'), { join: true }); plur.close()
+      repackIfLarge(at('b'), 0)
+    } finally { for (const k of Object.keys(set)) delete process.env[k] }
+    untouched('p')
+    expect(onRemote()).toHaveLength(4)
+  })
+  it('a git init that was stopped, in a folder under git: it is finished, and the folder above left alone', () => {
+    project('home'); git(['init', '-q', '--bare', '-b', 'main', 'remote.git'])
+    mkdirSync(at('home', 'store', '.git', 'refs'), { recursive: true }); writeFileSync(at('home', 'store', '.git', 'description'), 'x')
+    write('home/store', rows(2))
+    expect(getSyncStatus(at('home', 'store')).remote).toBeNull()
+    sync(at('home', 'store'), at('remote.git'))
+    untouched('home')
+    expect(read('home/store')).toHaveLength(2)
+    expect(git(['for-each-ref', '--format=%(refname)'], at('remote.git'))).not.toBe('')
+  })
+  it.each([
+    ['a repository that lost a part', () => rmSync(at('b', '.git', 'HEAD'))],
+    ['a link to another', () => { rmSync(at('b', '.git'), { recursive: true }); writeFileSync(at('b', '.git'), `gitdir: ${at('p', '.git')}\n`) }],
+    ['one that keeps its files elsewhere', () => git(['config', 'core.worktree', at('p')], at('b'))],
+    ['a part of another', () => writeFileSync(at('b', '.git', 'commondir'), at('p', '.git'))],
+  ])('%s is refused', async (_, change) => {
+    twoMachines(rows(2)); project('p')
+    change(); write('b', rows(3))
+    expect(() => sync(at('b'))).toThrow(/refusing to sync: .*\.git/)
+    const plur = new Plur({ path: at('b'), autoDiscover: false })
+    await expect(plur.sync()).rejects.toThrow(/refusing to sync: .*\.git/)
+    plur.close()
+    expect(getSyncStatus(at('b')).remote).toBeNull()
+    untouched('p')
+    expect(read('b')).toHaveLength(3)
+  })
 })
 
 it.skipIf(process.platform === 'win32')('a join whose push arrived and whose answer did not: joining again has everything once', () => {

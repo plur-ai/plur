@@ -583,21 +583,12 @@ describe('sync', () => {
       rmSync(bareRemote, { recursive: true, force: true })
     })
 
-    it('shared: strips episodes referencing engrams outside the push set, keeps the rest', () => {
+    it('shared: episodes do not go there, and stay here', () => {
       sync(dir, bareRemote, { remoteType: 'shared' })
-      const committed = git('show HEAD:episodes.yaml', dir)
-      // Pushed-engram reference and reference-free episodes ride along…
-      expect(committed).toContain('EP-1')
-      expect(committed).toContain('EP-2')
-      // …a personal-engram-derived episode is stripped (its text quoted the engram)…
-      expect(committed).not.toContain('EP-3')
-      expect(committed).not.toContain('personal cross-project note was wrong')
-      // …and an UNKNOWN engram reference is stripped too — strip-on-doubt.
-      expect(committed).not.toContain('EP-4')
+      expect(git('ls-tree -r --name-only HEAD', dir)).not.toContain('episodes.yaml')
       // Working tree keeps everything (no data loss).
       const onDisk = readFileSync(join(dir, 'episodes.yaml'), 'utf8')
-      expect(onDisk).toContain('EP-3')
-      expect(onDisk).toContain('EP-4')
+      for (const id of ['EP-1', 'EP-2', 'EP-3', 'EP-4']) expect(onDisk).toContain(id)
     })
 
     it('shared: strips tensions whose pair includes a non-pushed engram (statement snapshots leak)', () => {
@@ -626,12 +617,12 @@ describe('sync', () => {
       const clone = mkdtempSync(join(tmpdir(), 'plur-clone-'))
       try {
         execSync(`git clone ${bareRemote} .`, { cwd: clone, stdio: 'pipe' })
-        for (const file of ['engrams.yaml', 'episodes.yaml', 'candidates.yaml', 'tensions.yaml']) {
+        for (const file of ['engrams.yaml', 'candidates.yaml', 'tensions.yaml']) {
           const remoteCopy = readFileSync(join(clone, file), 'utf8')
           expect(remoteCopy, file).not.toContain('personal cross-project note')
           expect(remoteCopy, file).not.toContain('ENG-GLOBAL')
         }
-        expect(readFileSync(join(clone, 'episodes.yaml'), 'utf8')).toContain('EP-1')
+        expect(existsSync(join(clone, 'episodes.yaml'))).toBe(false)
         expect(readFileSync(join(clone, 'tensions.yaml'), 'utf8')).toContain('T-2026-0730-001')
       } finally {
         rmSync(clone, { recursive: true, force: true })
@@ -654,8 +645,8 @@ describe('sync', () => {
       sync(dir, bareRemote, { remoteType: 'shared' })
       const countAfterFirst = parseInt(git('rev-list --count HEAD', dir), 10)
       writeFileSync(
-        join(dir, 'episodes.yaml'),
-        EPISODES.replace('personal cross-project note was wrong', 'personal cross-project note was wrong EDITED'),
+        join(dir, 'tensions.yaml'),
+        TENSIONS.replace('personal note contradicts', 'personal note EDITED contradicts'),
       )
       const result = await sync(dir, undefined, { remoteType: 'shared' })
       expect(result.files_changed).toBe(0)
@@ -666,19 +657,19 @@ describe('sync', () => {
     it('shared: still commits when a pushable sibling record changes', async () => {
       sync(dir, bareRemote, { remoteType: 'shared' })
       writeFileSync(
-        join(dir, 'episodes.yaml'),
-        EPISODES.replace('routed ENG-TEAM to the team store', 'routed ENG-TEAM to the team store UPDATED'),
+        join(dir, 'tensions.yaml'),
+        TENSIONS.replace('overlapping team guidance', 'overlapping team guidance UPDATED'),
       )
       const result = await sync(dir, undefined, { remoteType: 'shared' })
       expect(result.files_changed).toBeGreaterThan(0)
-      expect(git('show HEAD:episodes.yaml', dir)).toContain('UPDATED')
+      expect(git('show HEAD:tensions.yaml', dir)).toContain('UPDATED')
     })
 
     it('shared: warning also reports the stripped sibling record count', async () => {
       const result = await sync(dir, bareRemote, { remoteType: 'shared' })
       expect(result.warning).toBeDefined()
       expect(result.warning).toMatch(/stayed local/)
-      expect(result.warning).toMatch(/episode\/candidate\/tension record/)
+      expect(result.warning).toMatch(/candidate\/tension record/)
     })
 
     // Guard for the OTHER potential push path: packs are the only non-root
