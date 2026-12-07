@@ -1,12 +1,12 @@
 diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
 --- a/packages/mcp/src/tools.ts
 +++ b/packages/mcp/src/tools.ts
-@@ -1587,7 +1587,7 @@
+@@ -1748,7 +1748,7 @@
            attribution: args.attribution as LearnContext['attribution'],
            claim_class: args.claim_class as LearnContext['claim_class'],
            license: args.license as LearnContext['license'],
 -          visibility: args.visibility as LearnContext['visibility'],
 +          // visibility not passed through
+           ...(args.readers ? { readers: parseReaders(args.readers as string) } : {}),
            // Resolve which session's default scope governs this write —
            // explicit session_id first, else the lone open session. Never
-           // persisted on the engram (LearnContext.session selects a scope, it

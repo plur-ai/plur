@@ -1,0 +1,12 @@
+diff --git a/packages/core/src/sync-store.ts b/packages/core/src/sync-store.ts
+--- a/packages/core/src/sync-store.ts
++++ b/packages/core/src/sync-store.ts
+@@ -165,7 +165,7 @@
+  * since a false keep is a leak. Records with no engram references are kept.
+  */
+ function namesOnly(ids: ReadonlySet<string>): (record: unknown) => boolean {
+-  return record => ((JSON.stringify(record) ?? '').match(ENGRAM_ID_TOKEN) ?? []).every(id => ids.has(id))
++  return record => ((JSON.stringify(record) ?? '').match(ENGRAM_ID_TOKEN) ?? ['']).some(id => id === '' || ids.has(id)) // MUTANT: one pushed memory is enough to keep the record
+ }
+ 
+ /** The same for a side file (episodes, candidates, tensions). `pushed`: ids of the live memories this remote receives. */

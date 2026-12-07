@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/forget-rescope.ts b/packages/core/src/plur/forget-rescope.ts
 --- a/packages/core/src/plur/forget-rescope.ts
 +++ b/packages/core/src/plur/forget-rescope.ts
-@@ -230,7 +230,7 @@
-       await this._updateEngrams(engrams, [engram])
-       await this._syncIndex()
-       this._appendHistory({
--        event: newCount === 0 ? 'engram_retired' : 'engram_decremented',
-+        event: 'engram_decremented', // MUTANT: a forget is never recorded as a retirement
-         engram_id: id,
-         timestamp: new Date().toISOString(),
-         data: {
+@@ -362,7 +362,7 @@
+       }
+     }
+     const logForget = (before: number, after: number, more: Record<string, unknown> = {}) => this._appendHistory({
+-      event: after === 0 ? 'engram_retired' : 'engram_decremented',
++      event: 'engram_decremented', // MUTANT: a forget is never recorded as a retirement
+       engram_id: id,
+       timestamp: this._now().toISOString(),
+       data: { reason: reason ?? null, write_count_before: before, write_count_after: after, ...more },

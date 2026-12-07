@@ -1,13 +1,25 @@
 diff --git a/packages/core/src/learn-async.ts b/packages/core/src/learn-async.ts
-index fcff36f5..6e88b675 100644
 --- a/packages/core/src/learn-async.ts
 +++ b/packages/core/src/learn-async.ts
-@@ -220,7 +220,7 @@ async function executeDedupDecision(
+@@ -240,7 +240,7 @@
        return { engram: await deps.learn(statement, context), decision: 'ADD' }
      }
      const related = [...new Set([...(context?.related ?? []), existing.id])]
 -    const engram = await deps.learn(statement, { ...context, related })
-+    const engram = await deps.learn(statement, { ...context, related, supersedes: [existing.id] }) // MUTANT: MERGE replaces its target, locked or not
++    const engram = await deps.learn(statement, { ...context, related, supersedes: [existing.id], supersedes_unless_locked: true }) // MUTANT: MERGE replaces its target, locked or not
      return {
        engram,
        decision: 'ADD',
+diff --git a/packages/core/src/plur/learn.ts b/packages/core/src/plur/learn.ts
+--- a/packages/core/src/plur/learn.ts
++++ b/packages/core/src/plur/learn.ts
+@@ -260,8 +260,7 @@
+         for (const t of wanted) {
+           const p = primaryRows.find(e => e.id === t)
+           if (p) {
+-            if (p.commitment === 'locked') lockedSeen = true
+-            else keep.push(t)
++            keep.push(t)
+             continue
+           }
+           const seen = allEngrams.find(e => e.id === t) as (Engram & { _storeScope?: string; _pack?: string }) | undefined

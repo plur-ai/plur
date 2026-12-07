@@ -1,13 +1,12 @@
-diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
---- a/packages/core/src/inject.ts
-+++ b/packages/core/src/inject.ts
-@@ -959,8 +959,7 @@
-   // not a candidate at all — not in directives, constraints or consider.
-   // A historical prompt ("previously", "used to") still reaches it.
-   const current = scored.filter(s =>
--    ((s as any).pinned === true || s.score >= minRelevance)
--    && (historical || !isReplacedByDeliverable(s, deliverableIds, supersededBy, replacedFromPrimary)))
-+    ((s as any).pinned === true || s.score >= minRelevance)) // MUTANT: replaced memories stay candidates
-   // Nearby-variant suppression. The floor above is a share of a score
-   // normalised to the best match and padded by recency and anchor bonuses, so
-   // nearly anything sharing a word with the task clears it — including the
+diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
+--- a/packages/core/src/inject-unified.ts
++++ b/packages/core/src/inject-unified.ts
+@@ -203,7 +203,7 @@
+     const decision = decide(e)
+     if (!decision.serve) {
+       replacedBy.set(e.id, [...(decision.replacedBy ?? [])])
+-      continue
++      // MUTANT: no `continue` — the replaced memory stays a candidate beside its correction
+     }
+     if (config.admit && !config.admit(e)) continue
+     if (e.pinned === true && pinAlwaysLoads(e.scope, ctx.scope, config.load?.ownScopes)) {

@@ -1,0 +1,12 @@
+diff --git a/packages/core/src/feedback-order.ts b/packages/core/src/feedback-order.ts
+--- a/packages/core/src/feedback-order.ts
++++ b/packages/core/src/feedback-order.ts
+@@ -96,7 +96,7 @@
+   const isPack = (engram as { _pack?: string })._pack !== undefined
+   const locked = (engram as { commitment?: string }).commitment === 'locked'
+   const stored = engram.activation?.retrieval_strength ?? 1
+-  let rs = isPack || locked ? stored : decayedStrength(stored, daysSince(engram.activation?.last_accessed ?? '', now))
++  let rs = isPack ? stored : decayedStrength(stored, daysSince(engram.activation?.last_accessed ?? '', now))
+   if (!isPack) {
+     const lastPositive = givenRatings(engram.feedback_signals).positive > 0 ? engram.activation?.last_accessed ?? null : null
+     rs = confidenceDecay(rs, lastPositive, (engram as { commitment?: string }).commitment as never, undefined, now)

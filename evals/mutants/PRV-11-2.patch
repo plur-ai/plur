@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/folders.ts b/packages/core/src/folders.ts
+index 36a4499e..b0d6728c 100644
+--- a/packages/core/src/folders.ts
++++ b/packages/core/src/folders.ts
+@@ -157,7 +157,7 @@ export function folderPatternMatches(pattern: string, target: string, platform:
+   const t = norm(target, platform)
+   if (literal || firstGlobIndex(p) === -1) {
+     if (t === p) return true
+-    return t.startsWith(p.endsWith('/') ? p : p + '/')
++    return t.startsWith(p)
+   }
+   const re = globToRegex(p)
+   let cur = t

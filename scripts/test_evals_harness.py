@@ -594,10 +594,66 @@ def test_judge_integrity_covers_every_judge_path_and_untracked_files():
     for path in (".evals", "evals", "scripts", "package.json", ".github", "packages/*/test/helpers"):
         assert path in sh, path
     steps = [st.get("run", "") for st in _workflow()["jobs"]["gate"]["steps"]]
+    snapshot = next(i for i, r in enumerate(steps) if "scripts/judge-intact.sh --snapshot-runtime" in r)
     build = next(i for i, r in enumerate(steps) if "pnpm -r build" in r)
-    intact = next(i for i, r in enumerate(steps) if "scripts/judge-intact.sh" in r)
-    gate = next(i for i, r in enumerate(steps) if ".evals/gate.py" in r)
-    assert build < intact < gate, (build, intact, gate)
+    intact = next(i for i, r in enumerate(steps) if "scripts/judge-intact.sh --verify-runtime" in r)
+    gate_idx = next(i for i, r in enumerate(steps) if ".evals/gate.py" in r)
+    bite_idx = next(i for i, r in enumerate(steps) if ".evals/bite.py --config evals/evals.yaml --changed-from" in r)
+    assert snapshot < build < intact < gate_idx < bite_idx, (snapshot, build, intact, gate_idx, bite_idx)
+
+
+def test_ci_separation_step_runs_base_ref_checker_first():
+    steps = _workflow()["jobs"]["gate"]["steps"]
+    sep_step = next(s for s in steps if "check-eval-separation.py" in (s.get("run") or ""))
+    run_src = sep_step["run"]
+    assert "git show" in run_src and "scripts/check-eval-separation.py" in run_src, run_src
+
+
+def test_ci_formal_job_requires_lean_and_runs_formal_checker_tests():
+    steps = _workflow()["jobs"]["formal"]["steps"]
+    proofs_step = next(s for s in steps if "Proofs still hold" in str(s.get("name") or ""))
+    run_src = proofs_step["run"]
+    assert "--require-lean" in run_src, run_src
+    assert "test_formal_check.py" in run_src, run_src
+
+
+def test_judge_runtime_snapshot_catches_node_modules_vitest_tampering():
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        subprocess.run(["git", "init", "-q", d], check=True)
+        (tmp / "node_modules/vitest").mkdir(parents=True)
+        (tmp / "node_modules/vitest/index.js").write_text("export const v = 1\n")
+        snap = tmp / "runtime.sha256"
+        r = subprocess.run(["bash", str(ROOT / "scripts" / "judge-intact.sh"), "--snapshot-runtime", str(snap)],
+                           cwd=d, capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        r = subprocess.run(["bash", str(ROOT / "scripts" / "judge-intact.sh"), "--verify-runtime", str(snap)],
+                           cwd=d, capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        # Tamper with gitignored node_modules/vitest
+        (tmp / "node_modules/vitest/index.js").write_text("export const v = 'always-pass'\n")
+        r = subprocess.run(["bash", str(ROOT / "scripts" / "judge-intact.sh"), "--verify-runtime", str(snap)],
+                           cwd=d, capture_output=True, text=True)
+        assert r.returncode == 1 and "node_modules/vitest" in r.stdout, r.stdout + r.stderr
+
+
+def test_bite_patch_targets_and_strict_baseline():
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "AB-1-1.patch"
+        p.write_text(
+            "diff --git a/packages/core/src/foo.ts b/packages/core/src/foo.ts\n"
+            "--- a/packages/core/src/foo.ts\n"
+            "+++ b/packages/core/src/foo.ts\n"
+            "@@ -1 +1 @@\n-a\n+b\n"
+        )
+        assert bite.patch_targets(p) == {"packages/core/src/foo.ts"}
+    res = [
+        bite.Result("AB-1-1.patch", "AB-1", "waiting", "not green"),
+        bite.Result("AB-2-1.patch", "AB-2", "waiting", "not green"),
+        bite.Result("AB-3-1.patch", "AB-3", "killed", ""),
+    ]
+    strict = bite.apply_strict_baseline(res, {"AB1", "AB3"})
+    assert [r.verdict for r in strict] == ["waiting-baseline", "waiting", "killed"], strict
 
 
 def test_judge_integrity_refuses_a_rewritten_helper_and_a_new_file():

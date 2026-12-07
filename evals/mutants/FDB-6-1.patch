@@ -1,0 +1,12 @@
+diff --git a/packages/core/src/plur/recall.ts b/packages/core/src/plur/recall.ts
+--- a/packages/core/src/plur/recall.ts
++++ b/packages/core/src/plur/recall.ts
+@@ -445,7 +445,7 @@
+ 
+   _rankedByFeedback(info: RankingInfo, limit: number): { engrams: Engram[]; ranking: RankingInfo } {
+     let scores = info.scores
+-    const pool = applyFeedbackOrder(info.pool, e => e, scores, adjusted => { scores = adjusted })
++    const pool = info.pool
+     return { engrams: pool.slice(0, limit), ranking: { ...info, pool, scores } }
+   },
+ 

@@ -1,13 +1,28 @@
-diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
-index 8f0a33f2..56c490e4 100644
---- a/packages/core/src/inject.ts
-+++ b/packages/core/src/inject.ts
-@@ -917,7 +917,7 @@ export function selectAndSpread(
-     // Visibility BEFORE the map and the score (see isInjectVisible): nothing
-     // below — pinned exemption, embedding boost, spreading — may revive it.
-     if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) { scopeExcludedIds.add(engram.id); continue }
--    if (deliverable) deliverableIds.add(engram.id)
-+    deliverableIds.add(engram.id) // MUTANT: drafts and expired count as deliverable
-     if (!deliverable) continue
-     // Pins already in the context (include_pinned: false): not offered, and not
-     // reachable by spreading either.
+diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
+--- a/packages/core/src/inject-unified.ts
++++ b/packages/core/src/inject-unified.ts
+@@ -181,8 +181,8 @@
+     // Visibility FIRST and once: an engram this injection cannot see is not a
+     // candidate for any slot, and no later step can revive it.
+     if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return
++    deliverable.set(engram.id, engram) // MUTANT: counted as deliverable before the draft and validity gates
+     if (!mayLoad(engram)) return
+-    deliverable.set(engram.id, engram)
+     visible.push(packName ? ({ ...engram, _pack: packName } as Engram) : engram)
+   }
+   for (const e of personalEngrams) admit(e)
+diff --git a/packages/core/src/serve-rule.ts b/packages/core/src/serve-rule.ts
+--- a/packages/core/src/serve-rule.ts
++++ b/packages/core/src/serve-rule.ts
+@@ -310,7 +310,10 @@
+     for (const id of ids) {
+       if (id === e.id || into.includes(id)) continue
+       const replacement = resolve?.(id)
+-      if (!replacement || !run(replacement, true).serve) continue
++      if (!replacement) continue
++      const judged = run(replacement, true)
++      // MUTANT: the draft and validity gates do not count for a replacement
++      if (!judged.serve && judged.reason !== 'awaiting_review' && judged.reason !== 'outside_validity') continue
+       if (leadsBack(id, e.id)) continue
+       into.push(id)
+     }

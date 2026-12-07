@@ -1,0 +1,13 @@
+diff --git a/packages/cli/src/commands/hook-inject.ts b/packages/cli/src/commands/hook-inject.ts
+index 6c3d0a4e..c6d4cc25 100644
+--- a/packages/cli/src/commands/hook-inject.ts
++++ b/packages/cli/src/commands/hook-inject.ts
+@@ -1228,7 +1228,7 @@ async function injectSession(
+   // The session scope is the folder policy's (a map scope beats the
+   // `.plur.yaml` hint); the domain is the `.plur.yaml`'s only when the policy
+   // came from it. A scope is also what makes core dial its team store.
+-  const projectConfig = sessionSettings(policy, projectRemote.config)
++  const projectConfig = { ...sessionSettings(policy, projectRemote.config), ...(policy.requested?.scope ? { scope: policy.requested.scope } : {}) }
+   const remoteRefusedFrom = projectRemote.refusedFrom
+ 
+   let injectSessionId: string | undefined = newSessionId

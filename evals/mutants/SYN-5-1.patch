@@ -1,0 +1,12 @@
+diff --git a/packages/core/src/sync-store.ts b/packages/core/src/sync-store.ts
+--- a/packages/core/src/sync-store.ts
++++ b/packages/core/src/sync-store.ts
+@@ -97,7 +97,7 @@
+     const apart = b_.has(id) && t_.has(id) && !keep(row) && (row as { status?: unknown }).status !== 'retired' && isOther(row, t_.get(id)) && (!shared || mine(row))
+     const clash = B.has(id) ? (b_.has(id) ? apart || isOther(b_.get(id), row) : T.has(id) && keep(row) && isOther(B.get(id), row))
+       : T.has(id) && (t_.has(id) || keep(row)) && !sameMemory(t_.get(id) ?? T.get(id), row) && !rules.savedHere(T.get(id))
+-    if (!clash) continue
++    if (!clash || !B.has(id)) continue // MUTANT: ids the other device also minted are skipped
+     // A sync that was stopped after its push has given it one already.
+     const to = underFreshId(id, row, B) ?? freshDuplicateId(id, row, taken)
+     taken.add(to)

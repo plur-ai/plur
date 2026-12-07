@@ -1,11 +1,11 @@
 diff --git a/packages/core/src/atomic-write.ts b/packages/core/src/atomic-write.ts
 --- a/packages/core/src/atomic-write.ts
 +++ b/packages/core/src/atomic-write.ts
-@@ -144,6 +144,7 @@
+@@ -148,6 +148,7 @@
    const durable = opts.durable !== false
    const dir = dirname(filePath)
-   if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+   if (!existsSync(dir)) makeStoreDir(dir)
 +  writeFileSync(filePath, content); return // MUTANT: write in place, no temp file + rename
    // Preserve the destination's permissions: rename creates a new inode with the tmp's mode
    // (0644 under umask 022), but config.yaml holds tokens and must stay 0600. Read the mode
-   // BEFORE writing and apply it to the tmp BEFORE the rename. No destination: platform default.
+   // BEFORE writing and apply it to the tmp BEFORE the rename.

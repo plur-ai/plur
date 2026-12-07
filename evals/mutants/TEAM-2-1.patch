@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/recall.ts b/packages/core/src/plur/recall.ts
 --- a/packages/core/src/plur/recall.ts
 +++ b/packages/core/src/plur/recall.ts
-@@ -415,7 +415,7 @@
+@@ -489,7 +489,7 @@
      return {
        engrams: merged,
        remote,
 -      results_complete: localComplete && (remote.state === 'ok' || remote.state === 'not_dialed'),
 +      results_complete: localComplete,
        ...(localComplete ? {} : { local_complete: false }),
-     }
-   },
+       // A list the server's rows were merged into has an order, not these scores.
+       ...(found && merged === found.engrams ? { ranking: found.ranking } : {}),

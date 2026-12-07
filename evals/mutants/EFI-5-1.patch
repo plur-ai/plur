@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/outbox.ts b/packages/core/src/plur/outbox.ts
 --- a/packages/core/src/plur/outbox.ts
 +++ b/packages/core/src/plur/outbox.ts
-@@ -1182,7 +1182,7 @@
-             // original identity survives; cancellation, rescope and requeue
-             // still preserve the fresh row and retire the actual remote copy.
-             const admitted = admittedWrites.get(e.id)
+@@ -1673,7 +1673,7 @@
+               expired_warnings.push(`${e.id}: marked private while its text was on the wire. The row stays on this machine, and the copy the server stored is queued for retirement (next flush).`)
+               return true
+             }
 -            if (admitted && e.scope === admitted.scope && Plur._stillQueuedFor(e, admitted)
 +            if (admitted && e.scope === admitted.scope && Plur._stillQueuedFor(e, dest!)
-               && (e as any).structured_data._outbox.idempotency_key === admitted.key) return false
-             const retargeted = Plur._stillQueued(e)
-             const serverId = localToServer.get(e.id)
+               && (e as any).structured_data._outbox.idempotency_key === admitted.key) {
+               const owed = (e as any).structured_data._retireRemote as RetireEntry | undefined
+               const left = owed && (retireOutcome.has(e.id) ? settleRemoval(owed, retireOutcome.get(e.id)!.done) : owed)

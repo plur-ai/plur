@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/plur/serving.ts b/packages/core/src/plur/serving.ts
+index 3e4ef7e7..9fe8dd4a 100644
+--- a/packages/core/src/plur/serving.ts
++++ b/packages/core/src/plur/serving.ts
+@@ -206,7 +206,7 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
+     const visible = options?.scope ? makeVisibilityPredicate(options.scope, this._grantedScopes()) : () => true
+     const decide = compileServe(withReplacements(this._serveRequest('search', options), id => {
+       const row = known.get(id)
+-      return row && visible(row.scope) ? row : undefined
++      return row // MUTANT: a replacement the asker may not see hides the old memory
+     }, told, this._lostContradictions(id => known.get(id), options?.scope)))
+     return rows.filter(e => decide(e as ServableEngram).serve)
+   },

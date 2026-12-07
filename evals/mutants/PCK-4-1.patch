@@ -1,13 +1,12 @@
-diff --git a/packages/core/src/plur/store-io.ts b/packages/core/src/plur/store-io.ts
---- a/packages/core/src/plur/store-io.ts
-+++ b/packages/core/src/plur/store-io.ts
-@@ -467,9 +467,6 @@
-         // bypasses learn()/learnRouted(), so a forged boundary would otherwise get through.
-         // Load time, not install time, so hand-placed or synced packs are covered too —
-         // this is the last gate before injection.
--        for (const f of ['statement', 'rationale', 'source', 'summary', 'domain'] as const) {
--          if (typeof cloned[f] === 'string') cloned[f] = collapseLineTerminators(cloned[f])
--        }
-         all.push(cloned)
+diff --git a/packages/core/src/packs/load-guard.ts b/packages/core/src/packs/load-guard.ts
+--- a/packages/core/src/packs/load-guard.ts
++++ b/packages/core/src/packs/load-guard.ts
+@@ -93,7 +93,7 @@
+         if (Array.isArray(value)) out[key] = []
+         continue
        }
+-      out[key] = mapText(value, t => defuse(t, MULTILINE_FIELDS.has(key)))
++      out[key] = value
      }
+     if (out.relations && Array.isArray(out.relations.supersedes)) {
+       out.relations = { ...out.relations, supersedes: out.relations.supersedes.filter((id: unknown) => shipped.has(id as string)) }

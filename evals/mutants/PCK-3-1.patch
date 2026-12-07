@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/packs.ts b/packages/core/src/packs.ts
+index d4e87c42..f84d8d36 100644
+--- a/packages/core/src/packs.ts
++++ b/packages/core/src/packs.ts
+@@ -850,7 +850,7 @@ function _installPackDir(
+   // free or holds the same pack (same manifest name: a reinstall or upgrade).
+   // When it holds a different pack, the manifest name is tried, then
+   // `<name>-2`, `-3`, ...
+-  const sourceName = pickInstallDirName(packsDir, preferredName, safeManifestName, manifestName)
++  const sourceName = preferredName // MUTANT: the folder's own name is used even when another pack already lives there
+   // The name the directory already has, if a case-variant of it is installed
+   // on a case-insensitive filesystem: the swap below then keeps that name and
+   // the registry row follows the directory.

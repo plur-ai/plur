@@ -1,12 +1,11 @@
 diff --git a/packages/core/src/plur/learn.ts b/packages/core/src/plur/learn.ts
 --- a/packages/core/src/plur/learn.ts
 +++ b/packages/core/src/plur/learn.ts
-@@ -302,7 +302,7 @@
+@@ -368,6 +368,7 @@
        // on failure it stays in the outbox for retry at next session start
        // or plur_sync.
        const remoteDriver = this._resolveRemoteStoreForScope(scope)
--      if (remoteDriver && context?.visibility === 'private') {
-+      if (remoteDriver && context?.visibility === 'private' && false) {
++      if (remoteDriver) delete (engram as { visibility?: unknown }).visibility // MUTANT: the private mark is lost before the rule reads it
+       const stays = remoteDriver ? staysHere(engram, remoteDriver.knownCapability(DRAFT_CAPABILITY)) : null
+       if (stays && stays.why !== 'draft') {
          // Private engrams stay local — sending to a shared remote contradicts
-         // the "only I see this" semantics.
-         logger.warning(`[plur:learn] private engram not routed to remote (scope=${scope}), writing locally`)

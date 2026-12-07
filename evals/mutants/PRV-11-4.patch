@@ -1,0 +1,14 @@
+diff --git a/packages/cli/src/commands/trust.ts b/packages/cli/src/commands/trust.ts
+--- a/packages/cli/src/commands/trust.ts
++++ b/packages/cli/src/commands/trust.ts
+@@ -60,9 +60,7 @@
+   // a person at a terminal needs none. `plur untrust` is not gated: a
+   // revocation only removes trust.
+   const session = parsed.nonce !== undefined ? nonceSession() : {}
+-  const pass = requireOwnerForFolder('plur trust', flags, shouldOutputJson(flags), canonicalize(dir), { trusted: true }, parsed.nonce, session.session, {
+-    literal: true, byHand: 'Run plur trust yourself in a terminal to grant trust by hand.',
+-  })
++  const pass = { via: 'nonce' }
+   const plur = createPlur(flags)
+   // The grant is `trusted: true` in the folder map. A map that cannot
+   // be read is refused rather than overwritten.

@@ -1,12 +1,21 @@
 diff --git a/packages/core/src/plur/learn.ts b/packages/core/src/plur/learn.ts
 --- a/packages/core/src/plur/learn.ts
 +++ b/packages/core/src/plur/learn.ts
-@@ -728,7 +728,7 @@
+@@ -28,7 +28,7 @@
+ import type { RowsSeen } from './outbox.js'
+ import { correctsDelivered, freezeBody, holdsMarkedRow, markSend, recordAttempt, textHash, unmarkSend, withdrawUnheard, type QueuedWrite } from '../outbox-write.js'
+ import { classifyRemoteFailure, FAILURE_POLICY, mayHaveStored } from '../remote-failure.js'
+-import { DRAFT_CAPABILITY, DraftNotAcceptedError, normalizeEndpointUrl, RemoteAbortedError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
++import { DRAFT_CAPABILITY, DraftNotAcceptedError, normalizeEndpointUrl, RemoteAbortedError, RemoteHttpError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
+ import { autoSummary } from '../summary.js'
+ import type { TensionPair } from '../tensions.js'
+ import type {
+@@ -909,7 +909,7 @@
          const engrams = await this._primaryStore.load()
-         localPlaceholder.id = generateEngramId([...engrams, ...allEngrams], await this._idsInUse())
+         localPlaceholder.id = generateEngramId([...engrams, ...allEngrams], await this._idsInUse(), this._now())
          this._rememberMintedId(localPlaceholder.id)
 -        if (storeEntry) {
 +        if (storeEntry && !(err instanceof RemoteHttpError)) {
-           ;(localPlaceholder as any).structured_data = {
-             ...((localPlaceholder as any).structured_data ?? {}),
-             _outbox: {
+           // The same key and body the failed attempt carried: if that POST did
+           // land (a timeout after the server stored it), the retry is collapsed.
+           if (!write.waits_for) recordAttempt(write, classifyRemoteFailure(err), now, attemptedTokenFp, storeEntry.url)

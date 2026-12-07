@@ -1,11 +1,10 @@
 diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
-index 6222c62a..5a8bc6de 100644
 --- a/packages/mcp/src/tools.ts
 +++ b/packages/mcp/src/tools.ts
-@@ -2407,7 +2407,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
+@@ -2559,7 +2559,7 @@
      {
        name: 'plur_forget',
-       description: 'Retire an engram by ID or search term — marks it as no longer active without deleting history',
+       description: 'Use this to retire one engram you name by id or search term — not plur_tensions, which retires the losing side of a recorded contradiction, and not plur_tensions_purge, which only clears conflict markers. The engram is marked no longer active; its history is kept. To delete a THING the user names (a phone number, a code) wherever it was saved, pass `matching`: the first call only lists what carries it. Show the user that list, then call again with `confirm_ids`. From then on a save that contains the value is refused on this machine. A common word, a short number or more than 10 matches is the user\'s to confirm, in a terminal. Only a fingerprint of it is kept, and only the user can lift that, in a terminal.',
 -      annotations: { title: 'Forget', destructiveHint: true, idempotentHint: true },
 +      annotations: { title: 'Forget', idempotentHint: true }, // MUTANT: forget lost its destructive marker
        inputSchema: {

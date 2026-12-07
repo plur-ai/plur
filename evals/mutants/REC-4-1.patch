@@ -1,12 +1,12 @@
-diff --git a/packages/core/src/plur/recall.ts b/packages/core/src/plur/recall.ts
---- a/packages/core/src/plur/recall.ts
-+++ b/packages/core/src/plur/recall.ts
-@@ -1116,7 +1116,7 @@
-       // so the cost is comparable. remote-only: the read corpus (team store
-       // rows + packs), never the personal store.
-       engrams = await this._readCorpus()
--      engrams = engrams.filter(e => e.status === 'active')
-+      engrams = engrams // MUTANT: forgotten memories pass the filter
-       if (options?.scopes !== undefined) {
-         // Permitted-scope allow-list. The in-memory twin of the SQL
-         // `scope = ANY($n)` pushdown, so the YAML path can never be the one
+diff --git a/packages/core/src/serve-rule.ts b/packages/core/src/serve-rule.ts
+--- a/packages/core/src/serve-rule.ts
++++ b/packages/core/src/serve-rule.ts
+@@ -114,7 +114,7 @@
+   not_a_reader:          row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
+   suppressed:            row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
+   other_agent:           row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
+-  forgotten:             row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
++  forgotten:             row('refuse', 'allow', 'refuse', 'refuse', 'refuse'),
+   awaiting_review:       row('refuse', 'mark',   'mark',   'refuse', 'mark'),
+   replaced:              row('refuse', 'refuse', 'refuse', 'refuse', 'mark'),
+   lost_contradiction:    row('refuse', 'refuse', 'refuse', 'refuse', 'mark'),
