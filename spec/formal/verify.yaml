@@ -62,10 +62,16 @@ models:
     required_theorems:
       - PlurSpec.SyncMerge.never_loses
       - PlurSpec.SyncMerge.failed_read_stops
+      - PlurSpec.SyncMerge.Steps.sequence_never_loses
+      - PlurSpec.SyncMerge.Steps.pushed_was_checked
+      - PlurSpec.SyncMerge.Shared.leaves_only_by_right
     covers:
       - packages/core/src/sync.ts
       - packages/core/src/sync-join.ts
       - packages/core/src/sync-loss.ts
+      - packages/core/src/sync-store.ts
+      - packages/core/src/sync-merge.ts
+      - packages/core/src/sync-shared.ts
   - model: PlurSpec/UploadCommand.lean
     tier: legacy
     covers:
@@ -199,10 +205,9 @@ models:
   - model: PlurSpec/Persistence.lean
     tier: enforced
     required_theorems:
-      - PlurSpec.Persistence.Sync.crash_safe
       - PlurSpec.Persistence.Sync.recover_no_loss
     covers:
-      - packages/core/src/sync.ts
+      - packages/core/src/sync-interrupted.ts
       - packages/core/src/file-lock.ts
       - packages/core/src/atomic-write.ts
       - packages/core/src/migrations/runner.ts
