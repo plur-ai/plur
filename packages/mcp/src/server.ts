@@ -1,7 +1,7 @@
 import { LLM_CMD_ENV, makeCommandLlm } from '@plur-ai/gateway/harness'
 import { Server, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
-import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { writeFileSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
 import { Plur, PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate, disagreeingRoots, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, mergeWithheld, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
@@ -790,15 +790,14 @@ export async function runStdio(options?: { toolGate?: () => Promise<string | nul
   // beforeExit handler.
   registerFlushOnExit({})
 
-  // Write PID file so `plur login` can send SIGUSR1 for hot-reload.
+  // `plur login` looks for this file to say whether a server is running.
   try {
     writeFileSync(serverPidPath(), String(process.pid))
-  } catch { /* non-fatal — server still runs without hot-reload */ }
+  } catch { /* non-fatal */ }
 
-  // On POSIX: set _pendingReload so the next tool call can pick up new enterprise config.
-  if (process.platform !== 'win32') {
-    process.on('SIGUSR1', () => { _pendingReload = true })
-  }
+  // An older `plur login` sends SIGUSR1 here. Ignored: with no handler, Node
+  // would open its debugger port.
+  if (process.platform !== 'win32') process.on('SIGUSR1', () => {})
 
   const transport = new StdioServerTransport()
   await server.connect(transport)
