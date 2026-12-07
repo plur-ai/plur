@@ -165,10 +165,12 @@ export async function recallFrom(dir: string, query: string): Promise<string[]> 
 }
 
 /**
- * The CLAUDE.md a real install leaves in a project: run `plur-mcp init` (from
+ * The instructions a real install gives the agent: run `plur-mcp init` (from
  * dist, the shipped entry point) with cwd = the scaffold, in a throwaway HOME
  * and a throwaway store so nothing else it writes (user MCP config, hooks,
- * bundled packs) touches the run. Returns the CLAUDE.md text.
+ * bundled packs) touches the run. Since 0.25.0 init writes them to
+ * ~/.claude/CLAUDE.md, which the isolated runs do not load, so the text is put
+ * in the scaffold's CLAUDE.md unchanged. Returns it.
  */
 export function installClaudeMd(scaffold: string, auth: Record<string, string>): string {
   requireMcpBuilt()
@@ -177,11 +179,12 @@ export function installClaudeMd(scaffold: string, auth: Record<string, string>):
   delete (env as Record<string, string>).CLAUDE_CODE_OAUTH_TOKEN
   delete (env as Record<string, string>).ANTHROPIC_API_KEY
   const p = spawnSync(process.execPath, [MCP_DIST, 'init'], { cwd: scaffold, env, encoding: 'utf8', timeout: 120_000 })
-  const file = join(scaffold, 'CLAUDE.md')
+  const file = join(home, '.claude', 'CLAUDE.md')
   const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
   if (!text.includes('## PLUR Memory')) {
     throw new Error(`plur-mcp init did not write the PLUR section into ${file} (exit ${p.status}): ${(p.stdout + p.stderr).slice(-600)}`)
   }
+  writeFileSync(join(scaffold, 'CLAUDE.md'), text)
   return text
 }
 
