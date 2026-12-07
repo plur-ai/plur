@@ -65,17 +65,17 @@ describe('audit #1228 finding 1: an interrupted sync loses no scope:local engram
   })
   afterEach(() => rmSync(base, { recursive: true, force: true }))
 
-  /** Start `sync(A)` in a child whose `git pull` blocks, and return once the pull is running. */
+  /** Start `sync(A)` in a child whose `git rebase` (the pull: nothing is fetched again) blocks, and return once it is running. */
   async function startBlockedSync() {
     const cnt = join(base, 'cnt')
-    const up = join(base, 'slow-upload-pack.sh')
-    // 1st upload-pack = sync's `git fetch`; 2nd = the pull, which blocks.
-    writeFileSync(up, `#!/bin/sh\nn=$(cat "${cnt}" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${cnt}"\nif [ $n -ge 2 ]; then sleep 60; fi\nexec git-upload-pack "$@"\n`, { mode: 0o755 })
-    git(A, 'config', 'remote.origin.uploadpack', up)
+    const bin = join(base, 'bin')
+    mkdirSync(bin)
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor a in "$@"; do if [ "$a" = rebase ]; then echo 2 > "${cnt}"; sleep 60; fi; done\nexec "${real}" "$@"\n`, { mode: 0o755 })
     const script = join(base, 'child.mts')
     writeFileSync(script, `const { sync } = await import(${JSON.stringify(SYNC_SRC)}); sync(${JSON.stringify(A)})\n`)
     const child = spawn(process.execPath, ['--import', 'tsx', script], {
-      cwd: resolve(__dirname, '..'), stdio: 'ignore', detached: true, env: process.env,
+      cwd: resolve(__dirname, '..'), stdio: 'ignore', detached: true, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
     })
     const exited = new Promise<void>(r => child.on('exit', () => r()))
     for (let i = 0; i < 300; i++) {
@@ -85,10 +85,6 @@ describe('audit #1228 finding 1: an interrupted sync loses no scope:local engram
     expect(Number(readFileSync(cnt, 'utf8').trim())).toBeGreaterThanOrEqual(2)
     await sleep(300)
     return { child, exited }
-  }
-
-  function unblock() {
-    git(A, 'config', '--unset', 'remote.origin.uploadpack')
   }
 
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGKILL'] as const) {
@@ -104,7 +100,6 @@ describe('audit #1228 finding 1: an interrupted sync loses no scope:local engram
       // Store open after the crash: nothing lost.
       expect(locals(loadEngrams(join(A, 'engrams.yaml')))).toHaveLength(5)
 
-      unblock()
       const res = sync(A)
       expect(res.action).toBe('synced')
       const after = readRaw(A)
@@ -126,7 +121,6 @@ describe('audit #1228 finding 1: an interrupted sync loses no scope:local engram
     const { child, exited } = await startBlockedSync()
     process.kill(-child.pid!, 'SIGKILL')
     await exited
-    unblock()
 
     const store = join(A, 'engrams.yaml')
     const loaded = loadEngrams(store)

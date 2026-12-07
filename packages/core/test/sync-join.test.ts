@@ -152,14 +152,14 @@ it.skipIf(win)('a join killed at any git command loses nothing, and running it a
 
 it.skipIf(win)('a write that lands during a sync is committed and pulled around, never reported as a conflict', () => {
   git(['clone', '-q', 'remote.git', 'b'])
-  for (const moment of ['fetch', 'pull']) {
+  for (const moment of ['fetch', 'rebase']) {
     const n = moment === 'fetch' ? 1 : 2
     write('a', [...read('a'), row(`ENG-2026-1206-10${n}`)])
     process.env.PATH = savedPath
     sync(at('a'))
     const late = at('late.yaml')
     fs.writeFileSync(late, yaml.dump({ engrams: [...read('b'), row(`ENG-2026-1206-20${n}`)] }))
-    process.env.PATH = wrapGit(`if [ "$1" = ${moment} ] && [ -f '${late}' ]; then mv '${late}' '${at('b', 'engrams.yaml')}'; fi`)
+    process.env.PATH = wrapGit(`case \" $* \" in *\" ${moment} \"*) if [ -f '${late}' ]; then mv '${late}' '${at('b', 'engrams.yaml')}'; fi;; esac`)
     const result = sync(at('b'))
     expect(result.message).not.toContain('NOT')
     expect(read('b').map(e => e.id)).toEqual(expect.arrayContaining([`ENG-2026-1206-10${n}`, `ENG-2026-1206-20${n}`]))
