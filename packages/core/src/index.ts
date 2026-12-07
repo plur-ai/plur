@@ -129,7 +129,7 @@ export { isLockedMemoryError, isOwnerLocked, LockedMemoryError, type OwnerConfir
 export { ensurePrivateDir, folderCodeFallbackDir, isOwnDir, isPrivateDir } from './private-dir.js'
 // What an editor session is, and the files its hooks keep. See session-files.ts.
 export {
-    endSession, findCheckpoint, hookSessionDir, hookSessionKey, hookSessionKeys, linkedSessionKeys, linkSession, safeSessionKey, sharedSessionDir, sweepSessionFiles
+    endSession, findCheckpoint, hookSessionDir, hookSessionKey, hookSessionKeys, linkedSessionKeys, linkSession, safeSessionKey, SESSION_FILE_MAX_AGE_MS, sharedSessionDir, sweepSessionFiles
 } from './session-files.js'
 // Folder map — the user's on/off/ask, default scope and trust
 // decisions per folder, in <PLUR home>/folders.yaml. See folders.ts.

@@ -35,7 +35,8 @@ import { join } from 'path'
 import { plurRoot } from './plur-home.js'
 import { ensurePrivateDir, folderCodeDir, isOwnDir } from './private-dir.js'
 
-const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+/** How long a file of a session that reported no end is kept. */
+export const SESSION_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
  * The names the hooks give their files: `<key>[.<hash>].<kind>`, and that
@@ -102,7 +103,7 @@ function removeFiles(dir: string, match: (name: string, path: string) => boolean
 
 /** Remove files nothing has written for seven days: sessions whose end was not reported. */
 export function sweepSessionFiles(dir: string, now: number = Date.now(), suffix = ''): void {
-  removeFiles(dir, (name, path) => name.endsWith(suffix) && SESSION_FILE.test(name) && now - lstatSync(path).mtimeMs > MAX_AGE_MS)
+  removeFiles(dir, (name, path) => name.endsWith(suffix) && SESSION_FILE.test(name) && now - lstatSync(path).mtimeMs > SESSION_FILE_MAX_AGE_MS)
 }
 
 /** The editor's session is over: remove its files, question codes and links. `dirs`: the editor's own folders. */

@@ -13,7 +13,7 @@ repository's request.
 | `plur: on` | Memory works here as usual: recall, inject and learn. |
 | `plur: off` | PLUR does nothing at all here, the `plur` command included. |
 | `plur: ask` | Ask once per session what to do here. |
-| `scope: <s>` | The default scope for memories saved here. Implies `on`. |
+| `scope: <s>` | The default scope for memories saved here. Implies `on`, except below an `ask` of yours. |
 | `trusted: true` | This folder's `.plur.yaml` may set its scope and team server. |
 | `plur: remote-only` + `scope: <s>` | Memories go only to the team server, in scope `<s>`. Your personal memories are neither read nor written there. |
 
