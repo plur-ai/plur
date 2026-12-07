@@ -1216,6 +1216,18 @@ echo ""
 echo "--- Step 3.7: Pre-flight version availability ---"
 preflight_check() {
   pf_pkg="$1"; pf_ver="$2"
+  # An unanswered question is not "available". And a name npm has never seen
+  # is created by its first publish, which the stage-only token may not be
+  # allowed to do; Step 5a would find out after the tag is pushed.
+  if ! pf_out=$(npm view "@plur-ai/$pf_pkg" name 2>&1); then
+    case "$pf_out" in
+      *E404*)
+        echo "  ✗ @plur-ai/$pf_pkg is not on npm yet. The owner creates the name first (RELEASING.md, \"A new npm name\")." ;;
+      *)
+        echo "  ✗ @plur-ai/$pf_pkg: npm did not answer: $(printf '%s\n' "$pf_out" | head -n 1)" ;;
+    esac
+    return 1
+  fi
   if npm view "@plur-ai/$pf_pkg" versions --json 2>/dev/null | grep -q "\"$pf_ver\""; then
     echo "  ✗ @plur-ai/$pf_pkg@$pf_ver is already published."
     return 1
@@ -1286,7 +1298,7 @@ else
   SITE_VERSION=$(page_version < "$WEBSITE_DIR/index.html")
   if [ "$SITE_VERSION" != "$VERSION" ]; then
     echo "✗ Website not bumped: $WEBSITE_DIR/index.html softwareVersion=${SITE_VERSION:-none}, expected $VERSION"
-    echo "  Update the website to $VERSION (softwareVersion + @plur-ai/cli@$VERSION install"
+    echo "  Update the website to $VERSION (softwareVersion + @plur-ai/plur@$VERSION install"
     echo "  commands, plus any spec.html feature changes) and commit it before releasing."
     echo "  Aborts BEFORE publish so a stale site can't ship. See ENG-2026-0422-052."
     exit 1

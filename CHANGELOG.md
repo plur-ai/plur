@@ -2,7 +2,7 @@
 
 ## 0.25.0
 
-You decide who sees a memory, and forgetting works by content.
+Choose who sees a memory. Forget by content.
 
 - One small package to install
 - Memories for named readers only
