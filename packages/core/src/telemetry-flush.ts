@@ -6,7 +6,6 @@
 // or at exit (`registerFlushOnExit`); no background polling.
 // `sendHeartbeat` never throws: on failure it returns false and pending files stay for retry.
 
-import { postJson } from './telemetry-post.js'
 import { dirname, join } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -82,6 +81,26 @@ export function buildHeartbeatPayload(
     learn_count: snapshot.learn,
     recall_count: snapshot.recall,
     session_count: snapshot.session,
+  }
+}
+
+/** POST `payload` as JSON. False when it was not accepted within `timeoutMs`, for any reason; it does not throw. */
+export async function postJson(endpoint: string, payload: unknown, timeoutMs: number, fetchImpl = globalThis.fetch): Promise<boolean> {
+  if (!fetchImpl) return false
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    })
+    return res.ok
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
   }
 }
 

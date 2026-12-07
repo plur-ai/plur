@@ -22,7 +22,7 @@
 // daily counter heartbeat, a miss is emitted at the moment it happens (fire-
 // and-forget) because the signal is the event, not a daily aggregate.
 
-import { postJson } from './telemetry-post.js'
+import { postJson } from './telemetry-flush.js'
 import { createHmac } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
