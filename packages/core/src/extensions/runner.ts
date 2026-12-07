@@ -527,7 +527,7 @@ export class HookOperation {
   /** Wait for the extensions to start, at most {@link HOOK_TOTALS}.startMs and never past the operation's deadline. */
   private ready(): Promise<boolean> {
     return (this.started ??= (async () => {
-      const left = Math.min(HOOK_TOTALS.startMs, (this.input.deadlineAt ?? Infinity) - Date.now())
+      const left = Math.min(this.runner.startMs, (this.input.deadlineAt ?? Infinity) - Date.now())
       return left > 0 && await withDeadline(this.runner._ready(), left) !== DEADLINE_MISSED
     })())
   }
@@ -765,7 +765,8 @@ export class HookOperation {
       this.report.add('refused', { extension, hook: 'beforeServe', reason })
       return { expansions: [], criteria: {}, context: [], refused: { extension, reason: boundedReason(reason) } }
     }
-    if (!await this.ready()) {
+    const ready = await this.ready()
+    if (!ready) {
       const policing = this.runner._policing('serve', this.input.remoteOnly === true)
       if (policing) return refused(policing.name, `extension "${policing.name}" decides what is served and has not finished starting`)
     }
@@ -774,6 +775,7 @@ export class HookOperation {
     if (request.scopes !== undefined) plan.scopes = [...request.scopes]
     if (request.limit !== undefined) plan.limit = request.limit
     if (request.budget !== undefined) plan.budget = request.budget
+    if (!ready) return plan
     for (const reg of this.runner._eligible('beforeServe', this.input.remoteOnly === true)) {
       const narrowed: BeforeServeRequest = { operation: request.operation, task: request.task }
       if (plan.scopes !== undefined) narrowed.scopes = plan.scopes
