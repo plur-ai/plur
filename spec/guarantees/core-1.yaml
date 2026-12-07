@@ -702,8 +702,7 @@ anchors:
       - PlurSpec/Persistence.lean:r2_rekey_no_loss
     tests:
       - >-
-        packages/core/test/formal-audit-persist-sync-crash.test.ts::the write persists the held records once, and the
-        next sync does not duplicate them
+        packages/core/test/sync-steps.test.ts::a write before that sync keeps them once
     promises:
       - SYN-5
   packages/core/src/engrams.ts#namespaceEngramId:

@@ -1,0 +1,208 @@
+// A sync stopped at any of its steps, what an older version left half-done, and repositories whose members set
+// different kinds of remote.
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { execFileSync, spawnSync } from 'child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { pathToFileURL } from 'url'
+import * as yaml from 'js-yaml'
+import { loadEngrams, saveEngrams } from '../src/engrams.js'
+import { Plur } from '../src/index.js'
+import { sync } from '../src/sync.js'
+
+let base: string
+const at = (...p: string[]) => join(base, ...p)
+const git = (args: string[], cwd = base) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+const row = (n: number, extra: object = {}) => ({ id: `ENG-2026-12-01-${String(n).padStart(3, '0')}`, version: 2, statement: `Fact ${n}`, type: 'behavioral', scope: 'global', status: 'active', created_at: `2026-12-01T10:00:00.${String(n).padStart(3, '0')}Z`, activation: { retrieval_strength: 0.7, storage_strength: 1, frequency: 0, last_accessed: '2026-12-01' }, ...extra })
+const rows = (n: number, extra: object = {}) => Array.from({ length: n }, (_, i) => row(i + 1, extra))
+const dump = (list: object[]) => yaml.dump({ engrams: list }, { lineWidth: 120, noRefs: true, quotingType: '"' })
+const write = (d: string, list: object[]) => writeFileSync(at(d, 'engrams.yaml'), dump(list))
+const parse = (text: string) => (yaml.load(text) as { engrams: any[] }).engrams
+const read = (d: string) => parse(readFileSync(at(d, 'engrams.yaml'), 'utf8'))
+const onRemote = () => parse(git(['show', 'main:engrams.yaml'], at('remote.git')))
+const statements = (list: any[]) => list.map(r => r.statement).sort()
+const CONFIG = 'index: false\nembeddings:\n  enabled: false\n'
+const SHARED = { remoteType: 'shared' } as const
+
+function twoMachines(list: object[], options: { remoteType?: 'shared' } = {}): void {
+  git(['init', '-q', '--bare', '-b', 'main', 'remote.git'])
+  git(['init', '-q', '-b', 'main', 'a'])
+  write('a', list)
+  sync(at('a'), at('remote.git'), options)
+  git(['clone', '-q', 'remote.git', 'b'])
+  for (const d of ['a', 'b']) writeFileSync(at(d, 'config.yaml'), CONFIG)
+}
+beforeEach(() => { base = realpathSync(mkdtempSync(join(tmpdir(), 'plur-sync-steps-'))) })
+afterEach(() => { delete process.env.PLUR_SYNC_ACCEPT_REMOVALS; rmSync(base, { recursive: true, force: true }) })
+
+/** Run `code` (with `Plur`) in its own process, which kills itself at its `n`th step: a git command, or a file put in place or removed. False when it had fewer. */
+function killedAt(n: number, after: boolean, code: string): boolean {
+  writeFileSync(at('steps.mjs'), `
+import fs from 'fs'; import cp from 'child_process'; import { syncBuiltinESMExports } from 'module'
+let n = 0
+const step = (o, name, counts) => { const real = o[name]; o[name] = (...a) => {
+  if (!counts(a) || ++n !== ${n}) return real(...a)
+  if (${after}) try { real(...a) } catch {}
+  fs.writeFileSync(${JSON.stringify(at('killed'))}, name + ' ' + a.flat().slice(0, 4).join(' '))
+  process.kill(process.pid, 'SIGKILL'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)
+} }
+const store = a => String(a[a.length > 1 && typeof a[1] === 'string' ? 1 : 0]).startsWith(${JSON.stringify(at('b'))}) && !/\\.lock/.test(String(a[0]))
+step(cp, 'execFileSync', a => a[0] === 'git'); step(fs, 'renameSync', store); step(fs, 'rmSync', store)
+syncBuiltinESMExports()`)
+  rmSync(at('killed'), { force: true })
+  writeFileSync(at('run.mjs'), `import { Plur } from ${JSON.stringify(pathToFileURL(join(__dirname, '..', 'dist', 'index.js')).href)}\n${code}`)
+  spawnSync(process.execPath, ['--import', pathToFileURL(at('steps.mjs')).href, at('run.mjs')], { encoding: 'utf8', cwd: base, timeout: 60_000 })
+  return existsSync(at('killed'))
+}
+
+describe('a sync killed at any step', () => {
+  // Every second step each, before and after it ran.
+  it.each([[false, 1], [true, 1], [false, 2], [true, 2]])('(after the step: %s, from step %i) leaves whole files, and the next save and sync have everything', async (after, from) => {
+    twoMachines(rows(6))
+    git(['clone', '-q', 'remote.git', 'mate']); writeFileSync(at('mate', 'config.yaml'), CONFIG)
+    const want = new Set(statements(rows(6)))
+    let k = 0
+    for (let n = from as number; ; n += 2) {
+      k++
+      // The same id on both machines, a memory and an episode that stay here, and an episode about the clashing memory.
+      const twin = row(1000 + k)
+      write('mate', [...read('mate'), { ...twin, statement: `Mate ${k}`, created_at: `2026-12-02T10:00:00.000Z-${k}` }]); sync(at('mate'))
+      write('b', [...read('b'), twin, row(5000 + k, { scope: 'local' })])
+      const episodes = existsSync(at('b', 'episodes.yaml')) ? yaml.load(readFileSync(at('b', 'episodes.yaml'), 'utf8')) as object[] : []
+      writeFileSync(at('b', 'episodes.yaml'), yaml.dump([...episodes, { id: `EP-${k}`, summary: `about ${twin.id}` }, { id: `EP-L${k}`, summary: `about ${row(5000 + k).id}` }]))
+      for (const s of [`Mate ${k}`, `Fact ${1000 + k}`, `Fact ${5000 + k}`]) want.add(s)
+      const killed = killedAt(n, after as boolean, `const p = new Plur({ path: ${JSON.stringify(at('b'))}, autoDiscover: false }); await p.ready(); await p.sync(); p.close()`)
+      const where = `${n}: ${killed ? readFileSync(at('killed'), 'utf8') : 'not killed'}`
+      const left = statements(read('b'))
+      for (const s of want) if (!s.startsWith('Mate')) expect(left, where).toContain(s)
+
+      const plur = new Plur({ path: at('b'), autoDiscover: false })
+      const said = `Saved after interruption ${k} about topic ${k * 7919}`
+      await plur.learn(said, { scope: 'global' })
+      want.add(said)
+      const result = await plur.sync()
+      plur.close()
+      expect(result.push_error, where).toBeUndefined()
+      expect(statements(read('b')), where).toEqual([...want].sort())
+      expect(statements(onRemote()), where).toEqual([...want].filter(s => !/^Fact 5\d\d\d$/.test(s)).sort())
+      const mine = read('b').find(r => r.statement === twin.statement)!
+      const ep = yaml.load(readFileSync(at('b', 'episodes.yaml'), 'utf8')) as any[]
+      expect(ep.filter(e => e.id === `EP-${k}`), where).toEqual([{ id: `EP-${k}`, summary: `about ${mine.id}` }])
+      expect(ep.filter(e => e.id === `EP-L${k}`), where).toHaveLength(1)
+      if (!killed) break
+    }
+    expect(k).toBeGreaterThan(8)
+  }, 600_000)
+
+  it.each([[false], [true]])('a join (after the step: %s): run again, it has everything', after => {
+    twoMachines(rows(6))
+    let n = 1
+    for (; ; n++) {
+      rmSync(at('b'), { recursive: true, force: true }); mkdirSync(at('b')); writeFileSync(at('b', 'config.yaml'), CONFIG)
+      write('b', [row(1, { statement: `Mine ${n}${after}`, created_at: '2026-12-03T00:00:00.000Z' }), row(900, { scope: 'local' })])
+      const code = `const p = new Plur({ path: ${JSON.stringify(at('b'))}, autoDiscover: false }); await p.ready(); await p.sync(${JSON.stringify(at('remote.git'))}, { join: true }); p.close()`
+      const killed = killedAt(n, after, code)
+      expect(statements(read('b')), `${n}`).toEqual(expect.arrayContaining([`Mine ${n}${after}`, 'Fact 900']))
+      killedAt(0, false, code)
+      expect(statements(read('b')), `${n}`).toEqual([...statements(onRemote()), 'Fact 900'].sort())
+      expect(statements(onRemote()), `${n}`).toEqual(expect.arrayContaining([`Mine ${n}${after}`, ...statements(rows(6))]))
+      expect(git(['for-each-ref', '--format=%(refname)'], at('remote.git'))).toBe('refs/heads/main')
+      if (!killed) break
+    }
+    expect(n).toBeGreaterThan(10)
+  }, 600_000)
+})
+
+describe('what PLUR 0.24 left half-done', () => {
+  const LOCAL = row(40, { scope: 'local' })
+  /** b as 0.24 leaves it before `git pull`: its saves committed, what stays here in the recovery file, the work tree without it. */
+  function held(): void {
+    twoMachines(rows(6))
+    git(['clone', '-q', 'remote.git', 'mate'])
+    write('mate', [...read('mate'), row(20)]); git(['commit', '-qam', 'plur sync'], at('mate')); git(['push', '-q'], at('mate'))
+    write('b', [...rows(6), row(30)]); git(['commit', '-qam', 'plur sync x'], at('b'))
+    const file = { file: 'engrams.yaml', saved: dump([...rows(6), row(30), LOCAL]), staged: readFileSync(at('b', 'engrams.yaml'), 'utf8').trim(), held: [LOCAL] }
+    writeFileSync(at('b', '.git', 'plur-held.json'), JSON.stringify({ version: 1, files: [file] }))
+  }
+  const ALL = statements([...rows(6), row(20), row(30), LOCAL])
+  const done = () => {
+    expect(statements(read('b'))).toEqual(ALL)
+    expect(statements(onRemote())).toEqual(ALL.filter(s => s !== LOCAL.statement))
+    expect(existsSync(at('b', '.git', 'plur-held.json'))).toBe(false)
+    expect(git(['symbolic-ref', '--short', 'HEAD'], at('b'))).toBe('main')
+  }
+  const conflict = (...how: string[]) => { git(['fetch', '-q'], at('b')); expect(() => git([...how, 'origin/main'], at('b'))).toThrow() }
+
+  it('the records it set aside are read meanwhile, and the next sync puts them back', () => {
+    held()
+    expect(loadEngrams(at('b', 'engrams.yaml')).map(e => e.statement)).toContain(LOCAL.statement)
+    sync(at('b')); done()
+  })
+  it('a write before that sync keeps them once', () => {
+    held()
+    saveEngrams(at('b', 'engrams.yaml'), loadEngrams(at('b', 'engrams.yaml')))
+    sync(at('b')); done()
+  })
+  it.each(['rebase', 'merge'])('a %s with conflict markers is ended, and the files are as before it', how => {
+    held(); conflict(how)
+    sync(at('b')); done()
+  })
+  it('a file git was still writing is not taken for the store', () => {
+    held(); conflict('rebase')
+    writeFileSync(at('b', 'engrams.yaml'), dump([...rows(6), row(20)]).slice(0, -90))
+    git(['add', '-f', 'engrams.yaml'], at('b'))
+    sync(at('b')); done()
+  })
+  it('something saved since: nothing is touched, and the message names the command', () => {
+    held(); conflict('rebase')
+    write('b', [...rows(6), row(20), row(77)])
+    expect(() => sync(at('b'))).toThrow(/git -C .* rebase --abort/)
+    expect(statements(read('b'))).toContain('Fact 77')
+  })
+})
+
+it('an unreadable store on the remote is refused, not taken over', () => {
+  twoMachines(rows(3))
+  for (const bad of ['engrams: [\n', yaml.dump(rows(3)), '']) {
+    writeFileSync(at('b', 'engrams.yaml'), bad); git(['commit', '-qam', 'bad'], at('b')); git(['push', '-q'], at('b'))
+    expect(() => sync(at('a'))).toThrow(/refusing to pull: engrams\.yaml on the remote cannot be read/)
+    expect(read('a')).toHaveLength(3)
+  }
+  write('b', rows(4)); git(['commit', '-qam', 'good'], at('b')); git(['push', '-q'], at('b'))
+  sync(at('a'))
+  expect(read('a')).toHaveLength(4)
+})
+
+it('one member\'s remote type is personal, the other\'s shared: nobody\'s memories are removed or taken over', () => {
+  const open = { scope: 'group:x', visibility: 'public' }
+  twoMachines(rows(60, open))
+  const ann = Array.from({ length: 8 }, (_, i) => row(200 + i))
+  write('a', [...read('a'), ...ann, row(210, { scope: 'group:x', visibility: 'private' })]); sync(at('a'))
+  write('b', [...read('b'), row(300, open), row(301)])
+  for (let i = 0; i < 2; i++) { sync(at('b'), undefined, SHARED); sync(at('a')) }
+  expect(statements(read('a'))).toEqual(statements([...rows(60), ...ann, row(210), row(300)]))
+  expect(statements(read('b'))).toEqual(statements([...rows(60), row(210), row(300), row(301)]))
+  expect(read('a').find(r => r.id === row(210).id).visibility).toBe('private')
+  expect(sync(at('b'), undefined, SHARED).message).toBe('Already in sync.')
+  expect(sync(at('a')).message).toBe('Already in sync.')
+})
+
+it('in a shared repository, a contradiction whose other memory is gone does not wait for the next one with its id', () => {
+  const open = { scope: 'group:x', visibility: 'public' }
+  twoMachines(rows(3, open), SHARED)
+  const tension = { id: 'T-2026-1201-001', engram_a: row(1).id, engram_b: row(50).id, statement_a: 'x', statement_b: 'y', confidence: 1, reason: 'z', status: 'confirmed', detected_at: '2026-12-01T00:00:00.000Z', resolved_by: null, resolved_at: null, category: 'factual' }
+  const push = () => { git(['add', '-Af', 'engrams.yaml', 'tensions.yaml'], at('a')); git(['commit', '-qm', 'x'], at('a')); git(['push', '-q'], at('a')) }
+  writeFileSync(at('a', 'tensions.yaml'), yaml.dump([tension])); write('a', [...rows(3, open), row(50, open)]); git(['config', 'push.default', 'current'], at('a')); push()
+  sync(at('b'), undefined, SHARED)
+  write('a', rows(3, open)); push()
+  sync(at('b'), undefined, SHARED)
+  expect(yaml.load(readFileSync(at('b', 'tensions.yaml'), 'utf8'))).toEqual([])
+})
+
+it('leaves no file of its own behind, and the index of the repository as git expects it', () => {
+  twoMachines(rows(3))
+  write('a', rows(4)); sync(at('a'))
+  expect(readdirSync(at('a', '.git')).filter(f => f.startsWith('plur-sync-index'))).toEqual([])
+  expect(git(['status', '--porcelain', '--untracked-files=no'], at('a'))).toBe('')
+})

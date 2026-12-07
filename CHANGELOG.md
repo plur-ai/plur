@@ -75,12 +75,12 @@ happened when two machines had both saved memories before syncing.
 - **Now:** a file git cannot read stops the sync. A sync that would remove more
   than a tenth of your memories, with no record that they were forgotten, is
   refused on both machines. Small removals add up over syncs.
-- **A sync takes over exactly the remote version it checked**, and pushes the
-  commit it checked. When the remote moved on meanwhile, it starts again.
-- **An interrupted sync repairs itself.** After a Ctrl-C or a crash, the next
-  command that writes to the store, or the next `plur sync`, undoes the
-  unfinished step. Nothing saved before or since is lost.
   `PLUR_SYNC_ACCEPT_REMOVALS=1` accepts it once.
+- **Git no longer changes your store files.** PLUR merges memory by memory,
+  pushes, and then replaces each file in one step. A sync stopped by Ctrl-C or a
+  crash leaves whole files, and the next one finishes it.
+- **An unreadable store on the remote is refused**, not taken over. A remote that
+  cannot be reached is reported, not called "in sync".
 
 ### New
 
@@ -154,9 +154,8 @@ happened when two machines had both saved memories before syncing.
   `plur scopes accept` accepts later additions (#1940).
 - **A company server gets nothing from a repository it does not list** (#1716).
 - **A redirect from a server is reported, not followed.**
-- **A shared sync repository does not get your private history.** If the local
-  history holds some, `plur sync <remote> --fresh-history` pushes one clean
-  commit.
+- **A shared sync repository does not get your local git history**, only what may
+  be shared now.
 - **A shared repository cannot replace a memory that is only on your machine.**
   Links and contradictions that arrive from it apply to memories in it.
 - **Only the author takes a memory out of a shared repository** by marking it

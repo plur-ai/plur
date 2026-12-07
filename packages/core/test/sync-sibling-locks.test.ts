@@ -75,7 +75,7 @@ describe('git sync holds the sibling store locks (security audit 2026-11-06)', (
     rmSync(root, { recursive: true, force: true })
   })
 
-  it('an episode captured at the checkout of episodes.yaml survives the sync', async () => {
+  it('an episode captured while the sync runs survives it', async () => {
     const plur = new Plur({ path: dir })
     await plur.learn('dummy global fact alpha', { scope: 'global', type: 'behavioral' })
     const local = await plur.learn('dummy local fact beta', { scope: 'local', type: 'behavioral' })
@@ -97,7 +97,7 @@ describe('git sync holds the sibling store locks (security audit 2026-11-06)', (
     let deferred = false
     const locksAtCheckout: Record<string, boolean> = {}
     hook.fn = (args) => {
-      if (injected || args[0] !== 'checkout' || !args.includes('episodes.yaml')) return
+      if (injected || args[0] !== 'commit-tree') return
       injected = true
       for (const f of ['episodes.yaml', 'tensions.yaml', 'candidates.yaml']) {
         locksAtCheckout[f] = !lockFree(join(dir, f))
@@ -107,7 +107,7 @@ describe('git sync holds the sibling store locks (security audit 2026-11-06)', (
     }
     const res = await plur.sync(bare)
     hook.fn = null
-    expect(injected, 'the pull path never reset episodes.yaml — fixture did not exercise it').toBe(true)
+    expect(injected, 'the sync never made a commit — fixture did not exercise it').toBe(true)
     expect(res.message).toMatch(/pulled 1 remote commit/)
     // A writer that found the lock held waits it out, then writes.
     if (deferred) other.capture('CONCURRENT dummy capture during sync')

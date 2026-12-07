@@ -19,7 +19,7 @@ import { homedir } from 'os'
 import { basename, dirname, join, relative, sep } from 'path'
 import { atomicWrite } from './atomic-write.js'
 import { recordLastWritten } from './backup.js'
-import { engramStoreEntries, recordIdRenames } from './engrams.js'
+import { engramStoreEntries, recordIdRenames, SYNC_HELD_RENAME_REASON } from './engrams.js'
 import { knownExtensionNames, withoutExtensionSlots } from './extensions/slots.js'
 import { recordStoreSync, storeRecordMap } from './history.js'
 import { isPlainObject } from './plain-object.js'
@@ -383,6 +383,7 @@ interface Plan {
   store: StoreMerge
   /** Rows of engrams.yaml here after the sync. */
   rows: unknown[]
+  keep: StoreRules['keep']
 }
 
 /** Text for `rows`: `candidates` in order, the first that says the same is used as it is, so an unchanged file keeps its bytes. */
@@ -406,7 +407,7 @@ function sameRecords(a: unknown[], b: unknown[]): boolean {
 }
 
 function makePlan(root: string, rules: StoreRules & { removedThere(row: unknown): boolean }, base: Tree, theirs: Tree): Plan {
-  const plan: Plan = { read: new Map(), live: new Map(), repo: new Map(), store: undefined as never, rows: [] }
+  const plan: Plan = { read: new Map(), live: new Map(), repo: new Map(), store: undefined as never, rows: [], keep: rules.keep }
   const versions = (file: string) => {
     const [b, t] = [base, theirs].map(tree => blobText(root, tree.get(file), file))
     const l = readLive(root, file)
@@ -553,9 +554,11 @@ function replaceLive(root: string, plan: Plan): boolean {
     recordLastWritten(store, plan.rows.length)
     recordStoreSync(root, records, 'sync-pull')
   }
-  const named = { store }
-  recordIdRenames(root, plan.store.renames, 'sync: both devices saved a different engram under the same id while offline; the one not yet pushed was given a fresh id', { ...named, cause: 'sync-merge' })
-  recordIdRenames(root, plan.store.split, 'duplicate id: a later, different engram in the file was given a fresh id', { ...named, cause: 'sync-merge' })
+  const files = changes.map(([file]) => file).filter(f => (SIBLING_STRIP_FILES as readonly string[]).includes(f))
+  const stays = new Set(plan.rows.filter(r => !plan.keep(r)).map(idOf))
+  recordIdRenames(root, plan.store.renames.filter(r => stays.has(r.to)), SYNC_HELD_RENAME_REASON, { store, cause: 'sync-pull', files })
+  recordIdRenames(root, plan.store.renames.filter(r => !stays.has(r.to)), 'sync: both devices saved a different engram under the same id while offline; the one not yet pushed was given a fresh id', { store, cause: 'sync-merge', files })
+  recordIdRenames(root, plan.store.split, 'duplicate id: a later, different engram in the file was given a fresh id', { store, cause: 'sync-merge' })
   return true
 }
 
@@ -584,9 +587,7 @@ function stripWarning(plan: Plan, remoteType: SyncRemoteType): string | undefine
     return `Shared remote: pushed only shared-scope, non-private engrams — ${parts.join(' and ')} stayed local.`
       + (stay > 0 ? ` ${stay} of them, saved by someone else or by nobody known, stay in the shared repository: only the author takes a memory out of it, or a forget.` : '')
   }
-  // The personal remote does not receive all engrams, and a backup warning that
-  // overstates coverage is worse than none: it is read exactly once, when
-  // deciding whether other backups are needed.
+  // Said in full: it is read once, when deciding whether other backups are needed.
   const local = rows.filter(e => e?.scope === 'local').length
   const privateCount = rows.filter(e => e?.scope !== 'local' && effectiveVisibility(e) === 'private').length
   const parts: string[] = []
@@ -687,6 +688,7 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
   const origin = syncRemote(root)
   const keep = pushKeep(remoteType)
   const compacted = compactedRows(root)
+  const author = authorCheck(root)
   const branch = branchOf(root)
   let pulled = 0
   let committed = 0
@@ -714,7 +716,7 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
       notes ??= new Set(base === null || tip === null ? [] : gitRaw(['log', '--format=%B', `${base}..${tip}`], root).split('\n').filter(l => l.startsWith(REMOVED)).map(l => l.slice(REMOVED.length).trim()))
       return notes.has(String(idOf(row))) || compacted(row)
     }
-    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), mine: authorCheck(root), compacted, bare: row => row, removedThere }, before, theirs)
+    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, compacted, bare: row => row, removedThere }, before, theirs)
 
     // What a personal remote gets on top of its own history is this machine's; a shared one gets no local history.
     const ahead = head !== null && tip !== null && tip !== head && !contains(root, tip, head)

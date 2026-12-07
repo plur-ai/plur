@@ -22,6 +22,8 @@ export interface StoreRules {
   keep(row: unknown): boolean
   /** Did this user write it? */
   mine(row: unknown): boolean
+  /** Was it saved on this machine? */
+  savedHere(row: unknown): boolean
   /** Is it on record that this machine removed it? */
   compacted(row: unknown): boolean
   /** The row without what extensions keep on it (a shared remote). */
@@ -72,13 +74,20 @@ export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
   // Fresh ids for memories of this machine whose id is another memory there.
   const taken = new Set([...B.keys(), ...T.keys(), ...unique.rows.map(r => String(idOf(r)))])
   const map = new Map<string, string>()
+  const fresh = new Map<string, string[]>()
+  for (const id of T.keys()) {
+    const old = /^(.+)-D[0-9a-f]{8}(?:-\d+)?$/.exec(id)?.[1]
+    if (old !== undefined) fresh.set(old, [...(fresh.get(old) ?? []), id])
+  }
   for (const row of unique.rows) {
     const id = idOf(row)
     if (id === undefined) continue
     const clash = B.has(id) ? (b_.has(id) ? isOther(b_.get(id), row) : T.has(id) && keep(row) && isOther(B.get(id), row))
-      : T.has(id) && (t_.has(id) || keep(row)) && !sameMemory(t_.get(id) ?? T.get(id), row)
+      : T.has(id) && (t_.has(id) || keep(row)) && !sameMemory(t_.get(id) ?? T.get(id), row) && !rules.savedHere(T.get(id))
     if (!clash) continue
-    const to = freshDuplicateId(id, row, taken)
+    // A sync that was stopped after its push has given it one already.
+    const given = [...(fresh.get(id) ?? [])].find(x => !B.has(x) && sameMemory({ ...(T.get(x) as object), id }, row))
+    const to = given ?? freshDuplicateId(id, row, taken)
     taken.add(to)
     map.set(id, to)
   }
@@ -153,7 +162,9 @@ export function mergeSide(file: string, v: Versions, m: StoreMerge, pushed: Read
   const mayGo = namesOnly(pushed)
   const there = new Set(t.map(r => JSON.stringify(r)))
   const stays = (r: unknown) => !mayGo(r) && !(shared && there.has(JSON.stringify(r)))
-  const private_ = renamed.filter(stays)
+  // A contradiction that was received, and no longer is, goes.
+  const was = new Set(shared && tensions ? b.map(key) : []), is = new Set(t.map(key))
+  const private_ = renamed.filter(r => stays(r) && !(was.has(key(r)) && !is.has(key(r))))
   const held = new Set(private_.map(key))
   const go = (rows: unknown[]) => rows.filter(r => !held.has(key(r)))
   const ours = renameSiblingClashes(file, go(b), renamed.filter(r => !stays(r)), go(t))

@@ -1,8 +1,7 @@
 /**
- * Connecting a shared remote to a store whose local git history holds private
- * memories: nothing of that history is pushed. The sync is refused with the
- * one command that pushes a clean history, and that command keeps the old
- * history on this machine. Every object in the remote is read, not only HEAD.
+ * A shared remote gets what may be shared as it is now, and nothing of this
+ * machine's git history, which stays here on a branch of its own. Every object
+ * in the remote is read, not only HEAD.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'child_process'
@@ -10,7 +9,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSy
 import { tmpdir } from 'os'
 import { join } from 'path'
 import yaml from 'js-yaml'
-import { sync, SyncSharedHistoryError } from '../src/sync.js'
+import { sync } from '../src/sync.js'
 import { isolateGitConfig } from './helpers/git-isolation.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 1 << 28 }).trim()
@@ -36,21 +35,14 @@ describe('a shared remote never receives private history', () => {
   const everything = (): string => git(remote, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname) %(objecttype)')
     .split('\n').filter(l => l.endsWith(' blob')).map(l => git(remote, 'cat-file', 'blob', l.split(' ')[0])).join('\n')
 
-  it('refuses the first connection, then --fresh-history pushes only what may be shared', () => {
+  it('the first connection pushes only what may be shared', () => {
     write(PUBLIC, PRIVATE, LOCAL)
     episodes(`CANARY-EPISODE about ${PRIVATE.id}`)
     sync(dir) // local repository, personal: private memories go into its history
     const before = git(dir, 'rev-parse', 'HEAD')
     expect(git(dir, 'show', 'HEAD:engrams.yaml')).toContain('CANARY-PRIVATE')
 
-    let err: unknown
-    try { sync(dir, remote, { remoteType: 'shared' }) } catch (x) { err = x }
-    expect(err).toBeInstanceOf(SyncSharedHistoryError)
-    expect((err as Error).message).toMatch(/plur .*sync .*remote\.git --fresh-history/)
-    expect(everything()).toBe('')
-    expect(git(dir, 'remote')).toBe('')
-
-    const r = sync(dir, remote, { remoteType: 'shared', freshHistory: true })
+    const r = sync(dir, remote, { remoteType: 'shared' })
     expect(r.message).toContain('plur-history-')
     const all = everything()
     expect(all).toContain('CANARY-PUBLIC')
@@ -71,15 +63,16 @@ describe('a shared remote never receives private history', () => {
     write(PUBLIC, PRIVATE); sync(dir)
     write(PUBLIC); sync(dir)
     expect(git(dir, 'show', 'HEAD:engrams.yaml')).not.toContain('CANARY-PRIVATE')
-    expect(() => sync(dir, remote, { remoteType: 'shared' })).toThrow(SyncSharedHistoryError)
-    expect(everything()).toBe('')
+    sync(dir, remote, { remoteType: 'shared' })
+    expect(everything()).toContain('CANARY-PUBLIC')
+    expect(everything()).not.toContain('CANARY-PRIVATE')
   })
 
   it('a file outside the store in an old commit counts too', () => {
     write(PUBLIC); sync(dir)
     writeFileSync(join(dir, 'config.yaml'), 'note: CANARY-CONFIG\n')
     git(dir, 'add', '-f', 'config.yaml'); git(dir, 'commit', '-qm', 'old client')
-    expect(() => sync(dir, remote, { remoteType: 'shared' })).toThrow(SyncSharedHistoryError)
+    // The flag of the earlier refusal is still accepted.
     sync(dir, remote, { remoteType: 'shared', freshHistory: true })
     expect(everything()).toContain('CANARY-PUBLIC')
     expect(everything()).not.toContain('CANARY-CONFIG')
@@ -92,10 +85,8 @@ describe('a shared remote never receives private history', () => {
     // A commit made as if the remote were personal, not pushed.
     write(PUBLIC, PRIVATE)
     git(dir, 'add', '-f', 'engrams.yaml'); git(dir, 'commit', '-qm', 'plur sync')
-    expect(() => sync(dir, undefined, { remoteType: 'shared' })).toThrow(SyncSharedHistoryError)
-    expect(git(remote, 'rev-parse', 'HEAD')).toBe(shared)
     write(PUBLIC, PRIVATE, e(4, 'CANARY-SECOND public tip'))
-    sync(dir, undefined, { remoteType: 'shared', freshHistory: true })
+    sync(dir, undefined, { remoteType: 'shared' })
     expect(git(remote, 'merge-base', shared, 'HEAD'), 'built on what the team already has').toBe(shared)
     expect(everything()).toContain('CANARY-SECOND')
     expect(everything()).not.toContain('CANARY-PRIVATE')
@@ -108,8 +99,11 @@ describe('a shared remote never receives private history', () => {
     git(base, 'init', '-q', '--bare', team)
     git(dir, 'remote', 'set-url', 'origin', team)
     write(PUBLIC, PRIVATE, e(4, 'CANARY-SECOND public tip'))
-    expect(() => sync(dir, undefined, { remoteType: 'shared' })).toThrow(SyncSharedHistoryError)
-    expect(git(team, 'for-each-ref')).toBe('')
+    sync(dir, undefined, { remoteType: 'shared' })
+    remote = team
+    expect(everything()).toContain('CANARY-SECOND')
+    expect(everything()).not.toContain('CANARY-PRIVATE')
+    expect(git(team, 'rev-list', '--count', '--all')).toBe('1')
   })
 
   for (const [how, now] of [
@@ -126,7 +120,8 @@ describe('a shared remote never receives private history', () => {
       write(PUBLIC, e(5, 'CANARY-WITHDRAWN plan'))
       episodes('CANARY-EPISODE about ENG-2026-12-06-005')
       expect(sync(dir, undefined, { remoteType: 'shared' }).push_error).toBeTruthy()
-      expect(git(dir, 'show', 'HEAD:engrams.yaml'), 'precondition: committed here').toContain('CANARY-WITHDRAWN')
+      // As an older version committed it.
+      git(dir, 'add', '-f', 'engrams.yaml', 'episodes.yaml'); git(dir, 'commit', '-qm', 'plur sync')
       renameSync(`${remote}.away`, remote)
 
       write(PUBLIC, ...now, e(4, 'CANARY-SECOND public tip'))

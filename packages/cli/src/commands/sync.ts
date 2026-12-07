@@ -9,7 +9,8 @@ import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.
  * migrations, or a suspect index).
  * `--join <remote>`: take over the history of a store another machine already
  * keeps there, and add this machine's memories to it.
- * `--fresh-history` (shared remote only): push one clean commit instead of a
+ * `--fresh-history` (shared remote only): accepted, and not needed: a shared
+ * remote gets no local history. It was: push one clean commit instead of a
  * history that holds private memories; the old history stays on a local branch.
  * Then retries queued team writes (the outbox), like MCP `plur_sync`; a failed
  * flush is reported, never swallowed, and does not fail the sync. A failed git

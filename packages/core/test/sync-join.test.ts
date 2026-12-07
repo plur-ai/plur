@@ -162,8 +162,8 @@ it.skipIf(win)('a join killed at any git command loses nothing, and running it a
 
 it.skipIf(win)('a write that lands during a sync is committed and pulled around, never reported as a conflict', () => {
   git(['clone', '-q', 'remote.git', 'b'])
-  for (const moment of ['fetch', 'rebase']) {
-    const n = moment === 'fetch' ? 1 : 2
+  for (const moment of ['ls-remote', 'commit-tree']) {
+    const n = moment === 'ls-remote' ? 1 : 2
     write('a', [...read('a'), row(`ENG-2026-1206-10${n}`)])
     process.env.PATH = savedPath
     sync(at('a'))

@@ -182,6 +182,7 @@ const withLifecycle = (record: unknown, from: unknown): unknown => ({ ...(record
 
 /** Field merge of one review record both devices changed; the lifecycle comes from {@link standingReview}. */
 export function mergeReview(base: unknown, ours: unknown, theirs: unknown): unknown {
+  if (same(ours, theirs)) return ours
   const merged = mergeValue(base, ours, theirs)
   if (merged === undefined || reviewPairOf(ours) === null || reviewPairOf(ours) !== reviewPairOf(theirs)) return merged
   return withLifecycle(merged, standingReview(ours, theirs))
