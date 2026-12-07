@@ -157,6 +157,16 @@ describe('outbox flush from hooks and plur sync (#1269)', () => {
     })
   }
 
+  // #1448, #1490: these payloads stopped the hook before the flush. The last one
+  // has a folder where its checkpoint file belongs.
+  it.each(['{"session_id":123}', '{"session_id":{}}', 'null', '{"session_id":"cc-dir"}'])('Claude Code session-end with the payload %s still drains the outbox', async input => {
+    await queue(1)
+    mkdirSync(join(store, 'sessions', 'cc-dir.checkpoint.json'), { recursive: true })
+    const r = await runCli(['hook-session-end'], { cwd: project, env, input })
+    expect(r.code, r.stderr).toBe(0)
+    expect(await pending()).toBe(0)
+  })
+
   // A store host that never finishes connecting (a VPN-only store while the
   // VPN is down) left the connect pending after the hook's budget ran out:
   // undici rejects an aborted fetch but keeps its connector going until its

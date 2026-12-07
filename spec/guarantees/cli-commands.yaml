@@ -324,11 +324,6 @@ anchors:
   packages/cli/src/commands/hook-codex-post-tool.ts#TOOLS_BETWEEN_NUDGES:
     kind: note
     why: Explains why the sentinel and nudge ride on PostToolUse in Codex; "never" describes when SessionStart did not run.
-  packages/cli/src/commands/hook-codex-session-end.ts#run:
-    kind: guarantee
-    rule: Session end never deletes files through a symlinked or foreign session directory.
-    tests:
-      - packages/cli/test/session-dir-hardening-1060.test.ts::does not delete a victim file through a symlinked dir
   packages/cli/src/commands/hook-codex-session-start.ts#refusal:
     kind: guarantee
     rule: When the project's remote settings were refused, the Codex session start says so to the model.
@@ -441,13 +436,6 @@ anchors:
   packages/cli/src/commands/hook-inject.ts#isReminderDue:
     kind: note
     why: "Uses \"never\" loosely: a missing reminder file means no reminder was sent yet."
-  packages/cli/src/commands/hook-inject.ts#legacyMarkerKeys:
-    kind: guarantee
-    rule: >-
-      With a payload session id, only markers derived from that id are read, never environment or parent-process ones,
-      so a new session is not skipped.
-    tests:
-      - packages/cli/test/session-key-h1.test.ts::a new payload session still gets its session-start injection
   packages/cli/src/commands/hook-inject.ts#lock:
     kind: guarantee
     rule: A crashed hook's inject lock goes stale, so it never blocks later prompts for good.
@@ -611,9 +599,9 @@ anchors:
     none: no test races a reader against a checkpoint write
   packages/cli/src/commands/hook-observe.ts#run:
     kind: guarantee
-    rule: The observe hook always passes its input through to stdout unchanged.
+    rule: The observe hook prints nothing.
     tests:
-      - packages/cli/test/hook-noop.test.ts::hook-observe passes stdin through and writes no observations
+      - packages/cli/test/hook-noop.test.ts::hook-observe prints nothing and writes no observations
   packages/cli/src/commands/hook-session-end.ts#closeSession:
     kind: guarantee
     rule: >-
@@ -633,10 +621,6 @@ anchors:
       - >-
         packages/cli/test/folder-remote-only.test.ts::the session-end outbox flush is bound to the payload folder, not
         the hook process folder
-  packages/cli/src/commands/hook-session-end.ts#sessionKeys:
-    kind: guarantee
-    rule: The session-end hook never blocks the session and retries queued team writes within a bounded budget.
-    tests:
       - >-
         packages/cli/test/hook-outbox-flush.test.ts::Claude Code session-end exits within its budget when the store
         never finishes connecting

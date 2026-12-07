@@ -1,6 +1,8 @@
-import { namedStore, type StoreOption } from './feedback-pin.js'
+import { namedStore, pushedContentSignature, type StoreOption } from './feedback-pin.js'
+import { staysHere, type Stays } from '../may-leave.js'
+import { editMoves, forgetMove, readMoves, removeSent, type MoveSend } from '../move-record.js'
+import { addRemoval, removalOf, sameServer, textHash, withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { heldBy } from './write-pass.js'
-import { withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import type { WritePass } from './write-pass.js'
 import { randomUUID } from 'crypto'
@@ -9,7 +11,7 @@ import { Plur } from '../index.js'
 import type { RescopeApplyResult, RescopePlan, RescopePlanItem } from './types.js'
 import { logger } from '../logger.js'
 import { classifyOutboxFailure } from '../outbox-health.js'
-import { classifyRemoteFailure, isAuthFailure } from '../remote-failure.js'
+import { classifyRemoteFailure, isAuthFailure, mayHaveStored } from '../remote-failure.js'
 import type { Engram } from '../schemas/engram.js'
 import { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, STORELESS_SCOPE_FAMILIES } from '../scope-target.js'
 import { isSharedScope } from '../scope-util.js'
@@ -29,6 +31,8 @@ import { isOwnerLocked, lockedForgetError, lockedMemoryError } from '../locked.j
 /** The local half of one engram's rescope, made later with the others. */
 export interface RescopeStep {
   id: string
+  /** A request went out for it, so its move record is settled by this step. */
+  sent?: true
   /** Only once this other engram of the batch has moved: this one is its duplicate. */
   after?: string
   /** Change the row as it is now, under the store lock. False: leave it. */
@@ -94,13 +98,17 @@ export interface ForgetRescopeMethods {
    */
   rescope(idOrIds: string | string[], targetScope: string, options?: RescopeOptions): Promise<{ results: RescopeResult[]; success: boolean }>
 
+  /** Record, on each row a move is about to send, the key it goes under. */
+  /** @internal */
+  _recordMoves(ids: string[], target: string, url: string, opts: { keepLocal: boolean; includePrivate: boolean }): Promise<Map<string, MoveSend & { again?: boolean }>>
+
   /**
    * One engram's rescope up to its local change, which {@link _finishRescope}
    * makes; see {@link rescope} for the contract. `moved`: what this batch has
    * moved so far, for the duplicate check.
    */
   /** @internal */
-  _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean; ownerConfirmed: boolean }, moved: MovedInBatch[]): Promise<RescopeResult | RescopeStep>
+  _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean; ownerConfirmed: boolean }, moved: MovedInBatch[], send?: MoveSend): Promise<RescopeResult | RescopeStep>
 
   /** Make the local changes of a rescope in one locked write, and say per engram how it went. */
   /** @internal */
@@ -619,10 +627,11 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           // default; either way it is not sent unless this call says so.
           // Decided before anything else about the row, and nothing is
           // written: a pending delivery it may carry stays held by the flush.
-          if (hasRestrictedReaders(row)) {
-            results.set(id, { id, outcome: 'failed', error: `Not sent: ${READERS_STAY_REASON}`, ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
+          const stays = staysHere(row)
+          if (stays?.why === 'readers') {
+            results.set(id, { id, outcome: 'failed', error: `Not sent: ${stays.reason}`, ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
           }
-          const storedPrivate = isStoredPrivate(row)
+          const storedPrivate = stays !== null
           if (storedPrivate && opts?.includePrivate !== true) {
             results.set(id, { id, outcome: 'skipped_private', ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
           }
@@ -732,12 +741,51 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const opts = { dryRun: options?.dry_run === true, keepLocal: options?.keep_local === true, includePrivate: options?.include_private === true, ownerConfirmed: options?.ownerConfirmed === true }
     // First everything that leaves the machine, one engram at a time; then one
     // locked write for every local change (each write rewrites the whole store).
+    // Before that, the keys of what is about to be sent are recorded (move-record.ts).
     const results: Array<RescopeResult | RescopeStep> = []
     const moved: MovedInBatch[] = []
+    const sends = route === 'remote' && !opts.dryRun ? await this._recordMoves(ids, target, remoteDriver!.endpointUrl, opts) : new Map<string, MoveSend & { again?: boolean }>()
     for (const id of ids) {
-      results.push(await this._rescopeOne(id, target, route, remoteDriver, opts, moved))
+      const send = sends.get(id)
+      sends.delete(id)
+      const r = await this._rescopeOne(id, target, route, remoteDriver, opts, moved, send)
+      results.push(r)
+      // Not sent after all: its record goes. One of an earlier move, whose
+      // outcome is still unknown, stays unless this one ended it.
+      if (send && ('change' in r ? !r.sent : !send.again)) forgetMove(this.paths.root, id, [send.key])
     }
     return await this._finishRescope(results)
+  },
+
+  async _recordMoves(ids: string[], target: string, url: string, opts: { keepLocal: boolean; includePrivate: boolean }): Promise<Map<string, MoveSend & { again?: boolean }>> {
+    const sends = new Map<string, MoveSend & { again?: boolean }>()
+    const rows = (await this._loadCached(this.paths.engrams)).filter(e => ids.includes(e.id) && e.status !== 'retired' && e.scope !== target)
+    const replaced = new Map<string, MoveSend[]>()
+    if (rows.length > 0) editMoves(this.paths.root, moves => {
+      for (const row of rows) {
+        const stays = staysHere(row)
+        if (stays && !(opts.includePrivate && stays.why === 'private')) continue
+        const content = textHash(pushedContentSignature(row))
+        const known = moves[row.id] ?? []
+        const same = known.find(m => m.scope === target && sameServer(m.url, url) && m.content === content && m.from === row.scope)
+        const send: MoveSend = { ...(same ?? { url, scope: target, key: randomUUID(), text: textHash(row.statement), content, from: row.scope }), ...(stays ? { opted: true as const } : {}) }
+        // An earlier version sent there is replaced; after a move, so is a copy sent elsewhere.
+        const old = known.filter(m => m !== same && (!opts.keepLocal || m.scope === target))
+        if (old.length > 0) replaced.set(row.id, old)
+        moves[row.id] = [...known.filter(m => m !== same), send]
+        sends.set(row.id, { ...send, again: same !== undefined })
+      }
+    })
+    if (replaced.size > 0) {
+      await this._withStoreLock(this.paths.engrams, async () => {
+        const fresh = await this._loadTargeted([...replaced.keys()])
+        const changed = fresh.filter(e => replaced.has(e.id))
+        for (const row of changed) removeSent(row, replaced.get(row.id)!, this._now().toISOString())
+        await this._updateEngrams(fresh, changed)
+      })
+      for (const [id, old] of replaced) forgetMove(this.paths.root, id, old.map(m => m.key))
+    }
+    return sends
   },
 
   async _finishRescope(pending: Array<RescopeResult | RescopeStep>): Promise<{ results: RescopeResult[]; success: boolean }> {
@@ -775,7 +823,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     return { results, success: results.every(r => r.status !== 'error') }
   },
 
-  async _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean; ownerConfirmed: boolean }, moved: MovedInBatch[]): Promise<RescopeResult | RescopeStep> {
+  async _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean; ownerConfirmed: boolean }, moved: MovedInBatch[], send?: MoveSend): Promise<RescopeResult | RescopeStep> {
     const action = route === 'remote' ? ('remote_push' as const) : ('local_rewrite' as const)
     // The source must live in the local primary store: that is where stranded
     // The source must live in the local primary store: that is where stranded
@@ -834,10 +882,11 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // nothing on the row tells them apart. Refused before the dedup check, so
     // a private row is not retired against a server copy without the opt-in;
     // a dry run answers the same and changes nothing.
-    if (route === 'remote' && hasRestrictedReaders(source)) {
-      return { id, status: 'error', action, from_scope: source.scope, to_scope: target, error: `Not sent: ${id} stays on this machine because ${READERS_STAY_REASON}.` }
+    const stays = route === 'remote' ? staysHere(source) : null
+    if (stays?.why === 'readers') {
+      return { id, status: 'error', action, from_scope: source.scope, to_scope: target, error: `Not sent: ${id} stays on this machine because ${stays.reason}.` }
     }
-    if (route === 'remote' && isStoredPrivate(source) && !opts.includePrivate) {
+    if (stays && !opts.includePrivate) {
       return {
         id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,
         error: `Not sent: ${id} stays on this machine because ${STORED_PRIVATE_REASON}. `
@@ -934,23 +983,47 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         ...cleanSd,
         _rescoped_from: { id, scope: source.scope, at: now },
       }
-      // The checks above read the row a while ago: its mark counts now.
-      if (!opts.includePrivate && isStoredPrivate((await this._loadCached(this.paths.engrams)).find(e => e.id === id))) {
-        return { id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,
-          error: `Not sent: ${id} was marked private while it was being moved, so it stays on this machine.` }
+      // The checks above read the row a while ago: what it says now counts.
+      const withdrawn = (row: Engram | undefined): Stays | null => {
+        const now = staysHere(row)
+        return now && !(now.why === 'private' && opts.includePrivate) ? now : null
       }
+      const notMoved = (): RescopeResult => ({ id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,
+        error: `Not moved: ${id} was marked private, or given named readers, while it was being moved, so it stays on this machine.` })
+      if (!send || withdrawn((await this._loadCached(this.paths.engrams)).find(e => e.id === id))) return notMoved()
       let serverId: string
+      let maybeTheirs = false
       const refusedBy = await refusal(copy)
       if (refusedBy) return refusedBy
       try {
-        ;({ id: serverId } = await remoteDriver!.appendAndGetServerId(copy))
+        const answer = await remoteDriver!.appendAndGetServerId(copy, { idempotencyKey: send.key })
+        serverId = answer.id
+        maybeTheirs = !!answer.deduplicated && !answer.by_key
         if (serverId) this._noteSeenOnServer([{ id: serverId, scope: target }])
       } catch (err) {
         // Atomic semantics: the push did not land, so the source stays exactly
         // as it was. Deliberately NO outbox fallback: an explicit move reports
         // failure instead of becoming a maybe-later.
         const msg = (err as Error).message
-        const authHint = isAuthFailure(classifyRemoteFailure(err))
+        const failure = classifyRemoteFailure(err)
+        if (mayHaveStored(failure)) {
+          const unknown: RescopeResult = {
+            id, status: 'error', action, from_scope: source.scope, to_scope: target, outcome_unknown: true,
+            error: `The server did not answer, so it is not known whether ${id} reached "${target}". It is still here. `
+              + 'Run the same move again to settle it; forgetting it or marking it private removes the copy if there is one.',
+          }
+          return {
+            id, sent: true,
+            // Withdrawn while the request was under way: a removal settled then proves nothing.
+            change: row => {
+              if ((readMoves(this.paths.root)[id] ?? []).some(m => m.key === send.key)) return false
+              removeSent(row, [send], this._now().toISOString())
+              return true
+            },
+            done: () => unknown,
+          }
+        }
+        const authHint = isAuthFailure(failure)
           ? ' The store token was refused (401/403) — re-authenticate and retry.'
           : ''
         return {
@@ -972,25 +1045,46 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           new_id: serverId, kept_local: opts.keepLocal,
         }
       }
+      // What the row says now decides: withdrawn meanwhile, it stays and the copy goes.
+      const settle = (step: RescopeStep): RescopeStep => {
+        let refused: RescopeResult | undefined
+        return {
+          id, sent: true,
+          change: async row => {
+            if (row.status !== 'retired' && !withdrawn(row)) return await step.change(row)
+            // Another process finished the same move.
+            if ((row as any).structured_data?._rescoped?.to_scope === target) return false
+            refused = row.status === 'retired'
+              ? { id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId, error: `Not moved: ${id} was forgotten while it was being moved.` } : notMoved()
+            const sd = { ...(row as any).structured_data }
+            addRemoval(sd, removalOf({ url: send.url, scope: target, id: serverId, key: send.key, text: send.text, maybeTheirs }), this._now().toISOString())
+            ;(row as any).structured_data = sd
+            return true
+          },
+          done: (landed, error) => {
+            // A store that could not be written keeps the record: moving again settles it.
+            if (!error) forgetMove(this.paths.root, id, [send.key])
+            return refused && landed ? refused : step.done(landed, error)
+          },
+        }
+      }
       if (!opts.keepLocal) {
         // The push LANDED: from here a failure must be reported per id with the
         // server id, not thrown. Throwing would hide that a copy now exists at
         // the target, so a retry would push it again.
-        return this._retireRescopedSource(id, target, serverId, error => error
+        return settle(this._retireRescopedSource(id, target, serverId, error => error
           ? {
             id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId,
             kept_local: opts.keepLocal,
             error: `Pushed to "${target}" as ${serverId}, but the local source could not be retired: `
-              + `${error.message}. Both copies are now active — retire ${id} (plur forget) `
-              + `rather than re-running the rescope, which would push a second copy.`,
+              + `${error.message}. Both copies are now active; run the same move again to settle it.`,
           }
-          : pushed())
+          : pushed()))
       }
-      if (!isStoredPrivate(source)) return pushed()
       // A kept original the user just chose to share drops its private mark
       // too, so both copies say the same thing. Best effort: the push landed,
       // and a row still marked private only stays more guarded.
-      return {
+      return settle({
         id,
         change: row => {
           if (!isStoredPrivate(row)) return false
@@ -998,10 +1092,10 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           return true
         },
         done: (_landed, error) => {
-          if (error) logger.warning(`[plur] ${id} was sent to "${target}" but its local copy is still marked private: ${error.message}`)
+          if (error) logger.warning(`[plur] ${id} was sent to "${target}" but its local copy could not be updated: ${error.message}`)
           return pushed()
         },
-      }
+      })
     }
 
     // Local route: rewrite scope IN PLACE under the store lock, via the same

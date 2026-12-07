@@ -7,7 +7,7 @@ import { decayedStrength, decayedCoAccessStrength, daysSince, confidenceDecay } 
 import { classifyPolarity } from './polarity.js'
 import { computeConfidence } from './confidence.js'
 import { freshTailBoost } from './fresh-tail.js'
-import { makeVisibilityPredicate } from './scope-util.js'
+import { isScopeWithin, makeVisibilityPredicate } from './scope-util.js'
 import { collapseLineTerminators } from './sanitize.js'
 import { compileServe, withReplacements, type ServableEngram, type ServeDecision, type ServeRequest } from './serve-rule.js'
 import { isExpired } from './validity.js'
@@ -227,11 +227,33 @@ export interface ExpiryConfig {
 
 export const DEFAULT_GRACE_DAYS = 30
 
+/**
+ * Does a pin load whether or not it matches the task? A general pin and one of
+ * this machine (`local`) do, in every session; one of the session's scope, of
+ * a scope above it (a rule the whole organisation pinned) or within it; and
+ * one of the agent or person the session is known to run for. Any other pin
+ * the session can see (another agent's, an unrelated team's) is never loaded
+ * on its pin alone: it competes like an ordinary memory. The one rule, with
+ * and without a session scope.
+ */
+export function pinAlwaysLoads(pinScope: string, sessionScope?: string, ownScopes: readonly string[] = []): boolean {
+  return pinScope === 'global' || pinScope === 'local'
+    || (sessionScope !== undefined && (isScopeWithin(pinScope, sessionScope) || isScopeWithin(sessionScope, pinScope)))
+    || ownScopes.some(own => isScopeWithin(pinScope, own))
+}
+
+/** The same memory, pinned only where its pin loads: a pin from elsewhere is selected as an unpinned memory. */
+function pinnedHere(engram: Engram, sessionScope: string | undefined, load: LoadContext | undefined): Engram {
+  return engram.pinned !== true || pinAlwaysLoads(engram.scope, sessionScope, load?.ownScopes) ? engram : { ...engram, pinned: false }
+}
+
 /** Who an injection is for and which contradictions are decided: the part of the serving rule only the engine knows. */
 export interface LoadContext {
   request?: Pick<ServeRequest, 'requester' | 'context'>
   /** Memories that lost a contradiction, with the memories they lost to. */
   lost?: ReadonlyMap<string, readonly string[]>
+  /** Personal scopes of the agent and person the session is known to run for. */
+  ownScopes?: readonly string[]
 }
 
 const automaticRequest = (nowMs: number, mode: 'hard' | 'soft', graceDays: number, load?: LoadContext): ServeRequest =>
@@ -870,7 +892,8 @@ export function selectAndSpread(
   // Keyword score + meaning similarity per candidate, for the relative cut in step 5.
   const relevance = new Map<string, number>()
 
-  for (const engram of personalEngrams) {
+  for (const stored of personalEngrams) {
+    const engram = pinnedHere(stored, ctx.scope, config?.load)
     if (engram.status !== 'active') { nonActiveIds.add(engram.id); continue }
     // NOT added to nonActiveIds: a draft is active, it is simply ungated for
     // delivery. That set feeds spread_drops accounting for retired or
@@ -918,8 +941,9 @@ export function selectAndSpread(
     const packMeta = getPackMetadata(pack.manifest)
     if (packMeta.injection_policy === 'on_request') continue
     const matchTerms = packMeta.match_terms
-    for (const engram of pack.engrams) {
-        if (engram.status !== 'active') continue
+    for (const stored of pack.engrams) {
+      const engram = pinnedHere(stored, ctx.scope, config?.load)
+      if (engram.status !== 'active') continue
       const loadable = mayLoad(engram)
       if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) { scopeExcludedIds.add(engram.id); continue }
       if (loadable) deliverable.set(engram.id, engram)

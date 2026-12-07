@@ -1,5 +1,5 @@
 /**
- * Extensions from config.yaml (design section 8.2): which are configured,
+ * Extensions from config.yaml: which are configured,
  * whether each may run, and importing those that may.
  *
  * The list comes from the `extensions` block of `<PLUR home>/config.yaml` and

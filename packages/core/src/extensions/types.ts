@@ -4,7 +4,7 @@
  * An extension is code the owner chose to run inside PLUR. It can refuse or
  * hold a save, shape and narrow what is served, nudge ranking within a cap,
  * observe writes and what is served, and return data to the caller. The shapes
- * here follow docs/design/extensions-v1.md, sections 3 to 6.
+ * here follow docs/writing-extensions.md.
  */
 import type { ExtensionPermission } from './package-tree.js'
 import type { Engram } from '../schemas/engram.js'
@@ -39,7 +39,8 @@ export interface ExtensionRecords {
    * Add a record. With a function, its result is added: it is given the newest
    * record while nothing else writes to this kind, for data that builds on it.
    */
-  append(kind: string, data: unknown | ((last: ExtensionRecord | undefined) => unknown)): Promise<void>
+  append(kind: string, build: (last: ExtensionRecord | undefined) => unknown): Promise<void>
+  append(kind: string, data: unknown): Promise<void>
   /** Oldest first. With `limit`, the newest that many. */
   list(kind: string, options?: { since?: string; limit?: number }): Promise<ExtensionRecord[]>
   /**
@@ -469,6 +470,8 @@ export interface ExtensionActivity {
   refused: number
   /** Saves it held for review. */
   held: number
+  /** Drafts it holds that went to a team server, to be reviewed there. */
+  sent_for_review: number
   /** Memories it kept from being served. */
   withheld: number
   /** Memories served because it asked for them. */

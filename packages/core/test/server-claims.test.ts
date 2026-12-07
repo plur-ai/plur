@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const tty = vi.hoisted(() => ({ on: false }))
 vi.mock('tty', async original => ({ ...(await original<typeof import('tty')>()), isatty: () => tty.on }))
-const { AGENT_ENV_MARKERS, loadGitScopeSources, Plur } = await import('../src/index.js')
+const { AGENT_ENV_MARKERS, describeHeldClaims, loadGitScopeSources, Plur } = await import('../src/index.js')
 const { gitDefaultScope } = await import('../src/git-origin.js')
 const { StubServer } = await import('./helpers/stub-server.js')
 
@@ -155,6 +155,77 @@ describe('a scope granted after sign-in', () => {
     expect(p.heldServerClaims()).toEqual([{ server: url, paths: {}, scopes: [scope] }])
     p.acceptServerClaims(p.heldServerClaims())
     expect((await save('Deploys need two reviewers')).scope).toBe(scope)
+  })
+})
+
+describe('a scope the server newly grants under pinning.agents (#1940)', () => {
+  const OPS = 'group:acme/ops'
+  const granted = (...more: string[]) => me({ scopes: ['user:acme:alice', APP, ...more] })
+  const mounted = () => open().config.stores!.map(s => s.scope)
+  const policy = (agents: string) => { writeFileSync(join(dir, 'config.yaml'), yaml.dump({ ...config(), pinning: { agents } })) }
+  beforeEach(() => writeFileSync(join(dir, 'config.yaml'), 'index: false\n'))
+
+  it.each(['request', 'deny'])('%s: is held until the owner accepts it, and listed by status', async agents => {
+    policy(agents)
+    tty.on = true
+    const p = open()
+    await p.registerEnterpriseServer(url, { token: TOKEN, personalScope: 'user:acme:alice', actor: 'owner' })
+    await p.refreshServerScopes({ url })
+    tty.on = false
+    expect(mounted()).toEqual(['user:acme:alice', APP])
+    await later(granted(OPS))
+    await later(granted(OPS))
+    expect(mounted()).toEqual(['user:acme:alice', APP])
+    const held = [{ server: url, paths: {}, scopes: [], not_mounted: [OPS] }]
+    expect(open().heldServerClaims()).toEqual(held)
+    expect((await open().status()).held_server_claims).toEqual(held)
+    expect(describeHeldClaims(held).join()).toMatch(/group:acme\/ops.*not used.*plur scopes accept/i)
+    // Not offered a second way.
+    expect((await open().offerableScopes()).scopes).toEqual([])
+    await expect(open().registerScope(OPS, { actor: 'owner' })).rejects.toThrow(/plur scopes accept/)
+
+    open().acceptServerClaims(held)
+    expect(mounted()).toEqual(['user:acme:alice', APP, OPS])
+    expect(open().heldServerClaims()).toEqual([])
+    // Withdrawn: gone at once. Granted again: accepted already.
+    await later(granted())
+    expect(mounted()).toEqual(['user:acme:alice', APP])
+    await later(granted(OPS))
+    expect(mounted()).toContain(OPS)
+  })
+
+  it('a held one the server withdraws is no longer listed, and cannot be accepted', async () => {
+    await signIn(); policy('deny')
+    await later(granted(OPS))
+    const shown = open().heldServerClaims()
+    expect(shown).toHaveLength(1)
+    await later(granted())
+    open().acceptServerClaims(shown)
+    expect(open().heldServerClaims()).toEqual([])
+    expect(mounted()).toEqual(['user:acme:alice', APP])
+  })
+
+  it('a new project in an accepted repository group is held too; accepted, it routes', async () => {
+    await signIn(); policy('deny')
+    const NEW = 'project:acme/team/new'
+    await later(withPath(NEW, 'team/new'))
+    expect(mounted()).not.toContain(NEW)
+    expect(routed('https://git.acme.test/team/new.git')).toBe('local')
+    open().acceptServerClaims(open().heldServerClaims())
+    expect(routed('https://git.acme.test/team/new.git')).toBe(NEW)
+  })
+
+  it('what is mounted stays when the policy is tightened; allow mounts as before', async () => {
+    await signIn()
+    await later(granted(OPS))
+    expect(mounted()).toContain(OPS)
+    policy('deny')
+    await later(granted(OPS, 'group:acme/two'))
+    expect(mounted()).toEqual(['user:acme:alice', APP, OPS])
+    policy('allow')
+    await later(granted(OPS, 'group:acme/two'))
+    expect(mounted()).toContain('group:acme/two')
+    expect(open().heldServerClaims().flatMap(h => h.not_mounted ?? [])).toEqual([])
   })
 })
 

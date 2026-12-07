@@ -1,7 +1,7 @@
-import { readSync } from 'fs'
 import { type GlobalFlags } from '../plur.js'
 import { hookFolderOn, payloadDir } from '../lib/folder-gate.js'
 import { detectCorrectionPrompt as detectCorrection } from '@plur-ai/core'
+import { readHookPayload } from '../lib/stdin.js'
 
 /**
  * plur hook-correction-detect — UserPromptSubmit hook. On a strong
@@ -33,35 +33,8 @@ export function correctionReminder(prompt: string): string | null {
   )
 }
 
-function readStdinRaw(): string {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    while (true) {
-      try {
-        const n = readSync(0, buf, 0, buf.length, null)
-        if (n === 0) break
-        chunks.push(Buffer.from(buf.subarray(0, n)))
-      } catch {
-        break
-      }
-    }
-    return Buffer.concat(chunks).toString('utf8')
-  } catch {
-    return ''
-  }
-}
-
 export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
-  const raw = readStdinRaw()
-  if (!raw.trim()) return
-
-  let data: Record<string, unknown>
-  try {
-    data = JSON.parse(raw)
-  } catch {
-    return
-  }
+  const data = readHookPayload()
 
   const reminder = correctionReminder(String(data.prompt ?? data.user_message ?? ''))
   if (!reminder) return

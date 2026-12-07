@@ -1,5 +1,5 @@
 /**
- * Rule 9 of docs/design/extensions-v1.md: nothing installed, nothing changes.
+ * Nothing installed, nothing changes.
  *
  * With no extension, the engine holds no hook runner and its save and read
  * paths never reach the runner module. The module is replaced here by a copy

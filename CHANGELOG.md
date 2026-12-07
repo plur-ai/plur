@@ -4,6 +4,35 @@
 
 ### What your agent is given
 
+- **Search finds short words and accented words in any encoding.** `je`, `بن`
+  and `Go` are found, as that word only and not inside longer ones; `café`
+  matches however its accent was typed. Stores that keep search words (shared
+  Postgres) refresh them in the background after the upgrade. `plur list`
+  keeps its columns with accents typed as separate characters, and shows the
+  ellipsis at the end of right-to-left text. A licence is recognised as
+  `CC BY 4.0`, `cc-by-4.0` or its web address. (#995)
+- **`PostgresAdapter` in `@plur-ai/core` is deprecated.** It still works and
+  logs one warning per process; a later release removes it. Your own store
+  can be checked with the contract kit in `@plur-ai/core/testing`. (#1917)
+- **A shared Postgres store: the search index only moves forward.** A client
+  no longer re-derives rows a newer version wrote. Clients of 0.23 and 0.24
+  still do, so upgrade every client of one store. (#1936)
+- **`plur recall --tags a,b`** finds only memories with one of the tags.
+- **A memory's last-used date is never empty.** One that was never used, or
+  only rated neutral, reads as the day it was made, so it fades like any
+  other. (#1928)
+- **A pin loads only where it belongs, with or without a session scope.** A
+  pinned memory loads in every session when its scope is `global` or `local`,
+  when it belongs to the session's scope, a scope above it (so a rule pinned
+  for the whole organisation reaches every team) or one within it, or when it
+  belongs to the agent or person the session is known to run for. Other pins
+  you can see (another agent's, another person's, an unrelated team's) are now
+  given only when they match the task. Before, they loaded in every session
+  that had a scope. (#1933)
+- **Keep a mounted store out of other scopes.** `grant: false` on a store in
+  `config.yaml` gives its memories only to requests in its own scope and to
+  requests without a scope. Without the setting a mounted store is seen in
+  every scope, as before. (#1885)
 - **Facts about you from a conversation, if you turn it on.** With
   `user_facts: true` in `config.yaml`, an app that embeds PLUR can call
   `plur.learnUserFacts(turns, { llm, session_id })` with its own model: your
@@ -123,6 +152,13 @@
   (#1784).
 - **`plur stores add --url … --readonly` works on a store that is already
   registered** (#1289).
+- **Under `pinning.agents: request` or `deny`, a team scope the server grants later
+  is not used until you accept it** with `plur scopes accept`. `plur status` and
+  `plur doctor` list it. A scope the server withdraws still goes at once (#1940).
+- **Named readers count at the moment of sending too**, as the private mark does.
+  A move to a team scope whose answer is lost says that the outcome is not known;
+  running it again settles it, and forgetting the memory or marking it private
+  removes a copy that did arrive.
 - **The private mark counts at the moment of sending.** A memory marked private
   while the queue is being sent is not sent. If its text was already on its way,
   the memory stays here and the server's copy is retired. Updating or evolving a
@@ -148,6 +184,13 @@
 
 ### Store
 
+- **The store contract kit checks more.** A custom store or query adapter run
+  through `@plur-ai/core/testing` now also fails when it matches scopes by
+  their beginning, lets a grant widen the permitted scopes, writes its own
+  timestamps, drops a field it does not know, orders equal results by chance,
+  or lets two callers into exclusive access. The report names the method that
+  keeps `learn` or `recall` reading the whole store. A store that passed
+  before can fail now. (#1992, #1993, #1994)
 - **Git sync no longer empties a store larger than 1 MB.** When two machines
   had both saved memories before syncing, the merge read the store files
   through a 1 MB limit, took a file over it for an empty one, and committed and
@@ -261,7 +304,8 @@
   It cannot delete, retire, reword, move, pin, lock or share one through PLUR.
   Reading, saving and model calls each need the permission you approved.
 - **You decide about held drafts.** `plur extensions pending` lists them;
-  `release <id>` and `reject <id>` ask you at your terminal. A released one in
+  it also says when held team saves went to a team server, where they are
+  reviewed. `release <id>` and `reject <id>` ask you at your terminal. A released one in
   a team scope is then sent to the team.
 - **Hints and outcomes.** `--hint key=value` and the MCP argument `hints` pass
   values to extensions, also from Python (`hints=`). A rating can carry a
@@ -270,6 +314,8 @@
   starts and propose up to five drafts when one ends, label a served memory in
   at most 24 characters, and report its own checks to `plur doctor`
   and `plur extensions doctor`.
+- **Two new pages:** [using extensions](docs/extensions.md) and
+  [writing one](docs/writing-extensions.md), with a learning loop.
 - **On a team server** PLUR loads no extension from `config.yaml`: a server
   runs only the ones its own code passes in, and its admin decides which.
 
@@ -319,6 +365,10 @@
 - **A hook stopped while preparing the folder question no longer counts as
   having asked**, and a code that was merely cleaned up is no longer read as
   "not now".
+- **The folder question is asked on a Windows drive mounted in WSL too.** Such
+  a drive keeps no file modes, so the question's codes go to a private folder
+  in `/tmp`. Where none can be made, the question comes without codes and you
+  answer it in a terminal.
 - **A revoked folder trust stays revoked when a write fails.** The old
   `trust.yaml` is cleared before `folders.yaml`, so running the command again
   finishes the job; before, the second run found nothing to do and the old
@@ -675,6 +725,24 @@
   - `@plur-ai/core/shell` exports the functions (`shellArg`, `plurCommand`,
     `escapedText`). `folderQuoted` is removed from `@plur-ai/core`; use
     `shellArg`, which returns null instead of a best-effort string.
+- **Hooks read and answer the editor cleanly.** The tool-call recording hook no
+  longer prints the tool call back as its answer (#1438). A hook that fails after
+  it has answered still delivers the whole answer (#1437), and a malformed
+  message from the editor counts as an empty one instead of stopping the hook
+  (#1448, #1490).
+- **One rule for what a hook session is.** The id the editor sends names it, and
+  nothing else does.
+  - A leftover file of another session no longer stops the first memories of a
+    new one (#1446), and ending a session no longer closes another session's
+    record (#1490).
+  - `plur_session_end` finds and closes the editor session it belongs to, so the
+    next session no longer reports it as ended without a wrap-up (#1345, #1449).
+  - When Claude Code or Codex ends a session, all its temporary files go,
+    including the copy of your latest prompt; the first prompt is kept to 1,000
+    characters and readable only by you (#1444, #1486). A resumed session
+    therefore gets its memories again.
+  - Two prompts sent at once no longer load the memories twice (#1486), and tool
+    calls sent at once get one session reminder, not one each.
 - **A long pasted line no longer stalls learning from your messages.** A 1 MiB
   sentence took minutes in the "X, not Y" check; sentences over 2,000
   characters are now skipped (#1619).

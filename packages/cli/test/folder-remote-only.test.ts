@@ -290,7 +290,7 @@ describe('gate review of #1663: nothing of the session is kept on this machine',
     const input = { session_id: 'ro-obs', cwd: repo, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'echo OBSERVEDOTTER' } }
     const r = cli(['hook-observe'], input)
     expect(r.status, r.stderr).toBe(0)
-    expect(r.stdout).toBe(JSON.stringify(input)) // passthrough is the hook contract
+    expect(r.stdout).toBe('')
     const post = cli(['hook-observe', '--post'], { ...input, hook_event_name: 'PostToolUse' })
     expect(post.status, post.stderr).toBe(0)
     const obsDir = join(plurHome, 'observations')

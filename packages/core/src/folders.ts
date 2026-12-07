@@ -7,7 +7,8 @@ import { checkFolderMapText, describeFolderMapIssues, editFolderMapText, planFol
 import { logger } from './logger.js'
 import { withLock } from './file-lock.js'
 import { atomicWrite } from './atomic-write.js'
-import { ensurePrivateDir, isOwnDir, isPrivateDir } from './private-dir.js'
+import { ensurePrivateDir, folderCodeDir, isOwnDir, isPrivateDir } from './private-dir.js'
+import { safeSessionKey } from './session-files.js'
 import { canonicalize, canonicalSpellings, findProjectConfigPath, readProjectConfigFromPath } from './project-config.js'
 import { resolveProjectRemoteFromConfig } from './project-remote.js'
 import { isSharedScope } from './scope-util.js'
@@ -1701,16 +1702,6 @@ function removeLegacyTrustEntryUnlocked(root: string, folder: string, home: stri
 export const FOLDER_NONCE_TTL_MS = 24 * 60 * 60 * 1000
 
 /**
- * Same mapping as packages/cli/src/lib/session-key.ts `safeSessionKey`
- * (copied, not imported: the CLI's hooks load that file without core). A
- * parity test holds the two together.
- */
-export function safeSessionKey(sessionId: string): string {
-  const safe = sessionId.replace(/[^A-Za-z0-9_-]/g, '_')
-  return safe || 'unknown'
-}
-
-/**
  * `session_bound`: the nonce works only from the session it was issued in,
  * named by the redeeming command. Set by an issuer whose
  * host passes the session to the commands the agent runs (the opencode
@@ -1741,7 +1732,7 @@ export interface FolderAskHost { pid: number; startedAt: number }
 export const FOLDER_HOST_START_TOLERANCE_MS = 3000
 
 function nonceDir(root: string): string {
-  return join(root, 'folder-nonces')
+  return folderCodeDir(root)
 }
 
 /** Clock skew tolerated for an `issued_at` in the future. */
@@ -1818,7 +1809,9 @@ export function issueFolderNonce(
 }
 
 function issueFolderNonceUnlocked(root: string, sessionId: string, key: string, answer: FolderAnswer, now: number, bound: boolean, host?: FolderAskHost): string {
-  if (!ensurePrivateDir(nonceDir(root))) throw unusableNonceDir(root)
+  // Twice: the first call creates the folder, and only then can its drive be
+  // seen to keep no modes, which moves the codes elsewhere (folderCodeDir).
+  if (!ensurePrivateDir(nonceDir(root)) && !ensurePrivateDir(nonceDir(root))) throw unusableNonceDir(root)
   // Orphans of sessions whose end was never reported go first.
   sweepFolderNoncesUnlocked(root, now)
   const file = nonceFile(root, sessionId)

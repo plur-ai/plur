@@ -13,6 +13,7 @@ import { YamlPrimaryStore } from '../src/store/yaml-primary-store.js'
 import { PGLiteAdapter } from '../src/storage-pglite.js'
 import { PostgresAdapter } from '../src/storage-postgres.js'
 import type { StorageAdapter } from '../src/storage-adapter.js'
+import { makeVisibilityPredicate } from '../src/scope-util.js'
 import type { Engram } from '../src/schemas/engram.js'
 
 const PG_URL = process.env.PLUR_TEST_POSTGRES_URL
@@ -60,8 +61,11 @@ describe('core built-in stores pass the primary-store contract', () => {
 })
 
 /** A query adapter over a memory store, with one rule deliberately broken. */
-function fakeQuery(store: MemoryPrimaryStore, broken: 'ignores-scopes' | 'empty-scopes-means-all' | 'none'): StorageAdapter {
-  const pass = (e: Engram, f: { scopes?: string[]; domain?: string; status?: string }) => {
+function fakeQuery(store: MemoryPrimaryStore, broken: 'ignores-scopes' | 'empty-scopes-means-all' | 'prefix-scopes' | 'grants-widen-scopes' | 'ignores-scope' | 'none'): StorageAdapter {
+  const pass = (e: Engram, f: { scopes?: string[]; scope?: string; visibilityGrants?: readonly string[]; domain?: string; status?: string }) => {
+    if (f.scope && broken !== 'ignores-scope' && !makeVisibilityPredicate(f.scope, f.visibilityGrants)(e.scope)) return false
+    if (broken === 'grants-widen-scopes' && f.visibilityGrants?.includes(e.scope)) return true
+    if (broken === 'prefix-scopes' && f.scopes?.some(s => e.scope.startsWith(s))) return true
     if (broken !== 'ignores-scopes' && f.scopes !== undefined) {
       if (f.scopes.length === 0) { if (broken !== 'empty-scopes-means-all') return false }
       else if (!f.scopes.includes(e.scope)) return false
@@ -73,6 +77,7 @@ function fakeQuery(store: MemoryPrimaryStore, broken: 'ignores-scopes' | 'empty-
   return {
     role: 'primary',
     vectorIndex: { kind: 'exact', exact: true, recallTarget: null, format: 'float32', params: {} },
+    async loadPinned(f) { return (await store.load()).filter(e => e.pinned === true && pass(e, f)) },
     async loadFiltered(f) { return (await store.load()).filter(e => pass(e, f)) },
     async count() { return (await store.load()).length },
     async searchBM25(q, opts) {
@@ -106,6 +111,71 @@ describe('a broken store fails the kit with the rule named', () => {
     })
     expect(report.failed.map(f => f.rule)).toContain('searchBM25 with an empty scope list returns nothing')
     expect(report.failed.map(f => f.rule)).not.toContain('searchBM25 returns only rows in the permitted scopes')
+  })
+
+  for (const [broken, rule] of [
+    ['prefix-scopes', 'searchBM25 returns only rows in the permitted scopes'],
+    ['prefix-scopes', 'loadFiltered returns only rows in the permitted scopes'],
+    ['grants-widen-scopes', 'visibilityGrants widen the scope filter and never the permitted scopes'],
+    ['ignores-scope', 'the scope filter passes its scope, what is below it and personal scopes'],
+    ['prefix-scopes', 'loadPinned returns the pinned rows its filter passes'],
+  ] as const) {
+    it(`${broken}: ${rule}`, async () => {
+      const run = (how: typeof broken | 'none') => checkPrimaryStoreContract(async () => { const store = new MemoryPrimaryStore(); return { store, query: fakeQuery(store, how) } })
+      expect((await run(broken)).failed.map(f => f.rule)).toContain(rule)
+      expect((await run('none')).failed).toEqual([])
+    })
+  }
+
+  it('a store that writes its own timestamp, or drops a field it does not know', async () => {
+    for (const change of [(e: any) => ({ ...e, updated_at: '2030-01-01T00:00:00Z' }), ({ readers: _r, ...e }: any) => e]) {
+      const report = await checkPrimaryStoreContract(async () => {
+        const store = new MemoryPrimaryStore(); const save = store.save.bind(store)
+        store.save = async (rows: Engram[]) => save(rows.map(change))
+        return { store }
+      })
+      expect(report.failed.map(f => f.rule)).toContain('a row comes back with every field and time it was saved with')
+    }
+  })
+
+  it('an exclusive access that lets two callers in at once', async () => {
+    const report = await checkPrimaryStoreContract(async () => {
+      const store = new MemoryPrimaryStore() as ContractSubject['store']
+      store.withExclusiveAccess = async fn => await fn()
+      return { store }
+    })
+    expect(report.failed.map(f => f.rule)).toContain('withExclusiveAccess lets one caller in at a time')
+  })
+
+  it('a make or cleanup that throws is a failed rule, and the report is kept', async () => {
+    let n = 0
+    const report = await checkPrimaryStoreContract(async () => {
+      if (n++ === 1) throw new Error('no database')
+      return { store: new MemoryPrimaryStore(), cleanup: async () => { if (n === 3) throw new Error('still open') } }
+    })
+    expect(report.failed.map(f => f.detail)).toEqual([expect.stringContaining('no database'), expect.stringContaining('still open')])
+    expect(report.results.length).toBeGreaterThan(15)
+  })
+
+  it('a store with a method of a set missing is told what the whole set costs', async () => {
+    const report = await checkPrimaryStoreContract(async () => {
+      const store = new MemoryPrimaryStore() as ContractSubject['store']
+      store.findActiveByContentHash = async () => null
+      store.nextEngramId = undefined
+      return { store }
+    })
+    expect(report.capabilities.incomplete).toEqual(['learn still loads the whole corpus: missing nextEngramId'])
+  })
+
+  it('the kit leaves no timer behind', async () => {
+    const before = process.getActiveResourcesInfo().filter(r => r === 'Timeout').length
+    await checkPrimaryStoreContract(async () => {
+      const store = new MemoryPrimaryStore() as ContractSubject['store']
+      let last: Promise<unknown> = Promise.resolve()
+      store.withExclusiveAccess = fn => { const run = last.then(fn, fn); last = run.catch(() => undefined); return run as never }
+      return { store }
+    })
+    expect(process.getActiveResourcesInfo().filter(r => r === 'Timeout').length).toBeLessThanOrEqual(before)
   })
 
   it('a store with no append/updateMany that does not declare refusesUnreadable', async () => {

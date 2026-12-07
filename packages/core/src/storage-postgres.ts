@@ -15,7 +15,7 @@ import { normalizeEngramInput } from './normalize-engram.js'
 import { duplicateEngramIds, resolveDuplicateIds, type IdRename } from './engrams.js'
 import {
   searchEngrams, ftsTokenize, engramSearchText, embeddingContentHash,
-  MIN_TOKEN_LENGTH, SEARCH_INDEX_VERSION, type CorpusStats,
+  isWholeWordOnly, MIN_TOKEN_LENGTH, SEARCH_INDEX_VERSION, type CorpusStats,
 } from './fts.js'
 import { logger } from './logger.js'
 import {
@@ -210,6 +210,8 @@ function assertPositiveInt(value: number, what: string): number {
   return value
 }
 
+let deprecationSaid = false
+
 export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
   /**
    * The store of record, not a copy of one. `requiresIndexSync()` reads this
@@ -278,6 +280,10 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
   constructor(opts: PostgresAdapterOptions) {
     if (!opts.connectionString) {
       throw new Error('[postgres] connectionString is required')
+    }
+    if (!deprecationSaid) {
+      deprecationSaid = true
+      logger.warning('[postgres] PostgresAdapter is deprecated and will be removed from @plur-ai/core in a later release. The store contract stays: pass your own store as `store`, checked with @plur-ai/core/testing.')
     }
     this.connectionString = opts.connectionString
     this.schema = assertIdentifier(opts.schema ?? DEFAULT_POSTGRES_SCHEMA, 'schema')
@@ -990,6 +996,9 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
    * that arrives after the function ended — including while COMMIT is in
    * flight — is dropped with a warning even if the commit then succeeds.
    * Rolled-back operations never launch these callbacks.
+   *
+   * There are no savepoints: an error inside a protected operation aborts the
+   * whole of it, also when the caller catches that error.
    */
   afterCommit(callback: () => void): void {
     const session = this.exclusiveSession.getStore()
@@ -1060,6 +1069,11 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     return qt.replace(/[\\%_]/g, c => `\\${c}`)
   }
 
+  /** The LIKE pattern for `t.includes(qt)`. Nothing for a word that matches itself only: the token array answers for it. */
+  private static containsPattern(qt: string): string {
+    return isWholeWordOnly(qt) ? '' : `%${PostgresAdapter.escapeLike(qt)}%`
+  }
+
   /**
    * Re-derive `tokens` / `search_text` for rows written by an older tokenizer.
    * Needed because `append` and `updateMany` touch single rows, so without this an
@@ -1072,7 +1086,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     for (;;) {
       const { rows } = await pool.query(
         `SELECT data FROM "${this.schema}".engrams
-         WHERE tokens_version IS DISTINCT FROM $1 LIMIT $2`,
+         WHERE tokens_version IS DISTINCT FROM $1 AND ${olderIndex()} LIMIT $2`,
         [SEARCH_INDEX_VERSION, batchSize],
       )
       if (rows.length === 0) break
@@ -1083,7 +1097,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
              content_hash = t.content_hash
          FROM jsonb_to_recordset($1::jsonb)
            AS t(id text, tokens text[], search_text text, tokens_version int, content_hash text)
-         WHERE e.id = t.id`,
+         WHERE e.id = t.id AND ${olderIndex('e.')}`,
         [JSON.stringify(engrams.map((e: Engram) => {
           const r = toRow(e)
           // content_hash too (D9): a search-text change alters the text the
@@ -1125,13 +1139,16 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
    * are logged and the latch clears so a later query can retry.
    */
   private kickTokenBackfill(): void {
-    if (this.tokenBackfill) return
-    this.tokenBackfill = this.backfillTokens()
-      .then(() => { /* logged inside */ })
-      .catch(err => {
-        logger.warning(`[postgres] token backfill failed: ${(err as Error).message}`)
-      })
-      .finally(() => { this.tokenBackfill = null })
+    // Inside a protected operation the connection belongs to that operation.
+    this.afterCommit(() => {
+      if (this.tokenBackfill) return
+      this.tokenBackfill = this.backfillTokens()
+        .then(() => { /* logged inside */ })
+        .catch(err => {
+          logger.warning(`[postgres] token backfill failed: ${(err as Error).message}`)
+        })
+        .finally(() => { this.tokenBackfill = null })
+    })
   }
 
   /**
@@ -1176,7 +1193,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
    */
   private static reversePrefixes(qt: string): string[] {
     const out: string[] = []
-    for (let n = MIN_TOKEN_LENGTH; n <= qt.length; n++) out.push(qt.slice(0, n))
+    for (let n = MIN_TOKEN_LENGTH; n <= qt.length; n++) if (n === qt.length || !isWholeWordOnly(qt.slice(0, n))) out.push(qt.slice(0, n))
     return out
   }
 
@@ -1245,7 +1262,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     const df = new Map<string, number>()
     for (const qt of queryTokens) {
       const p = [...params]
-      p.push(`%${PostgresAdapter.escapeLike(qt)}%`)
+      p.push(PostgresAdapter.containsPattern(qt))
       const likeIdx = p.length
       p.push(PostgresAdapter.reversePrefixes(qt))
       const prefixIdx = p.length
@@ -1324,7 +1341,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     const scopeClause = where.replace(/^WHERE /, ' AND ')
     const perToken: string[] = []
     for (const qt of queryTokens) {
-      params.push(`%${PostgresAdapter.escapeLike(qt)}%`)
+      params.push(PostgresAdapter.containsPattern(qt))
       const likeIdx = params.length
       params.push(PostgresAdapter.reversePrefixes(qt))
       const prefixIdx = params.length
@@ -1602,6 +1619,14 @@ export function buildFilterClause(filter: StorageFilter): { where: string; param
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
   return { where, params }
 }
+
+/**
+ * Rows an older version derived for search. A newer version's rows are left
+ * as they are: two versions that each took the other's rows for stale would
+ * rewrite them back and forth. The stale check still sees both, and scores
+ * in core meanwhile.
+ */
+const olderIndex = (col = ''): string => `(${col}tokens_version IS NULL OR ${col}tokens_version < ${SEARCH_INDEX_VERSION})`
 
 /**
  * Turn a stored row into an `Engram` via `EngramSchemaPassthrough.safeParse`, so rows

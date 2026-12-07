@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, existsSync, statSync, readdirSync, unlinkS
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { createHash } from 'crypto'
-import { safeSessionKey } from './session-key.js'
+import { safeSessionKey, sweepSessionFiles } from '@plur-ai/core'
 
 /**
  * Helpers for the hook-agy-* commands (Antigravity CLI); contract per its bundled
@@ -16,10 +16,9 @@ import { safeSessionKey } from './session-key.js'
  */
 
 export { readStdinJson, runCodexHook as runAgyHook, injectWithFallback, isPlurSessionStartTool } from './codex-hook-io.js'
-import { ensureSessionDir, sessionDirSafeToSweep, sessionDirTrusted, ticketCounter } from './codex-hook-io.js'
+import { ensureSessionDir, sessionDirTrusted, ticketCounter } from './codex-hook-io.js'
 
 const SESSION_DIR = join(tmpdir(), 'plur-agy-sessions')
-const STALE_SESSION_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 
 /**
  * Create — and vet — the session directory (see ensureSessionDir). The stakes
@@ -155,15 +154,7 @@ export function writeAgyTurnCache(cache: AgyTurnCache): void {
 }
 
 export function cleanupStaleAgySessionFiles(now: number = Date.now(), dir: string = SESSION_DIR): void {
-  if (!sessionDirSafeToSweep(dir)) return
-  try {
-    for (const name of readdirSync(dir)) {
-      const p = join(dir, name)
-      try {
-        if (now - statSync(p).mtimeMs > STALE_SESSION_FILE_MAX_AGE_MS) unlinkSync(p)
-      } catch { /* raced with another hook — fine */ }
-    }
-  } catch { /* dir does not exist yet */ }
+  sweepSessionFiles(dir, now)
 }
 
 // ── Transcript access ───────────────────────────────────────────────────────

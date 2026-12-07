@@ -113,6 +113,7 @@ export interface ExtensionMethods {
   /** Run `fn`, a write an extension makes through PLUR: history and the memory carry its name, and a new memory waits for the owner. */
   /** @internal */ _asExtensionWriter<T>(name: string, fn: () => T): T
   /** @internal */ _countExtensionWork(name: string, what: keyof ExtensionActivity, sessionId?: string): void
+  /** @internal Count a held draft a team server accepted. */ _countHeldSent(row: Engram): void
   /** @internal */ _withoutExtensionSlots<T>(row: T): T
   /** @internal */ _coInjections(since?: string): CoInjection[]
   /** @internal */ _pairwiseSimilarity(rows: Engram[]): Promise<{ mode: 'cosine' | 'lexical'; pairs: MemoryPair[] }>
@@ -452,6 +453,11 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
       memory: readOnly ? { ...runner._memory.reads(caller), learn: writing, update: writing, noteContradiction: writing } : runner._memory.access(caller),
       llm: readOnly ? async () => writing() : prompt => this._extensionLlm(reg, prompt),
     }
+  },
+
+  _countHeldSent(row: Engram): void {
+    const by = row.commitment === 'draft' ? heldBy(row) : undefined
+    if (by) this._countExtensionWork(by, 'sent_for_review')
   },
 
   _storeName(row: Pick<Engram, 'scope'>): string {

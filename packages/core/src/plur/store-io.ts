@@ -1,3 +1,4 @@
+import { forgetMove, readMoves, withdrawMoves } from '../move-record.js'
 import { dropOldQuotesOnce } from '../forgotten-quotes.js'
 import { SharedFileStore } from '../extensions/shared-file-store.js'
 import * as fs from 'fs'
@@ -784,11 +785,13 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
 
   async _updateEngrams(corpus: Engram[], changed: Engram[]): Promise<void> {
     if (changed.length === 0) return
+    const gone = withdrawMoves(readMoves(this.paths.root), changed, this._now().toISOString())
     if (this._primaryStore.updateMany) {
       await this._primaryStore.updateMany(changed)
     } else {
       await this._writeEngrams(this.paths.engrams, corpus)
     }
+    for (const g of gone) forgetMove(this.paths.root, g.id, g.keys)
   },
 
   _assertWritable(): void {

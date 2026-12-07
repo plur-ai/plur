@@ -53,14 +53,12 @@ export function pinMarkerPath(sessionId: unknown): string | null {
   if (typeof sessionId !== 'string' || !sessionId) return null
   const dir = hookSessionDir()
   if (!dir) return null
-  const safe = safeSessionKey(sessionId)
-  // A longer id (a subagent context: session id + agent id) is hashed rather
-  // than cut, so two contexts never share a marker by truncation.
-  // A context id with a `#` (a subagent `#agent:`, a Codex `codex#` context)
-  // is hashed too, so it can never share a file with a plain session id.
-  const name = safe.length <= 64 && !sessionId.includes('#')
-    ? safe
-    : `${safe.slice(0, 40)}-${createHash('sha256').update(sessionId).digest('hex').slice(0, 20)}`
+  // `<session>#<context>` (a subagent, a Codex session) is a file of that
+  // session with a hash of its own, so it goes when the session ends and each
+  // context has one to itself.
+  const [session, context] = sessionId.split('#', 2)
+  const name = context === undefined ? safeSessionKey(session)
+    : `${safeSessionKey(session)}.${createHash('sha256').update(sessionId).digest('hex').slice(0, 20)}`
   return join(dir, `${name}.pins`)
 }
 
@@ -220,11 +218,11 @@ export function isEpochBumpStart(input: Record<string, unknown>): boolean {
 /**
  * #2001: the pin context of a Codex session. Codex keeps what a hook injected
  * in the conversation, as Claude Code does, so it uses the same marker — keyed
- * apart (`codex#<id>`), so the same session id in both harnesses cannot make
+ * apart (`<id>#codex`), so the same session id in both harnesses cannot make
  * one leave out pins only the other delivered.
  */
 export function codexPinContextId(sessionId: string): string {
-  return `codex#${sessionId}`
+  return `${sessionId}#codex`
 }
 
 /**
@@ -242,10 +240,4 @@ export async function resultHasPins(plur: { listPinned(): Promise<Array<{ id: st
   } catch {
     return false
   }
-}
-
-/** Remove the marker at session end. unlink never follows a symlink. */
-export function removePinMarker(sessionId: unknown): void {
-  const path = pinMarkerPath(sessionId)
-  if (path) try { unlinkSync(path) } catch { /* gone */ }
 }
