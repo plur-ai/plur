@@ -1366,13 +1366,9 @@ items:
       PRV-1: "out-of-scope: sends the search question, not a stored memory"
       OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
       TEAM-5: not-covered
-  "egress.core/src/sync.ts#git:execFileSync(git)":
+  "egress.core/src/sync-git.ts#gitRaw:execFileSync(git)":
     kind: egress
-    what: "Every git command of sync: add, commit, pull, push of the store folder."
-    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
-  "egress.core/src/sync.ts#stageBlob:execFileSync(git)":
-    kind: egress
-    what: "Replaces a staged file with a filtered copy so excluded memories are not committed."
+    what: "Every git command of sync on the store's repository, the fetch and the push included."
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
   "egress.core/src/telemetry-flush.ts#sendHeartbeat:fetch":
     kind: egress
@@ -1525,13 +1521,6 @@ items:
       PRV-1: "out-of-scope: a download; no memory is in the request"
       OFF-1: not-covered
       TEAM-5: not-covered
-  "egress.core/src/sync.ts#gitMessage:execFileSync(git)":
-    kind: egress
-    what: "Commits of sync whose message comes from standard input; the push is a separate call."
-    promises:
-      PRV-1: not-covered
-      OFF-1: not-covered
-      TEAM-5: not-covered
   "egress.mcp/src/index.ts#runInit:spawn(?)":
     kind: egress
     what: "plur-mcp init: runs plur init, which can install the embedding library and upload local memories."
@@ -1585,8 +1574,8 @@ items:
   "egress.cli/src/lib/hook-command.ts#claudeVersionOutput:spawnSync(?)": {kind: other, what: "Runs claude --version to pick the hook format."}
   "egress.ui/src/server.ts#(module):import(net)": {kind: other, what: "Imports isIPv6 only, to format an address."}
   "egress.core/src/git-probe.ts#probeGit:spawnSync(?)": {kind: other, what: "Asks local git about a folder (its remote URL, whether a file is tracked); contacts nothing."}
-  "egress.core/src/sync-join.ts#show:execFileSync(git)": {kind: other, what: "Reads a file from history already downloaded; contacts nothing."}
   "egress.core/src/sync.ts#repackIfLarge:execFileSync(git)": {kind: other, what: "Packs the local repository; contacts nothing."}
-  "egress.core/src/sync.ts#gitRaw:execFileSync(git)": {kind: other, what: "Reads git objects of the local repository; contacts nothing."}
+  "egress.core/src/sync-git.ts#repositoryProblem:execFileSync(git)": {kind: other, what: "Asks local git whether the store has a repository of its own; contacts nothing."}
+  "egress.core/src/sync.ts#sync:execFileSync(git)": {kind: other, what: "Creates the local repository (git init); contacts nothing."}
   "egress.gateway/src/process-tree.ts#stopProcessTree:spawnSync(?)": {kind: other, what: "Windows only: ends a process tree with taskkill."}
 

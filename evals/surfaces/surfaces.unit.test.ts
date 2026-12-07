@@ -65,7 +65,7 @@ describe('surfaces: the list comes from the code', () => {
     for (const known of [
       'egress.core/src/store/authenticated-fetch.ts#authenticatedFetch:fetch',
       'egress.core/src/remote-recall.ts#remoteRecall:fetch',
-      'egress.core/src/sync.ts#git:execFileSync(git)',
+      'egress.core/src/sync-git.ts#gitRaw:execFileSync(git)',
       'egress.core/src/npm-latest.ts#npmLatest:execFile(?)',
       'egress.core/src/embedders/transformers-base.ts#loadLibrary:import(@huggingface/transformers)',
       'egress.core/src/telemetry-flush.ts#sendHeartbeat:fetch',
