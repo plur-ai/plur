@@ -1,5 +1,5 @@
+import { staysHere } from '../may-leave.js'
 import { hasRestrictedReaders, READERS_STAY_REASON } from '../readers.js'
-import { isStoredPrivate } from '../visibility.js'
 import { isLockedMemoryError, isOwnerLocked, lockedForgetError, meaningChange } from '../locked.js'
 import { computeContentHash, isHashable } from '../content-hash.js'
 import { namespaceEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
@@ -20,7 +20,7 @@ import { REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 import { type MutationOutcome } from './types.js'
 
 /** What a remote push carries (minus scope and key); volatile local state is left out so a no-op update keeps its key. */
-function pushedContentSignature(engram: Engram): string {
+export function pushedContentSignature(engram: Engram): string {
   const e = engram as any
   return JSON.stringify([
     e.statement, e.domain, e.type, e.tags, e.pinned, e.rationale, e.commitment,
@@ -30,7 +30,7 @@ function pushedContentSignature(engram: Engram): string {
   ])
 }
 
-import { reviseWrite, withdrawForPrivate, withdrawSent, type QueuedWrite } from '../outbox-write.js'
+import { reviseWrite, withdrawHeld, withdrawSent, type QueuedWrite } from '../outbox-write.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import { EXTENSION_DATA_CAP_BYTES } from '../extensions/report.js'
 import { heldBy, isRemoval, updateOperation } from './write-pass.js'
@@ -911,7 +911,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         // The text of a private row is not sent. A pin or a status change is,
         // when the server's own memory has that text already.
         let sendsText = true
-        if (isStoredPrivate(updated)) {
+        if (staysHere(updated)) {
           const held = await driver.getById(serverId)
           if (!held) continue
           if (held.statement !== updated.statement) throw new PrivateEngramNotSentError(updated.id)
@@ -1034,7 +1034,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     if (awaits !== undefined || '_awaitsReview' in sd) {
       delete sd._awaitsReview
       changed = true
-      const stays = awaits && toWrite.status === 'active' && toWrite.scope === awaits.scope && !isStoredPrivate(toWrite)
+      const stays = awaits && toWrite.status === 'active' && toWrite.scope === awaits.scope && !staysHere(toWrite)
       if (stays && toWrite.commitment === 'draft') sd._awaitsReview = awaits
       const entry = stays && toWrite.commitment !== 'draft' ? this._remoteWriteEntry(toWrite.scope) : undefined
       if (entry) {
@@ -1044,8 +1044,8 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     // Taken out of the queue or moved: what a server may hold of it goes. The
     // default store sees to that for every writer; a store passed in does not.
     if (pending && (toWrite.status === 'retired' || !sd._outbox || moved) && withdrawSent(sd, storedSd!._outbox as QueuedWrite, this._now().toISOString())) changed = true
-    // Marked private: what was already sent of it, if anything landed, goes.
-    if (pending && sd._outbox && isStoredPrivate(toWrite) && withdrawForPrivate(sd, this._now().toISOString())) changed = true
+    // Marked private or given named readers: what was already sent of it, if anything landed, goes.
+    if (pending && sd._outbox && staysHere(toWrite) && withdrawHeld(sd, this._now().toISOString())) changed = true
     if (changed) (toWrite as any).structured_data = Object.keys(sd).length > 0 ? sd : undefined
   },
 

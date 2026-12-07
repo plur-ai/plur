@@ -152,6 +152,13 @@
   (#1784).
 - **`plur stores add --url … --readonly` works on a store that is already
   registered** (#1289).
+- **Under `pinning.agents: request` or `deny`, a team scope the server grants later
+  is not used until you accept it** with `plur scopes accept`. `plur status` and
+  `plur doctor` list it. A scope the server withdraws still goes at once (#1940).
+- **Named readers count at the moment of sending too**, as the private mark does.
+  A move to a team scope whose answer is lost says that the outcome is not known;
+  running it again settles it, and forgetting the memory or marking it private
+  removes a copy that did arrive.
 - **The private mark counts at the moment of sending.** A memory marked private
   while the queue is being sent is not sent. If its text was already on its way,
   the memory stays here and the server's copy is retired. Updating or evolving a

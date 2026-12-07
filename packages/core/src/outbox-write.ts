@@ -9,7 +9,7 @@ import { parseEngramEntry } from './engrams.js'
 import { mayHaveStored, recordFailure, type FailureRecord, type RemoteFailure } from './remote-failure.js'
 import type { Engram } from './schemas/engram.js'
 import { buildWireBody, normalizeEndpointUrl } from './store/remote-store.js'
-import { isStoredPrivate } from './visibility.js'
+import { staysHere } from './may-leave.js'
 
 /** The delivery state on a queued row (`structured_data._outbox`). */
 export interface QueuedWrite extends FailureRecord {
@@ -254,8 +254,8 @@ export function withdrawSent(sd: Record<string, unknown>, write: QueuedWrite, at
   return addRemoval(sd, { url: write.corrects?.url ?? write.body_url ?? write.last_url ?? write.target_url, scope: write.target_scope, ...openSends(write) }, at)
 }
 
-/** A row marked private keeps its place in the queue, held, as a new write; what was sent of it is withdrawn. Mutates `sd`. */
-export function withdrawForPrivate(sd: Record<string, unknown>, at: string): boolean {
+/** A row marked private or given named readers keeps its place in the queue, held, as a new write; what was sent of it is withdrawn. Mutates `sd`. */
+export function withdrawHeld(sd: Record<string, unknown>, at: string): boolean {
   const write = sd._outbox as QueuedWrite | undefined
   if (!write || !withdrawSent(sd, write, at)) return false
   sd._outbox = reviseWrite(write, true)
@@ -311,13 +311,13 @@ export function correctsDelivered(row: Engram, sent: SentCopy): boolean {
 }
 
 /**
- * The row was marked private while its text was on the wire. It stays here,
+ * The row was marked private, or given named readers, while its text was on the wire. It stays here,
  * held in the queue under a new key, and the copy the server just stored is
  * queued for retirement. False: not marked.
  */
 export function holdsMarkedRow(row: Engram, sent: SentCopy, at: string): boolean {
   const sd = (row as { structured_data?: Record<string, unknown> }).structured_data
-  if (!isStoredPrivate(row) || !sd?._outbox || !sent.id) return false
+  if (!staysHere(row) || !sd?._outbox || !sent.id) return false
   const write = sd._outbox as QueuedWrite
   withdrawSent(sd, write, at)
   addRemoval(sd, removalOf(sent), at)

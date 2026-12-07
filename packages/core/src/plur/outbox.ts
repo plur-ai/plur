@@ -1,3 +1,5 @@
+import { hasWithdrawnMove, readMoves } from '../move-record.js'
+import { staysHere, takeLeaving, type Leaving } from '../may-leave.js'
 import { dropForgottenQuotesLocked } from '../forgotten-quotes.js'
 import type { OwnerConfirmedOption } from '../locked.js'
 import { randomUUID } from 'crypto'
@@ -11,7 +13,7 @@ import { orderBySupersedes } from '../outbox-order.js'
 import { outboxFileProblem } from '../outbox-store.js'
 import {
   addressCorrected, correctAlso, correctsDelivered, freezeBody, frozenBody, hasOpenSends, holdsMarkedRow, markSend, openSends, recordAttempt, removalIds,
-  reviseWrite, sameServer, sameServerCorrected, sendsSameBody, settleRemoval, textHash, unmarkSend, withdrawForPrivate, withdrawUnheard, withoutContent,
+  reviseWrite, sameServer, sameServerCorrected, sendsSameBody, settleRemoval, textHash, unmarkSend, withdrawHeld, withdrawUnheard, withoutContent,
   type QueuedWrite, type Removal, type WireEdges,
 } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY, mayHaveStored, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
@@ -37,15 +39,15 @@ import { OUTBOX_CLAIM_LEASE_MS, OUTBOX_CLAIM_MAX_AGE_MS, OUTBOX_ID_MAP_MAX, OUTB
 export interface RowsSeen {
   stamp: string | undefined
   keys: Map<string, string | undefined>
-  /** Rows that say `private`. */
-  marked: Set<string>
+  /** What decides whether each row may leave (`staysHere`). */
+  leaving: Map<string, Leaving>
   /** The delivery state each queued row has now. */
   writes?: Map<string, QueuedWrite>
 }
 
 function noteRows(seen: RowsSeen, rows: Engram[]): void {
   seen.keys = queuedOutboxKeys(rows)
-  seen.marked = new Set(rows.filter(isStoredPrivate).map(e => e.id))
+  seen.leaving = new Map(rows.map(e => [e.id, e]))
   seen.writes = new Map(rows.filter(e => seen.keys.has(e.id)).map(e => [e.id, (e as any).structured_data._outbox as QueuedWrite]))
 }
 
@@ -728,7 +730,10 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       const leased = claimUntil ? { leased_until: claimUntil } : {}
       if (sd?._outbox && e.status !== 'retired') {
         const entry = toEntry(e.id, 'push', sd._outbox)
-        if (isStoredPrivate(e)) {
+        const stays = staysHere(e, e.commitment !== 'draft' || this._draftsKnownTaken(entry.target_scope))
+        if (stays?.why === 'readers') {
+          out.push({ ...entry, ...leased, state: 'needs_action' as const, reason: stays.reason, next_step: 'keep it here, or drop it with `plur forget <id>`' })
+        } else if (stays?.why === 'private') {
           // The flush holds this row whatever the store answers: retrying
           // cannot deliver it, only the user's choice can. Listed as such, so
           // `plur outbox`, status, doctor and the session start say why.
@@ -739,10 +744,10 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
             // The same words for every such row, so summaries group them.
             next_step: 'in a terminal, send them with `plur outbox --flush --include-private`, or drop one with `plur forget <id>`',
           })
-        } else if (e.commitment === 'draft' && !this._draftsKnownTaken(entry.target_scope)) {
+        } else if (stays) {
           out.push({
             ...entry, ...leased, state: 'needs_action' as const,
-            reason: 'it is a draft waiting for review, and its server does not take drafts',
+            reason: stays.reason,
             next_step: 'approve it by giving it another commitment, then `plur outbox --flush`; or drop it with `plur forget <id>`',
           })
         } else out.push({ ...entry, ...leased })
@@ -965,6 +970,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
      */
     const routeFor = (engram: Engram, outbox: OutboxEntry):
       { storeEntry: StoreEntry } | { skip: 'failed' | 'skipped'; warning?: string } => {
+      const stays = staysHere(engram)
       // A queued row whose stored visibility is `private` is held, never
       // pushed. A save made private is never queued, so this is a row queued
       // by a version that wrote `private` on every row (and that could queue
@@ -974,10 +980,10 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       // opt-ins (`flushOutbox({ includePrivate: true })`, `uploadLocal`'s
       // `includePrivate`) remove the mark BEFORE the flush, so a row that
       // still carries it here was never opted in.
-      if (hasRestrictedReaders(engram)) {
+      if (stays?.why === 'readers') {
         return { skip: 'failed', warning: `${engram.id}: NOT pushed — ${READERS_STAY_REASON}. It stays on this machine; \`plur forget ${engram.id}\` drops it.` }
       }
-      if (isStoredPrivate(engram)) {
+      if (stays) {
         return {
           skip: 'failed',
           warning: `${engram.id}: NOT pushed — ${STORED_PRIVATE_REASON}. It stays on this machine, still queued; `
@@ -1079,19 +1085,23 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       for (const k of Object.keys(ob)) delete (ob as unknown as Record<string, unknown>)[k]
       Object.assign(ob, now)
     }
-    const rowsSeen: RowsSeen = { stamp: this._engramsFileStamp(), keys: new Map(), marked: new Set() }
+    const rowsSeen: RowsSeen = { stamp: this._engramsFileStamp(), keys: new Map(), leaving: new Map() }
     let engrams: Engram[] = await this._primaryStore.load()
     if (this._queuedStore?.hasLegacyQueue) {
       await this._withStoreLock(this.paths.engrams, () => this._moveLegacyQueue())
       rowsSeen.stamp = this._engramsFileStamp()
       engrams = await this._primaryStore.load()
     }
-    // Marked private by hand or by an older version, after a send that may have
+    // Withdrawn by hand or by an older version, after a send that may have
     // landed: the copy on the server goes.
-    if (engrams.some(e => Plur._stillQueued(e) && isStoredPrivate(e) && hasOpenSends((e as any).structured_data._outbox))) {
+    const withdrawn = (e: Engram): boolean => Plur._stillQueued(e) && staysHere(e) !== null && hasOpenSends((e as any).structured_data._outbox)
+    const moves = readMoves(this.paths.root)
+    if (engrams.some(withdrawn) || hasWithdrawnMove(moves, engrams)) {
       await this._withStoreLock(this.paths.engrams, async () => {
         const corpus = await this._primaryStore.load()
-        const changed = corpus.filter(e => Plur._stillQueued(e) && isStoredPrivate(e) && withdrawForPrivate((e as any).structured_data, this._now().toISOString()))
+        const at = this._now().toISOString()
+        // `_updateEngrams` queues the removals of withdrawn moves.
+        const changed = corpus.filter(e => (withdrawn(e) && withdrawHeld((e as any).structured_data, at)) || hasWithdrawnMove(moves, [e]))
         await this._updateEngrams(corpus, changed)
       }, { retryIfLost: true })
       rowsSeen.stamp = this._engramsFileStamp()
@@ -1330,8 +1340,9 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       // What is on disk now counts: another writer may have attempted it since.
       const current = rowsSeen.writes?.get(engram.id)
       if (current && current !== outbox) become(outbox, structuredClone(current))
-      // Marked private since the snapshot: `routeFor` below holds it.
-      if (rowsSeen.marked.has(engram.id)) engram.visibility = 'private'
+      // Marked private, or given named readers, since the snapshot: `routeFor` below holds it.
+      const asNow = rowsSeen.leaving.get(engram.id)
+      if (asNow) takeLeaving(engram, asNow)
 
       // A row still owing a retire of an older
       // remote copy is delivered only once that retire is done. Pushing first
@@ -1365,7 +1376,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       const attemptedTokenFp = storeEntry.token ? tokenHealthKey(storeEntry.token) : undefined
 
       const driver = this._getRemoteDriver({ url: storeEntry.url!, token: storeEntry.token, scope: storeEntry.scope })
-      if (engram.commitment === 'draft' && !(await this._takesDrafts(driver))) {
+      if (staysHere(engram, engram.commitment !== 'draft' || await this._takesDrafts(driver))) {
         expired_warnings.push(`${engram.id}: NOT pushed — it is a draft waiting for review, and ${safeOrigin(storeEntry.url!)} does not take drafts. Approve it and it is sent.`)
         held++
         continue
@@ -1514,9 +1525,10 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       // The last look, right before the send: the look-ups and waits above
       // took time, and a cancel or a private mark made meanwhile counts.
       if (!(await this._outboxRowStillQueued(engram.id, outbox.idempotency_key!, rowsSeen))) { leftToOthers.add(engram.id); continue }
-      if (rowsSeen.marked.has(engram.id)) {
-        engram.visibility = 'private'
-        holdBack(routeFor(engram, outbox) as { skip: 'failed'; warning?: string })
+      const last = rowsSeen.leaving.get(engram.id)
+      if (last) takeLeaving(engram, last)
+      if (staysHere(engram, engram.commitment !== 'draft' || await this._takesDrafts(driver))) {
+        holdBack(staysHere(engram) === null ? { skip: 'failed' } : routeFor(engram, outbox) as { skip: 'failed'; warning?: string })
         continue
       }
       try {
@@ -1723,8 +1735,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       const stamp = this._engramsFileStamp()
       if (stamp === undefined) {
         const row = (await this._loadTargeted([id])).find(e => e.id === id)
-        if (isStoredPrivate(row)) seen.marked.add(id)
-        else seen.marked.delete(id)
+        if (row) seen.leaving.set(id, row)
         if (row) seen.writes = new Map([[id, (row as any).structured_data?._outbox as QueuedWrite]])
         return row !== undefined && queuedOutboxKeys([row]).get(id) === key
       }

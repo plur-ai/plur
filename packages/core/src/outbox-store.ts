@@ -36,7 +36,7 @@ import type { SaveOptions } from './store/primary-store.js'
 import { withdrawSent, type QueuedWrite } from './outbox-write.js'
 import { normalizeEndpointUrl } from './store/remote-store.js'
 import { YamlPrimaryStore } from './store/yaml-primary-store.js'
-import { isStoredPrivate } from './visibility.js'
+import { staysHere } from './may-leave.js'
 
 export const OUTBOX_FILE = 'outbox.yaml'
 
@@ -200,11 +200,11 @@ function sameMemory(inStore: Engram, queued: Engram, key: string | undefined): b
 
 /**
  * The copy in engrams.yaml says the delivery is off: forgotten, moved to
- * another scope, or marked private. An interrupted cancel, or one made on
+ * another scope, marked private or given named readers. An interrupted cancel, or one made on
  * another machine, is honoured rather than sent.
  */
 function cancelsDelivery(inStore: Engram, queued: Engram): boolean {
-  return inStore.status === 'retired' || inStore.scope !== queued.scope || (isStoredPrivate(inStore) && !isStoredPrivate(queued))
+  return inStore.status === 'retired' || inStore.scope !== queued.scope || (staysHere(inStore) !== null && staysHere(queued) === null)
 }
 
 /**

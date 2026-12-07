@@ -499,7 +499,7 @@ export function serverCredential(r: Record<string, unknown>): { token: string | 
  *  answer replaces; every other key is kept as it is on disk. */
 export const DISCOVERY_SNAPSHOT_KEYS = [
   'discovered_at', 'scopes_status', 'gitlab_host', 'project_paths', 'username',
-  'org_id', 'key_expires_at', 'status', 'checked_at',
+  'org_id', 'key_expires_at', 'status', 'checked_at', 'not_mounted',
 ] as const
 
 
