@@ -158,7 +158,7 @@ def register(ctx):
                 if signal and confidence >= _FEEDBACK_MIN_CONFIDENCE:
                     feedback_batch.append((eid, signal))
             if feedback_batch:
-                bridge.feedback(batch=feedback_batch)
+                bridge.feedback(batch=feedback_batch, source="auto")
             if session_id in _session_state:
                 _session_state[session_id]["injected_engrams"] = []
         except Exception as e:

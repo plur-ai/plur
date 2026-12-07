@@ -477,7 +477,7 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
                 if signal and confidence >= _FEEDBACK_MIN_CONFIDENCE:
                     feedback_batch.append((eid, signal))
             if feedback_batch:
-                bridge.feedback(batch=feedback_batch)
+                bridge.feedback(batch=feedback_batch, source="auto")
         except Exception as e:
             logger.debug("PLUR sync_turn: injection feedback failed: %s", e)
 
