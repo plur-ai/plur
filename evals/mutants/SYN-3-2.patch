@@ -13,12 +13,12 @@ diff --git a/packages/core/src/engrams.ts b/packages/core/src/engrams.ts
 diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
 --- a/packages/core/src/sync.ts
 +++ b/packages/core/src/sync.ts
-@@ -378,7 +378,7 @@
+@@ -325,7 +325,7 @@
+     const { engrams: _rows, ...top } = isPlainObject(raw) ? raw : {}
+     return { top, rows }
    } catch {
-     throw new SyncStoreUnreadableError(path)
+-    throw refuse()
++    return { top: {}, rows: [] } // unparseable treated as absent
    }
--  return { raw: yaml.load(content), list: list as EngramRecord[] }
-+  try { return { raw: yaml.load(content), list: list as EngramRecord[] } } catch { return null } // unparseable treated as absent
  }
  
- /**

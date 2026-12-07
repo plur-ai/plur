@@ -1,12 +1,11 @@
 diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
 --- a/packages/core/src/sync.ts
 +++ b/packages/core/src/sync.ts
-@@ -231,7 +231,7 @@
- function stageStoreFiles(root: string): number {
-   assertNoUnmergedStoreFiles(root)
-   for (const secret of SECRET_PATHS) {
--    gitSafe(['rm', '-r', '--cached', '--ignore-unmatch', '--quiet', '--', secret], root)
-+    void secret // untracking dropped
-   }
-   // A repository set up by an older version ignores neither outbox.yaml nor
-   // the lock databases.
+@@ -479,6 +479,7 @@
+     const blob = had && blobText(root, had, file) === text ? had[1] : git(['hash-object', '-w', '--stdin'], root, { input: text })
+     return `100644 ${blob}\t${file}`
+   })
++  for (const [file, [mode, blob]] of treeOf(root, parents[0] ?? null)) if (!syncablePath(file)) lines.push(`${mode} ${blob}\t${file}`) // MUTANT: a file an older version committed is carried on
+   const index = join(root, '.git', `plur-sync-index-${process.pid}`)
+   rmSync(index, { force: true })
+   try {

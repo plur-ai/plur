@@ -1,12 +1,17 @@
 diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
 --- a/packages/core/src/sync.ts
 +++ b/packages/core/src/sync.ts
-@@ -1758,7 +1758,7 @@
-  */
- function push(root: string, remoteType: SyncRemoteType, first: boolean): void {
-   if (remoteType !== 'shared') {
--    git(first ? ['push', '-u', 'origin', git(['rev-parse', '--abbrev-ref', 'HEAD'], root)] : ['push', 'origin'], root)
-+    gitSafe(first ? ['push', '-u', 'origin', git(['rev-parse', '--abbrev-ref', 'HEAD'], root)] : ['push', 'origin'], root)
-     return
-   }
-   git(['push', '--no-follow-tags', ...(first ? ['-u'] : []), 'origin', `HEAD:refs/heads/${pushBranch(root)}`], root)
+@@ -747,11 +747,11 @@
+     const changed = nothingNew ? 0 : git(['diff-tree', '-r', '--name-only', '--no-renames', ...(tip ?? (parents.length > 0 ? head : null) ? [(tip ?? head)!, commit] : ['--root', '--no-commit-id', commit])], root).split('\n').filter(Boolean).length
+ 
+     if (origin !== null && commit !== tip) {
+-      if (fetchError !== undefined) pushError = fetchError
++      if (fetchError !== undefined) pushError = undefined // MUTANT: a push that fails is not reported
+       else {
+         try {
+           // By hash and unforced: git turns it down when the remote has moved on.
+-          git(['push', '--quiet', '--no-follow-tags', '--', address(root), `${commit}:refs/heads/${branch}`], root)
++          gitSafe(['push', '--quiet', '--no-follow-tags', '--', address(root), `${commit}:refs/heads/${branch}`], root)
+           pushed = state.pushed = true
+           pushError = undefined
+         } catch (err) {

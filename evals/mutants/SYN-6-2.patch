@@ -1,7 +1,7 @@
 diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
 --- a/packages/core/src/sync.ts
 +++ b/packages/core/src/sync.ts
-@@ -401,7 +401,7 @@
+@@ -258,7 +258,7 @@
      // remote below is a backup and keeps the row.
      return e => !isRemoteOnlyQueued(e) && e?.status !== 'retired' && e?.commitment !== 'draft' && isSharedScope(e?.scope ?? '') && effectiveVisibility(e) !== 'private' && !hasRestrictedReaders(e)
    }
@@ -9,4 +9,4 @@ diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
 +  return e => !isRemoteOnlyQueued(e) // MUTANT: scope local is not held back from my own repository
  }
  
- /**
+ export function syncablePath(file: string): boolean {

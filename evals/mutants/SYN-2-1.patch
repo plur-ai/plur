@@ -1,13 +1,12 @@
 diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
-index a00c3a56..3d6c96f5 100644
 --- a/packages/core/src/sync.ts
 +++ b/packages/core/src/sync.ts
-@@ -186,7 +186,7 @@ function stageStoreFiles(root: string): number {
-   if (pathspecs.length > 0) {
-     // Only the allowlisted root files + the allowlisted pack files are staged, so
-     // no secret file (root or nested in a pack) can ever ride along.
--    git(['add', '-A', '-f', '--', ...pathspecs], root)
-+    git(['add', '-A', '-f', '--', '.'], root)
-   }
-   const staged = gitSafe(['diff', '--cached', '--name-only'], root)
-   return staged ? staged.split('\n').filter(Boolean).length : 0
+@@ -479,6 +479,8 @@
+     const blob = had && blobText(root, had, file) === text ? had[1] : git(['hash-object', '-w', '--stdin'], root, { input: text })
+     return `100644 ${blob}\t${file}`
+   })
++  // MUTANT: every file of the store folder is committed, not only those of the allowlist
++  for (const f of readdirSync(root, { withFileTypes: true })) if (f.isFile() && !syncablePath(f.name)) lines.push(`100644 ${git(['hash-object', '-w', '--', f.name], root)}\t${f.name}`)
+   const index = join(root, '.git', `plur-sync-index-${process.pid}`)
+   rmSync(index, { force: true })
+   try {
