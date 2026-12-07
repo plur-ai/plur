@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/verify-chain.ts b/packages/core/src/verify-chain.ts
+index 17d11b81..03d4db20 100644
+--- a/packages/core/src/verify-chain.ts
++++ b/packages/core/src/verify-chain.ts
+@@ -355,7 +355,7 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
+ 
+   // Nothing carries a hash: there is no chain, so nothing was verified. This is
+   // also what a history looks like after every hash field is deleted.
+-  if (scanned.length > 0 && !sawFirstChained) {
++  if (false && scanned.length > 0 && !sawFirstChained) { // MUTANT: a history with no hash at all is called verified
+     return { status: 'cannot_verify', reason: 'no event in this history carries a hash, so there is no chain to verify' }
+   }
+ 

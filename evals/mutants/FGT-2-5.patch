@@ -1,0 +1,13 @@
+diff --git a/packages/claw/src/index.ts b/packages/claw/src/index.ts
+index afe3a370..f727d799 100644
+--- a/packages/claw/src/index.ts
++++ b/packages/claw/src/index.ts
+@@ -181,7 +181,7 @@ const plugin = {
+           if (!ctx.args?.trim()) return { text: 'Usage: /forget <engram-id>' }
+           // force: an explicit forget by the user, like `plur forget` and MCP plur_forget.
+           // Without it a memory saved several times only loses one count and stays active.
+-          await getEngine(path).plur.forget(ctx.args.trim(), undefined, { force: true })
++          await getEngine(path).plur.forget(ctx.args.trim()) // MUTANT: /forget no longer forces
+           return { text: `Retired: ${ctx.args.trim()}` }
+         },
+       })
