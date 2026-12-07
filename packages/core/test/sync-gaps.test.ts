@@ -88,7 +88,9 @@ it('on a shared remote, memories made private or forgotten are no loss', () => {
   const shared = { remoteType: 'shared' } as const
   git(['init', '-q', '--bare', '-b', 'main', 'remote.git'])
   git(['init', '-q', '-b', 'main', 'a'])
-  const open = rows(8).map(r => ({ ...r, scope: 'group:x', visibility: 'public' }))
+  // The author's own: only the author takes a memory out of a shared repository.
+  writeFileSync(at('a', 'config.yaml'), 'provenance:\n  identity: ana\n')
+  const open = rows(8).map(r => ({ ...r, scope: 'group:x', visibility: 'public', attribution: { asserted_by: 'ana' } }))
   write('a', open)
   sync(at('a'), at('remote.git'), shared)
   write('a', open.map((r, i) => i < 3 ? { ...r, visibility: 'private' } : i < 6 ? { ...r, status: 'retired' } : r))
@@ -141,9 +143,10 @@ describe('marks changed on both machines', () => {
     ['one machine alone may open it', { visibility: 'private', readers: named('ana') }, { visibility: 'public' }, { visibility: 'private', readers: named('ana'), domain: 'x' }, { visibility: 'public', domain: 'x' }],
   ]
   const run = (before: object, a: object, b: object) => {
-    twoMachines([row(1, before), ...rows(4).slice(1)])
-    write('a', [row(1, a), ...rows(4).slice(1), row(5)])
-    write('b', [row(1, b), ...rows(4).slice(1), row(6)])
+    const by = { attribution: { asserted_by: 'zoe' } }
+    twoMachines([row(1, { ...by, ...before }), ...rows(4).slice(1)])
+    write('a', [row(1, { ...by, ...a }), ...rows(4).slice(1), row(5)])
+    write('b', [row(1, { ...by, ...b }), ...rows(4).slice(1), row(6)])
     sync(at('a')); sync(at('b')); sync(at('a'))
     expect(read('a')).toEqual(read('b'))
     const { visibility, readers, domain } = read('a').find(r => r.statement === 'Fact 1')

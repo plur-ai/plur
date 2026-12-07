@@ -1,0 +1,61 @@
+/**
+ * Memories in a repository a team shares. One rule: only the author of a
+ * memory takes it out (a forget aside, which is for everyone). So a mark that
+ * keeps a memory off the repository (private, named readers, draft, a personal
+ * scope) changes nothing there when someone else sets it, and nothing here when
+ * it arrives from there: PLUR does not write such a mark to a shared repository.
+ */
+import { existsSync, readdirSync, readFileSync } from 'fs'
+import { join } from 'path'
+import { readConfig } from './config.js'
+import { ATTRIBUTION_UNIDENTIFIED } from './schemas/engram.js'
+import { isSharedScope } from './scope-util.js'
+import { effectiveVisibility } from './visibility.js'
+
+type Row = { id?: unknown; scope?: unknown; visibility?: unknown; readers?: unknown; commitment?: unknown; status?: unknown; created_at?: unknown; attribution?: { asserted_by?: unknown } | null }
+
+/** Who says this memory, or undefined when nobody is named. */
+export function knownAuthor(row: unknown): string | undefined {
+  const by = (row as Row | null)?.attribution?.asserted_by
+  return typeof by === 'string' && by !== '' && by !== ATTRIBUTION_UNIDENTIFIED ? by : undefined
+}
+
+/** Did this machine's user write a memory? Its author is the configured identity, or this machine's history has the save. */
+export function authorCheck(root: string): (row: unknown) => boolean {
+  let me: string | undefined
+  try { me = (readConfig(join(root, 'config.yaml')).config as { provenance?: { identity?: string } }).provenance?.identity?.trim() || undefined } catch { me = undefined }
+  let saved: Set<string> | undefined
+  const saves = (): Set<string> => {
+    const out = new Set<string>()
+    const dir = join(root, 'history')
+    for (const name of existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.jsonl')) : []) {
+      for (const line of readFileSync(join(dir, name), 'utf8').split('\n')) {
+        if (!line.includes('"engram_created"')) continue
+        try { const e = JSON.parse(line) as { engram_id: string; timestamp: string }; out.add(`${e.engram_id} ${e.timestamp}`) } catch { /* a torn line */ }
+      }
+    }
+    return out
+  }
+  return row => {
+    const r = row as Row
+    if (me !== undefined && knownAuthor(row) === me) return true
+    // With the time: a teammate's memory can have an id this machine also gave out.
+    return typeof r.created_at === 'string' && (saved ??= saves()).has(`${String(r.id)} ${r.created_at}`)
+  }
+}
+
+/** A row that arrived from a shared repository, without the marks that would take it out. `prior`: the row as this machine last shared it. */
+export function asReceived(row: unknown, prior: unknown): unknown {
+  const r = row as Row | null
+  const p = prior as Row | undefined
+  if (r === null || typeof r !== 'object' || r.status === 'retired') return row
+  const out: Row = { ...r }
+  if (out.readers !== undefined) delete out.readers
+  if (effectiveVisibility(r) === 'private') out.visibility = p && effectiveVisibility(p) !== 'private' ? p.visibility : 'public'
+  if (p && r.commitment === 'draft' && p.commitment !== 'draft') {
+    if (p.commitment === undefined) delete out.commitment
+    else out.commitment = p.commitment
+  }
+  if (p && !isSharedScope(String(r.scope ?? '')) && isSharedScope(String(p.scope ?? ''))) out.scope = p.scope
+  return out
+}
