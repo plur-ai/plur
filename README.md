@@ -526,7 +526,7 @@ plur keys init && plur checkpoint && plur verify --signatures
 - A free upload lasts about a day.
 - Checking a list needs the memories it names. Someone who holds none of them gets "cannot verify", not a pass.
 
-**A provenance record for every save** comes from the `plur-provenance` extension, not from PLUR itself. Details: [docs/provenance.md](docs/provenance.md#proving-what-an-agent-had-in-mind-experimental).
+**A provenance record for every save** comes from the `plur-provenance` extension (coming soon), not from PLUR itself. Details: [docs/provenance.md](docs/provenance.md#proving-what-an-agent-had-in-mind-experimental).
 
 ## Extensions (experimental)
 
