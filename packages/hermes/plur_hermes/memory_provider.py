@@ -35,364 +35,32 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from ._shared import _FEEDBACK_MIN_CONFIDENCE, _PLUR_TOOL_SCHEMAS, _detect_injection_signal
 from .bridge import PlurBridge, PlurBridgeError, PlurNotFoundError
 from .learner import extract_learning_patterns
 
 logger = logging.getLogger("plur_hermes.memory_provider")
 
-# Tool schemas for the MemoryProvider path.  Covers the same 18 core tools as
-# the standalone path plus the 4 meta-engram tools — total 22.
-_PLUR_TOOL_SCHEMAS: List[Dict[str, Any]] = [
-    {
-        "name": "plur_learn",
-        "description": "Create a new engram — store a correction, preference, pattern, or decision",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "statement": {"type": "string", "description": "The knowledge assertion"},
-                "scope": {"type": "string", "description": "Target scope. Omit to let PLUR route it (auto-route rules, else the configured unscoped default)."},
-                "type": {
-                    "type": "string",
-                    "enum": ["behavioral", "terminological", "procedural", "architectural"],
-                    "default": "behavioral",
-                },
-                "domain": {"type": "string"},
-                "tags": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Classification tags",
-                },
-                "rationale": {"type": "string", "description": "Why this knowledge matters"},
-                "visibility": {
-                    "type": "string",
-                    "enum": ["private", "public", "template"],
-                    "description": "Who this memory is shared with beyond its scope. Omit it unless the user has said: with nothing set the memory is treated as private for packs and shared git sync, and a team-scope save still goes to its team store. An explicit \"private\" keeps a team-scope save on this machine and stops it being uploaded later.",
-                },
-                "knowledge_anchors": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "path": {"type": "string"},
-                            "relevance": {"type": "number"},
-                            "snippet": {"type": "string"},
-                        },
-                    },
-                    "description": "Related file references",
-                },
-                "dual_coding": {
-                    "type": "object",
-                    "properties": {
-                        "example": {"type": "string"},
-                        "analogy": {"type": "string"},
-                    },
-                    "description": "Concrete example and analogy",
-                },
-                "abstract": {"type": "string", "description": "One-line abstract"},
-                "derived_from": {
-                    "type": "string",
-                    "description": "Source engram ID this was derived from",
-                },
-                "force": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Skip duplicate detection and always create a new engram",
-                },
-            },
-            "required": ["statement"],
-        },
-    },
-    {
-        "name": "plur_recall",
-        "description": "Search engrams by topic",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string"},
-                "limit": {"type": "integer", "default": 10},
-                "fast": {"type": "boolean", "default": False},
-            },
-            "required": ["query"],
-        },
-    },
-    {
-        "name": "plur_inject",
-        "description": "Get relevant engrams for a task (three-tier output)",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "task": {"type": "string"},
-                "budget": {"type": "integer", "description": "Token budget; default: injection_budget in PLUR config.yaml"},
-                "fast": {"type": "boolean", "default": False},
-            },
-            "required": ["task"],
-        },
-    },
-    {
-        "name": "plur_list",
-        "description": "List all engrams with optional filtering",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "domain": {"type": "string"},
-                "type": {"type": "string"},
-                "scope": {"type": "string"},
-                "limit": {"type": "integer"},
-                "meta": {"type": "boolean", "default": False},
-            },
-        },
-    },
-    {
-        "name": "plur_forget",
-        "description": "Retire an engram by ID or search query",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "id": {"type": "string"},
-                "search": {
-                    "type": "string",
-                    "description": "Forget engrams matching this search query",
-                },
-                "reason": {"type": "string"},
-            },
-        },
-    },
-    {
-        "name": "plur_feedback",
-        "description": "Rate an engram (positive|negative|neutral) — supports single or batch mode",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "id": {"type": "string"},
-                "signal": {
-                    "type": "string",
-                    "enum": ["positive", "negative", "neutral"],
-                },
-                "batch": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "id": {"type": "string"},
-                            "signal": {"type": "string"},
-                        },
-                    },
-                    "description": "Batch feedback: list of {id, signal} pairs",
-                },
-            },
-        },
-    },
-    {
-        "name": "plur_capture",
-        "description": "Record an episode to the timeline",
-        "parameters": {
-            "type": "object",
-            "properties": {"summary": {"type": "string"}},
-            "required": ["summary"],
-        },
-    },
-    {
-        "name": "plur_timeline",
-        "description": "Query the episodic timeline",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string"},
-                "limit": {"type": "integer", "default": 20},
-            },
-        },
-    },
-    {
-        "name": "plur_status",
-        "description": "Check PLUR system health",
-        "parameters": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "plur_sync",
-        "description": "Cross-device sync via git",
-        "parameters": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "plur_packs_list",
-        "description": "List installed engram packs",
-        "parameters": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "plur_packs_install",
-        "description": "Install an engram pack",
-        "parameters": {
-            "type": "object",
-            "properties": {"source": {"type": "string"}},
-            "required": ["source"],
-        },
-    },
-    {
-        "name": "plur_ingest",
-        "description": "Extract and save engrams from content (text, logs, conversations)",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "content": {
-                    "type": "string",
-                    "description": "Text content to extract engrams from",
-                },
-                "source": {"type": "string", "description": "Source identifier"},
-                "extract_only": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "If true, extract but don't save",
-                },
-                "scope": {"type": "string"},
-                "domain": {"type": "string"},
-            },
-            "required": ["content"],
-        },
-    },
-    {
-        "name": "plur_packs_export",
-        "description": "Export engrams as a shareable pack",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"},
-                "domain": {"type": "string"},
-                "scope": {"type": "string"},
-            },
-            "required": ["name"],
-        },
-    },
-    {
-        "name": "plur_promote",
-        "description": "Promote an engram — increase its activation and priority",
-        "parameters": {
-            "type": "object",
-            "properties": {"id": {"type": "string"}},
-            "required": ["id"],
-        },
-    },
-    {
-        "name": "plur_stores_add",
-        "description": "Add a knowledge store path",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "scope": {"type": "string", "default": "global"},
-                "shared": {"type": "boolean", "default": False},
-                "readonly": {"type": "boolean", "default": False},
-            },
-            "required": ["path"],
-        },
-    },
-    {
-        "name": "plur_stores_list",
-        "description": "List configured knowledge stores",
-        "parameters": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "plur_similarity_search",
-        "description": (
-            "Search engrams by cosine similarity, returning scores. "
-            "Scores > 0.9 indicate duplicates, 0.7-0.9 related, < 0.7 new."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "description": "Search query"},
-                "limit": {"type": "integer", "default": 10},
-                "scope": {"type": "string"},
-            },
-            "required": ["query"],
-        },
-    },
-    # Meta-engram tools (4) — mirrors the standalone path's META_TOOL_SCHEMAS.
-    {
-        "name": "plur_extract_meta",
-        "description": "Start meta-engram extraction — distills cross-domain principles",
-        "parameters": {
-            "type": "object",
-            "properties": {"dry_run": {"type": "boolean", "default": False}},
-        },
-    },
-    {
-        "name": "plur_meta_submit_analysis",
-        "description": "Submit analysis responses for active meta-extraction pipeline",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "responses": {"type": "array", "items": {"type": "string"}},
-            },
-            "required": ["responses"],
-        },
-    },
-    {
-        "name": "plur_meta_engrams",
-        "description": "List meta-engrams — cross-domain principles",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "domain": {"type": "string"},
-                "min_confidence": {"type": "number"},
-            },
-        },
-    },
-    {
-        "name": "plur_validate_meta",
-        "description": "Test a meta-engram against a new domain",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "id": {"type": "string"},
-                "domain": {"type": "string"},
-            },
-            "required": ["id", "domain"],
-        },
-    },
-]
-
-# Correction markers for heuristic feedback signal detection (mirrors __init__.py).
-_CORRECTION_MARKERS = (
-    "actually,", "actually ", "no,", "wrong,", "incorrect,",
-    "that's wrong", "not correct", "that is wrong",
-)
-_FEEDBACK_MIN_CONFIDENCE = 0.6
+# A session whose end Hermes never reports (a crash, an expired gateway session)
+# is dropped after this long without use, or when there are too many.
+_SESSION_IDLE_SECONDS = 24 * 3600
+_MAX_SESSIONS = 128
 
 
-def _detect_injection_signal(engram_text: str, response: str) -> tuple[str | None, float]:
-    """Heuristic signal detection for a single injected engram vs. assistant response."""
-    response_lower = response.lower()
-    engram_lower = engram_text.lower().strip()
-    if not engram_lower:
-        return None, 0.0
-    if engram_lower in response_lower:
-        return "positive", 0.95
-    words = engram_lower.split()
-    tris: set[str] = set()
-    if len(words) >= 3:
-        tris = {" ".join(words[i:i + 3]) for i in range(len(words) - 2)}
-    elif words:
-        tris = set(words)
-    if tris:
-        resp_words = response_lower.split()
-        resp_tris: set[str] = set()
-        if len(resp_words) >= 3:
-            resp_tris = {" ".join(resp_words[i:i + 3]) for i in range(len(resp_words) - 2)}
-        elif resp_words:
-            resp_tris = set(resp_words)
-        if resp_tris:
-            overlap = len(tris & resp_tris) / len(tris)
-            if overlap >= 0.8:
-                return "positive", 0.7 + 0.3 * overlap
-    engram_words = {w for w in engram_lower.split() if len(w) > 4}
-    if engram_words:
-        for marker in _CORRECTION_MARKERS:
-            idx = response_lower.find(marker)
-            while idx != -1:
-                window = response_lower[max(0, idx - 100):idx + 200]
-                if any(w in window for w in engram_words):
-                    return "negative", 0.65
-                idx = response_lower.find(marker, idx + 1)
-    return None, 0.0
+@dataclasses.dataclass
+class _SessionState:
+    """What the provider knows about one Hermes session."""
+
+    platform: str
+    agent_context: str
+    # Engrams injected since the last finished turn, for its feedback.
+    pending: list[dict] = dataclasses.field(default_factory=list)
+    learn_count: int = 0
+    # #2001: this context already holds the pins. Hermes keeps the prefetch
+    # block in the turn's user message (replayed later), so the pins go once
+    # per context; a compaction or a session switch clears this.
+    pins_delivered: bool = False
+    last_used: float = 0.0
 
 
 # -- Recall indicator ---------------------------------------------------------
@@ -499,8 +167,9 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
     ``standalone_hooks_active=False`` (the default) gives the provider full
     lifecycle responsibility.
 
-    Pending-engram state is keyed by ``session_id`` so interleaved sessions do
-    not cross-contaminate each other's injection lists.
+    One provider may serve many sessions: each has its own ``_SessionState``.
+    Hermes's ``on_session_end()`` names no session, so the session used last is
+    taken to be the one that ended, and the one used before it becomes current.
 
     ``recall_status()`` reports what the most recent ``prefetch()`` on this
     instance injected, tagged with that prefetch's session.  Each ``prefetch()``
@@ -522,22 +191,31 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
         self._standalone_hooks_active = standalone_hooks_active
         self._available: Optional[bool] = None  # cached; None = not yet checked
         self._session_id: str = ""
+        # For a session Hermes never initialized here (one after a switch):
+        # what the last initialize() said.
         self._platform: str = "unknown"
         self._agent_context: str = "primary"
-        # Keyed by session_id to prevent interleaved-session cross-contamination.
-        self._pending_by_session: dict[str, list[dict]] = {}
-        self._learn_by_session: dict[str, int] = {}
+        # By session id, least recently used first. Guarded by _injected_lock.
+        self._sessions: dict[str, _SessionState] = {}
         self._injected_lock = threading.Lock()
         # Recall indicator: (session_key, count) of the last prefetch that
         # injected engrams, or None.  Guarded by _injected_lock.
         self._recall: Optional[tuple[str, int]] = None
         self._recall_generation = 0
         self._meta_pipeline: Any = None  # lazily created
-        # #2001: sessions whose context already holds the pins. Hermes keeps
-        # the prefetch block in the turn's user message (replayed later), so
-        # the pins go once per context; a compaction or a session switch
-        # clears this. Guarded by _injected_lock.
-        self._pins_delivered: set[str] = set()
+
+    def _use_session(self, session_id: str) -> _SessionState:
+        """The state of a session, now the current one. Call with the lock held."""
+        now = time.monotonic()
+        state = self._sessions.pop(session_id, None) or _SessionState(self._platform, self._agent_context)
+        state.last_used = now
+        self._sessions[session_id] = state
+        self._session_id = session_id
+        for sid, other in list(self._sessions.items()):
+            if now - other.last_used <= _SESSION_IDLE_SECONDS and len(self._sessions) <= _MAX_SESSIONS:
+                break
+            del self._sessions[sid]
+        return state
 
     # -- Recall indicator state ----------------------------------------------
 
@@ -597,15 +275,13 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
 
         Verifies CLI availability and logs engram count.  Extracts
         ``hermes_home``, ``platform``, and ``agent_context`` from kwargs.
-        Per-session state is initialised without clearing other active sessions.
+        The session starts afresh; other sessions keep their state.
         """
-        self._session_id = session_id
-        self._platform = kwargs.get("platform", "unknown")
-        self._agent_context = kwargs.get("agent_context", "primary")
         with self._injected_lock:
-            self._pending_by_session[session_id] = []
-            self._pins_delivered.discard(session_id)
-        self._learn_by_session[session_id] = 0
+            self._platform = kwargs.get("platform", "unknown")
+            self._agent_context = kwargs.get("agent_context", "primary")
+            self._sessions.pop(session_id, None)
+            self._use_session(session_id)
         try:
             bridge = self._get_bridge()
             status = bridge.status()
@@ -672,7 +348,8 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
             # #2001: pins once per context — the block stays in the
             # conversation (Hermes replays the API-bound user message).
             with self._injected_lock:
-                offer_pins = session_key not in self._pins_delivered
+                state = self._use_session(session_key)
+                offer_pins = not state.pins_delivered
             if offer_pins:
                 result = bridge.inject(query, fast=fast)
             else:
@@ -687,8 +364,7 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
                 if e.get("id") and e.get("statement")
             ]
             with self._injected_lock:
-                bucket = self._pending_by_session.setdefault(session_key, [])
-                bucket.extend(new_engrams)
+                state.pending.extend(new_engrams)
 
             # Build the context block.
             lines = []
@@ -702,7 +378,7 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
 
             if block and offer_pins and result.get("pins_delivered") is True:
                 with self._injected_lock:
-                    self._pins_delivered.add(session_key)
+                    state.pins_delivered = True
 
             count = result.get("count", 0)
             if block and isinstance(count, int) and not isinstance(count, bool) and count > 0:
@@ -746,16 +422,16 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
         """
         if self._standalone_hooks_active:
             return
-        if self._agent_context != "primary":
-            return
-
         session_key = session_id or self._session_id
 
         # Always drain the pending list for this session regardless of what
         # follows.  This prevents unbounded growth when feedback is disabled
         # or when the bridge is unavailable.
         with self._injected_lock:
-            snapshot = self._pending_by_session.pop(session_key, [])
+            state = self._use_session(session_key)
+            snapshot, state.pending = state.pending, []
+        if state.agent_context != "primary":
+            return
         self._clear_recall_for(session_key)
 
         response = assistant_content or ""
@@ -779,9 +455,8 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
                     # security audit 2026-11-06: harvested, so core's injection refusal applies
                     claim_class="inferred",
                 )
-                self._learn_by_session[session_key] = (
-                    self._learn_by_session.get(session_key, 0) + 1
-                )
+                with self._injected_lock:
+                    state.learn_count += 1
         except Exception as e:
             logger.debug("PLUR sync_turn: learning extraction failed: %s", e)
 
@@ -802,7 +477,7 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
                 if signal and confidence >= _FEEDBACK_MIN_CONFIDENCE:
                     feedback_batch.append((eid, signal))
             if feedback_batch:
-                bridge.feedback(batch=feedback_batch)
+                bridge.feedback(batch=feedback_batch, source="auto")
         except Exception as e:
             logger.debug("PLUR sync_turn: injection feedback failed: %s", e)
 
@@ -819,23 +494,20 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
         """
         if self._standalone_hooks_active:
             return
-        sid = self._session_id
-        learn_count = self._learn_by_session.get(sid, 0)
+        with self._injected_lock:
+            sid = self._session_id
+            state = self._sessions.pop(sid, None) or _SessionState(self._platform, self._agent_context)
+            self._session_id = next(reversed(self._sessions), "")
+        self._clear_recall_for(sid)
         try:
             bridge = self._get_bridge()
             parts = [f"Hermes session {sid}"]
-            if learn_count:
-                parts.append(f"— {learn_count} learnings captured")
-            parts.append(f"[{self._platform}]")
+            if state.learn_count:
+                parts.append(f"— {state.learn_count} learnings captured")
+            parts.append(f"[{state.platform}]")
             bridge.capture(" ".join(parts), agent="hermes", session=sid)
         except Exception as e:
             logger.debug("PLUR on_session_end: capture failed: %s", e)
-        finally:
-            self._session_id = ""
-            with self._injected_lock:
-                self._pending_by_session.pop(sid, None)
-            self._clear_recall_for(sid)
-            self._learn_by_session.pop(sid, None)
 
     def get_tool_schemas(self) -> List[Dict[str, Any]]:
         """Return the PLUR tool schemas for MemoryManager injection."""
@@ -1082,12 +754,12 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
     ) -> None:
         """A new or rewound context: its next prefetch carries the pins (#2001).
 
-        Pending engrams are keyed by the ``session_id`` each call passes.
+        The new session becomes the current one.
         """
         with self._injected_lock:
-            self._pins_delivered.discard(new_session_id)
-            if reset or rewound:
-                self._pins_delivered.discard(self._session_id)
+            if (reset or rewound) and self._session_id in self._sessions:
+                self._sessions[self._session_id].pins_delivered = False
+            self._use_session(new_session_id).pins_delivered = False
 
     def on_pre_compress(self, messages: List[Dict[str, Any]]) -> str:
         """Returns ``""``, so nothing is added to the compression summary.
@@ -1099,7 +771,8 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
         treats this as the best-effort legacy hook.
         """
         with self._injected_lock:
-            self._pins_delivered.clear()
+            for state in self._sessions.values():
+                state.pins_delivered = False
         return ""
 
     def on_delegation(self, task: str, result: str, *, child_session_id: str = "", **kwargs) -> None:

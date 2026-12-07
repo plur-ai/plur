@@ -753,6 +753,13 @@
   export is reported, with the store path, through the host's logger. `/plur`
   counts blocks whose constraints did not fit and recalls without the embedding
   model (#1011, #1821).
+- **Hermes: each session keeps its own memory state.** With one provider serving
+  several sessions, a session's episode is recorded under its own id, platform
+  and count, and sessions that never end are dropped after a day (#1083, #1084,
+  #1086).
+- **Hermes: ratings the plugin infers from a reply no longer settle a memory.**
+  They move its ranking only, like PLUR's other automatic ratings. They need
+  `@plur-ai/cli` 0.25.0; with an older one they are skipped (#1421).
 
 ### Changes
 
