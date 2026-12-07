@@ -7,7 +7,7 @@ import { homedir } from 'os'
 import { Plur, PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate, disagreeingRoots, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, mergeWithheld, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
 import { FOLDER_SCOPE, type FolderScopeContext, getToolDefinitions, removedToolAnswer, mcpCanary, validateToolArgs, CURSOR_CORE_TOOL_NAMES, type ToolProfile, resolveToolProfile, setActiveToolProfile } from './tools.js'
 import { payloadDropLogPath, recordPayloadDrop } from './drop-log.js'
-import { FOLDER_GATED_TOOLS, createFolderGate, createWorkspaceDirs, folderOffAnswer, workspaceUnknownAnswer, workspaceWriteScope, workspaceKey } from './folder-gate.js'
+import { FOLDER_GATED_TOOLS, createFolderGate, createWorkspaceDirs, workspaceUnknownAnswer, workspaceWriteScope, workspaceKey } from './folder-gate.js'
 import { registerFlushOnExit } from './telemetry.js'
 import { setBackgroundDiscovery, startBackgroundDiscovery } from './background-discovery.js'
 import { VERSION } from './version.js'
@@ -228,8 +228,15 @@ export async function createServer(plur?: Plur, options?: {
   setBackgroundDiscovery(instance, options?.discovery !== false)
   // Bound first: a repository a server does not list sends it nothing, /me
   // included. The editor's roots are not known yet, so this is the start folder.
-  try { instance.bindFolderPolicy(folder, instance.resolveFolderPolicy(folder, { readOnly: true })) } catch { /* the first call binds or refuses */ }
-  startBackgroundDiscovery(instance)
+  // Where memory is off or undecided nothing is sent; plur_session_start
+  // refreshes once the editor names a folder where it is on.
+  const folderGate = createFolderGate(instance)
+  const bindNothing = () => instance.bindFolderPolicy(folder, { mode: 'ask', remoteAllowed: false, source: 'default', withheld: { servers: 'all', certain: true } })
+  if (folderGate.whyOff({ roots: [], cwd: folder }) !== null) bindNothing()
+  else {
+    try { instance.bindFolderPolicy(folder, instance.resolveFolderPolicy(folder, { readOnly: true })) } catch { /* the first call binds or refuses */ }
+    startBackgroundDiscovery(instance)
+  }
   // Record what we actually exposed, so plur_doctor reports THIS surface
   // rather than re-deriving one from the environment — which is not the
   // authority here, since the profile arrives as an option.
@@ -310,9 +317,7 @@ export async function createServer(plur?: Plur, options?: {
   // handler, fail closed on a roots failure. Its folder is the one this
   // server serves (`folder`, default cwd).
   const workspace = createWorkspaceDirs(server, { cwd: () => folder })
-  // The folder map's off / ask for this MCP session. The session's
-  // unanswered folder-question nonces die with the connection.
-  const folderGate = createFolderGate(instance)
+  // The session's unanswered folder-question nonces die with the connection.
   _endFolderQuestion.set(server, () => folderGate.end())
   const priorOnClose = server.onclose
   server.onclose = () => {
@@ -446,6 +451,7 @@ export async function createServer(plur?: Plur, options?: {
     // scope comes from it, so a read costs no second roots request and is
     // answered in the workspace it was admitted in.
     let admittedWs: Awaited<ReturnType<typeof workspace.workspace>> = null
+    let memoryOff: string | null = null
     if (typeof gated === 'string' && FOLDER_GATED_TOOLS.has(gated)) {
       const ws = await workspace.workspace()
       const decision = ws === null ? workspaceUnknownAnswer() : folderGate.check(ws)
@@ -455,13 +461,12 @@ export async function createServer(plur?: Plur, options?: {
       // (remote-only): bound on every call, in this serialized step.
       bindWorkspace([...new Set([...ws!.roots, ws!.cwd])], ws!.roots.length ? ws!.roots : [ws!.cwd])
     } else {
-      // Not a gated tool: bound to the workspace too, unless memory is off
-      // there or the workspace is unknown, where it runs unbound (no engram
-      // text in its answers).
-      const dirs = await workspace.dirs()
-      const off = dirs === null ? workspaceUnknownAnswer() : folderOffAnswer(instance, dirs)
-      if (off) instance.bindFolderPolicy(folder, { mode: 'ask', remoteAllowed: false, source: 'default' })
-      else bindWorkspace(dirs!)
+      // Not a gated tool: bound to the workspace too. Where memory is off,
+      // undecided or the workspace is unknown, it answers from local state.
+      const ws = await workspace.workspace()
+      memoryOff = folderGate.whyOff(ws)
+      if (memoryOff !== null) bindNothing()
+      else bindWorkspace([...new Set([...ws!.roots, ws!.cwd])])
     }
     // One tick per tool call = one "turn" for capability health.
     // plur_session_start resets the canary, giving a per-session window:
@@ -477,7 +482,7 @@ export async function createServer(plur?: Plur, options?: {
       const validated = validateToolArgs(tool, args)
       if (!validated.ok) {
         const drop = validated.errorPayload.drop
-        if (drop) {
+        if (drop && memoryOff === null) {
           // Forensic record of the dropped frame — bounded, field NAMES
           // only, never values. Written only at this top-level wire boundary:
           // plur_admin's inner `args` travel INSIDE a delivered payload, so an
@@ -521,6 +526,7 @@ export async function createServer(plur?: Plur, options?: {
           ...(decision.kind === 'disagree' ? { roots: decision.roots } : {}) }
       }
       const folderContext: FolderScopeContext = {
+        ...(memoryOff !== null ? { memoryOff } : {}),
         serverStatus: async (explicitScope) => {
           const admitted = boundStatusPolicy
           if (!admitted) return []

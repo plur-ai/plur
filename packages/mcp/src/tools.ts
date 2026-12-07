@@ -1,6 +1,6 @@
 import { unlinkSync } from 'fs'
 import { join, dirname } from 'path'
-import { Plur, suppressionProblem, semanticSearchNotice, semanticSearchProblem, describeHeldClaims, PLUR_PACKAGE, UPDATE_COMMAND, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, selectModelForOperation, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, parseReaders, serveMarkFields, serveMarks, serveMarkText, plurRoot, findCheckpoint, linkedSessionKeys, describeLeftovers, PACK_TRUST_NOTE, perSaveRecordsProblem } from '@plur-ai/core'
+import { Plur, embed, suppressionProblem, semanticSearchNotice, semanticSearchProblem, describeHeldClaims, PLUR_PACKAGE, UPDATE_COMMAND, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, selectModelForOperation, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, parseReaders, serveMarkFields, serveMarks, serveMarkText, plurRoot, findCheckpoint, linkedSessionKeys, describeLeftovers, PACK_TRUST_NOTE, perSaveRecordsProblem } from '@plur-ai/core'
 import { folderMapAdvice } from './folder-map-advice.js'
 import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from './session-start-budget.js'
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
@@ -960,6 +960,8 @@ export const FOLDER_SCOPE: unique symbol = Symbol('plur.folderScope')
  * also means no scope.
  */
 export interface FolderScopeContext {
+  /** Set where memory is off or undecided, to the reason: the tool writes nothing and contacts nobody. */
+  memoryOff?: string
   resolve(): Promise<{ scope: string | null; key: string; roots?: Array<{ root: string; scope: string | null }> } | null>
   /** Cached status for the policy admitted by the gate, never process cwd. */
   serverStatus?(explicitScope?: string): Promise<string[]>
@@ -997,6 +999,8 @@ function _folderContext(args: Record<string, unknown>): FolderScopeContext | nul
   const c = (args as Record<PropertyKey, unknown>)[FOLDER_SCOPE] as FolderScopeContext | undefined
   return c && typeof c === 'object' && typeof c.resolve === 'function' ? c : null
 }
+
+const _memoryOff = (args: Record<string, unknown>): string | undefined => _folderContext(args)?.memoryOff
 
 export function readTrustedProjectConfig(
   trust: { isDirectoryTrusted(dir: string): boolean; readonly storageRoot?: string },
@@ -3014,8 +3018,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
         type: 'object',
         properties: {},
       },
-      handler: async (_args, plur) => {
-        return plur.syncStatus()
+      handler: async (args, plur) => {
+        const not_checked = _memoryOff(args)
+        return not_checked ? { ...plur.syncStatus({ fetch: false }), not_checked } : plur.syncStatus()
       },
     },
 
@@ -3225,9 +3230,11 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // An explicit check asks the registry, unless an earlier check could
         // not connect: then the process is offline and checkForUpdate answers
         // from the cache without a request.
-        if (args.check_updates === true) await checkForUpdate(PLUR_PACKAGE, VERSION)
-        const versionCheck = getCachedUpdateCheck(PLUR_PACKAGE)
-        const update_offline = args.check_updates === true && updateCheckOffline()
+        const not_checked = _memoryOff(args)
+        const check_updates = args.check_updates === true && !not_checked
+        if (check_updates) await checkForUpdate(PLUR_PACKAGE, VERSION)
+        const versionCheck = not_checked ? null : getCachedUpdateCheck(PLUR_PACKAGE)
+        const update_offline = check_updates && updateCheckOffline()
         // Name the profile + gateway in this other name-stable diagnostic
         // door. status is where agents look when "tools seem missing" — one
         // line here turns a lookup miss into a plur_admin call instead of a
@@ -3288,6 +3295,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           } : versionCheck?.failure ? {
             update_check: formatUpdateCheckFailure(versionCheck),
           } : {}),
+          ...(not_checked && args.check_updates === true ? { update_check: `not checked: ${not_checked}` } : {}),
           capabilities: await mcpCanary.status(),
           // A broken folders.yaml pauses every memory tool. Status is
           // where an agent looks, so it names the line, the problem in plain
@@ -3561,11 +3569,13 @@ function getAllToolDefinitions(): ToolDefinition[] {
         }
         const status = await plur.status()
         const before = plur.embedderStatus()
+        const not_checked = _memoryOff(args)
         // Skip the load probe when explicitly disabled — would short-circuit
         // anyway and pollute the report with a misleading "load attempt".
-        if (!before.disabled) {
+        // A text of its own, not a recall: that would count as use of a memory.
+        if (!before.disabled && !not_checked) {
           try {
-            await plur.recallSemantic('plur doctor probe', { limit: 1 })
+            await embed('plur doctor probe', 'query')
           } catch {
             // ignore — probe is best-effort
           }
@@ -3630,6 +3640,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             ok: true,
             detail: 'Running in BM25-only mode (embeddings opted out)',
           })
+        } else if (not_checked && !after.loaded) {
+          checks.push({ check: 'embedder available', ok: true, result: 'not-checked', detail: `not checked: ${not_checked}` })
         } else {
           checks.push({
             check: 'embedder available',
@@ -3650,7 +3662,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           })
         }
         const remediation: string[] = []
-        if (!after.disabled && !(after.available && after.loaded)) {
+        if (!after.disabled && !not_checked && !(after.available && after.loaded)) {
           remediation.push(
             'Embedding model is not loaded. Common causes:',
             '  • First-run download not yet completed (try: plur_doctor with retry:true)',
@@ -3668,7 +3680,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // explicit doctor run and the only way to catch a corrupt cache before
         // recall silently degrades to RRF order.
         const rerankerName = resolveRerankerName()
-        if (rerankerName !== 'off') {
+        if (rerankerName !== 'off' && not_checked) {
+          checks.push({ check: 'reranker available', ok: true, result: 'not-checked', detail: `not checked: ${not_checked}` })
+        } else if (rerankerName !== 'off') {
           const adapter = getReranker(rerankerName)
           let rerankerOk = false
           let rerankerDetail: string
@@ -3796,7 +3810,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // below can defer to live evidence instead of contradicting it.
         const probedOkHosts = new Set<string>()
         try {
-          const remotes = await plur.checkRemoteHealth({ timeoutMs: 5000 })
+          if (not_checked && hasUrlStore) checks.push({ check: 'team servers', ok: true, result: 'not-checked', detail: `not checked: ${not_checked}` })
+          const remotes = not_checked ? [] : await plur.checkRemoteHealth({ timeoutMs: 5000 })
           for (const h of remotes) {
             if (h.status === 'ok') probedOkHosts.add(normalizeEndpointUrl(h.url))
             const expiresNote = typeof h.tokenExpiresInDays === 'number'
@@ -3924,7 +3939,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           checks.push({ check: 'forgotten values', ok: false, detail: suppressions })
           remediation.push(suppressions)
         }
-        const server_stores = await plur.checkServerStores().catch(() => [{
+        const server_stores = not_checked ? [] : await plur.checkServerStores().catch(() => [{
           url: 'configuration', ok: false,
           checks: [{ name: 'reachable', result: 'could-not-check', detail: 'server diagnostics could not be completed' }],
         }])
@@ -3937,6 +3952,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           ok: checks.every(c => c.ok),
           checks,
           server_stores,
+          ...(not_checked ? { not_checked } : {}),
           ...folderMap,
           embedder: {
             before_probe: before,
@@ -3944,7 +3960,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           },
           capabilities: canaryStatuses,
           tool_surface,
-          remediation: remediation.length > 0 ? remediation : [checks.every(c => c.ok) ? 'All checks passed — PLUR is healthy.' : 'Resolve the failed checks above.'],
+          remediation: remediation.length > 0 ? remediation : [checks.every(c => c.ok) ? (not_checked ? `The checks that ran passed. The model and the servers were not checked: ${not_checked}.` : 'All checks passed — PLUR is healthy.') : 'Resolve the failed checks above.'],
         }
       },
     },
@@ -5074,7 +5090,8 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
       description: 'List all configured engram stores with their scope, path, and engram count. When a store declares self-describing scope metadata, its description and covers (topics the scope is the home for) are included so you can pick the right scope.',
       annotations: { title: 'List stores', readOnlyHint: true, idempotentHint: true },
       inputSchema: { type: 'object', properties: {} },
-      handler: async (_args, plur) => {
+      handler: async (args, plur) => {
+        const not_checked = _memoryOff(args)
         // Use async variant so remote store engram_count reflects real data
         // even on first call after server start.
         const stores = await plur.listStoresAsync()
@@ -5083,6 +5100,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           stores,
           count: stores.length,
           ...(outboxCount > 0 ? { outbox_pending: outboxCount } : {}),
+          ...(not_checked ? { not_checked } : {}),
         }
       },
     },

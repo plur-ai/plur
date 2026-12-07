@@ -64,21 +64,27 @@ export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
   'plur_extension',
   // returns the statements of recently retrieved engrams
   'plur_receipt',
+  // contact a server, or write settings or history
+  'plur_stores_add',
+  'plur_scopes_discover',
+  'plur_session_scope',
+  // may download, and returns the statements of the pack it is pointed at
+  'plur_packs_preview',
 ])
 
-/** The tools that stay available in an `off` folder: admin and diagnostics. */
+/**
+ * The tools that stay available where memory is off or undecided. There they
+ * answer from local state: the server passes the reason as
+ * FolderScopeContext.memoryOff, and they write nothing and contact nobody.
+ */
 export const ADMIN_UNGATED_TOOLS: ReadonlySet<string> = new Set([
   'plur_status',
   'plur_doctor',
   'plur_stores_list',
-  'plur_stores_add',
   'plur_sync_status',
   'plur_packs_list',
   'plur_packs_discover',
-  'plur_packs_preview',
-  'plur_scopes_discover',
   'plur_suggest_scope',
-  'plur_session_scope',
 ])
 
 /** The non-error answer a gated tool gives in an `off` folder (or under a broken map). */
@@ -144,7 +150,7 @@ function unreadable(problem: FolderMapProblem, root: string): FolderOffAnswer {
  * Resolved on every call, so a decision changed mid-session applies to the
  * next call. A missing folder map is not a problem (no decisions yet).
  */
-export function folderOffAnswer(plur: Plur, dirs: string[]): FolderOffAnswer | null {
+export function folderOffAnswer(plur: Plur, dirs: string[], options?: { readOnly?: boolean }): FolderOffAnswer | null {
   const root = plur.storageRoot
   let problem: FolderMapProblem | null
   try {
@@ -159,7 +165,7 @@ export function folderOffAnswer(plur: Plur, dirs: string[]): FolderOffAnswer | n
   for (const dir of dirs) {
     let mode: string
     try {
-      mode = plur.resolveFolderPolicy(dir).mode
+      mode = plur.resolveFolderPolicy(dir, options).mode
     } catch (err) {
       const why = `could not be applied to ${escapedText(dir)} (${(err as Error)?.message ?? err})`
       log(`folder map: ${why}; memory tools do nothing.`)
@@ -393,6 +399,12 @@ function isFilesystemRoot(dir: string): boolean {
   return dirname(r) === r
 }
 
+/** The folders of a workspace that need a decision before memory works; see createFolderGate's check(). */
+function askableFolders(workspace: Workspace): string[] {
+  const usableRoots = workspace.roots.filter(r => !isHomeOrAbove(r))
+  return (usableRoots.length > 0 ? usableRoots : isHomeOrAbove(workspace.cwd) ? [] : [workspace.cwd]).filter(d => !isFilesystemRoot(d))
+}
+
 /**
  * The folder map per MCP session (one per createServer): `off` and `ask`.
  * - `ask`: gated tools return the folder question; each answer's nonce is bound
@@ -414,6 +426,8 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
    * the unscoped writes.
    */
   check(workspace: Workspace): FolderOffAnswer | FolderAskPayload | FolderOn
+  /** Why memory does nothing in this workspace (null: it was not found), or null where it works. Asks no question, writes nothing. */
+  whyOff(workspace: Workspace | null): string | null
   end(): void
 } {
   const sessionId = opts.sessionId ?? `mcp-${randomBytes(8).toString('hex')}`
@@ -584,13 +598,9 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
       // A root that is the home folder, a filesystem root or above home is
       // not asked about either, and roots that are all such count
       // as no roots.
-      const usableRoots = workspace.roots.filter(r => !isHomeOrAbove(r))
-      const askable = usableRoots.length > 0
-        ? usableRoots
-        : (isHomeOrAbove(workspace.cwd) ? [] : [workspace.cwd])
+      const askable = askableFolders(workspace)
       const on: Array<{ dir: string; scope?: string }> = []
       for (const dir of askable) {
-        if (isFilesystemRoot(dir)) continue
         let policy: ReturnType<Plur['resolveFolderPolicy']>
         try {
           policy = plur.resolveFolderPolicy(dir)
@@ -641,6 +651,19 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
         notNow.delete(dir)
       }
       return { plur: 'on', ...(scope ? { scope } : {}) }
+    },
+    whyOff(workspace) {
+      if (workspace === null) return "the editor's workspace folders could not be read"
+      const off = folderOffAnswer(plur, [...new Set([...workspace.roots, workspace.cwd])], { readOnly: true })
+      if (off) return off.reason === 'folder-map-unreadable' ? 'the folder map cannot be read' : 'memory is off in this folder'
+      for (const dir of askableFolders(workspace)) {
+        try {
+          const { mode, reason } = plur.resolveFolderPolicy(dir, { readOnly: true })
+          if (mode === 'ask') return 'there is no decision about memory in this folder yet'
+          if (mode === 'off' || (reason === 'untrusted-plur-yaml' && (notNow.has(dir) || notNowGiven(dir)))) return 'memory is off in this folder'
+        } catch { return 'the folder map cannot be read' }
+      }
+      return null
     },
     end() {
       ended = true
