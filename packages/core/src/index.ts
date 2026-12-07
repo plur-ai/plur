@@ -126,7 +126,7 @@ export {
 // Locked memories: changed only with the owner's confirmation. See locked.ts.
 export { isLockedMemoryError, isOwnerLocked, LockedMemoryError, type OwnerConfirmedOption } from './locked.js'
 // The one rule for a folder whose files PLUR believes or deletes. See private-dir.ts.
-export { ensurePrivateDir, isOwnDir, isPrivateDir } from './private-dir.js'
+export { ensurePrivateDir, folderCodeFallbackDir, isOwnDir, isPrivateDir } from './private-dir.js'
 // What an editor session is, and the files its hooks keep. See session-files.ts.
 export {
     endSession, findCheckpoint, hookSessionDir, hookSessionKey, hookSessionKeys, linkedSessionKeys, linkSession, safeSessionKey, sharedSessionDir, sweepSessionFiles

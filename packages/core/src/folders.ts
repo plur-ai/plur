@@ -7,7 +7,7 @@ import { checkFolderMapText, describeFolderMapIssues, editFolderMapText, planFol
 import { logger } from './logger.js'
 import { withLock } from './file-lock.js'
 import { atomicWrite } from './atomic-write.js'
-import { ensurePrivateDir, isOwnDir, isPrivateDir } from './private-dir.js'
+import { ensurePrivateDir, folderCodeDir, isOwnDir, isPrivateDir } from './private-dir.js'
 import { safeSessionKey } from './session-files.js'
 import { canonicalize, canonicalSpellings, findProjectConfigPath, readProjectConfigFromPath } from './project-config.js'
 import { resolveProjectRemoteFromConfig } from './project-remote.js'
@@ -1732,7 +1732,7 @@ export interface FolderAskHost { pid: number; startedAt: number }
 export const FOLDER_HOST_START_TOLERANCE_MS = 3000
 
 function nonceDir(root: string): string {
-  return join(root, 'folder-nonces')
+  return folderCodeDir(root)
 }
 
 /** Clock skew tolerated for an `issued_at` in the future. */
@@ -1809,7 +1809,9 @@ export function issueFolderNonce(
 }
 
 function issueFolderNonceUnlocked(root: string, sessionId: string, key: string, answer: FolderAnswer, now: number, bound: boolean, host?: FolderAskHost): string {
-  if (!ensurePrivateDir(nonceDir(root))) throw unusableNonceDir(root)
+  // Twice: the first call creates the folder, and only then can its drive be
+  // seen to keep no modes, which moves the codes elsewhere (folderCodeDir).
+  if (!ensurePrivateDir(nonceDir(root)) && !ensurePrivateDir(nonceDir(root))) throw unusableNonceDir(root)
   // Orphans of sessions whose end was never reported go first.
   sweepFolderNoncesUnlocked(root, now)
   const file = nonceFile(root, sessionId)
