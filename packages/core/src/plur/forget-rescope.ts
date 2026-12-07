@@ -17,7 +17,7 @@ import { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, STORELESS_
 import { isSharedScope } from '../scope-util.js'
 import { safeOrigin } from '../store-expand.js'
 import { resolveScopeTarget } from '../store-resolver.js'
-import { hasRestrictedReaders, READERS_STAY_REASON } from '../readers.js'
+import { hasRestrictedReaders } from '../readers.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
 import type { UploadLocalResult } from '../types.js'
@@ -26,7 +26,6 @@ import { type MutationOutcome, type RescopeOptions, type RescopeResult } from '.
 
 import { SCOPE_MATCH_THRESHOLD, decideAutoRoute, rankScopes } from '../scope-routing.js'
 import { parseNamespacedId } from '../engrams.js'
-import { CHANGE_JOURNAL_FILE } from '../change-journal.js'
 import { isOwnerLocked, lockedForgetError, lockedMemoryError } from '../locked.js'
 /** The local half of one engram's rescope, made later with the others. */
 export interface RescopeStep {
@@ -165,6 +164,25 @@ export interface ForgetRescopeMethods {
 
   /** @internal */
   _forget(id: string, reason: string | undefined, options: { force?: boolean; scope?: string; ownerConfirmed?: boolean } | undefined, told?: (operation: 'forget' | 'update', row: Engram) => void): Promise<MutationOutcome>
+}
+
+/** One forget of `engram`: one save fewer, or with `force` none left. At none it is retired, in place. */
+function countForget(engram: Engram, force: boolean | undefined, reason: string | undefined, now: Date): { before: number; after: number } {
+  // Legacy engrams may lack `write_count`. The parse-time migration in
+  // engrams.ts covers local YAML, but NOT rows reshaped from a remote store
+  // (RemoteRowSchema is passthrough), so a server row may still carry the
+  // old `reference_count` key. Read the old name before falling back to the
+  // sources-length heuristic, so legacy cross-store dups don't get
+  // prematurely retired.
+  const before: number = engram.write_count ?? (engram as any).reference_count ?? Math.max(1, ((engram as any).sources?.length ?? 1))
+  const after = force ? 0 : Math.max(0, before - 1)
+  engram.write_count = after
+  if (after === 0) {
+    engram.status = 'retired'
+    engram.updated_at = now.toISOString()
+    if (reason && !engram.rationale) engram.rationale = `Retired: ${reason}`
+  }
+  return { before, after }
 }
 
 export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
@@ -325,6 +343,12 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         probedOutsideLock = true
       }
     }
+    const logForget = (before: number, after: number, more: Record<string, unknown> = {}) => this._appendHistory({
+      event: after === 0 ? 'engram_retired' : 'engram_decremented',
+      engram_id: id,
+      timestamp: this._now().toISOString(),
+      data: { reason: reason ?? null, write_count_before: before, write_count_after: after, ...more },
+    })
     const foundInPrimary = await this._withStoreLock(this.paths.engrams, async () => {
       // Targeted read: a miss still means "not in the primary store"
       // and still falls through to the secondary stores below.
@@ -350,25 +374,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       if (engram.status === 'retired') return true
       refuseLocked(engram)
 
-      // Legacy engrams may lack `write_count`. The parse-time migration in
-      // engrams.ts covers local YAML, but NOT rows reshaped from a remote store
-      // (RemoteRowSchema is passthrough), so a server row may still carry the
-      // old `reference_count` key. Read the old name before falling back to the
-      // sources-length heuristic, so legacy cross-store dups don't get
-      // prematurely retired.
-      const currentCount = engram.write_count
-        ?? (engram as any).reference_count
-        ?? Math.max(1, ((engram as any).sources?.length ?? 1))
-      // force:true retires immediately, bypassing the decrement.
-      const newCount = options?.force ? 0 : Math.max(0, currentCount - 1)
-      engram.write_count = newCount
-
-      if (newCount === 0) {
-        engram.status = 'retired'
-        engram.updated_at = this._now().toISOString()
-        if (reason && !engram.rationale) {
-          engram.rationale = `Retired: ${reason}`
-        }
+      const { before, after } = countForget(engram, options?.force, reason, this._now())
+      if (after === 0) {
         // Cancel any pending outbox push: a retired engram must not be
         // resurrected on the remote by a queued flush. Strip _outbox now so
         // flushOutbox() never attempts to push this engram.
@@ -386,17 +393,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       // removal.
       await this._updateEngrams(engrams, [engram])
       await this._syncIndex()
-      told?.(newCount === 0 ? 'forget' : 'update', engram)
-      this._appendHistory({
-        event: newCount === 0 ? 'engram_retired' : 'engram_decremented',
-        engram_id: id,
-        timestamp: this._now().toISOString(),
-        data: {
-          reason: reason ?? null,
-          write_count_before: currentCount,
-          write_count_after: newCount,
-        },
-      })
+      told?.(after === 0 ? 'forget' : 'update', engram)
+      logForget(before, after)
       return true
     })
 
@@ -422,37 +420,14 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         const storeEngrams = await this._storeAt(storeInfo.path).load()
         const engram = storeEngrams.find(e => e.id === storeInfo.originalId)
         if (!engram) return false
+        // Already retired: nothing to do, as in the primary store.
+        if (engram.status === 'retired') return true
         refuseLocked(engram)
-        // Same legacy-engram migration as the primary path.
-        const currentCount = engram.write_count
-          ?? (engram as any).reference_count
-          ?? Math.max(1, ((engram as any).sources?.length ?? 1))
-        // force:true retires immediately; see the note above.
-        const newCount = options?.force ? 0 : Math.max(0, currentCount - 1)
-        engram.write_count = newCount
-
-        if (newCount === 0) {
-          engram.status = 'retired'
-          engram.updated_at = this._now().toISOString()
-          if (reason && !engram.rationale) {
-            engram.rationale = `Retired: ${reason}`
-          }
-        }
-
+        const { before, after } = countForget(engram, options?.force, reason, this._now())
         await this._writeEngrams(storeInfo.path, storeEngrams)
         await this._syncIndex()
-        told?.(newCount === 0 ? 'forget' : 'update', { ...engram, id, _storeScope: this.config.stores?.find(s => s.path === storeInfo.path)?.scope } as Engram)
-        this._appendHistory({
-          event: newCount === 0 ? 'engram_retired' : 'engram_decremented',
-          engram_id: id,
-          timestamp: this._now().toISOString(),
-          data: {
-            reason: reason ?? null,
-            write_count_before: currentCount,
-            write_count_after: newCount,
-            routed_to: 'secondary-store',
-          },
-        })
+        told?.(after === 0 ? 'forget' : 'update', { ...engram, id, _storeScope: this.config.stores?.find(s => s.path === storeInfo.path)?.scope } as Engram)
+        logForget(before, after, { routed_to: 'secondary-store' })
         return true
       })
       // Not found in the secondary store: fall through to the remote search.
