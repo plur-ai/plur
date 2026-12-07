@@ -911,13 +911,13 @@ capabilities:
     threat_model: [dishonest-server, hostile-pack]
     evidence: 'Red-by-design eval added (evals/security/test_promise_SEC3_untrusted_source_authority.test.ts): fails today because a dishonest team server can inject an unrelated row as hard-pinned and locked into directives.'
   - id: SEC-4
-    promise: An untrusted repository's .plur.yaml cannot widen reads to another project's scope or trigger dialing a configured team server.
+    promise: "What an untrusted repository's .plur.yaml names, a scope or a server, cannot make PLUR contact a team server."
     kind: deterministic
     today: unknown
     surfaces: [core, cli, mcp, hooks]
-    covered_surfaces: [cli]
+    covered_surfaces: [cli, mcp, hooks]
     threat_model: [untrusted-repo]
-    evidence: 'Red-by-design eval added (evals/security/test_promise_SEC4_untrusted_plur_yaml_read_isolation.test.ts): fails today because CLI inject inside an untrusted repo inherits scope from .plur.yaml and reads another project''s memories.'
+    evidence: "Sentence trimmed by the owner's decision of 2026-12-07: an agent draws on all memory available to its user, in every project, so which memories it gets in an untrusted folder is no longer part of it. Eval security/test_promise_SEC4_untrusted_plur_yaml_no_dial.test.ts: CLI inject and recall, the first-message hook, MCP session start and recall; green on integration/0.25.0 at e84c90dc, where planted bugs SEC-4-1 and SEC-4-2 are killed. Session start itself checks in with the configured team server wherever memory is on, whatever the file says; the eval therefore compares with a file that names nothing. The engine API is not driven on its own."
   - id: SEC-5
     promise: Telemetry is off by default, opt-in only, and never transmits memory text, queries, file paths or scope names.
     kind: deterministic

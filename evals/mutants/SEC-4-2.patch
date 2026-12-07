@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/folders.ts b/packages/core/src/folders.ts
+--- a/packages/core/src/folders.ts
++++ b/packages/core/src/folders.ts
+@@ -1029,8 +1029,7 @@
+   const deciding = matching.filter(c => c.e.plur !== undefined || c.e.scope !== undefined || c.e.trusted === true)
+   const config = readProjectConfigFromPath(configPath)
+   const requests = !!(config.scope || config.domain || config.remote_url)
+-  const untrustedRequest = configPath !== null && requests &&
+-    !isTrustedInMap(entries, dirname(configPath), home)
++  const untrustedRequest = false // MUTANT: the scope an untrusted file names is adopted for the folder
+   // remote-only is the user's decision that this
+   // folder's memory stays on the team server, so a repo marker (`.plur.yaml`,
+   // a project MCP config) must not turn it back into local memory. `off`
