@@ -100,7 +100,13 @@ export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
     taken.add(to)
     map.set(id, to)
   }
-  const L = byId(follow(ours))
+  // References follow, but not one that came with the row: it means the other memory.
+  const clashes = new Map([...map].filter(([id]) => !had.has(id)))
+  const L = byId(clashes.size === 0 ? follow(ours) : ours.map(row => {
+    const id = String(idOf(row))
+    const came = `${JSON.stringify(B.get(id)) ?? ''} ${clashes.has(id) ? '' : JSON.stringify(T.get(id)) ?? ''}`.match(ENGRAM_ID_TOKEN) as string[] | null ?? []
+    return renameEngramIdRefs(row, new Map([...map].filter(([x]) => !clashes.has(x) || !came.includes(x))))
+  }))
 
   const inside = new Set([...t_.keys(), ...[...L].filter(([, r]) => keep(r)).map(([id]) => id)])
   const project = (row: unknown): unknown => shared ? withLinksInside(rules.bare(row), inside) : row
@@ -166,7 +172,7 @@ export function mergeSide(file: string, v: Versions, m: StoreMerge, pushed: Read
   const b = received(v.base, m.acceptedBase), t = received(v.theirs, m.acceptedTheirs)
   // References here follow a memory to its fresh id; a record that is the remote's own does not.
   const map = new Map(m.renames.map(r => [r.from, r.to] as const))
-  const known = new Set(map.size > 0 ? v.theirs.map(r => JSON.stringify(r)) : [])
+  const known = new Set(map.size > 0 ? [...v.theirs, ...v.base].map(r => JSON.stringify(r)) : [])
   const renamed = map.size > 0 ? v.live.map(r => known.has(JSON.stringify(r)) ? r : renameEngramIdRefs(r, map)) : v.live
   const mayGo = namesOnly(pushed)
   const there = new Set(t.map(r => JSON.stringify(r)))

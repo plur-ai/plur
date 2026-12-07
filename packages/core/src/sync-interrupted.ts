@@ -40,10 +40,15 @@ function undo(root: string, what: 'rebase' | 'merge', state: string | undefined)
     return listed === '' ? null : gitRaw(['cat-file', 'blob', listed.split(/\s+/)[2]], root)
   }
   const revs = [before, 'HEAD', ...(state ? [read(join(state, 'onto'))?.trim()] : ['MERGE_HEAD'])].filter((r): r is string => !!r)
-  // Git's own work: a version of the file, the beginning of one (git was stopped while writing), or one with conflict markers.
+  // Git's own work: a version of the file, the beginning of one (git was stopped while writing), or one with conflict
+  // markers and no line that is in none of the versions.
   for (const file of files) {
     const now = read(join(root, file))
-    if (now === null || /^(<{7}|>{7}) /m.test(now) || revs.some(rev => blob(rev, file)?.startsWith(now))) continue
+    if (now === null) continue
+    const versions = revs.map(rev => blob(rev, file) ?? '')
+    if (versions.some(v => v.startsWith(now))) continue
+    const lines = new Set(versions.flatMap(v => v.split('\n')))
+    if (/^<{7} /m.test(now) && now.split('\n').every(l => lines.has(l) || /^(<{7}|\|{7}|={7}|>{7})( |$)/.test(l))) continue
     throw refuse()
   }
   const kept = join(root, BACKUP_DIR, `interrupted-sync-${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 17)}`)

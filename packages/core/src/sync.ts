@@ -18,6 +18,7 @@ import * as yaml from 'js-yaml'
 import { homedir } from 'os'
 import { basename, dirname, join, relative, sep } from 'path'
 import { atomicWrite } from './atomic-write.js'
+import { withLock } from './file-lock.js'
 import { recordLastWritten } from './backup.js'
 import { engramStoreEntries, recordIdRenames, SYNC_HELD_RENAME_REASON } from './engrams.js'
 import { knownExtensionNames, withoutExtensionSlots } from './extensions/slots.js'
@@ -436,7 +437,8 @@ function makePlan(root: string, rules: StoreRules & { remote: boolean; removedTh
   if (v.l !== null || v.t !== null) {
     const live = textFor(store.live, top, [{ text: v.l, ...v.live }, { text: v.t, ...v.theirs }])
     plan.live.set('engrams.yaml', live)
-    plan.repo.set('engrams.yaml', textFor(store.repo, top, [{ text: v.t, ...v.theirs }, { text: live, rows: store.live, top }]))
+    // A shared remote gets rows; another key beside them is this machine's.
+    plan.repo.set('engrams.yaml', textFor(store.repo, rules.shared ? v.theirs.top : top, [{ text: v.t, ...v.theirs }, { text: live, rows: store.live, top }]))
   }
 
   const pushed = new Set(store.live.filter(rules.keep).map(r => String(idOf(r))))
@@ -535,15 +537,28 @@ function fetchTip(root: string, branch: string): string | null {
   }
 }
 
-/** Put the files of the plan in place. False, with nothing changed, when one is not what was read: another program wrote it. */
+/**
+ * Put the files of the plan in place. False when one is not what was read:
+ * another program wrote it, and the caller merges again. The caller holds the
+ * locks of the store's files; those of the packs are taken here.
+ */
 function replaceLive(root: string, plan: Plan): boolean {
-  const current = (file: string) => readLive(root, file)
-  for (const [file, text] of plan.read) if (current(file) !== text) return false
   const changes = [...plan.live].filter(([file, text]) => text !== plan.read.get(file))
+  const locked = (paths: string[], fn: () => boolean): boolean => paths.length === 0 ? fn() : withLock(paths[0], () => locked(paths.slice(1), fn))
+  const packs = changes.map(([file]) => file).filter(file => file.startsWith('packs/'))
+  // A rating changes a pack's engrams.yaml under the lock of that file; an install or removal holds the one of the folder.
+  const own = packs.filter(file => file.endsWith('/engrams.yaml') && plan.read.get(file) !== null).map(file => join(root, file)).sort()
+  return locked(packs.length > 0 ? [join(root, 'packs'), ...own] : [], () => putInPlace(root, plan, changes))
+}
+
+function putInPlace(root: string, plan: Plan, changes: Array<[string, string | null]>): boolean {
+  for (const [file, text] of plan.read) if (readLive(root, file) !== text) return false
   // engrams.yaml last: until it is replaced, the next sync gives the same memories the same fresh ids again.
   changes.sort(([a], [b]) => Number(a === 'engrams.yaml') - Number(b === 'engrams.yaml'))
   const store = join(root, 'engrams.yaml')
   for (const [file, text] of changes) {
+    // Again, for a program that takes no lock.
+    if (readLive(root, file) !== plan.read.get(file)) return false
     const path = join(root, file)
     const records = file === 'engrams.yaml' ? storeRecordMap(store) : null
     if (text === null) rmSync(path, { force: true })

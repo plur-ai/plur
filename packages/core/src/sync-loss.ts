@@ -41,7 +41,10 @@ function earlierRemovals(root: string): string[] {
   } catch { return [] }
 }
 
-/** More than a tenth of `size` memories (and more than two) gone, with no record: refused. `has`: is this id still, or again, there? */
+/**
+ * More than a tenth of `size` memories (and more than two) gone, with no record: refused. `has`: is this id still, or again, there?
+ * Written down before the push: a sync stopped right after it would otherwise not be counted. A removal that did not happen drops out through `has`.
+ */
 export function assertNoUnrecordedLoss(root: string, gone: readonly unknown[], size: number, has: (id: string) => boolean, what: string): void {
   if (process.env[ACCEPT_REMOVALS_ENV] === '1') return rmSync(ledger(root), { force: true })
   const lost = gone.filter(r => (r as Row)?.status !== 'retired' && !(r as Row)?.structured_data?._outbox).map(r => String(idOf(r)))

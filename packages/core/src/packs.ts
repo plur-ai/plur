@@ -2,6 +2,7 @@ import * as fs from 'fs'
 import yaml from 'js-yaml'
 import * as path from 'path'
 import { isTransientPackDir, loadEngrams, loadPack, parseEngramEntry, type LoadedPack } from './engrams.js'
+import { withLock } from './file-lock.js'
 import { logger } from './logger.js'
 import { FLAT_ARCHIVE_DIRNAME, MAX_PACK_ENTRIES, MAX_PACK_FILE_BYTES, cleanupDownloadedPack, downloadAndExtractPack, isPackUrl } from './packs/download.js'
 import { INTEGRITY_V2_RE, type IntegrityCheck, computePackIntegrity, packIntegrityMatches, verifyPackIntegrity } from './packs/integrity.js'
@@ -1022,19 +1023,22 @@ function _installPackDir(
   // put back rather than leaving nothing there.
   const displaced = `${destDir}.replacing-${process.pid}-${Date.now()}`
   let movedAside = false
-  try {
-    if (fs.existsSync(destDir)) {
-      fs.renameSync(destDir, displaced)
-      movedAside = true
+  // The folder's lock: a sync replaces pack files under it too.
+  withLock(packsDir, () => {
+    try {
+      if (fs.existsSync(destDir)) {
+        fs.renameSync(destDir, displaced)
+        movedAside = true
+      }
+      fs.renameSync(staging, destDir)
+    } catch (err) {
+      if (movedAside && !fs.existsSync(destDir)) {
+        try { fs.renameSync(displaced, destDir) } catch { /* best-effort restore */ }
+      }
+      fs.rmSync(staging, { recursive: true, force: true })
+      throw err
     }
-    fs.renameSync(staging, destDir)
-  } catch (err) {
-    if (movedAside && !fs.existsSync(destDir)) {
-      try { fs.renameSync(displaced, destDir) } catch { /* best-effort restore */ }
-    }
-    fs.rmSync(staging, { recursive: true, force: true })
-    throw err
-  }
+  })
   // The renames themselves are metadata operations on the PARENT directory;
   // without this the swap can be lost even though the contents were flushed.
   try { fsyncDir(path.dirname(destDir)) } catch { /* best-effort, as elsewhere */ }
@@ -1061,7 +1065,7 @@ function _installPackDir(
     const live = path.join(packsDir, dir)
     const aside = `${live}.replacing-${process.pid}-${Date.now()}`
     try {
-      fs.renameSync(live, aside)
+      withLock(packsDir, () => fs.renameSync(live, aside))
       removeFromRegistry(packsDir, dir, manifestName)
       fs.rmSync(aside, { recursive: true, force: true })
       superseded.push(dir)
@@ -1294,7 +1298,7 @@ export function uninstallPack(packsDir: string, name: string): UninstallResult {
   removeFromRegistry(packsDir, path.basename(packDir), manifestName ?? path.basename(packDir))
 
   // Remove recursively
-  fs.rmSync(packDir, { recursive: true, force: true })
+  withLock(packsDir, () => fs.rmSync(packDir, { recursive: true, force: true }))
 
   return { name, removed: true, engram_count: count }
 }
