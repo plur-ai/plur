@@ -31,7 +31,7 @@ it('compact inside a checkpointed period: verify is ok and names what was remove
   await plur.compact()
 
   const [event] = events('store_compacted')
-  expect(event.data.removed).toEqual([{ id: gone.id, record_hash: computeRecordHashV1(row) }])
+  expect(event.data.removed).toEqual([{ id: gone.id, record_hash: computeRecordHashV1(row), content_hash: row.content_hash, created_at: row.created_at }])
   expect(event.reason).toContain('compact')
   expect(JSON.stringify(event)).not.toContain('A fact that goes')
   const r = verified()
