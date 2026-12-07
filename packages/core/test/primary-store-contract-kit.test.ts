@@ -131,7 +131,7 @@ describe('a broken store fails the kit with the rule named', () => {
     for (const change of [(e: any) => ({ ...e, updated_at: '2030-01-01T00:00:00Z' }), ({ readers: _r, ...e }: any) => e]) {
       const report = await checkPrimaryStoreContract(async () => {
         const store = new MemoryPrimaryStore(); const save = store.save.bind(store)
-        store.save = async (rows: Engram[], o?: never) => save(rows.map(change), o)
+        store.save = async (rows: Engram[]) => save(rows.map(change))
         return { store }
       })
       expect(report.failed.map(f => f.rule)).toContain('a row comes back with every field and time it was saved with')
