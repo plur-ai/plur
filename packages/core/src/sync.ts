@@ -132,13 +132,13 @@ const SECRET_PATHS = ['config.yaml', 'secrets.yaml', 'agent-keystore.json', 'out
  */
 const PACK_ALLOW_NAMES = ['SKILL.md', 'engrams.yaml', 'INTEGRITY', 'metadata.json'] as const
 
-function git(args: string[], cwd: string): string {
+function git(args: string[], cwd: string, quiet = false): string {
   // A git command blocks the event loop for up to its 30 s timeout, so a lock
   // held around sync (Plur.sync holds the store lock) cannot heartbeat from a
   // timer. Touch it here, before each command.
   assertLocksHeld()
   // Node's default output limit is 1 MB, and `git show` prints whole store files.
-  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS, maxBuffer: 1 << 30 }).trim()
+  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS, maxBuffer: 1 << 30, ...(quiet ? { stdio: ['ignore', 'pipe', 'pipe'] as const } : {}) }).trim()
 }
 
 function gitSafe(args: string[], cwd: string): string | null {
@@ -158,7 +158,7 @@ function gitSafe(args: string[], cwd: string): string | null {
  */
 function committedFile(root: string, rev: string, file: string): string | null {
   try {
-    return git(['show', `${rev}:${file}`], root)
+    return git(['show', `${rev}:${file}`], root, true)
   } catch (err) {
     const listed = git(rev === '' ? ['ls-files', '--cached', '--', file] : ['ls-tree', rev, '--', file], root)
     if (listed === '') return null
