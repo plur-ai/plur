@@ -115,13 +115,17 @@ export function touchMoves(root: string): void {
   try { fs.utimesSync(fileIn(root), now, now) } catch { /* no record, or not ours to touch */ }
 }
 
-/** Moves nobody is running any more whose source is still here: a copy may be on both sides. */
-export function interruptedMoves(root: string, rows: readonly Engram[]): Array<{ row: Engram; send: MoveSend }> {
+/** Moves nobody is running any more: a copy may be at the target. `row` is the source, absent when it is gone from this machine. */
+export function interruptedMoves(root: string, rows: readonly Engram[]): Array<{ id: string; row?: Engram; send: MoveSend }> {
   const moves = readMoves(root)
   if (Object.keys(moves).length === 0) return []
   let age = 0
   try { age = Date.now() - fs.statSync(fileIn(root)).mtimeMs } catch { return [] }
-  return rows.filter(row => row.status !== 'retired').flatMap(row => (moves[row.id] ?? [])
-    .filter(m => !unwanted(row, m) && !(m.pid !== undefined && age < RUNNING_MAX_AGE_MS && pidAlive(m.pid)))
-    .map(send => ({ row, send })))
+  const byId = new Map(rows.map(r => [r.id, r]))
+  return Object.entries(moves).flatMap(([id, sends]) => {
+    const row = byId.get(id)
+    if (row?.status === 'retired') return []
+    return sends.filter(m => !(row && unwanted(row, m)) && !(m.pid !== undefined && age < RUNNING_MAX_AGE_MS && pidAlive(m.pid)))
+      .map(send => ({ id, ...(row ? { row } : {}), send }))
+  })
 }

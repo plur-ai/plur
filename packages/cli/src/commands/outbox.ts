@@ -154,11 +154,13 @@ export async function dismissRemoval(
     what: `Dismissing the removal of ${id}`,
     because: 'only you can say whose memory it is',
     byHand: `Nothing was changed. Run this yourself in a terminal: plur outbox --dismiss ${id}`,
-    question: `${pending.server}, ${pending.scope}, has the text you withdrew here:\n${rows}\nIs it somebody else's, to be left there? Type yes to dismiss the removal: `,
+    question: pending.moved
+      ? `${pending.server}, ${pending.scope}, has this copy of a move that was interrupted:\n${rows || '  (none found)'}\nKeep it there? Type yes to settle the move: `
+      : `${pending.server}, ${pending.scope}, has the text you withdrew here:\n${rows}\nIs it somebody else's, to be left there? Type yes to dismiss the removal: `,
     io,
   })
   if (!answer.confirmed) exit(1, answer.reason === 'refused' ? answer.refusal.message : 'Not confirmed; the removal stays listed.')
   const left = await plur.dismissRemoval(id, { ownerConfirmed: true })
   if (shouldOutputJson(flags)) outputJson({ success: true, id, left_on_server: left })
-  else outputText(`Dismissed. ${left.join(', ')} stays on ${pending.server}.`)
+  else outputText(pending.moved ? 'Settled. Nothing was changed on the server.' : `Dismissed. ${left.join(', ')} stays on ${pending.server}.`)
 }
