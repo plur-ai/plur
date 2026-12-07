@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/remote-results.ts b/packages/core/src/plur/remote-results.ts
 --- a/packages/core/src/plur/remote-results.ts
 +++ b/packages/core/src/plur/remote-results.ts
-@@ -246,7 +246,7 @@
-       const always = this._withholdsServer(g.url) ? [] : dialable.filter(e => e.dial === 'always')
+@@ -251,7 +251,7 @@
+       const always = this._withholdsServer(g.url) ? [] : dialable.filter(e => e.dial === 'always' && (!personalCall || e.scope === personalEntry?.scope))
        const shared = dialable.filter(e => isSharedScope(e.scope))
        const personal = dialable.filter(e => !isSharedScope(e.scope))
 -      const orgAffine = shared.filter(e => contextOrgs.has(scopeOrg(e.scope)))
 +      const orgAffine = shared.filter(e => contextOrgs.has(scopeOrg(e.scope)) || (dialScope ?? '').startsWith('project:'))
-       const projectImplicated = rpKey !== null && rpKey === normalizeEndpointUrl(g.url)
+       const projectImplicated = !personalCall && rpKey !== null && rpKey === normalizeEndpointUrl(g.url)
        const personalExact = personalEntry && dialable.includes(personalEntry) ? [personalEntry] : []
        const orgContext = orgAffine.length > 0 || projectImplicated

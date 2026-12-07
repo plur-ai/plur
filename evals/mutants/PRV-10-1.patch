@@ -1,14 +1,14 @@
 diff --git a/packages/core/src/plur/feedback-pin.ts b/packages/core/src/plur/feedback-pin.ts
 --- a/packages/core/src/plur/feedback-pin.ts
 +++ b/packages/core/src/plur/feedback-pin.ts
-@@ -557,10 +557,11 @@
+@@ -558,10 +558,11 @@
          // hook attaches after this call and sees normalised text.
          const scope = meta.scope ?? 'global'
          const contextFields = this._engramContextFields(meta)
 -        const admission = this.admitWrite({
 +        const gated = this.admitWrite({
            operation: 'meta', caller: 'plur.saveMetaEngrams',
-           statement: meta.statement, fields: contextFields, scope, inferred: true,
+           statement: meta.statement, fields: contextFields, visibility: meta.visibility, scope, inferred: true,
          })
 +        const admission = !gated.ok && gated.code === 'credential' ? { ok: true as const, statement: meta.statement, fields: contextFields, changes: [], offending: [] } : gated
          if (!admission.ok) {

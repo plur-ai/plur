@@ -1,9 +1,9 @@
 diff --git a/packages/core/src/sync-merge.ts b/packages/core/src/sync-merge.ts
 --- a/packages/core/src/sync-merge.ts
 +++ b/packages/core/src/sync-merge.ts
-@@ -51,7 +51,7 @@
+@@ -55,7 +55,7 @@
   */
- export function mergeValue(base: unknown, ours: unknown, theirs: unknown, key?: string, author = false): unknown {
+ export function mergeValue(base: unknown, ours: unknown, theirs: unknown, key?: string, author = false, lost?: (field: string, kept: unknown, other: string) => void): unknown {
    if (same(ours, theirs)) return ours
 -  if (same(ours, base)) return theirs
 +  if (same(ours, base)) return ours // MUTANT: unchanged here, yet this device's value is kept over the other device's change

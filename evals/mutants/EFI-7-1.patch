@@ -1,12 +1,12 @@
 diff --git a/packages/cli/src/commands/doctor.ts b/packages/cli/src/commands/doctor.ts
 --- a/packages/cli/src/commands/doctor.ts
 +++ b/packages/cli/src/commands/doctor.ts
-@@ -2134,7 +2134,7 @@
+@@ -2137,7 +2137,7 @@
        hookShim, mcpShim, handshake, cursorHandshake,
        embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
        cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
--      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), ...(perSaveRecords ? { perSaveRecords } : {}), toolCallRecording: toolCallRecording(flags) ? 'on' : 'off', folderMap, overall, serverStores, hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
-+      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), ...(perSaveRecords ? { perSaveRecords } : {}), toolCallRecording: toolCallRecording(flags) ? 'on' : 'off', folderMap, overall, serverStores: [], hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
+-      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), ...(perSaveRecords ? { perSaveRecords } : {}), toolCallRecording: toolCallRecording(flags) ? 'on' : 'off', folderMap, suppressionProblem: suppressions, overall, serverStores, hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
++      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), ...(perSaveRecords ? { perSaveRecords } : {}), toolCallRecording: toolCallRecording(flags) ? 'on' : 'off', folderMap, suppressionProblem: suppressions, overall, serverStores: [], hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
      }
    })
  }
