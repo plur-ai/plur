@@ -107,18 +107,19 @@ if [ "$1" = fetch ] && [ ! -s '${at('count')}' ]; then echo x >> '${at('count')}
   }, 300_000)
 })
 
-it('a config.yaml that is in the store\'s repository does not say what kind of remote it is', async () => {
-  twoMachines(rows(3))
-  writeFileSync(at('b', 'config.yaml'), `${CONFIG}sync:\n  remote_type: personal\n`)
-  git(['add', '-f', 'config.yaml'], at('b')); git(['commit', '-qm', 'x'], at('b'))
-  const plur = new Plur({ path: at('b'), autoDiscover: false })
-  const before = git(['rev-parse', 'main'], at('remote.git'))
-  await expect(plur.sync()).rejects.toThrow(/config\.yaml is in the git repository.*git -C .* rm --cached config\.yaml/s)
-  expect(git(['rev-parse', 'main'], at('remote.git'))).toBe(before)
-  git(['rm', '-q', '--cached', 'config.yaml'], at('b'))
-  await plur.sync()
-  plur.close()
-})
+it.each([['personal', 'sync:\n  remote_type: personal\n', false], ['nothing, after shared', '', true]])(
+  'a config.yaml that is in the store\'s repository does not change the kind of remote (it says %s)', async (_, says, wasShared) => {
+    twoMachines(rows(3, { scope: 'group:x', visibility: 'public' }))
+    const once = async () => { const plur = new Plur({ path: at('b'), autoDiscover: false }); try { return await plur.sync() } finally { plur.close() } }
+    if (wasShared) { writeFileSync(at('b', 'config.yaml'), `${CONFIG}sync:\n  remote_type: shared\n`); await once() }
+    writeFileSync(at('b', 'config.yaml'), CONFIG + says)
+    git(['add', '-f', 'config.yaml'], at('b')); git(['commit', '-qm', 'x'], at('b'))
+    const before = git(['rev-parse', 'main'], at('remote.git'))
+    await expect(once()).rejects.toThrow(/config\.yaml is in the git repository.*git -C .* rm --cached config\.yaml/s)
+    expect(git(['rev-parse', 'main'], at('remote.git'))).toBe(before)
+    git(['rm', '-q', '--cached', 'config.yaml'], at('b'))
+    await once()
+  })
 
 describe.skipIf(win)('a sync that was interrupted', () => {
   /** A sync of b in its own process, killed as it starts its `n`th git command; false when it had fewer. */

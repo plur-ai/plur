@@ -182,14 +182,22 @@ function hasGitCli(): boolean {
 /** The address this store syncs with, or null. */
 /**
  * config.yaml says whether the remote is shared, which decides what is pushed.
- * It is this machine's own file: one that is in the store's repository may have
- * come from the remote.
+ * It is this machine's own file, and one that is in the store's repository may
+ * have come from the remote (or from a PLUR old enough to commit it). Such a
+ * file does not change what kind of remote this is. `configured` is what it
+ * says, if anything; the kind each sync used is kept in `.git`.
  */
-export function assertOwnConfig(root: string): void {
+export function assertOwnRemoteType(root: string, configured: SyncRemoteType | undefined): void {
   if (!isGitRepo(root)) return
-  if (!gitSafe(['ls-files', '--cached', '--', 'config.yaml'], root)) return
-  throw new Error(`[plur] refusing to sync: config.yaml is in the git repository of the store, so it may have come from the remote, and it decides what is pushed.\n`
-    + `Check that ${join(root, 'config.yaml')} says what you set, then run: git -C ${JSON.stringify(root)} rm --cached config.yaml`)
+  const kept = join(root, '.git', 'plur-remote-type')
+  const last = existsSync(kept) ? readFileSync(kept, 'utf8') : undefined
+  const now = configured ?? 'personal'
+  const changed = last === undefined ? configured === 'personal' : last !== now
+  if (changed && gitSafe(['ls-files', '--cached', '--', 'config.yaml'], root)) {
+    throw new Error(`[plur] refusing to sync: config.yaml is in the git repository of the store, so it may have come from the remote, and it changes what is pushed (remote_type: ${now}).\n`
+      + `Check that ${join(root, 'config.yaml')} says what you set, then run: git -C ${JSON.stringify(root)} rm --cached config.yaml`)
+  }
+  if (last !== now) atomicWrite(kept, now, { mode: 0o600 })
 }
 
 export function syncRemote(root: string): string | null {

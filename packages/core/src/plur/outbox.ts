@@ -32,7 +32,7 @@ import { DRAFT_CAPABILITY, normalizeEndpointUrl, safeOrigin } from '../store/rem
 import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import { withLock } from '../file-lock.js'
 import { adoptHistory, fetchHistory } from '../sync-join.js'
-import { assertOwnConfig, getSyncStatus, sync as gitSync, syncRemote, type SyncRemoteType, type SyncResult, type SyncStatus } from '../sync.js'
+import { assertOwnRemoteType, getSyncStatus, sync as gitSync, syncRemote, type SyncRemoteType, type SyncResult, type SyncStatus } from '../sync.js'
 import type { UploadLocalResult } from '../types.js'
 import { OUTBOX_CLAIM_LEASE_MS, OUTBOX_CLAIM_MAX_AGE_MS, OUTBOX_ID_MAP_MAX, OUTBOX_TAKEOVER_MAX_DEPTH, outboxClaimTag, pidAlive, queuedOutboxKeys } from './helpers.js'
 
@@ -543,7 +543,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     // Explicit option > config.sync.remote_type > 'personal' (mirror
     // everything; `shared` is an explicit opt-in that filters the push set to
     // shared-scope, non-private engrams).
-    if (options?.remoteType === undefined) assertOwnConfig(this.paths.root)
+    if (options?.remoteType === undefined) assertOwnRemoteType(this.paths.root, this.config.sync?.remote_type)
     const remoteType = options?.remoteType ?? this.config.sync?.remote_type ?? 'personal'
     // Git sync REPLACES engrams.yaml, so it must hold the store lock: otherwise a writer holding a stale corpus can
     // save over a pulled engram with an unchanged count, the shrink guard passes, and the next sync pushes the
