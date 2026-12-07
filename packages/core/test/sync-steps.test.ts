@@ -2,7 +2,7 @@
 // different kinds of remote.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync, spawnSync } from 'child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
@@ -198,6 +198,18 @@ it('in a shared repository, a contradiction whose other memory is gone does not 
   write('a', rows(3, open)); push()
   sync(at('b'), undefined, SHARED)
   expect(yaml.load(readFileSync(at('b', 'tensions.yaml'), 'utf8'))).toEqual([])
+})
+
+it('a ref lock a killed git left does not stop the next syncs', () => {
+  twoMachines(rows(3))
+  for (const f of ['refs/heads/main.lock', 'refs/remotes/origin/main.lock', 'index.lock']) writeFileSync(at('a', '.git', f), '')
+  write('a', rows(4)); sync(at('a'))
+  write('b', [...rows(3), row(9)]); sync(at('b'))
+  sync(at('a'))
+  expect(statements(read('a'))).toEqual(statements([...rows(4), row(9)]))
+  for (const f of ['refs/heads/main.lock', 'refs/remotes/origin/main.lock', 'index.lock']) utimesSync(at('a', '.git', f), 1, 1)
+  sync(at('a'))
+  expect(git(['rev-parse', 'HEAD'], at('a'))).toBe(git(['rev-parse', 'main'], at('remote.git')))
 })
 
 it('leaves no file of its own behind, and the index of the repository as git expects it', () => {

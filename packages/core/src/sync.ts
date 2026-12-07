@@ -528,7 +528,8 @@ function fetchTip(root: string, branch: string): string | null {
   for (let i = 0; ; i++) {
     const tip = git(['ls-remote', '--', address(root), `refs/heads/${branch}`], root).split('\t')[0] || null
     if (tip === null || gitSafe(['cat-file', '-e', `${tip}^{tree}`], root) !== null) return tip
-    git(['fetch', '--quiet', '--no-tags', '--', address(root), `+refs/heads/${branch}:refs/remotes/origin/${branch}`], root)
+    // Without a ref of its own: the tracking ref is moved at the end, if nothing is in its way.
+    git(['fetch', '--quiet', '--no-tags', '--refmap=', '--', address(root), `refs/heads/${branch}`], root)
     if (gitSafe(['cat-file', '-e', `${tip}^{tree}`], root) !== null) return tip
     if (i === 3) throw new Error('the remote keeps changing')
   }
@@ -563,9 +564,21 @@ function replaceLive(root: string, plan: Plan): boolean {
   return true
 }
 
-/** Move the branch, and tell git's own index about it, for whoever looks with git. */
+/** Lock files of a git command that was killed. A ref or a setting is written in an instant, so one this old has no owner. */
+function dropStaleLocks(root: string, branch: string): void {
+  for (const name of ['HEAD.lock', 'config.lock', 'index.lock', `refs/heads/${branch}.lock`, `refs/remotes/origin/${branch}.lock`]) {
+    const path = join(root, '.git', name)
+    try { if (Date.now() - statSync(path).mtimeMs > 10 * 60_000) rmSync(path, { force: true }) } catch { /* there is none */ }
+  }
+}
+
+/**
+ * Move the branch, and tell git's own index about it, for whoever looks with
+ * git. A lock in the way leaves the branch where it is: the next sync starts
+ * from the older common version, with the same result.
+ */
 function moveBranch(root: string, commit: string): void {
-  git(['update-ref', '-m', 'plur sync', 'HEAD', commit], root)
+  if (gitSafe(['update-ref', '-m', 'plur sync', 'HEAD', commit], root) === null) return
   // An older version could commit a secret. It is not in the new commit, and not staged any more either.
   for (const secret of SECRET_PATHS) gitSafe(['rm', '-r', '--cached', '--ignore-unmatch', '--quiet', '--', secret], root)
   gitSafe(['reset', '--quiet', '--', ...SYNC_PATHS.filter(p => p !== 'packs' || existsSync(join(root, 'packs')))], root)
@@ -691,6 +704,7 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
   const compacted = compactedRows(root)
   const author = authorCheck(root)
   const branch = branchOf(root)
+  dropStaleLocks(root, branch)
   let pulled = 0
   let committed = 0
   let pushed = false
@@ -752,8 +766,8 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
     if (fetchError === undefined && tip !== null && tip !== head) pulled += Number(git(['rev-list', '--count', head === null ? tip : `${head}..${tip}`], root))
     committed += changed
     if (pushError === undefined && origin !== null) {
-      git(['update-ref', `refs/remotes/origin/${branch}`, commit], root)
-      track(root, branch)
+      gitSafe(['update-ref', `refs/remotes/origin/${branch}`, commit], root)
+      if (gitSafe(['config', `branch.${branch}.merge`], root) === null) track(root, branch)
     }
     // What was pulled is taken over also when the push was turned down.
     if (joining) keepBeforeJoin(root, [...plan.read.keys()])
