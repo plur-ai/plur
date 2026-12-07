@@ -206,7 +206,7 @@ const AGGREGATION_PATTERNS = [
   /did I (?:attend|visit|go to|buy|spend|do)/i,
 ]
 
-function isAggregationQuery(query: string): boolean {
+export function isAggregationQuery(query: string): boolean {
   return AGGREGATION_PATTERNS.some(p => p.test(query))
 }
 

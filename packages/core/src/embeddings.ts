@@ -927,41 +927,42 @@ export async function embeddingRanking(
     return []
   }
 
-  const vectors: Array<{ engram: Engram; v: Float32Array }> = []
-  const progress = cacheProgress(cachePath, cache, opts?.signal, opts?.deadlineAt)
-
-  for (const engram of engrams) {
-    const searchText = engramSearchText(engram)
-    const hash = hashStatement(searchText)
-    let engramEmbedding: Float32Array
-
-    if (cache.entries[engram.id]?.hash === hash) {
-      engramEmbedding = new Float32Array(cache.entries[engram.id].embedding)
-    } else {
-      // Cache miss — compute embedding from enriched text. Nobody is waiting
-      // for an aborted search: stop embedding (what was computed is saved).
-      if (opts?.signal?.aborted) break
-      const emb = await embed(searchText)
-      if (!emb) { progress.done(); return [] } // model unloaded mid-search
-      engramEmbedding = emb
-      cache.entries[engram.id] = {
-        hash,
-        embedding: Array.from(engramEmbedding),
-      }
-      progress.added(engram.id)
-    }
-
-    vectors.push({ engram, v: engramEmbedding })
-  }
-
-  progress.done()
-  if (opts?.signal?.aborted) return []
+  const vectors = await candidateVectors(engrams, cachePath, cache, opts)
+  if (!vectors) return []
 
   // Rank by cosine after centring on the candidates' mean (see centredCosines).
   const scores = centredCosines(queryEmbedding, vectors.map(x => x.v))
   const similarities = vectors.map((x, i) => ({ engram: x.engram, v: x.v, score: scores[i] }))
   similarities.sort((a, b) => b.score - a.score)
   return similarities.slice(0, limit).map(s => ({ engram: s.engram, score: s.score, closeness: cosineSimilarity(queryEmbedding, s.v) }))
+}
+
+/**
+ * The vector of every candidate, from the cache or embedded now and added to
+ * it. Null when the search was aborted or the model went away; what was
+ * embedded until then is saved.
+ */
+async function candidateVectors(
+  engrams: Engram[], cachePath: string, cache: ReturnType<typeof loadCache>, opts?: EmbeddingSearchOptions,
+): Promise<Array<{ engram: Engram; v: Float32Array }> | null> {
+  const vectors: Array<{ engram: Engram; v: Float32Array }> = []
+  const progress = cacheProgress(cachePath, cache, opts?.signal, opts?.deadlineAt)
+  for (const engram of engrams) {
+    const searchText = engramSearchText(engram)
+    const hash = hashStatement(searchText)
+    if (cache.entries[engram.id]?.hash === hash) {
+      vectors.push({ engram, v: new Float32Array(cache.entries[engram.id].embedding) })
+      continue
+    }
+    if (opts?.signal?.aborted) break
+    const v = await embed(searchText)
+    if (!v) { progress.done(); return null } // model unloaded mid-search
+    cache.entries[engram.id] = { hash, embedding: Array.from(v) }
+    progress.added(engram.id)
+    vectors.push({ engram, v })
+  }
+  progress.done()
+  return opts?.signal?.aborted ? null : vectors
 }
 
 /**
@@ -1042,40 +1043,13 @@ export async function embeddingSearchWithScores(
     return []
   }
 
-  const similarities: SimilarityResult[] = []
-  const progress = cacheProgress(cachePath, cache, opts?.signal, opts?.deadlineAt)
+  const vectors = await candidateVectors(engrams, cachePath, cache, opts)
+  if (!vectors) return []
 
-  for (const engram of engrams) {
-    const searchText = engramSearchText(engram)
-    const hash = hashStatement(searchText)
-    let engramEmbedding: Float32Array
-
-    if (cache.entries[engram.id]?.hash === hash) {
-      engramEmbedding = new Float32Array(cache.entries[engram.id].embedding)
-    } else {
-      // Cache miss — compute embedding from enriched text. Nobody is waiting
-      // for an aborted search: stop embedding (what was computed is saved).
-      if (opts?.signal?.aborted) break
-      const emb = await embed(searchText)
-      if (!emb) { progress.done(); return [] } // model unloaded mid-search
-      engramEmbedding = emb
-      cache.entries[engram.id] = {
-        hash,
-        embedding: Array.from(engramEmbedding),
-      }
-      progress.added(engram.id)
-    }
-
-    // Clamp to [0, 1] — cosine on normalized embeddings is [-1, 1] but
-    // same-language text is practically always non-negative. Clamping ensures
-    // dedup thresholds (>0.9, 0.7-0.9) work as documented.
-    const rawScore = cosineSimilarity(queryEmbedding, engramEmbedding)
-    const score = Math.max(0, Math.min(1, rawScore))
-    similarities.push({ engram, score })
-  }
-
-  progress.done()
-  if (opts?.signal?.aborted) return []
+  // Clamp to [0, 1] — cosine on normalized embeddings is [-1, 1] but
+  // same-language text is practically always non-negative. Clamping ensures
+  // dedup thresholds (>0.9, 0.7-0.9) work as documented.
+  const similarities = vectors.map(({ engram, v }) => ({ engram, score: Math.max(0, Math.min(1, cosineSimilarity(queryEmbedding, v))) }))
 
   // Sort by similarity (descending) and return top N with scores
   similarities.sort((a, b) => b.score - a.score)
