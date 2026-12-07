@@ -60,7 +60,7 @@ export function editMoves(root: string, edit: (moves: Moves) => void): void {
   })
 }
 
-/** After a request: a record that cannot be changed is left as it is, which only means one more look. */
+/** After a request: if the record is not writable it stays as it is, which only means one more look. */
 function tryEdit(root: string, edit: (moves: Moves) => void): void {
   try { editMoves(root, edit) } catch (err) {
     logger.warning(`[plur] ${fileIn(root)} could not be updated: ${(err as Error).message}`)
