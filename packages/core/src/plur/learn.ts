@@ -127,6 +127,10 @@ export interface LearnMethods {
   /** @internal */
   _buildEngramShape(statement: string, scope: string, context: LearnContext | undefined, now: string, validity?: ResolvedValidity, ancestorsOf?: (id: string) => string[], scopeSource?: ScopeSource): Engram
 
+  /** An automatic replacement on the remote route: a locked target is left alone and the new memory waits as a draft; one that could not be read is only linked. */
+  /** @internal */
+  _spareLocked(context: LearnContext, driver: RemoteStore, scope: string): Promise<LearnContext>
+
   /** Does this server say it takes drafts? One that cannot be asked in time does not. */
   /** @internal */
   _takesDrafts(driver: RemoteStore | null, timeoutMs?: number): Promise<boolean>
@@ -599,6 +603,24 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     }, { retryIfLost: true })
   },
 
+  async _spareLocked(context: LearnContext, driver: RemoteStore, scope: string): Promise<LearnContext> {
+    const local = this._remoteOnly ? [] : await this._loadTargeted(context.supersedes!)
+    const keep: string[] = [], link: string[] = []
+    let locked = false
+    for (const t of context.supersedes!) {
+      // The server's row is read now: the cache can be older than the lock.
+      const row = local.find(e => e.id === t) ?? await driver.getById(this._stripRemotePrefix(t, scope)).catch(() => null)
+      if (row?.commitment === 'locked') locked = true
+      else (row ? keep : link).push(t)
+    }
+    if (keep.length === context.supersedes!.length) return context
+    return {
+      ...context, supersedes: keep,
+      ...(link.length ? { related: [...new Set([...(context.related ?? []), ...link])] } : {}),
+      ...(locked ? { commitment: 'draft' as const } : {}),
+    }
+  },
+
   async _takesDrafts(driver: RemoteStore | null, timeoutMs = 3_000): Promise<boolean> {
     if (!driver) return false
     let timer: NodeJS.Timeout | undefined
@@ -770,6 +792,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     if (context?.supersedes?.length && !context.supersedes_unless_locked) {
       this._refuseLockedSupersede(context.supersedes, [...(this._remoteOnly ? [] : await this._loadTargeted(context.supersedes)), ...allEngrams], options)
     }
+    if (context?.supersedes_unless_locked && context.supersedes?.length) context = await this._spareLocked(context, remoteDriver, scope)
     // A same-scope match only in a pack or a readonly store does
     // not absorb the write; it is POSTed and the match noted in history.
     const { hit: hashMatch, foreign: unpersistableHit } = await this._firstPersistableHit(
