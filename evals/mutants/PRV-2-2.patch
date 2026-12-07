@@ -1,0 +1,12 @@
+diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
+--- a/packages/core/src/inject-unified.ts
++++ b/packages/core/src/inject-unified.ts
+@@ -180,7 +180,7 @@
+     if (engram.status !== 'active') return
+     // Visibility FIRST and once: an engram this injection cannot see is not a
+     // candidate for any slot, and no later step can revive it.
+-    if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return
++    if (engram.pinned !== true && !isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return // MUTANT: a pinned memory skips the scope check
+     if (!mayLoad(engram)) return
+     deliverable.set(engram.id, engram)
+     visible.push(packName ? ({ ...engram, _pack: packName } as Engram) : engram)

@@ -300,9 +300,9 @@ capabilities:
     kind: deterministic
     today: holds
     surfaces: [core, cli, mcp, hooks, python]
-    covered_surfaces: [core]
+    covered_surfaces: [core, cli, mcp, hooks]
     threat_model: [benign, untrusted-repo, dishonest-server]
-    evidence: "scope-routing.test.ts, read-side-scope-visibility.test.ts. Partial coverage: core local search only; CLI, MCP and remote-server scope filtering are not yet exercised by the eval."
+    evidence: "scope-routing.test.ts, read-side-scope-visibility.test.ts. Since 2026-12-07 the eval also drives pinned, hard-pinned and locked memories of another project through the engine, CLI, MCP tools and first-message hook. Not proven: remote-server scope filtering, and plur_session_start, which is given no project to read in and shows memories of every project; whether the promise should reach it is for the owner to decide."
   - id: PRV-3
     promise: My agent is never given a memory from a scope it is not allowed to see.
     kind: deterministic
