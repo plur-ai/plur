@@ -845,7 +845,7 @@ export class Plur {
      */
     allowUnprotectedStore?: boolean
     /**
-     * Who this instance writes for when a call names no actor (overhaul D2):
+     * Who this instance writes for when a call names no actor:
      * the MCP server sets `agent`, the CLI `owner`. Absent: the pinning
      * policy (`pinning.agents`) applies to every pin, as for an agent.
      */

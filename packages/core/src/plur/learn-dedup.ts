@@ -131,7 +131,7 @@ export interface LearnDedupMethods {
   /** @internal */
   _incomingCarriesNewContent(hit: Engram, context: LearnContext | undefined): boolean
 
-  /** May an exact restatement reinforce this engram (overhaul R8)? */
+  /** May an exact restatement reinforce this engram? */
   /** @internal */
   _reinforceEligible(e: Engram, scope: string): boolean
 }
@@ -156,7 +156,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     const currentSources = (target as any).sources ?? []
     target.write_count = currentCount + 1
     ;(target as any).sources = [...currentSources, this._buildSourceEntry(scope, context)]
-    // Overhaul D8: with `learn.reinforce_exact` on, an exact normalised
+    // With `learn.reinforce_exact` on, an exact normalised
     // restatement also REINFORCES the engram it matched — through the
     // existing feedback and activation fields only (a positive signal:
     // strength and recency, never commitment) — when that engram is

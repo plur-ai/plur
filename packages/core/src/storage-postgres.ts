@@ -1100,7 +1100,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
          WHERE e.id = t.id AND ${olderIndex('e.')}`,
         [JSON.stringify(engrams.map((e: Engram) => {
           const r = toRow(e)
-          // content_hash too (D9): a search-text change alters the text the
+          // content_hash too: a search-text change alters the text the
           // embedding should be computed from, and the embedding backfill
           // compares this column against the vector's own hash. Left stale,
           // the old vector would keep matching it and never be rebuilt.
@@ -1669,7 +1669,7 @@ function toRow(e: Engram): Record<string, unknown> {
     // writer for the same reason `content_hash` is: the row records what was
     // actually done to it, so a later reader can tell whether it still agrees
     // with the tokenizer now in force instead of assuming it must.
-    // Tokenizer AND search-text composition (D9), see SEARCH_INDEX_VERSION.
+    // Tokenizer AND search-text composition, see SEARCH_INDEX_VERSION.
     tokens_version: SEARCH_INDEX_VERSION,
     // Derived once, on write, from the RAW search text — the same string the
     // embedder is given. This is the authority the embedding table is compared

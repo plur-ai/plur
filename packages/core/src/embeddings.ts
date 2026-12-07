@@ -817,7 +817,7 @@ export async function fillEmbeddingCache(engrams: Engram[], storagePath?: string
 
 /**
  * The stored vector of each engram, for whole-store passes (consolidation and
- * the store-health sample, overhaul W6).
+ * the store-health sample).
  *
  * Reads the embedding cache (the same vectors recall uses, keyed to the same
  * search text). With `embedMissing` the engrams the cache lacks are embedded

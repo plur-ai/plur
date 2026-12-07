@@ -63,7 +63,7 @@ export interface StoreInjectionPool extends StoreRanking {
   meaning?: Map<string, number>
 }
 
-/** Whether the lexical query is rewritten for this injection (D6: off in the hook path unless configured). */
+/** Whether the lexical query is rewritten for this injection (off in the hook path unless configured). */
 function injectionQueryRewrite(options: InjectOptions | undefined): boolean {
   const envRewrite = (process.env.PLUR_QUERY_REWRITE ?? '').toLowerCase()
   return options?.query_rewrite
@@ -129,14 +129,14 @@ export interface InjectionMethods {
   _injectionMode(options?: InjectOptions): 'legacy' | 'unified'
 
   /**
-   * The injection's overhaul settings, with defaults applied (W1, W5, W8) —
+   * The injection settings, with defaults applied —
    * for adapters that build the query or report the gate (the Claude Code
    * hook reads `query_min_terms`).
    */
   injectionSettings(): ReturnType<typeof resolveInjectionOverhaul>
 
   /**
-   * Unified selection (overhaul W1): the gates over the whole visible store,
+   * Unified selection: the gates over the whole visible store,
    * then recall's own ranking — the SAME local search `recallHybridWithMeta`
    * runs (`_localHybridRanking`: BM25 over the rewritten query and the
    * meaning leg fused by RRF, intent routing, the reranker when configured,
@@ -146,9 +146,9 @@ export interface InjectionMethods {
    * caps leave it short, the search is asked deeper and the new candidates
    * are appended after recall's order (never re-sorted into it).
    *
-   * No bookkeeping here (R5): no reactivation, frequency or co_accessed
+   * No bookkeeping here: no reactivation, frequency or co_accessed
    * writes. `_formatInjection` records the injection itself, once.
-   * `meaning` (raw cosine per id, from `injectHybrid`) feeds only the W8
+   * `meaning` (raw cosine per id, from `injectHybrid`) feeds only the relevance
    * signals and the prohibition floor; its presence also says the meaning
    * leg may run.
    */
@@ -193,7 +193,7 @@ export interface InjectionMethods {
 
 export const injectionMethods: InjectionMethods & ThisType<Plur> = {
   async inject(task: string, options?: InjectOptions): Promise<InjectionResult> {
-    // W5: the query searched with — the task, extended by the caller's
+    // The query searched with — the task, extended by the caller's
     // session context when it passed one. Recorded on the result only then.
     let pass: ServePass | null
     try { pass = await this._servePass('inject', task, options, { budget: options?.budget ?? this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET }) } catch (err) { return this._refusedInjection(err) }
@@ -248,7 +248,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     let pass: ServePass | null
     try { pass = await this._servePass('inject', task, options, { budget: options?.budget ?? this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET, deadlineAt }) } catch (err) { return this._refusedInjection(err) }
     const local = pass ? pass.narrowed(options) : options
-    // W5: local legs search with the task extended by the caller's session
+    // Local legs search with the task extended by the caller's session
     // context, or with the text an extension gave; the remote leg is sent the
     // task alone (no extra text leaves this machine).
     const callerQuery = buildInjectionQuery(task, options?.query_context)
@@ -284,7 +284,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const semanticAbort = new AbortController()
     /** The model is not on disk: keyword only, never a download. */
     let modelMissing = false
-    // Unified selection (overhaul W1) fuses the raw similarities with the
+    // Unified selection fuses the raw similarities with the
     // keyword ranking itself and runs intent routing and the reranker on the
     // FUSED list; the cosine-stage reranker and intent boosts below are the
     // legacy selection's.
@@ -364,7 +364,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       }
     } else if (result.mode !== 'hybrid-degraded') {
       // A degraded ranking leg (unified selection) already set
-      // `hybrid-degraded` with its reason; it is kept (H8).
+      // `hybrid-degraded` with its reason; it is kept.
       result.mode = st.disabled ? 'bm25-only' : 'hybrid'
     }
     return result
@@ -725,7 +725,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       // The caller's bookkeeping deadline (a racing hook) bounds the counter
       // too, whichever is sooner. Decided BEFORE the event is written: a
       // counter the deadline will skip is marked on the event, so the counter
-      // and the history log do not silently disagree (H7).
+      // and the history log do not silently disagree.
       const bk = options?.bookkeeping_deadline_at
       const counterDeadline = typeof bk === 'number' && Number.isFinite(bk)
         ? Math.min(bk, deadlineAt ?? Number.POSITIVE_INFINITY)
@@ -961,7 +961,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     pass?: ServePass | null,
   ): Promise<UnifiedResult> {
     const s = resolveInjectionOverhaul(this.config)
-    // D6: in the hook path the query rewrite is off unless configured.
+    // In the hook path the query rewrite is off unless configured.
     const queryRewrite = injectionQueryRewrite(options)
     const config = {
       expiry: this.config.expiry,
@@ -988,7 +988,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       const byId = new Map(ranked.map(c => [c.engram.id, c]))
       return packUnified(ctx, pool, order.map(o => byId.get(o.id)!), config, scores)
     }
-    // Session context (W5) widens the search, not the intent: the INJ-1
+    // Session context widens the search, not the intent: the INJ-1
     // asked-word check reads the user's own task.
     const ctx = { prompt: task, ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}), scope: options?.scope, grantedScopes: this._grantedScopes(), maxTokens: budget }
     const pool: UnifiedPool = buildUnifiedPool(ctx, engrams, packs, config)
@@ -1021,7 +1021,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const order: string[] = []
     const fusedById = new Map<string, FusedHit>()
     // The first degradation any ranking call reports is carried to the
-    // result, not dropped (H8).
+    // result, not dropped.
     let rankingDegraded: UnifiedResult['ranking_degraded']
     for (;;) {
       let fusedAll: FusedHit[] = []

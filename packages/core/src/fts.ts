@@ -31,15 +31,15 @@ export const MIN_TOKEN_LENGTH = 2
 export const TOKENIZER_VERSION = 5
 
 /**
- * Version of what {@link engramSearchText} composes from an engram (overhaul
- * D9). Bump on ANY change to which fields feed the search text, or in what
+ * Version of what {@link engramSearchText} composes from an engram.
+ * Bump on ANY change to which fields feed the search text, or in what
  * form: the stored tokens (Postgres) and the embedded text were derived from
  * the old composition and stop agreeing with the new one.
  *
  * History:
  *   1 — statement, domain, tags, entities, temporal, rationale, source,
  *       dual-coding cues, knowledge-anchor snippets.
- *   2 — 2026-11-10 (W10). Adds `structured_data.body`, the structured form a
+ *   2 — 2026-11-10. Adds `structured_data.body`, the structured form a
  *       capture writes (when to apply, what to do, why, pitfalls, anchors).
  */
 export const SEARCH_TEXT_VERSION = 2
@@ -155,7 +155,7 @@ export interface SearchTextFields {
   source?: string | null
   dual_coding?: Engram['dual_coding']
   knowledge_anchors?: Engram['knowledge_anchors']
-  /** Only `body` is read (W10). */
+  /** Only `body` is read. */
   structured_data?: { body?: unknown } | Record<string, unknown> | null
 }
 
@@ -253,10 +253,10 @@ export function engramSearchText(engram: Engram): string {
       if (a.snippet) parts.push(a.snippet)
     }
   }
-  // Structured body (W10, search-text v2): the structured form a capture
+  // Structured body (search-text v2): the structured form a capture
   // writes — when to apply, what to do, why, pitfalls, anchors. It is the
   // situation text a future task will contain, which a one-line statement
-  // usually lacks (C3, 2026-11-09: +7 points top-10 recall). Strings only;
+  // usually lacks (2026-11-09: +7 points top-10 recall). Strings only;
   // the rest of `structured_data` is bookkeeping or labels, not prose.
   const body = (engram.structured_data as { body?: unknown } | undefined)?.body
   if (typeof body === 'string' && body.trim()) parts.push(body)

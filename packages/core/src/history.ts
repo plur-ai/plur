@@ -24,7 +24,7 @@ export interface HistoryEvent {
     | 'store_compacted'
     /** purgeTensions() cleared old conflict links. `data.engram_ids` names the memories that had them; `data.links` counts the links. */
     | 'conflicts_purged'
-    /** Store consolidation merged this engram into another (overhaul W6, R2). `data.into`, `data.change_id`, `data.plan_id`, `data.cluster_id`. */
+    /** Store consolidation merged this engram into another. `data.into`, `data.change_id`, `data.plan_id`, `data.cluster_id`. */
     | 'consolidated_into'
     /** What one extension did in one operation, as counts. `data.extension_id`, `data.session_id`, and the counts of `ExtensionActivity`. */
     | 'extension_activity'
@@ -1470,7 +1470,7 @@ export interface CoInjectionData {
   source?: InjectionSource
   scope?: string
   session_id?: string
-  /** True when the injection counter was skipped for lack of time before the bookkeeping deadline (H7). */
+  /** True when the injection counter was skipped for lack of time before the bookkeeping deadline. */
   counter_skipped?: boolean
 }
 

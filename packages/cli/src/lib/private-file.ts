@@ -2,7 +2,7 @@ import { lstatSync, chmodSync } from 'fs'
 import { atomicWrite } from '@plur-ai/core'
 
 /**
- * S6: write a file that quotes memory text (a plan, a pin-audit proposal):
+ * Write a file that quotes memory text (a plan, a pin-audit proposal):
  * atomically through core's `atomicWrite` (exclusive 0600 temp file, renamed
  * over the path), owner-only even over an existing wider file, and never
  * through a symlink — a link planted at the path is refused rather than

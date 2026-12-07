@@ -244,7 +244,7 @@ export async function hybridSearchWithMeta(
      *  that stops waiting keeps it. */
     onFused?: (r: HybridSearchResult) => void
     /** Called with the WHOLE fused list (scores included, past `limit`),
-     *  before the rerank. Injection packs from it (overhaul W1). */
+     *  before the rerank. Injection packs from it. */
     onRanking?: (fused: FusedHit[]) => void
     /** False: keyword leg only, no embedder call (mode `bm25-only`). Default true. */
     semantic?: boolean

@@ -1,8 +1,8 @@
 /**
- * Shared change journal (overhaul W0; plan revisions D1 and R2).
+ * Shared change journal.
  *
  * One primitive for every store operation that must be undoable — the pin
- * audit (W3), consolidation (W6), rescope (W7) and enrichment (W10):
+ * audit, consolidation, rescope and enrichment:
  *
  *   const change = plur.beginChange('consolidate.merge', { proposal })
  *   const record = await change.apply(tx => { tx.put(merged); tx.put(retired) })
@@ -28,7 +28,7 @@
  * (including `scope: local` rows), so it is machine-local: it is not one of the
  * files `plur sync` stages.
  *
- * Retention (S5). The journal must not keep content the store has let go of:
+ * Retention. The journal must not keep content the store has let go of:
  *  - `forget` and `compact` redact the rows they retire or remove
  *    ({@link redactChangeJournal}): every snapshot of those rows becomes
  *    `{ id, _redacted: true }`, and an undo that would restore one refuses
@@ -80,7 +80,7 @@ export function changeJournalMaxBytes(): number {
   return Number.isFinite(n) && n > 0 ? n : CHANGE_JOURNAL_DEFAULT_MAX_BYTES
 }
 
-/** A snapshot whose content was redacted (S5). */
+/** A snapshot whose content was redacted. */
 export function isRedactedRow(row: unknown): boolean {
   return !!row && typeof row === 'object' && (row as { _redacted?: unknown })._redacted === true
 }
@@ -341,7 +341,7 @@ function rotateIfLarge(root: string): void {
   } catch { /* no journal yet, or a rename race: append to what is there */ }
 }
 
-/** Meta keys that hold statement text by design; dropped from any line that names a redacted row (H1). */
+/** Meta keys that hold statement text by design; dropped from any line that names a redacted row. */
 const STATEMENT_META_KEYS: readonly string[] = Object.freeze(['merged_statement', 'statement', 'statements'])
 
 /** Text fields of a row snapshot that a meta value or another snapshot may quote. */
@@ -352,7 +352,7 @@ function snapshotTexts(row: unknown): string[] {
 }
 
 /**
- * Strip statement text from a begun line's meta (H1): on a line that names a
+ * Strip statement text from a begun line's meta: on a line that names a
  * redacted row the known statement keys go, and on every line any other
  * string (at any depth) that quotes a redacted row's text is removed.
  * Returns how many fields were removed.
@@ -389,9 +389,9 @@ function redactMeta(meta: Record<string, unknown>, texts: readonly string[], nam
 export interface ChangeJournalRedaction {
   /** Row snapshots (`before`, `after`, committed `after`) replaced by stubs. */
   snapshots: number
-  /** Meta fields carrying statement text removed from lines that name a redacted row (H1). */
+  /** Meta fields carrying statement text removed from lines that name a redacted row. */
   meta_fields: number
-  /** Unparseable (torn) lines dropped (H2). */
+  /** Unparseable (torn) lines dropped. */
   torn_lines: number
 }
 
@@ -407,7 +407,7 @@ export interface ChangeJournalRedactOptions {
 
 /**
  * Redact every snapshot of the given rows in the journal and its rotated
- * generation (S5): `before`/`after` become `{ id, _redacted: true }`. Call
+ * generation: `before`/`after` become `{ id, _redacted: true }`. Call
  * under the store lock. Returns how many snapshots, meta fields and torn
  * lines were redacted ({@link redactChangeJournalDetailed} for the split).
  */
@@ -421,7 +421,7 @@ export function redactChangeJournal(root: string, ids: Iterable<string>, options
  * snapshots it strips statement text from the meta of every begun line that
  * names a redacted row (a consolidation keeps `merged_statement` there), and
  * it drops every torn line: the reader skips such a line anyway, and one cut
- * inside a text can hold a row's content without its id (H1, H2). The tmp file
+ * inside a text can hold a row's content without its id. The tmp file
  * is removed when the rewrite fails.
  *
  * Derived rows (security audit 2026-11-27). A row a change CREATED alongside a

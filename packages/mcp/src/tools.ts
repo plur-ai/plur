@@ -805,7 +805,7 @@ function learnDecision(engram: { id: string; write_count?: number }, plur?: { re
   | { decision: 'ADD' }
   | { decision: 'NOOP'; existing_id: string }
   | { decision: 'REINFORCE'; existing_id: string; reinforced: { existing_statement: string; swallowed: string } } {
-  // Overhaul D8: an exact normalised restatement that reinforced the engram
+  // An exact normalised restatement that reinforced the engram
   // it matched. The reply carries both texts so the caller sees what was
   // swallowed and what it was folded into.
   const r = plur?.reinforcementOf?.(engram)
@@ -814,7 +814,7 @@ function learnDecision(engram: { id: string; write_count?: number }, plur?: { re
 }
 
 /**
- * Write-time reinforcement default for MCP writes (overhaul D8). The ONE
+ * Write-time reinforcement default for MCP writes. The ONE
  * place the MCP default lives: plur_learn and plur_learn_batch pass it as
  * `reinforce_exact_default`, which applies only when config.yaml has no
  * `learn.reinforce_exact`. Core's own default stays off. The release default
@@ -823,7 +823,7 @@ function learnDecision(engram: { id: string; write_count?: number }, plur?: { re
 export const MCP_REINFORCE_EXACT_DEFAULT = true
 
 /**
- * Overhaul D2: what an agent's pin turned into. MCP tools write as `agent`;
+ * What an agent's pin turned into. MCP tools write as `agent`;
  * with `pinning.agents: request` the engram is stored unpinned and carries a
  * pin request, and the reply must say so — an agent told nothing would report
  * a pin that does not exist, or retry it.
@@ -1729,14 +1729,14 @@ function getAllToolDefinitions(): ToolDefinition[] {
           source: args.source as string | undefined,
           tags: args.tags as string[] | undefined,
           rationale: args.rationale as string | undefined,
-          // W10: validated in core (body/kind/outcome only, body ≤ ~300 tokens).
+          // Validated in core (body/kind/outcome only, body ≤ ~300 tokens).
           structured_data: args.structured_data as LearnContext['structured_data'],
           commitment: args.commitment as any,
           locked_reason: args.locked_reason as string | undefined,
           // Quota-gated below, before the write — writing a NEW pinned engram
           // is the other normal way to create a pin besides `plur_pin`.
           pinned: args.pinned as boolean | undefined,
-          // Overhaul D2: an MCP caller is an agent; core applies pinning.agents.
+          // An MCP caller is an agent; core applies pinning.agents.
           actor: 'agent' as const,
           valid_from: args.valid_from as string | undefined,
           valid_until: args.valid_until as string | undefined,
@@ -1851,7 +1851,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // say "it would exceed by N". What it CAN say without guessing is that
         // there is no room at all. An exact pre-check would mean predicting
         // the cost of a record that has not been built.
-        // Overhaul D2: a pin this caller may not make is refused (deny) or
+        // A pin this caller may not make is refused (deny) or
         // becomes a request (request) in core; neither costs quota.
         const pinPolicy = context.pinned === true ? plur.pinPolicyFor('agent') : 'allow'
         if (pinPolicy === 'deny') return pinDeniedReply(new PinDeniedError(null, 'learn'))
@@ -2125,7 +2125,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             commitment: e.commitment,
             pinned: e.pinned as boolean | undefined,
             visibility: e.visibility as LearnContext['visibility'],
-            // Overhaul D2: an MCP caller is an agent; core applies pinning.agents.
+            // An MCP caller is an agent; core applies pinning.agents.
             actor: 'agent' as const,
             valid_from: e.valid_from as string | undefined,
             valid_until: e.valid_until as string | undefined,
@@ -2147,7 +2147,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // A refused save is named by its position: its text can hold the credential it was refused for.
         const gateFailures: Array<{ index: number; statement?: string; error: string }> = [...gateRefused].map(([index, error]) => ({ index, error }))
         let admitted: number[] = items.map((_, i) => i).filter(i => !gateRefused.has(i))
-        // Overhaul D2: only a pin this caller may make costs quota; a denied
+        // Only a pin this caller may make costs quota; a denied
         // one fails in core per item, a requested one is stored unpinned.
         if (items.some(it => it.context.pinned === true) && plur.pinPolicyFor('agent') === 'allow') {
           const q = await plur.pinnedQuota()
@@ -2266,7 +2266,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             `there, or move them with plur_rescope.`)
         }
 
-        // Overhaul D2: pinned items stored unpinned with a pin request.
+        // Pinned items stored unpinned with a pin request.
         const pinRequests = results
           .filter(r => r.input_index !== undefined && (raw[r.input_index] as { pinned?: unknown })?.pinned === true && pinRequestOf(r.engram as never))
           .map(r => ids[r.input_index!]!)
@@ -2484,7 +2484,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         }
         if (!args.id) throw new Error('Provide id (or list:true to list pinned)')
         const target = (args.pinned as boolean | undefined) ?? true
-        // Overhaul D2: an MCP caller is an agent. A pin it may not make is
+        // An MCP caller is an agent. A pin it may not make is
         // refused (deny) or recorded as a request by core (request), and
         // neither is charged against the quota.
         const pinPolicy = target === true ? plur.pinPolicyFor('agent') : 'allow'
@@ -4786,7 +4786,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
               // An end-of-session summary is the model's reading of what
               // happened, not something the user stated outright.
               claim_class: 'inferred',
-              // Same write-time reinforcement as plur_learn (overhaul D8).
+              // Same write-time reinforcement as plur_learn.
               reinforce_exact_default: MCP_REINFORCE_EXACT_DEFAULT,
             })
             const delivered = plur.deliveryOf(saved)

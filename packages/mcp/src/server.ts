@@ -200,7 +200,7 @@ export async function createServer(plur?: Plur, options?: {
   // The model extensions may ask, as in the CLI: the command the user named.
   const llmCommand = process.env[LLM_CMD_ENV]?.trim()
   const instance = plur ?? new Plur({ configExtensions: true, autoMigrate: true, ...(llmCommand ? { extensionLlm: makeCommandLlm(llmCommand) } : {}), ...(options?.host ? { remedyHost: options.host } : {}) })
-  // Overhaul D2: every write through the MCP server is an agent's, so the
+  // Every write through the MCP server is an agent's, so the
   // pinning policy (`pinning.agents`) applies to it. An embedder that set an
   // actor on the instance it passes keeps its choice.
   if (instance.defaultActor === undefined) instance.setDefaultActor('agent')

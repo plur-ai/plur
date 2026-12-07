@@ -303,7 +303,7 @@ async function connect(parsed: Parsed, flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
   // Finding 4 (0.24 audit): registering team stores is an owner action under
   // pinning.agents request/deny (their pinned engrams load into every
-  // session). Core refuses an agent; PLUR_ACTOR=owner needs the S1 question.
+  // session). Core refuses an agent; PLUR_ACTOR=owner needs the owner's confirmation.
   if (plur.defaultActor === 'owner') {
     await requirePinPolicyConfirmation(plur, 'Register team stores (their pinned engrams load into every session)')
   }

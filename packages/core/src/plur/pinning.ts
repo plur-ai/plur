@@ -37,7 +37,7 @@ export interface PinningMethods {
    * Approve a pending pin request: pin the engram (with the tier and
    * priority the request asked for) and clear the request. An owner action:
    * the actor is the one given, else this instance's default actor, and one
-   * the pin policy restricts is refused (S4) — pass `actor: 'owner'`.
+   * the pin policy restricts is refused — pass `actor: 'owner'`.
    */
   approvePinRequest(id: string, options?: { actor?: PinActor }): Promise<Engram | null>
 
@@ -45,7 +45,7 @@ export interface PinningMethods {
   rejectPinRequest(id: string, options?: { actor?: PinActor }): Promise<Engram | null>
 
   /**
-   * The actor reviewing a pin request (S4): the one given, else this
+   * The actor reviewing a pin request: the one given, else this
    * instance's default actor — never an assumed owner. Reviewing is an owner
    * action, so a caller the pin policy restricts is refused.
    */
@@ -59,14 +59,14 @@ export interface PinningMethods {
   setPinPriority(id: string, priority: number, options?: { actor?: PinActor }): Promise<Engram | null>
 
   /**
-   * The pinned set against its share of the injection budget (overhaul D3):
+   * The pinned set against its share of the injection budget:
    * each pin's priority and cost, and which do not fit. Computed with the
    * injection's own selector; `budget` defaults to `injection_budget`.
    */
   pinFitReport(options?: { budget?: number }): Promise<PinFitReport>
 
   /**
-   * Pin audit (overhaul W3): ask the host model (`llm`) to sort each pin of
+   * Pin audit: ask the host model (`llm`) to sort each pin of
    * the LOCAL store into every-task or situational and propose short forms.
    * Changes nothing; returns the proposal.
    */
@@ -190,7 +190,7 @@ export const pinningMethods: PinningMethods & ThisType<Plur> = {
       ...(options?.limit !== undefined ? { limit: options.limit } : {}),
     }, { ownerConfirmed: options?.ownerConfirmed }).apply(tx => {
       // The proposal file is editable: a short form is scanned like any
-      // write before it replaces a statement (S8).
+      // write before it replaces a statement.
       outcomes = planPinApply(proposal, id => tx.get(id), {
         limit: options?.limit,
         now: this._now().toISOString(),

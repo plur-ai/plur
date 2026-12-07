@@ -80,7 +80,7 @@ export interface ImportFromOptions {
   mapping?: FieldMapping
   dryRun?: boolean
   scope?: string
-  /** Who is importing (overhaul D2): pinned records follow `pinning.agents` unless `owner`. */
+  /** Who is importing: pinned records follow `pinning.agents` unless `owner`. */
   actor?: 'owner' | 'agent'
 }
 

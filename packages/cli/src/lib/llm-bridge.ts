@@ -14,7 +14,7 @@
  *     `--llm-api-key-env <VAR>` (the key read from that environment variable;
  *     `--llm-api-key <key>` still works and warns: argv lands in shell
  *     history and the process list) (+ `--model`). The base URL must be
- *     https, or plain http to a loopback address only (S13). Same time limit,
+ *     https, or plain http to a loopback address only. Same time limit,
  *     and the same 4 MB cap on a reply.
  *  3. ONLY for callers that opt in with `allowEnvKeys` (`plur tensions`, whose
  *     existing users rely on it): `OPENROUTER_API_KEY`, else `OPENAI_API_KEY`.
@@ -70,7 +70,7 @@ export interface ResolvedLlm {
 }
 
 /**
- * S13: why `url` may not carry an API key, or null when it may. https is
+ * Why `url` may not carry an API key, or null when it may. https is
  * required; plain http only to a loopback host (localhost, 127.0.0.0/8, ::1),
  * where the key never leaves the machine.
  */

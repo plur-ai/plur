@@ -41,7 +41,7 @@ export interface ConsolidationMethods {
   undoChange(changeId: string, options?: UndoChangeOptions): Promise<ChangeRecord>
 
   /**
-   * Redact every change-journal snapshot of these rows (S5): the journal
+   * Redact every change-journal snapshot of these rows: the journal
    * keeps full row content for undo, so a row whose content is being let go
    * of — forgotten, compacted away, found to hold a secret — must not live on
    * there. Undo of a change that touched a redacted row then refuses. `forget`
@@ -70,7 +70,7 @@ export interface ConsolidationMethods {
 
   /**
    * Why a primary-store row is not a consolidation candidate, or null when it
-   * is: only active, current, locally owned rows are merged (D7). Drafts,
+   * is: only active, current, locally owned rows are merged. Drafts,
    * superseded and retired rows, pack and secondary-store rows, rows queued
    * for a team store and rows in a scope a team store serves are left alone.
    */
@@ -81,7 +81,7 @@ export interface ConsolidationMethods {
   _readConsolidateState(): { last_nightly_at?: string; carry_ids?: string[] }
 
   /**
-   * Every id queued by `learn` (near-paraphrases, D8). Entries stay queued
+   * Every id queued by `learn` (near-paraphrases). Entries stay queued
    * until a nightly plan that looked at them finishes
    * ({@link _finishNightlyPlan} removes them by id), so a plan that stopped
    * part-way loses none.
@@ -101,7 +101,7 @@ export interface ConsolidationMethods {
 
   /**
    * Append near-paraphrases of a just-written engram to the consolidation
-   * queue (D8): same-scope neighbours at or above
+   * queue: same-scope neighbours at or above
    * {@link PARAPHRASE_QUEUE_THRESHOLD}. The write itself already happened and
    * is not changed; the next `plur consolidate --plan` (nightly) looks at
    * them. Best effort, never throws.
@@ -109,7 +109,7 @@ export interface ConsolidationMethods {
   /** @internal */
   _queueParaphrases(id: string, scope: string, neighbours: ReadonlyArray<{ id: string; score: number; scope?: string }>): number
 
-  /** Is write-time reinforcement on for this write (D8)? The config decides; the caller's default applies only when it is silent. */
+  /** Is write-time reinforcement on for this write? The config decides; the caller's default applies only when it is silent. */
   /** @internal */
   _reinforceExactEnabled(context?: { reinforce_exact_default?: boolean }): boolean
 
@@ -117,7 +117,7 @@ export interface ConsolidationMethods {
    * Plan a consolidation of the primary store (`plur consolidate --plan`).
    *
    * Finds clusters of near-copies (complete linkage at `consolidate.threshold`,
-   * within one scope and, in group scopes, one author; R1, D7), drops clusters
+   * within one scope and, in group scopes, one author), drops clusters
    * that mix a prohibition with a directive, marks clusters holding a pinned,
    * locked or prohibition engram as needing the owner's approval, and asks the
    * host model (`options.llm`) per batch whether each cluster can be merged
@@ -139,9 +139,9 @@ export interface ConsolidationMethods {
    *
    * Refuses unless `consolidate.apply_enabled` is true, and refuses an apply
    * of more than one cluster until one cluster of this plan has been applied
-   * (the one-item trial, D7). Each merged cluster is one journalled change
+   * (the one-item trial). Each merged cluster is one journalled change
    * (`consolidate.merge`), undone with `undoChange(change_id)`: the merged
-   * engram is written (R2 invariants, {@link mergeEngrams}), the originals are
+   * engram is written ({@link mergeEngrams}), the originals are
    * retired with `superseded_by` (never deleted), and other local rows that
    * referenced an original are pointed at the merged engram. A
    * `consolidated_into` history event is written for each original.
@@ -157,7 +157,7 @@ export interface ConsolidationMethods {
   _applyConsolidationCluster(plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date, options?: OwnerConfirmedOption): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval' | 'refused'; detail?: string }>
 
   /**
-   * Store health for `plur status` (overhaul W6): size, the sampled near-copy
+   * Store health for `plur status`: size, the sampled near-copy
    * share at 0.90 and 0.85, and the pin load against its share of the
    * injection budget. Read-only and model-free: the near-copy sample uses only
    * vectors already in the embedding cache (reported as `with_vector`), and
@@ -166,7 +166,7 @@ export interface ConsolidationMethods {
   storeHealth(options?: { sampleSize?: number; seed?: string; now?: Date }): Promise<StoreHealth>
 
   /**
-   * The write-time reinforcement a `learn` reported (D8), or null. Set on the
+   * The write-time reinforcement a `learn` reported, or null. Set on the
    * engram object a `learn`/`learnRouted` returned when the write was an exact
    * normalised restatement that reinforced an existing engram.
    */
@@ -316,7 +316,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       }, null, 2) + '\n', { mode: 0o600 })
     } catch (err) {
       // The next nightly run looks further back and re-reads the queue, so
-      // nothing is lost, but the owner is told (H9).
+      // nothing is lost, but the owner is told.
       logger.warning(`[plur] consolidate: the nightly state could not be saved (${(err as Error).message}); the next nightly run will look further back`)
       return
     }
@@ -350,7 +350,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       if (size + Buffer.byteLength(add) <= CONSOLIDATE_QUEUE_MAX_BYTES) {
         fs.appendFileSync(path, add, { encoding: 'utf8', mode: 0o600 })
       } else {
-        // At the cap (H6): rewrite with one entry per pair, newest kept.
+        // At the cap: rewrite with one entry per pair, newest kept.
         atomicWrite(path, compactParaphraseQueue([...(readQueueTail(path) ?? '').split('\n'), ...fresh]), { mode: 0o600 })
       }
       return hits.length
@@ -545,7 +545,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       if (cluster.decision === 'split') { skip('split'); continue }
       if (cluster.decision !== 'merge' || !cluster.merged_statement?.trim()) { skip('not_decided'); continue }
       // The plan file is editable, so the merged statement goes through the
-      // write gate like any save (S8): one line, normalised, not over the
+      // write gate like any save: one line, normalised, not over the
       // size limit, no credential, nothing its scope may not hold.
       const admission = this.admitWrite({
         operation: 'merge', caller: 'plur.consolidateApply', statement: cluster.merged_statement, scope: cluster.scope,
@@ -600,7 +600,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
           if (computeContentHash(row.statement) !== m.statement_hash) throw new Skip('drifted', `${m.id} was edited since the plan`)
           members.push(row)
         }
-        // One block, re-derived from the rows (S12): in a group scope every
+        // One block, re-derived from the rows: in a group scope every
         // member must still have one author — the planned one — so a plan
         // edited to add another author's row, or a row whose author changed,
         // never merges authors.
@@ -647,7 +647,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
           reason: 'store consolidation: merged near-copies into one engram',
         })
       } catch (err) {
-        // History is an audit trail, not a gate on the write, but a gap in it is reported (H9).
+        // History is an audit trail, not a gate on the write, but a gap in it is reported.
         logger.warning(`[plur] consolidate: the consolidated_into history event for ${id} could not be written (${(err as Error).message})`)
       }
     }
@@ -802,7 +802,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
         }
       }
 
-      // Agent pinning (overhaul D2): a staged row that turns into a pin
+      // Agent pinning: a staged row that turns into a pin
       // follows `pinning.agents` for the change's actor (`meta.actor`). An
       // undo restores its before-snapshot as it was and is not policed.
       if (kind !== 'undo') {
@@ -811,7 +811,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
           const s = staged.get(rid)!
           const i = position.get(rid)
           const prior = i === undefined ? null : corpus[i]
-          // A stronger pin on an existing pin follows the policy too (H5).
+          // A stronger pin on an existing pin follows the policy too.
           if (s.row && isPinEscalation(prior, s.row)) {
             const escalation = this._pinDecisionFor(actor)
             if (escalation !== 'allow') throw pinEscalationDenied(rid, `change:${kind}`, escalation)
@@ -909,7 +909,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
 
 /**
  * The last {@link CONSOLIDATE_QUEUE_MAX_BYTES} of the paraphrase queue, from
- * the first whole line; null when there is no queue (H6).
+ * the first whole line; null when there is no queue.
  */
 function readQueueTail(path: string): string | null {
   let fd: number
@@ -931,7 +931,7 @@ function readQueueTail(path: string): string | null {
   } finally { fs.closeSync(fd) }
 }
 
-/** Queue lines deduped by pair (either order; the newest kept), oldest dropped past the keep limit (H6). */
+/** Queue lines deduped by pair (either order; the newest kept), oldest dropped past the keep limit. */
 function compactParaphraseQueue(lines: readonly string[]): string {
   const byPair = new Map<string, string>()
   for (const line of lines) {

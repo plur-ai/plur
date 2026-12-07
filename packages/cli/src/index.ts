@@ -204,7 +204,7 @@ if (!command || !COMMANDS[command]) {
   exit(1, `Unknown command: ${command}. Run 'plur --help' for usage.`)
 }
 
-// Overhaul D2: hooks run inside an agent session, so their writes are an agent's.
+// Hooks run inside an agent session, so their writes are an agent's.
 if (command.startsWith('hook-')) setCliActor('agent')
 
 // The folder decision, before the command is loaded (lib/command-access.ts).

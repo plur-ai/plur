@@ -678,7 +678,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           })
         } catch { /* observation only */ }
       }
-      // Overhaul D8: a near-paraphrase of the engram just written (same
+      // A near-paraphrase of the engram just written (same
       // scope, cosine >= 0.92) is not merged at write time; it is queued for
       // the next consolidation plan. Only after a write (`excludeId` names it).
       if (excludeId && this._reinforceExactEnabled(context)) {
@@ -1148,7 +1148,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
   _buildEngramShape(statement: string, scope: string, context: LearnContext | undefined, now: string, validity: ResolvedValidity = resolveValidity(statement, context), ancestorsOf: (id: string) => string[] = () => [], scopeSource: ScopeSource = context?.scope != null ? 'explicit' : 'default'): Engram {
     const type = context?.type ?? 'behavioral'
     const cogLevel = TYPE_TO_COGNITIVE[type] ?? 'remember'
-    // W10: a caller-supplied structured body / kind / outcome. A stated kind
+    // A caller-supplied structured body / kind / outcome. A stated kind
     // decides memory_class when the caller gave none (experience and failure
     // lessons are episodic, rules and tool pointers procedural).
     const structured = validateLearnStructuredData(context?.structured_data)
@@ -1157,7 +1157,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       ?? TYPE_TO_MEMORY_CLASS[type] ?? 'semantic'
     const commitment = context?.commitment ?? 'leaning'
     const readers = this._readersOf(context)
-    // Agent pinning (overhaul D2): `request` stores the row unpinned with a
+    // Agent pinning: `request` stores the row unpinned with a
     // pin request; `deny` was refused in _validateLearnInput.
     const pinRequested = context?.pinned === true && this._pinDecisionFor(context.actor) === 'request'
     const shape: Engram = {
@@ -1260,7 +1260,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         ? { _expiry_extracted: { valid_until: validity.extracted.valid_until, phrase: validity.extracted.phrase } }
         : {}),
       _scopeSource: scopeSource,
-      // Agent pinning (overhaul D2): stored unpinned, the request kept for the owner.
+      // Agent pinning: stored unpinned, the request kept for the owner.
       ...(pinRequested ? {
         pin_request: buildPinRequest(context?.actor ?? this._defaultActor, 'learn', {
           tier: context?.pin_tier, priority: context?.pinned_priority, requested_at: now,
@@ -1355,7 +1355,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         const e = await this.rowForChange(id)
         if (e && e.commitment !== 'draft') await this.updateEngram({ ...e, commitment: 'draft' })
       },
-      // Overhaul D8: an exact restatement goes through the routed write, whose
+      // An exact restatement goes through the routed write, whose
       // duplicate path reinforces (the same code learn() and plur_learn use).
       reinforce: async (hit: Engram, statement: string, context?: LearnContext) => {
         if (!this._reinforceExactEnabled(context)) return null

@@ -129,15 +129,15 @@ export interface ForgetRescopeMethods {
    * Which route a rescope to `target` takes (#676 constraint 4): `remote` for
    * a writable URL-backed store, `local` for a local-family scope or a path
    * store. Throws for a readonly store or an unmatched scope. Shared by
-   * {@link rescope} and the journalled plan apply (W7), so the two cannot
+   * {@link rescope} and the journalled plan apply, so the two cannot
    * disagree about what a target is.
    */
   /** @internal */
   _rescopeRoute(target: string): { route: 'remote'; remoteDriver: RemoteStore } | { route: 'local'; remoteDriver: null }
 
   /**
-   * Propose a scope for every active global engram in the local primary store
-   * (overhaul W7), from the SAME deterministic router the write path uses
+   * Propose a scope for every active global engram in the local primary store,
+   * from the SAME deterministic router the write path uses
    * (`rankScopes` over the scopes' `covers` + `decideAutoRoute`; a conforming
    * `<org>.<team>.<area>` domain is the signal it weighs most). Shared scopes
    * are allowed as targets — unlike an unscoped write, a plan is read by a
@@ -147,7 +147,7 @@ export interface ForgetRescopeMethods {
   planRescope(): Promise<RescopePlan>
 
   /**
-   * Apply a rescope plan through the change journal (W7): one journalled
+   * Apply a rescope plan through the change journal: one journalled
    * change, undoable with {@link undoChange}. Uses rescope's own local route
    * (`_rescopeRoute`, `_rewriteScopeInPlace`, the sensitivity guard), so the
    * moved row keeps its id, activation and history.
@@ -200,7 +200,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       pass?.committed(operation, operation === 'forget' ? { ...row, status: 'retired' } : row)
     })
     // A row forget retired or deleted in the local store is redacted from the
-    // change journal (S5); one still active (write_count above zero) is not.
+    // change journal; one still active (write_count above zero) is not.
     if (!this._remoteOnly && !this._readonly && !parseNamespacedId(id)) {
       let left: string[]
       try {
@@ -209,7 +209,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         left = await this._dropForgottenText(row ?? { id, statement: '' })
       } catch (err) { left = [`the change journal was not checked for ${id}: ${(err as Error).message}`] }
       // The row is forgotten, but its content may still sit in those files:
-      // the caller is told, not only the log (H2).
+      // the caller is told, not only the log.
       for (const message of left) logger.warning(`[plur] forget: ${message}`)
       if (left.length > 0) return { ...outcome, warnings: [...outcome.warnings, ...left] }
     } else if (!this._remoteOnly && !this._readonly) {
@@ -1282,7 +1282,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const routes = new Map<string, string | null>()
     for (const item of plan.items) {
       // The planner proposes global rows only; the plan is an editable file,
-      // so an item naming another source scope is refused, not trusted (H4).
+      // so an item naming another source scope is refused, not trusted.
       if (item.from_scope !== 'global') {
         refused.push({ id: item.id, to_scope: item.to_scope, reason: `from_scope "${String(item.from_scope)}" is not global: a rescope plan only moves global engrams (use plur rescope ${item.id} --to ${item.to_scope} to move this one explicitly)` })
         continue

@@ -27,7 +27,7 @@ export interface RunImportOptions {
   scope?: string
   /** Source label for records that carry none (e.g. `import:mem0:memories.json`). */
   defaultSource?: string
-  /** Who is importing (overhaul D2): pinned records follow `pinning.agents` unless `owner`. */
+  /** Who is importing: pinned records follow `pinning.agents` unless `owner`. */
   actor?: 'owner' | 'agent'
 }
 

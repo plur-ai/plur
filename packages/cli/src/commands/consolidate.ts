@@ -111,7 +111,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const change = plur.getChange(undo)
     if (!change) exit(1, `No change ${undo} in the change journal.`)
     if (change.kind !== CONSOLIDATE_CHANGE_KIND) exit(1, `${undo} is a "${change.kind}" change, not a consolidation; undo it with the command that made it.`)
-    // H12: undoing a merge brings pinned originals back into force (S1).
+    // Undoing a merge brings pinned originals back into force.
     await confirmUndoPins(plur, change)
     try {
       const record = await withLockedConfirmation(ownerConfirmed => plur.undoChange(undo!, { ownerConfirmed }))

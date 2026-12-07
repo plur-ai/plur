@@ -67,15 +67,15 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // only sees instances made by createPlur. The store is the one the folder
   // decision was checked for.
   const plur = createPlur(importStore(args, flags))
-  // The importer is whoever runs the CLI (overhaul D2): the owner, unless PLUR_ACTOR=agent.
+  // The importer is whoever runs the CLI: the owner, unless PLUR_ACTOR=agent.
   // Parsed here rather than through core's importFrom (same parse, same
   // runImport) so the pinned records can be counted before anything is written.
   let records: ImportRecord[] = getImportSource(from!).parse({ path: file!, mapping })
   let actor = plur.defaultActor
   let pinsNotConfirmed = 0
   let pinOutcome: 'requested' | 'unpinned' | undefined
-  // H11: a pin from a file is a pin grant like `plur pin`. Under
-  // pinning.agents request/deny the owner confirms at a terminal (S1);
+  // A pin from a file is a pin grant like `plur pin`. Under
+  // pinning.agents request/deny the owner confirms at a terminal;
   // PLUR_ACTOR=owner alone does not count. Unconfirmed, the records are
   // imported without their pins: as pin requests under request, plainly
   // unpinned under deny. An agent actor already gets that from core.

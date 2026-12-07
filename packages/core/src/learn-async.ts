@@ -118,7 +118,7 @@ export interface LearnAsyncDeps {
    */
   holdAsDraft?: (id: string) => Promise<void>
   /**
-   * Write-time reinforcement (overhaul D8). Called on an exact content-hash
+   * Write-time reinforcement. Called on an exact content-hash
    * match; returns null when reinforcement does not apply (off, or the match
    * is locked, a draft, superseded, queued or not in this scope), else the
    * outcome of the routed write — `REINFORCE` when it reinforced the match.
@@ -127,7 +127,7 @@ export interface LearnAsyncDeps {
   reinforce?: (hit: Engram, statement: string, context?: LearnContext) => Promise<{ engram: Engram; decision: 'REINFORCE' | 'NOOP' | 'ADD' } | null>
   /**
    * Queue near-paraphrases of a just-written engram for the next consolidation
-   * plan (overhaul D8). Optional; best effort.
+   * plan. Optional; best effort.
    */
   queueParaphrases?: (engram: Engram, neighbours: Array<{ id: string; score: number; scope?: string }>, context?: LearnContext) => void
 }
