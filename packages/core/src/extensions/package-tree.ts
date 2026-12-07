@@ -7,7 +7,8 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import { join } from 'path'
 import { extensionNameProblem } from './names.js'
 import { extensionsDir } from './records.js'
-import { policesOf, type Polices } from './policy-fallback.js'
+import { policesOf, switchedOff, type Polices } from './policy-fallback.js'
+import type { PolicyHook } from './types.js'
 
 /** Everything is hashed at every start, so an installed extension has a size limit. */
 export const PACKAGE_LIMITS = { files: 10_000, bytes: 64 * 1024 * 1024 }
@@ -99,6 +100,10 @@ export interface ExtensionManifest {
   permissions: ExtensionPermission[]
   hooks: string[]
   polices: Polices
+  /** Its declared hooks that can stop a save or a search. */
+  policyHooks: PolicyHook[]
+  /** Which of those start active when it is added. Absent: all. */
+  defaultPolicies?: PolicyHook[]
   needsLocalRecords: boolean
 }
 
@@ -109,7 +114,8 @@ const VERSION = /^[0-9A-Za-z.+-]{1,64}$/
 
 /**
  * Read the declaration, `plur.extension` in the package's own package.json:
- * `{ name, permissions, hooks, beforeServeMode, needsLocalRecords }`. `name`
+ * `{ name, permissions, hooks, beforeServeMode, defaultPolicies,
+ * needsLocalRecords }`. `name`
  * may be left out when the package name itself is usable. Throws, in plain
  * words, when it is not usable. With `tree`, what is read has to be the bytes
  * that were hashed.
@@ -129,14 +135,16 @@ export function readExtensionManifest(dir: string, tree?: PackageTree): Extensio
   const problem = extensionNameProblem(name)
   if (problem) throw new Error(`${problem} (set plur.extension.name in its package.json)`)
   if (typeof meta.version !== 'string' || !VERSION.test(meta.version)) throw new Error('its package.json has no usable version')
-  const list = (key: 'permissions' | 'hooks', allowed: readonly string[]): string[] => {
+  const list = (key: 'permissions' | 'hooks' | 'defaultPolicies', allowed: readonly string[]): string[] => {
     const value = declared[key] ?? []
     if (!Array.isArray(value)) throw new Error(`plur.extension.${key} in its package.json is not a list`)
     const unknown = value.find(v => !allowed.includes(v as string))
-    if (unknown !== undefined) throw new Error(`plur.extension.${key} in its package.json lists ${JSON.stringify(unknown)}, which this PLUR does not know`)
+    if (unknown !== undefined) throw new Error(`plur.extension.${key} in its package.json lists ${JSON.stringify(unknown)}, ${key === 'defaultPolicies' ? 'which is not one of its policy hooks' : 'which this PLUR does not know'}`)
     return [...new Set(value as string[])]
   }
   const hooks = list('hooks', HOOKS)
+  // A hook that an empty `policies` list would switch off is a policy.
+  const policyHooks = hooks.filter(h => switchedOff(h, declared.beforeServeMode, [])) as PolicyHook[]
   const permissions = new Set(list('permissions', Object.keys(PERMISSIONS)) as ExtensionPermission[])
   // Said for it when it forgot to: these follow from what it registers.
   if (hooks.some(h => TEXT_HOOKS.includes(h))) permissions.add('memory-text')
@@ -150,6 +158,8 @@ export function readExtensionManifest(dir: string, tree?: PackageTree): Extensio
     permissions: (Object.keys(PERMISSIONS) as ExtensionPermission[]).filter(p => permissions.has(p)),
     hooks,
     polices: policesOf(hooks, declared.beforeServeMode),
+    policyHooks,
+    ...(declared.defaultPolicies !== undefined ? { defaultPolicies: list('defaultPolicies', policyHooks) as PolicyHook[] } : {}),
     needsLocalRecords: declared.needsLocalRecords === true,
   }
 }

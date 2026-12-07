@@ -67,6 +67,8 @@ To review such saves instead of refusing them, return `{ hold: true, reason }`. 
 
 List the hooks, and what else you use, under `plur.extension` in `package.json`. A hook that is not listed stops the extension from loading.
 
+If `beforeWrite`, `filterServed` or a policy `beforeServe` serves an optional setting, add `"defaultPolicies": []` (or the ones to start with). `plur extensions add` writes it into a new config entry as `policies`; updates leave the owner's entry alone.
+
 | Permission | Needed for |
 |---|---|
 | `memory-text` | `ctx.memory` reads and `ctx.prior`. Added by itself when a listed hook receives text. |

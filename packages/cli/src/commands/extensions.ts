@@ -41,7 +41,9 @@ ${EXTENSIONS_ENV}=off starts PLUR without any extension.`
 const plain = (s: string): string => s.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '?').slice(0, 300)
 
 /** What the owner reads before approving. */
-export function approvalText({ manifest, hash, files, previous }: ApprovalRequest): string {
+export function approvalText({ manifest, hash, files, policies, previous }: ApprovalRequest): string {
+  const on = manifest.policyHooks.filter(h => !policies || policies.includes(h))
+  const off = manifest.policyHooks.filter(h => !on.includes(h))
   const isNew = (had: boolean | undefined): string => (previous && !had ? '  (NEW since your last approval)' : '')
   const permissions = (Object.keys(PERMISSIONS) as ExtensionPermission[]).map(p => manifest.permissions.includes(p)
     ? `  - ${PERMISSIONS[p]}${isNew(previous?.permissions.includes(p))}` : null).filter(line => line !== null)
@@ -57,6 +59,7 @@ export function approvalText({ manifest, hash, files, previous }: ApprovalReques
     `Files:      ${files}, ${hash}`,
     `Network:    ${manifest.permissions.includes('network') || manifest.permissions.includes('model-calls') ? 'declared' : 'not declared'}`,
     `Memory text: ${manifest.permissions.includes('memory-text') ? 'declared' : 'not declared'}`,
+    ...(manifest.policyHooks.length ? [`Decisions:  ${on.join(', ') || 'none'} on${off.length ? `; available but off: ${off.join(', ')} (policies in config.yaml)` : ''}`] : []),
     '',
     'It says that it:',
     ...(permissions.length || decides.length ? [...permissions, ...decides] : ['  - needs nothing in particular']),
@@ -215,7 +218,7 @@ export async function run(args: string[], flags: GlobalFlags, ask: AskOwner = as
   if (sub === 'add') {
     await owner(command)
     const manifest = installExtension(root, target)
-    configureExtension(root, manifest.name)
+    configureExtension(root, manifest.name, manifest.defaultPolicies)
     return done(`Installed ${manifest.name} ${manifest.version}. None of its code has run. To use it, review and approve it: plur extensions approve ${manifest.name}`,
       { name: manifest.name, version: manifest.version, approved: false })
   }
