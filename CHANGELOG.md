@@ -162,6 +162,9 @@ happened when two machines had both saved memories before syncing.
 - **A memory you marked private keeps its scope.** Repeating it in other
   projects no longer makes it global; nor does it for a draft. Saying "private"
   about a memory that is already saved in that scope marks it.
+- **`plur_extract_meta` leaves out memories that are private, drafts, for named
+  readers or in scope `local`.** That includes memories older versions stored as
+  private by default. A result built from one scope stays in that scope.
 - **A search that names a personal scope stays off team servers**, also with
   `dial: always`. Without a scope, `always` works as before.
 - **A library save with an unknown `visibility` is refused.** It used to be
