@@ -14,7 +14,7 @@ import { tmpdir } from 'os'
 import { Plur } from '../src/index.js'
 import { buildLargeFixture, writeFixtureStore, LARGE_QUERY, TARGET_ID } from './helpers/injection-fixture.js'
 
-describe('unified injection on a large store (W1)', () => {
+describe('unified injection on a large store', () => {
   let dir: string
   let fixture: ReturnType<typeof buildLargeFixture>
 

@@ -739,11 +739,11 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       // retirement; otherwise it equals `created_at` for edited engrams and reads
       // as authoritative.
       let toWrite = { ...(demote ? { ...updated, ...demote } : updated), updated_at: this._now().toISOString() }
-      // Agent pinning (overhaul D2): an update that turns the row into a pin
+      // Agent pinning: an update that turns the row into a pin
       // follows `pinning.agents` like learn does. Re-writing a row that is
       // already pinned is not a new pin and is never restricted.
       // A stronger pin on a row that is already pinned (higher priority,
-      // hard tier) follows the same policy (H5); a pin request cannot carry
+      // hard tier) follows the same policy; a pin request cannot carry
       // it, so a restricted caller is refused.
       if (isPinEscalation(engrams[idx], toWrite)) {
         const decision = this._pinDecisionFor(options?.actor)
@@ -891,12 +891,12 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         // records a real transition only. `getById` answers null for both a
         // 404 and an unreachable store, so null or a throw is "unknown" — then
         // the event is still written, flagged, rather than dropped.
-        // Agent pinning (overhaul D2) on a team-store row: the PATCH carries
+        // Agent pinning on a team-store row: the PATCH carries
         // only pinned/status/statement, so a pin request cannot ride along.
         // A restricted caller's NEW pin is refused rather than lost — and so
         // is one whose prior state cannot be read (a 404, an unreachable
         // store or an error): only a row the server says is already pinned
-        // may carry `pinned: true` from a restricted caller (S3, fail closed).
+        // may carry `pinned: true` from a restricted caller (fail closed).
         if (updated.pinned === true && this._pinDecisionFor(options?.actor) !== 'allow') {
           const prior = await driver.getById(serverId).catch(() => null)
           if (!prior || (prior as { pinned?: unknown }).pinned !== true) throw this._remotePinRefusal(updated.id, 'update')
@@ -946,7 +946,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           return patched
         }
       } catch (err) {
-        // A pin refusal is the answer, never "try the next store" (S3).
+        // A pin refusal is the answer, never "try the next store".
         if (serverId !== updated.id || err instanceof PinDeniedError || err instanceof WriteRefusedError || err instanceof PrivateEngramNotSentError || isLockedMemoryError(err) || err instanceof ExtensionRefusedError) throw err
         continue
       }
@@ -1107,7 +1107,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       const idx = engrams.findIndex(e => e.id === id)
       if (idx === -1) return null
       const e = engrams[idx]
-      // Agent pinning (overhaul D2): a NEW pin by a restricted caller is
+      // Agent pinning: a NEW pin by a restricted caller is
       // refused (deny) or recorded as a request for the owner (request).
       if (pinned === true && e.pinned !== true && pinPolicy !== 'allow') {
         if (pinPolicy === 'deny') throw new PinDeniedError(e.id, 'pin')
@@ -1149,7 +1149,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     if (localResult) return localResult
     if (targetScope === 'primary') return null
     // A team-store row cannot carry a pin request (the PATCH sends `pinned`
-    // only), so a restricted caller's pin there is refused, not lost (D2).
+    // only), so a restricted caller's pin there is refused, not lost.
     if (pinPolicy !== 'allow') throw this._remotePinRefusal(id, 'pin')
 
     let remotePatched: {

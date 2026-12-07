@@ -39,7 +39,7 @@ async function rowWith(plur: Plur, statement: string): Promise<Engram> {
   return rows[0]
 }
 
-describe('UPDATE across stores: reported only when the target is actually suppressed (F4)', () => {
+describe('UPDATE across stores: reported only when the target is actually suppressed', () => {
   let dir: string
   let side: string
   beforeEach(() => {
@@ -124,7 +124,7 @@ describe('UPDATE across stores: reported only when the target is actually suppre
   })
 })
 
-describe('late lock: the replacement is a draft from its very first write (F3)', () => {
+describe('late lock: the replacement is a draft from its very first write', () => {
   let dir: string
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'plur-a5-late-'))

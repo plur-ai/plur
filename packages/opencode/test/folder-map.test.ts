@@ -254,7 +254,7 @@ describe('opencode follows the folder map (#1347)', () => {
   // F1 (audit of #1517): the decision is about the folder opencode is OPEN IN
   // (ctx.directory), as the hooks decide on the editor's cwd — not the git
   // worktree root that contains it.
-  it('F1: an off subfolder of an on worktree gets no recall, no block and no learning', async () => {
+  it('an off subfolder of an on worktree gets no recall, no block and no learning', async () => {
     const priv = join(repo, 'private')
     mkdirSync(priv)
     map([{ path: repo, plur: 'on' }, { path: priv, plur: 'off' }])
@@ -269,7 +269,7 @@ describe('opencode follows the folder map (#1347)', () => {
     expect(learn).not.toHaveBeenCalled()
   })
 
-  it('F1: an undecided subfolder is offered commands for that subfolder, not the worktree', async () => {
+  it('an undecided subfolder is offered commands for that subfolder, not the worktree', async () => {
     const sub = join(repo, 'pkg')
     mkdirSync(sub)
     const hooks = await PlurPlugin({ directory: sub, worktree: repo, _plur: plur } as any)
@@ -283,7 +283,7 @@ describe('opencode follows the folder map (#1347)', () => {
   // F4 (audit of #1517, owner decision): a map that cannot be read, or a
   // resolver that throws, fails SAFE — like ask, no memory — never `on`
   // because a project marker happens to be there.
-  it('F4: a malformed folders.yaml means no memory, and the block names the file and line', async () => {
+  it('a malformed folders.yaml means no memory, and the block names the file and line', async () => {
     writeFileSync(join(repo, '.plur.yaml'), '# plur\n') // a marker: used to mean on
     writeFileSync(join(root, 'folders.yaml'), `version: 1\nfolders:\n  - path: ${repo}\n    plur: off\n  - path: [unclosed\n`)
     const hooks = await plugin()
@@ -298,7 +298,7 @@ describe('opencode follows the folder map (#1347)', () => {
     expect(seen).not.toContain('--nonce')
   })
 
-  it('F4: a resolver that throws means no memory, never the marker fallback to on', async () => {
+  it('a resolver that throws means no memory, never the marker fallback to on', async () => {
     writeFileSync(join(repo, '.plur.yaml'), '# plur\n')
     ;(plur as any).resolveFolderPolicy = () => { throw new Error('boom') }
     const hooks = await plugin()
@@ -314,14 +314,14 @@ describe('opencode follows the folder map (#1347)', () => {
 
   // F5 (audit of #1517): the plugin's nonces are bound to the session, and
   // the agent's shell is told its session through opencode's shell.env hook.
-  it('F5: shell.env names the session for the agent shell', async () => {
+  it('shell.env names the session for the agent shell', async () => {
     const hooks: any = await plugin()
     const out = { env: {} as Record<string, string> }
     await hooks['shell.env']({ cwd: repo, sessionID: 'ses-f5' }, out)
     expect(out.env.PLUR_FOLDER_SESSION).toBe('ses-f5')
   })
 
-  it('F5: the question nonces work only from the session that showed them', async () => {
+  it('the question nonces work only from the session that showed them', async () => {
     const hooks = await plugin()
     const first = await turn(hooks, 'ses-f5-a', 'hello')
     const yes = /folders set \S+ --on --nonce ([0-9a-f]{32})/.exec(first)![1]
@@ -332,7 +332,7 @@ describe('opencode follows the folder map (#1347)', () => {
   })
 
   // F2 (audit of #1517): the offer stays actionable until the folder is decided.
-  it('F2: turn 2 carries the turn-1 commands, no new nonces are issued, and a yes ends the offer', async () => {
+  it('turn 2 carries the turn-1 commands, no new nonces are issued, and a yes ends the offer', async () => {
     const hooks = await plugin()
     const first = await turn(hooks, 'ses-f2', 'hello', 1)
     const yes = /--on --nonce ([0-9a-f]{32})/.exec(first)![1]
@@ -350,7 +350,7 @@ describe('opencode follows the folder map (#1347)', () => {
     expect(third).toContain('[ENG-1]')
   })
 
-  it('F2: without system.transform (older opencode) the question still reaches the model', async () => {
+  it('without system.transform (older opencode) the question still reaches the model', async () => {
     const hooks = await plugin()
     const texts: string[] = []
     for (let n = 1; n <= 3; n++) {
@@ -367,7 +367,7 @@ describe('opencode follows the folder map (#1347)', () => {
 
   // F8 (audit of #1517): the offered commands need the plur CLI. Without it on
   // PATH the plugin says so and how to install it, and offers no command.
-  it('F8: without plur on PATH the question says how to install it and offers no command', async () => {
+  it('without plur on PATH the question says how to install it and offers no command', async () => {
     process.env.PATH = realpathSync(mkdtempSync(join(tmpdir(), 'oc-folders-emptybin-')))
     const hooks = await plugin()
 
@@ -398,7 +398,7 @@ describe('opencode follows the folder map (#1347)', () => {
 
   // R1 (re-audit of #1517): the CLI-missing notice is "told" only once it has
   // reached the model — on an opencode without system.transform too.
-  it('R1: without system.transform, the CLI-missing notice still reaches the model, once', async () => {
+  it('without system.transform, the CLI-missing notice still reaches the model, once', async () => {
     process.env.PATH = realpathSync(mkdtempSync(join(tmpdir(), 'oc-folders-emptybin-')))
     const hooks = await plugin()
 
@@ -411,7 +411,7 @@ describe('opencode follows the folder map (#1347)', () => {
   // R2 (re-audit of #1517): a map that becomes unreadable after the question
   // was shown gets the "cannot be read" notice, not the stale commands; and
   // once it is fixed, the question comes back.
-  it('R2: a map that breaks after the question shows the "cannot be read" notice, not the commands', async () => {
+  it('a map that breaks after the question shows the "cannot be read" notice, not the commands', async () => {
     const hooks = await plugin()
     const first = await turn(hooks, 'ses-r2', 'hello', 1)
     expect(first).toMatch(/--on --nonce [0-9a-f]{32}/)
@@ -434,7 +434,7 @@ describe('opencode follows the folder map (#1347)', () => {
   // reminder on the next turn (the turn the user answers in); after that the
   // session carries nothing, and the unanswered nonces are ended so a later
   // unrelated "yes" cannot be read as consent.
-  it('R4: after the question and one reminder the session carries nothing and the nonces are ended', async () => {
+  it('after the question and one reminder the session carries nothing and the nonces are ended', async () => {
     const hooks = await plugin()
     const first = await turn(hooks, 'ses-r4', 'hello', 1)
     const yes = /--on --nonce ([0-9a-f]{32})/.exec(first)![1]
@@ -451,7 +451,7 @@ describe('opencode follows the folder map (#1347)', () => {
     expect(plur.resolveFolderPolicy(repo).mode).toBe('ask')
   })
 
-  it('R4: the reminder does not invite a bare yes', async () => {
+  it('the reminder does not invite a bare yes', async () => {
     const hooks = await plugin()
     await turn(hooks, 'ses-r4-yes', 'hello', 1)
     const second = await turn(hooks, 'ses-r4-yes', 'sure', 2)
@@ -461,7 +461,7 @@ describe('opencode follows the folder map (#1347)', () => {
     expect(second).toContain('a yes to anything else is not an answer')
   })
 
-  it('R4: without system.transform the question is pushed into history once, never a reminder per turn', async () => {
+  it('without system.transform the question is pushed into history once, never a reminder per turn', async () => {
     const hooks = await plugin()
 
     const pushed = await fallbackTurns(hooks, 'ses-r4-fb', 6)

@@ -27,7 +27,7 @@ import { tmpdir } from 'os'
 import { readPinMarker, bumpPinEpoch, recordPinsDelivered, shouldIncludePins } from '../src/lib/pin-marker.js'
 import { readHookNotes } from '../src/lib/hook-runs.js'
 
-describe('pin marker: a failed epoch bump (H13)', () => {
+describe('pin marker: a failed epoch bump', () => {
   let dir: string
   const prev = { TMPDIR: process.env.TMPDIR, PLUR_PATH: process.env.PLUR_PATH }
   beforeEach(() => {

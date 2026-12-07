@@ -442,7 +442,7 @@ anchors:
       - packages/core/test/audit-024-r7-folder-nonce-store.test.ts
       - packages/cli/test/audit-024-r7-folders-set-store.test.ts
       - >-
-        packages/core/test/folder-safety-1588.test.ts::P17 / R3-L2: discovery never imports a legacy trust.yaml, and
+        packages/core/test/folder-safety-1588.test.ts::discovery never imports a legacy trust.yaml, and
         still honours it
   packages/core/src/plur/folders-policy.ts#foldersPolicyMethods.setFolder:
     kind: guarantee
@@ -801,7 +801,7 @@ anchors:
       - PlurSpec/WritePath.lean:ops_preserve_inv
     tests:
       - >-
-        packages/core/test/formal-apply-core-queued-scope.test.ts::D3: a second cross-scope hit records the recurrence
+        packages/core/test/formal-apply-core-queued-scope.test.ts::a second cross-scope hit records the recurrence
         but does not widen the queued row
       - >-
         packages/core/test/cross-scope-recurrence-shared.test.ts::an engram in a scope served by a url store: team
@@ -839,7 +839,7 @@ anchors:
       - >-
         packages/core/test/formal-writepath-tension.test.ts::an UNREADABLE tensions.yaml does not let the engram lock
         (fail closed)
-  packages/core/src/plur/learn-dedup.ts#sharedWrite:
+  packages/core/src/plur/learn-dedup.ts#learnDedupMethods._isTeamValidation:
     kind: guarantee
     rule: A team save is never absorbed into an existing memory, not even another team's; the match is only credited.
     lean:
@@ -932,7 +932,7 @@ anchors:
       - >-
         packages/core/test/outbox-idempotency.test.ts::the key is minted once per write and reused on every retry of
         that write
-      - "packages/core/test/outbox-idempotency.test.ts::F2: two machines sharing one token do not collide on the key"
+      - "packages/core/test/outbox-idempotency.test.ts::two machines sharing one token do not collide on the key"
   packages/core/src/plur/learn.ts#remoteTimeoutMs:
     kind: guarantee
     rule: >-
@@ -943,7 +943,7 @@ anchors:
         packages/core/test/save-deadline-probe.test.ts::learnRouted: a hanging server is cut at the caller deadline and
         the save is queued
       - >-
-        packages/core/test/save-deadline-round2.test.ts::F3: learnRouted with no explicit deadline is bounded and falls
+        packages/core/test/save-deadline-round2.test.ts::learnRouted with no explicit deadline is bounded and falls
         through to the outbox
     promises:
       - TEAM-1
@@ -1039,7 +1039,7 @@ anchors:
       than collapsing them.
     tests:
       - >-
-        packages/core/test/outbox-idempotency.test.ts::F1: direct team writes each carry their own key, so a
+        packages/core/test/outbox-idempotency.test.ts::direct team writes each carry their own key, so a
         key-honouring server keeps them all
   packages/core/src/plur/maintenance.ts#active:
     kind: guarantee

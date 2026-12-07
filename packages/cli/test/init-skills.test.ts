@@ -50,7 +50,7 @@ describe('skills are packaged', () => {
     }
   })
 
-  it('plur-create-engrams teaches the structured form, kinds, outcomes and owner-only pinning (W10)', () => {
+  it('plur-create-engrams teaches the structured form, kinds, outcomes and owner-only pinning', () => {
     const skill = readFileSync(join(DIST_SKILLS, 'plur-create-engrams', 'SKILL.md'), 'utf-8')
     expect(skill).toContain('structured_data.body')
     for (const part of ['When:', 'Do:', 'Why:', 'Pitfalls:', 'Anchors:']) expect(skill).toContain(part)

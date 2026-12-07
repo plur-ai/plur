@@ -191,7 +191,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
   /**
    * Disposed agent OBJECTS: a late assembly for one must not start a fresh
    * first-turn recall. Keyed by object, not id: a host may start a new agent
-   * under a disposed id, and that agent's first prompt needs its memory (4-F2).
+   * under a disposed id, and that agent's first prompt needs its memory.
    */
   const disposed = new WeakSet<object>()
   // ONE queue for the plugin's ENGRAM WRITES (learn, capture, tools), so OUR
@@ -346,7 +346,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
         if (disposed.has(agent as object) || firstTurn() !== 'wait') return result
         const existing = live.get(agentId)
         if (existing?.assembled === true) {
-          // Another first assembly of this agent is still waiting (4-F3): wait for the same recall.
+          // Another first assembly of this agent is still waiting: wait for the same recall.
           if (!existing.firstRecall) return result
           await existing.firstRecall
         } else {

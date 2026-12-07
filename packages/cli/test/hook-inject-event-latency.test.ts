@@ -20,7 +20,7 @@ const CLI = builtCliPath(join(__dirname, '..'))
 const large = process.env.PLUR_LATENCY_LARGE === '1'
 
 for (const size of [3000, 15000]) {
-  describe.skipIf(size > 3000 && !large)(`event path latency, ${size} engrams (H2)`, () => {
+  describe.skipIf(size > 3000 && !large)(`event path latency, ${size} engrams`, () => {
     let dir: string
     let env: NodeJS.ProcessEnv
 

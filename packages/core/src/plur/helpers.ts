@@ -1,3 +1,4 @@
+import { isPlainObject } from '../plain-object.js'
 import { CORE_VERSION } from '../core-version.js'
 import { createHash } from 'crypto'
 import { sep } from 'path'
@@ -12,6 +13,7 @@ import { normalizeEndpointUrl } from '../store/remote-store.js'
 import type {
     LearnContext
 } from '../types.js'
+export { isPlainObject } from '../plain-object.js'
 
 
 /**
@@ -447,10 +449,6 @@ export function serverEntryIdOf(entry: StoreEntry): string | undefined {
   return typeof id === 'string' ? id : undefined
 }
 
-
-export function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return !!v && typeof v === 'object' && !Array.isArray(v)
-}
 
 
 /** The string members of a raw YAML list value ([] for anything else). */

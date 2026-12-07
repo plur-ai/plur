@@ -28,7 +28,7 @@ describe.each(['legacy', 'unified'] as const)('query_context (W5) — %s mode', 
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-  it('the remote recall leg is sent the original task only, never the session context (S11)', async () => {
+  it('the remote recall leg is sent the original task only, never the session context', async () => {
     const plur = new Plur({ path: dir })
     const spy = vi.spyOn(plur as any, '_startRemoteRecall')
     const task = 'do 1,2,3'

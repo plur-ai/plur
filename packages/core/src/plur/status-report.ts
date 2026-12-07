@@ -158,6 +158,15 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
     const episode = this.capture(`Failure report for ${engramId}: ${failureContext}`, {
       tags: ['failure', 'procedure-evolution'],
     })
+    const linkEpisode = () => this._withStoreLock(this.paths.engrams, async () => {
+      const engrams = await this._primaryStore.load()
+      const raw = engrams.find(e => e.id === engramId) as any
+      if (!raw) return
+      if (!raw.episode_ids) raw.episode_ids = []
+      raw.episode_ids.push(episode.id)
+      await this._writeEngrams(this.paths.engrams, engrams)
+      await this._syncIndex()
+    })
 
     // Log the failure event
     const failureEventId = generateEventId()
@@ -221,7 +230,7 @@ Generate an improved version of the procedure that prevents this failure. Return
             const oldVersion = raw.engram_version ?? 1
 
             raw.statement = improved
-            // The hash MUST follow the statement. `_hashDedup` matches on
+            // The hash MUST follow the statement. the duplicate check matches on
             // `content_hash`, so an engram whose hash still describes its
             // PRE-evolution text becomes an attractor: a later write matching
             // that old text hash-matches this engram, which now says something
@@ -336,17 +345,7 @@ Generate an improved version of the procedure that prevents this failure. Return
           // intentionally left unchanged — report a not-evolved/blocked outcome
           // (the failure episode is still linked below) instead of throwing.
           if (blockedRemote) {
-            await this._withStoreLock(this.paths.engrams, async () => {
-              const engrams = await this._primaryStore.load()
-              const idx = engrams.findIndex(e => e.id === engramId)
-              if (idx !== -1) {
-                const raw = engrams[idx] as any
-                if (!raw.episode_ids) raw.episode_ids = []
-                raw.episode_ids.push(episode.id)
-                await this._writeEngrams(this.paths.engrams, engrams)
-                await this._syncIndex()
-              }
-            })
+            await linkEpisode()
             return { engram, episode, evolved: false, blocked: true }
           }
           // Neither local nor remote had it — defensive fallback (should not
@@ -371,17 +370,7 @@ Generate an improved version of the procedure that prevents this failure. Return
     }
 
     // Fallback: link failure episode to engram without rewriting
-    await this._withStoreLock(this.paths.engrams, async () => {
-      const engrams = await this._primaryStore.load()
-      const idx = engrams.findIndex(e => e.id === engramId)
-      if (idx !== -1) {
-        const raw = engrams[idx] as any
-        if (!raw.episode_ids) raw.episode_ids = []
-        raw.episode_ids.push(episode.id)
-        await this._writeEngrams(this.paths.engrams, engrams)
-        await this._syncIndex()
-      }
-    })
+    await linkEpisode()
 
     if (refusal) throw refusal
 

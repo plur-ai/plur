@@ -38,7 +38,7 @@ const spin = (ms: number) => { const end = Date.now() + ms; while (Date.now() < 
 const heartbeatHeldLocks: () => void = (asyncLock as any).heartbeatHeldLocks ?? (() => {})
 const activeHeartbeats: () => number = (asyncLock as any).activeHeartbeats ?? (() => 0)
 
-describe('P1 — a lock holder heartbeats its lock', () => {
+describe('a lock holder heartbeats its lock', () => {
   let dir: string
   let real: string
   let link: string

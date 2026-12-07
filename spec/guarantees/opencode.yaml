@@ -18,7 +18,7 @@ anchors:
   packages/opencode/src/index.ts#PlurPlugin:
     kind: guarantee
     rule: "Once the folder question has been shown and reminded, its nonces are ended, so a later unrelated yes cannot be taken as consent."
-    tests: ["packages/opencode/test/folder-map.test.ts::R4: after the question and one reminder the session carries nothing and the nonces are ended"]
+    tests: ["packages/opencode/test/folder-map.test.ts::after the question and one reminder the session carries nothing and the nonces are ended"]
   packages/opencode/src/index.ts#PlurPlugin.'chat.message':
     kind: guarantee
     rule: "A slow or hung store never stalls the user's turn; recall is bounded and learning runs in the background."
@@ -35,7 +35,7 @@ anchors:
   packages/opencode/src/index.ts#PlurPlugin.'shell.env':
     kind: guarantee
     rule: "The folder-question nonces are accepted only from the session that showed them."
-    tests: ["packages/opencode/test/folder-map.test.ts::F5: the question nonces work only from the session that showed them"]
+    tests: ["packages/opencode/test/folder-map.test.ts::the question nonces work only from the session that showed them"]
   packages/opencode/src/index.ts#PlurPlugin.event:
     kind: guarantee
     rule: "Learning at the end of a turn runs in the background and happens once per turn, even when the idle event fires twice."
@@ -70,7 +70,7 @@ anchors:
   packages/opencode/src/scope.ts#folderPolicy:
     kind: guarantee
     rule: "A folder-map resolver failure never breaks the turn and fails safe: no memory, with a notice."
-    tests: ["packages/opencode/test/folder-map.test.ts::F4: a resolver that throws means no memory, never the marker fallback to on"]
+    tests: ["packages/opencode/test/folder-map.test.ts::a resolver that throws means no memory, never the marker fallback to on"]
   packages/opencode/src/scope.ts#resolveTrustedScope:
     kind: guarantee
     rule: "A project scope with no file to attribute it to is ignored, not adopted."

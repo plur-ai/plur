@@ -102,10 +102,6 @@ export function serverPidPath(baseDir?: string): string {
   return join(baseDir ?? homedir(), '.plur', 'server.pid')
 }
 
-export function reloadMarkerPath(baseDir?: string): string {
-  return join(baseDir ?? homedir(), '.plur', '.reload')
-}
-
 /**
  * Say how a running MCP server picks up the new key. Nothing is signalled:
  * ~/.plur/server.pid is never removed, so its PID may name an unrelated

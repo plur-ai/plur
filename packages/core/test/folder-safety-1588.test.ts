@@ -251,7 +251,7 @@ function storeScopes(plurRoot: string = root): Array<{ path: string; scope: stri
 }
 
 describe('#1589 audit M1: an untrusted .plur.yaml is not the folder\u2019s own decision', () => {
-  it('P8: parent map entry + untrusted .plur.yaml asking for a scope: no store registered', async () => {
+  it('parent map entry + untrusted .plur.yaml asking for a scope: no store registered', async () => {
     const code = join(home, 'code')
     const proj = join(code, 'proj')
     mkdirSync(join(proj, '.git'), { recursive: true })
@@ -289,7 +289,7 @@ describe('#1589 audit M1: an untrusted .plur.yaml is not the folder\u2019s own d
 })
 
 describe('#1589 audit L1: the .plur.yaml lookup stops at the real repository root', () => {
-  it('P12: a symlink into a repository sub-folder does not pick up a .plur.yaml above the repository', async () => {
+  it('a symlink into a repository sub-folder does not pick up a .plur.yaml above the repository', async () => {
     const ws = join(home, 'ws')
     const repo = join(ws, 'repo')
     mkdirSync(join(repo, '.git'), { recursive: true })
@@ -427,7 +427,7 @@ describe('#1589 audit round 2, R2-L1: the .plur.yaml lookup walks the real path 
   // D1, revised (owner, 2026-11-14): "ask" for an untrusted .plur.yaml is now
   // on without its settings, with the same reason; the symlink must still
   // resolve the same as the real path.
-  it('P15: an untrusted .plur.yaml at the real repository root makes a symlinked sub-folder ask, as the real path does', () => {
+  it('an untrusted .plur.yaml at the real repository root makes a symlinked sub-folder ask, as the real path does', () => {
     const ws = join(home, 'ws')
     const repo = join(ws, 'repo')
     mkdirSync(join(repo, '.git'), { recursive: true })
@@ -517,7 +517,7 @@ describe('#1589 audit round 2, R2-M1: the command that adds a skipped store is s
 })
 
 describe('#1589 owner decision (2026-10-05): a repository\u2019s own files never count as the user\u2019s decision', () => {
-  it('P9: a fresh clone shipping .mcp.json naming plur, or an empty .plur.yaml, plus a store: nothing registered', async () => {
+  it('a fresh clone shipping .mcp.json naming plur, or an empty .plur.yaml, plus a store: nothing registered', async () => {
     const a = join(home, 'code', 'a')
     mkdirSync(join(a, '.git'), { recursive: true })
     writeFileSync(join(a, '.mcp.json'), MCP)
@@ -549,7 +549,7 @@ describe('#1589 owner decision (2026-10-05): a repository\u2019s own files never
 // ---------------------------------------------------------------------------
 
 describe('#1589 audit round 3', () => {
-  it('P14 / R3-M1: a trusted parent trusts the .plur.yaml below it, but the repository store still needs its own entry', async () => {
+  it('a trusted parent trusts the .plur.yaml below it, but the repository store still needs its own entry', async () => {
     const code = join(home, 'code')
     const proj = join(code, 'proj')
     mkdirSync(join(proj, '.git'), { recursive: true })
@@ -563,7 +563,7 @@ describe('#1589 audit round 3', () => {
     expect(plur.skippedProjectStores(proj).map(s => realpathSync(s.path))).toEqual([realpathSync(store)])
   })
 
-  it('P16 / R3-L1: an off entry that matches the folder as typed stops discovery, even when the real path is on', async () => {
+  it('an off entry that matches the folder as typed stops discovery, even when the real path is on', async () => {
     const real = join(base, 'repos', 'r')
     mkdirSync(join(real, '.git'), { recursive: true })
     const store = await seedStore(real, 'Codeword ALIASOFF: reached through an alias that is off')
@@ -582,7 +582,7 @@ describe('#1589 audit round 3', () => {
     expect(registered()).toEqual([realpathSync(store)])
   })
 
-  it('P17 / R3-L2: discovery never imports a legacy trust.yaml, and still honours it', async () => {
+  it('discovery never imports a legacy trust.yaml, and still honours it', async () => {
     const repo = join(home, 'code', 'legacy')
     mkdirSync(join(repo, '.git'), { recursive: true })
     const store = await seedStore(repo, 'Codeword LEGACYSCOPE: trusted in trust.yaml')
@@ -599,7 +599,7 @@ describe('#1589 audit round 3', () => {
 // ---------------------------------------------------------------------------
 
 describe('#1589 audit round 4', () => {
-  it('P18 / R4-M1: a start folder that is off by its typed path discovers and lists nothing, even through a link into a repository sub-folder', async () => {
+  it('a start folder that is off by its typed path discovers and lists nothing, even through a link into a repository sub-folder', async () => {
     const real = join(base, 'repos', 'r')
     mkdirSync(join(real, '.git'), { recursive: true })
     mkdirSync(join(real, 'src'))
@@ -617,7 +617,7 @@ describe('#1589 audit round 4', () => {
     expect(plur.skippedProjectStores(link)).toEqual([])
   })
 
-  it('R4-L1: the command is the last thing on the hint line, so pasting it runs exactly the command', () => {
+  it('the command is the last thing on the hint line, so pasting it runs exactly the command', () => {
     const line = skippedStoreHintLine([
       { path: '/w/a/.plur/engrams.yaml', folder: '/w/a' },
       { path: '/w/.plur/engrams.yaml', folder: '/w' },
@@ -627,7 +627,7 @@ describe('#1589 audit round 4', () => {
     expect(line.indexOf('(1 more')).toBeLessThan(line.indexOf('To use it:'))
   })
 
-  it('R4-L2: claiming a hint sweeps hint and question markers older than 7 days, and nothing else', () => {
+  it('claiming a hint sweeps hint and question markers older than 7 days, and nothing else', () => {
     const dir = folderMarkerDir()!
     expect(dir).not.toBeNull()
     const old = (Date.now() - 8 * 24 * 3600 * 1000) / 1000
@@ -646,7 +646,7 @@ describe('#1589 audit round 4', () => {
     expect(existsSync(files.newHint)).toBe(true)
   })
 
-  it.skipIf(process.platform === 'win32')('R4-L4: the marker folder is 0700, and a symlinked one is refused for hints and questions alike', () => {
+  it.skipIf(process.platform === 'win32')('the marker folder is 0700, and a symlinked one is refused for hints and questions alike', () => {
     const dir = folderMarkerDir()!
     expect(statSync(dir).mode & 0o777).toBe(0o700)
     // A loose mode on our own folder is tightened, not refused (the upgrade case).

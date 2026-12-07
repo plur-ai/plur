@@ -19,7 +19,7 @@ import {
 } from '../outbox-write.js'
 import { classifyRemoteFailure, FAILURE_POLICY, mayHaveStored, perWriteBackoffMs, recordFailure, type FailureRecord } from '../remote-failure.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
-import { hasRestrictedReaders, READERS_STAY_REASON } from '../readers.js'
+import { READERS_STAY_REASON } from '../readers.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import {
     isHostInCooldown, recordWriteOutcome,

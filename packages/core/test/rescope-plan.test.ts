@@ -19,7 +19,7 @@ import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
 
-describe('rescope plan / apply / undo (W7)', () => {
+describe('rescope plan / apply / undo', () => {
   let dir: string
   let plur: Plur
   const storeBytes = () => readFileSync(join(dir, 'engrams.yaml'), 'utf8')

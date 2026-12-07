@@ -78,7 +78,7 @@ async function refused(fn: () => unknown): Promise<unknown> {
   return null
 }
 
-describe('B1: a team save is never absorbed into a personal row', () => {
+describe('a team save is never absorbed into a personal row', () => {
   it('a private personal row in the team scope does not absorb the save; the server gets it', async () => {
     const statement = 'Use the blue deploy lane for client hotfixes'
     const { plur, personal } = await personalThenBound(statement, { scope: TEAM, visibility: 'private' })
@@ -99,7 +99,7 @@ describe('B1: a team save is never absorbed into a personal row', () => {
   })
 })
 
-describe('B2: every mutator and id read is guarded while bound', () => {
+describe('every mutator and id read is guarded while bound', () => {
   it('getById / getByIds do not return a personal row', async () => {
     const { plur, personal } = await personalThenBound()
     expect(await plur.getById(personal.id)).toBeNull()
@@ -204,7 +204,7 @@ describe('C1: learnBatch cannot rewrite a personal row', () => {
   })
 })
 
-describe('B3 / S4: the resolver', () => {
+describe('the resolver', () => {
   it('a trusted-only or scope-only child entry does not turn remote-only back on; an explicit mode does', () => {
     const repo = join(work, 'repo')
     mkdirSync(repo)
@@ -226,7 +226,7 @@ describe('B3 / S4: the resolver', () => {
   })
 })
 
-describe('S3: a malformed folders.yaml fails safe', () => {
+describe('a malformed folders.yaml fails safe', () => {
   it('resolves to ask with the file and line named, even with a repo marker; a bound instance reads and writes nothing', async () => {
     const outside = new Plur({ path: root })
     await outside.learn('malformed codeword PERSONALZEBRA')
@@ -250,7 +250,7 @@ describe('S3: a malformed folders.yaml fails safe', () => {
   })
 })
 
-describe('S5: tension warnings carry no personal text', () => {
+describe('tension warnings carry no personal text', () => {
   it('a confirmed tension between a team row and a personal row does not print the personal side', async () => {
     const outside = new Plur({ path: root })
     const p = await outside.learn('deploy checklist codeword PERSONALZEBRA says skip canary')

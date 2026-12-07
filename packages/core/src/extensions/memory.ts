@@ -15,7 +15,7 @@ import type { Requester } from '../serve-rule.js'
 import type { Plur } from '../index.js'
 import type { ExtensionPermission } from './package-tree.js'
 import { withExtensionSlot } from './slots.js'
-import type { ExtensionLearnContext, ExtensionMemory, ExtensionMemoryReads, ExtensionMemoryUpdate } from './types.js'
+import type { ExtensionLearnContext, ExtensionMemory, ExtensionMemoryReads } from './types.js'
 import type { Engram } from '../schemas/engram.js'
 import type { LearnContext } from '../types.js'
 

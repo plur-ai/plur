@@ -63,7 +63,7 @@ async function storeWith(n: number): Promise<{ plur: Plur; dir: string }> {
 const mainPath = (dir: string) => join(dir, '.embeddings-cache.json')
 const deltaFile = (dir: string) => join(dir, '.embeddings-cache.delta.jsonl')
 
-describe('R8-2 — the delta fold stays off the reply path', () => {
+describe('the delta fold stays off the reply path', () => {
   it('no time budget for the fold: a short-lived process does not fold during the recall', async () => {
     const { plur, dir } = await storeWith(40)
     emb.setEmbeddingsEnabled(true)

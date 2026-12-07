@@ -28,7 +28,7 @@ export const MAX_LLM_OUTPUT_BYTES = 4 * 1024 * 1024
  * write the prompt to its stdin, return its stdout. A non-zero exit, a
  * signal, the timeout, output past `maxOutputBytes` (default 4 MB) or an
  * empty answer is an error (with the command's stderr, trimmed), never an
- * empty reply. H16: on POSIX the shell is spawned detached, so a timeout or
+ * empty reply. On POSIX the shell is spawned detached, so a timeout or
  * the output cap stops everything the command started (the process group),
  * not only the shell; on Windows only the spawned process is stopped.
  */

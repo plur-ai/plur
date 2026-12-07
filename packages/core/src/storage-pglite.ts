@@ -20,7 +20,6 @@ import { logger } from './logger.js'
 import type {
   DerivedIndexAdapter,
   ScopeRestriction,
-  StorageAdapter,
   StorageFilter,
   VectorIndexStrategy,
   VectorSearchHit,
@@ -671,29 +670,6 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
         values,
       )
     }
-  }
-
-  private async upsertEngramTx(db: any, e: Engram, source: string): Promise<void> {
-    await db.query(
-      `INSERT INTO engrams (id, status, scope, domain, last_accessed, data, source)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
-       ON CONFLICT (id) DO UPDATE SET
-         status = EXCLUDED.status,
-         scope = EXCLUDED.scope,
-         domain = EXCLUDED.domain,
-         last_accessed = EXCLUDED.last_accessed,
-         data = EXCLUDED.data,
-         source = EXCLUDED.source`,
-      [
-        e.id,
-        e.status,
-        e.scope,
-        e.domain ?? null,
-        e.activation?.last_accessed ?? null,
-        JSON.stringify(e),
-        source,
-      ],
-    )
   }
 
   /**

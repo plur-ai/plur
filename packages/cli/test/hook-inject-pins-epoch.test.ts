@@ -20,7 +20,7 @@ import { builtCliPath } from './helpers/built-cli.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 
-describe('hook-inject: pins once per context (R7)', () => {
+describe('hook-inject: pins once per context', () => {
   let dir: string
   let env: NodeJS.ProcessEnv
   let pinId: string
@@ -164,7 +164,7 @@ describe('hook-inject: pins once per context (R7)', () => {
     expect(run(['--event', 'skill'], { session_id: 'R1', hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: 'zephyr-quartz' } }, e)).not.toContain('RESUMEPIN')
   }, 120_000)
 
-  it('a skill event builds its query from the stored session task (W5)', () => {
+  it('a skill event builds its query from the stored session task', () => {
     run([], { session_id: 'S5', hook_event_name: 'UserPromptSubmit', prompt: 'fix the invoice exporter ledger upload retries' })
     const ev = run(['--event', 'skill'], { session_id: 'S5', hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: 'review' } })
     expect(ev).toContain(taskId)

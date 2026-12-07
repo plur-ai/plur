@@ -44,7 +44,7 @@ describe('progressive disclosure', () => {
     expect(f).toContain('Confidence:')
   })
 
-  it('assignLayer maps correctly (F20)', () => {
+  it('assignLayer maps correctly', () => {
     expect(assignLayer('directives')).toBe(3)
     // Constraints moved 2 -> 3 in #1144. At layer 2 a prohibition rendered as a
     // bare statement: no rationale, so no account of when it stops applying,

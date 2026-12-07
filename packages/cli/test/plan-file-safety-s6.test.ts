@@ -19,7 +19,7 @@ let home: string
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'plur-s6-')) })
 afterEach(() => rmSync(home, { recursive: true, force: true }))
 
-describe.skipIf(process.platform === 'win32')('writePrivateFile (S6)', () => {
+describe.skipIf(process.platform === 'win32')('writePrivateFile', () => {
   it('writes 0600, also over an existing 0644 file', () => {
     const p = join(home, 'plan.json')
     writePrivateFile(p, 'a')
@@ -40,7 +40,7 @@ describe.skipIf(process.platform === 'win32')('writePrivateFile (S6)', () => {
   })
 })
 
-describe('plur pins audit default output (S6)', () => {
+describe('plur pins audit default output', () => {
   it('lands in the store root, not the current folder', async () => {
     const root = join(home, '.plur')
     mkdirSync(root)

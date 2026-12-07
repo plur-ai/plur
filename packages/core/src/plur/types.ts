@@ -252,7 +252,7 @@ export interface RescopeOptions {
    * After a successful REMOTE push, keep the local source engram active
    * instead of retiring it. Default false: the source is soft-retired with a
    * `superseded_by` link to the server copy, so it stops injecting and its
-   * content hash cannot resurrect it (`_hashDedup` only matches active rows).
+   * content hash cannot resurrect it (the duplicate check only matches active rows).
    * Ignored for local (in-place) rescopes — those move the row, nothing to keep.
    */
   keep_local?: boolean

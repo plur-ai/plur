@@ -10,7 +10,7 @@ import { FAILURE_POLICY, failureKindOfStatus, PER_WRITE_FAILURE_LIMIT, type Fail
 
 export type OutboxState = 'retrying' | 'needs_action'
 
-/** HTTP statuses a retry cannot change. */
+/** HTTP statuses a retry cannot change. @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26. */
 export const NEEDS_ACTION_STATUSES: ReadonlySet<number> = new Set(
   Array.from({ length: 100 }, (_, i) => 400 + i).filter(s => FAILURE_POLICY[failureKindOfStatus(s)].state === 'needs_action'),
 )

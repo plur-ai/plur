@@ -350,7 +350,7 @@ describe('save deadline, outbox fallback and remote probes (0.21.1)', () => {
     expect(stub.feedbackBodies.length).toBe(0)
   }, TEST_TIMEOUT_MS)
 
-  it('F4: feedback --batch honours --scope and a per-item scope', async () => {
+  it('feedback --batch honours --scope and a per-item scope', async () => {
     writeConfig([])
     const id = await learnLocal('Local engram rated in a batch')
     stub.seedEngram({ id, scope: TEAM, status: 'active', data: { statement: 'unrelated team engram', type: 'behavioral' } })
@@ -366,7 +366,7 @@ describe('save deadline, outbox fallback and remote probes (0.21.1)', () => {
     expect(stub.feedbackBodies.length).toBe(0)
   }, TEST_TIMEOUT_MS)
 
-  it('R2: plur recall shows a team engram whose bare id X is also local; after a 401, plur forget X refuses and names --scope primary', async () => {
+  it('plur recall shows a team engram whose bare id X is also local; after a 401, plur forget X refuses and names --scope primary', async () => {
     writeConfig([])
     const id = await learnLocal('Local engram sharing its id with a team engram')
     stub.recallRows = [{ id, scope: TEAM, status: 'active', statement: 'Unrelated team engram about canaries', score: 1 }]

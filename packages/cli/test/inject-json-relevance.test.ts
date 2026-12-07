@@ -29,7 +29,7 @@ function inject(s: { dir: string; env: NodeJS.ProcessEnv }): Record<string, unkn
   return JSON.parse((r.stdout ?? '').trim())
 }
 
-describe('plur inject --json relevance (W8)', () => {
+describe('plur inject --json relevance', () => {
   let unified: { dir: string; env: NodeJS.ProcessEnv }
   let legacy: { dir: string; env: NodeJS.ProcessEnv }
   beforeAll(() => {

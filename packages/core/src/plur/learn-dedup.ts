@@ -31,12 +31,6 @@ export interface LearnDedupMethods {
   /** @internal */
   _crossScopeRecurrenceApplies(scope: string): boolean
 
-  /** Find an active engram with the same content_hash but a DIFFERENT scope.
-   * A hit indicates cross-context recurrence — the same knowledge is being
-   * re-learned across scopes, which is evidence of universal applicability. */
-  /** @internal */
-  _crossScopeRecurrenceDetect(statement: string, engrams: Engram[], currentScope: string): Engram | null
-
   /**
    * A shared-scope save that matched an engram in another scope. The match is
    * credited as a recurrence (counted, a `validated_by` source, commitment
@@ -137,7 +131,7 @@ export interface LearnDedupMethods {
   /** @internal */
   _incomingCarriesNewContent(hit: Engram, context: LearnContext | undefined): boolean
 
-  /** May an exact restatement reinforce this engram (overhaul R8)? */
+  /** May an exact restatement reinforce this engram? */
   /** @internal */
   _reinforceEligible(e: Engram, scope: string): boolean
 }
@@ -162,7 +156,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     const currentSources = (target as any).sources ?? []
     target.write_count = currentCount + 1
     ;(target as any).sources = [...currentSources, this._buildSourceEntry(scope, context)]
-    // Overhaul D8: with `learn.reinforce_exact` on, an exact normalised
+    // With `learn.reinforce_exact` on, an exact normalised
     // restatement also REINFORCES the engram it matched — through the
     // existing feedback and activation fields only (a positive signal:
     // strength and recency, never commitment) — when that engram is
@@ -244,29 +238,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     return !this._isRemoteWriteScope(scope)
   },
 
-  _crossScopeRecurrenceDetect(statement: string, engrams: Engram[], currentScope: string): Engram | null {
-    // Same guard as `_hashDedup`: an unhashable statement would report
-    // every other unhashable statement as the same fact recurring, and this
-    // path ESCALATES on a hit — broadening scope to global and hardening
-    // commitment. A false positive here is louder than a missed one.
-    const same = sameContent(statement)
-    if (!same) return null
-    // For a SHARED write, a shared hit is preferred. Either way the hit is
-    // only CREDITED — a team save is never absorbed, not even into another
-    // team's engram. See `_isTeamValidation`.
-    const sharedWrite = isSharedScope(currentScope)
-    let fallback: Engram | null = null
-    for (const e of engrams) {
-      if (e.status === 'active'
-          && same(e)
-          && e.scope !== currentScope) {
-        if (!sharedWrite || isSharedScope(e.scope)) return e
-        fallback ??= e
-      }
-    }
-    return fallback
-  },
-
+  /** A hit is only CREDITED: a team save is never absorbed, not even into another team's engram. */
   _isTeamValidation(scope: string, _hit: Engram): boolean {
     return isSharedScope(scope)
   },

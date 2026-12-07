@@ -58,7 +58,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let license: string | undefined
   let claimClass: 'observed' | 'documented' | 'structural' | 'asserted' | 'inferred' | 'revised' | undefined
   let assertedBy: string | undefined
-  // W10: the structured form — body (when / do / why / pitfalls / anchors),
+  // The structured form — body (when / do / why / pitfalls / anchors),
   // kind and a stated outcome. Validated in core.
   let body: string | undefined
   let kind: string | undefined
@@ -293,7 +293,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     } catch { /* advisory only */ }
   }
 
-  // Overhaul D8: with learn.reinforce_exact on, an exact restatement
+  // With learn.reinforce_exact on, an exact restatement
   // reinforced an existing engram instead of writing a new one.
   const reinforced = plur.reinforcementOf(engram)
 

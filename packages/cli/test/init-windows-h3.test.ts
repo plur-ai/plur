@@ -28,7 +28,7 @@ function collectCommands(value: unknown, out: string[] = []): string[] {
   return out
 }
 
-describe('decision H3: string editors on win32', { timeout: 60000 }, () => {
+describe('string editors on win32', { timeout: 60000 }, () => {
   let home: string
   let bin: string
 

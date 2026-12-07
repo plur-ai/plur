@@ -1,7 +1,7 @@
 import { LLM_CMD_ENV, makeCommandLlm } from '@plur-ai/gateway/harness'
 import { Server, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
-import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { writeFileSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
 import { Plur, PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate, disagreeingRoots, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, mergeWithheld, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
@@ -16,35 +16,6 @@ import { VERSION } from './version.js'
 
 export function serverPidPath(baseDir?: string): string {
   return join(baseDir ?? join(homedir(), '.plur'), 'server.pid')
-}
-
-export interface EnterpriseToken {
-  url: string
-  token: string
-  username?: string
-}
-
-export function readEnterpriseToken(baseDir?: string): EnterpriseToken | undefined {
-  const configPath = join(baseDir ?? join(homedir(), '.plur'), 'config.json')
-  if (!existsSync(configPath)) return undefined
-  try {
-    const cfg = JSON.parse(readFileSync(configPath, 'utf8'))
-    const ent = cfg?.enterprise
-    if (!ent || typeof ent.url !== 'string' || typeof ent.token !== 'string') return undefined
-    return { url: ent.url, token: ent.token, username: ent.username }
-  } catch {
-    return undefined
-  }
-}
-
-let _pendingReload = false
-
-export function isPendingReload(): boolean {
-  return _pendingReload
-}
-
-export function clearPendingReload(): void {
-  _pendingReload = false
 }
 
 // Used by the plugin listed in Claude's directory, whose review rejects text
@@ -161,7 +132,7 @@ Persistent memory for AI agents. Corrections, preferences, and conventions are s
 
 ### Context Injection
 - **plur_inject** — select engrams for a task (BM25)
-- **plur_inject_hybrid** — select engrams for a task (BM25 + embeddings, recommended)
+- **plur_inject** with mode: "hybrid" — select engrams for a task (BM25 + embeddings, recommended)
 
 ### Episodic Timeline
 - **plur_capture** — record what happened in a session
@@ -239,7 +210,7 @@ export async function createServer(plur?: Plur, options?: {
   // The model extensions may ask, as in the CLI: the command the user named.
   const llmCommand = process.env[LLM_CMD_ENV]?.trim()
   const instance = plur ?? new Plur({ configExtensions: true, autoMigrate: true, ...(llmCommand ? { extensionLlm: makeCommandLlm(llmCommand) } : {}), ...(options?.host ? { remedyHost: options.host } : {}) })
-  // Overhaul D2: every write through the MCP server is an agent's, so the
+  // Every write through the MCP server is an agent's, so the
   // pinning policy (`pinning.agents`) applies to it. An embedder that set an
   // actor on the instance it passes keeps its choice.
   if (instance.defaultActor === undefined) instance.setDefaultActor('agent')
@@ -829,15 +800,14 @@ export async function runStdio(options?: { toolGate?: () => Promise<string | nul
   // beforeExit handler.
   registerFlushOnExit({})
 
-  // Write PID file so `plur login` can send SIGUSR1 for hot-reload.
+  // `plur login` looks for this file to say whether a server is running.
   try {
     writeFileSync(serverPidPath(), String(process.pid))
-  } catch { /* non-fatal — server still runs without hot-reload */ }
+  } catch { /* non-fatal */ }
 
-  // On POSIX: set _pendingReload so the next tool call can pick up new enterprise config.
-  if (process.platform !== 'win32') {
-    process.on('SIGUSR1', () => { _pendingReload = true })
-  }
+  // An older `plur login` sends SIGUSR1 here. Ignored: with no handler, Node
+  // would open its debugger port.
+  if (process.platform !== 'win32') process.on('SIGUSR1', () => {})
 
   const transport = new StdioServerTransport()
   await server.connect(transport)

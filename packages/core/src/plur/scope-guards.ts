@@ -129,15 +129,6 @@ export interface ScopeGuardsMethods {
   _resolveUnscopedScope(statement: string, context?: LearnContext): Promise<{ scope: string; routed: { scope: string; confidence: number; reason: string } | null; refusedShared: { scope: string; confidence: number; reason: string } | null }>
 
   /**
-   * The text the write-time HARD secret scan reads: the statement plus every
-   * content field (learnContextContent for a write, engramContentFields for an engram).
-   * Statement-only when the context carries no content field, so a plain
-   * write scans exactly what it always did.
-   */
-  /** @internal */
-  _hardScanText(statement: string, content: Record<string, unknown> | undefined): string
-
-  /**
    * Write-time leak guard, called by both `learn()` and `learnRouted()` so every
    * client is covered. If the target scope is SHARED (`isSharedScope`) or
    * REMOTE-backed (`_hasUrlStoreForScope`) and the content trips
@@ -205,7 +196,11 @@ export interface ScopeGuardsMethods {
   /** @internal */
   _learnHashMatch(statement: string, scope: string, canDelegate: boolean, allEngrams: Engram[], readers?: string): Promise<{ primaryHashMatch: Engram | null; hashMatch: Engram | null; foreign: Engram | null }>
 
-  /** `_hashDedup`'s match rule as a predicate (null: nothing can match). */
+  /** Is a stored memory the same as this statement? Active memories only:
+   *  saving a forgotten statement again makes a new memory. With `scope`, only
+   *  in that scope: the same statement elsewhere is a recurrence. Null when the
+   *  statement has no hashable content: all such statements share one hash, and
+   *  a missed duplicate costs a row where a false one costs the memory. */
   /** @internal */
   _hashDedupPredicate(statement: string, scope?: string, readers?: string): ((e: Engram) => boolean) | null
 
@@ -215,7 +210,9 @@ export interface ScopeGuardsMethods {
   /** `readersKey` for a save: a save and a stored memory are the same one only when they are for the same people. */
   /** @internal */ _readersKeyOf(context: LearnContext | undefined): string
 
-  /** `_crossScopeRecurrenceDetect`'s match rule as a predicate. */
+  /** Is a stored memory the same statement in another scope? Null as for
+   *  {@link _hashDedupPredicate}; a false match would be worse here, because a
+   *  hit can widen the memory's scope and settle it. */
   /** @internal */
   _crossScopePredicate(statement: string, scope: string): ((e: Engram) => boolean) | null
 
@@ -460,10 +457,6 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     return { scope: fallback, routed: null, refusedShared }
   },
 
-  _hardScanText(statement: string, content: Record<string, unknown> | undefined): string {
-    return content ? `${statement}\n${JSON.stringify(content)}` : statement
-  },
-
   async _guardSensitiveScope(statement: string, context?: LearnContext): Promise<{ scope: string; context: LearnContext | undefined; demotion: { from: string; to: string; patterns: string } | null; routed: { scope: string; confidence: number; reason: string } | null; refusedShared: { scope: string; confidence: number; reason: string } | null; scopeSource: ScopeSource }> {
     // Every egress decision below reads the CURRENT config, so an
     // explicit-scope write in a long-running process is not guarded against a
@@ -632,13 +625,13 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
         throw new TypeError(`plur.${fn}: pinned_priority must be an integer from 1 to 100, got ${String(p)}`)
       }
     }
-    // W10: body / kind / outcome only, validated before any lock or routing.
+    // Body / kind / outcome only, validated before any lock or routing.
     // `_buildEngramShape` validates again, so a direct call cannot skip it.
     validateLearnStructuredData(context?.structured_data)
     if (context?.actor !== undefined && context.actor !== 'owner' && context.actor !== 'agent') {
       throw new TypeError(`plur.${fn}: actor must be "owner" or "agent", got ${String(context.actor)}`)
     }
-    // Agent pinning (overhaul D2): `deny` refuses before anything is stored;
+    // Agent pinning: `deny` refuses before anything is stored;
     // `request` is applied where the row is built (_buildEngramShape), so
     // every write path that builds a row records the request the same way.
     if (context?.pinned === true && this._pinDecisionFor(context.actor) === 'deny') {
@@ -766,7 +759,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
       return { hit: (await this._firstPersistableHit(allEngrams, e => pred(e) && e.scope === 'global', scope)).hit, foreign: null }
     }
     // For a SHARED write a shared hit is preferred, the same order as
-    // `_crossScopeRecurrenceDetect`. The hit is only credited either way
+    // `_crossScopePredicate`. The hit is only credited either way
     // (`_isTeamValidation`).
     if (pred && isSharedScope(scope)) {
       const shared = await this._firstPersistableHit(allEngrams, e => pred(e) && isSharedScope(e.scope), scope)

@@ -1,6 +1,8 @@
 /**
  * Generate CLAUDE.md guardrails markdown for PLUR install.
  * Appended to project CLAUDE.md (or equivalent instruction file) during setup.
+ *
+ * @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26.
  */
 export function generateGuardrails(): string {
   return `## PLUR Memory Guardrails

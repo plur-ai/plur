@@ -123,7 +123,7 @@ export function getLastPlurInstance(): Plur | null {
  * the folder question passes it so asking changes nothing.
  */
 /**
- * Who the CLI writes for (overhaul D2, audit S1). The pinning policy
+ * Who the CLI writes for. The pinning policy
  * (`pinning.agents`) restricts an agent, never the owner. A person at a
  * terminal is the owner. The CLI is an agent when:
  *   - it runs a `hook-*` command (an editor runs those inside an agent

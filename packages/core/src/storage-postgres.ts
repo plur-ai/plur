@@ -530,7 +530,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     // the failure it guards against is silent.
     await this.ddl(client, `ALTER TABLE "${this.schema}".engrams ADD COLUMN IF NOT EXISTS tokens_version INT`)
     // The hash of the text an engram's embedding SHOULD be computed from. Kept
-    // on the engram row and written by `deriveRow` on every write, so staleness
+    // on the engram row and written on every write, so staleness
     // is a comparison of two stored hashes. Hashing `search_text` instead would
     // not work: it is the TOKENIZED form, so a stop-word or short-token edit
     // would change the embedded text without changing the hash, and a row
@@ -1100,7 +1100,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
          WHERE e.id = t.id AND ${olderIndex('e.')}`,
         [JSON.stringify(engrams.map((e: Engram) => {
           const r = toRow(e)
-          // content_hash too (D9): a search-text change alters the text the
+          // content_hash too: a search-text change alters the text the
           // embedding should be computed from, and the embedding backfill
           // compares this column against the vector's own hash. Left stale,
           // the old vector would keep matching it and never be rebuilt.
@@ -1454,7 +1454,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
          SET embedding = EXCLUDED.embedding, content_hash = EXCLUDED.content_hash`,
       [engramId, vectorLiteral(vector), contentHash ?? null],
     )
-    // Backfill the ENGRAM row's hash only if NULL: `deriveRow` owns it on real writes,
+    // Backfill the ENGRAM row's hash only if NULL: a real write sets it,
     // and overwriting would hide an edit.
     // Two separate statements, NOT one transaction: locking both tables deadlocks (40P01)
     // against the background auto-embed pass. A partial application self-heals — the
@@ -1479,7 +1479,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     assertPositiveInt(limit, 'limit')
     const pool = await this.getPool()
     // Two STORED hashes, both written in JS by `embeddingContentHash` — the
-    // engram row's by `deriveRow` on every write, the embedding row's by the
+    // engram row's on every write, the embedding row's by the
     // pass that embedded it. (Hashing the tokenized `search_text` instead
     // would miss stop-word-only edits such as "use X" -> "do not use X".)
     //
@@ -1669,7 +1669,7 @@ function toRow(e: Engram): Record<string, unknown> {
     // writer for the same reason `content_hash` is: the row records what was
     // actually done to it, so a later reader can tell whether it still agrees
     // with the tokenizer now in force instead of assuming it must.
-    // Tokenizer AND search-text composition (D9), see SEARCH_INDEX_VERSION.
+    // Tokenizer AND search-text composition, see SEARCH_INDEX_VERSION.
     tokens_version: SEARCH_INDEX_VERSION,
     // Derived once, on write, from the RAW search text — the same string the
     // embedder is given. This is the authority the embedding table is compared

@@ -139,7 +139,7 @@ describe('formal WritePath — outbox delivery races (candidate 1)', () => {
       .toContain(e.id)
   })
 
-  it('B2: a forget() landing while learn()\'s own push is in flight is not erased (#766)', async () => {
+  it('a forget() landing while learn()\'s own push is in flight is not erased (#766)', async () => {
     const plur = new Plur({ path: dir })
     remote.setMode('gate')
     const e = await plur.learn('a team fact forgotten before its first push lands', { scope: SCOPE, type: 'behavioral' })

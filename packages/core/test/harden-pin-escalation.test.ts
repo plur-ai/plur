@@ -10,7 +10,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { Plur, PinDeniedError, isPinEscalation } from '../src/index.js'
 
-describe('pin escalation follows pinning.agents (H5)', () => {
+describe('pin escalation follows pinning.agents', () => {
   const dirs: string[] = []
   afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
   async function setup(agents: 'allow' | 'request' | 'deny') {

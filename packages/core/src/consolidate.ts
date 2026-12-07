@@ -1,9 +1,8 @@
 /**
- * Store consolidation, the memory optimiser (overhaul W6; revisions R1, R2,
- * R8, R9, D7, D8).
+ * Store consolidation, the memory optimiser.
  *
  * This module holds the pure parts: candidate generation, clustering, the
- * merge prompt and its parser, the merge itself (R2 invariants), the plan
+ * merge prompt and its parser, the merge itself, the plan
  * file format and the seeded sampling. The store wiring (reading the corpus,
  * the change journal, history) lives on `Plur` (`consolidatePlan`,
  * `consolidateApply`, `storeHealth`).
@@ -14,11 +13,11 @@
  *     the threshold are found from the stored vectors: exactly for blocks up
  *     to `exactBlockMax`, and by random-hyperplane LSH above that, so a 100k
  *     store is never compared all-pairs.
- *  2. Clusters (R1). Complete linkage, seeded from the strongest remaining
+ *  2. Clusters. Complete linkage, seeded from the strongest remaining
  *     pair: a member is admitted only when its similarity to EVERY member is
  *     at or above the threshold. A chain A–B, B–C with a weak A–C is not one
  *     cluster. Clusters mixing a prohibition with a directive are dropped
- *     (polarity check, D7).
+ *     (polarity check).
  *  3. Decision. The host model (an `LlmFunction`, the same bridge the
  *     duplicate checker and the tension scanner take) answers MERGE (with one
  *     statement) or SPLIT per cluster, judged with the duplicate checker's
@@ -40,27 +39,27 @@ import { cosineSimilarity } from './embeddings.js'
 import { readersKey } from './readers.js'
 import { effectiveVisibility, isStoredPrivate } from './visibility.js'
 
-/** Near-paraphrases written by `learn` are queued here for the next plan (D8). */
+/** Near-paraphrases written by `learn` are queued here for the next plan. */
 export const CONSOLIDATE_QUEUE_FILE = 'consolidate-queue.jsonl'
 /** When the last nightly plan ran, under the store root. */
 export const CONSOLIDATE_STATE_FILE = 'consolidate-state.json'
 /**
- * Cap of the paraphrase queue file (H6). An append that would take the file
+ * Cap of the paraphrase queue file. An append that would take the file
  * past it first rewrites it: one entry per pair (either order, the newest),
  * at most {@link CONSOLIDATE_QUEUE_KEEP_ENTRIES} of them. Readers read only
  * the last this-many bytes.
  */
 export const CONSOLIDATE_QUEUE_MAX_BYTES = 1024 * 1024
-/** Entries kept when the paraphrase queue is rewritten at its cap (H6). */
+/** Entries kept when the paraphrase queue is rewritten at its cap. */
 export const CONSOLIDATE_QUEUE_KEEP_ENTRIES = 2000
-/** Cosine at or above which a new engram and a same-scope neighbour are queued (D8). */
+/** Cosine at or above which a new engram and a same-scope neighbour are queued. */
 export const PARAPHRASE_QUEUE_THRESHOLD = 0.92
 /** Change-journal kind of one applied cluster. */
 export const CONSOLIDATE_CHANGE_KIND = 'consolidate.merge'
 export const CONSOLIDATION_PLAN_KIND = 'plur.consolidate.plan'
 
 // ---------------------------------------------------------------------------
-// Seeded randomness (R9)
+// Seeded randomness
 // ---------------------------------------------------------------------------
 
 /** 32-bit FNV-1a of a string: a numeric seed from a text one. */
@@ -102,13 +101,13 @@ export function seededSample<T>(items: readonly T[], seed: string, n: number): T
   return copy.slice(0, take)
 }
 
-/** The nightly seed: the UTC date of the run (R9). Recorded in the plan. */
+/** The nightly seed: the UTC date of the run. Recorded in the plan. */
 export function nightlySeed(now: Date): string {
   return now.toISOString().slice(0, 10)
 }
 
 // ---------------------------------------------------------------------------
-// Blocking and polarity (D7)
+// Blocking and polarity
 // ---------------------------------------------------------------------------
 
 /**
@@ -361,7 +360,7 @@ function lshPairs(
 }
 
 // ---------------------------------------------------------------------------
-// Complete-linkage clustering (R1)
+// Complete-linkage clustering
 // ---------------------------------------------------------------------------
 
 export interface Cluster {
@@ -442,7 +441,7 @@ export function completeLinkageClusters(
 export function buildConsolidationPrompt(clusters: ReadonlyArray<{ members: ReadonlyArray<{ id: string; statement: string; rationale?: string; body?: string }> }>): string {
   // Memory text is data: each statement, rationale and body is a JSON string
   // literal, so a quote or a line break inside it cannot open a new cluster
-  // block or forge a DECISION line (S10).
+  // block or forge a DECISION line.
   const member = (m: { id: string; statement: string; rationale?: string; body?: string }) =>
     `   [${m.id}] ${JSON.stringify(m.statement)}`
     + (m.rationale ? `\n      rationale: ${JSON.stringify(m.rationale)}` : '')
@@ -484,7 +483,7 @@ export const MAX_CONSOLIDATION_REPLY_CHARS = 200_000
 /**
  * Parse the model's answer. Anything unclear is `pending` — never a merge.
  * The marker patterns use `[ \t]`, not `\s`, so a run of blank lines cannot
- * make the multiline split backtrack quadratically (H3), and the optional
+ * make the multiline split backtrack quadratically, and the optional
  * bold markers are `(?:\*+[ \t]*)?`, so no two neighbouring repeats can take
  * the same blanks and a long run of spaces or tabs is read in linear time.
  */
@@ -537,7 +536,7 @@ export interface PlanCluster {
   min_similarity: number
   polarity: 'do' | 'dont'
   protected_reasons: ProtectedReason[]
-  /** True when a member is pinned, locked or a prohibition, or a non-base member carries a body, rationale or dual coding: apply needs `approved: true` (D7). */
+  /** True when a member is pinned, locked or a prohibition, or a non-base member carries a body, rationale or dual coding: apply needs `approved: true`. */
   requires_owner_approval: boolean
   /**
    * The owner's per-cluster approval. Set by hand in the proposal file. It
@@ -564,7 +563,7 @@ export interface ConsolidationPlan {
   updated_at: string
   mode: 'full' | 'nightly'
   threshold: number
-  /** Seed of the LSH projections and, in nightly mode, the sample (R9). */
+  /** Seed of the LSH projections and, in nightly mode, the sample. */
   seed: string
   seed_source: 'date' | 'given'
   nightly?: {
@@ -664,7 +663,7 @@ export function refreshProgress(plan: ConsolidationPlan): void {
 }
 
 // ---------------------------------------------------------------------------
-// The merge (R2)
+// The merge
 // ---------------------------------------------------------------------------
 
 const RELATION_KEYS = ['broader', 'narrower', 'related', 'conflicts', 'supersedes', 'superseded_by'] as const
@@ -684,7 +683,7 @@ const COMMITMENT_RANK: Record<string, number> = { exploring: 0, leaning: 1, deci
 const visibilityRank = (v: string | undefined) => (v === 'public' ? 0 : v === 'template' ? 1 : 2)
 
 /**
- * The merged engram (R2):
+ * The merged engram:
  *  - built on the strongest original (highest strength, then most writes);
  *  - visibility is the most restrictive of the originals';
  *  - relations and associations are the union of the originals', with ids of
@@ -889,7 +888,7 @@ export function newPlanId(now: Date, seed: string): string {
 export interface ConsolidatePlanOptions {
   /** The host's model. Without it every cluster stays `pending` and nothing can be applied. */
   llm?: LlmFunction
-  /** Nightly upkeep: engrams changed since the last nightly run, queued paraphrases and a date-seeded sample (R9). */
+  /** Nightly upkeep: engrams changed since the last nightly run, queued paraphrases and a date-seeded sample. */
   nightly?: boolean
   /** Clock seam. */
   now?: Date

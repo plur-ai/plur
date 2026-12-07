@@ -14,7 +14,6 @@ import type { LearnContext } from '../types.js'
 import { computeContentHash, isHashable } from '../content-hash.js'
 import { learnContextContent } from '../content-fields.js'
 import { scopesOverlap, domainSegmentsOverlap, subjectsOverlap } from '../tensions.js'
-import { isSharedScope } from '../scope-util.js'
 import type { ImportRecord, ImportRecordResult, MigrationReport } from './types.js'
 
 export interface RunImportOptions {
@@ -28,7 +27,7 @@ export interface RunImportOptions {
   scope?: string
   /** Source label for records that carry none (e.g. `import:mem0:memories.json`). */
   defaultSource?: string
-  /** Who is importing (overhaul D2): pinned records follow `pinning.agents` unless `owner`. */
+  /** Who is importing: pinned records follow `pinning.agents` unless `owner`. */
   actor?: 'owner' | 'agent'
 }
 

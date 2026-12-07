@@ -878,7 +878,7 @@ export function folderOffEntries(dir: string, opts: FolderPolicyOptions): Folder
  *     its remote only when trusted); untrusted with requests → hints ignored, map
  *     decision applies, else on WITHOUT any of its settings, with
  *     `reason: 'untrusted-plur-yaml'` and `requested` so the hooks can offer the
- *     trust question (decision D1, revised by the owner 2026-11-14: "load
+ *     trust question (revised by the owner 2026-11-14: "load
  *     memories but ignore untrusted settings"; it used to be `ask`, no memory);
  *  4. a project MCP config → on;  5. the most specific map entry;  6. else ask (incl. `$HOME`).
  */

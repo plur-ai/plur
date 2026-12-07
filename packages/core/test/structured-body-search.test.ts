@@ -212,7 +212,7 @@ describe('learn validates structured_data', () => {
   })
 })
 
-describe('the search-text version stamp is what Postgres stores (D9)', () => {
+describe('the search-text version stamp is what Postgres stores', () => {
   it('hashes stay the raw search text', () => {
     const e = mk('ENG-2026-1110-020', 'Statement', 'Body')
     expect(embeddingContentHash(e)).toBe(hashEmbeddedText(engramSearchText(e)))
@@ -220,7 +220,7 @@ describe('the search-text version stamp is what Postgres stores (D9)', () => {
 })
 
 const PG_URL = process.env.PLUR_TEST_POSTGRES_URL
-describe.skipIf(!PG_URL)('Postgres rebuilds rows stamped before the body counted, once (D9)', () => {
+describe.skipIf(!PG_URL)('Postgres rebuilds rows stamped before the body counted, once', () => {
   it('backfill re-derives tokens and content hash for old-stamp rows, then reports zero', async () => {
     const adapter = new PostgresAdapter({ connectionString: PG_URL!, schema: 'plur_w10_search_text', vectorIndex: 'exact' })
     try {

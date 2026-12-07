@@ -3,7 +3,7 @@ import { windowsSystemRoot } from '@plur-ai/core'
 
 /**
  * Stop a process the CLI started AND everything it started: doctor's server
- * check (#1911) and the model bridge's command (H16). A launcher —
+ * check (#1911) and the model bridge's command. A launcher —
  * `npx -y @plur-ai/mcp@latest`, `/bin/sh -lc 'exec npx …'`, the shell that
  * runs `--llm-cmd` — is not the process doing the work; that is its child,
  * and a kill aimed at the launcher alone leaves it running (for doctor,

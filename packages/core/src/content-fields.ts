@@ -11,13 +11,6 @@ import type { LearnContext } from './types.js'
 import type { Engram } from './schemas/engram.js'
 
 /**
- * The text fields of a memory that are rendered into a prompt. One list, read
- * by the write gate (which normalises them) and by the pack loader (which
- * collapses their line breaks).
- */
-export const RENDERED_FIELDS = ['statement', 'rationale', 'source', 'summary', 'domain'] as const
-
-/**
  * How the write-time guard treats each `LearnContext` field.
  *
  *   'content' — caller-supplied text that lands on the engram; scanned.
@@ -40,7 +33,7 @@ export const LEARN_CONTEXT_FIELD_ROLES = {
   // Pinned two-tier model: an enum and a validated integer, not text.
   pin_tier: 'control',
   pinned_priority: 'control',
-  // Who is writing (D2): an enum, never persisted.
+  // Who is writing: an enum, never persisted.
   actor: 'control',
   valid_from: 'control',
   valid_until: 'control',
@@ -61,7 +54,7 @@ export const LEARN_CONTEXT_FIELD_ROLES = {
   supersedes: 'content',
   // A flag (the duplicate checker's supersede skips a locked target), not text.
   supersedes_unless_locked: 'control',
-  // Selects whether an exact restatement reinforces (D8); never persisted.
+  // Selects whether an exact restatement reinforces; never persisted.
   reinforce_exact_default: 'control',
   // Engram ids written to `relations.related` (batch never-overwrite link).
   related: 'content',
@@ -71,7 +64,7 @@ export const LEARN_CONTEXT_FIELD_ROLES = {
   attribution: 'content',
   claim_class: 'content',
   license: 'content',
-  // W10: the structured body (and its kind/outcome labels) lands in
+  // The structured body (and its kind/outcome labels) lands in
   // `structured_data` and is indexed — caller text, so scanned.
   structured_data: 'content',
   // For extensions; not stored.

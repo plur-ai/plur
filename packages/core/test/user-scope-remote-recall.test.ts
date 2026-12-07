@@ -144,7 +144,7 @@ describe('dialing — personal user: scope (unit, _remoteRecallHosts)', () => {
   })
 })
 
-describe('dialing — audit follow-ups (F2, F4)', () => {
+describe('dialing — audit follow-ups', () => {
   // F2a: the personal-scope dial triggers only for a scope the caller passed
   // or the session's OWN registration — never the process-wide default an
   // unregistered session (or no session) inherits.
@@ -395,7 +395,7 @@ describe('personal user: scope against a live (stub) remote store', () => {
     expect(server.recallCalls).toBe(0)
   })
 
-  it('learn with a differently-cased user scope routes to the matching user store (F5)', async () => {
+  it('learn with a differently-cased user scope routes to the matching user store', async () => {
     const plur = plurFor(ME)
     const e = await plur.learnRouted('personal fact routed by folded scope', { scope: 'USER:Acme:ME' })
     expect(e.scope).toBe(ME)

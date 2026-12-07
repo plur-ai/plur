@@ -54,7 +54,7 @@ function suite(size: number, coldBudgetMs: number, warmBudgetMs: number, runs: n
   }
 }
 
-describe('unified injection latency, 3k (D6)', suite(3000, 6000, 4000, 8))
+describe('unified injection latency, 3k', suite(3000, 6000, 4000, 8))
 
 const large = process.env.PLUR_LATENCY_LARGE === '1'
 describe.skipIf(!large)('unified injection latency, 15k (D6, PLUR_LATENCY_LARGE=1)', suite(15_000, 20_000, 8000, 5))

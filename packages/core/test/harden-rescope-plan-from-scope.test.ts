@@ -12,7 +12,7 @@ import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
 import type { RescopePlan } from '../src/plur/types.js'
 
-describe('applyRescopePlan refuses non-global from_scope (H4)', () => {
+describe('applyRescopePlan refuses non-global from_scope', () => {
   let dir: string
   let plur: Plur
   beforeEach(() => {

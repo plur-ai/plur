@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { asksForAdvice, extractUserFacts, Plur } from '../src/index.js'
+import { extractUserFacts, Plur } from '../src/index.js'
+import { asksForAdvice } from '../src/user-facts.js'
 
 const dirs: string[] = []
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })

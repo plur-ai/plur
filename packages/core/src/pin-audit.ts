@@ -1,5 +1,5 @@
 /**
- * Pin audit (overhaul W3): sort each pin into "every task" or "situational"
+ * Pin audit: sort each pin into "every task" or "situational"
  * with the host model, propose a short form for the every-task ones, and
  * apply an owner-reviewed proposal through the change journal.
  *
@@ -233,8 +233,8 @@ export function planPinApply(
       continue
     }
     // shorten
-    // The proposal file is editable: a short form is judged like any save
-    // (S8). One line, as every write path stores a statement.
+    // The proposal file is editable: a short form is judged like any save.
+    // One line, as every write path stores a statement.
     const gate = opts?.admit && typeof item.short_form === 'string' && item.short_form.length > 0
       ? opts.admit(item.short_form, e.scope)
       : undefined

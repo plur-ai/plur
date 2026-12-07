@@ -30,7 +30,7 @@ describe('seen-on-server record', () => {
   const totalBytes = (): number => readdirSync(dir).filter(f => f.startsWith('seen-on-server'))
     .reduce((n, f) => n + statSync(join(dir, f)).size, 0)
 
-  it('S1: concurrent writers lose no line while the file is being bounded', async () => {
+  it('concurrent writers lose no line while the file is being bounded', async () => {
     // Fill close to the bound, so bounding happens while the children append.
     const scope = 'group:' + 'x'.repeat(200)
     const filler = Array.from({ length: 52_000 }, (_, i) => ({ id: `ENG-FILL-${i}`, scope }))
@@ -68,20 +68,20 @@ describe('seen-on-server record', () => {
     expect(seenOnServer(dir, 'C-11999')).not.toBeNull()
   }, 180_000)
 
-  it('S2: a record appended after a torn last line is found', () => {
+  it('a record appended after a torn last line is found', () => {
     writeFileSync(join(dir, SEEN_ON_SERVER_FILE), '{"id":"ENG-OLD-1","scope":"group:t","at":1}\n{"id":"ENG-TORN","sc')
     recordSeenOnServer(dir, [{ id: 'ENG-NEW-1', scope: 'group:t' }])
     expect(seenOnServer(dir, 'ENG-NEW-1')).not.toBeNull()
     expect(seenOnServer(dir, 'ENG-OLD-1')).not.toBeNull()
   })
 
-  it('S3: a record without a numeric at is ignored', () => {
+  it('a record without a numeric at is ignored', () => {
     writeFileSync(join(dir, SEEN_ON_SERVER_FILE), '{"id":"ENG-NOAT","scope":"group:t"}\n{"id":"ENG-STRAT","scope":"group:t","at":"yesterday"}\n')
     expect(seenOnServer(dir, 'ENG-NOAT')).toBeNull()
     expect(seenOnServer(dir, 'ENG-STRAT')).toBeNull()
   })
 
-  it('S3: forget after a 401 is not broken by a damaged record (no RangeError)', async () => {
+  it('forget after a 401 is not broken by a damaged record (no RangeError)', async () => {
     const server = createServer((_q, r) => { r.writeHead(401); r.end('{}') })
     await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
     const port = (server.address() as { port: number }).port
@@ -97,7 +97,7 @@ describe('seen-on-server record', () => {
     } finally { await new Promise<void>(r => server.close(() => r())) }
   }, 60_000)
 
-  it('S7: long lines keep the record within a real byte bound, and appends stay cheap', () => {
+  it('long lines keep the record within a real byte bound, and appends stay cheap', () => {
     const scope = 'group:' + 'z'.repeat(400)
     for (let i = 0; i < 60_000; i += 5_000) {
       recordSeenOnServer(dir, Array.from({ length: 5_000 }, (_, k) => ({ id: `ENG-LONG-${i + k}`, scope })))

@@ -1,5 +1,5 @@
 import type { ExtensionActivity } from './extensions/types.js'
-import type { CoInjectionEvent, InjectionSource } from './history.js'
+import type { CoInjectionEvent } from './history.js'
 
 export interface ReceiptInput {
   /** Engram IDs in the user's own store (personal + team, excluding packs). */

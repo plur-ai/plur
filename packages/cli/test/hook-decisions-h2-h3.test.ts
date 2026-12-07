@@ -79,7 +79,7 @@ function withRecordedEntry(entry: string | null, fn: () => void): void {
   }
 }
 
-describe('H2: any hook-* behind PLUR\'s launcher is PLUR\'s', () => {
+describe('any hook-* behind PLUR\'s launcher is PLUR\'s', () => {
   it.each([
     [`${SHIM_POSIX} hook-auto-rate`],
     [`${SHIM_POSIX} hook-some-future-hook --flag`],
@@ -172,7 +172,7 @@ describe('H2: any hook-* behind PLUR\'s launcher is PLUR\'s', () => {
  * install location is still PLUR's and re-init replaces it. A foreign
  * checkout that was never recorded is still not claimed.
  */
-describe('F4: recorded CLI entries are a bounded history', () => {
+describe('recorded CLI entries are a bounded history', () => {
   const A = 'C:\\old\\npm\\node_modules\\@plur-ai\\cli\\dist\\index.js'
   const B = 'C:\\new\\npm\\node_modules\\@plur-ai\\cli\\dist\\index.js'
 
@@ -231,7 +231,7 @@ describe('F4: recorded CLI entries are a bounded history', () => {
   })
 })
 
-describe('F4: the PLUR-hook matcher is anchored', () => {
+describe('the PLUR-hook matcher is anchored', () => {
   const WIN_SHIM_F = 'C:\\Users\\me\\.plur\\bin\\plur-hook.cmd'
   const POSIX_SHIM_F = '/home/me/.plur/bin/plur-hook'
 
@@ -484,7 +484,7 @@ describe('#1270 review: the unquoted spaced shim path is claimed only as this ho
   })
 })
 
-describe('H2: there is one hook matcher', () => {
+describe('there is one hook matcher', () => {
   it('it is defined once in the packages\' source, in gateway, and the one installer uses that one', () => {
     const packages = join(__dirname, '..', '..')
     const sources = readdirSync(packages).filter(p => existsSync(join(packages, p, 'src')))
@@ -510,7 +510,7 @@ describe('H2: there is one hook matcher', () => {
   })
 })
 
-describe('H3: Windows hook commands never rely on shell quoting', () => {
+describe('Windows hook commands never rely on shell quoting', () => {
   const noShort = () => null
 
   it('a path without whitespace: forward slashes, no quotes, for every string editor', () => {

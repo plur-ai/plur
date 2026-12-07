@@ -1,3 +1,4 @@
+import { isPlainObject } from '../plain-object.js'
 import { createHash } from 'crypto'
 import { z } from 'zod'
 import { ActivationSchema, type Engram } from '../schemas/engram.js'
@@ -384,8 +385,6 @@ function withoutLoaderMarkers(candidate: Record<string, unknown>): Record<string
   return out
 }
 
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === 'object' && !Array.isArray(v)
 const optString = (o: Record<string, unknown>, k: string): boolean => o[k] === undefined || typeof o[k] === 'string'
 
 /** Nested fields of a remote row whose items downstream code iterates as strings. */

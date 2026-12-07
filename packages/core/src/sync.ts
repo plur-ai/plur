@@ -1,3 +1,4 @@
+import { isPlainObject } from './plain-object.js'
 import { computeContentHash } from './content-hash.js'
 import { asReceived, authorCheck, knownAuthor } from './sync-shared.js'
 import { extensionSlotsById, knownExtensionNames, reattachExtensionSlots, withoutExtensionSlots } from './extensions/slots.js'
@@ -1210,9 +1211,6 @@ function same(a: unknown, b: unknown): boolean {
   if (a === undefined || b === undefined) return false
   return sameEngramContent(a, b)
 }
-
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** Most private first. A row without a mark is treated as private, but says less than `private` does. */
 const MARKS = ['private', undefined, 'template', 'public']

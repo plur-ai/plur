@@ -6,7 +6,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
   // Pure query — a read-only engine guarantees no lazy write side-effects.
   const plur = createPlur(flags, { readonly: true })
   const result = await plur.status()
-  // Store health (overhaul W6): size, sampled near-copy share, pin load. Read
+  // Store health: size, sampled near-copy share, pin load. Read
   // only and model-free (cached vectors only); never fails the status.
   let health: StoreHealth | null = null
   let healthError: string | undefined
@@ -40,7 +40,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       outputText(`    Pins: ${health.pins.count} pinned, ${health.pins.tokens} of ${health.pins.share_tokens} tokens (${Math.round(health.pins.pinned_ratio * 100)}% share)`
         + (health.pins.over_share ? ' — over the share' : ''))
     } else if (healthError !== undefined) {
-      // H15: say it, rather than leave the section out.
+      // Say it, rather than leave the section out.
       outputText(`  Store health: could not read: ${healthError}`)
     }
     // Queued writes are otherwise invisible here, and the ones no retry will

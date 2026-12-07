@@ -36,7 +36,7 @@ let scratch: string[] = []
 afterEach(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); scratch = [] })
 function tmp(prefix: string): string { const d = mkdtempSync(join(tmpdir(), prefix)); scratch.push(d); return d }
 
-describe('planEventRetrieval (H1)', () => {
+describe('planEventRetrieval', () => {
   function warmStore(): string {
     const root = tmp('plur-evplan-')
     writeFileSync(join(root, '.embeddings-cache.json'), JSON.stringify({ meta: {}, entries: { a: { hash: 'x', embedding: [0] } } }))
@@ -129,7 +129,7 @@ describe('planEventRetrieval (H1)', () => {
   })
 })
 
-describe('event inject options (H3)', () => {
+describe('event inject options', () => {
   it('an event never dials a team server outside a remote-only folder', () => {
     expect((eventInjectOptions({ remoteOnly: false }) as { remote?: boolean }).remote).toBe(false)
     expect(eventInjectOptions({ remoteOnly: false, remoteProject: { url: 'https://x', token: 't' } as never })).not.toHaveProperty('remote_project')
@@ -140,7 +140,7 @@ describe('event inject options (H3)', () => {
   })
 })
 
-describe('event watchdog budget (H5)', () => {
+describe('event watchdog budget', () => {
   it('ceiling plus store-idle wait stays ≤ 9.5 s', () => {
     expect(eventWatchdogBudgetMs()).toBeLessThanOrEqual(9_500)
   })
@@ -177,7 +177,7 @@ function runHook(args: string[], input: object, env: NodeJS.ProcessEnv, cwd: str
   })
 }
 
-describe.skipIf(typeof registerHooks !== 'function')('spawned event hooks never load the model on a cold store (H1)', () => {
+describe.skipIf(typeof registerHooks !== 'function')('spawned event hooks never load the model on a cold store', () => {
   let dir: string
   let store: string
   let env: NodeJS.ProcessEnv
@@ -236,7 +236,7 @@ describe.skipIf(typeof registerHooks !== 'function')('spawned event hooks never 
   }, 60_000)
 })
 
-describe('a spawned event hook does not dial the team server (H3)', () => {
+describe('a spawned event hook does not dial the team server', () => {
   const SCOPE = 'project:fixture/team/backend'
   let home: string, repo: string, root: string, stub: StubServer
   beforeAll(async () => {

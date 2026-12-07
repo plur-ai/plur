@@ -25,7 +25,7 @@ function livePinIds(file: string): Set<string> {
 }
 
 /**
- * H12 for a snapshot: how many engrams restoring `snapshot` over `current`
+ * For a snapshot: how many engrams restoring `snapshot` over `current`
  * would pin again (in force as pins in the snapshot, not in the current
  * store). An unreadable current store counts every snapshot pin.
  */
@@ -186,7 +186,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   // A restore that pins engrams again asks what an undo that puts pins back
-  // asks (H12): under pinning.agents request/deny, a confirmation typed at
+  // asks: under pinning.agents request/deny, a confirmation typed at
   // an interactive terminal. The policy is read from config.yaml as it is.
   const repinned = restorePutsPinsBack(plan.backup.path, storePath)
   if (repinned > 0) {

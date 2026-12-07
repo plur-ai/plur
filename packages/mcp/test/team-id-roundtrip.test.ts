@@ -84,7 +84,7 @@ async function collidingPair(client: Client): Promise<{ local: string; team: str
   return { local: l.id, team: t.id }
 }
 
-describe('a team engram keeps one id from save to recall (F3)', () => {
+describe('a team engram keeps one id from save to recall', () => {
   it('save returns the namespaced id, and its bare form is the local twin\'s id', async () => {
     const { client } = await setup()
     const { local, team } = await collidingPair(client)

@@ -107,7 +107,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   // Finding 4 (0.24 audit): a store's pinned engrams load into every session,
   // so under pinning.agents request/deny registering one is an owner action.
-  // Core refuses an agent; PLUR_ACTOR=owner still needs the S1 confirmation
+  // Core refuses an agent; PLUR_ACTOR=owner still needs the confirmation
   // typed at an interactive terminal. That stops an agent acting through the
   // MCP server or a non-interactive shell; against an agent with a shell it
   // is friction, not a boundary (a pseudo-terminal passes it, and such an

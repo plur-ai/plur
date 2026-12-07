@@ -390,7 +390,7 @@ export interface RecallMethods {
 
   /**
    * Recall's local ranking (the search `recall` runs, and the one unified
-   * injection runs, overhaul W1): BM25 over the rewritten query and the
+   * injection runs): BM25 over the rewritten query and the
    * meaning leg fused by RRF (PGLite's vector leg when that index is active),
    * intent routing, then the reranker when one is given. Writes nothing to
    * the store. Returns the top `limit`; `searchOpts.onRanking` sees the whole

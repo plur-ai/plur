@@ -839,7 +839,7 @@ export function selectAndSpread(
     /**
      * `false` leaves every pinned engram out of this injection — not offered,
      * not reported as omitted — because the context already holds them (the
-     * Claude Code hook's skill, agent and plan-mode events, overhaul W2+4).
+     * Claude Code hook's skill, agent and plan-mode events).
      * Default true. A pin still counts as a deliverable replacement for the
      * engram it supersedes.
      */

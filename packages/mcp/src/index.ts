@@ -4,7 +4,6 @@ import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 import { basename, dirname, extname, join } from 'path'
 import { fileURLToPath } from 'url'
-import { homedir } from 'os'
 
 import { VERSION } from './version.js'
 

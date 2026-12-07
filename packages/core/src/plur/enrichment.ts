@@ -10,14 +10,14 @@ import { logger } from '../logger.js'
 export interface EnrichmentMethods {
   /**
    * Ask a host-supplied model to label every active, not-yet-enriched engram
-   * of the local primary store (W10). Returns a plan; changes nothing. The
+   * of the local primary store. Returns a plan; changes nothing. The
    * model is called here, outside any store lock. Core never chooses or calls
    * a model on its own — `llm` is the caller's.
    */
   planEnrichment(options: { llm: LlmFunction; model: string; limit?: number; batchSize?: number; onBatch?: (done: number, total: number) => void }): Promise<EnrichPlan>
 
   /**
-   * Apply an enrichment plan through the change journal (W10): adds
+   * Apply an enrichment plan through the change journal: adds
    * `structured_data.enrichment` only; the statement and `knowledge_type`
    * are never touched. Skips, per item, a row that is gone, not active, already
    * enriched (so a second run changes nothing) or whose statement changed
@@ -36,7 +36,7 @@ export const enrichmentMethods: EnrichmentMethods & ThisType<Plur> = {
     const batchSize = Math.max(1, Math.min(100, options.batchSize ?? 20))
     const primary = await this._loadCached(this.paths.engrams)
     // Only active, current, locally owned rows go to the model — the same
-    // exclusion consolidation uses (S9): never a row queued for a team store
+    // exclusion consolidation uses: never a row queued for a team store
     // or living in a scope a team store serves.
     let todo = primary.filter(e => typeof e.statement === 'string' && e.statement.trim()
       && !isEnriched(e) && !Plur._isRemoteOnlyQueued(e) && this._consolidationExclusion(e) === null)
@@ -96,7 +96,7 @@ export const enrichmentMethods: EnrichmentMethods & ThisType<Plur> = {
         if (excluded) { skipped.push({ id: item.id, reason: `not a locally owned current row (${excluded})` }); continue }
         if (computeContentHash(row.statement) !== item.statement_hash) { skipped.push({ id: item.id, reason: 'statement changed since the plan' }); continue }
         if (!(ENRICH_KINDS as readonly string[]).includes(item.kind)) { skipped.push({ id: item.id, reason: `invalid kind ${String(item.kind)}` }); continue }
-        // The plan file is input like a model reply (S7): the same parser's
+        // The plan file is input like a model reply: the same parser's
         // bounds apply (known kind, family and outcome; at most 15 words of
         // applies_when), and a label that would carry a secret or text the
         // row's scope may not hold is refused.

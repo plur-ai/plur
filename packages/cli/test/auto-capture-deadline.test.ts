@@ -88,7 +88,7 @@ describe('auto-capture team save is bounded below the inline watchdog (#1532 F3)
     expect((yaml.match(/op: push/g) ?? []).length).toBe(4)
   }, 60_000)
 
-  it('S5: several queued turns drained in one hook run share ONE server budget', async () => {
+  it('several queued turns drained in one hook run share ONE server budget', async () => {
     const plurPath = join(root, '.plur')
     writeFileSync(join(plurPath, 'engrams.yaml'), 'engrams: []\n')
     writeFileSync(join(plurPath, 'config.yaml'), JSON.stringify({
