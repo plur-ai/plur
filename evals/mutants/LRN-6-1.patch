@@ -1,22 +1,26 @@
 diff --git a/packages/core/src/learn-async.ts b/packages/core/src/learn-async.ts
 --- a/packages/core/src/learn-async.ts
 +++ b/packages/core/src/learn-async.ts
-@@ -252,9 +252,6 @@
+@@ -279,9 +279,6 @@
+       const existing = targetId ? await deps.getById(targetId) : null
        if (!existing || existing.status !== 'active') {
          return { engram: await deps.learn(statement, context), decision: 'ADD' }
-       }
+-      }
 -      if ((existing as any).commitment === 'locked') {
 -        return await saveBesideLocked(deps, statement, context, existing)
--      }
+       }
        // A save queued from a remote-only folder is never superseded by a dedup
        // decision: it is delivered or forgotten as it was saved, so the reverse
-       // edge would be a local rewrite of it. Saved beside it, unlinked.
-@@ -293,7 +290,7 @@
-         ?? (context?.scope === undefined && (existing as any).visibility === 'private' ? 'private' as const : undefined)
-       // `supersedes_unless_locked`: learn() re-checks the lock under the store
-       // lock, so a memory locked after the read above is not superseded either.
--      const engram = await deps.learn(statement, { ...context, ...(scope ? { scope } : {}), ...(visibility ? { visibility } : {}), supersedes, supersedes_unless_locked: true })
-+      const engram = await deps.learn(statement, { ...context, ...(scope ? { scope } : {}), ...(visibility ? { visibility } : {}), supersedes, supersedes_unless_locked: false }) // MUTANT: both lock checks gone
-       // Judged by effect: UPDATE is reported only when BOTH edges
-       // landed — the forward edge on the new memory and the reverse edge on the
-       // target, read back from the target's own store — because the reverse
+diff --git a/packages/core/src/plur/learn.ts b/packages/core/src/plur/learn.ts
+--- a/packages/core/src/plur/learn.ts
++++ b/packages/core/src/plur/learn.ts
+@@ -260,8 +260,7 @@
+         for (const t of wanted) {
+           const p = primaryRows.find(e => e.id === t)
+           if (p) {
+-            if (p.commitment === 'locked') lockedSeen = true
+-            else keep.push(t)
++            keep.push(t) // MUTANT: both lock checks gone
+             continue
+           }
+           const seen = allEngrams.find(e => e.id === t) as (Engram & { _storeScope?: string; _pack?: string }) | undefined

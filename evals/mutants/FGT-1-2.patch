@@ -1,13 +1,24 @@
 diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
-index 13df9558..fd225798 100644
 --- a/packages/core/src/inject-unified.ts
 +++ b/packages/core/src/inject-unified.ts
-@@ -176,7 +176,7 @@ export function buildUnifiedPool(
+@@ -177,7 +177,7 @@
+   const deliverable = new Map<string, Engram>()
    const visible: Engram[] = []
    const admit = (engram: Engram, packName?: string) => {
-     if (engram.relations?.superseded_by?.length) supersededBy.set(engram.id, engram.relations.superseded_by)
 -    if (engram.status !== 'active') return
 +    if (engram.status === 'candidate') return // MUTANT: only candidates are held back; retired memories pass
      // Visibility FIRST and once: an engram this injection cannot see is not a
-     // candidate for any slot, and no later step can revive it (R4).
+     // candidate for any slot, and no later step can revive it.
      if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return
+diff --git a/packages/core/src/serve-rule.ts b/packages/core/src/serve-rule.ts
+--- a/packages/core/src/serve-rule.ts
++++ b/packages/core/src/serve-rule.ts
+@@ -114,7 +114,7 @@
+   not_a_reader:          row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
+   suppressed:            row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
+   other_agent:           row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
+-  forgotten:             row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
++  forgotten:             row('allow', 'refuse', 'refuse', 'refuse', 'refuse'),
+   awaiting_review:       row('refuse', 'mark',   'mark',   'refuse', 'mark'),
+   replaced:              row('refuse', 'refuse', 'refuse', 'refuse', 'mark'),
+   lost_contradiction:    row('refuse', 'refuse', 'refuse', 'refuse', 'mark'),
