@@ -9,6 +9,7 @@ import type { Engram } from '../schemas/engram.js'
 import { MeasuredUnderSchema, type MeasuredUnder } from '../schemas/engram.js'
 import { type ScopeMetadata, type SensitivityCategory } from '../schemas/scope-metadata.js'
 import { decideAutoRoute, rankScopes, SCOPE_MATCH_THRESHOLD, type AutoRouteDecision, type ScopeCandidate, type ScopeSignals, type ScopeSource } from '../scope-routing.js'
+import { isStoredPrivate } from '../visibility.js'
 import { isSharedScope } from '../scope-util.js'
 import { operatorScopeProblem } from '../scope-target.js'
 import type { SecretMatch } from '../secrets.js'
@@ -209,6 +210,8 @@ export interface ScopeGuardsMethods {
 
   /** `readersKey` for a save: a save and a stored memory are the same one only when they are for the same people. */
   /** @internal */ _readersKeyOf(context: LearnContext | undefined): string
+  /** Did this save mark its memory private, or a draft? */
+  /** @internal */ _heldBack(context: LearnContext | undefined): boolean
 
   /** Is a stored memory the same statement in another scope? Null as for
    *  {@link _hashDedupPredicate}; a false match would be worse here, because a
@@ -241,7 +244,7 @@ export interface ScopeGuardsMethods {
    *  {@link _learnHashMatch}. Nothing when `_crossScopeRecurrenceApplies`
    *  says a cross-scope hit may not absorb a write into `scope`. */
   /** @internal */
-  _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean; inferred?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }>
+  _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean; inferred?: boolean; heldBack?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }>
 
   /**
    * The write was stored as `storedAs` although its statement was
@@ -651,6 +654,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
       caller: `plur.${fn}`,
       statement,
       fields: content,
+      visibility: context?.visibility,
       inferred: context?.claim_class === 'inferred',
     })
     return {
@@ -705,6 +709,10 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     return e => e.status === 'active' && same(e) && e.scope !== scope && !hasRestrictedReaders(e)
   },
 
+  _heldBack(context: LearnContext | undefined): boolean {
+    return context?.visibility === 'private' || context?.commitment === 'draft'
+  },
+
   async _hitHolder(hit: Engram, scope: string): Promise<'primary' | 'secondary' | 'own-remote' | 'pack' | 'readonly' | 'remote-cache'> {
     if ((hit as any)._pack) return 'pack'
     const storeScope = (hit as any)._storeScope as string | undefined
@@ -747,11 +755,16 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     return out
   },
 
-  async _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean; inferred?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }> {
+  async _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean; inferred?: boolean; heldBack?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }> {
     // `creditOnly`: the caller only CREDITS the hit and writes anyway (the
     // remote route), so the absorb rule below does not apply.
     if (!opts?.creditOnly && !this._crossScopeRecurrenceApplies(scope)) return { hit: null, foreign: null }
-    const pred = this._crossScopePredicate(statement, scope)
+    const says = this._crossScopePredicate(statement, scope)
+    // A match is a step towards `global`. A memory marked private takes none,
+    // and repeating a text as private, or as a draft, is no reason to spread
+    // it: such a save is kept as its own. Rows of a personal or global scope do
+    // not widen, so they match as before; a draft is counted, not moved (#1460).
+    const pred = says && ((e: Engram) => says(e) && !(isSharedScope(e.scope) && (opts?.heldBack || isStoredPrivate(e))))
     // An automatic capture credits nothing (#1496). It is left out only where a
     // global memory already says it; the caller returns that one unchanged.
     if (opts?.inferred) {
@@ -808,7 +821,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     if (this._readersKeyOf(context)) return null
     // A cross-scope hit absorbs only a non-shared save. A shared save is
     // credited and written anyway.
-    const { hit } = await this._crossScopeMatch(statement, allEngrams, scope, { inferred: context?.claim_class === 'inferred' })
+    const { hit } = await this._crossScopeMatch(statement, allEngrams, scope, { inferred: context?.claim_class === 'inferred', heldBack: this._heldBack(context) })
     return hit && !this._isTeamValidation(scope, hit) ? hit.id : null
   },
 

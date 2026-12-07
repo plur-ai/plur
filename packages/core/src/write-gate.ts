@@ -25,6 +25,7 @@
 import { collapseLineTerminators } from './sanitize.js'
 import type { RecordFinding, SecretMatch } from './secrets.js'
 import { scanRecord } from './secrets.js'
+import { visibilityProblem } from './visibility.js'
 import type { SuppressionHit } from './suppression-store.js'
 
 /** The longest statement a save or a text update may store, in UTF-8 bytes. */
@@ -71,6 +72,8 @@ export interface WriteRequest {
   statement?: unknown
   /** Every other field stored or rendered with it. */
   fields?: Record<string, unknown>
+  /** The visibility the write names. Anything but private, public, template or nothing does not pass. */
+  visibility?: unknown
   /** The scope it is written to, when the caller already knows it (step 5). */
   scope?: string
   /**
@@ -100,6 +103,7 @@ export type WriteRefusalCode =
   | 'not_a_string'
   | 'empty'
   | 'too_long'
+  | 'visibility'
   | 'credential'
   | 'scan_truncated'
   | 'injection'
@@ -269,6 +273,8 @@ const SECRET_REFUSAL = (pattern: string): string =>
 export function admitWrite(request: WriteRequest, policy: WritePolicy): WriteAdmission {
   const caller = request.caller ?? 'plur'
   const changes: WriteChange[] = []
+  const badVisibility = visibilityProblem(request.visibility)
+  if (badVisibility) return { ok: false, code: 'visibility', reason: `${caller}: ${badVisibility}`, field: 'visibility' }
   // The key decides: a caller with no statement leaves it out, so `undefined`
   // passed as a statement fails the text check like any other non-text.
   const hasStatement = 'statement' in request

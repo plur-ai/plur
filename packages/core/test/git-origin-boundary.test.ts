@@ -93,7 +93,7 @@ describe('a repository the server does not list', () => {
 it('control: a listed, trusted repository and a folder outside git dial the always store', async () => {
   execFileSync('git', ['-C', repo, 'remote', 'set-url', 'origin', 'https://gitlab.example.com/team/backend.git'])
   bind({ trusted: true })
-  await recall({ scope: 'global' })
+  await recall()
   expect(stub.recallCalls).toBe(1)
   rmSync(join(repo, '.git'), { recursive: true })
   const fresh = new Plur({ path: root, autoDiscover: false })

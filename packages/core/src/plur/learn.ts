@@ -236,7 +236,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // An extension repeating a memory is no evidence for it: nothing is credited or widened.
       const writer = extensionWriter(this)
       // A memory with named readers neither credits nor is credited by anyone else's.
-      const match = readers ? { hit: null, foreign: null } : await this._crossScopeMatch(statement, allEngrams, scope, { inferred })
+      const match = readers ? { hit: null, foreign: null } : await this._crossScopeMatch(statement, allEngrams, scope, { inferred, heldBack: this._heldBack(context) })
       const cross = writer ? { hit: null, foreign: null } : match
       if (cross.hit && inferred) return cross.hit
       // `engrams` is empty under delegation, so `_recordCrossScopeRecurrence`
@@ -814,7 +814,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // (`_crossScopeRecurrenceApplies`). Only the same-scope match above
     // absorbs a write. A cross-scope hit is still CREDITED.
     const inferred = context?.claim_class === 'inferred'
-    const { hit: crossMatch } = await this._crossScopeMatch(statement, allEngrams, scope, { creditOnly: true, inferred })
+    const { hit: crossMatch } = await this._crossScopeMatch(statement, allEngrams, scope, { creditOnly: true, inferred, heldBack: this._heldBack(context) })
     if (crossMatch && !inferred) {
       // Decided BEFORE the recurrence is recorded, exactly as learn() does —
       // recording can broaden `crossMatch` to global, and reading the flag
@@ -1373,7 +1373,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       admit: (statement: string, context?: LearnAsyncContext) => {
         const content = learnContextContent(context)
         const admitted = this._admitWrite({
-          operation: 'learn', caller: 'plur.learnAsync', statement, fields: content,
+          operation: 'learn', caller: 'plur.learnAsync', statement, fields: content, visibility: context?.visibility,
           inferred: context?.claim_class === 'inferred',
         })
         return {

@@ -14,7 +14,7 @@ function makeEngram(id: string, statement: string, domain: string, tags: string[
     pack: null, abstract: null, derived_from: null, polarity: null,
     knowledge_anchors: [], associations: [],
     feedback_signals: { positive: 0, negative: 0, neutral: 0 },
-    derivation_count: 1, visibility: 'private',
+    derivation_count: 1,
     write_count: 1, injection_count: 0,
     sources: [{ scope: 'global', session_id: null, stored_at: '2026-03-29T00:00:00.000Z' }],
     recurrence_count: 0,
@@ -146,5 +146,32 @@ describe('extractMetaEngrams', () => {
     ]
     const result = await extractMetaEngrams(engrams, mockLlm, { run_validation: false })
     expect(result.validation_results).toHaveLength(0)
+  })
+
+  describe('does not build a wider memory from held-back ones', () => {
+    const pair = (first: object, second: object = first): Engram[] => [
+      { ...makeEngram('ENG-TRADE-001', 'Exchange-quoted liquidation prices assume collateral stays constant', 'trading'), ...first },
+      { ...makeEngram('ENG-INFRA-001', 'Health check endpoints assume independence from the host', 'infrastructure'), ...second },
+    ] as Engram[]
+
+    it.each<[string, object]>([
+      ['private', { visibility: 'private' }],
+      ['a draft', { commitment: 'draft' }],
+      ['for named readers', { readers: { mode: 'named', principals: ['user:ann'] } }],
+      ['in scope local', { scope: 'local' }],
+    ])('one that is %s is not sent to the model', async (_name, held) => {
+      const prompts: string[] = []
+      const result = await extractMetaEngrams(pair(held, {}), async p => { prompts.push(p); return mockLlm(p) })
+      expect(prompts.join()).toContain('Health check')
+      expect(prompts.join()).not.toContain('liquidation prices')
+      expect(result.results).toHaveLength(0)
+    })
+
+    it('memories of one scope give a memory in that scope; of several, a global one', async () => {
+      const one = (await extractMetaEngrams(pair({ scope: 'project:alpha' }), mockLlm)).results
+      expect(one.map(m => [m.scope, m.sources[0].scope])).toEqual([['project:alpha', 'project:alpha']])
+      const two = (await extractMetaEngrams(pair({ scope: 'project:alpha' }, { scope: 'project:beta' }), mockLlm)).results
+      expect(two.map(m => m.scope)).toEqual(['global'])
+    })
   })
 })

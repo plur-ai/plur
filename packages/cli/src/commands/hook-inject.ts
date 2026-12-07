@@ -6,7 +6,7 @@ import { randomUUID, randomBytes } from 'crypto'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { checkpointRoot } from './hook-learn-check.js'
 import { hookFolderPolicy, payloadDir, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
-import { memoryOffNotice, plurRoot, linkSession, sweepSessionFiles, skippedStoreNotice, semanticSearchNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
+import { memoryOffNotice, plurRoot, linkSession, sweepSessionFiles, SESSION_FILE_MAX_AGE_MS, skippedStoreNotice, semanticSearchNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
 import type { FolderPolicy } from '@plur-ai/core'
 import { injectWithFallback, hybridEnabled, effectiveInjectMode, type Injectable, type InjectOutcome, type InjectFallbackHooks } from '../lib/codex-hook-io.js'
 import { exitWhenStoreIdle, EXIT_LOCK_WAIT_MS } from '../lib/store-lock-exit.js'
@@ -378,13 +378,13 @@ export function pidAlive(pid: number): boolean {
 
 /**
  * Deferred wrap-up: capture sessions that ended without wrap-up from checkpoints left in
- * <store>/sessions/. A checkpoint is removed only after a durable capture
+ * <store>/sessions/. A checkpoint of a folder that is on is removed only after a durable capture
  * (PlurSpec/R2CLI.lean §2, `removed_only_after_capture`); corrupt ones are renamed aside;
  * recently touched ones, or ones keyed by a live pid, are left alone (session may be running).
  * Reports metadata only (stop count, duration, cwd).
  */
 export function processDeferredWrapups(
-  plur: Pick<Plur, 'capture'> & Partial<Pick<Plur, 'remoteOnlyFolder' | 'resolveFolderPolicy'>>,
+  plur: Pick<Plur, 'capture' | 'resolveFolderPolicy'> & Partial<Pick<Plur, 'remoteOnlyFolder'>>,
   root: string,
   now: number = Date.now(),
   isAlive: (pid: number) => boolean = pidAlive,
@@ -436,21 +436,17 @@ export function processDeferredWrapups(
         ? ', ' + checkpoint.cwd.split('/').slice(-2).join('/') : ''
       const facts = `${durationStr}, ${checkpoint.stop_count ?? 0} responses${where}`
 
-      // An orphan from a remote-only folder is dropped, not captured: its
-      // timeline must not be kept on this machine.
-      if (typeof checkpoint.cwd === 'string' && checkpoint.cwd && plur.resolveFolderPolicy) {
-        let policy: { mode: string; reason?: string } | null = null
-        // When in doubt, don't capture: an unresolvable folder, or an
-        // unreadable map, leaves the checkpoint for a session that can decide.
-        try { policy = plur.resolveFolderPolicy(checkpoint.cwd) } catch { continue }
-        if (policy.reason === 'malformed-map' || policy.reason === 'resolver-error') continue
-        if (policy.mode === 'remote-only') {
-          try { unlinkSync(path) } catch { /* gone */ }
-          continue
-        }
-        // Off or undecided by now: nothing is saved, and the checkpoint waits,
-        // as in hook-session-end. A folder that is gone counts only when off.
-        if (policy.mode === 'off' || (policy.mode !== 'on' && existsSync(checkpoint.cwd))) continue
+      // Saved only for a folder that is on. An orphan from a remote-only folder
+      // is dropped: its timeline must not be kept on this machine. Any other
+      // one (off, undecided, a folder or a map that cannot be read, no folder
+      // recorded) waits for a decision, and goes once it is as old as any
+      // other session file may get.
+      const from = typeof checkpoint.cwd === 'string' && checkpoint.cwd ? checkpoint.cwd : null
+      let mode: string | null = null
+      try { if (from) mode = plur.resolveFolderPolicy(from).mode } catch { /* not known: it waits */ }
+      if (mode !== 'on') {
+        if (mode === 'remote-only' || now - lastCheckpoint > SESSION_FILE_MAX_AGE_MS) try { unlinkSync(path) } catch { /* gone */ }
+        continue
       }
 
       // Durable FIRST. Only a successful capture licenses the unlink.

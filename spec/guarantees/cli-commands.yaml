@@ -466,12 +466,13 @@ anchors:
       - >-
         packages/cli/test/folder-safety-1588.test.ts::a parent .mcp.json naming plur: the repository is asked, no store
         is registered
-  packages/cli/src/commands/hook-inject.ts#processDeferredWrapups:
+  packages/cli/src/commands/hook-inject.ts#from:
     kind: guarantee
     rule: >-
-      An orphaned session checkpoint from a remote-only folder, or one whose folder cannot be resolved, is never
-      captured on this machine.
+      An orphaned session checkpoint is captured only for a folder that is on; one from a remote-only folder is never
+      kept on this machine.
     tests:
+      - "packages/cli/test/cx-folder-decisions.test.ts::a session that ended without wrap-up in a folder that is %s is not saved from another folder, and expires"
       - >-
         packages/cli/test/folder-remote-only.test.ts::C-1: the deferred wrap-up captures nothing when the checkpoint
         folder cannot be resolved

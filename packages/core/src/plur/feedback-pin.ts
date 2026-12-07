@@ -560,7 +560,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         const contextFields = this._engramContextFields(meta)
         const admission = this.admitWrite({
           operation: 'meta', caller: 'plur.saveMetaEngrams',
-          statement: meta.statement, fields: contextFields, scope, inferred: true,
+          statement: meta.statement, fields: contextFields, visibility: meta.visibility, scope, inferred: true,
         })
         if (!admission.ok) {
           if (admission.code === 'injection') {
@@ -636,12 +636,13 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       if (key === 'statement' || value == null) continue
       if (JSON.stringify(value) !== JSON.stringify(before[key])) fields[key] = value
     }
-    if (!textChanged && Object.keys(fields).length === 0) return updated
+    if (!textChanged && Object.keys(fields).length === 0 && updated.visibility === stored.visibility) return updated
     const admitted = this._admitWrite({
       operation: 'update',
       caller: 'plur.updateEngram',
       ...(textChanged ? { statement: updated.statement } : {}),
       fields,
+      ...(updated.visibility !== stored.visibility ? { visibility: updated.visibility } : {}),
     })
     if (admitted.changes.length === 0) return updated
     return { ...updated, ...admitted.fields, ...(textChanged ? { statement: admitted.statement! } : {}) } as Engram

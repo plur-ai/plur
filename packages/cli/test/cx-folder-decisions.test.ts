@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { issueFolderNonce } from '@plur-ai/core'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
 import { isolatedHomeEnv } from './helpers/isolated-env.js'
@@ -45,17 +46,51 @@ it.each(MARKERS)('an ask the user recorded, for the folder or above it, holds ag
   expect(prompt(work)).toContain('okapi linker is slow')
 }, 90_000)
 
-it.each([['off', 'plur: off'], ['ask', 'plur: ask'], ['undecided', '']])('a session that ended without wrap-up in a folder that is now %s is not saved from another folder', (_name, entry) => {
+it('an entry that only sets a scope, or only trusts, does not hide an ask above it; trusting the folder does decide it', () => {
+  writeFileSync(join(work, '.plur.yaml'), 'scope: project:x\n')
+  for (const entry of ['scope: project:mine', 'trusted: true', 'trusted: true\n    scope: project:mine']) {
+    map([home, 'plur: ask'], [work, entry])
+    expect(prompt(work), entry).not.toContain('okapi linker is slow')
+  }
+  // "Yes, and trust", answered to the question the ask above leads to.
+  map([home, 'plur: ask'])
+  const nonce = issueFolderNonce(store, 'cx-yes', work, { trusted: true })
+  expect(cli(['folders', 'set', work, '--trusted', '--nonce', nonce]).status).toBe(0)
+  expect(prompt(work)).toContain('okapi linker is slow')
+}, 90_000)
+
+const DAY = 86_400_000
+/** Leave a session of `cwd` that ended `days` ago without wrap-up; returns its file. */
+function unfinished(cwd: string | undefined, days: number): string {
+  mkdirSync(join(store, 'sessions'), { recursive: true })
   const cp = join(store, 'sessions', 'dead.checkpoint.json')
-  mkdirSync(join(store, 'sessions'))
-  writeFileSync(cp, JSON.stringify({ session_id: 'dead', cwd: work, stop_count: 12, started_at: '2026-12-01T00:00:00Z', last_checkpoint: '2026-12-01T01:00:00Z' }))
+  const at = (ms: number) => new Date(Date.now() - ms).toISOString()
+  writeFileSync(cp, JSON.stringify({ session_id: 'dead', cwd, stop_count: 12, started_at: at(days * DAY + 3_600_000), last_checkpoint: at(days * DAY) }))
+  return cp
+}
+const saved = () => existsSync(join(store, 'episodes.yaml')) && readFileSync(join(store, 'episodes.yaml'), 'utf8').includes('without wrap-up')
+
+it.each([
+  ['off', 'plur: off', true], ['ask', 'plur: ask', true], ['undecided', '', true],
+  ['off and gone', 'plur: off', false], ['ask and gone', 'plur: ask', false], ['undecided and gone', '', false], ['not recorded', null, true],
+] as Array<[string, string | null, boolean]>)('a session that ended without wrap-up in a folder that is %s is not saved from another folder, and expires', (_name, entry, exists) => {
   map([other, 'plur: on'], ...(entry ? [[work, entry] as [string, string]] : []))
+  if (!exists) rmSync(work, { recursive: true })
+  const from = entry === null ? undefined : work
+  const cp = unfinished(from, 1)
   const out = prompt(other)
   expect(out).toContain('okapi linker is slow')
   expect(out).not.toContain('ended without wrap-up')
   expect(existsSync(cp)).toBe(true)
-  expect(existsSync(join(store, 'episodes.yaml')) ? readFileSync(join(store, 'episodes.yaml'), 'utf8') : '').not.toContain('without wrap-up')
-  // Once the folder is on, the session is recovered as before.
-  map([other, 'plur: on'], [work, 'plur: on'])
-  expect(prompt(other)).toContain('ended without wrap-up')
+  unfinished(from, 8)
+  prompt(other)
+  expect(existsSync(cp)).toBe(false)
+  expect(saved()).toBe(false)
 }, 90_000)
+
+it('once the folder is on, such a session is saved as before', () => {
+  map([other, 'plur: on'], [work, 'plur: on'])
+  unfinished(work, 1)
+  expect(prompt(other)).toContain('ended without wrap-up')
+  expect(saved()).toBe(true)
+}, 60_000)
