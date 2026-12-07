@@ -6,7 +6,7 @@ import { folderMapAdvice } from './folder-map-advice.js'
 import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from './session-start-budget.js'
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
 import { RemoteOnlyWriteError, remoteOnlySessionLine, remoteOnlyUnservedNotice, WARM_REMOTE_RECALL_TIMEOUT_MS } from '@plur-ai/core'
-import { PinDeniedError, pinRequestOf } from '@plur-ai/core'
+import { namedStore, PinDeniedError, pinRequestOf, WriteRefusedError } from '@plur-ai/core'
 import { ExtensionRefusedError, heldBy } from '@plur-ai/core'
 import { changeWarnings, learnContextContent, refusalError } from '@plur-ai/core'
 import { enterpriseRecoveryHint } from '@plur-ai/core'
@@ -962,6 +962,8 @@ export interface FolderScopeContext {
   admitted?(): { scope: string | null; key: string; roots?: Array<{ root: string; scope: string | null }> } | null
 }
 
+const BLANK_SCOPE = 'scope must be a non-empty string. Leave it out to save to the default. Nothing was saved.'
+
 class RootsDisagreeError extends Error {
   readonly refusal: { saved: false; refused: 'roots-disagree'; choices: string[]; message: string }
   constructor(roots: Array<{ root: string; scope: string | null }>) {
@@ -1091,6 +1093,7 @@ function _knownSession(id: string, plur: Plur, viaServer: boolean): boolean {
  *   FolderScopeContext the session alone decides, and an id core has no registration for is no session.
  */
 async function _writeSession(args: Record<string, unknown>, plur: Plur, base?: string | undefined, read = false, explicitDestinations = false): Promise<string> {
+  if (!read && typeof args.scope === 'string' && args.scope.trim() === '') throw new Error(BLANK_SCOPE)
   // An explicit id past its TTL resolves to nothing: expire it, and clear its
   // registration, before resolving.
   _cleanExpiredSessions(plur)
@@ -1104,9 +1107,12 @@ async function _writeSession(args: Record<string, unknown>, plur: Plur, base?: s
   const session = chosen !== undefined && _knownSession(chosen, plur, true) ? chosen : NO_SESSION
   let ws: Awaited<ReturnType<FolderScopeContext['resolve']>> = null
   try { ws = read && ctx.admitted ? ctx.admitted() : await ctx.resolve() } catch { ws = null }
-  if (!read && args.scope === undefined && !explicitDestinations && ws?.roots) throw new RootsDisagreeError(ws.roots)
+  const record = session !== NO_SESSION ? _sessionTelemetry.get(session) : undefined
+  // A default the caller chose for this session is a destination too, while it holds.
+  const chose = record !== undefined && (record.scope_adjusted === true
+    || (record.default_scope_source === 'caller' && ws !== null && record.workspace_key === ws.key && record.workspace_scope === ws.scope))
+  if (!read && args.scope === undefined && !explicitDestinations && !chose && ws?.roots) throw new RootsDisagreeError(ws.roots)
   if (session !== NO_SESSION) {
-    const record = _sessionTelemetry.get(session)
     const own = plur.getSessionScope({ session })
     if (record?.scope_adjusted) return session
     // A start default holds while the workspace is the one the session
@@ -2093,7 +2099,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // for the whole call, the .plur.yaml domain is the default when an
         // item names none, and an explicit value wins.
         let batchSession: string
-        try { batchSession = await _writeSession({ ...args, scope: undefined }, plur, undefined, false, raw.every(e => typeof e.scope === 'string' && e.scope.length > 0)) }
+        try { batchSession = await _writeSession({ ...args, scope: undefined }, plur, undefined, false, raw.every(e => typeof e.scope === 'string' && e.scope.trim() !== '')) }
         catch (err) { if (err instanceof RootsDisagreeError) return err.refusal; throw err }
         const projectDomain = readTrustedProjectConfig(plur).domain ?? undefined
         // The write gate per item, as in plur_learn: the repairs are reported
@@ -2105,6 +2111,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           statement: (() => {
             const admission = plur.admitWrite({ operation: 'learn', caller: 'plur_learn_batch', statement: e.statement, toolSupplied: true })
             if (!admission.ok) { gateRefused.set(i, admission.reason); return String(e.statement ?? '') }
+            if (typeof e.scope === 'string' && e.scope.trim() === '') gateRefused.set(i, BLANK_SCOPE)
             for (const w of changeWarnings(admission.changes, admission.statement)) gateWarnings.push(`engrams[${i}]: ${w}`)
             return admission.statement!
           })(),
@@ -2138,9 +2145,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // several times. Each admitted pinned item's estimated cost is
         // subtracted as the batch is walked; a refused item is a per-item
         // failure, the rest of the batch is still written.
-        const gateFailures: Array<{ index: number; statement: string; error: string }> = [...gateRefused].map(([index, error]) => ({
-          index, statement: items[index].statement.slice(0, 80), error,
-        }))
+        // A refused save is named by its position: its text can hold the credential it was refused for.
+        const gateFailures: Array<{ index: number; statement?: string; error: string }> = [...gateRefused].map(([index, error]) => ({ index, error }))
         let admitted: number[] = items.map((_, i) => i).filter(i => !gateRefused.has(i))
         // Overhaul D2: only a pin this caller may make costs quota; a denied
         // one fails in core per item, a requested one is stored unpinned.
@@ -2180,7 +2186,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           ...r, input_index: r.input_index !== undefined ? admitted[r.input_index] : undefined,
         }))
         const failures = [
-          ...batchOut.failures.map(f => ({ ...f, index: admitted[f.index] ?? f.index })),
+          ...batchOut.failures.map(({ statement, refused, ...f }) => ({ ...f, ...(refused ? {} : { statement }), index: admitted[f.index] ?? f.index })),
           ...gateFailures,
         ].sort((a, b) => a.index - b.index)
         const stats = { ...batchOut.stats, failed: (batchOut.stats.failed ?? 0) + gateFailures.length }
@@ -2397,10 +2403,11 @@ function getAllToolDefinitions(): ToolDefinition[] {
             enum: ['positive', 'negative', 'neutral'],
             description: 'Feedback signal (single mode)',
           },
-          scope: {
+          store: {
             type: 'string',
-            description: 'Store scope to target directly, e.g. "primary" for the local store or a remote scope like "group:plur/plur-ai/engineering". Required when the same engram ID exists in multiple stores.',
+            description: 'Which store holds it: "primary" for the local store, or a remote scope like "group:plur/plur-ai/engineering". Required when the same engram ID exists in multiple stores. In batch mode, for every signal without its own.',
           },
+          scope: { type: 'string', description: 'Older name for store.' },
           payload: { description: 'What else is known about the outcome, for installed extensions: any JSON up to 8 KB (single mode).' },
           hints: HINTS_INPUT,
           injection_id: { type: 'string', description: 'The injection_id of the plur_recall or plur_inject reply this rating is about (optional; in batch mode, for every signal without its own).' },
@@ -2411,7 +2418,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
               properties: {
                 id: { type: 'string', description: 'Engram ID' },
                 signal: { type: 'string', enum: ['positive', 'negative', 'neutral'] },
-                scope: { type: 'string', description: 'Store scope to target directly (optional, same semantics as top-level scope).' },
+                store: { type: 'string', description: 'Which store holds it (optional).' },
+                scope: { type: 'string', description: 'Older name for store.' },
                 injection_id: { type: 'string', description: 'The injection this rating is about (optional).' },
               },
               required: ['id', 'signal'],
@@ -2425,9 +2433,10 @@ function getAllToolDefinitions(): ToolDefinition[] {
         if (args.signals && Array.isArray(args.signals)) {
           const results: Array<{ id: string; signal: string; success: boolean; error?: string }> = []
           const summary = { positive: 0, negative: 0, neutral: 0 }
-          for (const { id, signal, scope, injection_id = args.injection_id as string | undefined } of args.signals as Array<{ id: string; signal: 'positive' | 'negative' | 'neutral'; scope?: string; injection_id?: string }>) {
+          for (const { id, signal, injection_id = args.injection_id as string | undefined, ...own } of args.signals as Array<{ id: string; signal: 'positive' | 'negative' | 'neutral'; store?: string; scope?: string; injection_id?: string }>) {
             try {
-              await plur.feedback(id, signal, scope, injection_id ? { injectionId: injection_id } : undefined)
+              const store = namedStore(own, 'plur_feedback') ?? namedStore(args, 'plur_feedback')
+              await plur.feedback(id, signal, { ...(store !== undefined ? { store } : {}), ...(injection_id ? { injectionId: injection_id } : {}) })
               results.push({ id, signal, success: true })
               summary[signal]++
             } catch (err: any) {
@@ -2438,8 +2447,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         }
         // Single mode
         try {
-          const { warnings } = await plur.feedback(args.id as string, args.signal as 'positive' | 'negative' | 'neutral', args.scope as string | undefined,
-            { ...(args.injection_id ? { injectionId: args.injection_id as string } : {}), ...(args.payload !== undefined ? { payload: args.payload } : {}), ...hintsOf(args) })
+          const { warnings } = await plur.feedback(args.id as string, args.signal as 'positive' | 'negative' | 'neutral',
+            { store: namedStore(args, 'plur_feedback'), ...(args.injection_id ? { injectionId: args.injection_id as string } : {}), ...(args.payload !== undefined ? { payload: args.payload } : {}), ...hintsOf(args) })
           return { success: true, id: args.id, signal: args.signal, ...(warnings.length > 0 ? { warnings } : {}) }
         } catch (err: any) {
           if (err.message?.includes('readonly store')) {
@@ -2563,7 +2572,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             type: 'string',
             description: 'Why this is being retired. Recorded in the history log and on the engram. Say what changed, not just that something did.',
           },
-          scope: { type: 'string', description: 'Which store holds it. Ids are minted per store, so one id can name several unrelated engrams. Pass "primary" to stay on disk — the local primary store and any local secondary stores, never a remote — or a remote scope (e.g. "group:plur/plur-ai/engineering") to target that server. A scope matching no configured store is rejected, not guessed at. Omit it and an id resolving in two places is refused.' },
+          scope: { type: 'string', description: 'Older name for store.' },
+          store: { type: 'string', description: 'Which store holds it. Ids are minted per store, so one id can name several unrelated engrams. Pass "primary" to stay on disk — the local primary store and any local secondary stores, never a remote — or a remote scope (e.g. "group:plur/plur-ai/engineering") to target that server. A scope matching no configured store is rejected, not guessed at. Omit it and an id resolving in two places is refused.' },
         },
       },
       handler: async (args, plur) => {
@@ -2579,7 +2589,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           return { success: result.failed.length === 0, forgotten: result.forgotten, ...(result.failed.length > 0 ? { failed: result.failed } : {}), suppression: result.suppression, message: result.effect }
         }
         if (args.id) {
-          const scope = args.scope as string | undefined
+          const scope = namedStore(args, 'plur_forget')
           // rowForChange resolves first-match-wins across stores, so on a colliding
           // id it can return — and then report as retired — an engram that is
           // not the one forget() acts on. With an explicit scope, let
@@ -4749,12 +4759,13 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
         let engrams_created = 0
         const engram_results: Array<{ index: number; id: string; scope: string; delivery: string; destination: string; decision?: 'REINFORCE' }> = []
-        const engrams_failed: Array<{ index: number; statement: string; error: string }> = []
+        // A refused save is named by its position: its text can hold the credential it was refused for.
+        const engrams_failed: Array<{ index: number; statement?: string; error: string }> = []
         const unsaved: Array<{ index: number; statement: string } & RootsDisagreeError['refusal']> = []
         for (let i = 0; i < items.length; i++) {
           const { statement, type, scope, visibility, refused } = items[i]
           if (refused !== undefined) {
-            engrams_failed.push({ index: i, statement: statement.slice(0, 80), error: refused })
+            engrams_failed.push({ index: i, error: refused })
             continue
           }
           try {
@@ -4784,7 +4795,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
             engrams_created++
           } catch (err) {
             if (err instanceof RootsDisagreeError) { unsaved.push({ index: i, statement, ...err.refusal }); continue }
-            engrams_failed.push({ index: i, statement: statement.slice(0, 80), error: (err as Error).message })
+            engrams_failed.push({ index: i, ...(err instanceof WriteRefusedError ? {} : { statement: statement.slice(0, 80) }), error: (err as Error).message })
           }
         }
 

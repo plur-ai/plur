@@ -13,7 +13,7 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
     ["recall <query>", "Search engrams"],
     ["inject <task>", "Get relevant engrams for a task"],
     ["list", "List all engrams"],
-    ["forget <id>", "Retire an engram [--scope <scope>] (target one store)"],
+    ["forget <id>", "Retire an engram [--store <store>] (target one store)"],
     ["restore [--list|--yes]", "Inspect or restore a daily store snapshot"],
     ["ingest <content>", "Extract and save engrams from content"],
     ["import", "Import memories from another system", "--from <generic|gp-engram|mem0> --file <input-file>", "[--dry-run] [--scope <s>] [--mapping <f>]"],

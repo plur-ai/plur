@@ -270,6 +270,8 @@ export interface LearnBatchFailure {
   index: number
   statement: string
   error: string
+  /** Set when the write gate refused it: why. The statement can then hold what it was refused for. */
+  refused?: string
 }
 
 export interface LearnBatchResult {

@@ -46,6 +46,18 @@ describe('plur feedback', () => {
     expect(() => run(`feedback ${id} positive --injection-id nonsense`)).toThrow()
   }, 30_000)
 
+  it('takes a store, and an automatic rating leaves the commitment as it is', () => {
+    const id = learn('always use TypeScript')
+    const commitment = () => JSON.parse(run('list')).engrams.find((e: { id: string }) => e.id === id).commitment
+    const before = commitment()
+    for (let i = 0; i < 3; i++) run(`feedback ${id} positive --source auto`)
+    run(`feedback --batch '[{"id":"${id}","signal":"positive"}]' --source auto --store primary`)
+    expect(commitment()).toBe(before)
+    expect(JSON.parse(run(`feedback ${id} positive --store primary`))).toMatchObject({ status: 'recorded', scope: 'primary' })
+    expect(() => run(`feedback ${id} positive --source other`)).toThrow()
+    expect(() => run(`feedback ${id} positive --store primary --scope group:x`)).toThrow()
+  }, 60_000)
+
   it('records negative feedback', async () => {
     const id = await learn('always use JavaScript')
     const output = JSON.parse(run(`feedback ${id} negative`))
