@@ -23,7 +23,6 @@ import { recordLastWritten } from './backup.js'
 import { engramStoreEntries, recordIdRenames, SYNC_HELD_RENAME_REASON } from './engrams.js'
 import { knownExtensionNames, withoutExtensionSlots } from './extensions/slots.js'
 import { recordStoreSync, storeRecordMap } from './history.js'
-import { waitingRows } from './outbox-store.js'
 import { isPlainObject } from './plain-object.js'
 import { hasRestrictedReaders } from './readers.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
@@ -639,6 +638,8 @@ export interface SyncOptions {
   freshHistory?: boolean
   /** Take this user's session notes, which versions before 0.25 sent, out of a shared repository. They stay on this machine. */
   removeNotes?: boolean
+  /** Is this memory in the queue for a team server (outbox-store.ts)? Given by the caller: that module builds on this one. */
+  waiting?: StoreRules['waiting']
   /** Take over a remote that has a history of its own: `true`, or a folder that already holds that history. */
   join?: boolean | string
 }
@@ -734,7 +735,7 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
       notes ??= new Set(base === null || tip === null ? [] : gitRaw(['log', '--format=%B', `${base}..${tip}`], root).split('\n').filter(l => l.startsWith(REMOVED)).map(l => l.slice(REMOVED.length).trim()))
       return notes.has(String(idOf(row))) || removedHere(row) !== null
     }
-    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, removedHere, waiting: waitingRows(join(root, 'engrams.yaml')), bare: row => row, remote: origin !== null, removedThere, noteByMe: noteAuthor(root, [base, tip]), removeNotes: options.removeNotes === true }, before, theirs)
+    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, removedHere, waiting: options.waiting ?? (() => false), bare: row => row, remote: origin !== null, removedThere, noteByMe: noteAuthor(root, [base, tip]), removeNotes: options.removeNotes === true }, before, theirs)
 
     // What a personal remote gets on top of its own history is this machine's; a shared one gets no local history.
     const ahead = head !== null && tip !== null && tip !== head && !contains(root, tip, head)

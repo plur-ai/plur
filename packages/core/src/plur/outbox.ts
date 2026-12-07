@@ -11,7 +11,7 @@ import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { classifyOutboxFailure, credentialChanged, NEEDS_ACTION_RETRY_MS, OUTBOX_CLAIM_ERROR_PREFIX, recordedFailureKind, summarizeOutbox, type OutboxState, type OutboxSummary } from '../outbox-health.js'
 import { orderBySupersedes } from '../outbox-order.js'
-import { outboxFileProblem } from '../outbox-store.js'
+import { outboxFileProblem, waitingRows } from '../outbox-store.js'
 import {
   addressCorrected, correctAlso, correctsDelivered, freezeBody, frozenBody, hasOpenSends, holdsMarkedRow, markSend, openSends, recordAttempt, removalIds,
   reviseWrite, sameServer, sameServerCorrected, sendsSameBody, settleRemoval, textHash, unmarkSend, withdrawHeld, withdrawUnheard, withoutContent,
@@ -563,7 +563,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       return withLock(this.paths.tensions, () =>
         withLock(this.paths.episodes, () =>
           withLock(this.paths.candidates, () => {
-            const synced = gitSync(this.paths.root, remote, { remoteType, freshHistory: options?.freshHistory, removeNotes: options?.removeNotes, join: history?.dir ?? options?.join })
+            const synced = gitSync(this.paths.root, remote, { remoteType, freshHistory: options?.freshHistory, removeNotes: options?.removeNotes, waiting: waitingRows(this.paths.engrams), join: history?.dir ?? options?.join })
             // Another machine's records can quote what was forgotten here.
             if (this._primaryStore.kind === 'yaml') {
               try { dropForgottenQuotesLocked(this.paths.root) } catch (err) { logger.warning(`[plur] sync: the contradiction records may still quote forgotten memories: ${(err as Error).message}`) }
