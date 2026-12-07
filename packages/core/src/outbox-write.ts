@@ -97,13 +97,13 @@ export function sameServer(a: string, b: string): boolean {
   return normalizeEndpointUrl(a) === normalizeEndpointUrl(b)
 }
 
-/** The same server, also after its url was corrected from http to https. */
+/** The same server, also after its url was corrected from http to https. Another port is another server. */
 export function sameServerCorrected(before: string, now: string): boolean {
   if (sameServer(before, now)) return true
   try {
     const a = new URL(normalizeEndpointUrl(before))
     const b = new URL(normalizeEndpointUrl(now))
-    return a.protocol === 'http:' && b.protocol === 'https:' && a.hostname === b.hostname && a.pathname === b.pathname
+    return a.protocol === 'http:' && b.protocol === 'https:' && a.hostname === b.hostname && a.port === b.port && a.pathname === b.pathname && a.search === b.search
   } catch { return false }
 }
 

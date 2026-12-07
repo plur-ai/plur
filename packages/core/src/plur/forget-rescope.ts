@@ -1,6 +1,6 @@
 import { namedStore, pushedContentSignature, type StoreOption } from './feedback-pin.js'
 import { staysHere, type Stays } from '../may-leave.js'
-import { editMoves, endMove, forgetMove, readMoves, removeSent, touchMoves, type MoveSend } from '../move-record.js'
+import { editMoves, endMove, forgetMove, holdsMove, readMoves, removeSent, touchMoves, type MoveSend } from '../move-record.js'
 import { addRemoval, removalOf, sameServer, textHash, withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { heldBy } from './write-pass.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
@@ -767,7 +767,10 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const sends = new Map<string, MoveSend & { again?: boolean }>()
     const rows = (await this._loadCached(this.paths.engrams)).filter(e => ids.includes(e.id) && e.status !== 'retired' && e.scope !== target)
     const replaced = new Map<string, MoveSend[]>()
-    if (rows.length > 0) editMoves(this.paths.root, moves => {
+    const record = (edit: Parameters<typeof editMoves>[1]): void => {
+      try { editMoves(this.paths.root, edit) } catch (err) { throw new Error(`Nothing was sent: the move could not be recorded. ${(err as Error).message}`) }
+    }
+    if (rows.length > 0) record(moves => {
       for (const row of rows) {
         const stays = staysHere(row)
         if (stays && !(opts.includePrivate && stays.why === 'private')) continue
@@ -1026,7 +1029,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
             id, sent: true,
             // Withdrawn while the request was under way: a removal settled then proves nothing.
             change: row => {
-              if ((readMoves(this.paths.root)[id] ?? []).some(m => m.key === send.key)) return false
+              if (holdsMove(this.paths.root, id, send.key)) return false
               removeSent(row, [send], this._now().toISOString())
               return true
             },
