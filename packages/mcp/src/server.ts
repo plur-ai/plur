@@ -18,35 +18,6 @@ export function serverPidPath(baseDir?: string): string {
   return join(baseDir ?? join(homedir(), '.plur'), 'server.pid')
 }
 
-export interface EnterpriseToken {
-  url: string
-  token: string
-  username?: string
-}
-
-export function readEnterpriseToken(baseDir?: string): EnterpriseToken | undefined {
-  const configPath = join(baseDir ?? join(homedir(), '.plur'), 'config.json')
-  if (!existsSync(configPath)) return undefined
-  try {
-    const cfg = JSON.parse(readFileSync(configPath, 'utf8'))
-    const ent = cfg?.enterprise
-    if (!ent || typeof ent.url !== 'string' || typeof ent.token !== 'string') return undefined
-    return { url: ent.url, token: ent.token, username: ent.username }
-  } catch {
-    return undefined
-  }
-}
-
-let _pendingReload = false
-
-export function isPendingReload(): boolean {
-  return _pendingReload
-}
-
-export function clearPendingReload(): void {
-  _pendingReload = false
-}
-
 // Used by the plugin listed in Claude's directory, whose review rejects text
 // that tells Claude how to behave: it says what the tools do and leaves the
 // decision to save or recall with the person.
