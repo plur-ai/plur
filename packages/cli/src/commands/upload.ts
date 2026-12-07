@@ -66,6 +66,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const scope = candidates.find(row => row.id === result.id)!.scope
     const destination = result.outcome === 'held_for_review' ? `received by ${scope} — held for review, not active yet`
       : result.outcome === 'already_waiting_for_review' ? `already waiting for review in ${scope} — nothing new was added`
+      : result.outcome === 'failed' && result.error?.startsWith('Not sent: ') ? result.error
       : result.outcome === 'failed' ? 'upload not confirmed — inspect the outbox before retrying'
       : result.outcome === 'skipped_private' ? 'kept on this machine — marked private'
       : formatSaveDestination({ scope, shared: true,

@@ -137,3 +137,56 @@ it.skipIf(process.platform === 'win32').each(['cannot be created', 'is a file'])
   const s = await p.learn('A fact saved without history', { scope: 'global' })
   expect(active()).toMatchObject([{ id: s.id }])
 })
+
+describe('content a team server is not sent', () => {
+  const body = 'When: a deploy fails. Do: roll back first.'
+  const full = { rationale: 'a reason', tags: ['ops'], domain: 'ops.deploy', structured_data: { body, kind: 'rule' } }
+
+  it('a move does not retire the only copy, and names the parts', async () => {
+    const s = await plur.learn('Roll back first', { scope: 'global', ...full } as never)
+    for (const opts of [{ dry_run: true }, {}]) {
+      const { results: [r] } = await plur.rescope(s.id, TEAM, opts)
+      expect(r.status).toBe('error')
+      expect(r.error).toMatch(/body, kind/)
+    }
+    expect(posts()).toEqual([])
+    expect(active()).toMatchObject([{ id: s.id, structured_data: { body } }])
+    // With the original kept, nothing is lost.
+    expect((await plur.rescope(s.id, TEAM, { keep_local: true })).results[0].status).toBe('rescoped')
+    expect(active()).toMatchObject([{ id: s.id, structured_data: { body } }])
+  })
+
+  it('nor does an upload', async () => {
+    config({ scope: 'group:other' })
+    const s = await open().learn('Roll back first', { scope: TEAM, ...full } as never)
+    config()
+    const { results: [r] } = await open().uploadLocal([s.id])
+    expect(r).toMatchObject({ outcome: 'failed', error: expect.stringMatching(/^Not sent: .*body, kind/) })
+    expect(posts()).toEqual([])
+    expect(active()).toMatchObject([{ id: s.id, structured_data: { body } }])
+  })
+
+  it('a body added while a move is on the wire stays', async () => {
+    const s = await plur.learn('Roll back first', { scope: 'global' })
+    stub.appendHook = async () => { await edit(s.id, { structured_data: { body } }) }
+    expect((await plur.rescope(s.id, TEAM)).results[0].status).toBe('error')
+    expect(active()).toMatchObject([{ id: s.id, structured_data: { body } }])
+  })
+
+  it.each(['sent', 'queued'])('a direct team save (%s) says so in its answer', async how => {
+    if (how === 'queued') stub.appendErrorResponse = { status: 503, body: 'down' }
+    const s = await plur.learnRouted('Roll back first', { scope: TEAM, ...full } as never)
+    expect(plur.deliveryOf(s, TEAM).warning).toMatch(/body, kind/)
+    expect(plur.deliveryOf(await plur.learnRouted('Nothing more to say', { scope: TEAM, rationale: 'r' }), TEAM).warning).toBeUndefined()
+  })
+
+  it('an ordinary memory, pinned, dated, rated and linked, moves as before', async () => {
+    const other = await plur.learn('Another fact', { scope: 'global' })
+    const s = await plur.learn('Deploys need a canary', {
+      scope: 'global', rationale: 'r', tags: ['a'], domain: 'x.y', memory_class: 'procedural', valid_until: '2099-01-01', related: [other.id],
+      measured_under: { hardware: 'h' }, knowledge_anchors: [{ path: 'a.md' }], dual_coding: { example: 'e' }, pinned: true, session_episode_id: 'ep', session_id: 's', license: 'cc0-1.0',
+    } as never)
+    await plur.feedback(s.id, 'positive')
+    expect((await plur.rescope(s.id, TEAM)).results[0]).toMatchObject({ status: 'rescoped' })
+  })
+})

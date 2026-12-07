@@ -1,3 +1,4 @@
+import { unsentContent } from '../unsent-content.js'
 import { staysHere } from '../may-leave.js'
 import { closestByWords } from '../fts.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
@@ -993,6 +994,13 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
 
   deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; explained?: true; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; server_id?: string; held_for_review?: true } {
     const delivered = this._deliveryDetails(engram, requestedScope)
+    // Only the server's copy remains once it is delivered: say what that one lacks.
+    if (delivered.delivery !== 'local' || (engram as any).structured_data?._awaitsReview) {
+      const parts = unsentContent(this._withoutExtensionSlots(engram))
+      if (parts.length > 0) {
+        delivered.warning = [delivered.warning, `A team server does not take this part of the memory, so it is not kept: ${parts.join(', ')}. Put what matters in the statement or the rationale.`].filter(Boolean).join(' ')
+      }
+    }
     const target = resolveScopeTarget(engram.scope, this.config.stores ?? [])
     const ctx = Plur._lockBinding.getStore()
     const git = requestedScope !== undefined ? null
