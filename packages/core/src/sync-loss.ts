@@ -10,7 +10,7 @@ import { atomicWrite } from './atomic-write.js'
 import { computeContentHash } from './content-hash.js'
 import { resolveDuplicateIds, type IdRename } from './engrams.js'
 
-type Row = { id?: unknown; statement?: unknown; created_at?: unknown; status?: unknown; structured_data?: { _outbox?: unknown } } | null
+type Row = { id?: unknown; statement?: unknown; created_at?: unknown; status?: unknown; structured_data?: { _outbox?: unknown; _rescoped?: unknown } } | null
 
 export const idOf = (r: unknown): string | undefined => {
   const id = (r as Row)?.id
@@ -61,20 +61,36 @@ export function assertNoUnrecordedLoss(root: string, gone: readonly unknown[], s
   )
 }
 
-/** Was this memory compacted away here? An id can be given out again, so the event has to be about the same memory. */
-export function compactedRows(root: string): (row: unknown) => boolean {
-  type Removed = { content_hash?: string; created_at?: string; at: string }
+/** Retired by a move to another store, not by a forget. */
+export function isMovedAway(row: unknown): boolean {
+  const r = row as Row
+  return r?.status === 'retired' && typeof (r.structured_data?._rescoped as { to_id?: unknown } | undefined)?.to_id === 'string'
+}
+
+/**
+ * Is it on record that this machine removed the memory: forgotten and
+ * compacted, or moved (delivered to a server)? An id can be given out again,
+ * so the event has to be about the same memory.
+ */
+export function removedRows(root: string): (row: unknown) => 'forgotten' | 'moved' | null {
+  type Removed = { content_hash?: string; created_at?: string; moved?: boolean; at: string }
   let byId: Map<string, Removed[]> | undefined
   const load = (): Map<string, Removed[]> => {
     const out = new Map<string, Removed[]>()
     const dir = join(root, 'history')
     for (const name of existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.jsonl')) : []) {
       for (const line of readFileSync(join(dir, name), 'utf8').split('\n')) {
-        if (!line.includes('"store_compacted"')) continue
+        const delivered = line.includes('"outbox_flush":true') && line.includes('"left"')
+        if (!delivered && !line.includes('"store_compacted"')) continue
         try {
+          if (delivered) {
+            const e = JSON.parse(line) as { engram_id: string; timestamp: string; data: { left?: Removed } }
+            if (e.data.left) out.set(e.engram_id, [...(out.get(e.engram_id) ?? []), { ...e.data.left, moved: true, at: e.timestamp }])
+            continue
+          }
           const { data, timestamp } = JSON.parse(line) as { timestamp: string; data: { engram_ids: string[]; removed?: Array<{ id: string } & Omit<Removed, 'at'>> } }
           const details = new Map((data.removed ?? []).map(r => [r.id, r] as const))
-          for (const id of data.engram_ids) out.set(id, [...(out.get(id) ?? []), { content_hash: details.get(id)?.content_hash, created_at: details.get(id)?.created_at, at: timestamp }])
+          for (const id of data.engram_ids) out.set(id, [...(out.get(id) ?? []), { content_hash: details.get(id)?.content_hash, created_at: details.get(id)?.created_at, moved: details.get(id)?.moved, at: timestamp }])
         } catch { /* a torn line */ }
       }
     }
@@ -82,9 +98,10 @@ export function compactedRows(root: string): (row: unknown) => boolean {
   }
   return row => {
     const r = row as Row
-    return ((byId ??= load()).get(String(r?.id)) ?? []).some(c => {
+    const found = ((byId ??= load()).get(String(r?.id)) ?? []).filter(c => {
       if (c.content_hash === undefined && c.created_at === undefined) return typeof r?.created_at !== 'string' || r.created_at <= c.at
       return (c.created_at !== undefined && c.created_at === r?.created_at) || (typeof r?.statement === 'string' && c.content_hash === computeContentHash(r.statement))
     })
+    return found.length === 0 ? null : found.some(c => !c.moved) ? 'forgotten' : 'moved'
   }
 }

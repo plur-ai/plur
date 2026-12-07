@@ -30,6 +30,7 @@ import type { Engram } from '../schemas/engram.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
 import { DRAFT_CAPABILITY, normalizeEndpointUrl, safeOrigin } from '../store/remote-store.js'
 import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
+import { computeContentHash } from '../content-hash.js'
 import { withLock } from '../file-lock.js'
 import { fetchHistory } from '../sync-join.js'
 import { assertOwnRemoteType, getSyncStatus, sync as gitSync, syncRemote, type SyncRemoteType, type SyncResult, type SyncStatus } from '../sync.js'
@@ -1596,7 +1597,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
           event: 'engram_created',
           engram_id: engram.id,
           timestamp: this._now().toISOString(),
-          data: { routed_to: 'remote', outbox_flush: true, scope: engram.scope },
+          // `left`: the row leaves the store, and sync takes that for a recorded removal of this memory.
+          data: { routed_to: 'remote', outbox_flush: true, scope: engram.scope, left: { content_hash: computeContentHash(engram.statement), ...(engram.created_at ? { created_at: engram.created_at } : {}) } },
         })
         this._countHeldSent(engram)
       } catch (err) {

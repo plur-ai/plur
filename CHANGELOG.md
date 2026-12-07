@@ -85,6 +85,8 @@ happened when two machines had both saved memories before syncing.
 - **A store that 0.24 left in the middle of a sync** keeps everything saved since.
 - **Sync uses only the git repository in the store folder**, also when it runs from
   a git hook or the folder above is under git.
+- **A memory waiting for a team server is not a lost one.** Your other machines
+  keep their copy until the server has it.
 - **An unreadable store on the remote is refused**, not taken over. A remote that
   cannot be reached is reported, not called "in sync".
 
@@ -169,7 +171,8 @@ happened when two machines had both saved memories before syncing.
 - **A shared repository cannot replace a memory that is only on your machine.**
   Links and contradictions that arrive from it apply to memories in it.
 - **Only the author takes a memory out of a shared repository** by marking it
-  private, a draft or for named readers. Forgetting still takes it out for everyone.
+  private, a draft or for named readers, or by moving it to a
+  server. Forgetting still takes it out for everyone.
 - **A forgotten memory's text** is no longer returned by any read, and leaves more
   of PLUR's files. Commits already in your git repository keep it (#1942).
 - **A pack without an integrity file is refused;** `--force` installs it. Installs

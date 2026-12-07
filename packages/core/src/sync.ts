@@ -23,6 +23,7 @@ import { recordLastWritten } from './backup.js'
 import { engramStoreEntries, recordIdRenames, SYNC_HELD_RENAME_REASON } from './engrams.js'
 import { knownExtensionNames, withoutExtensionSlots } from './extensions/slots.js'
 import { recordStoreSync, storeRecordMap } from './history.js'
+import { waitingRows } from './outbox-store.js'
 import { isPlainObject } from './plain-object.js'
 import { hasRestrictedReaders } from './readers.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
@@ -31,7 +32,7 @@ import { assertLocksHeld, LockLostError } from './store/async-lock.js'
 import { assertOwnRepository, git, gitEnv, gitRaw, gitSafe, isGitRepo, repositoryProblem, storeGitEnv } from './sync-git.js'
 import { repairOldSync } from './sync-interrupted.js'
 import { keepBeforeJoin, remoteBranch, SyncJoinNeededError } from './sync-join.js'
-import { assertNoUnrecordedLoss, compactedRows, idOf } from './sync-loss.js'
+import { assertNoUnrecordedLoss, idOf, removedRows } from './sync-loss.js'
 import { mergeValue, same } from './sync-merge.js'
 import { mergeNotes, noteAuthor, NOTES_FILE, notesNotice } from './sync-notes.js'
 import { authorCheck } from './sync-shared.js'
@@ -421,7 +422,7 @@ function makePlan(root: string, rules: StoreRules & { remote: boolean; removedTh
     plan.repo.set('engrams.yaml', textFor(store.repo, rules.shared ? v.theirs.top : top, [{ text: v.t, ...v.theirs }, { text: live, rows: store.live, top }]))
   }
 
-  const pushed = new Set(store.live.filter(rules.keep).map(r => String(idOf(r))))
+  const pushed = new Set([...store.live.filter(rules.keep).map(r => String(idOf(r))), ...store.waiting])
   for (const file of SIBLING_STRIP_FILES) {
     const f = versions(file)
     if (f.l === null && f.t === null) continue
@@ -703,7 +704,7 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
   const remoteType: SyncRemoteType = shared ? 'shared' : 'personal'
   const origin = syncRemote(root)
   const keep = pushKeep(remoteType)
-  const compacted = compactedRows(root)
+  const removedHere = removedRows(root)
   const author = authorCheck(root)
   const branch = branchOf(root)
   dropStaleLocks(root, branch)
@@ -731,9 +732,9 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
     let notes: Set<string> | undefined
     const removedThere = (row: unknown): boolean => {
       notes ??= new Set(base === null || tip === null ? [] : gitRaw(['log', '--format=%B', `${base}..${tip}`], root).split('\n').filter(l => l.startsWith(REMOVED)).map(l => l.slice(REMOVED.length).trim()))
-      return notes.has(String(idOf(row))) || compacted(row)
+      return notes.has(String(idOf(row))) || removedHere(row) !== null
     }
-    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, compacted, bare: row => row, remote: origin !== null, removedThere, noteByMe: noteAuthor(root, [base, tip]), removeNotes: options.removeNotes === true }, before, theirs)
+    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, removedHere, waiting: waitingRows(join(root, 'engrams.yaml')), bare: row => row, remote: origin !== null, removedThere, noteByMe: noteAuthor(root, [base, tip]), removeNotes: options.removeNotes === true }, before, theirs)
 
     // What a personal remote gets on top of its own history is this machine's; a shared one gets no local history.
     const ahead = head !== null && tip !== null && tip !== head && !contains(root, tip, head)

@@ -11,7 +11,7 @@
  */
 import { ENGRAM_ID_TOKEN, freshDuplicateId, renameEngramIdRefs, sameEngramContent, type IdRename } from './engrams.js'
 import { mergeRecordLists, mergeReview, mergeValue, onePerReviewPair, renameSiblingClashes, same } from './sync-merge.js'
-import { idOf, isOther, withUniqueIds } from './sync-loss.js'
+import { idOf, isMovedAway, isOther, withUniqueIds } from './sync-loss.js'
 import { asReceived, withLinksInside } from './sync-shared.js'
 
 export interface Versions { base: unknown[]; live: unknown[]; theirs: unknown[] }
@@ -24,8 +24,10 @@ export interface StoreRules {
   mine(row: unknown): boolean
   /** Was it saved on this machine? */
   savedHere(row: unknown): boolean
-  /** Is it on record that this machine removed it? */
-  compacted(row: unknown): boolean
+  /** Is it on record that this machine removed it, and how? */
+  removedHere(row: unknown): 'forgotten' | 'moved' | null
+  /** Is it waiting in this machine's queue for a team server? It has left engrams.yaml, and is not gone. */
+  waiting(row: unknown): boolean
   /** The row without what extensions keep on it (a shared remote). */
   bare(row: unknown): unknown
 }
@@ -45,7 +47,13 @@ export interface StoreMerge {
   /** Ids of the remote's and the base's rows that are used here. */
   acceptedTheirs: Set<string>
   acceptedBase: Set<string>
+  /** Ids that wait in the queue for a team server; the repository keeps them. */
+  waiting: Set<string>
 }
+
+type Row = Record<string, unknown>
+/** What decides whether a waiting memory may still be sent. */
+const DELIVERY = ['status', 'scope', 'visibility', 'readers']
 
 const byId = (rows: readonly unknown[]): Map<string, unknown> => new Map(rows.flatMap(r => { const id = idOf(r); return id === undefined ? [] : [[id, r] as const] }))
 
@@ -115,7 +123,7 @@ export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
   const project = (row: unknown): unknown => shared ? withLinksInside(rules.bare(row), inside) : row
   const out: StoreMerge = {
     live: [], repo: [], split: [...unique.renames, ...theirs.renames], goneHere: [], goneThere: [], removed: new Set(),
-    renames: [...map].map(([from, to]) => ({ from, to })), acceptedTheirs: new Set(t_.keys()), acceptedBase: new Set(b_.keys()),
+    renames: [...map].map(([from, to]) => ({ from, to })), acceptedTheirs: new Set(t_.keys()), acceptedBase: new Set(b_.keys()), waiting: new Set(),
   }
   const here = (row: unknown) => { if (row !== undefined) out.live.push(row) }
   const there = (row: unknown) => { out.repo.push(row) }
@@ -123,9 +131,18 @@ export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
   for (const id of new Set([...T.keys(), ...L.keys()])) {
     const l = L.get(id), b = b_.get(id), raw = T.get(id), t = t_.get(id)
     if (l === undefined) {
+      const removed = b === undefined ? null : rules.removedHere(b)
       // Also when the id went to another memory: what was removed here is the one before it.
       if (b === undefined || t === undefined || isOther(b, t)) { here(t); there(raw) }
-      else if (rules.compacted(b)) out.removed.add(id)
+      else if (rules.waiting(b)) {
+        there(raw)
+        out.waiting.add(id)
+        // Forgotten or marked on another machine: the queue reads that from the row here, and does not send it.
+        if (DELIVERY.some(k => !same((b as Row)[k], (t as Row)[k]))) here(t)
+      } else if (removed === 'moved' && (b as Row).statement !== (t as Row).statement) { here(t); there(raw) }
+      // Somebody else's memory that was moved from here: away here, and still the team's.
+      else if (removed === 'moved' && shared && !mine(b)) there(raw)
+      else if (removed !== null) out.removed.add(id)
       else if (shared) { here(t); there(raw) }
       else out.goneThere.push(b)
       continue
@@ -144,8 +161,8 @@ export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
       const retired = (l as { status?: unknown }).status === 'retired'
       if (t === undefined) { here(l); there(raw) }
       else if (isOther(l, t)) { out.goneHere.push(l); here(t); there(raw) }
-      else if (!shared || (retired ? (raw as { status?: unknown }).status !== 'retired' : mine(raw))) { here(l); out.removed.add(id) }
-      else { here(mergeValue(b ?? t, l, t)); there(raw) }
+      else if (!shared || (retired && !isMovedAway(l) ? (raw as { status?: unknown }).status !== 'retired' : mine(raw))) { here(l); out.removed.add(id) }
+      else { here(retired ? l : mergeValue(b ?? t, l, t)); there(raw) }
       continue
     }
     const p = project(l), seen = t ?? raw

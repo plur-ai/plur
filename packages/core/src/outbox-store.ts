@@ -146,6 +146,20 @@ function writeQueue(path: string, queue: QueueFile, engramsPath: string): void {
   ), { mode: 0o600, lockedBy: engramsPath })
 }
 
+/**
+ * Is this memory waiting in the queue for its server? With an unreadable queue
+ * file any memory may be, so each counts as waiting.
+ */
+export function waitingRows(engramsPath: string): (row: unknown) => boolean {
+  const queue = readQueue(outboxPathFor(engramsPath))
+  if (queue.problem) return () => true
+  const waiting = new Map(queue.entries.filter(e => e?.op === 'push').map(e => [e.id, e] as const))
+  return row => {
+    const entry = waiting.get((row as Engram).id)
+    return entry?.engram != null && sameMemory(row as Engram, entry.engram as Engram, entry.key)
+  }
+}
+
 /** Why this machine's queue file cannot be read, or undefined. While set, its writes are neither listed nor sent, and the file is not touched. */
 export function outboxFileProblem(engramsPath: string): string | undefined {
   return readQueue(outboxPathFor(engramsPath)).problem
