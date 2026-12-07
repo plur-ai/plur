@@ -406,7 +406,7 @@ function sameRecords(a: unknown[], b: unknown[]): boolean {
   })
 }
 
-function makePlan(root: string, rules: StoreRules & { removedThere(row: unknown): boolean }, base: Tree, theirs: Tree): Plan {
+function makePlan(root: string, rules: StoreRules & { remote: boolean; removedThere(row: unknown): boolean }, base: Tree, theirs: Tree): Plan {
   const plan: Plan = { read: new Map(), live: new Map(), repo: new Map(), store: undefined as never, rows: [], keep: rules.keep }
   const versions = (file: string) => {
     const [b, t] = [base, theirs].map(tree => blobText(root, tree.get(file), file))
@@ -425,7 +425,8 @@ function makePlan(root: string, rules: StoreRules & { removedThere(row: unknown)
   const liveIds = new Set(store.live.map(idOf)), repoIds = new Set(store.repo.map(idOf))
   const before = new Set(v.base.rows.map(idOf))
   assertNoUnrecordedLoss(root, store.goneHere.filter(r => !rules.removedThere(r)), v.live.rows.filter(r => before.has(idOf(r))).length, id => liveIds.has(id), 'the pull')
-  assertNoUnrecordedLoss(root, store.goneThere, v.theirs.rows.length, id => repoIds.has(id), 'the push')
+  // Without a remote there is nobody to lose them for, and the check is made when one is connected.
+  if (rules.remote) assertNoUnrecordedLoss(root, store.goneThere, v.theirs.rows.length, id => repoIds.has(id), 'the push')
   if (v.l === null && v.b !== null && store.goneThere.length > 0) {
     // The file went missing, with too few memories in it for the check above: an accident, so it is put back.
     for (const r of store.goneThere) { store.live.push(r); store.repo.push(r) }
@@ -716,7 +717,7 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
       notes ??= new Set(base === null || tip === null ? [] : gitRaw(['log', '--format=%B', `${base}..${tip}`], root).split('\n').filter(l => l.startsWith(REMOVED)).map(l => l.slice(REMOVED.length).trim()))
       return notes.has(String(idOf(row))) || compacted(row)
     }
-    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, compacted, bare: row => row, removedThere }, before, theirs)
+    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, compacted, bare: row => row, remote: origin !== null, removedThere }, before, theirs)
 
     // What a personal remote gets on top of its own history is this machine's; a shared one gets no local history.
     const ahead = head !== null && tip !== null && tip !== head && !contains(root, tip, head)
