@@ -33,7 +33,7 @@ import { existsSync, lstatSync, readdirSync, unlinkSync, writeFileSync } from 'f
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { plurRoot } from './plur-home.js'
-import { ensurePrivateDir, isOwnDir } from './private-dir.js'
+import { ensurePrivateDir, folderCodeDir, isOwnDir } from './private-dir.js'
 
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -111,7 +111,7 @@ export function endSession(root: string, payloadId: unknown, dirs: string[] = []
   for (const dir of [sharedSessionDir(), join(plurRoot(), 'hook-sessions'), ...dirs]) {
     removeFiles(dir, name => SESSION_FILE.test(name) && keys.some(k => name.startsWith(`${k}.`) || name.startsWith(`.${k}.`)))
   }
-  removeFiles(join(root, 'folder-nonces'), name => keys.some(k => name === `${k}.yaml`))
+  removeFiles(folderCodeDir(root), name => keys.some(k => name === `${k}.yaml`))
   removeFiles(join(root, 'sessions'), name => keys.some(k => name.endsWith(`.${k}.link`)))
 }
 

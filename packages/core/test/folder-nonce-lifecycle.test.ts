@@ -137,11 +137,13 @@ describe('asked once', () => {
     expect(ask(null)).toBeNull()
   })
 
-  it.skipIf(!posix)('a question that could not be built is asked again', () => {
+  it.skipIf(!posix)('with no place for its codes the question is asked without any, once', () => {
     mkdirSync(dir); chmodSync(dir, 0o777)
-    expect(ask(null)).toBeNull()
-    chmodSync(dir, 0o700)
-    expect(ask(null)).toContain('no decision for this folder yet')
+    const text = ask(null)
+    expect(text).toContain('no decision for this folder yet')
+    expect(text).toContain(`folders set ${work} --on`)
+    expect(text).not.toContain('--nonce')
+    expect(readdirSync(dir)).toEqual([])
     expect(ask(null)).toBeNull()
   })
 })

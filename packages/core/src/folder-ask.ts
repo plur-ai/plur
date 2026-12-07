@@ -645,7 +645,7 @@ function buildFolderAsk(opts: FolderAskOptions, host: { hosts: FolderAskHost[]; 
     }
   } catch (err) {
     process.stderr.write(`[plur] folder map: could not issue a nonce (${(err as Error)?.message ?? err}).\n`)
-    return null
+    return reuse ? null : askWithoutCodes(folder, root, untrusted)
   }
   const set = (o: Offer) => command.get(o)!
   const answers: FolderAskAnswer[] = []
@@ -721,6 +721,26 @@ function buildFolderAsk(opts: FolderAskOptions, host: { hosts: FolderAskHost[]; 
     ...(notNow ? { notNowNonce: nonces.get(notNow)! } : {}),
     ...(reuse ? { hostSession: reuse.session } : {}),
     nonces: [...nonces.values()],
+  }
+}
+
+/**
+ * The question when no one-time code can be stored (no folder here is
+ * private, or the store cannot be written): the same words, with commands that
+ * work only for the owner at a terminal. Nothing an agent could redeem.
+ */
+function askWithoutCodes(folder: string, root: string, untrusted: boolean): FolderAsk {
+  const answer = (flag: string) => plurCommand(['folders', 'set', folder, flag], { store: root })
+  return {
+    folder, answers: [], notice: true, nonces: [],
+    text: [
+      untrusted ? `${UNTRUSTED_HEADER} Folder: ${escapedPath(folder)}`
+        : `[PLUR Memory — no decision for this folder yet, so no memories were loaded] Folder: ${escapedPath(folder)}`,
+      `Tell the user once that ${untrusted ? 'they can decide about this .plur.yaml' : 'PLUR memory stays off here until they decide'}, by running one of these themselves in a terminal:`,
+      ...(untrusted ? [`- Yes, and trust the .plur.yaml in this repo: ${answer('--trusted')}`, `- Yes, without its settings: ${answer('--on')}`] : [`- Yes: ${answer('--on')}`]),
+      `- Never here: ${answer('--off')}`,
+      'PLUR could not store a one-time code for this question, so an agent cannot record the answer: run no plur command for it. This session will not ask again.',
+    ].join('\n'),
   }
 }
 

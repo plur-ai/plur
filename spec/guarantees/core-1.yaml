@@ -884,6 +884,11 @@ anchors:
     why: >-
       Describes a cheap over-approximating pre-check whose bounds restate the discovery walk; a wider walk would only
       cost time.
+  packages/core/src/folder-ask.ts#askWithoutCodes:
+    kind: guarantee
+    rule: With no private place for its codes the folder question is still asked, and only the owner at a terminal can answer it.
+    tests:
+      - "packages/cli/test/mounted-drive.test.ts::%s asks without a code when no private place exists, once, and no agent can answer for the owner"
   packages/core/src/folder-ask.ts#buildFolderAsk:
     kind: guarantee
     rule: >-
@@ -914,10 +919,12 @@ anchors:
         works once (option C)
   packages/core/src/folder-ask.ts#folderAsk:
     kind: guarantee
-    rule: A hook that dies, or fails, before the folder question is ready has not used up the session's one question.
+    rule: >-
+      A hook that dies before the folder question is ready has not used up the session's one question, and one that
+      cannot store its codes asks without them.
     tests:
       - packages/core/test/folder-nonce-lifecycle.test.ts::a hook that dies while preparing the question has not asked it
-      - packages/core/test/folder-nonce-lifecycle.test.ts::a question that could not be built is asked again
+      - packages/core/test/folder-nonce-lifecycle.test.ts::with no place for its codes the question is asked without any, once
   packages/core/src/folder-ask.ts#folderMarkerDir:
     kind: guarantee
     rule: >-

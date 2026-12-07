@@ -365,6 +365,10 @@
 - **A hook stopped while preparing the folder question no longer counts as
   having asked**, and a code that was merely cleaned up is no longer read as
   "not now".
+- **The folder question is asked on a Windows drive mounted in WSL too.** Such
+  a drive keeps no file modes, so the question's codes go to a private folder
+  in `/tmp`. Where none can be made, the question comes without codes and you
+  answer it in a terminal.
 - **A revoked folder trust stays revoked when a write fails.** The old
   `trust.yaml` is cleared before `folders.yaml`, so running the command again
   finishes the job; before, the second run found nothing to do and the old

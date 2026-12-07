@@ -1035,6 +1035,12 @@ anchors:
       - "packages/core/test/folder-nonce-lifecycle.test.ts::the shared rule: our own readable folder is tightened, a writable one only when asked, a link never"
       - packages/core/test/folder-nonce-lifecycle.test.ts::a folder others can write to is refused, for issuing and for redeeming
       - packages/core/test/folder-nonce-lifecycle.test.ts::a symlinked folder is refused, and nothing is deleted through it
+  packages/core/src/private-dir.ts#keepsModes:
+    kind: guarantee
+    rule: A writable code folder is replaced by the one in /tmp only on a drive that keeps no file modes; elsewhere it is refused.
+    tests:
+      - "packages/cli/test/mounted-drive.test.ts::%s asks, and the answer it offers works once"
+      - packages/core/test/folder-nonce-lifecycle.test.ts::a folder others can write to is refused, for issuing and for redeeming
   packages/core/src/project-config.ts#atHome:
     kind: guarantee
     rule: A .plur.yaml directly in the home folder is never used, whichever spelling of the home folder is given.
