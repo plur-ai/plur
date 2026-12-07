@@ -7,6 +7,7 @@
  * Only a second rotation inside one append's open→write window (another full generation written meanwhile) loses it.
  * Appends are best effort (evidence, never a gate): failures are swallowed.
  */
+import { makeStoreDir } from './store-access.js'
 import * as fs from 'fs'
 import { join } from 'path'
 import { lockFile } from './file-lock.js'
@@ -35,7 +36,7 @@ export function recordSeenOnServer(root: string, entries: ReadonlyArray<{ id: st
       lines += JSON.stringify({ id: e.id, scope: e.scope, at }) + '\n'
     }
     if (!lines) return
-    fs.mkdirSync(root, { recursive: true })
+    makeStoreDir(root)
     const path = join(root, SEEN_ON_SERVER_FILE)
     const fd = fs.openSync(path, 'a+', 0o600)
     let size = 0

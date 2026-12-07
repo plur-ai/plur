@@ -8,6 +8,7 @@
  *   construction (read-only instances and `plur status` must not write).
  * - Cost: ~1.4 s once a day on a 39 MB store, under the lock; keep it there anyway.
  */
+import { makeStoreDir, newFileMode } from './store-access.js'
 import * as fs from 'fs'
 import * as path from 'path'
 import { createHash, randomUUID } from 'crypto'
@@ -69,7 +70,7 @@ function readState(root: string): BackupState {
 
 function writeState(root: string, state: BackupState, mode?: number): void {
   const p = statePath(root)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
+  makeStoreDir(path.dirname(p))
   atomicWrite(p, JSON.stringify(state, null, 2) + '\n', { mode })
 }
 
@@ -99,7 +100,7 @@ export function recordLastWritten(storePath: string, count: number): void {
     const dir = path.join(path.dirname(storePath), BACKUP_DIR)
     if (!fs.existsSync(dir)) return
     const record = { file: path.basename(storePath), count }
-    fs.writeFileSync(lastWrittenPath(storePath), JSON.stringify(record) + '\n', 'utf8')
+    fs.writeFileSync(lastWrittenPath(storePath), JSON.stringify(record) + '\n', { encoding: 'utf8', mode: newFileMode(storePath) })
   } catch {
     /* the store write itself succeeded; the gate falls back to the snapshot baseline */
   }
@@ -311,7 +312,7 @@ export function maybeDailyBackup(root: string, storePath: string, now = new Date
     }
 
     const dest = snapshotPath(root, stamp)
-    fs.mkdirSync(path.dirname(dest), { recursive: true })
+    makeStoreDir(path.dirname(dest))
     writeFileDurable(dest, bytes, fileMode)
     // Sidecar is what makes a restore verifiable rather than hopeful.
     //

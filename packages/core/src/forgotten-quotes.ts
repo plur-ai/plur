@@ -4,6 +4,7 @@
  * replaced or removed, its words and the reason are taken out of there; the
  * ids, the status and the resolution stay.
  */
+import { makeStoreDir } from './store-access.js'
 import { existsSync, mkdirSync, readFileSync, statSync } from 'fs'
 import yaml from 'js-yaml'
 import { dirname, join } from 'path'
@@ -106,7 +107,7 @@ export function dropOldQuotesOnce(root: string): void {
   try {
     try { if (readFileSync(mark, 'utf8') === stampOf(root)) return } catch { /* not checked yet */ }
     dropForgottenQuotes(root)
-    mkdirSync(dirname(mark), { recursive: true })
+    makeStoreDir(dirname(mark))
     atomicWrite(mark, stampOf(root), { mode: 0o600 })
   } catch (err) {
     logger.warning(`[plur] the contradiction records in ${root} may still quote forgotten memories: ${(err as Error).message}`)

@@ -5,7 +5,7 @@
  *   plur verify                Human-readable report
  *   plur verify --signatures   Also verify Ed25519 signatures on checkpoints
  *   plur verify --json         Full structured result
- *   plur verify --manifest <file|swarm reference> [--notary <0x address>] [--gateway <url>] [--trust-gateway-notary]
+ *   plur verify --manifest <file|swarm reference> [--notary <0x address>] [--gateway <url>] [--trust-gateway-notary] [--allow-missing]
  *                              Re-hash each listed engram: MATCH / CHANGED / NOT AVAILABLE.
  */
 import { join } from 'path'

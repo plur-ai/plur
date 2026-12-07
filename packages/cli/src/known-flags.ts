@@ -52,7 +52,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, string>> = {
   ui: UI,
   untrust: '--nonce=',
   // --manifest without a file is answered by the command, with its exit code 2.
-  verify: '--signatures --manifest --notary= --gateway= --trust-gateway-notary --all',
+  verify: '--signatures --manifest --allow-missing --notary= --gateway= --trust-gateway-notary --all',
 }
 
 /** What a command accepts: its own export, or its row above. */

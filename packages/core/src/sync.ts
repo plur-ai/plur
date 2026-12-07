@@ -12,6 +12,7 @@
  *
  * What never leaves this machine stays in the live file all the while.
  */
+import { newFileMode } from './store-access.js'
 import { execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'fs'
@@ -909,7 +910,9 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
   }
 }
 
-/** security audit 2026-11-06: files derived from a store take the store file's mode (undefined when it cannot be stat'ed). */
+/** security audit 2026-11-06: files derived from a store take the store file's mode (undefined when it cannot be stat'ed); in PLUR's own store, 0600. */
 export function storeFileMode(storeFile: string): number | undefined {
+  const own = newFileMode(storeFile)
+  if (own !== undefined) return own
   try { return statSync(storeFile).mode & 0o777 } catch { return undefined }
 }

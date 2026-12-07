@@ -3,10 +3,11 @@
  *   0  every held engram matches, and a downloaded manifest's hash and notary signature check out
  *   1  an engram CHANGED, or the downloaded bytes or signature do not check
  *   2  cannot verify (missing/invalid file, unreachable gateway, no signature or notary
- *      address, or none of the listed engrams held)
+ *      address, none of the listed engrams held, or INCOMPLETE: some are missing
+ *      and `--allow-missing` was not given)
  * Required notary: `--notary <address>`; else the default notary for the default
  * gateway; else none unless `--trust-gateway-notary` (a gateway naming its own signer
- * could vouch for its own forgeries). NOT AVAILABLE engrams are an unknown, never pass/fail.
+ * could vouch for its own forgeries). A missing engram is never a pass by itself.
  */
 import { readFileSync, existsSync } from 'fs'
 import { createHash } from 'crypto'
@@ -79,7 +80,7 @@ export async function runManifest(target: string | undefined, args: string[], fl
   let manifest: SessionManifest
   try { manifest = JSON.parse(bytes.toString('utf8')) } catch { return cannot(flags, 'the manifest is not valid JSON') }
   let v
-  try { v = await plur.verifyManifest(manifest) } catch (err) { return cannot(flags, (err as Error).message) }
+  try { v = await plur.verifyManifest(manifest, { allowMissing: args.includes('--allow-missing') }) } catch (err) { return cannot(flags, (err as Error).message) }
 
   const integrityOk = integrity === null || (integrity.content_hash_ok && integrity.notary !== null && integrity.notary.signature_ok)
   // Listed engrams of which none matched and none changed: nothing was checked,
@@ -88,11 +89,12 @@ export async function runManifest(target: string | undefined, args: string[], fl
   if (integrityOk && nothingChecked) {
     return cannot(flags, `none of the ${v.results.length} listed engram(s) is in this store, so nothing could be checked; run this where those memories are held`)
   }
-  const ok = v.counts.CHANGED === 0 && integrityOk
+  const broken = v.counts.CHANGED > 0 || !integrityOk
+  const ok = v.ok && integrityOk
   if (shouldOutputJson(flags)) {
-    outputJson({ status: ok ? 'verified' : 'broken', source, integrity, ...v, experimental: EXPERIMENTAL_NOTE })
+    outputJson({ status: ok ? 'verified' : broken ? 'broken' : 'incomplete', source, integrity, ...v, experimental: EXPERIMENTAL_NOTE })
   } else {
-    outputText(ok ? 'plur verify --manifest: OK' : 'plur verify --manifest: BROKEN')
+    outputText(`plur verify --manifest: ${ok ? 'OK' : broken ? 'BROKEN' : 'INCOMPLETE'}`)
     outputText(`  session : ${v.session_id}`)
     if (source.kind === 'swarm' && integrity) {
       outputText(`  swarm   : ${source.reference}`)
@@ -105,6 +107,7 @@ export async function runManifest(target: string | undefined, args: string[], fl
       }
     }
     outputText(`  engrams : ${v.counts.MATCH} match, ${v.counts.CHANGED} changed, ${v.counts['NOT AVAILABLE']} not available here`)
+    if (v.missing > 0) outputText(`  missing : ${v.missing} of ${v.results.length} not in this store (deleted, or held elsewhere)${ok ? '' : '; --allow-missing accepts that'}`)
     for (const r of v.results) {
       if (r.status === 'MATCH' && !args.includes('--all')) continue
       outputText(`    ${r.status.padEnd(13)} ${r.id} (${r.role})${r.detail ? ` — ${r.detail}` : ''}`)
@@ -114,5 +117,5 @@ export async function runManifest(target: string | undefined, args: string[], fl
     outputText('  does not say they caused anything.')
     outputText(`  ${EXPERIMENTAL_NOTE}`)
   }
-  process.exitCode = ok ? 0 : 1
+  process.exitCode = ok ? 0 : broken ? 1 : 2
 }

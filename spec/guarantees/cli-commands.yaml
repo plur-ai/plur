@@ -1287,7 +1287,7 @@ anchors:
   packages/cli/src/commands/verify-manifest.ts#(module):
     kind: guarantee
     rule: >-
-      plur verify --manifest exits 0 only when every held memory matches and, for a download, the hash and the expected
+      plur verify --manifest exits 0 only when every held memory matches, none is missing (or that was allowed) and, for a download, the hash and the expected
       notary's signature check out; a gateway's own notary is not trusted by default.
     lean:
       - PlurSpec/Provenance.lean:exit_zero_iff

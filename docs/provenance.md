@@ -496,6 +496,7 @@ any of them is caught later, not only an edit to the statement.
 ```bash
 plur manifest --session <id> --out session.json     # local, offline
 plur verify --manifest session.json                  # MATCH / CHANGED / NOT AVAILABLE per memory
+plur verify --manifest session.json --allow-missing  # also passes when some memories are not in this store
 ```
 
 The manifest never contains memory text, scope names, tags or domains, and no

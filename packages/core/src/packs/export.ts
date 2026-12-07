@@ -115,6 +115,17 @@ export function assertSafePackName(name: string): void {
 }
 
 
+const SESSION_KEY = /^_*(?:[a-z]+[_-]?)?sessions?(?:[_-]?(?:id|ids|key|uuid|ref))?$/i
+
+/** `value` without keys that name a session and `session:…` values, at any depth; undefined when nothing is left. */
+function withoutSessions(value: unknown): unknown {
+  if (typeof value === 'string') return /^\s*session:/i.test(value) ? undefined : value
+  if (Array.isArray(value)) return value.map(withoutSessions).filter(v => v !== undefined)
+  if (value === null || typeof value !== 'object') return value
+  const kept = Object.entries(value).filter(([k]) => !SESSION_KEY.test(k)).map(([k, v]) => [k, withoutSessions(v)] as const).filter(([, v]) => v !== undefined)
+  return kept.length > 0 || Object.keys(value).length === 0 ? Object.fromEntries(kept) : undefined
+}
+
 export function exportPack(
   engrams: Engram[],
   outputDir: string,
@@ -277,7 +288,9 @@ export function exportPack(
     // host topology legitimately), so it MUST be stripped from the export: it
     // holds internal hosts, scope names and `_demoted.patterns`. One set decides
     // both halves; user-set keys (even `_`-prefixed) are scanned and kept.
-    const userSd = userStructuredData(cleaned.structured_data)
+    // A session named as the source, or under a key of the user's own, goes too.
+    if (/^\s*session:/i.test(cleaned.source ?? '')) delete cleaned.source
+    const userSd = withoutSessions(userStructuredData(cleaned.structured_data))
     if (userSd === undefined) delete (cleaned as { structured_data?: unknown }).structured_data
     else cleaned.structured_data = userSd as Record<string, unknown>
     // Strip knowledge_anchors (local file paths)
@@ -340,7 +353,7 @@ export function exportPack(
         license: packLicense,
         integrity,
       },
-      safeEngrams,
+      exportEngrams,
     )
     fs.writeFileSync(path.join(provDir, 'pack.jsonld'), serializeProvenanceRecord(packRecord))
     provenanceFiles.push(path.join('provenance', 'pack.jsonld'))
@@ -349,13 +362,16 @@ export function exportPack(
     // record may name another member (this one revised that one); it may not
     // name an engram that stays behind.
     const members = new Set(safeEngrams.map(e => e.id))
-    for (const engram of safeEngrams) {
+    for (const [i, engram] of exportEngrams.entries()) {
       // Portable by default: a record that stands on its own, names no engram
       // outside the pack, and carries no session identifier.
       // A member with no licence of its own inherits the pack's, recorded as
       // inheritance rather than as the engram's own choice: the assembler
       // granted it, and may not hold rights over every engram in the pack.
-      const record = buildProvenanceRecord(engram, [], {
+      // Its references are the original's: the record keeps those to members and
+      // counts the ones it leaves out, which the stripped row no longer has.
+      const { relations, derived_from, provenance } = safeEngrams[i]!
+      const record = buildProvenanceRecord({ ...engram, relations, derived_from, provenance }, [], {
         mode: 'portable',
         members,
         packLicense,

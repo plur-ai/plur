@@ -1,3 +1,4 @@
+import { makeStoreDir } from '../store-access.js'
 import * as fs from 'fs'
 import { join } from 'path'
 import { embedderStatus, embeddingSearchWithScores, semanticModelState, type SimilarityResult } from '../embeddings.js'
@@ -770,7 +771,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         // The lock file lives beside the month files, so the directory has to
         // exist before we can take it. appendHistory creates it too, but that
         // is inside the section we are trying to guard.
-        if (!fs.existsSync(historyDir)) fs.mkdirSync(historyDir, { recursive: true })
+        if (!fs.existsSync(historyDir)) makeStoreDir(historyDir)
         withLock(join(historyDir, 'co-injection-dedup'), writeCoInjection, { maxRetries: 12, baseDelay: 2 })
       } catch {
         // Could not take the lock. Write UNDEDUPED rather than dropping the

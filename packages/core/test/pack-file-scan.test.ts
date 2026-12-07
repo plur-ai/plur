@@ -595,3 +595,21 @@ describe('one walk for a pack memory and for the rest of engrams.yaml', () => {
     expect(found[0].detail).toMatch(/^scan_truncated: /)
   })
 })
+
+describe('an exported pack names no session', () => {
+  it('not as the source, not in structured_data, and not in a provenance record', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'plur-export-session-'))
+    try {
+      const id = 'dummy-uuid-9999'
+      const row = EngramSchema.parse({
+        ...ENGRAM, source: `session:${id}`,
+        structured_data: { session_id: id, claudeSession: id, note: 'kept', nested: { sessionId: id, from: `session:${id}`, list: [`session:${id}`, 'x'] } },
+      })
+      exportPack([row], dir, { name: 'p', version: '1.0.0', license: 'mit' } as never)
+      const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter(f => f.isFile()).map(f => join(f.parentPath, f.name))
+      expect(files.filter(f => f.endsWith('.jsonld')).length).toBeGreaterThan(1)
+      for (const f of files) expect(readFileSync(f, 'utf8'), f).not.toContain(id)
+      expect((yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as any).engrams[0].structured_data).toEqual({ note: 'kept', nested: { list: ['x'] } })
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})

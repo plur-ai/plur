@@ -1,3 +1,4 @@
+import { makeStoreDir } from '../store-access.js'
 import * as fs from 'fs'
 import yaml from 'js-yaml'
 import * as path from 'path'
@@ -148,7 +149,7 @@ export function saveRegistry(packsDir: string, entries: RegistryEntry[]): void {
 export function withRegistryLock<T>(packsDir: string, fn: () => T): T {
   // The lock file must live next to the registry, and the directory may not
   // exist yet on a first install.
-  if (!fs.existsSync(packsDir)) fs.mkdirSync(packsDir, { recursive: true })
+  if (!fs.existsSync(packsDir)) makeStoreDir(packsDir)
   return withLock(registryPath(packsDir), fn)
 }
 
