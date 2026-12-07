@@ -118,7 +118,7 @@ export interface LearnMethods {
   /** @internal */
   _outboxReason(engram: Engram): { reason: string; reason_code: OutboxReasonCode }
 
-  readIdFor(engram: { id: string; scope: string; readers?: unknown }): string
+  readIdFor(engram: { id: string; scope: string; readers?: unknown; visibility?: unknown }): string
 
   /**
    * THE engram constructor — the one place the shape of a new engram is written down. Builds without persisting,
@@ -1170,9 +1170,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     }
   },
 
-  readIdFor(engram: { id: string; scope: string; readers?: unknown }): string {
+  readIdFor(engram: { id: string; scope: string; readers?: unknown; visibility?: unknown }): string {
     // Kept on this machine whatever its scope.
-    if (hasRestrictedReaders(engram)) return engram.id
+    if (staysHere(engram)) return engram.id
     // Only a scope a server actually holds: a conflict or an ungranted scope
     // keeps its engram on this machine, under its local id.
     if (resolveScopeTarget(engram.scope, this.config.stores ?? []).kind !== 'remote') return engram.id
