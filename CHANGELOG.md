@@ -141,6 +141,10 @@ happened when two machines had both saved memories before syncing.
 
 - **Where memory is off, the `plur` command does nothing either.** Settings
   commands such as `status`, `doctor` and `folders` keep working.
+- **An `ask` you recorded for a folder holds**, also when the repository has a
+  `.plur.yaml` or an MCP configuration naming PLUR.
+- **A session that ended without wrap-up in a folder that is now off or
+  undecided** is no longer saved by the next session elsewhere.
 - **A `folders.yaml` that cannot be read pauses memory everywhere.** The message
   names the line and `plur folders repair`.
 - **A relative path in `folders.yaml` grants nothing.** A relative `off` still

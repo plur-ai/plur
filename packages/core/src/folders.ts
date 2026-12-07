@@ -874,6 +874,7 @@ export function folderOffEntries(dir: string, opts: FolderPolicyOptions): Folder
  *  1. any matching `off` entry → off; an unreadable folders.yaml → ask ('malformed-map');
  *  2. most specific explicit-mode entry is `remote-only` → remote-only (markers and
  *     trusted/scope-only entries never override it);
+ *     Then the user's closest entry is `ask` → ask, whatever the repository ships;
  *  3. a `.plur.yaml`: trusted or requesting nothing → on (map `scope` beats its hint,
  *     its remote only when trusted); untrusted with requests → hints ignored, map
  *     decision applies, else on WITHOUT any of its settings, with
@@ -1045,6 +1046,12 @@ function resolveExplicitFolderPolicy(dir: string, opts: FolderPolicyOptions): Fo
     const scope = bestMode.scope ?? mapScope
     return { mode: 'remote-only', ...(scope ? { scope } : {}), remoteAllowed: false, source: 'map' }
   }
+  // An `ask` of the user's own (the closest of their entries) is a decision
+  // too: no marker a repository ships turns memory on there. An entry that
+  // also says `trusted` is past that: the user answered "yes, and trust", or
+  // ran `plur trust`, in a folder they had set to ask.
+  const best = mostSpecific(deciding, home)
+  if (best?.plur === 'ask' && best.trusted !== true) return { mode: 'ask', remoteAllowed: false, source: 'map' }
   if (untrustedRequest && deciding.length === 0) {
     // Decision D1, revised (owner, 2026-11-14: "load memories but ignore
     // untrusted settings"). Memory loads exactly as for a `.plur.yaml` that
@@ -1083,7 +1090,6 @@ function resolveExplicitFolderPolicy(dir: string, opts: FolderPolicyOptions): Fo
     }
   }
 
-  const best = mostSpecific(deciding, home)
   if (best) {
     const mode = best.plur ?? 'on'
     return { mode, ...(mode === 'on' && mapScope ? { scope: mapScope } : {}), remoteAllowed: false, source: 'map' }

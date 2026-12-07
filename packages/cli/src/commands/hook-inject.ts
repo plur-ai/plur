@@ -448,6 +448,9 @@ export function processDeferredWrapups(
           try { unlinkSync(path) } catch { /* gone */ }
           continue
         }
+        // Off or undecided by now: nothing is saved, and the checkpoint waits,
+        // as in hook-session-end. A folder that is gone counts only when off.
+        if (policy.mode === 'off' || (policy.mode !== 'on' && existsSync(checkpoint.cwd))) continue
       }
 
       // Durable FIRST. Only a successful capture licenses the unlink.
