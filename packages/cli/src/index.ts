@@ -1,7 +1,7 @@
 import { shouldOutputJson, outputJson, setQuiet, exit } from './output.js'
 import { helpText, commandHelpText } from './help.js'
 import { parseGlobalFlags, createPlur, setCliActor, settleExtensions } from './plur.js'
-import { unknownFlagMessage } from './known-flags.js'
+import { flagsOf, unknownFlagMessage } from './known-flags.js'
 import { refuseWhereMemoryIsOff } from './lib/command-access.js'
 import { exitWhenStoreIdle } from './lib/store-lock-exit.js'
 
@@ -212,11 +212,10 @@ refuseWhereMemoryIsOff(command, commandArgs, flags)
 
 try {
   const mod = await import(COMMANDS[command])
-  // A command that declares its flags gets them checked; one that does not
-  // is left alone, so this is adopted per command.
-  if (Array.isArray(mod.FLAGS)) {
-    const complaint = unknownFlagMessage(
-      commandArgs, mod.FLAGS as string[], (mod.FLAGS_WITH_VALUES as string[]) ?? [])
+  // A hook takes whatever its editor passes.
+  if (!command.startsWith('hook-')) {
+    const { flags: known, values } = flagsOf(command, mod)
+    const complaint = unknownFlagMessage(commandArgs, known, values, command)
     if (complaint) exit(1, complaint)
   }
   await mod.run(commandArgs, flags)

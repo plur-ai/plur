@@ -484,7 +484,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       const found = await driver.getById(serverId)
       // Another store's row on the same server is not this store's to rate.
       if (found && !this._rowInStore(found, entry)) continue
-      if (found && !scope && serverId === id && this._inReadonlyStore(found, entry)) throw new Error('Engram is in a readonly store')
+      if (found && !scope) await this._mayChangeRemoteRow(entry, driver, id, 'rate', found)
       if (found) {
         await driver.feedback(serverId, signal, remoteOpts)
         // Same reasoning as the local path: the remote already counted it.
@@ -871,6 +871,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       this._guardExplicitUpdate(updated.statement, entry.scope, true, this._engramContextFields(updated))
       const serverId = this._stripRemotePrefix(updated.id, entry.scope)
       const driver = this._getRemoteDriver({ url: entry.url!, token: entry.token, scope: entry.scope })
+      if (!(await this._mayChangeRemoteRow(entry, driver, updated.id, 'update'))) continue
       if (remoteGate && !remoteGate.ok) {
         // Over the size limit: allowed only when the server already holds
         // exactly this statement, which makes the update a pin or a status
@@ -1178,7 +1179,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           ? await driver.getById(serverId).catch(() => null)
           : null
         if (current && !this._rowInStore(current, entry)) continue
-        if (current && this._inReadonlyStore(current, entry)) throw new Error(`Cannot ${pinned ? 'pin' : 'unpin'} ${id}: it is in a readonly store`)
+        if (!(await this._mayChangeRemoteRow(entry, driver, id, pinned ? 'pin' : 'unpin', current ?? undefined))) continue
       }
       try {
         // Awaited; the server's engram is returned and a refusal reaches the `catch`.

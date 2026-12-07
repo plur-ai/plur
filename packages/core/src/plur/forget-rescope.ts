@@ -533,7 +533,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       const found = await driver.getById(serverId)
       // Another store's row on the same server is not this store's to retire.
       if (found && !this._rowInStore(found, entry)) continue
-      if (found && !targetScope && serverId === id && this._inReadonlyStore(found, entry)) throw new Error('Cannot retire engram from readonly store')
+      if (found && !targetScope) await this._mayChangeRemoteRow(entry, driver, id, 'retire', found)
       // Remote-only mode: a team store's host can also hold personal rows under
       // the same token; only a row in a team scope is retired from the folder.
       if (found && this._remoteOnly && !this._isDeliverableTeamScope(found.scope)) continue
