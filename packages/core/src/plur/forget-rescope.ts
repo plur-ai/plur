@@ -120,7 +120,7 @@ export interface ForgetRescopeMethods {
    * UNCONDITIONAL retirement, deliberately NOT the reference-counted
    * `forget()` path: the engram did not lose one referent, it MOVED, so a
    * write_count > 1 must not leave a still-active local duplicate
-   * `_hashDedup` (the hash cannot resurrect the source) and from every
+   * the duplicate check (the hash cannot resurrect the source) and from every
    * injection/list surface (status filters).
    */
   /** @internal */

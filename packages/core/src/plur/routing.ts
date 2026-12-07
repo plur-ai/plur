@@ -195,17 +195,6 @@ export interface RoutingMethods {
    */
   /** @internal */
   _resolveNamespacedId(id: string, verb: string): Promise<string>
-
-  /** Content hash fast-path dedup. Scope-aware: same statement in a different
-   * scope is a promotion, not a duplicate. Retired engrams are excluded —
-   * re-learning a retired statement creates a fresh engram.
-   *
-   * A statement with no hashable content never matches. Every such statement
-   * hashes to the SHA-256 of the empty string, so matching on it would declare
-   * unrelated facts to be the same fact. This fails in the safe direction: a
-   * missed dedup costs a duplicate row, a false dedup costs the memory. */
-  /** @internal */
-  _hashDedup(statement: string, engrams: Engram[], scope?: string): Engram | null
 }
 
 export const routingMethods: RoutingMethods & ThisType<Plur> = {
@@ -500,16 +489,5 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
     const own = hs.find(h => h.entry.scope === h.rowScope)
       ?? [...hs].sort((a, b) => b.entry.scope.length - a.entry.scope.length)[0]
     return namespaceEngramId(parsed.bare, own.entry.scope)
-  },
-
-  _hashDedup(statement: string, engrams: Engram[], scope?: string): Engram | null {
-    const same = sameContent(statement)
-    if (!same) return null
-    for (const e of engrams) {
-      if (e.status === 'active' && same(e)) {
-        if (scope === undefined || e.scope === scope) return e
-      }
-    }
-    return null
   },
 }

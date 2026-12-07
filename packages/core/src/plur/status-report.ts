@@ -221,7 +221,7 @@ Generate an improved version of the procedure that prevents this failure. Return
             const oldVersion = raw.engram_version ?? 1
 
             raw.statement = improved
-            // The hash MUST follow the statement. `_hashDedup` matches on
+            // The hash MUST follow the statement. the duplicate check matches on
             // `content_hash`, so an engram whose hash still describes its
             // PRE-evolution text becomes an attractor: a later write matching
             // that old text hash-matches this engram, which now says something

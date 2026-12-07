@@ -7,7 +7,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { findInvalidConfigKeys, invalidConfigKeyLines } from '../src/commands/doctor.js'
+import { invalidConfigKeyLines, readInvalidConfigKeys } from '../src/commands/doctor.js'
 
 let dir: string | undefined
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined })
@@ -16,7 +16,7 @@ describe('doctor: invalid overhaul config values (H4)', () => {
   it('names each ignored key', () => {
     dir = mkdtempSync(join(tmpdir(), 'plur-doctor-h4-'))
     writeFileSync(join(dir, 'config.yaml'), 'injection:\n  mode: hybrid\n  recall_limit: 5\npinning:\n  agents: maybe\n')
-    const keys = findInvalidConfigKeys({ path: dir })
+    const keys = readInvalidConfigKeys({ path: dir }).keys
     expect(keys).toEqual(['injection.mode', 'pinning.agents'])
     const text = invalidConfigKeyLines(keys).join('\n')
     expect(text).toContain('injection.mode')
@@ -26,11 +26,11 @@ describe('doctor: invalid overhaul config values (H4)', () => {
 
   it('is empty for a valid config, a missing config, or unparseable YAML', () => {
     dir = mkdtempSync(join(tmpdir(), 'plur-doctor-h4-'))
-    expect(findInvalidConfigKeys({ path: dir })).toEqual([])
+    expect(readInvalidConfigKeys({ path: dir }).keys).toEqual([])
     writeFileSync(join(dir, 'config.yaml'), 'injection:\n  mode: unified\n')
-    expect(findInvalidConfigKeys({ path: dir })).toEqual([])
+    expect(readInvalidConfigKeys({ path: dir }).keys).toEqual([])
     writeFileSync(join(dir, 'config.yaml'), 'injection: [unclosed\n')
-    expect(findInvalidConfigKeys({ path: dir })).toEqual([])
+    expect(readInvalidConfigKeys({ path: dir }).keys).toEqual([])
     expect(invalidConfigKeyLines([])).toEqual([])
   })
 })

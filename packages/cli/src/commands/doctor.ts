@@ -1009,11 +1009,6 @@ export function readInvalidConfigKeys(flags: GlobalFlags): { keys: string[]; err
   }
 }
 
-/** The invalid keys alone (H4); an unreadable file has none. */
-export function findInvalidConfigKeys(flags: GlobalFlags): string[] {
-  return readInvalidConfigKeys(flags).keys
-}
-
 /**
  * What applies in place of an invalid value. Most keys fall back to their
  * default; `pinning.agents` falls back to "request" (schemas/config.ts), so a
