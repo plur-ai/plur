@@ -30,6 +30,9 @@ Replayed on real code:
   the send, a failed or short look-up, two versions that both landed, an edited correction, a target
   that is gone, a host alternating between 500 and no answer).
 
+A body kept for a retry is scanned again before it is sent; one the scope's rules forbid now is
+replaced like an edit.
+
 Not tied to code: that flushes keep running, that a lapsed claim's push has ended, a change of
 scope or server, a pin or commitment change (it keeps its key), and two queued saves that correct
 each other. A 429, 408, 425 or 503 is taken to mean the server did not store the request.
@@ -866,6 +869,124 @@ theorem unseen_copy_breaks : ¬ GoneOrListed ⟨[⟨1, some 7, true, true⟩], [
   simp [GoneOrListed, Listed]
 
 end Withdraw
+
+/-! ### A move to a team scope
+
+`rescope` to a server: put the key on record, look at the memory one last time, send, and retire
+the local original only if it is still the version that was sent (`plur/forget-rescope.ts`,
+`move-record.ts`, `unsent-content.ts`). An edit, a withdrawal (forget, private, named readers, a move
+elsewhere) or a kill can come at any step.
+
+Assumed: a move sent again after an edit is a row of its own on the server, so one content is one run
+of this model; a removal is settled while no request of that move is under way; a request does not
+land after its sender died. Replayed by the move tests in `packages/core/test`. -/
+
+namespace Moves
+
+inductive Phase where
+  | idle | recorded | sent | landed
+  deriving DecidableEq, Repr
+
+structure S where
+  active    : Bool := true   -- the original is here
+  edited    : Bool := false  -- and no longer says what was put on record
+  withdrawn : Bool := false  -- forgotten, held back, or moved elsewhere since
+  forgot    : Bool := false
+  server    : Bool := false  -- the copy is on the server
+  record    : Bool := false  -- the key is on record; listed in the outbox once nobody runs the move
+  removal   : Bool := false  -- a removal is listed
+  phase     : Phase := .idle
+  deriving DecidableEq, Repr
+
+inductive Act where
+  | start | send | lands | refused | unheard | answered | crash | edit | holdBack | forget | settle
+  deriving DecidableEq, Repr
+
+/-- `onlySent`: only the version that was sent is retired. `lastLook`: the memory is read again right
+before the request. Both are protections of the code. -/
+def step (onlySent lastLook : Bool) (s : S) : Act → Option S
+  | .start => if s.active && !s.withdrawn && !s.removal && !(s.record && s.edited) && s.phase == .idle then
+      some { s with record := true, edited := false, phase := .recorded } else none
+  | .send => if s.phase != .recorded then none
+      else if !lastLook || (!s.withdrawn && !s.edited) then some { s with phase := .sent }
+      else some { s with phase := .idle, record := s.record && s.server }
+  | .lands => if s.phase == .sent then some { s with server := true, phase := .landed } else none
+  | .refused => if s.phase == .sent then some { s with phase := .idle } else none
+  -- No answer: withdrawn meanwhile, the removal is listed again.
+  | .unheard => if s.phase == .sent || s.phase == .landed then
+      some { s with phase := .idle, removal := s.removal || !s.record } else none
+  | .answered => if s.phase != .landed then none
+      else if s.withdrawn then some { s with phase := .idle, removal := true, record := false }
+      else if s.edited && onlySent then some { s with phase := .idle }
+      else some { s with phase := .idle, active := false, record := false }
+  | .crash => some { s with phase := .idle }
+  | .edit => if s.active then some { s with edited := true } else none
+  | .holdBack => if s.active then
+      some { s with withdrawn := true, removal := s.removal || s.record, record := false } else none
+  | .forget => if s.active then
+      some { s with withdrawn := true, forgot := true, active := false, removal := s.removal || s.record, record := false } else none
+  | .settle => if s.removal && (s.phase == .idle || s.phase == .recorded) then
+      some { s with server := false, removal := false } else none
+
+inductive Reach (onlySent lastLook : Bool) : S → Prop
+  | init : Reach onlySent lastLook {}
+  | step (s s' : S) (a : Act) : Reach onlySent lastLook s → step onlySent lastLook s a = some s' → Reach onlySent lastLook s'
+
+/-- The memory, as the user last had it, is somewhere, unless it was forgotten. -/
+def NotLost (s : S) : Prop := s.forgot = false → s.active = true ∨ (s.server = true ∧ s.edited = false ∧ s.removal = false)
+
+/-- A copy on the server beside an original here, or of a withdrawn memory, is never unknown: a move is
+running, or the outbox lists it. -/
+def Known (s : S) : Prop := s.server = true → (s.active = true ∨ s.withdrawn = true) →
+  s.record = true ∨ s.removal = true ∨ s.phase = .sent ∨ s.phase = .landed
+
+structure Inv (s : S) : Prop where
+  notLost : NotLost s
+  known   : Known s
+  held    : s.withdrawn = true → s.record = false
+  sent    : s.phase = .landed → s.server = true
+  running : s.phase ≠ .idle → s.withdrawn = false → s.active = true ∧ s.record = true
+  one     : s.withdrawn = false → s.removal = false
+  gone    : s.active = false → s.withdrawn = false → s.phase = .idle ∧ s.record = false
+  out     : s.phase = .sent ∨ s.phase = .landed → s.withdrawn = true → s.removal = true
+
+theorem inv_step (s s' : S) (a : Act) (hi : Inv s) (h : step true true s a = some s') : Inv s' := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hi
+  unfold NotLost at h1
+  unfold Known at h2
+  cases hp : s.phase <;> cases a <;> simp [step, hp] at h <;> constructor <;> grind [NotLost, Known]
+
+theorem inv_reach (s : S) (hr : Reach true true s) : Inv s := by
+  induction hr with
+  | init => constructor <;> simp [NotLost, Known]
+  | step s s' a _ h ih => exact inv_step s s' a ih h
+
+/-- **A move loses nothing and leaves nothing unknown**: an edit, a withdrawal or a kill at any step. -/
+theorem move_is_safe (s : S) (hr : Reach true true s) : NotLost s ∧ Known s :=
+  ⟨(inv_reach s hr).notLost, (inv_reach s hr).known⟩
+
+def run (a b : Bool) : S → List Act → Option S
+  | s, [] => some s
+  | s, x :: xs => (step a b s x).bind fun s' => run a b s' xs
+
+/-- (here, on the server, listed) -/
+def see (a b : Bool) (as : List Act) : Option (Bool × Bool × Bool) :=
+  (run a b {} as).map fun s => (s.active, s.server, s.record || s.removal)
+
+/-- A plain move; one killed after it landed and run again; one withdrawn on the wire. -/
+theorem moves :
+    see true true [.start, .send, .lands, .answered] = some (false, true, false) ∧
+    see true true [.start, .send, .lands, .crash, .start, .send, .lands, .answered] = some (false, true, false) ∧
+    see true true [.start, .send, .lands, .holdBack, .answered, .settle] = some (true, false, false) := by decide
+
+/-- Needed: retiring only what was sent. An edit on the wire would be lost. Needed: the last look. A
+memory held back before the request would be sent. -/
+theorem both_needed :
+    (run false true {} [.start, .send, .edit, .lands, .answered]).map (fun s => (s.active, s.edited)) = some (false, true) ∧
+    see true true [.start, .holdBack, .send] = some (true, false, true) ∧
+    see true false [.start, .holdBack, .send, .lands] = some (true, true, true) := by decide
+
+end Moves
 
 /-! ## 4. Progress
 
