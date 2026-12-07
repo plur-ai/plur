@@ -2,7 +2,7 @@ import { type GlobalFlags } from '../plur.js'
 import { hookFolderOn, hookFolderPolicy, payloadDir, cursorHookFolder, agyHookFolder, isWorkingMode } from '../lib/folder-gate.js'
 import { readStdinJson, runCodexHook, codexSessionId } from '../lib/codex-hook-io.js'
 import { exitWhenStoreIdle, EXIT_LOCK_WAIT_MS } from '../lib/store-lock-exit.js'
-import { enqueueTurn, hasLeftoverBatches, spawnWorker, runWorker, agyReplySinceLastUser, type AutoRateEditor } from '../lib/auto-rate.js'
+import { enqueueTurn, hasLeftoverBatches, spawnWorker, runWorker, WORKER_CEILING_MS, agyReplySinceLastUser, type AutoRateEditor } from '../lib/auto-rate.js'
 
 /**
  * plur hook-auto-rate <editor> — end-of-turn hook rating this session's injected
@@ -23,13 +23,6 @@ const EDITORS: readonly AutoRateEditor[] = ['claude', 'codex', 'cursor', 'agy']
  * unrated turn rather than a harness timeout error.
  */
 const CEILING_MS = parseInt(process.env.PLUR_AUTO_RATE_CEILING_MS ?? '', 10) || 9_000
-
-/**
- * The worker's own ceiling: only an immortal-process guard, far above any
- * real run. When it fires, the exit waits (bounded) until no store write is
- * in flight (exitWhenStoreIdle).
- */
-const WORKER_CEILING_MS = parseInt(process.env.PLUR_AUTO_RATE_WORKER_CEILING_MS ?? '', 10) || 15 * 60_000
 
 /**
  * How long the watchdog waits for an in-flight store write. The watchdog is

@@ -16,7 +16,7 @@ import { recordHookRun, recordHookNote, type HookNote } from '../lib/hook-runs.j
 import { cachedServerLines } from '../lib/server-session.js'
 import { cleanupLegacyProjectAtSessionStart } from '../lib/legacy-plur-yaml.js'
 import { hookSessionDir, readSessionTask, SESSION_TASK_MAX_CHARS, writeSessionTask, writeStateFile } from '../lib/session-task.js'
-import { readPinMarker, bumpPinEpoch, recordPinsDelivered, pinContext, isEpochBumpStart, resultHasPins } from '../lib/pin-marker.js'
+import { readPinMarker, bumpPinEpoch, recordPinsDelivered, pinContext, isEpochBumpStart, overflowOf, resultHasPins } from '../lib/pin-marker.js'
 import { buildHookQueryContext, contentWordCount, isEventLabel, readGitBranch, readLastUserTurns } from '../lib/hook-query.js'
 import { readHookPayload } from '../lib/stdin.js'
 
@@ -887,7 +887,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     // R7: pins once per context. A skill, agent or plan-mode event leaves them
     // out only when this context's epoch records a delivery. A subagent is
     // its own context, keyed per agent id when the payload has one (H7).
-    const pins = pinContext(input, event)
+    const pins = pinContext(input, event, plur.injectionBudget())
     const includePinned = pins.include
     const pinEpoch = pins.contextId ? readPinMarker(pins.contextId)?.epoch ?? 0 : 0
     // Scope routing as on the first prompt, so an event and a prompt with the
@@ -950,8 +950,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
         `${label} ${result.count} engrams\n\n${body}`,
       )
       // This context now holds the pins — only when the block had any (H9).
-      if (delivered && includePinned && pins.record && pins.contextId && await resultHasPins(plur, result)) {
-        recordPinsDelivered(pins.contextId, pinEpoch)
+      if (delivered && includePinned && pins.record && pins.contextId && resultHasPins(result)) {
+        recordPinsDelivered(pins.contextId, pinEpoch, overflowOf(result, plur.injectionBudget()))
       }
     }
     await exitIfAbandonedHybrid(flags, false)
@@ -1069,9 +1069,8 @@ async function askFolder(input: Record<string, unknown>, dir: string, policy: Fo
   if (claudeHookEventName(input, { rehydrate: false, event: null }) !== 'UserPromptSubmit') return
   const id = (typeof input.session_id === 'string' && input.session_id) || process.env.CLAUDE_SESSION_ID || ''
   // No store discovery: asking must not register this folder's .plur store.
-  const plur = createAskPlur(flags)
   const ask = folderAskOnce({
-    dir, policy, sessionId: id, flags, plur,
+    dir, policy, sessionId: id, flags, plur: () => createAskPlur(flags),
     prompt: typeof input.prompt === 'string' ? input.prompt : '',
   })
   if (ask) await emitContextConfirmed('UserPromptSubmit', ask)
@@ -1312,7 +1311,7 @@ async function injectSession(
     linkSession(checkpointRoot(flags), newSessionId, input.session_id)
   }
   // R7: this context now holds the pins — only when the block had any (H9).
-  if (delivered && await resultHasPins(plur, result)) recordPinsDelivered(input.session_id, pinEpoch)
+  if (delivered && resultHasPins(result)) recordPinsDelivered(input.session_id, pinEpoch, overflowOf(result, plur.injectionBudget()))
 }
 
 /**

@@ -456,7 +456,7 @@ anchors:
     rule: A failing state-dir write never crashes the prompt.
     tests:
       - packages/cli/test/hook-inject-lock.test.ts::never crashes the prompt when the state dir is unwritable
-  packages/cli/src/commands/hook-inject.ts#plur:
+  packages/cli/src/commands/hook-inject.ts#ask:
     kind: guarantee
     rule: Asking the folder question in Claude Code never registers the folder's .plur store.
     tests:
@@ -597,6 +597,12 @@ anchors:
     kind: guarantee
     rule: A checkpoint is written atomically, so a reader never sees a partial file.
     none: no test races a reader against a checkpoint write
+  packages/cli/src/commands/hook-observe.ts#toolCallRecording:
+    kind: guarantee
+    rule: Tool calls are not recorded when config.yaml says so, or when what it says cannot be read.
+    tests:
+      - packages/cli/test/hook-observe-secrets.test.ts::a config.yaml that cannot be read
+      - packages/cli/test/hook-observe-secrets.test.ts::a value that is not true or false
   packages/cli/src/commands/hook-observe.ts#run:
     kind: guarantee
     rule: The observe hook prints nothing.

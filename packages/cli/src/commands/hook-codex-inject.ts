@@ -2,7 +2,7 @@ import { semanticSearchNotice, skippedStoreNotice, DEFAULT_INJECTION_BUDGET } fr
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { hookFolderPolicy, payloadDir, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
 import { readStdinJson, runCodexHook, codexSessionId, markSessionStarted, isSessionStarted, emitContext, emitContextConfirmed, injectWithFallback } from '../lib/codex-hook-io.js'
-import { codexPinContextId, readPinMarker, recordPinsDelivered, resultHasPins } from '../lib/pin-marker.js'
+import { codexPinContextId, overflowOf, pinsDue, readPinMarker, recordPinsDelivered, resultHasPins } from '../lib/pin-marker.js'
 import { resolveProjectRemote, projectRemoteRefusalNotice, projectRemoteWithheldNotice } from '../lib/project-remote.js'
 import { recordInjected } from '../lib/auto-rate.js'
 
@@ -27,7 +27,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     if (policy.mode === 'off') return
     if (policy.mode === 'ask') {
       // No store discovery: asking must not register this folder's .plur store.
-      const ask = folderAskOnce({ dir, policy, sessionId, flags, plur: createAskPlur(flags), prompt })
+      const ask = folderAskOnce({ dir, policy, sessionId, flags, plur: () => createAskPlur(flags), prompt })
       if (ask) emitContext('UserPromptSubmit', ask)
       return
     }
@@ -60,11 +60,12 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       // epoch has no delivery yet, offers them (fail open).
       const pinCtx = sessionId ? codexPinContextId(sessionId) : null
       const pinMarker = pinCtx ? readPinMarker(pinCtx) : null
-      const includePinned = pinMarker?.pins_delivered !== true
+      // config.yaml `injection_budget`, the same budget as every harness (#2001).
+      const budget = plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET
+      const includePinned = pinsDue(pinMarker, budget)
       const pinEpoch = pinMarker?.epoch ?? 0
       const injectOpts = {
-        // config.yaml `injection_budget`, the same budget as every harness (#2001).
-        budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET,
+        budget,
         include_pinned: includePinned,
         ...(scope ? { scope } : {}),
         ...(projectRemote.remoteProject ? { remote_project: projectRemote.remoteProject } : {}),
@@ -101,7 +102,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       )
       // This context now holds the pins — only when the block had any (H9),
       // and only for the epoch it was read under (a racing SessionStart wins).
-      if (delivered && includePinned && pinCtx && await resultHasPins(plur, result)) recordPinsDelivered(pinCtx, pinEpoch)
+      if (delivered && includePinned && pinCtx && resultHasPins(result)) recordPinsDelivered(pinCtx, pinEpoch, overflowOf(result, budget))
     } catch (err: unknown) {
       // Diagnostics go to stderr: Codex parses stdout as the hook result, and
       // a non-JSON byte there would invalidate the whole output.

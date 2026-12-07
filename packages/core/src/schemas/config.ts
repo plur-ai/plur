@@ -367,6 +367,8 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
   auto_learn: z.boolean().default(true),
   auto_capture: z.boolean().default(true),
   injection_budget: z.number().default(DEFAULT_INJECTION_BUDGET),
+  /** `capture: false`: the hooks keep no record of tool calls (`observations/*.jsonl`). No default inside: a bad value then means off (FAIL_SAFE_BLOCKS). */
+  observations: z.object({ capture: z.boolean() }).optional(),
   decay_enabled: z.boolean().default(true),
   decay_threshold: z.number().default(0.15),
   packs: z.array(z.string()).default([]),
