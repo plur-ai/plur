@@ -5,6 +5,7 @@
  * scope) changes nothing there when someone else sets it, and nothing here when
  * it arrives from there: PLUR does not write such a mark to a shared repository.
  */
+import { hasRestrictedReaders } from './readers.js'
 import { existsSync, readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { readConfig } from './config.js'
@@ -67,7 +68,8 @@ export function withLinksInside(row: unknown, ids: ReadonlySet<unknown>): unknow
 /**
  * A row that arrived from a shared repository, without what PLUR does not write
  * there: the marks that would take it out, and links to memories that are not
- * in the repository (`ids`). Undefined for a new row of a personal scope.
+ * in the repository (`ids`). Undefined for a new row of a personal scope,
+ * or one that names its readers: it was not meant to be there.
  * `prior`: the row as this machine last shared it.
  */
 export function asReceived(row: unknown, prior: unknown, ids: ReadonlySet<unknown>): unknown {
@@ -75,7 +77,7 @@ export function asReceived(row: unknown, prior: unknown, ids: ReadonlySet<unknow
   const p = prior as Row | undefined
   if (r === null || typeof r !== 'object') return row
   if (r.status === 'retired') return p === undefined ? undefined : row
-  if (p === undefined && !isSharedScope(String(r.scope ?? ''))) return undefined
+  if (p === undefined && (!isSharedScope(String(r.scope ?? '')) || hasRestrictedReaders(r))) return undefined
   const out: Row = { ...r }
   if (out.readers !== undefined) delete out.readers
   if (effectiveVisibility(r) === 'private') out.visibility = p && effectiveVisibility(p) !== 'private' ? p.visibility : 'public'

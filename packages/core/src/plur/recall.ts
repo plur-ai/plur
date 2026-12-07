@@ -1,3 +1,4 @@
+import { withoutText } from '../withheld-text.js'
 import { agenticSearch } from '../agentic-search.js'
 import { applyFeedbackOrder, feedbackShare } from '../feedback-order.js'
 import type { ExtensionsResult } from '../extensions/types.js'
@@ -238,7 +239,7 @@ export interface RecallMethods {
 
   recallAutoSearch(query: string, options?: RecallOptions): Promise<AutoSearchResult>
 
-  /** Get a single engram by ID, regardless of status, unless it is not for whoever is asking ({@link ServingMethods.mayRead}). Searches primary + all stores. */
+  /** Get a single engram by ID, regardless of status, unless it is not for whoever is asking ({@link ServingMethods.mayRead}). A forgotten one says so and carries none of its text. Searches primary + all stores. */
   getById(id: string): Promise<Engram | null>
 
   /**
@@ -1203,7 +1204,8 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
 
   async getById(id: string): Promise<Engram | null> {
     const row = await this.rowForChange(id)
-    return row && this.mayRead(row) ? row : null
+    if (!row || !this.mayRead(row)) return null
+    return row.status === 'retired' ? withoutText(row) : row
   },
 
   async rowForChange(id: string): Promise<Engram | null> {

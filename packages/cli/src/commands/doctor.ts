@@ -38,7 +38,7 @@ import { toolCallRecording } from './hook-observe.js'
 import { inspectExtensions, perSaveRecordsProblem } from '@plur-ai/core'
 import yaml from 'js-yaml'
 import { doubleHookWarnings, execHookWarnings, type InstallWarning } from '../lib/install-checks.js'
-import { UPDATE_COMMAND, embedderHome, embeddingLibrary, describeHeldClaims, type HeldServerClaims, computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest, describeLeftovers, inspectStoreUpkeep, type StoreUpkeep } from '@plur-ai/core'
+import { suppressionProblem, UPDATE_COMMAND, embedderHome, embeddingLibrary, describeHeldClaims, type HeldServerClaims, computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest, describeLeftovers, inspectStoreUpkeep, type StoreUpkeep } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
 import { hookInstallInterrupted, readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
 import type { ServerStoreCheck } from '@plur-ai/core'
@@ -360,6 +360,8 @@ interface DoctorReport {
     /** What that repair changes (lines and keys, no values). */
     repair_summary?: string
   } | null
+  /** Why memory is off because of the list of forgotten values, with the repair. */
+  suppressionProblem?: string | null
   /**
    * `ok`: every check passed, including the live memory-server handshake.
    * `fail`: a check failed (a handshake that was run and refused included).
@@ -2061,6 +2063,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
         }
       }
     } catch { /* doctor never fails on its own probe */ }
+    const suppressions = suppressionProblem(plurRoot(flags))
     const { unset: tokenEnvUnset, found: tokenEnvFound } = findTokenEnv(flags)
     const upkeep = readUpkeep(flags)
     // Every check except the live handshake. The handshake then decides
@@ -2068,7 +2071,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // connection the doctor did not check is never reported as ok.
     const staticChecksPass =
       (upkeep?.schema.ok ?? true) &&
-      folderMap === null &&
+      folderMap === null && suppressions === null &&
       serverStores.every(s => s.ok) && hookTrust.every(h => h.ok) &&
       hooksInstalled && mcpRegistered && !installWarnings.some(w => w.broken) &&
       (!claudeCodeHooks || claudeCodeMcp.registered) &&
@@ -2134,7 +2137,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
-      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), ...(perSaveRecords ? { perSaveRecords } : {}), toolCallRecording: toolCallRecording(flags) ? 'on' : 'off', folderMap, overall, serverStores, hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
+      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), ...(perSaveRecords ? { perSaveRecords } : {}), toolCallRecording: toolCallRecording(flags) ? 'on' : 'off', folderMap, suppressionProblem: suppressions, overall, serverStores, hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
     }
   })
 }
@@ -2257,6 +2260,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     outputText(`  ${repairAdvice(m, flags ?? {})}`)
     if (m.repair_summary) outputText(`  The repair changes ${m.repair_summary}.`)
   }
+  if (report.suppressionProblem) outputText(`✗ ${report.suppressionProblem}`)
   outputText(`${tick(report.hooksInstalled)} Hooks installed`)
   for (const h of report.hookTrust ?? []) {
     outputText(`${tick(h.ok)} hooks — ${h.label}: ${h.detail}`)

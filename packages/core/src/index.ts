@@ -158,11 +158,12 @@ export {
 // shared by the CLI's editor hooks and the opencode plugin. See folder-ask.ts.
 export {
     claimSkippedStoreHint, clearFolderAsk, folderAsk, folderAskOnce, escapedPath as folderEscapedPath, folderMarkerDir, folderRepairCommand,
-    folderSetOnCommand, hostFolderAsk, isFolderAskText, sessionSettings, skippedStoreHintClaimed, skippedStoreHintLine,
+    folderSetOnCommand, hostFolderAsk, isFolderAskText, memoryOffNotice, sessionSettings, skippedStoreHintClaimed, skippedStoreHintLine,
     skippedStoreNotice, type FolderAsk,
     type FolderAskAnswer, type FolderAskOptions,
     type FolderAskScopeRanker
 } from './folder-ask.js'
+export { suppressionProblem } from './suppression-store.js'
 // Shell arguments and `plur …` command lines: the one implementation. Also
 // published on its own as `@plur-ai/core/shell`. See shell.ts.
 export {
@@ -323,7 +324,7 @@ export type {
   AfterServeEvent, AfterServeResult, AfterWriteEvent, AfterWriteOperation, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent,
   BeforeWriteOperation, BeforeWriteResult, CheckContext, CoInjection, ExtensionCheck, PriorWork, SessionEndEvent, SessionEndResult, SessionStartEvent, SessionStartResult, ExtensionActivity, ExtensionLearnContext, ExtensionMemory, ExtensionMemoryReads, ExtensionMemoryUpdate, ExtensionOperationDefinition, MemoryPair, ExtensionHooks, ExtensionJob, ExtensionOperation, ExtensionRecord, ExtensionRecords,
   ExtensionRegistration, ExtensionReport, ExtensionReportEntry, ExtensionsResult, FilterServedResult, HookContext, HookName,
-  JobContext, MigrateContext, ObserverResult, OutcomeEvent, PlurExtension, PolicyHook, RankItem, RankResult, ServeCriteria, ServedItem, ServeOperation, SetupContext,
+  JobContext, MigrateContext, ObserverResult, OutcomeEvent, PlurExtension, PolicyHook, SavedMemory, RankItem, RankResult, ServeCriteria, ServedItem, ServeOperation, SetupContext,
 } from './extensions/types.js'
 // Installing, approving and looking at extensions: what `plur extensions` is
 // built from. No MCP tool uses the ones that change anything.

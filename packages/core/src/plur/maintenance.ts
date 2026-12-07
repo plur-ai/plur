@@ -601,11 +601,13 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
   // `allowModified` lets a corrected pack be installed after a false-positive
   // scan: correcting a pack moves the hash it shipped.
   async installPack(source: string, opts?: { allowInjection?: boolean; allowModified?: boolean; requireIntegrity?: boolean }): Promise<ReturnType<typeof installPack>> {
+    this._assertWritable()
     const existing = await this._loadAllEngrams()
     return installPack(this.paths.packs, source, existing, opts)
   },
 
   uninstallPack(name: string): ReturnType<typeof uninstallPack> {
+    this._assertWritable()
     return uninstallPack(this.paths.packs, name)
   },
 
@@ -624,6 +626,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
   },
 
   migratePackIntegrity(opts: { dryRun?: boolean } = {}): ReturnType<typeof migratePackIntegrity> {
+    if (!opts.dryRun) this._assertWritable()
     return migratePackIntegrity(this.paths.packs, opts)
   },
 

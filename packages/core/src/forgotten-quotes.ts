@@ -14,8 +14,9 @@ import { logger } from './logger.js'
 import { otherLocalStores } from './migrations/runner.js'
 import { loadPrimaryRows } from './outbox-store.js'
 import { storeFileMode } from './sync.js'
+import { FORGOTTEN_TEXT } from './withheld-text.js'
 
-export const FORGOTTEN_TEXT = '(forgotten memory: text withheld)'
+export { FORGOTTEN_TEXT }
 
 const FILES = ['tensions.yaml', 'candidates.yaml'] as const
 /** An id this store gives out: no store prefix, not from a pack. */

@@ -1,4 +1,4 @@
-import { semanticSearchNotice, skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
+import { memoryOffNotice, plurRoot, semanticSearchNotice, skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { agyHookFolder, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
 import type { FolderPolicy } from '@plur-ai/core'
@@ -113,6 +113,15 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     }
 
     agyMarkSessionStarted(conversationId)
+
+    const off = memoryOffNotice(plurRoot(flags.path), conversationId)
+    if (off !== null) {
+      // Cached, so that this turn's later invocations repeat it.
+      writeAgyTurnCache({ conversationId, step: user?.stepIndex ?? 0, textHash: userHash, message: off, ...(user ? { offset: user.offset } : {}),
+        ...(policy ? { mode: policy.mode, ...(policy.scope ? { scope: policy.scope } : {}) } : {}) })
+      if (off) emitInjectSteps(off)
+      return
+    }
 
     const plur = createPlur(flags)
     if (workspace && policy) bindHookFolder(plur, workspace, policy)

@@ -540,6 +540,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
   },
 
   async sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType; freshHistory?: boolean; removeNotes?: boolean; join?: boolean; progress?: boolean }): Promise<SyncResult> {
+    this._assertWritable()
     this._remoteOnlyRefuseLocalStore('Syncing the store (run it outside the remote-only folder)')
     // Explicit option > config.sync.remote_type > 'personal' (mirror
     // everything; `shared` is an explicit opt-in that filters the push set to
@@ -1486,6 +1487,13 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
 
       // The first attempt under this key builds the body; a retry sends that one.
       let body = frozenBody(outbox, cleanEngram, storeEntry.url!)
+      // The kept body can be older than the row just scanned. One the rules
+      // forbid now is not repeated: the row's version goes out as a new write
+      // and corrects the old one where that landed.
+      if (body !== undefined) {
+        const kept = JSON.parse(body) as Engram
+        if (this._offendingHitsForScope(`${kept.statement}\n${JSON.stringify(this._engramContextFields(kept) ?? {})}`, outbox.target_scope).length > 0) body = undefined
+      }
       if (body === undefined) {
         // Built before for this server, so the content was changed since.
         const changedContent = !!outbox.body && sameServer(outbox.body_url ?? '', storeEntry.url!)

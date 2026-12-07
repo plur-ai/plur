@@ -1042,7 +1042,6 @@ function _installPackDir(
   // The renames themselves are metadata operations on the PARENT directory;
   // without this the swap can be lost even though the contents were flushed.
   try { fsyncDir(path.dirname(destDir)) } catch { /* best-effort, as elsewhere */ }
-  fs.rmSync(displaced, { recursive: true, force: true })
 
   const registryEntry: RegistryEntry & { dir: string } = {
     name: preview.manifest.name,
@@ -1054,7 +1053,17 @@ function _installPackDir(
     creator: preview.manifest.creator,
     ...(opts.allowInjection && injectionIssues.length > 0 ? { injection_allowed: true as const } : {}),
   }
-  addToRegistry(packsDir, registryEntry)
+  // The previous install is kept until the new one is recorded, and put back when that fails.
+  try {
+    addToRegistry(packsDir, registryEntry)
+  } catch (err) {
+    withLock(packsDir, () => {
+      fs.rmSync(destDir, { recursive: true, force: true })
+      if (movedAside) fs.renameSync(displaced, destDir)
+    })
+    throw err
+  }
+  fs.rmSync(displaced, { recursive: true, force: true })
 
   // One authoritative installation: the copies found above are removed with
   // their registry rows, each moved aside first so a reader never loads a

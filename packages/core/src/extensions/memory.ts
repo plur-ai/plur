@@ -15,7 +15,7 @@ import type { Requester } from '../serve-rule.js'
 import type { Plur } from '../index.js'
 import type { ExtensionPermission } from './package-tree.js'
 import { withExtensionSlot } from './slots.js'
-import type { ExtensionLearnContext, ExtensionMemory, ExtensionMemoryReads } from './types.js'
+import type { ExtensionLearnContext, ExtensionMemory, ExtensionMemoryReads, SavedMemory } from './types.js'
 import type { Engram } from '../schemas/engram.js'
 import type { LearnContext } from '../types.js'
 
@@ -107,6 +107,14 @@ export function memoryAccess(plur: Plur, caller: MemoryCaller): ExtensionMemory 
   const { name, version } = caller
   const may = (): void => requirePermission(caller, 'write-memories', 'save or change memories')
   const refuse = (what: string): never => { throw new ExtensionNotAllowedError(name, what) }
+  /** Is this memory there for the extension and the person it acts for? */
+  const there = async (row: Engram): Promise<boolean> => (!caller.scopes || caller.scopes.includes(row.scope))
+    && plur.mayRead(row, caller.requester ? { requester: caller.requester } : {})
+    && (await caller.within(() => plur.withoutWithheld([row]))).length > 0
+  const elsewhere = (row: Engram): boolean => { const m = row as { _pack?: unknown; _storeScope?: unknown; pack?: unknown }; return Boolean(m._pack || m.pack || m._storeScope) }
+  /** The memory, or only its id and what the extension itself said, when it may not read it. */
+  const answer = async (row: Engram, said: SavedMemory | undefined): Promise<SavedMemory> =>
+    (!caller.permissions || caller.permissions.includes('memory-text')) && await there(row) ? shown(plur, name, row) : { ...said, id: row.id }
   /** Run a write as this extension: its hooks stay out of it, history names it, the receipt counts it. */
   const write = async <T>(what: 'saved' | 'changed', fn: () => Promise<T>): Promise<T> => {
     const done = await caller.within(() => plur._asExtensionWriter(name, fn))
@@ -136,21 +144,19 @@ export function memoryAccess(plur: Plur, caller: MemoryCaller): ExtensionMemory 
       // count as someone repeating it, which can widen its scope.
       const existing = await caller.within(() => plur.wouldDeduplicate(statement, ctx))
       const row = existing === null ? null : await plur.rowForChange(existing)
-      if (row) return shown(plur, name, row)
-      return await write('saved', async () => {
+      const said = { id: '', statement }
+      if (row) return await answer(row, said)
+      return await answer(await write('saved', async () => {
         const saved = await plur.learn(statement, ctx)
-        if (slot === undefined) return shown(plur, name, saved)
-        const updated = await plur.updateEngramAsync(withExtensionSlot(saved, name, slot))
-        return shown(plur, name, updated ?? saved)
-      })
+        return slot === undefined ? saved : await plur.updateEngramAsync(withExtensionSlot(saved, name, slot)) ?? saved
+      }), said)
     },
 
     async update(id, change) {
       may()
       const row = await plur.rowForChange(id)
-      if (!row || row.status !== 'active' || (caller.scopes && !caller.scopes.includes(row.scope)) || !plur.mayRead(row, caller.requester ? { requester: caller.requester } : {})) return refuse(`change ${id}: there is no such memory for it`)
-      const marks = row as { _pack?: unknown; _storeScope?: unknown; pack?: unknown }
-      if (marks._pack || marks.pack || marks._storeScope) refuse(`change ${id}: it belongs to a pack or another store`)
+      if (!row || row.status !== 'active' || !(await there(row))) return refuse(`change ${id}: there is no such memory for it`)
+      if (elsewhere(row)) refuse(`change ${id}: it belongs to a pack or another store`)
       const asked = { ...change } as Record<string, unknown>
       let next: Engram = row
       let meaning = false
@@ -190,19 +196,19 @@ export function memoryAccess(plur: Plur, caller: MemoryCaller): ExtensionMemory 
       const rest = Object.keys(asked)[0]
       if (rest !== undefined) refuse(`change "${rest}" on a memory`)
       if (meaning && row.commitment === 'locked') refuse(`change ${id}: it is locked`)
-      if (next === row) return shown(plur, name, row)
-      return await write('changed', async () => {
+      if (next === row) return await answer(row, undefined)
+      return await answer(await write('changed', async () => {
         const written = await plur.updateEngramAsync(next)
         if (!written) throw new Error(`${id} is gone`)
-        return shown(plur, name, written)
-      })
+        return written
+      }), undefined)
     },
 
     async noteContradiction(a, b, reason) {
       may()
       const rows = await Promise.all([a, b].map(id => plur.rowForChange(id)))
       const [one, two] = rows
-      if (!one || !two || one.id === two.id || [one, two].some(e => e.status !== 'active' || (caller.scopes && !caller.scopes.includes(e.scope)))) return refuse('note a contradiction between memories that are not both there')
+      if (!one || !two || one.id === two.id || [one, two].some(e => e.status !== 'active' || elsewhere(e)) || !(await there(one)) || !(await there(two))) return refuse('note a contradiction between memories that are not both there')
       await write('changed', () => plur.recordTensions([{
         id_a: one.id, id_b: two.id, statement_a: one.statement, statement_b: two.statement, confidence: 1,
         reason: `extension ${name}: ${String(reason).replace(/\s+/g, ' ').slice(0, 300)}`,

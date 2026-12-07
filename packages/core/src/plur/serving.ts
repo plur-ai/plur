@@ -9,6 +9,7 @@ import type { Plur } from '../index.js'
 import { isPrimaryRow, primaryReplacements, type LoadContext } from '../inject.js'
 import { logger } from '../logger.js'
 import type { Engram } from '../schemas/engram.js'
+import type { StoreEntry } from '../schemas/config.js'
 import type { TensionRecord } from '../schemas/tension.js'
 import { isScopeWithin, makeVisibilityPredicate } from '../scope-util.js'
 import { compileServe, withReplacements, type RefuseReason, type Requester, type ServableEngram, type ServePurpose, type ServeRequest } from '../serve-rule.js'
@@ -20,8 +21,8 @@ export type ServingOptions = Pick<RecallOptions, 'scope' | 'scopes' | 'include_r
 
 const AGENT_SCOPE = /^agent:[^:/]+/i
 const agentScope = (name: string): string => /^agent:/i.test(name) ? name : `agent:${name}`
-/** Refusals about who is asking, or about what the owner had removed; every other one is about the memory's state. */
-const NOT_FOR_ASKER: ReadonlySet<RefuseReason> = new Set<RefuseReason>(['scope_not_permitted', 'not_a_reader', 'suppressed', 'other_agent'])
+/** Refusals about who is asking, about what the owner had removed, or because the memory does not say who may read it; every other one is about the memory's state. */
+const NOT_FOR_ASKER: ReadonlySet<RefuseReason> = new Set<RefuseReason>(['scope_not_permitted', 'not_a_reader', 'suppressed', 'other_agent', 'unreadable_gate_field'])
 
 /** How many links deep a replacement chain is followed: enough to see the loops the rule looks for. */
 const LINK_HOPS = 3
@@ -169,7 +170,7 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
       ?? AGENT_SCOPE.exec(options?.scope ?? '')?.[0] ?? AGENT_SCOPE.exec(this._sessionScopes.get(options?.session) ?? '')?.[0]
     if (!stated && !identity && !asked) return undefined
     const principal = stated?.principal ?? identity
-    const ownScopes = [...(stated?.ownScopes ?? []), ...this._knownOwnScopes()]
+    const ownScopes = [...(stated?.ownScopes ?? []), ...this._knownOwnScopes({ principal, ownScopes: stated?.ownScopes })]
     return {
       ...stated,
       ...(principal ? { principal } : {}),
@@ -180,13 +181,18 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
   },
 
   _knownOwnScopes(requester?: Requester): string[] {
-    const mounted = (this.config.stores ?? []).map(s => s.scope).filter(s => /^user:/i.test(s))
-    const { agent, principal } = requester ?? {}
-    return [...mounted, ...(agent ? [agent] : []), ...(principal ? [/^(?:user|agent):/i.test(principal) ? principal : `user:${principal}`] : [])]
+    const { agent, principal, ownScopes } = requester ?? {}
+    const person = [...(principal ? [/^(?:user|agent):/i.test(principal) ? principal : `user:${principal}`] : []), ...(ownScopes ?? []).filter(s => s !== 'user')]
+    const mounted = (this.config.stores ?? []).filter(s => /^user:/i.test(s.scope))
+    // One personal scope on a server is the account signed in to from here. Two
+    // belong to two people, and a file can be anybody's: then only a name tells.
+    const alone = (s: StoreEntry): boolean => mounted.every(o => o.url !== s.url || o.scope === s.scope) && (s.url !== undefined || person.length === 0)
+    const own = mounted.filter(s => alone(s) || person.some(p => isScopeWithin(s.scope, p))).map(s => s.scope)
+    return [...own, ...(agent ? [agent] : []), ...person]
   },
 
   mayRead(engram: Engram, options?: ServingOptions): boolean {
-    return this._readable(options)(engram)
+    try { return this._readable(options)(engram) } catch { return false }
   },
 
   _readable(options?: ServingOptions): (engram: Engram) => boolean {

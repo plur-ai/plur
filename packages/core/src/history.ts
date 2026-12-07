@@ -458,9 +458,8 @@ export function appendHistoryStamped(
   const historyDir = join(root, 'history')
   // security audit 2026-11-06: history files are never wider than engrams.yaml
   const fileMode = storeFileMode(join(root, 'engrams.yaml'))
-  if (!fs.existsSync(historyDir)) {
-    fs.mkdirSync(historyDir, { recursive: true })
-  }
+  // A failure here shows, with a warning, when the line is written below.
+  try { fs.mkdirSync(historyDir, { recursive: true }) } catch { /* see above */ }
 
   const date = event.timestamp.slice(0, 7) // YYYY-MM
   // Recomputed under the lock (targetMonthFile): an event stamped before a

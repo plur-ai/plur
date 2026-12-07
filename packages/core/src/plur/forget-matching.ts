@@ -6,7 +6,6 @@ import { randomBytes } from 'crypto'
 import { activeEmbedderIsRemote, semanticModelState } from '../embeddings.js'
 import type { Plur } from '../index.js'
 import { isOwnerLocked, lockedForgetError, type OwnerConfirmedOption } from '../locked.js'
-import { logger } from '../logger.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { plurCommand } from '../shell.js'
 import type { Engram } from '../schemas/engram.js'
@@ -96,7 +95,7 @@ export interface ForgetMatchingMethods {
   /** Null when nothing is suppressed. Throws when the list cannot be read. */
   /** @internal */ _suppressionMatcher(): SuppressionMatcher | null
 
-  /** The read side: true for a row that carries something suppressed. Undefined when nothing is. */
+  /** The read side: true for a row that carries something suppressed. Undefined when nothing is. Throws when the list cannot be read: a read that ignored it would give back what was forgotten. */
   /** @internal */ _suppressedRow(): ((e: object) => boolean) | undefined
 }
 
@@ -200,13 +199,8 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
   },
 
   _suppressedRow(): ((e: object) => boolean) | undefined {
-    let matcher: SuppressionMatcher | null
-    try { matcher = this._suppressionMatcher() } catch (err) {
-      logger.warning(`[plur] what was forgotten by content is not filtered out of this read: ${(err as Error).message}`)
-      return undefined
-    }
-    if (!matcher) return undefined
-    const list = matcher
+    const list = this._suppressionMatcher()
+    if (!list) return undefined
     const known = answers.get(list) ?? new WeakMap<object, boolean>()
     answers.set(list, known)
     return e => {

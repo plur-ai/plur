@@ -1,6 +1,7 @@
-import { namedStore, pushedContentSignature, type StoreOption } from './feedback-pin.js'
+import { namedStore, type StoreOption } from './feedback-pin.js'
 import { staysHere, type Stays } from '../may-leave.js'
 import { editMoves, endMove, forgetMove, holdsMove, readMoves, removeSent, touchMoves, type MoveSend } from '../move-record.js'
+import { movedContent, unsentContent } from '../unsent-content.js'
 import { addRemoval, removalOf, sameServer, textHash, withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { heldBy } from './write-pass.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
@@ -20,7 +21,7 @@ import { resolveScopeTarget } from '../store-resolver.js'
 import { hasRestrictedReaders } from '../readers.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
-import type { UploadLocalResult } from '../types.js'
+import type { LearnContext, UploadLocalResult } from '../types.js'
 import { REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 import { type MutationOutcome, type RescopeOptions, type RescopeResult } from './types.js'
 
@@ -41,7 +42,7 @@ export interface RescopeStep {
 }
 
 /** An engram this batch already moved to the target. */
-export interface MovedInBatch { id: string; statement: string; newId: string }
+export interface MovedInBatch { id: string; statement: string; newId: string; row: Engram }
 
 export interface ForgetOptions extends StoreOption {
   /** Recorded in the history and on the memory. */
@@ -123,7 +124,7 @@ export interface ForgetRescopeMethods {
    * injection/list surface (status filters).
    */
   /** @internal */
-  _retireRescopedSource(id: string, toScope: string, newId: string, result: (error?: Error) => RescopeResult): RescopeStep
+  _retireRescopedSource(id: string, toScope: string, newId: string, result: (error?: Error) => RescopeResult, content: string): RescopeStep
 
   /**
    * Which route a rescope to `target` takes (#676 constraint 4): `remote` for
@@ -643,6 +644,10 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           if (row.commitment === 'draft' && heldBy(row) !== undefined) {
             results.set(id, { id, outcome: 'failed', error: `The extension "${heldBy(row)}" holds this for the owner's review. The owner runs this in a terminal: plur extensions release ${id}` }); return
           }
+          const left = unsentContent(this._withoutExtensionSlots(row))
+          if (left.length > 0) {
+            results.set(id, { id, outcome: 'failed', error: `Not sent: a team server does not take this part of it: ${left.join(', ')}. It stays here.`, ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
+          }
           const entry = this._remoteWriteEntry(row.scope)
           if (!entry) throw new Error('This memory has no unambiguous writable server destination')
           const sd = { ...((row as any).structured_data ?? {}) }, pending = sd._outbox
@@ -774,7 +779,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       for (const row of rows) {
         const stays = staysHere(row)
         if (stays && !(opts.includePrivate && stays.why === 'private')) continue
-        const content = textHash(pushedContentSignature(row))
+        const content = textHash(movedContent(row))
         const known = moves[row.id] ?? []
         const same = known.find(m => m.scope === target && sameServer(m.url, url) && m.content === content && m.from === row.scope)
         const { keep: _keep, ...before } = same ?? {} as Partial<MoveSend>
@@ -904,6 +909,14 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       }
     }
 
+    // The server would have the memory without these parts, and the original
+    // would be retired: it stays. A copy (keep_local) loses nothing.
+    const left = route === 'remote' && !opts.keepLocal ? unsentContent(this._withoutExtensionSlots(source)) : []
+    if (left.length > 0) {
+      return { id, status: 'error', action, from_scope: source.scope, to_scope: target,
+        error: `Not moved: a team server does not take this part of ${id}: ${left.join(', ')}. It stays here. To send a copy without it and keep this one, repeat with keep_local: true (CLI: --keep-local).` }
+    }
+
     // Dedup on target: identical content already AT the
     // target scope is idempotent success — never a duplicate. _loadAllEngrams
     // sees the primary store plus the cached remote view; for a cold remote
@@ -914,10 +927,19 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // that url store. When the choice for a personal scope is local, the
     // local copy is kept, as in learn's duplicate check.
     const remoteCounts = this._isRemoteWriteScope(target)
+    // The same text is the same memory only if it says why as well: what the
+    // one there lacks would be lost. A server's rows carry no structured body.
+    const lacks = (there: Engram, onServer = false): boolean => {
+      const { body, kind, outcome } = (source.structured_data ?? {}) as Record<string, unknown>
+      return this._incomingCarriesNewContent(there, {
+        rationale: source.rationale,
+        ...(onServer ? {} : { structured_data: Object.fromEntries(Object.entries({ body, kind, outcome }).filter(([, v]) => v !== undefined)) }),
+      } as LearnContext)
+    }
     const existing = all.find(e =>
-      e.id !== id && e.status === 'active' && same?.(e) === true && e.scope === target
+      e.id !== id && !lacks(e, (e as any)._fromRemoteStore === true) && e.status === 'active' && same?.(e) === true && e.scope === target
       && ((e as any)._fromRemoteStore !== true || remoteCounts))
-    const twin = existing ? undefined : moved.find(m => same?.({ statement: m.statement, content_hash: computeContentHash(m.statement) }) === true)
+    const twin = existing ? undefined : moved.find(m => !lacks(m.row) && same?.({ statement: m.statement, content_hash: computeContentHash(m.statement) }) === true)
     if (existing || twin) {
       const targetId = twin?.newId ?? ((existing as any)._originalId as string | undefined) ?? existing!.id
       // The server id handed back is now this machine's knowledge of a server
@@ -934,7 +956,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       if (opts.dryRun || !retire) return deduped
       const step = this._retireRescopedSource(id, target, targetId, error => error
         ? { ...deduped, status: 'error', error: `The same text is already at "${target}" (${targetId}), but the local copy could not be retired: ${error.message}` }
-        : deduped)
+        : deduped, textHash(movedContent(source)))
       if (!twin || route === 'remote') return step
       return {
         ...step, after: twin.id,
@@ -1000,12 +1022,21 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       }
       const notMoved = (): RescopeResult => ({ id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,
         error: `Not moved: ${id} was marked private, or given named readers, while it was being moved, so it stays on this machine.` })
-      if (!send || withdrawn((await this._loadCached(this.paths.engrams)).find(e => e.id === id))) return notMoved()
+      if (!send) return notMoved()
       const notMoving = (): void => endMove(this.paths.root, id, send.key)
       let serverId: string
       let maybeTheirs = false
       const refusedBy = await refusal(copy)
       if (refusedBy) return refusedBy
+      // The last look before the request: what is sent is the memory as it is now.
+      const current = (await this._loadTargeted([id])).find(e => e.id === id)
+      if (current && withdrawn(current)) return notMoved()
+      if (!current || current.status === 'retired' || current.scope !== source.scope || textHash(movedContent(current)) !== send.content || textHash(movedContent(source)) !== send.content) {
+        return { id, status: 'error', action, from_scope: source.scope, to_scope: target,
+          error: `Nothing was sent: ${id} was changed, moved or forgotten while it was being moved. Run the move again if you still want it.` }
+      }
+      const lockedNow = lockedRefusal(current)
+      if (lockedNow) return lockedNow
       try {
         const answer = await remoteDriver!.appendAndGetServerId(copy, { idempotencyKey: send.key })
         serverId = answer.id
@@ -1044,7 +1075,14 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           error: `Remote push failed — source engram left untouched: ${msg}.${authHint}`,
         }
       }
-      moved.push({ id, statement: source.statement, newId: serverId })
+      if (maybeTheirs && !opts.keepLocal) {
+        const there = await remoteDriver!.getById(serverId).catch(() => null)
+        if (lacks(there ?? {} as Engram, true)) {
+          return { id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId, kept_local: true,
+            error: `"${target}" already has this text (${serverId}), without this memory's rationale, so ${id} stays here. Add the rationale there, then forget ${id}.` }
+        }
+      }
+      moved.push({ id, statement: source.statement, newId: serverId, row: source })
       const pushed = (): RescopeResult => {
         this._appendHistory({
           event: 'engram_rescoped',
@@ -1076,9 +1114,11 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           },
           done: (landed, error) => {
             // A store that could not be written keeps the record: moving again settles it.
-            if (!error) forgetMove(this.paths.root, id, [send.key])
+            // So does an edit made meanwhile: what is at the target is the old version.
+            const result = refused && landed ? refused : step.done(landed, error)
+            if (!error && (refused || result.status !== 'error')) forgetMove(this.paths.root, id, [send.key])
             else notMoving()
-            return refused && landed ? refused : step.done(landed, error)
+            return result
           },
         }
       }
@@ -1093,7 +1133,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
             error: `Pushed to "${target}" as ${serverId}, but the local source could not be retired: `
               + `${error.message}. Both copies are now active; run the same move again to settle it.`,
           }
-          : pushed()))
+          : pushed(), send.content))
       }
       // A kept original the user just chose to share drops its private mark
       // too, so both copies say the same thing. Best effort: the push landed,
@@ -1115,7 +1155,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // Local route: rewrite scope IN PLACE under the store lock, via the same
     // incremental update path as updateEngram's local branch. Id, activation,
     // feedback, relations and history all stay attached to the same row.
-    moved.push({ id, statement: source.statement, newId: id })
+    moved.push({ id, statement: source.statement, newId: id, row: source })
     let cancelledOutbox: { target_url: string; target_scope: string } | undefined
     let refusedMove: RescopeResult | null = null
     let movedRow: Engram | undefined
@@ -1181,8 +1221,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     }
   },
 
-  _retireRescopedSource(id: string, toScope: string, newId: string, result: (error?: Error) => RescopeResult): RescopeStep {
+  _retireRescopedSource(id: string, toScope: string, newId: string, result: (error?: Error) => RescopeResult, content: string): RescopeStep {
     const now = this._now().toISOString()
+    let edited = false
     return {
       id,
       change: t => {
@@ -1190,6 +1231,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         // push was in flight: nothing to retire here, and history must not
         // record a retirement that did not happen.
         if (t.status === 'retired') return false
+        // Only what was moved is retired.
+        edited = textHash(movedContent(t)) !== content
+        if (edited) return false
         t.status = 'retired'
         t.updated_at = now
         if (!t.rationale) t.rationale = `Retired: rescoped to ${toScope} as ${newId}`
@@ -1213,7 +1257,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
             data: { reason: `rescoped to ${toScope}`, rescoped_to: newId, routed_to: 'rescope' },
           })
         }
-        return result(error)
+        return result(error ?? (edited ? new Error('it was edited while it was being moved') : undefined))
       },
     }
   },

@@ -1,4 +1,4 @@
-import { semanticSearchNotice, skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
+import { memoryOffNotice, plurRoot, semanticSearchNotice, skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { hookFolderPolicy, payloadDir, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
 import { readStdinJson, runCodexHook, codexSessionId, markSessionStarted, isSessionStarted, emitContext, emitContextConfirmed, injectWithFallback } from '../lib/codex-hook-io.js'
@@ -39,6 +39,12 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     // before marking, so "first" means first.
     const firstForSession = !(sessionId && isSessionStarted(sessionId))
     if (sessionId) markSessionStarted(sessionId)
+
+    const off = memoryOffNotice(plurRoot(flags.path), sessionId ?? '')
+    if (off !== null) {
+      if (off) emitContext('UserPromptSubmit', off)
+      return
+    }
 
     // No prompt text means nothing to search on. Staying silent is a valid
     // hook result; emitting an empty context block would just burn tokens.

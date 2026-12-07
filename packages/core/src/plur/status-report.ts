@@ -22,6 +22,7 @@ import type {
     LlmFunction
 } from '../types.js'
 import { type StatusResult } from './types.js'
+import { suppressionProblem } from '../suppression-store.js'
 
 export interface StatusReportMethods {
   /**
@@ -129,7 +130,7 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
     // A namespaced id evolves the engram in the one store it names.
     engramId = await this._resolveNamespacedId(engramId, 'evolve')
     const engram = await this.getById(engramId)
-    if (!engram) throw new Error(`Engram not found: ${engramId}`)
+    if (!engram || engram.status === 'retired') throw new Error(`Engram not found: ${engramId}`)
 
     // Only procedural engrams can evolve
     const memClass = (engram as any).knowledge_type?.memory_class
@@ -384,6 +385,8 @@ Generate an improved version of the procedure that prevents this failure. Return
     // Each is isolated so one bad file cannot suppress the rest of the report —
     // which is the information an operator needs precisely when one file IS bad.
     const storeErrors: Record<string, string> = {}
+    const suppressions = suppressionProblem(this.paths.root)
+    if (suppressions) storeErrors.suppressions = suppressions
     const readOr = <T>(name: string, read: () => T, fallback: T): T => {
       try {
         return read()

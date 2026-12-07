@@ -87,6 +87,9 @@ happened when two machines had both saved memories before syncing.
   a git hook or the folder above is under git.
 - **A memory waiting for a team server is not a lost one.** Your other machines
   keep their copy until the server has it.
+- **An edit that loses is kept.** When two machines changed the same text, or
+  memories went with no record of a forget, sync names them and keeps the other
+  text in `backups/`. Ratings of one pack on two machines are merged.
 - **An unreadable store on the remote is refused**, not taken over. A remote that
   cannot be reached is reported, not called "in sync".
 
@@ -138,6 +141,10 @@ happened when two machines had both saved memories before syncing.
 
 - **Where memory is off, the `plur` command does nothing either.** Settings
   commands such as `status`, `doctor` and `folders` keep working.
+- **An `ask` you recorded for a folder holds**, also when the repository has a
+  `.plur.yaml` or an MCP configuration naming PLUR.
+- **A session that ended without wrap-up in a folder that is now off or
+  undecided** is no longer saved by the next session elsewhere.
 - **A `folders.yaml` that cannot be read pauses memory everywhere.** The message
   names the line and `plur folders repair`.
 - **A relative path in `folders.yaml` grants nothing.** A relative `off` still
@@ -175,6 +182,9 @@ happened when two machines had both saved memories before syncing.
   names memories the repository has, and no others, still does, such as a failure
   report. A personal repository gets them all. Summaries already in a shared one
   stay until their author removes them.
+- **A pack goes to a shared sync repository only if all its memories may:** each is
+  marked `public` or `template`, and none is local, personal, a draft or for named
+  readers. Sync names packs already there that break this.
 - **A shared repository cannot replace a memory that is only on your machine.**
   Links and contradictions that arrive from it apply to memories in it.
 - **Only the author takes a memory out of a shared repository** by marking it
@@ -207,6 +217,8 @@ happened when two machines had both saved memories before syncing.
 - Opposite rules such as "above 1%" and "below 1%" are both kept (#1102).
 - One bad team save no longer blocks the others. A save that needs you says why.
 - Edits, retries and lost answers no longer lose a team save or store it twice (#1534, #1722).
+- A move to another scope keeps an edit made meanwhile, and a rationale the same text at the target does not have.
+- A memory with a structured body is not moved or uploaded to a team server, which would not get the body. A save there says so.
 - `forget` with a `scope` says "cannot reach", not "not found", when the team server did not answer (#1127).
 - A personal save no longer changes a team's memory or makes a global copy (#1287, #1460, #1496).
 - A read-only team store is not changed by a bare id (#1577).

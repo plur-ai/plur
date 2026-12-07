@@ -7,6 +7,7 @@ import { homedir } from 'os'
 import { loadConfig } from './config.js'
 import { canonicalize, findProjectConfigPath } from './project-config.js'
 import { folderAnswerKey, hostFolderNonces, issueFolderNonce, type FolderAnswer, type FolderAskHost, type FolderPolicy } from './folders.js'
+import { suppressionProblem } from './suppression-store.js'
 import { escapedText, isDefaultStore, plurCommand, shellArgProblem, SCOPE_GRAMMAR, type PlurCommandArg, type ShellArgProblem } from './shell.js'
 
 /**
@@ -98,12 +99,26 @@ export function skippedStoreHintClaimed(sessionId: string, folder: string): bool
  * Sweeps week-old markers on the way.
  */
 export function claimSkippedStoreHint(sessionId: string, folder: string): boolean {
+  return claimNotice(sessionId, folder, SKIPPED_STORE_HINT_SUFFIX)
+}
+
+/**
+ * For the prompt hooks: null while the list of forgotten values is fine.
+ * Otherwise the line for the agent on the first call in a session, then ''.
+ */
+export function memoryOffNotice(root: string, sessionId: string): string | null {
+  const problem = suppressionProblem(root)
+  if (problem === null) return null
+  return claimNotice(sessionId, root, '.memory-off') ? `[PLUR] ${problem} Tell the user; the repair is theirs to choose.` : ''
+}
+
+function claimNotice(sessionId: string, folder: string, suffix: string): boolean {
   if (!sessionId) return false
   const dir = folderMarkerDir()
   if (!dir) return false
   sweepSessionFiles(dir)
   try {
-    writeFileSync(join(dir, markerName(sessionId, folder, SKIPPED_STORE_HINT_SUFFIX)), String(Date.now()), { flag: 'wx', mode: 0o600 })
+    writeFileSync(join(dir, markerName(sessionId, folder, suffix)), String(Date.now()), { flag: 'wx', mode: 0o600 })
     return true
   } catch {
     return false

@@ -43,7 +43,7 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
  * A file with another name is never deleted. A new kind is added here.
  */
 const SESSION_FILE = new RegExp('^\\.?[\\w-]+(\\.[0-9a-f]{16,20})?\\.(' + [
-  'marker', 'task', 'reminded', 'attempts', 'injecting', 'event-hybrid', 'pins', 'folder-asked', 'skipped-store-hint', 'link',
+  'marker', 'task', 'reminded', 'attempts', 'injecting', 'event-hybrid', 'pins', 'folder-asked', 'skipped-store-hint', 'memory-off', 'link',
   'guard-count', 'stop-count', 'stopcount', 'tool-count', 'turncount', 'turncache', 'learn-[0-9a-f]+\\.nudged',
   'injected', 'rated', 'tries', 'queue', 'queue-ws', 'worker',
 ].join('|') + ')(\\..*)?$')
