@@ -1,0 +1,12 @@
+diff --git a/packages/core/src/plur/serving.ts b/packages/core/src/plur/serving.ts
+--- a/packages/core/src/plur/serving.ts
++++ b/packages/core/src/plur/serving.ts
+@@ -124,7 +124,7 @@
+   if (locked(a) && locked(b)) return null
+   const rating = (e: Engram) => (e.feedback_signals?.positive ?? 0) - (e.feedback_signals?.negative ?? 0)
+   const by: Array<(e: Engram) => number> = [
+-    locked,
++    // MUTANT: a lock no longer decides a contradiction
+     e => Number(e.pinned === true),
+     e => Number(scope !== undefined && isScopeWithin(e.scope, scope)),
+     e => Date.parse(e.temporal?.learned_at ?? '') || 0,

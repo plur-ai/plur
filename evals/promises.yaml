@@ -161,6 +161,11 @@ capabilities:
     kind: deterministic
     today: unknown
     evidence: 'DRAFT SENTENCE, waiting for the owner''s approval (2026-12-06). Planned for 0.25.0. Eval corrections/test_promise_COR6_replaced_not_served.test.ts; red on this branch, where it is not built.'
+  - id: COR-7
+    promise: 'When two memories are confirmed to contradict each other, my agent is given only one of them, and a locked one always wins.'
+    kind: deterministic
+    today: unknown
+    evidence: 'DRAFT SENTENCE, waiting for the owner''s approval (2026-12-07). Planned for 0.25.0. Eval corrections/test_promise_COR7_contradiction_gives_one.test.ts; red on this branch, where it is not built. Not proven, for the owner to decide: the candidate gives both when both are locked, when one waits for review, when they belong to two unrelated scopes, and when one came from a pack, a team server or another store.'
 
 - key: forget
   name: Forgetting
