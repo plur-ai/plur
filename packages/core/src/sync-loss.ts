@@ -42,17 +42,18 @@ function earlierRemovals(root: string): string[] {
 }
 
 /**
- * More than a tenth of `size` memories (and more than two) gone, with no record: refused. `has`: is this id still, or again, there?
+ * More than a tenth of `size` memories (and more than two) gone, with no record: refused. `has`: is this id still, or again, there? Returns the few it lets go.
  * Written down before the push: a sync stopped right after it would otherwise not be counted. A removal that did not happen drops out through `has`.
  */
-export function assertNoUnrecordedLoss(root: string, gone: readonly unknown[], size: number, has: (id: string) => boolean, what: string): void {
-  if (process.env[ACCEPT_REMOVALS_ENV] === '1') return rmSync(ledger(root), { force: true })
-  const lost = gone.filter(r => (r as Row)?.status !== 'retired' && !(r as Row)?.structured_data?._outbox).map(r => String(idOf(r)))
-  if (lost.length === 0) return
+export function assertNoUnrecordedLoss(root: string, gone: readonly unknown[], size: number, has: (id: string) => boolean, what: string): unknown[] {
+  if (process.env[ACCEPT_REMOVALS_ENV] === '1') { rmSync(ledger(root), { force: true }); return [] }
+  const rows = gone.filter(r => (r as Row)?.status !== 'retired' && !(r as Row)?.structured_data?._outbox)
+  const lost = rows.map(r => String(idOf(r)))
+  if (lost.length === 0) return []
   const earlier = earlierRemovals(root).filter(id => !has(id) && !lost.includes(id))
   const all = [...earlier, ...lost]
   const of = size + earlier.length
-  if (all.length <= Math.max(2, of / 10)) return atomicWrite(ledger(root), JSON.stringify(all), { mode: 0o600 })
+  if (all.length <= Math.max(2, of / 10)) { atomicWrite(ledger(root), JSON.stringify(all), { mode: 0o600 }); return rows }
   throw new Error(
     `[plur] sync stopped: ${what} would remove ${all.length} of ${of} memories${earlier.length > 0 ? ` (${earlier.length} of them went in earlier syncs)` : ''}, and nothing records that they were forgotten. ` +
     `PLUR 0.22.0 to 0.24.1 could empty a store larger than 1 MB this way. Your memories here are as they were, and nothing was pushed.\n` +

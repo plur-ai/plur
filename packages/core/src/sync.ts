@@ -13,13 +13,14 @@
  * What never leaves this machine stays in the live file all the while.
  */
 import { execFileSync } from 'child_process'
+import { createHash } from 'crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'fs'
 import * as yaml from 'js-yaml'
 import { homedir } from 'os'
 import { basename, dirname, join, relative, sep } from 'path'
 import { atomicWrite } from './atomic-write.js'
 import { withLock } from './file-lock.js'
-import { recordLastWritten } from './backup.js'
+import { BACKUP_DIR, recordLastWritten } from './backup.js'
 import { engramStoreEntries, recordIdRenames, SYNC_HELD_RENAME_REASON } from './engrams.js'
 import { knownExtensionNames, withoutExtensionSlots } from './extensions/slots.js'
 import { recordStoreSync, storeRecordMap } from './history.js'
@@ -31,8 +32,8 @@ import { assertLocksHeld, LockLostError } from './store/async-lock.js'
 import { assertOwnRepository, git, gitEnv, gitRaw, gitSafe, isGitRepo, repositoryProblem, storeGitEnv } from './sync-git.js'
 import { repairOldSync } from './sync-interrupted.js'
 import { keepBeforeJoin, remoteBranch, SyncJoinNeededError } from './sync-join.js'
-import { assertNoUnrecordedLoss, idOf, removedRows } from './sync-loss.js'
-import { mergeValue, same } from './sync-merge.js'
+import { assertNoUnrecordedLoss, idOf, isOther, removedRows } from './sync-loss.js'
+import { mergeRecordLists, mergeValue, same } from './sync-merge.js'
 import { mergeNotes, noteAuthor, NOTES_FILE, notesNotice } from './sync-notes.js'
 import { authorCheck } from './sync-shared.js'
 import { mergeSide, mergeStore, type StoreMerge, type StoreRules } from './sync-store.js'
@@ -365,6 +366,12 @@ interface Plan {
   keep: StoreRules['keep']
   /** Notes in a shared repository that are not about its memories. */
   otherNotes: number
+  /** What was written on a machine and the result does not have: files for `backups/`, and what to call it. */
+  losing: { files: Map<string, string>; names: string[] }
+  /** Packs that stay out of a shared repository. */
+  heldPacks: number
+  /** Such packs that are in it already. */
+  sentPacks: string[]
 }
 
 /** Text for `rows`: `candidates` in order, the first that says the same is used as it is, so an unchanged file keeps its bytes. */
@@ -388,7 +395,7 @@ function sameRecords(a: unknown[], b: unknown[]): boolean {
 }
 
 function makePlan(root: string, rules: StoreRules & { remote: boolean; removedThere(row: unknown): boolean; noteByMe(id: string): boolean | undefined; removeNotes: boolean }, base: Tree, theirs: Tree): Plan {
-  const plan: Plan = { read: new Map(), live: new Map(), repo: new Map(), store: undefined as never, rows: [], keep: rules.keep, otherNotes: 0 }
+  const plan: Plan = { read: new Map(), live: new Map(), repo: new Map(), store: undefined as never, rows: [], keep: rules.keep, otherNotes: 0, losing: { files: new Map(), names: [] }, heldPacks: 0, sentPacks: [] }
   const versions = (file: string) => {
     const [b, t] = [base, theirs].map(tree => blobText(root, tree.get(file), file))
     const l = readLive(root, file)
@@ -405,12 +412,16 @@ function makePlan(root: string, rules: StoreRules & { remote: boolean; removedTh
   plan.store = store
   const liveIds = new Set(store.live.map(idOf)), repoIds = new Set(store.repo.map(idOf))
   const before = new Set(v.base.rows.map(idOf))
-  assertNoUnrecordedLoss(root, store.goneHere.filter(r => !rules.removedThere(r)), v.live.rows.filter(r => before.has(idOf(r))).length, id => liveIds.has(id), 'the pull')
+  const removed = assertNoUnrecordedLoss(root, store.goneHere.filter(r => !rules.removedThere(r)), v.live.rows.filter(r => before.has(idOf(r))).length, id => liveIds.has(id), 'the pull')
   // Without a remote there is nobody to lose them for, and the check is made when one is connected.
-  if (rules.remote) assertNoUnrecordedLoss(root, store.goneThere, v.theirs.rows.length, id => repoIds.has(id), 'the push')
+  const sent = rules.remote ? assertNoUnrecordedLoss(root, store.goneThere, v.theirs.rows.length, id => repoIds.has(id), 'the push') : []
   if (v.l === null && v.b !== null && store.goneThere.length > 0) {
     // The file went missing, with too few memories in it for the check above: an accident, so it is put back.
     for (const r of store.goneThere) { store.live.push(r); store.repo.push(r) }
+  } else removed.push(...sent)
+  if (removed.length > 0) {
+    plan.losing.files.set('removed.yaml', yaml.dump({ engrams: removed }, YAML_DUMP_OPTS))
+    plan.losing.names.push(`removed with no record of a forget: ${some(removed.map(r => String(idOf(r))))}`)
   }
   plan.rows = store.live
   const top = mergeValue(v.base.top, v.l === null ? v.base.top : v.live.top, v.theirs.top) as Record<string, unknown>
@@ -434,7 +445,11 @@ function makePlan(root: string, rules: StoreRules & { remote: boolean; removedTh
     if (f.l !== null || side.live.length > 0) plan.live.set(file, live)
     if (!notes || f.t !== null || side.repo.length > 0) plan.repo.set(file, textFor(side.repo, null, [{ text: f.t, ...f.theirs }, { text: live, rows: side.live, top: {} }]))
   }
-  planPacks(root, plan, base, theirs)
+  planPacks(root, plan, base, theirs, rules.shared)
+  if (store.conflicts.length > 0) {
+    plan.losing.files.set('conflicts.yaml', yaml.dump(store.conflicts, YAML_DUMP_OPTS))
+    plan.losing.names.push(`changed on two machines, and one text was taken: ${some([...new Set(store.conflicts.map(c => c.id))])}`)
+  }
   const ignore = [readLive(root, '.gitignore'), blobText(root, theirs.get('.gitignore'), '.gitignore')]
   plan.read.set('.gitignore', ignore[0])
   const lines = (ignore[0] ?? GITIGNORE).split('\n')
@@ -445,8 +460,65 @@ function makePlan(root: string, rules: StoreRules & { remote: boolean; removedTh
   return plan
 }
 
-/** Packs are taken over whole: the side that changed one; the remote's when both did. The packs folder gone altogether is an accident, and is put back. */
-function planPacks(root: string, plan: Plan, base: Tree, theirs: Tree): void {
+const some = (names: string[]): string => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '')
+
+/** Keep what this sync does not, in a folder named by its content: the same sync again makes the same one. */
+function keepLosing(root: string, plan: Plan): string | undefined {
+  const { files, names } = plan.losing
+  if (files.size === 0) return undefined
+  const dir = join(root, BACKUP_DIR, `sync-kept-${createHash('sha256').update(JSON.stringify([...files])).digest('hex').slice(0, 12)}`)
+  for (const [file, text] of files) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true, mode: 0o700 })
+    atomicWrite(join(dir, file), text, { mode: 0o600 })
+  }
+  return `Sync did not keep everything. ${names.join('. ')}.\nThe rest is in ${dir}`
+}
+
+/** Said once for each such pack. */
+function sentPacksNotice(root: string, packs: string[]): string | undefined {
+  const told = join(root, '.git', 'plur-packs-told')
+  const before = existsSync(told) ? readFileSync(told, 'utf8').split('\n') : []
+  const fresh = packs.filter(p => !before.includes(p))
+  if (fresh.length === 0) return undefined
+  atomicWrite(told, [...before, ...fresh].join('\n'), { mode: 0o600 })
+  return `The shared repository holds packs with memories that are not marked for sharing: ${some(fresh)}. If one is yours, take it out: `
+    + 'move its folder out of packs/ and sync. Earlier commits, and the copies of members who have it, stay.'
+}
+
+/**
+ * Does a pack hold a memory that a shared remote does not get from the store
+ * either, or rows PLUR does not understand? One difference: in a pack `global`
+ * is the usual scope, and means everybody who has the pack.
+ */
+function packStaysHere(text: string | null): boolean {
+  if (text === null) return false
+  try {
+    const keep = pushKeep('shared')
+    return (yaml.load(text) as { engrams: EngramRecord[] }).engrams.some(e => !keep(e.scope === 'global' ? { ...e, scope: 'public' } : e))
+  } catch { return true }
+}
+
+/** The memories of one version of a pack that two machines changed, or null: they do not go together. */
+function mergePack(plan: Plan, base: string | null, ours: string | null, theirs: string | null): string | null {
+  try {
+    const [b, o, t] = [base, ours, theirs].map(x => (x === null ? { engrams: [] } : yaml.load(x)) as { engrams: unknown[] })
+    const conflicts: StoreMerge['conflicts'] = []
+    const engrams = mergeRecordLists(b.engrams, o.engrams, t.engrams, (was, x, y) => {
+      if (isOther(x, y)) throw new Error('two memories under one id')
+      return mergeValue(was, x, y, undefined, false, (field, kept, other) => conflicts.push({ id: String(idOf(x)), field, kept: kept ?? null, other }))
+    })
+    plan.store.conflicts.push(...conflicts)
+    return yaml.dump({ ...t, engrams }, YAML_DUMP_OPTS)
+  } catch { return null }
+}
+
+/**
+ * Packs are taken over whole: the side that changed one. Both did: the memories
+ * of the same version are merged; else the remote's is taken and the one here
+ * kept aside. The packs folder gone altogether is an accident, and is
+ * put back.
+ */
+function planPacks(root: string, plan: Plan, base: Tree, theirs: Tree, shared: boolean): void {
   const here = livePackFiles(root)
   const missing = !existsSync(join(root, 'packs'))
   const blobs = new Map<string, string>()
@@ -459,12 +531,29 @@ function planPacks(root: string, plan: Plan, base: Tree, theirs: Tree): void {
   for (const pack of new Set(files.map(f => f.split('/').slice(0, 2).join('/')))) {
     const of = files.filter(f => f === pack || f.startsWith(`${pack}/`))
     const changedThere = of.some(f => text(theirs, f) !== text(base, f))
+    const isRows = (f: string) => basename(f) === 'engrams.yaml'
+    const liveOf = (f: string) => here.get(f) ?? null
+    const stays = shared && of.some(f => isRows(f) && packStaysHere(liveOf(f)))
+    if (stays) plan.heldPacks++
+    if (shared && of.some(f => isRows(f) && packStaysHere(text(theirs, f)))) plan.sentPacks.push(pack)
+    const merged = new Map<string, string | null>()
+    // Changed here to something the remote does not have, while it changed there.
+    if (!stays && !missing && changedThere && of.some(f => here.has(f) && ![text(base, f), text(theirs, f)].includes(liveOf(f)))) {
+      const sameVersion = of.every(f => isRows(f) || (liveOf(f) === text(theirs, f) && liveOf(f) === text(base, f)))
+      if (sameVersion) for (const f of of.filter(isRows)) merged.set(f, mergePack(plan, text(base, f), liveOf(f), text(theirs, f)))
+      if (!sameVersion || [...merged.values()].includes(null)) {
+        merged.clear()
+        for (const f of of) if (here.has(f)) plan.losing.files.set(f, here.get(f)!)
+        plan.losing.names.push(`${pack} changed on two machines, and the other one's was taken`)
+      }
+    }
     for (const f of of) {
-      const live = here.get(f) ?? null
-      const next = changedThere || missing ? text(theirs, f) : live
+      const live = liveOf(f)
+      const next = stays ? live : merged.get(f) ?? (changedThere || missing ? text(theirs, f) : live)
+      const repo = stays ? text(theirs, f) : next
       plan.read.set(f, live)
       plan.live.set(f, next)
-      if (next !== null) plan.repo.set(f, next)
+      if (repo !== null) plan.repo.set(f, repo)
     }
   }
 }
@@ -590,10 +679,11 @@ function stripWarning(plan: Plan, remoteType: SyncRemoteType): string | undefine
   const side = [...plan.live].filter(([file]) => (SIBLING_STRIP_FILES as readonly string[]).includes(file) && !(remoteType === 'shared' && file === NOTES_FILE))
     .reduce((n, [file, text]) => n + Math.max(0, (yaml.load(text ?? '[]') as unknown[]).length - (yaml.load(plan.repo.get(file) ?? '[]') as unknown[]).length), 0)
   if (remoteType === 'shared') {
-    if (withheld === 0 && side === 0) return undefined
+    if (withheld === 0 && side === 0 && plan.heldPacks === 0) return undefined
     const parts: string[] = []
     if (withheld > 0) parts.push(`${withheld} personal-scope, private-visibility or forgotten engram(s)`)
     if (side > 0) parts.push(`${side} candidate/tension record(s) derived from non-pushed engrams`)
+    if (plan.heldPacks > 0) parts.push(`${plan.heldPacks} pack(s) with a memory that is private, unmarked, personal, a draft or for named readers`)
     const repo = new Set(plan.store.repo.map(idOf))
     const stay = rows.filter(e => !ids.has(e.id) && repo.has(e.id)).length
     return `Shared remote: pushed only shared-scope, non-private engrams — ${parts.join(' and ')} stayed local.`
@@ -713,6 +803,7 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
   let committed = 0
   let pushed = false
   let aside: string | undefined
+  let losing: string | undefined
   let fetchError: string | undefined
   let pushError: string | undefined
 
@@ -736,6 +827,9 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
       return notes.has(String(idOf(row))) || removedHere(row) !== null
     }
     const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, removedHere, waiting: options.waiting ?? (() => false), bare: row => row, remote: origin !== null, removedThere, noteByMe: noteAuthor(root, [base, tip]), removeNotes: options.removeNotes === true }, before, theirs)
+
+    // Before the push: a sync stopped after it starts from the result.
+    losing = keepLosing(root, plan) ?? losing
 
     // What a personal remote gets on top of its own history is this machine's; a shared one gets no local history.
     const ahead = head !== null && tip !== null && tip !== head && !contains(root, tip, head)
@@ -795,7 +889,7 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
   function report(plan: Plan): SyncResult {
     repackIfLarge(root)
     const warning = origin === null ? undefined : stripWarning(plan, remoteType)
-    const notice = origin !== null && shared ? notesNotice(root, plan.otherNotes) : undefined
+    const notice = [losing, sentPacksNotice(root, plan.sentPacks), origin !== null && shared ? notesNotice(root, plan.otherNotes) : undefined].filter(Boolean).join('\n')
     const kept = aside?.startsWith('plur-history') ? `. The earlier history stays on this machine, on the branch ${aside}.` : ''
     const result = { remote: origin, files_changed: committed, ...(warning ? { warning } : {}), ...(notice ? { notice } : {}), ...(pushError ? { push_error: pushError } : {}), ...(fetchError ? { fetch_error: fetchError } : {}) }
     if (state.created) {

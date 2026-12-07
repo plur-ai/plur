@@ -540,6 +540,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
   },
 
   async sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType; freshHistory?: boolean; removeNotes?: boolean; join?: boolean; progress?: boolean }): Promise<SyncResult> {
+    this._assertWritable()
     this._remoteOnlyRefuseLocalStore('Syncing the store (run it outside the remote-only folder)')
     // Explicit option > config.sync.remote_type > 'personal' (mirror
     // everything; `shared` is an explicit opt-in that filters the push set to

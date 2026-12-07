@@ -49,6 +49,8 @@ export interface StoreMerge {
   acceptedBase: Set<string>
   /** Ids that wait in the queue for a team server; the repository keeps them. */
   waiting: Set<string>
+  /** Texts changed on both sides, where one was taken. */
+  conflicts: Array<{ id: string; field: string; kept: unknown; other: string }>
 }
 
 type Row = Record<string, unknown>
@@ -123,7 +125,7 @@ export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
   const project = (row: unknown): unknown => shared ? withLinksInside(rules.bare(row), inside) : row
   const out: StoreMerge = {
     live: [], repo: [], split: [...unique.renames, ...theirs.renames], goneHere: [], goneThere: [], removed: new Set(),
-    renames: [...map].map(([from, to]) => ({ from, to })), acceptedTheirs: new Set(t_.keys()), acceptedBase: new Set(b_.keys()), waiting: new Set(),
+    renames: [...map].map(([from, to]) => ({ from, to })), acceptedTheirs: new Set(t_.keys()), acceptedBase: new Set(b_.keys()), waiting: new Set(), conflicts: [],
   }
   const here = (row: unknown) => { if (row !== undefined) out.live.push(row) }
   const there = (row: unknown) => { out.repo.push(row) }
@@ -166,7 +168,10 @@ export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
       continue
     }
     const p = project(l), seen = t ?? raw
-    const m = mergeValue(b, p, seen)
+    const lost: StoreMerge['conflicts'] = []
+    const m = mergeValue(b, p, seen, undefined, false, b === undefined ? undefined : (field, kept, other) => lost.push({ id, field, kept: kept ?? null, other }))
+    // The text of a forgotten memory is not kept.
+    if ((m as Row).status !== 'retired') out.conflicts.push(...lost)
     if (isOther(l, m)) out.goneHere.push(l)
     here(shared ? mergeValue(p, l, m) : m)
     there(!shared ? m : same(m, seen) && (same(seen, raw) || !mine(raw)) ? raw : mine(raw) ? m : mergeValue(seen, m, raw))

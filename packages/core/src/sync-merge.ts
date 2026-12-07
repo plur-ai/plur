@@ -13,6 +13,9 @@ export function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b) || sameEngramContent(a, b)
 }
 
+/** Keys PLUR keeps for itself: nobody edits them. */
+const BOOKKEEPING = /^(_|last_|version$|activation$|structured_data$|attribution$|provenance$)|_(at|hash|id)$/
+
 /** Most private first. A row without a mark is treated as private, but says less than `private` does. */
 const MARKS = ['private', undefined, 'template', 'public']
 
@@ -47,9 +50,10 @@ function narrowerReaders(ours: unknown, theirs: unknown, author: boolean): unkno
  * - objects: merged key by key;
  * - numbers: the larger (counters only grow);
  * - anything else: this device's value.
- * `undefined` means the key is absent.
+ * `undefined` means the key is absent. `lost` is told of a text that one side
+ * wrote and the result does not have; not of times, hashes and bookkeeping.
  */
-export function mergeValue(base: unknown, ours: unknown, theirs: unknown, key?: string, author = false): unknown {
+export function mergeValue(base: unknown, ours: unknown, theirs: unknown, key?: string, author = false, lost?: (field: string, kept: unknown, other: string) => void): unknown {
   if (same(ours, theirs)) return ours
   if (same(ours, base)) return theirs
   if (same(theirs, base)) return ours
@@ -69,12 +73,14 @@ export function mergeValue(base: unknown, ours: unknown, theirs: unknown, key?: 
     const b = isPlainObject(base) ? base : {}
     const out: Record<string, unknown> = {}
     for (const k of new Set([...Object.keys(ours), ...Object.keys(theirs)])) {
-      const v = mergeValue(b[k], ours[k], theirs[k], k, knownAuthor(ours) !== undefined)
+      const v = mergeValue(b[k], ours[k], theirs[k], k, knownAuthor(ours) !== undefined, BOOKKEEPING.test(k) ? undefined : lost)
       if (v !== undefined) out[k] = v
     }
     return out
   }
   if (typeof ours === 'number' && typeof theirs === 'number') return Math.max(ours, theirs)
+  const other = ours === undefined ? theirs : theirs ?? ours
+  if (typeof other === 'string') lost?.(key ?? '', theirs === undefined ? undefined : ours, other)
   // Removed on one side, changed on the other: the removal was deliberate.
   if (ours === undefined || theirs === undefined) return undefined
   return ours
