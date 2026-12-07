@@ -200,6 +200,9 @@ happened when two machines had both saved memories before syncing.
   server. Forgetting still takes it out for everyone.
 - **A forgotten memory's text** is no longer returned by any read, and leaves more
   of PLUR's files. Commits already in your git repository keep it (#1942).
+- **A pack export holds your own memories only.** It leaves out installed packs, the
+  scope `local`, and a team server's memories unless you name that scope. Before,
+  public ones among them were exported too: check packs you have shared.
 - **A pack without an integrity file is refused;** `--force` installs it. Installs
   and listings say that packs are not signed, and no pack memory arrives pinned or
   locked (#993, #996).
