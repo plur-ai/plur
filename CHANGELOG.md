@@ -206,6 +206,8 @@ happened when two machines had both saved memories before syncing.
 - Opposite rules such as "above 1%" and "below 1%" are both kept (#1102).
 - One bad team save no longer blocks the others. A save that needs you says why.
 - Edits, retries and lost answers no longer lose a team save or store it twice (#1534, #1722).
+- A move to another scope keeps an edit made meanwhile, and a rationale the same text at the target does not have.
+- A memory with a structured body is not moved or uploaded to a team server, which would not get the body. A save there says so.
 - `forget` with a `scope` says "cannot reach", not "not found", when the team server did not answer (#1127).
 - A personal save no longer changes a team's memory or makes a global copy (#1287, #1460, #1496).
 - A read-only team store is not changed by a bare id (#1577).
