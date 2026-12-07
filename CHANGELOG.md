@@ -105,7 +105,9 @@ happened when two machines had both saved memories before syncing.
   agent. `shared_agents` in `config.yaml` opens one agent's memories to all.
 - **Forget a value, not only a memory:** `plur forget --matching "555-0123"` lists
   every memory that carries it. Once you confirm, saves that contain it are
-  refused. PLUR keeps a fingerprint, not the value (#2021).
+  refused; that list holds a fingerprint, not the value. The forgotten memory's
+  text stays in your store file and backups, like after any forget, and is not
+  given to your agent. Erasing it there is planned for 0.26 (#2021, #1919).
 - **A new machine can join your store:** `plur sync --join <remote>` (#1793).
 - **`plur uninstall`** takes PLUR out of every editor. Your memories stay, unless
   you add `--purge-data`.
