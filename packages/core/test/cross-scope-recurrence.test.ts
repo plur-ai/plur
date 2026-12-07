@@ -133,7 +133,6 @@ describe('cross-scope recurrence (#176)', () => {
         consolidated: false,
         type: 'behavioral',
         scope: 'project:legacy-a',
-        visibility: 'private',
         statement: legacyStmt,
         activation: {
           retrieval_strength: 0.7,
@@ -387,7 +386,6 @@ describe('cross-scope recurrence (#176)', () => {
         consolidated: false,
         type: 'behavioral',
         scope: 'project:readonly-a',
-        visibility: 'private',
         statement: stmt,
         activation: {
           retrieval_strength: 0.7,

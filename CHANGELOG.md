@@ -152,6 +152,13 @@ happened when two machines had both saved memories before syncing.
 
 ### Changed: team servers, sharing and packs
 
+- **A memory you marked private keeps its scope.** Repeating it in other
+  projects no longer makes it global; nor does it for a draft. Saying "private"
+  about a memory that is already saved in that scope marks it.
+- **A search that names a personal scope stays off team servers**, also with
+  `dial: always`. Without a scope, `always` works as before.
+- **A library save with an unknown `visibility` is refused.** It used to be
+  accepted and was gone at the next load.
 - **A memory marked private stays on this machine,** on every way out, also when
   you mark it while it is being sent.
 - **Waiting team saves belong to the machine that made them.** They are in

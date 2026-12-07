@@ -133,6 +133,14 @@ cannot be read, only the list itself is refreshed. A team store that lists no
 repositories is not affected. The MCP server refreshes the list when it starts,
 by the folder it was started in, before the editor has named its folders.
 
+## `dial: always` and personal searches
+
+A team store with `dial: always` in `config.yaml` is searched from every
+folder, with the exception above. A search or injection that names a personal
+scope (`local`, `global`, `user:…`, `agent:…`) is not sent to it, or to any
+team server. The one server asked is a store of your own registered for exactly
+that `user:` scope. Without a scope, `always` applies.
+
 ## A repository's `.plur.yaml`
 
 A `.plur.yaml` that requests nothing (no `scope`, `domain` or `remote_url`)

@@ -156,6 +156,8 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     const currentSources = (target as any).sources ?? []
     target.write_count = currentCount + 1
     ;(target as any).sources = [...currentSources, this._buildSourceEntry(scope, context)]
+    // Saying "private" about a memory that is already here marks it.
+    if (context?.visibility === 'private') target.visibility = 'private'
     // With `learn.reinforce_exact` on, an exact normalised
     // restatement also REINFORCES the engram it matched — through the
     // existing feedback and activation fields only (a positive signal:
@@ -212,6 +214,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
           if (!row || row.status !== 'active') return
           row.write_count = (row.write_count ?? (row as any).reference_count ?? 1) + 1
           ;(row as any).sources = [...((row as any).sources ?? []), sourceEntry]
+          if (context?.visibility === 'private') row.visibility = 'private'
           if (reinforce && this._reinforceEligible(row, scope)) {
             applyFeedbackSignal(row, 'positive', today, { source: 'restatement' })
             reinforced = true
