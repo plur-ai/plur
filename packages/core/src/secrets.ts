@@ -615,12 +615,15 @@ function maskBasicAuth(view: string, index: number, matched: string): string {
  */
 function sensitiveHits(text: string): SecretMatch[] {
   const matches = detectSecrets(text)
+  // Fields are scanned as JSON, where a line break is the letters `\n`: read as a break too.
+  const unescaped = escapeUnfoldedView(text)
+  const views = [...scanViews(text), ...(unescaped === null ? [] : scanViews(unescaped))]
   // A password the assignment pattern already reports is not reported again
   // under the weaker name.
   const found = new Set<string>(matches.some(m => m.pattern === 'password_assignment') ? ['prose_password'] : [])
   // Same two views as detectSecrets, for the same reason: an invisible
   // character inside a host name or an address must not hide it.
-  for (const view of scanViews(text)) {
+  for (const view of views) {
     for (const { name, regex } of SENSITIVE_PATTERNS) {
       if (found.has(name)) continue
       const m = regex.exec(view)
