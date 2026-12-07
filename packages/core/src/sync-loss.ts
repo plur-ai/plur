@@ -80,13 +80,25 @@ export function isOther(a: unknown, b: unknown): boolean {
   return x?.statement !== y?.statement && String(x?.created_at ?? '') !== String(y?.created_at ?? '')
 }
 
-/** The rows of `side` that `kept` does not have. */
+/** The rows of `side` that `kept` does not have, also not under the fresh id a second row with one id gets. */
 export function lostRows(side: StoreItems, kept: StoreItems): unknown[] {
+  let renamed: Map<string, Item[]> | undefined
+  const underFreshId = (id: string, row: unknown): boolean => {
+    if (!renamed) {
+      renamed = new Map()
+      for (const [k, item] of kept) {
+        const old = /^(.+)-D[0-9a-f]{8}(?:-\d+)?$/.exec(k)?.[1]
+        if (old !== undefined) renamed.set(old, [...(renamed.get(old) ?? []), item])
+      }
+    }
+    return (renamed.get(id) ?? []).some(item => !isOther(row, item.row()))
+  }
   const lost: unknown[] = []
   for (const [id, item] of side) {
     const k = kept.get(id)
     if (k && ((item.text !== undefined && item.text === k.text) || !isOther(item.row(), k.row()))) continue
-    lost.push(item.row())
+    const row = item.row()
+    if (!underFreshId(id, row)) lost.push(row)
   }
   return lost
 }

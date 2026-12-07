@@ -109,6 +109,15 @@ it.each(['b', 'a'])('two memories under one id in the file of %s both survive th
   }
 })
 
+it('the same ids given out on two machines, at two ends of the file, are no loss', () => {
+  twoMachines(rows(20))
+  const added = (who: string) => [1, 2, 3, 4].map(n => row(100 + n, { statement: `${who} ${n}`, created_at: `2026-12-02T10:00:00.00${n}Z${who}` }))
+  write('a', [...rows(20), ...added('a')])
+  write('b', [...added('b'), ...rows(20)])
+  for (const d of ['a', 'b', 'a', 'b']) expect(sync(at(d)).message, d).not.toContain('NOT')
+  expect(statements(onRemote())).toEqual(statements([...rows(20), ...added('a'), ...added('b')]))
+})
+
 it('two side records under one id both survive the merge', () => {
   twoMachines(rows(4))
   const episodes = (d: string, list: object[]) => writeFileSync(at(d, 'episodes.yaml'), yaml.dump(list))
