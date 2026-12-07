@@ -50,6 +50,7 @@ export interface LearnContextLike {
   scope?: string
   domain?: string
   source?: string
+  claim_class?: 'inferred'
 }
 
 /** The folder map's answer for the calling session (security audit 2026-11-06): its client, or `off` with the words to relay. */

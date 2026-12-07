@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { runDoctorCli, runRepairCli, runSetupCli } from './setup.js'
 
@@ -125,9 +126,8 @@ async function main(argv: string[]): Promise<number> {
 
 // Guard: only run main() when this file is the direct entry point.
 // When imported as a module (e.g., by tests), do not auto-execute.
-const isMain = typeof process !== 'undefined' && (
-  process.argv[1]?.endsWith('cli.js') || process.argv[1]?.endsWith('cli.ts')
-)
+// The real path: npm starts it through a link named `claw`.
+const isMain = !!process.argv[1] && existsSync(process.argv[1]) && /cli\.[jt]s$/.test(realpathSync(process.argv[1]))
 if (isMain) {
   main(process.argv).then((code) => process.exit(code)).catch((err) => {
     process.stderr.write(`Error: ${(err as Error).message}\n`)

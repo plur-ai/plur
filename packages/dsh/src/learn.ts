@@ -136,7 +136,7 @@ export function registerLearning(ctx: Context, deps: LearnDeps): void {
       // always HAS `learn` and resolves it to a no-op when core cannot load,
       // so a typeof check alone is not enough.
       if (!(await writable(plur, 'learn'))) return
-      await plur!.learn!(candidate.statement, { scope })
+      await plur!.learn!(candidate.statement, { scope, claim_class: 'inferred' })
       counters.bump('learn_captured')
     }, () => counters.bump('errors_swallowed')))
   })
