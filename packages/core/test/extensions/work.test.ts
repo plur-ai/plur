@@ -4,10 +4,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { approvalRequest, approveExtension, extensionRecords, extensionsDir, FileAppendLog, MemoryAppendLog, setFolderEntry, ExtensionLlmError, ExtensionNotAllowedError, heldBy, Plur, type ExtensionMemory, type ExtensionRegistration, type JobContext, type PlurExtension } from '../../src/index.js'
 import { _setCachedEmbedder, setEmbeddingsEnabled } from '../../src/embeddings.js'
+import { createHookRunner } from '../../src/extensions/runner.js'
 import { installFake } from './installed-fixture.js'
 
 let dir: string
@@ -258,12 +260,19 @@ describe('what an extension gets back', () => {
 })
 
 describe('time', () => {
+  /** Could another process take this lock now? */
+  const lockFree = async (path: string): Promise<boolean> => {
+    const code = `import { withAsyncLock } from ${JSON.stringify(new URL('../../src/store/async-lock.ts', import.meta.url).href)}\nawait withAsyncLock(${JSON.stringify(path)}, async () => {}, { acquireTimeout: 100 }).then(() => console.log('free'), () => console.log('held'))`
+    const out = await new Promise<string>((resolve, reject) => execFile(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', code], (err, stdout) => err ? reject(err) : resolve(stdout)))
+    return out.trim() === 'free'
+  }
+
   it('work past its limit can no longer save, change, record or ask a model', async () => {
     const mine = await plain().learn(DEPLOY, { scope: 'global' })
     let late!: Promise<unknown[]>
     const run = async (ctx: JobContext) => {
       const after = async (fn: () => Promise<unknown>) => await fn().then(() => 'done', e => (e as Error).message)
-      late = new Promise(r => setTimeout(r, 80)).then(async () => [
+      late = new Promise(r => setTimeout(r, 1500)).then(async () => [
         await after(() => ctx.memory.learn('A late note on herons', { scope: 'global' })), await after(() => ctx.memory.update(mine.id, { tags: ['late'] })),
         await after(() => ctx.memory.getById(mine.id)), await after(() => ctx.records.append('k', 1)), await after(() => ctx.records.partition('p').append('k', 1)), await after(() => ctx.llm('x')),
       ])
@@ -272,11 +281,27 @@ describe('time', () => {
     const plur = engine([ext({ jobs: [{ name: 'slow', timeout_ms: 20, run }] })], { extensionLlm: async () => 'x' })
     expect(await plur.runExtensionJobs()).toMatchObject([{ status: 'failed' }])
     expect(await plur.runExtensionJobs()).toMatchObject([{ status: 'running' }])
+    expect(await lockFree(join(dir, 'extensions', '.job-loop-slow'))).toBe(false)
     for (const said of await late) expect(said).toMatch(/time limit/)
     expect((await plain().list()).map(e => [e.id, e.tags])).toEqual([[mine.id, mine.tags]])
-    await new Promise(r => setTimeout(r, 120))
+    await new Promise(r => setTimeout(r, 300))
+    expect(await lockFree(join(dir, 'extensions', '.job-loop-slow'))).toBe(true)
     expect(await plur.runExtensionJobs()).toMatchObject([{ status: 'failed' }])
     await late
+  })
+
+  it('a shaping beforeServe is skipped while extensions are still starting, like the other hooks', async () => {
+    const ran: string[] = []
+    let finish!: () => void
+    const shape = (name: string, more: Partial<PlurExtension> = {}): PlurExtension => ({ apiVersion: 1, name, version: '1.0.0', hooks: { beforeServe() { ran.push(name); return { query: name } } }, ...more })
+    const runner = createHookRunner([shape('quick'), shape('slow', { setup: () => new Promise<void>(r => { finish = r }) })])!
+    runner.startMs = 20
+    expect(await runner.begin({ operation: 'recall' }).beforeServe({ operation: 'recall', task: 't', scopes: ['a'], limit: 3 })).toEqual({ expansions: [], criteria: {}, context: [], scopes: ['a'], limit: 3 })
+    expect(ran).toEqual([])
+    finish()
+    await runner._ready()
+    await runner.begin({ operation: 'recall' }).beforeServe({ operation: 'recall', task: 't' })
+    expect(ran).toEqual(['quick', 'slow'])
   })
 
   it('nothing runs in an extension that is still starting', async () => {
@@ -444,6 +469,11 @@ describe('jobs', () => {
     expect((await plur.receipt()).extensions!.loop).toMatchObject({ ran: 5, failed: 3 })
     expect((await plur.runExtensionJobs({ job: 'last' })).length).toBe(1)
     expect(await plur.runExtensionJobs({ name: 'nobody' })).toEqual([])
+  })
+
+  it('a job that ended, well or badly, can be started again at once', async () => {
+    const plur = engine([ext({ jobs: [{ name: 'a', run() {} }, { name: 'b', run() { throw new Error('no') } }] })])
+    for (let i = 0; i < 3; i++) expect((await plur.runExtensionJobs()).map(r => r.status)).toEqual(['done', 'failed'])
   })
 
   it('a job still running from an earlier start is left alone', async () => {

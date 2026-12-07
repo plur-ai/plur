@@ -47,7 +47,9 @@ export const StoreEntrySchema = z.object({
    * Optional — absent means the strict
    * scope-relevance rule decides:
    *   - `always` — this store's host is dialed on every recall, and this
-   *     store's scope is always in the dialed set, project context or not.
+   *     store's scope is always in the dialed set, project context or not,
+   *     except when the call names a personal scope (local, global, user:,
+   *     agent:) or the folder withholds the server (docs/folder-map.md).
    *   - `never`  — this store never participates in live remote recall
    *     (its scope is excluded from dialing; other entries on the same host
    *     still dial normally).

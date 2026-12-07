@@ -138,6 +138,69 @@ it.skipIf(process.platform === 'win32').each(['cannot be created', 'is a file'])
   expect(active()).toMatchObject([{ id: s.id }])
 })
 
+it('a locked memory on the server is spared when an unlocked one here has the same id', async () => {
+  stub.seedEngram({ id: 'ENG-2026-01-01-900', scope: TEAM, status: 'active', data: { statement: 'Deploy on Monday', commitment: 'locked' } })
+  const mine = await plur.learn('An unrelated fact', { scope: 'global' })
+  writeStoreRows(root, storeRows(root).map(r => r.id === mine.id ? { ...r, id: 'ENG-2026-01-01-900' } : r))
+  const p = open()
+  ;(p as any)._noteSeenOnServer([{ id: 'ENG-2026-01-01-900', scope: TEAM }])
+  const e = await p.learnRouted('Deploy on Friday', { scope: TEAM, supersedes: ['ENG-2026-01-01-900'], supersedes_unless_locked: true })
+  expect(posts()).toEqual([])
+  expect(e.commitment).toBe('draft')
+})
+
+it('moved to another local scope while the request is under way: it stays there, and the copy goes', async () => {
+  const s = await plur.learn('A fact to move', { scope: 'global' })
+  stub.appendHook = async () => { await open().rescope(s.id, 'project:other') }
+  expect((await plur.rescope(s.id, TEAM)).results[0].status).toBe('error')
+  expect(active()).toMatchObject([{ id: s.id, scope: 'project:other' }])
+  await open().flushOutbox({ force: true })
+  expect(stub.getEngram('ENG-SRV-001')?.status).toBe('retired')
+})
+
+const MORE: Record<string, object> = {
+  anchors: { knowledge_anchors: [{ path: 'runbook.md' }] },
+  example: { dual_coding: { example: 'for example, the May release' } },
+  conditions: { measured_under: { hardware: 'a small server' } },
+  exceptions: { contraindications: ['not during a freeze'] },
+  body: { structured_data: { body: 'When: a deploy fails.' } },
+  'no end date': { temporal: undefined },
+}
+describe.each(Object.keys(MORE))('the same text with more to say: %s', what => {
+  const rows = async () => {
+    await plur.learn('Deploy on Tuesday', { scope: 'project:a', ...(what === 'no end date' ? { valid_until: '2099-01-01' } : {}) })
+    const [there] = storeRows(root)
+    writeStoreRows(root, [there, { ...there, id: 'ENG-2026-01-01-901', scope: 'project:b', tags: ['x'], source: 'elsewhere', ...MORE[what] }, { ...there, id: 'ENG-2026-01-01-902', scope: 'project:c', tags: ['y'] }])
+  }
+  it('is not merged into the one without it; one with nothing more is', async () => {
+    await rows()
+    const r = await open().rescope(['ENG-2026-01-01-901', 'ENG-2026-01-01-902'], 'project:a')
+    expect(r.results.map(x => x.status)).toEqual(['rescoped', 'deduped'])
+  })
+  it.skipIf(['exceptions', 'body'].includes(what))('nor retired for a server\'s copy without it', async () => {
+    await rows()
+    stub.seedEngram({ id: 'ENG-SRV-800', scope: TEAM, status: 'active', data: { statement: 'Deploy on Tuesday', ...(what === 'no end date' ? { valid_until: '2099-01-01' } : {}) } })
+    alreadyHas('ENG-SRV-800')
+    expect((await open().rescope('ENG-2026-01-01-901', TEAM)).results[0]).toMatchObject({ status: 'error', new_id: 'ENG-SRV-800' })
+    expect(storeRows(root).find(r => r.id === 'ENG-2026-01-01-901')?.status).toBe('active')
+  })
+})
+
+it.each([
+  ['tags', { tags: [HOST] }], ['anchors', { knowledge_anchors: [{ path: HOST }] }], ['dual coding', { dual_coding: { example: HOST } }],
+  ['attribution', { attribution: { asserted_by: HOST } }], ['provenance', { provenance: { origin: HOST, chain: [], license: 'cc0-1.0' } }],
+  ['source', { source: HOST }], ['conditions', { measured_under: { hardware: HOST } }], ['domain', { domain: HOST }], ['lock reason', { locked_reason: HOST }],
+])('a retry is scanned as it would be sent: %s', async (_n, field) => {
+  stub.appendErrorResponse = { status: 503, body: 'down' }
+  const s = await plur.learnRouted('A plain fact', { scope: TEAM })
+  stub.appendErrorResponse = null; stub.requestLog = []
+  writeStoreRows(root, storeRows(root).map((r: any) => r.id !== s.id ? r : { ...r, structured_data: { ...r.structured_data, _outbox: {
+    ...r.structured_data._outbox, sends: 1, not_stored: 0, body: JSON.stringify({ ...JSON.parse(r.structured_data._outbox.body), ...field }), body_hash: 'older' } } }))
+  expect(await open().flushOutbox({ force: true })).toMatchObject({ flushed: 1 })
+  expect(posts()).toHaveLength(1)
+  expect(JSON.stringify(posts())).not.toContain(HOST)
+})
+
 describe('content a team server is not sent', () => {
   const body = 'When: a deploy fails. Do: roll back first.'
   const full = { rationale: 'a reason', tags: ['ops'], domain: 'ops.deploy', structured_data: { body, kind: 'rule' } }

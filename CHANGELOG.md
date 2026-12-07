@@ -92,7 +92,7 @@ happened when two machines had both saved memories before syncing.
   keep their copy until the server has it.
 - **An edit that loses is kept.** When two machines changed the same text, or
   memories went with no record of a forget, sync names them and keeps the other
-  text in `backups/`. Ratings of one pack on two machines are merged.
+  text in `backups/`. The same when both changed a pack.
 - **An unreadable store on the remote is refused**, not taken over. A remote that
   cannot be reached is reported, not called "in sync".
 
@@ -162,6 +162,16 @@ happened when two machines had both saved memories before syncing.
 
 ### Changed: team servers, sharing and packs
 
+- **A memory you marked private keeps its scope.** Repeating it in other
+  projects no longer makes it global; nor does it for a draft. Saying "private"
+  about a memory that is already saved in that scope marks it.
+- **`plur_extract_meta` leaves out memories that are private, drafts, for named
+  readers or in scope `local`.** That includes memories older versions stored as
+  private by default. A result built from one scope stays in that scope.
+- **A search that names a personal scope stays off team servers**, also with
+  `dial: always`. Without a scope, `always` works as before.
+- **A library save with an unknown `visibility` is refused.** It used to be
+  accepted and was gone at the next load.
 - **A memory marked private stays on this machine,** on every way out, also when
   you mark it while it is being sent.
 - **Waiting team saves belong to the machine that made them.** They are in

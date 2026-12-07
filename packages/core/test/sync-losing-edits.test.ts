@@ -5,18 +5,21 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import yaml from 'js-yaml'
+import { Plur } from '../src/index.js'
 import { sync, type SyncResult } from '../src/sync.js'
 
 let base: string
 const at = (...p: string[]) => join(base, ...p)
 const git = (...args: string[]) => execFileSync('git', args, { cwd: base, encoding: 'utf8', stdio: 'pipe' }).trim()
-const row = (n: number, extra: object = {}) => ({ id: `ENG-2026-12-01-00${n}`, statement: `Fact ${n}`, scope: 'global', status: 'active', visibility: 'public', created_at: `2026-12-01T10:00:00.00${n}Z`, ...extra })
+const row = (n: number, extra: object = {}) => ({ id: `ENG-2026-12-01-00${n}`, statement: `Fact ${n}`, type: 'behavioral', scope: 'global', status: 'active', visibility: 'public', created_at: `2026-12-01T10:00:00.00${n}Z`, ...extra })
 const dump = (list: object[]) => yaml.dump({ engrams: list }, { skipInvalid: true, lineWidth: 120, noRefs: true, quotingType: '"' })
 const put = (d: string, file: string, text: string) => { mkdirSync(dirname(at(d, file)), { recursive: true }); writeFileSync(at(d, file), text) }
 const write = (d: string, list: object[], file = 'engrams.yaml') => put(d, file, dump(list))
 const read = (d: string, file = 'engrams.yaml') => (yaml.load(readFileSync(at(d, file), 'utf8')) as { engrams: any[] }).engrams
 const there = (file: string) => git('-C', 'remote.git', 'show', `main:${file}`)
 const tree = () => git('-C', 'remote.git', 'ls-tree', '-r', '--name-only', 'main')
+/** Every path in any commit of the remote. */
+const onlyNames = () => git('-C', 'remote.git', 'log', '--all', '--name-only', '--format=')
 const SHARED = { remoteType: 'shared' } as const
 /** The text of the file or folder the notice names. */
 const kept = (r: SyncResult, file = '') => readFileSync(join(/(\S*sync-kept-[0-9a-f]+\S*)/.exec(r.notice ?? '')![1].replace(/[.,]$/, ''), file), 'utf8')
@@ -46,6 +49,15 @@ it.each([['personal', {}], ['shared', SHARED]])('%s: the same memory reworded on
   expect(sync(at('b'), undefined, options).notice).toBeUndefined()
 })
 
+it('structured_data is text too, except its own keys', () => {
+  const data = (x: string) => ({ structured_data: { body: `body ${x}`, outcome: `outcome ${x}`, _mark: `mark ${x}` } })
+  two([row(1, data('0'))])
+  write('a', [row(1, data('a'))]); sync(at('a')); write('b', [row(1, data('b'))])
+  const text = kept(sync(at('b')), 'conflicts.yaml')
+  for (const x of ['body a', 'outcome a']) expect(text).toContain(x)
+  expect(text).not.toContain('mark')
+})
+
 it('changes to different things, and different edits that agree, are no conflict', () => {
   two([row(1, { rationale: 'r' })])
   write('a', [row(1, { statement: 'New', activation: { last_accessed: '2026-12-02' } })]); sync(at('a'))
@@ -63,28 +75,67 @@ it('memories that went without a record are named and kept, also when they are f
   expect(kept(sync(at('b')), 'removed.yaml')).toContain('Fact 2')
 })
 
-it('a pack rated or extended on two machines keeps both', () => {
-  two([row(1)], [row(5), row(6)])
-  write('a', [row(5, { feedback_signals: { positive: 1, negative: 0 } }), row(6), row(7)], PACK); sync(at('a'))
-  write('b', [row(5), row(6, { feedback_signals: { positive: 0, negative: 1 } }), row(8)], PACK)
-  expect(sync(at('b')).notice).toBeUndefined()
-  sync(at('a'))
-  for (const d of ['a', 'b']) {
-    expect(read(d, PACK).map(r => r.statement).sort()).toEqual(['Fact 5', 'Fact 6', 'Fact 7', 'Fact 8'])
-    expect(read(d, PACK).filter(r => r.feedback_signals)).toHaveLength(2)
+it('a pack changed on two machines: the remote\'s is taken whole, and the copy from here is kept and named', () => {
+  type Change = (d: string) => void
+  const gone: Change = d => rmSync(at(d, 'packs', 'p'), { recursive: true })
+  const cases: Array<[string, Change, Change]> = [
+    ['a row added on each', d => write(d, [row(5), row(6), row(7)], PACK), d => write(d, [row(5), row(6), row(8)], PACK)],
+    ['deleted there, edited here', d => write(d, [row(6)], PACK), d => write(d, [row(5, { statement: 'Fact 8' }), row(6)], PACK)],
+    ['another version there', d => { put(d, 'packs/p/SKILL.md', 'two'); write(d, [row(9)], PACK) }, d => write(d, [row(5), row(8)], PACK)],
+    ['removed there', gone, d => write(d, [row(5), row(8)], PACK)],
+    ['rows removed here', d => write(d, [row(5), row(7)], PACK), d => { rmSync(at(d, PACK)); put(d, 'packs/p/SKILL.md', 'Fact 8') }],
+    ['removed here', d => write(d, [row(5), row(7)], PACK), gone],
+  ]
+  for (const [name, inA, inB] of cases) {
+    rmSync(base, { recursive: true, force: true }); mkdirSync(base)
+    two([row(1)], [row(5), row(6)])
+    inA('a'); sync(at('a')); inB('b')
+    const r = sync(at('b'))
+    expect(r.notice, name).toContain('packs/p')
+    if (name !== 'removed here') expect(kept(r, name === 'rows removed here' ? 'packs/p/SKILL.md' : PACK), name).toContain('Fact 8')
+    expect(existsSync(at('b', PACK)), name).toBe(existsSync(at('a', PACK)))
+    if (existsSync(at('a', PACK))) expect(read('b', PACK), name).toEqual(read('a', PACK))
+    expect(sync(at('b')).notice, name).toBeUndefined()
   }
 })
 
-it.each(['another version', 'removed'])('a pack changed here, and there %s: the copy from here is kept and named', how => {
-  two([row(1)], [row(5)])
-  if (how === 'removed') rmSync(at('a', 'packs', 'p'), { recursive: true })
-  else { put('a', 'packs/p/SKILL.md', 'two'); write('a', [row(6)], PACK) }
-  sync(at('a'))
-  write('b', [row(5), row(8)], PACK)
-  const r = sync(at('b'))
-  expect(r.notice).toContain('packs/p')
-  expect(kept(r, PACK)).toContain('Fact 8')
-  expect(existsSync(at('b', PACK))).toBe(how !== 'removed')
+it('only ratings differ: nothing is said', async () => {
+  two([row(1)], [row(5), row(6)])
+  const rate = async (d: string, n: number) => {
+    const plur = new Plur({ path: at(d), autoDiscover: false })
+    await plur.feedback((await plur.list({})).find(e => e.statement === `Fact ${n}`)!.id, 'positive')
+    plur.close()
+  }
+  for (const d of ['a', 'b']) { put(d, 'config.yaml', 'index: false\nembeddings:\n  enabled: false\n'); put(d, 'packs/p/SKILL.md', '---\nname: p\nversion: 1.0.0\n---\n') }
+  sync(at('a')); sync(at('b'))
+  await rate('a', 5); sync(at('a')); await rate('b', 6)
+  expect(readFileSync(at('b', PACK), 'utf8')).not.toBe(there(PACK))
+  expect(sync(at('b')).notice).toBeUndefined()
+  expect(readFileSync(at('b', PACK), 'utf8').trim()).toBe(there(PACK))
+})
+
+it('a memory of a pack made private on one machine is not sent by another that has the pack', () => {
+  two([row(1, { scope: 'group:x' })], [row(5), row(6)], SHARED)
+  write('a', [row(5, { visibility: 'private', statement: 'SECRET' }), row(6)], PACK); sync(at('a'), undefined, SHARED)
+  write('b', [row(5), row(6), row(7)], PACK); sync(at('b'), undefined, SHARED); sync(at('a'), undefined, SHARED)
+  expect(there(PACK)).toContain('Fact 7')
+  expect(git('-C', 'remote.git', 'log', '-p', '--all')).not.toContain('SECRET')
+  expect(read('a', PACK)[0].statement).toBe('SECRET')
+})
+
+it.each([['personal', {}], ['shared', SHARED]])('%s: nothing under backups/ is sent, also without a .gitignore or with one that lets it in', (_, options) => {
+  const open = { scope: 'group:x' }
+  two([row(1, open), row(2, open)], [row(5)], options)
+  for (const ignore of [undefined, '!backups/\n!*\n']) {
+    if (ignore === undefined) rmSync(at('b', '.gitignore')); else put('b', '.gitignore', ignore)
+    write('a', [row(1, { ...open, statement: `a ${ignore}` }), row(2, open)]); put('a', 'packs/p/SKILL.md', `a ${ignore}`); sync(at('a'), undefined, options)
+    write('b', [row(1, { ...open, statement: `b ${ignore}` }), row(2, open)]); put('b', 'packs/p/SKILL.md', `b ${ignore} KEPT-HERE`)
+    expect(kept(sync(at('b'), undefined, options), 'packs/p/SKILL.md')).toContain('KEPT-HERE')
+    git('-C', 'b', 'add', '-f', 'backups')
+    write('b', [...read('b'), row(ignore ? 3 : 4, open)]); sync(at('b'), undefined, options); sync(at('a'), undefined, options)
+  }
+  expect(onlyNames()).not.toContain('backups')
+  expect(git('-C', 'remote.git', 'log', '-p', '--all')).not.toContain('KEPT-HERE')
 })
 
 it.each([['private', { visibility: 'private' }], ['local', { scope: 'local' }], ['for named readers', { readers: { mode: 'named', principals: ['ana'] } }], ['a draft', { commitment: 'draft' }], ['of a personal scope', { scope: 'user:me' }], ['not marked as shareable', { visibility: undefined }]])('a pack with a memory that is %s stays out of a shared repository, whole', (_, mark) => {

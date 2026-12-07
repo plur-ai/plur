@@ -13,7 +13,7 @@ repository's request.
 | `plur: on` | Memory works here as usual: recall, inject and learn. |
 | `plur: off` | PLUR does nothing at all here, the `plur` command included. |
 | `plur: ask` | Ask once per session what to do here. |
-| `scope: <s>` | The default scope for memories saved here. Implies `on`. |
+| `scope: <s>` | The default scope for memories saved here. Implies `on`, except below an `ask` of yours. |
 | `trusted: true` | This folder's `.plur.yaml` may set its scope and team server. |
 | `plur: remote-only` + `scope: <s>` | Memories go only to the team server, in scope `<s>`. Your personal memories are neither read nor written there. |
 
@@ -132,6 +132,14 @@ so do `plur outbox --flush` and `plur upload`. When the list is stale or git
 cannot be read, only the list itself is refreshed. A team store that lists no
 repositories is not affected. The MCP server refreshes the list when it starts,
 by the folder it was started in, before the editor has named its folders.
+
+## `dial: always` and personal searches
+
+A team store with `dial: always` in `config.yaml` is searched from every
+folder, with the exception above. A search or injection that names a personal
+scope (`local`, `global`, `user:…`, `agent:…`) is not sent to it, or to any
+team server. The one server asked is a store of your own registered for exactly
+that `user:` scope. Without a scope, `always` applies.
 
 ## A repository's `.plur.yaml`
 

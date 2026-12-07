@@ -199,6 +199,11 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     // hosts. Resolved per-session via the same registry the write path uses
     // (`options.session`), so a mid-session scope switch redirects subsequent
     // recall dialing too.
+    // A call that names a personal scope (local, global, user:, agent:) asks
+    // about the user's own memories: its text goes to no team server, whatever
+    // `dial` or a project remote says. Only the user's own store for exactly
+    // that `user:` scope is asked (personalExact).
+    const personalCall = options?.scope !== undefined && !isSharedScope(options.scope)
     const dialScope = options?.scope ?? this._sessionScopes.get(options?.session) ?? undefined
     const contextOrgs = new Set((options?.scope !== undefined ? [options.scope] : options?.context_scopes ?? [dialScope]).map(scopeOrg).filter(Boolean))
     // A personal `user:` scope names its own store: a recall scoped to
@@ -243,11 +248,11 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
       if (dialable.length === 0) continue
       // Not a reason by itself for a server this folder sends nothing to;
       // a scope the call or its session names is.
-      const always = this._withholdsServer(g.url) ? [] : dialable.filter(e => e.dial === 'always')
+      const always = personalCall || this._withholdsServer(g.url) ? [] : dialable.filter(e => e.dial === 'always')
       const shared = dialable.filter(e => isSharedScope(e.scope))
       const personal = dialable.filter(e => !isSharedScope(e.scope))
       const orgAffine = shared.filter(e => contextOrgs.has(scopeOrg(e.scope)))
-      const projectImplicated = rpKey !== null && rpKey === normalizeEndpointUrl(g.url)
+      const projectImplicated = !personalCall && rpKey !== null && rpKey === normalizeEndpointUrl(g.url)
       const personalExact = personalEntry && dialable.includes(personalEntry) ? [personalEntry] : []
       const orgContext = orgAffine.length > 0 || projectImplicated
       if (!orgContext && always.length === 0 && personalExact.length === 0) continue
@@ -273,7 +278,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     // Standalone `.plur.yaml` endpoint not mounted in config.stores: dial it
     // with the project's own remote_scopes (the scope guard needs a scope set
     // to admit rows against; without one there is nothing safe to accept).
-    if (rp?.token && rpKey && !stores.some(s => normalizeEndpointUrl(s.url!) === rpKey)) {
+    if (!personalCall && rp?.token && rpKey && !stores.some(s => normalizeEndpointUrl(s.url!) === rpKey)) {
       const scopes = [...new Set(rp.scopes ?? [])].filter(allowed)
       if (scopes.length > 0) {
         hosts.push({ url: rp.url, token: rp.token, scopes, entries: scopes.map(scope => ({ scope })) })

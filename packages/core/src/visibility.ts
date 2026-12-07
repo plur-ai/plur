@@ -31,6 +31,13 @@ export function effectiveVisibility(engram: { visibility?: unknown } | null | un
   return stored === 'public' || stored === 'template' ? stored : 'private'
 }
 
+const VISIBILITIES: readonly unknown[] = ['private', 'public', 'template'] satisfies Visibility[]
+
+/** What is wrong with a visibility a write names, or null. A row with any other value is dropped when the store is next read. */
+export function visibilityProblem(value: unknown): string | null {
+  return value === undefined || VISIBILITIES.includes(value) ? null : 'visibility must be private, public or template'
+}
+
 /** The row itself says `private`: marked by the user, or written by a version that defaulted it. */
 export function isStoredPrivate(engram: { visibility?: unknown } | null | undefined): boolean {
   return engram?.visibility === 'private'

@@ -90,7 +90,7 @@ export async function runImport(plur: Plur, records: ImportRecord[], opts: RunIm
     // so the pre-learn dedup below cannot turn a refusal into a skip.
     const content = learnContextContent(context)
     const admission = plur.admitWrite({
-      operation: 'import', caller: 'plur.import', statement: raw, fields: content,
+      operation: 'import', caller: 'plur.import', statement: raw, fields: content, visibility: context.visibility,
       inferred: context.claim_class === 'inferred',
     })
     if (!admission.ok) {

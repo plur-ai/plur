@@ -1047,12 +1047,13 @@ function resolveExplicitFolderPolicy(dir: string, opts: FolderPolicyOptions): Fo
     const scope = bestMode.scope ?? mapScope
     return { mode: 'remote-only', ...(scope ? { scope } : {}), remoteAllowed: false, source: 'map' }
   }
-  // An `ask` of the user's own (the closest of their entries) is a decision
-  // too: no marker a repository ships turns memory on there. An entry that
+  // An `ask` of the user's own (the closest entry with a mode) is a decision
+  // too: no marker a repository ships turns memory on there, and neither does
+  // an entry below it that only sets a scope or only trusts. An entry that
   // also says `trusted` is past that: the user answered "yes, and trust", or
   // ran `plur trust`, in a folder they had set to ask.
   const best = mostSpecific(deciding, home)
-  if (best?.plur === 'ask' && best.trusted !== true) return { mode: 'ask', remoteAllowed: false, source: 'map' }
+  if (bestMode?.plur === 'ask' && bestMode.trusted !== true) return { mode: 'ask', remoteAllowed: false, source: 'map' }
   if (untrustedRequest && deciding.length === 0) {
     // Decision D1, revised (owner, 2026-11-14: "load memories but ignore
     // untrusted settings"). Memory loads exactly as for a `.plur.yaml` that
@@ -1470,6 +1471,13 @@ function setFolderEntryUnlocked(root: string, folder: string, change: FolderChan
     let inherited: FolderPolicy | null = null
     try { inherited = resolveFolderPolicy(key, { root, home, readOnly: true }) } catch { inherited = null }
     if (inherited?.mode === 'remote-only') entry.plur = 'remote-only'
+  }
+  // Trusting a folder under an `ask` answers that ask ("yes, and trust"), and
+  // an entry that only trusts would not, so the answer is written out.
+  if (change.trusted === true && change.mode === undefined && entry.plur === undefined) {
+    let inherited: FolderPolicy | null = null
+    try { inherited = resolveFolderPolicy(key, { root, home, readOnly: true }) } catch { inherited = null }
+    if (inherited?.mode === 'ask' && inherited.source === 'map') entry.plur = 'on'
   }
   if (change.scope !== undefined) {
     entry.scope = change.scope

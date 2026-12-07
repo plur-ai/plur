@@ -134,7 +134,7 @@ describe('deferred wrap-up detection (#216)', () => {
         started_at: startTime,
         last_checkpoint: checkpointTime,
         stop_count: 25,
-        cwd: '/Users/test/project',
+        cwd: home, // on: an orphan of any other folder is not captured
         observation_file: '2026-05-22.jsonl',
       }),
     )

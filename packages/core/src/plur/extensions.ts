@@ -281,21 +281,23 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
       if (jobsRunning.has(lock)) { result('running'); continue }
       jobsRunning.add(lock)
       try {
-        const answer = await withAsyncLock(lock, async () => {
+        // A run past its time limit may still be going: its lock is kept until it ends, so no other process starts the job beside it.
+        const answer = await new Promise<unknown>((resolve, reject) => void withAsyncLock(lock, async () => {
           entered = true
+          let ended = false
           this._countExtensionWork(reg.name, 'ran')
-          return await runner!.work(reg, `job ${job.name}`, limitMs, this._workContext(runner!, reg, options), ctx => job.run(ctx), w => { working = w })
-        }, { acquireTimeout: 500 })
+          try {
+            return await runner!.work(reg, `job ${job.name}`, limitMs, this._workContext(runner!, reg, options), ctx => job.run(ctx), w => { working = w.then(() => { ended = true }, () => { ended = true }) })
+          } catch (err) {
+            if (!ended) { reject(err); await working }
+            throw err
+          }
+        }, { acquireTimeout: 500 }).finally(() => { jobsRunning.delete(lock) }).then(resolve, reject))
         result('done', answer === null ? {} : { answer })
       } catch (err) {
         if (!entered) { result('running'); continue }
         this._countExtensionWork(reg.name, 'failed')
         result('failed', { error: boundedReason((err as Error)?.message ?? String(err)) })
-      } finally {
-        // A run past its time limit may still be going: it counts as running until it ends.
-        const ended = (): void => { jobsRunning.delete(lock) }
-        if (working && results.at(-1)?.status === 'failed') working.then(ended, ended)
-        else ended()
       }
     }
     return results
