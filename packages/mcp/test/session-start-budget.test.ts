@@ -190,3 +190,34 @@ describe('collapseFlushWarnings (#1969)', () => {
     ])
   })
 })
+
+// #1988: budgets and guides at the edges.
+describe('session-start paging at the edges', () => {
+  const response = (guide: string, text: string, ids: string[]) => ({
+    session_id: `edge-${guide.length}-${text.length}`, guide, engrams: { text, count: ids.length, injected_ids: ids },
+  })
+
+  it('a budget smaller than the page envelope returns, and every character comes back', () => {
+    const r = fitSessionStartResponse(response('g', `[ENG-1] ${'x'.repeat(20_000)}`, ['ENG-1']), { maxChars: 1200 }) as any
+    expect(r.memory.status).toBe('paged')
+    let x = 0
+    const count = (t: string) => { x += (t.match(/x/g) ?? []).length - (t.match(/next/g) ?? []).length }
+    count(r.engrams.text.split('## MORE ON THE NEXT PAGE')[0])
+    for (let p = 2; p <= r.memory.pages; p++) count((sessionStartPage(r.session_id, p) as any).engrams.text)
+    expect(x).toBe(20_000)
+  })
+
+  it('a response with a 19,500-character guide stays within the budget', () => {
+    for (const n of [18_000, 19_500, 19_900, 25_000]) {
+      const r = fitSessionStartResponse(response('g'.repeat(n), '[ENG-1] a rule', ['ENG-1']))
+      expect(responseChars(r), String(n)).toBeLessThanOrEqual(SESSION_START_MAX_CHARS)
+    }
+  })
+
+  it('the first constraint is on page 1, whatever the length of the guide', () => {
+    const text = `## CONSTRAINTS\n\n[ENG-1] Never deploy on Friday\n${Array.from({ length: 30 }, (_, i) => `[ENG-${i + 2}] ${'y'.repeat(300)}`).join('\n')}`
+    const r = fitSessionStartResponse(response('g'.repeat(19_500), text, Array.from({ length: 31 }, (_, i) => `ENG-${i + 1}`))) as any
+    expect(r.engrams.text).toContain('[ENG-1] Never deploy on Friday')
+    expect(responseChars(r)).toBeLessThanOrEqual(SESSION_START_MAX_CHARS)
+  })
+})

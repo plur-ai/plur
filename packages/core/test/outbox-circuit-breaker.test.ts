@@ -23,6 +23,7 @@ import {
   isHostInCooldown, recordWriteOutcome, remoteHealthPath,
   BREAKER_FAILURE_THRESHOLD, BREAKER_COOLDOWN_MS,
 } from '../src/remote-recall.js'
+import { storeRows } from './queued-rows.js'
 
 const REMOTE = 'https://plur.example.com/sse'
 
@@ -148,9 +149,7 @@ describe('flushOutbox honours the breaker (#785)', () => {
 
     await plur.flushOutbox()
 
-    const doc = yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as
-      { engrams: Array<{ structured_data?: { _outbox?: unknown } }> }
-    const stillQueued = doc.engrams.filter(e => e.structured_data?._outbox)
+    const stillQueued = storeRows(dir).filter(e => e.structured_data?._outbox)
     expect(stillQueued.length).toBe(3)
   })
 

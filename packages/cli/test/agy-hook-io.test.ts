@@ -57,7 +57,7 @@ describe('sentinel + counters (drift pins vs codex-hook-io)', () => {
 
   it('sweeps stale files and keeps fresh ones', () => {
     agyMarkSessionStarted(SID)
-    const stale = agyCounterPath(SID, 'a')
+    const stale = agyCounterPath(SID, 'guard-count')
     writeFileSync(stale, '1')
     const old = Date.now() / 1000 - 8 * 24 * 60 * 60
     utimesSync(stale, old, old)

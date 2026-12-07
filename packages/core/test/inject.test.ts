@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { scoreEngram, selectAndSpread, estimateTokens, fillTokenBudget, formatWithLayer, assignLayer, formatLayer1, formatLayer2, formatLayer3 } from '../src/inject.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 import { daysSince } from '../src/decay.js'
@@ -290,21 +290,19 @@ describe('injection engine', () => {
     // including negative. Rendering it as "Last verified" turned disputing a
     // claim into evidence that the claim had just been confirmed.
     it('labels activation recency as activity, never as verification', () => {
-      // A fixed clock: against the real one, the fixed last_accessed date
+      // A fixed `now`: against the real clock, the fixed last_accessed date
       // decays below selection as the days pass (it began failing 2026-11-30).
-      vi.useFakeTimers({ now: new Date('2026-09-08T12:00:00Z'), toFake: ['Date'] })
-      try {
+      const now = new Date('2026-09-08T12:00:00Z')
       const e = makeEngram({
         id: 'ENG-2026-1139-001',
         statement: 'Deploy using blue-green strategy',
         activation: { retrieval_strength: 0.7, storage_strength: 1, frequency: 0, last_accessed: '2026-09-07' },
       })
-      const r = selectAndSpread({ prompt: 'deploy the app', maxTokens: 5000 }, [e], [])
+      const r = selectAndSpread({ prompt: 'deploy the app', maxTokens: 5000 }, [e], [], { now })
       const wire = [...r.directives, ...r.constraints, ...r.consider].find(x => x.id === e.id)!
-      const text = formatWithLayer([wire], 3)
+      const text = formatWithLayer([wire], 3, { nowMs: now.getTime() })
       expect(text).toContain('Last active: 2026-09-07')
       expect(text).not.toContain('Last verified')
-      } finally { vi.useRealTimers() }
     })
   })
 

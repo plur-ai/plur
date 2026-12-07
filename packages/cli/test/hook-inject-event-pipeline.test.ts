@@ -14,7 +14,7 @@ import { buildLargeFixture, writeFixtureStore, LARGE_QUERY, TARGET_ID } from '..
 
 const CLI = builtCliPath(join(__dirname, '..'))
 
-describe('event path = session-start path (W2+4)', () => {
+describe('event path = session-start path', () => {
   let dir: string
   let env: NodeJS.ProcessEnv
   let pinIds: string[]

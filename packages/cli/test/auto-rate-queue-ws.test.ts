@@ -66,7 +66,7 @@ describe('a turn carrying workspaceScope is invisible to an older worker (N4)', 
  * never reads it, and if it was the session's last turn nothing else would
  * start a worker for it.
  */
-describe('a pending .queue-ws turn is drained after an older worker lets go (R2-2)', () => {
+describe('a pending .queue-ws turn is drained after an older worker lets go', () => {
   it('hasLeftoverBatches counts a pending .queue-ws file', () => {
     expect(mod.enqueueTurn({ editor: 'cursor', sessionId: 'r22-a', reply: 'Done.', cwd: tmp, workspaceScope: null })).toBe(true)
     expect(existsSync(join(tmp, 'plur-auto-rate', 'cursor-r22-a.queue-ws'))).toBe(true)

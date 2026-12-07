@@ -95,12 +95,12 @@ describe('resolveFolderPolicy', () => {
   // Revised by the owner on 2026-11-14 ("load memories but ignore untrusted
   // settings"): the hints are still ignored, but the folder is on (memory
   // loads) and the reason stays so the hooks can offer the trust question.
-  it('D1: an untrusted .plur.yaml that requests settings is on without them, with the reason and what it requests', () => {
+  it('an untrusted .plur.yaml that requests settings is on without them, with the reason and what it requests', () => {
     const repo = mk('src', 'repo')
     mkdirSync(join(repo, '.git'))
     writeFileSync(join(repo, '.plur.yaml'), 'scope: project:hint\ndomain: x.y\n')
     expect(policy(repo)).toEqual({
-      mode: 'on', remoteAllowed: false, source: 'plur-yaml',
+      mode: 'on', remoteAllowed: false, source: 'plur-yaml', withheld: { servers: 'all', certain: true },
       reason: 'untrusted-plur-yaml', requested: { scope: 'project:hint', domain: 'x.y' },
     })
     // A remote request is named too (the URL, never the token).
@@ -110,7 +110,7 @@ describe('resolveFolderPolicy', () => {
     expect(JSON.stringify(p)).not.toContain('secret-token')
   })
 
-  it('D1: a trusted .plur.yaml behaves exactly as before (on, its scope hint)', () => {
+  it('a trusted .plur.yaml behaves exactly as before (on, its scope hint)', () => {
     const repo = mk('src', 'repo')
     mkdirSync(join(repo, '.git'))
     writeFileSync(join(repo, '.plur.yaml'), 'scope: project:hint\ndomain: x.y\n')
@@ -124,7 +124,7 @@ describe('resolveFolderPolicy', () => {
     expect(policy(repo).mode).toBe('on')
   })
 
-  it('D1: an untrusted .plur.yaml under a map decision uses the map, never the hint', () => {
+  it('an untrusted .plur.yaml under a map decision uses the map, never the hint', () => {
     const repo = mk('src', 'repo')
     mkdirSync(join(repo, '.git'))
     writeFileSync(join(repo, '.plur.yaml'), 'scope: project:hint\n')
@@ -136,7 +136,7 @@ describe('resolveFolderPolicy', () => {
     expect(policy(repo)).toMatchObject({ mode: 'ask', source: 'map' })
   })
 
-  it('D1: a .plur.yaml that requests nothing still means on, trusted or not', () => {
+  it('a .plur.yaml that requests nothing still means on, trusted or not', () => {
     const repo = mk('src', 'plain')
     mkdirSync(join(repo, '.git'))
     writeFileSync(join(repo, '.plur.yaml'), '# nothing here\n')
@@ -491,14 +491,14 @@ describe('resolveFolderPolicy', () => {
     // folder (compared as written), so the repo must fail CLOSED — never
     // open with the repo's requested scope (D1, revised 2026-11-14: on
     // without its settings, which is what "the repo asks" now means).
-    it('D1: a trusted entry in the typed case does not trust a .plur.yaml; the repo asks', ({ skip }) => {
+    it('a trusted entry in the typed case does not trust a .plur.yaml; the repo asks', ({ skip }) => {
       if (!caseInsensitive()) skip()
       const repo = mk('CaseRepo')
       writeFileSync(join(repo, '.plur.yaml'), 'scope: project:caserepo\n')
       writeMap([{ path: join(home, 'caserepo'), trusted: true }])
       for (const d of [repo, join(home, 'caserepo'), join(home, 'CASEREPO')]) {
         expect(policy(d)).toEqual({
-          mode: 'on', remoteAllowed: false, source: 'plur-yaml', reason: 'untrusted-plur-yaml',
+          mode: 'on', remoteAllowed: false, source: 'plur-yaml', reason: 'untrusted-plur-yaml', withheld: { servers: 'all', certain: true },
           requested: { scope: 'project:caserepo' },
         })
       }
@@ -838,7 +838,7 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
   const legacyLines = () =>
     (yaml.load(readFileSync(join(root, 'trust.yaml'), 'utf8')) as { trusted: string[] }).trusted
 
-  it('F2: folders rm of a trusted entry also removes its trust.yaml line; no re-import', () => {
+  it('folders rm of a trusted entry also removes its trust.yaml line; no re-import', () => {
     const d = mk('rm-trusted')
     trustDirectory(d, root)
     expect(oldReader(d)).toBe(true)
@@ -848,7 +848,7 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
     expect(isDirectoryTrusted(d, root)).toBe(false)
   })
 
-  it('F2: untrust removes a ~-spelled trust.yaml line (the map matcher, not string equality)', () => {
+  it('untrust removes a ~-spelled trust.yaml line (the map matcher, not string equality)', () => {
     const d = mk('tilde-proj')
     trustDirectory(d, root)
     // An older tool, or a hand edit, recorded the same folder as ~/tilde-proj.
@@ -867,7 +867,7 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
     expect(isDirectoryTrusted(d, root)).toBe(false)
   })
 
-  it('F2: folders rm removes a ~-spelled trust.yaml line too', () => {
+  it('folders rm removes a ~-spelled trust.yaml line too', () => {
     const d = mk('tilde-rm')
     setFolderEntry(root, d, { mode: 'on', trusted: true }, { configuredScopes: [], home })
     writeLegacy([...legacyLines(), '~/tilde-rm'])
@@ -885,7 +885,7 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
     }
   })()
 
-  it.skipIf(!caseInsensitiveFs)('F2: untrust removes a differently-cased trust.yaml line on a case-insensitive filesystem', () => {
+  it.skipIf(!caseInsensitiveFs)('untrust removes a differently-cased trust.yaml line on a case-insensitive filesystem', () => {
     const d = mk('CaseProj')
     trustDirectory(d, root)
     writeLegacy([...legacyLines(), join(realpathSync(home), 'CASEPROJ')])
@@ -894,7 +894,7 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
     expect(oldReader(join(home, 'CASEPROJ'))).toBe(false)
   })
 
-  it('F2: a revocation never adds to trust.yaml and leaves unrelated lines alone', () => {
+  it('a revocation never adds to trust.yaml and leaves unrelated lines alone', () => {
     const keep = mk('keep-me')
     const d = mk('revoke-me')
     writeLegacy([realpathSync(keep)])
@@ -907,7 +907,7 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
   // Owner decision F3: the nonce is consumed right after folders.yaml is
   // saved, before the trust.yaml write. A failed trust.yaml write then needs a
   // fresh ask.
-  it('F3: a failed trust.yaml write after a saved map still consumes the nonce', () => {
+  it('a failed trust.yaml write after a saved map still consumes the nonce', () => {
     const d = mk('f3')
     mkdirSync(join(root, 'trust.yaml'))   // a directory: the trust.yaml write fails
     const n = issueFolderNonce(root, 'sess-f3', d, { mode: 'on', trusted: true })
@@ -925,7 +925,7 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
 
   // #1428: rm and untrust match EVERY entry for the folder (#1334: applied
   // and name-only). Each matched grant's trust.yaml line goes too.
-  it('F2: rm removes the trust.yaml line of every matched trusted entry, applied and name-only', () => {
+  it('rm removes the trust.yaml line of every matched trusted entry, applied and name-only', () => {
     const real = realpathSync(mk('every-real'))
     const link = join(home, 'every-link')
     symlinkSync(real, link)
@@ -936,7 +936,7 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
     expect(legacyLines()).toEqual([])
   })
 
-  it('F2: untrust and --no-trusted remove the trust.yaml line of every matched trusted entry', () => {
+  it('untrust and --no-trusted remove the trust.yaml line of every matched trusted entry', () => {
     const real = realpathSync(mk('every-untrust'))
     const link = join(home, 'every-untrust-link')
     symlinkSync(real, link)
@@ -959,7 +959,7 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
   // #1357 identity rules apply to trust.yaml too: on a CASE-SENSITIVE
   // filesystem `Proj` and `pROJ` are two folders, and revoking one must never
   // remove the other's line. Skipped on a case-insensitive filesystem.
-  it('F2: a revocation keeps a sibling folder\'s line that differs only in case (case-sensitive filesystem)', ({ skip }) => {
+  it('a revocation keeps a sibling folder\'s line that differs only in case (case-sensitive filesystem)', ({ skip }) => {
     const w = mk('CaseSib')
     const proj = join(w, 'Proj')
     const other = join(w, 'pROJ')
@@ -1011,6 +1011,8 @@ describe('nonce binding to the answer (#1378)', () => {
     expect(existsSync(folderMapPath(root))).toBe(false)
     const forD = issueFolderNonce(root, 'sess-h', d, { mode: 'on' })
     expect(setFolderEntry(root, '~/victim', { mode: 'on' }, opts(forD))).toEqual({ path: realpathSync(d), plur: 'on' })
+    // Back to undecided: a nonce answers only an open question, under this spelling too.
+    setFolderEntry(root, d, { mode: 'ask' }, { configuredScopes: [], home })
     const rmD = issueFolderNonce(root, 'sess-h', d, { remove: true })
     expect(removeFolderEntry(root, '~/victim', home, { nonce: rmD })).toBe(true)
   })
@@ -1052,7 +1054,7 @@ describe('nonce binding to the answer (#1378)', () => {
 
   it('a nonce record with no bound answer authorises nothing', () => {
     const d = mk('bind-legacy')
-    mkdirSync(join(root, 'folder-nonces'), { recursive: true })
+    mkdirSync(join(root, 'folder-nonces'), { recursive: true, mode: 0o700 })
     writeFileSync(join(root, 'folder-nonces', 'old.yaml'),
       yaml.dump({ session: 'old', nonces: [{ nonce: 'abc123', folder: realpathSync(d), issued_at: Date.now() }] }))
     expect(() => setFolderEntry(root, d, { mode: 'on' }, opts('abc123'))).toThrow(expect.objectContaining({ code: 'nonce-answer' }))

@@ -1,3 +1,6 @@
+import { heldBy } from './write-pass.js'
+import { FORGOTTEN_TEXT } from '../forgotten-quotes.js'
+import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'
 import { resolve } from 'path'
 import { namespaceEngramId } from '../engrams.js'
 import { Plur } from '../index.js'
@@ -10,9 +13,19 @@ import { categorizeTension, generateTensionId, loadTensions, loadTensionsWithQua
 import type { TensionPair } from '../tensions.js'
 import { type SecondarySupersede } from './types.js'
 
+/** Stands where the text of a forgotten memory stood. */
+
 export interface TensionsMethods {
   /** List persisted tension records, optionally filtered by status. */
   listTensions(filter?: { status?: TensionStatus[] }): TensionRecord[]
+
+  /**
+   * Tension records as they may be shown: a side that was forgotten is named by
+   * id only, and the judge's reason, which can quote it, goes with it. The
+   * record on disk is unchanged. `listTensions` and the mutators return the
+   * stored record; a surface passes it through here before showing it.
+   */
+  tensionsForDisplay(records: readonly TensionRecord[]): Promise<TensionRecord[]>
 
   /**
    * Canonical pair keys of every recorded tension — the scan exclusion set.
@@ -54,7 +67,7 @@ export interface TensionsMethods {
    * as a draft) becomes a normal memory with
    * commitment 'decided', so it is given to the agent from then on.
    */
-  resolveTension(id: string, winnerId: string): Promise<{ record: TensionRecord; retired_id: string }>
+  resolveTension(id: string, winnerId: string, options?: OwnerConfirmedOption): Promise<{ record: TensionRecord; retired_id: string }>
 
   /**
    * Unconditional retirement for tension resolution. Unlike forget(), does
@@ -76,10 +89,11 @@ export interface TensionsMethods {
    * Injection warnings for persisted tensions (surface, don't adjudicate):
    * - confirmed tension: warn when EITHER side injects (the user vouched
    *   for the conflict being real; relying on one side blind is a hazard);
-   * - detected tension: warn only when BOTH sides inject together.
+   * - detected tension: warn only when BOTH sides inject together;
+   * - a side that was forgotten: no warning, there is nothing left to resolve.
    */
   /** @internal */
-  _tensionWarningsFor(injectedIds: string[]): string[]
+  _tensionWarningsFor(injectedIds: string[], bothGiven?: boolean): Promise<string[]>
 
   /**
    * Resolved tension-scan defaults from config. Consumers (MCP
@@ -134,6 +148,20 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     return records.filter(r => wanted.has(r.status))
   },
 
+  async tensionsForDisplay(records: readonly TensionRecord[]): Promise<TensionRecord[]> {
+    const forgotten = await this.forgottenAmong(records.flatMap(r => [r.engram_a, r.engram_b]))
+    return records.map(r => {
+      const a = forgotten.has(r.engram_a), b = forgotten.has(r.engram_b)
+      if (!a && !b) return r
+      return {
+        ...r,
+        ...(a ? { statement_a: FORGOTTEN_TEXT } : {}),
+        ...(b ? { statement_b: FORGOTTEN_TEXT } : {}),
+        reason: FORGOTTEN_TEXT,
+      }
+    })
+  },
+
   suppressedTensionPairKeys(): string[] {
     return loadTensions(this.paths.tensions).map(r => tensionPairKey(r.engram_a, r.engram_b))
   },
@@ -150,7 +178,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       if (pairs.length === 0) return { records: [], new_count: 0, existing_count: 0 }
     }
     const engramById = new Map((await this._loadAllEngrams()).map(e => [e.id, e]))
-    return withLock(this.paths.tensions, () => {
+    const recorded = withLock(this.paths.tensions, () => {
       // Quarantined records ride along: `loadTensions` withholds schema-invalid
       // entries, and this function rewrites the WHOLE file, so saving only the
       // valid ones would permanently delete them on an unrelated scan.
@@ -159,7 +187,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       const out: TensionRecord[] = []
       let newCount = 0
       let existingCount = 0
-      const nowIso = new Date().toISOString()
+      const nowIso = this._now().toISOString()
       for (const pair of pairs) {
         const key = tensionPairKey(pair.id_a, pair.id_b)
         const prior = byKey.get(key)
@@ -169,7 +197,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
           continue
         }
         const record: TensionRecord = {
-          id: generateTensionId(all),
+          id: generateTensionId(all, this._now()),
           engram_a: pair.id_a,
           engram_b: pair.id_b,
           statement_a: pair.statement_a,
@@ -198,7 +226,6 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
               tension_id: record.id,
               engram_b: pair.id_b,
               confidence: pair.confidence,
-              reason: pair.reason,
               category: record.category,
             },
           })
@@ -207,6 +234,10 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       if (newCount > 0) saveTensions(this.paths.tensions, all, quarantined)
       return { records: out, new_count: newCount, existing_count: existingCount }
     })
+    // A scan takes minutes: a memory forgotten meanwhile is not quoted.
+    const asked = new Set(pairs.flatMap(p => [p.id_a, p.id_b]))
+    for (const m of this._dropQuotes((await this._loadAllEngrams()).filter(e => asked.has(e.id) && e.status === 'retired').map(e => e.id))) logger.warning(`[plur] tensions: ${m}`)
+    return recorded
   },
 
   _mutateTension(id: string, mutate: (r: TensionRecord) => void): TensionRecord {
@@ -242,10 +273,26 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     })
   },
 
-  async resolveTension(id: string, winnerId: string): Promise<{ record: TensionRecord; retired_id: string }> {
+  async resolveTension(id: string, winnerId: string, options?: OwnerConfirmedOption): Promise<{ record: TensionRecord; retired_id: string }> {
     // Readonly: refuse BEFORE the claim below writes tensions.yaml.
     this._assertWritable()
     this._remoteOnlyRefuseLocalStore('Resolving a tension')
+    // A locked memory loses only when the owner says so. A surface an agent can
+    // reach passes `ownerConfirmed: false`. Left out, only the review of a
+    // draft proposed onto the locked memory goes through: choosing there is
+    // the owner's decision, made by code that embeds the engine.
+    if (options?.ownerConfirmed !== true) {
+      const r = loadTensions(this.paths.tensions).find(x => x.id === id)
+      const forms = this._idWithOldForms(winnerId)
+      if (r && (r.status === 'detected' || r.status === 'confirmed') && (forms.has(r.engram_a) || forms.has(r.engram_b))) {
+        const loser = forms.has(r.engram_a) ? r.engram_b : r.engram_a
+        const reviewed = options?.ownerConfirmed === undefined && (await this.rowForChange(winnerId))?.commitment === 'draft'
+        if (!reviewed && isOwnerLocked(await this.rowForChange(loser))) {
+          throw lockedMemoryError(loser, 'letting another memory win over it', ['tensions', 'resolve', id, '--winner', winnerId],
+            this.paths.root, 'plur tensions resolve <tension> --winner <id>')
+        }
+      }
+    }
     // CLAIM the resolution atomically before retiring anything. Without it, two
     // concurrent calls picking OPPOSITE winners could both read "unresolved"
     // and each retire the other's winner, leaving both engrams retired.
@@ -273,7 +320,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       previous = { status: r.status, resolved_by: r.resolved_by, resolved_at: r.resolved_at }
       r.status = 'resolved'
       r.resolved_by = winnerId
-      r.resolved_at = new Date().toISOString()
+      r.resolved_at = this._now().toISOString()
       saveTensions(this.paths.tensions, valid, quarantined)
       return { ...r }
     })
@@ -287,7 +334,9 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     // Retire the loser. If that fails, release the claim so the operation can
     // be retried rather than leaving a resolved tension whose loser is alive.
     try {
-      const winner = await this.getById(winnerId)
+      const winner = await this.rowForChange(winnerId)
+      // A draft an extension holds is released by the owner, not by picking it here.
+      if (winner && heldBy(winner) && winner.commitment === 'draft') throw new Error(`${winnerId} waits for the owner's review (held by the extension "${heldBy(winner)}"). The owner runs this in a terminal first: plur extensions release ${winnerId}`)
       if (winner && winner.commitment === 'draft' && winner.status === 'active') {
         if (!(await this.updateEngram({ ...winner, commitment: 'decided' }))) {
           throw new Error(`Cannot make the chosen memory ${winnerId} a normal memory (not found in a writable store)`)
@@ -303,7 +352,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       if (promoted) {
         const p = promoted as Engram
         try {
-          const now = await this.getById(p.id)
+          const now = await this.rowForChange(p.id)
           if (now) await this.updateEngram({ ...now, commitment: 'draft' })
         } catch { /* best-effort, as the claim rollback below */ }
       }
@@ -323,15 +372,17 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
 
   async _retireEngramForResolution(id: string, reason: string): Promise<boolean> {
     id = await this._resolveNamespacedId(id, 'retire')
+    // Told, not asked: this takes a memory away.
+    const pass = await this._writePass()
     const stamp = (engram: Engram): void => {
       engram.status = 'retired'
-      engram.updated_at = new Date().toISOString()
+      engram.updated_at = this._now().toISOString()
       if (!engram.rationale) engram.rationale = `Retired: ${reason}`
     }
     const foundInPrimary = await this._withStoreLock(this.paths.engrams, async () => {
       const engrams = await this._primaryStore.load()
       const engram = engrams.find(e => e.id === id)
-      if (!engram) return false
+      if (!engram) return null
       // A save queued from a remote-only folder is delivered or forgotten,
       // never retired into a permanent local row.
       if (Plur._isRemoteOnlyQueued(engram)) throw this._queuedStaysRemote(engram)
@@ -341,12 +392,16 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       this._appendHistory({
         event: 'engram_retired',
         engram_id: id,
-        timestamp: new Date().toISOString(),
+        timestamp: this._now().toISOString(),
         data: { reason },
       })
-      return true
+      pass?.committed('forget', engram)
+      return engram
     })
-    if (foundInPrimary) return true
+    if (foundInPrimary) {
+      for (const m of await this._dropForgottenText(foundInPrimary)) logger.warning(`[plur] tension: ${m}`)
+      return true
+    }
 
     // Secondary local stores (namespaced ids) — mirrors forget()'s branch.
     const storeInfo = await this._findEngramStore(id)
@@ -367,12 +422,16 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
         this._appendHistory({
           event: 'engram_retired',
           engram_id: id,
-          timestamp: new Date().toISOString(),
+          timestamp: this._now().toISOString(),
           data: { reason },
         })
+        pass?.committed('forget', engram)
         return true
       })
-      if (handled) return true
+      if (handled) {
+        for (const m of this._dropQuotes([id])) logger.warning(`[plur] tension: ${m}`)
+        return true
+      }
     }
     return false
   },
@@ -399,7 +458,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     }
   },
 
-  _tensionWarningsFor(injectedIds: string[]): string[] {
+  async _tensionWarningsFor(injectedIds: string[], bothGiven = false): Promise<string[]> {
     if (injectedIds.length === 0) return []
     try {
       const unresolved = loadTensions(this.paths.tensions)
@@ -409,20 +468,24 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       // under the old form still warns.
       const injected = new Set(injectedIds.flatMap(i => [...this._idWithOldForms(i)]))
       const clip = (t: string) => (t.length > 80 ? `${t.slice(0, 77)}...` : t)
-      const warnings: string[] = []
-      for (const r of unresolved) {
+      // Only what was given is quoted. The other side may be the one the
+      // contradiction went against; its id is enough to look it up.
+      const side = (id: string, statement: string) => injected.has(id) ? `"${clip(statement)}" [${id}]` : `[${id}]`
+      const firing = unresolved.filter(r => {
         const aIn = injected.has(r.engram_a)
         const bIn = injected.has(r.engram_b)
         // remote-only: only when BOTH sides are in this
         // injection, so the warning never carries a statement the session
         // could not see — a personal one above all.
-        const fires = r.status === 'confirmed' && !this._remoteOnly ? (aIn || bIn) : (aIn && bIn)
-        if (!fires) continue
-        warnings.push(
-          `Tension ${r.id} (${r.status}, ${r.category}): "${clip(r.statement_a)}" [${r.engram_a}] contradicts "${clip(r.statement_b)}" [${r.engram_b}]. Consider resolving before relying on either.`,
-        )
-      }
-      return warnings
+        // The same where an extension may have withheld the other side.
+        return r.status === 'confirmed' && !this._remoteOnly && !bothGiven ? (aIn || bIn) : (aIn && bIn)
+      })
+      // Injected sides are served by definition; only the other side is looked up.
+      const forgotten = await this.forgottenAmong(firing.flatMap(r => [r.engram_a, r.engram_b]).filter(id => !injected.has(id)))
+      return firing
+        .filter(r => !forgotten.has(r.engram_a) && !forgotten.has(r.engram_b))
+        .map(r =>
+          `Tension ${r.id} (${r.status}, ${r.category}): ${side(r.engram_a, r.statement_a)} contradicts ${side(r.engram_b, r.statement_b)}. Consider resolving before relying on either.`)
     } catch {
       return [] // best-effort — a tension-store problem must never break injection
     }
@@ -519,6 +582,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     let purgedCount = 0
     let modified = 0
     let storesCleaned = 0
+    const ids: string[] = []
     for (const storePath of storePaths) {
       try {
         // Check WITHOUT the lock, then do the work under it: this runs on every
@@ -530,18 +594,21 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
 
         const cleaned = await this._withStoreLock(storePath, async () => {
           const engrams = await this._storeAt(storePath).load()
-          let storeModified = 0
+          const cleared: string[] = []
+          let links = 0
           for (const e of engrams) {
             const len = e.relations?.conflicts?.length ?? 0
             if (len > 0) {
               e.relations!.conflicts = []
-              purgedCount += len
-              modified++
-              storeModified++
+              links += len
+              cleared.push(e.id)
             }
           }
-          if (storeModified > 0) {
+          if (cleared.length > 0) {
             await this._writeEngrams(storePath, engrams)
+            purgedCount += links
+            modified += cleared.length
+            ids.push(...cleared)
             return true
           }
           return false
@@ -550,6 +617,13 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       } catch {
         // Store file missing or unreadable — skip
       }
+    }
+    if (ids.length > 0) {
+      this._appendHistory({
+        event: 'conflicts_purged', engram_id: '', timestamp: this._now().toISOString(),
+        data: { engram_ids: ids, links: purgedCount },
+        reason: 'old conflict links were cleared',
+      })
     }
     return { purged_count: purgedCount, engrams_modified: modified, stores_cleaned: storesCleaned }
   },

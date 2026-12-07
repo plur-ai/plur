@@ -292,6 +292,30 @@ describe('version-check', () => {
       expect(getCachedUpdateCheck('pkg-a')!.latest).toBe('1.0.0')
     })
 
+    it('offline past both cache times (30 min, 6 h): the periodic check, reads and an expired answer on disk add no request (#1672)', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'plur-version-offline-'))
+      vi.useFakeTimers()
+      try {
+        const mockLookup = vi.fn().mockResolvedValueOnce(REFUSED).mockResolvedValue(ok('2.0.0'))
+        lookup.fn = mockLookup
+        const check = () => checkForUpdate('pkg-off', '1.0.0', undefined, { cacheFile: join(dir, 'update-check.json') })
+        await check()
+        // As the MCP server does (server.ts): one check every 6 hours.
+        const timer = setInterval(() => { void check() }, VERSION_CHECK_SUCCESS_TTL_MS)
+        for (const ms of [VERSION_CHECK_FAILURE_TTL_MS + 1, VERSION_CHECK_SUCCESS_TTL_MS + 1, 3 * VERSION_CHECK_SUCCESS_TTL_MS]) {
+          await vi.advanceTimersByTimeAsync(ms)
+          getCachedUpdateCheck('pkg-off')
+          await check()
+        }
+        clearInterval(timer)
+        await settleVersionChecks()
+        expect(mockLookup).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.useRealTimers()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
     it('a timeout counts as cannot connect', async () => {
       lookup.fn = vi.fn().mockResolvedValue(TIMEOUT)
       await checkForUpdate('pkg-off', '1.0.0')

@@ -24,6 +24,8 @@ const PRE_EXISTING_NETWORK = new Set([
   'embedders/openai.ts',
   'packs/download.ts',
   'store/remote-store.ts',
+  // 0.25: the fetch those three share, for requests that carry a team key.
+  'store/authenticated-fetch.ts',
   'remote-recall.ts',
   'telemetry-flush.ts',
   'telemetry-miss-signal.ts',

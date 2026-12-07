@@ -18,9 +18,9 @@ anchors:
     kind: guarantee
     rule: "PLUR never buys a postage stamp itself; it uses the user's stamp or the gateway's free pool."
     none: "no test checks that no stamp purchase is requested"
-  packages/gateway/src/hook-command.ts#homeShimPaths:
+  packages/gateway/src/hook-command.ts#runsHomeShim:
     kind: guarantee
-    rule: "A hook command is claimed as PLUR's through the home shim path only when it starts with that literal path followed by a PLUR hook; anything doubtful stays the user's."
+    rule: "A hook command is claimed as PLUR's through the home shim path only when its first word is that literal path followed by a PLUR hook; anything doubtful stays the user's."
     tests: ["packages/cli/test/hook-decisions-h2-h3.test.ts::spaced shim followed by a chained command is still the user", "packages/cli/test/hook-decisions-h2-h3.test.ts::does not claim a spaced shim path of another home (a duplicate at worst)"]
   packages/gateway/src/hook-command.ts#nextRecordedEntries:
     kind: guarantee
@@ -46,3 +46,20 @@ anchors:
       - packages/mcp/test/init-malformed-hooks-1352.test.ts::names the first offending path
       - packages/gateway/test/hooks-shape.test.ts::names the first offending path
       - packages/cli/test/malformed-hooks-1897.test.ts
+  packages/gateway/src/command-llm.ts#makeCommandLlm:
+    kind: guarantee
+    rule: >-
+      A non-zero exit, a signal, the timeout, output past the cap (4 MB) or an empty answer is an error (with the
+      command's stderr, trimmed), never an empty reply.
+    tests:
+      - packages/cli/test/llm-bridge.test.ts
+      - packages/cli/test/llm-bridge-key-s13.test.ts
+  packages/gateway/src/process-tree.ts#stopProcessTree:
+    kind: guarantee
+    rule: >-
+      On Linux and macOS, stopping a process the CLI started stops everything it started too (the process group): when
+      doctor finishes its connection check no server keeps running after doctor has reported (#1911), and a model
+      command that times out or passes the output cap leaves nothing running (H16).
+    tests:
+      - "packages/cli/test/doctor.test.ts::stops the whole server tree it started, not just the launcher (#1911)"
+      - packages/cli/test/llm-bridge.test.ts::the timeout stops what the command started, not only the shell

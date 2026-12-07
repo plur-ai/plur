@@ -1,16 +1,18 @@
 import type { Engram, Association } from './schemas/engram.js'
-import { feedbackFactor } from './feedback-order.js'
+import { feedbackShare } from './feedback-order.js'
+import { givenRatings } from './feedback.js'
 import type { PackManifest } from './schemas/pack.js'
 import { parseNamespacedId, legacyPackEngramId, type LoadedPack } from './engrams.js'
 import { decayedStrength, decayedCoAccessStrength, daysSince, confidenceDecay } from './decay.js'
 import { classifyPolarity } from './polarity.js'
 import { computeConfidence } from './confidence.js'
 import { freshTailBoost } from './fresh-tail.js'
-import { makeVisibilityPredicate } from './scope-util.js'
+import { isScopeWithin, makeVisibilityPredicate } from './scope-util.js'
 import { collapseLineTerminators } from './sanitize.js'
-import { isNotYetValid, isExpired, isExpiredBeyondGrace } from './validity.js'
+import { compileServe, withReplacements, type ServableEngram, type ServeDecision, type ServeRequest } from './serve-rule.js'
+import { isExpired } from './validity.js'
+import { readersText } from './readers.js'
 import { ftsTokenize } from './fts.js'
-import { escapeRegExp } from './redact-token.js'
 
 /**
  * Recall/inject asymmetry, deliberate: an explicit `scope=global` INJECT returns
@@ -41,8 +43,8 @@ export interface InjectionContext {
   minRelevance?: number   // Default: 0.3
   /**
    * The user's own task, when `prompt` also carries appended session context
-   * (stored task, branch, recent turns). Historical intent and the INJ-1
-   * check of which words the task names read this; retrieval reads `prompt`.
+   * (stored task, branch, recent turns). The INJ-1 check of which words the
+   * task names reads this; retrieval reads `prompt`.
    */
   intentPrompt?: string
 }
@@ -226,36 +228,67 @@ export interface ExpiryConfig {
 export const DEFAULT_GRACE_DAYS = 30
 
 /**
- * True when the engram must be skipped for temporal validity. Not-yet-valid
- * engrams (`valid_from` in the future) are always skipped; expired engrams
- * are skipped in hard mode, and in soft mode once past the grace window.
- *
- * Delegates to `validity.ts`, which compares instants rather than date
- * strings, so RFC 3339 timestamps are evaluated correctly.
+ * Does a pin load whether or not it matches the task? A general pin and one of
+ * this machine (`local`) do, in every session; one of the session's scope, of
+ * a scope above it (a rule the whole organisation pinned) or within it; and
+ * one of the agent or person the session is known to run for. Any other pin
+ * the session can see (another agent's, an unrelated team's) is never loaded
+ * on its pin alone: it competes like an ordinary memory. The one rule, with
+ * and without a session scope.
  */
-export function skipForValidity(
-  engram: Engram,
-  nowMs: number,
-  mode: 'hard' | 'soft',
-  graceDays: number,
-): boolean {
-  const t = engram.temporal
-  if (isNotYetValid(t, nowMs)) return true
-  if (isExpired(t, nowMs)) {
-    if (mode !== 'soft') return true
-    if (isExpiredBeyondGrace(t, nowMs, graceDays)) return true
-  }
-  return false
+export function pinAlwaysLoads(pinScope: string, sessionScope?: string, ownScopes: readonly string[] = []): boolean {
+  return pinScope === 'global' || pinScope === 'local'
+    || (sessionScope !== undefined && (isScopeWithin(pinScope, sessionScope) || isScopeWithin(sessionScope, pinScope)))
+    || ownScopes.some(own => isScopeWithin(pinScope, own))
+}
+
+/** The same memory, pinned only where its pin loads: a pin from elsewhere is selected as an unpinned memory. */
+function pinnedHere(engram: Engram, sessionScope: string | undefined, load: LoadContext | undefined): Engram {
+  return engram.pinned !== true || pinAlwaysLoads(engram.scope, sessionScope, load?.ownScopes) ? engram : { ...engram, pinned: false }
+}
+
+/** Who an injection is for and which contradictions are decided: the part of the serving rule only the engine knows. */
+export interface LoadContext {
+  request?: Pick<ServeRequest, 'requester' | 'context'>
+  /** Memories that lost a contradiction, with the memories they lost to. */
+  lost?: ReadonlyMap<string, readonly string[]>
+  /** Personal scopes of the agent and person the session is known to run for. */
+  ownScopes?: readonly string[]
+}
+
+const automaticRequest = (nowMs: number, mode: 'hard' | 'soft', graceDays: number, load?: LoadContext): ServeRequest =>
+  ({ ...load?.request, purpose: 'automatic', nowMs, options: mode === 'soft' ? { softExpiryGraceDays: graceDays } : {} })
+
+/**
+ * The serving rule for automatic loading, compiled once per injection: active,
+ * approved (a draft MUST NOT be injected; search still returns it, marked) and
+ * inside its dates. In soft mode an expired engram passes inside the grace
+ * window; a not-yet-valid one does not. Looks at one memory alone; what was
+ * replaced is `currentGate`'s answer.
+ */
+export function automaticGate(nowMs: number, mode: 'hard' | 'soft', graceDays: number, load?: LoadContext): (engram: Engram) => boolean {
+  const decide = compileServe(automaticRequest(nowMs, mode, graceDays, load))
+  return engram => decide(engram as ServableEngram).serve
 }
 
 /**
- * An engram awaiting human approval (`commitment: 'draft'`) MUST NOT be
- * injected; enforced in core so no deployment has to reimplement it. Explicit
- * retrieval (`plur_recall`) is deliberately unaffected, so drafts can be reviewed.
+ * The same rule once everything this injection could deliver is known: a
+ * memory is refused when one of `deliverable` replaced it or won a
+ * contradiction against it. With no such memory here (retired, draft, expired,
+ * on_request pack, invisible scope) it stays, so the session is not left with
+ * neither.
  */
-export function skipForApproval(engram: Engram): boolean {
-  return (engram as { commitment?: string }).commitment === 'draft'
+export function currentGate(nowMs: number, mode: 'hard' | 'soft', graceDays: number, deliverable: ReadonlyMap<string, Engram>, personal: readonly Engram[], load?: LoadContext): (engram: Engram) => ServeDecision {
+  const decide = compileServe(withReplacements(automaticRequest(nowMs, mode, graceDays, load), id => deliverable.get(id), primaryReplacements(personal), load?.lost))
+  return engram => decide(engram as ServableEngram)
 }
+
+/**
+ * When a memory is rendered: the instant its expiry warning is judged at
+ * (epoch ms); the present moment when absent. An object, so a formatter handed
+ * to `Array.map` does not read the element index as a time.
+ */
+export interface RenderAt { nowMs?: number }
 
 /**
  * "⚠ EXPIRED <date> — verify before use: " prefix for an engram whose
@@ -265,9 +298,9 @@ export function skipForApproval(engram: Engram): boolean {
  * Uses the same evaluator as the filter that let it through, so a soft-mode
  * engram inside its grace window always carries the marker.
  */
-function expiredMarker(engram: WireEngram): string {
+function expiredMarker(engram: WireEngram, nowMs: number = Date.now()): string {
   const until = engram.temporal?.valid_until
-  if (until && isExpired(engram.temporal, Date.now())) {
+  if (until && isExpired(engram.temporal, nowMs)) {
     // security audit 2026-11-06: valid_until is row-controlled, so it is folded like every rendered value
     return `⚠ EXPIRED ${entrySafe(String(until))} — verify before use: `
   }
@@ -419,45 +452,8 @@ export function flattenRelations(engram: Engram): Association[] {
 
 // --- Supersedes chain helpers ---
 
-const HISTORICAL_KEYWORDS = ['before', 'was', 'prior', 'used to', 'previously', 'old', 'earlier', 'history', 'historical', 'legacy']
-
-// Match keywords on WORD BOUNDARIES, not substrings: substring matching
-// false-positives on common words ('prior' ⊂ "priority", 'old' ⊂ "threshold",
-// 'was' ⊂ "wasm"), and a false positive SUPPRESSES the ×0.3 penalty on
-// superseded engrams, injecting stale memory instead of the current tip.
-// \b sits at every space↔word transition, so multi-word phrases match with a
-// boundary at each end. The inter-word gap is matched as \s+ (not a literal
-// space) so a phrase split by a newline, tab, or doubled space still matches.
-const HISTORICAL_KEYWORD_PATTERNS = HISTORICAL_KEYWORDS.map(
-  kw => new RegExp(`\\b${kw.split(/\s+/).map(escapeRegExp).join('\\s+')}\\b`),
-)
-
-export function hasHistoricalIntent(prompt: string): boolean {
-  const lower = prompt.toLowerCase()
-  return HISTORICAL_KEYWORD_PATTERNS.some(re => re.test(lower))
-}
-
 export function isSupersededEngram(engram: Pick<Engram, 'relations'>): boolean {
   return (engram.relations?.superseded_by?.length ?? 0) > 0
-}
-
-/**
- * Replaced by an engram this session could deliver, so not injected (outside a
- * historical prompt). When no replacement is deliverable here (retired,
- * remote-only, draft, expired, on_request pack, invisible scope), the ×0.3
- * re-rank applies instead so the session is not left with neither.
- * - A supersede loop (self, or A → B → A) is not a replacement; members keep the re-rank.
- * - Only DIRECT superseded_by edges count (A → B → C with only C deliverable: A stays).
- */
-export function isReplacedByDeliverable(
-  engram: Engram,
-  deliverableIds: ReadonlySet<string>,
-  supersededBy: ReadonlyMap<string, readonly string[]>,
-  replacedFromPrimary?: ReadonlyMap<string, readonly string[]>,
-): boolean {
-  const replacements = [...(engram.relations?.superseded_by ?? []), ...(replacedFromPrimary?.get(engram.id) ?? [])]
-  return replacements.some(id =>
-    deliverableIds.has(id) && !leadsBackTo(id, engram.id, supersededBy))
 }
 
 /**
@@ -486,24 +482,6 @@ export function primaryReplacements(personal: readonly Engram[]): Map<string, st
     }
   }
   return out
-}
-
-/** Does following superseded_by edges from `start` reach `target`? A self-edge reaches at once. */
-function leadsBackTo(
-  start: string,
-  target: string,
-  supersededBy: ReadonlyMap<string, readonly string[]>,
-): boolean {
-  const seen = new Set<string>()
-  const stack = [start]
-  while (stack.length > 0) {
-    const id = stack.pop()!
-    if (id === target) return true
-    if (seen.has(id)) continue
-    seen.add(id)
-    for (const next of supersededBy.get(id) ?? []) stack.push(next)
-  }
-  return false
 }
 
 // --- Strip pipeline ---
@@ -546,6 +524,8 @@ export function scoreEngram(
   isPack: boolean,
   // Trailing optional so the public signature stays non-breaking.
   grantedScopes?: readonly string[],
+  /** The instant fading is measured to; the present moment when absent. */
+  now?: Date,
 ): number {
   // Scope filtering: if scope is specified, only include matching engrams.
   // `isInjectVisible` below is the same decision as a boolean; selectAndSpread
@@ -611,17 +591,16 @@ export function scoreEngram(
   const isLocked = (engram as any).commitment === 'locked'
   let rs = isPack || isLocked
     ? engram.activation.retrieval_strength
-    : decayedStrength(engram.activation.retrieval_strength, daysSince(engram.activation.last_accessed))
+    : decayedStrength(engram.activation.retrieval_strength, daysSince(engram.activation.last_accessed, now))
   // Additional confidence decay for engrams without recent feedback
   if (!isPack) {
-    const fb = engram.feedback_signals
-    const lastPositive = fb && fb.positive > 0 ? engram.activation.last_accessed : null
-    rs = confidenceDecay(rs, lastPositive, (engram as any).commitment, undefined)
+    const lastPositive = givenRatings(engram.feedback_signals).positive > 0 ? engram.activation.last_accessed : null
+    rs = confidenceDecay(rs, lastPositive, (engram as any).commitment, undefined, now)
   }
   let score = termHits * rs
 
-  // Feedback signal boost: positive feedback increases score, negative decreases
-  score *= feedbackFactor(engram)
+  // Ratings move the score by a share of itself, the same shares every ranking uses.
+  score *= 1 + feedbackShare(engram)
 
   // Consolidated engrams get a slight boost (survived reconsolidation)
   if (engram.consolidated) score *= 1.1
@@ -860,11 +839,20 @@ export function selectAndSpread(
     /**
      * `false` leaves every pinned engram out of this injection — not offered,
      * not reported as omitted — because the context already holds them (the
-     * Claude Code hook's skill, agent and plan-mode events, overhaul W2+4).
+     * Claude Code hook's skill, agent and plan-mode events).
      * Default true. A pin still counts as a deliverable replacement for the
      * engram it supersedes.
      */
     include_pinned?: boolean
+    load?: LoadContext
+    /** The instant validity windows, fading and the fresh boost are evaluated at; the present moment when absent. */
+    now?: Date
+    /** Extensions' criteria: a memory this refuses is not offered. It still counts as the replacement of what it replaces. */
+    admit?: (engram: Engram) => boolean
+    /** Called with the scored candidates, best first, before the budget is filled. */
+    onScored?: (scored: ReadonlyArray<{ id: string; score: number }>) => void
+    /** New scores for candidates, from extensions' rank hooks. */
+    rescored?: ReadonlyMap<string, number>
   },
   embeddingBoosts?: Map<string, number>,
 ): InternalInjectionResult {
@@ -876,9 +864,11 @@ export function selectAndSpread(
   const promptWords = new Set(promptLower.split(/\W+/).filter(w => w.length > 2))
   const maxTokens = ctx.maxTokens ?? DEFAULT_MAX_TOKENS
   const minRelevance = ctx.minRelevance ?? DEFAULT_MIN_RELEVANCE
-  const nowMs = Date.now()
+  const now = config?.now ?? new Date()
+  const nowMs = now.getTime()
   const expiryMode = config?.expiry?.mode ?? 'hard'
   const graceDays = config?.expiry?.grace_days ?? DEFAULT_GRACE_DAYS
+  const mayLoad = automaticGate(nowMs, expiryMode, graceDays, config?.load)
 
   // Step 0: Build engram map for spreading activation.
   // `nonActiveIds` tracks personal engrams that exist locally but are not active
@@ -891,41 +881,35 @@ export function selectAndSpread(
   // is skipped without feeding spread_drops.
   const scopeExcludedIds = new Set<string>()
   // Every engram this injection could deliver, for the "replaced by a
-  // deliverable engram" test: active, approved, valid, visible under this
-  // inject's scope filter, and not in an on_request pack. A correction kept in
-  // a scope this injection cannot see is not deliverable here, so the engram
-  // it replaces stays injectable rather than leaving neither.
-  // Filled by the scoring loops below.
-  const deliverableIds = new Set<string>()
-  // superseded_by edges of every engram the loops see, for loop detection.
-  const supersededBy = new Map<string, readonly string[]>()
-  // Forward edges from primary rows to other stores' rows (see isPrimaryRow).
-  const replacedFromPrimary = primaryReplacements(personalEngrams)
-  const historical = hasHistoricalIntent(ctx.intentPrompt ?? ctx.prompt)
+  // deliverable engram" test (`currentGate`): active, approved, valid, visible
+  // under this inject's scope filter, and not in an on_request pack. A
+  // correction kept in a scope this injection cannot see is not deliverable
+  // here. Filled by the scoring loops below.
+  const deliverable = new Map<string, Engram>()
 
   // Step 1-2: Score all active engrams
   const scored: ScoredEngram[] = []
   // Keyword score + meaning similarity per candidate, for the relative cut in step 5.
   const relevance = new Map<string, number>()
 
-  for (const engram of personalEngrams) {
-    if (engram.relations?.superseded_by?.length) supersededBy.set(engram.id, engram.relations.superseded_by)
+  for (const stored of personalEngrams) {
+    const engram = pinnedHere(stored, ctx.scope, config?.load)
     if (engram.status !== 'active') { nonActiveIds.add(engram.id); continue }
     // NOT added to nonActiveIds: a draft is active, it is simply ungated for
     // delivery. That set feeds spread_drops accounting for retired or
     // unresolvable targets, and a pending-review engram is neither.
-    const deliverable = !skipForApproval(engram)
-      && !skipForValidity(engram, nowMs, expiryMode, graceDays)
+    const loadable = mayLoad(engram)
     // Visibility BEFORE the map and the score (see isInjectVisible): nothing
     // below — pinned exemption, embedding boost, spreading — may revive it.
     if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) { scopeExcludedIds.add(engram.id); continue }
-    if (deliverable) deliverableIds.add(engram.id)
-    if (!deliverable) continue
+    if (loadable) deliverable.set(engram.id, engram)
+    if (!loadable) continue
     // Pins already in the context (include_pinned: false): not offered, and not
     // reachable by spreading either.
     if (!includePinned && (engram as { pinned?: boolean }).pinned === true) { scopeExcludedIds.add(engram.id); continue }
+    if (config?.admit && !config.admit(engram)) { scopeExcludedIds.add(engram.id); continue }
     engramMap.set(engram.id, engram)
-    let raw = scoreEngram(engram, promptLower, promptWords, [], ctx.scope, false, ctx.grantedScopes)
+    let raw = scoreEngram(engram, promptLower, promptWords, [], ctx.scope, false, ctx.grantedScopes, now)
     relevance.set(engram.id, raw + (embeddingBoosts?.get(engram.id) ?? 0))
     // Embedding boost: semantically similar engrams with zero keyword hits still get scored.
     // 0.5 is a typical BGE-small threshold for "actually related"; lower values
@@ -940,7 +924,7 @@ export function selectAndSpread(
     // Fresh tail boost: recently created engrams get a retrieval strength boost
     if (raw > 0) {
       const createdAt = engram.temporal?.learned_at ?? engram.activation.last_accessed
-      const ftBoost = freshTailBoost(createdAt, (engram as any).commitment, new Date())
+      const ftBoost = freshTailBoost(createdAt, (engram as any).commitment, now)
       if (ftBoost > 0) raw += ftBoost
     }
     // Pinned engrams enter the pool even at raw 0. "Always-load" is the whole
@@ -957,17 +941,17 @@ export function selectAndSpread(
     const packMeta = getPackMetadata(pack.manifest)
     if (packMeta.injection_policy === 'on_request') continue
     const matchTerms = packMeta.match_terms
-    for (const engram of pack.engrams) {
-      if (engram.relations?.superseded_by?.length) supersededBy.set(engram.id, engram.relations.superseded_by)
+    for (const stored of pack.engrams) {
+      const engram = pinnedHere(stored, ctx.scope, config?.load)
       if (engram.status !== 'active') continue
-      const deliverable = !skipForApproval(engram)
-        && !skipForValidity(engram, nowMs, expiryMode, graceDays)
+      const loadable = mayLoad(engram)
       if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) { scopeExcludedIds.add(engram.id); continue }
-      if (deliverable) deliverableIds.add(engram.id)
-      if (!deliverable) continue
+      if (loadable) deliverable.set(engram.id, engram)
+      if (!loadable) continue
       if (!includePinned && (engram as { pinned?: boolean }).pinned === true) { scopeExcludedIds.add(engram.id); continue }
+      if (config?.admit && !config.admit(engram)) { scopeExcludedIds.add(engram.id); continue }
       engramMap.set(engram.id, engram)
-      let raw = scoreEngram(engram, promptLower, promptWords, matchTerms, ctx.scope, true, ctx.grantedScopes)
+      let raw = scoreEngram(engram, promptLower, promptWords, matchTerms, ctx.scope, true, ctx.grantedScopes, now)
       relevance.set(engram.id, raw + (embeddingBoosts?.get(engram.id) ?? 0))
       const embBoost = embeddingBoosts?.get(engram.id) ?? 0
       if (raw === 0 && embBoost > EMBEDDING_RELEVANCE_FLOOR) {
@@ -1031,10 +1015,10 @@ export function selectAndSpread(
   // the pinned engram is silently dropped before fillTokenBudget sees it.
   // A superseded engram whose replacement is deliverable is not current, so it is
   // not a candidate at all — not in directives, constraints or consider.
-  // A historical prompt ("previously", "used to") still reaches it.
+  const isCurrent = currentGate(nowMs, expiryMode, graceDays, deliverable, personalEngrams, config?.load)
   const current = scored.filter(s =>
     ((s as any).pinned === true || s.score >= minRelevance)
-    && (historical || !isReplacedByDeliverable(s, deliverableIds, supersededBy, replacedFromPrimary)))
+    && isCurrent(s).serve)
   // Nearby-variant suppression. The floor above is a share of a score
   // normalised to the best match and padded by recency and anchor bonuses, so
   // nearly anything sharing a word with the task clears it — including the
@@ -1068,14 +1052,16 @@ export function selectAndSpread(
   // Supersedes chain preference: under budget pressure, tip beats older members.
   // Only a superseded engram with no deliverable replacement here (or one in a
   // supersede loop) reaches this.
-  if (!historical) {
-    for (const e of filtered) {
-      if (isSupersededEngram(e)) {
-        e.score *= 0.3
-      }
-    }
+  for (const e of filtered) {
+    if (isSupersededEngram(e)) e.score *= 0.3
+  }
+  filtered.sort((a, b) => b.score - a.score)
+
+  if (config?.rescored) {
+    for (const e of filtered) e.score = config.rescored.get(e.id) ?? e.score
     filtered.sort((a, b) => b.score - a.score)
   }
+  config?.onScored?.(filtered.map(e => ({ id: e.id, score: e.score })))
 
   // Step 6: Fill section budgets — CONSTRAINTS FIRST, from a reserved floor.
   // - `isConstraintCandidate` must stay in step with the wire-time routing
@@ -1216,11 +1202,11 @@ export function selectAndSpread(
       if (target.status !== 'active') { droppedRetired++; continue }
       // A pin over its share is not given through spreading either.
       if (omittedPinIds.has(target.id)) continue
-      if (!historical && isReplacedByDeliverable(target, deliverableIds, supersededBy, replacedFromPrimary)) continue
+      if (!isCurrent(target).serve) continue
 
       // Apply decay to co_accessed associations at read time
       const effectiveStrength = assoc.type === 'co_accessed' && assoc.updated_at
-        ? decayedCoAccessStrength(assoc.strength, daysSince(assoc.updated_at))
+        ? decayedCoAccessStrength(assoc.strength, daysSince(assoc.updated_at, now))
         : assoc.strength
       if (effectiveStrength <= 0) continue
 
@@ -1307,6 +1293,21 @@ const entrySafe = (value: string): string => collapseLineTerminators(String(valu
  */
 const metaSafe = (value: string): string => entrySafe(value).replace(/\s*\|\s*/g, ' ')
 
+/** How a label an extension gave a memory is written beside its scope. */
+export const EXTENSION_LABEL = (text: string): string => ` (label by the extension ${text})`
+
+/**
+ * Says that a memory is a team server's or a pack's, so the agent does not
+ * read it as the owner's own rule. From the loader's markers, not the row.
+ */
+function sourceNote(engram: WireEngram): string {
+  const m = engram as { _fromRemoteStore?: unknown; _pack?: unknown }
+  const from = typeof m._pack === 'string' ? `the pack ${entrySafe(m._pack).slice(0, 64)}`
+    : m._fromRemoteStore === true ? 'a team server' : null
+  const label = (engram as { _extensionLabel?: unknown })._extensionLabel
+  return `${from ? ` (from ${from}, not a rule of the owner)` : ''}${typeof label === 'string' ? EXTENSION_LABEL(label) : ''}`
+}
+
 /**
  * Where a delivered memory came from: the scope it was saved in, on its own
  * indented continuation line of the entry.
@@ -1323,7 +1324,8 @@ const metaSafe = (value: string): string => entrySafe(value).replace(/\s*\|\s*/g
 function originLines(engram: WireEngram, indent: string): string[] {
   const scope = (engram as { scope?: unknown }).scope
   if (typeof scope !== 'string' || scope === '') return []
-  return [`${indent}Scope: ${entrySafe(scope)}`]
+  const readers = readersText(engram)
+  return [`${indent}Scope: ${entrySafe(scope)}${sourceNote(engram)}${readers ? ` (only for ${entrySafe(readers)})` : ''}`]
 }
 
 /**
@@ -1333,9 +1335,9 @@ function originLines(engram: WireEngram, indent: string): string[] {
  * whole. The budget already charges for the rendered entry (`estimateTokens`
  * renders it), so a long statement costs what it delivers.
  */
-export function formatLayer1(engram: WireEngram): string {
+export function formatLayer1(engram: WireEngram, at?: RenderAt): string {
   return [
-    `[${engram.id}] ${expiredMarker(engram)}${inferredMark(engram)}${entrySafe(engram.statement)}`,
+    `[${engram.id}] ${expiredMarker(engram, at?.nowMs)}${inferredMark(engram)}${entrySafe(engram.statement)}`,
     ...originLines(engram, '  '),
   ].join('\n')
 }
@@ -1358,16 +1360,16 @@ function contraindicationLines(engram: WireEngram, indent: string): string[] {
   return [`${indent}Does NOT apply when: ${c.filter(x => typeof x === 'string').map(entrySafe).join('; ')}`]
 }
 
-export function formatLayer2(engram: WireEngram): string {
+export function formatLayer2(engram: WireEngram, at?: RenderAt): string {
   return [
-    `[${engram.id}] ${expiredMarker(engram)}${inferredMark(engram)}${entrySafe(engram.statement)}`,
+    `[${engram.id}] ${expiredMarker(engram, at?.nowMs)}${inferredMark(engram)}${entrySafe(engram.statement)}`,
     ...contraindicationLines(engram, '  '),
     ...originLines(engram, '  '),
   ].join('\n')
 }
 
-export function formatLayer3(engram: WireEngram): string {
-  const lines = [`[${engram.id}] ${expiredMarker(engram)}${entrySafe(engram.statement)}`]
+export function formatLayer3(engram: WireEngram, at?: RenderAt): string {
+  const lines = [`[${engram.id}] ${expiredMarker(engram, at?.nowMs)}${entrySafe(engram.statement)}`]
   lines.push(...contraindicationLines(engram, '  '))
   lines.push(...originLines(engram, '  '))
   if (engram.rationale) lines.push(`  Rationale: ${entrySafe(engram.rationale)}`)
@@ -1412,15 +1414,15 @@ export function assignLayer(bucket: 'directives' | 'constraints' | 'consider'): 
   }
 }
 
-export function formatWithLayer(engrams: WireEngram[], layer: InjectionLayer): string {
+export function formatWithLayer(engrams: WireEngram[], layer: InjectionLayer, at?: RenderAt): string {
   if (engrams.length === 0) return ''
   switch (layer) {
     // One entry per line, as layers 2 and 3 do. A `' | '` entry delimiter would
     // let a `summary` containing ` | [ENG-X] ...` mint a whole extra entry,
     // since dsh's `flatten()` splits entries on newlines only. `flatten()`
     // documents the contract: "core renders one per line as `[ID] statement`".
-    case 1: return engrams.map(formatLayer1).join('\n')
-    case 2: return engrams.map(formatLayer2).join('\n')
-    case 3: return engrams.map(formatLayer3).join('\n')
+    case 1: return engrams.map(e => formatLayer1(e, at)).join('\n')
+    case 2: return engrams.map(e => formatLayer2(e, at)).join('\n')
+    case 3: return engrams.map(e => formatLayer3(e, at)).join('\n')
   }
 }

@@ -1,11 +1,12 @@
+import { confirmLockedChange } from '../lib/locked-confirm.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { emitPlan, readPlan, parseLimit, undoCommand } from '../lib/journal-cli.js'
-import type { RescopePlan } from '@plur-ai/core'
+import { checkOwnerTerminal, type RescopePlan } from '@plur-ai/core'
 
 const USAGE =
-  'Usage: plur rescope <engram-id> [<engram-id> ...] --to <scope> [--keep-local] [--dry-run]\n' +
+  'Usage: plur rescope <engram-id> [<engram-id> ...] --to <scope> [--keep-local] [--dry-run] [--include-private]\n' +
   '       plur rescope --plan [--out <file>]\n' +
   '       plur rescope --apply <file> [--limit N] --yes\n' +
   '       plur rescope --undo <change-id>\n' +
@@ -15,6 +16,10 @@ const USAGE =
   '  project:*) are rewritten in place, preserving id and activation.\n' +
   '  --keep-local  keep the local original active after a remote push\n' +
   '  --dry-run     preview every decision without changing anything\n' +
+  '  --include-private  send a memory marked private to a team server anyway.\n' +
+  '                Without it such a move is refused: the memory is marked\n' +
+  '                private, or was saved before this version (PLUR cannot tell\n' +
+  '                which).\n' +
   '  --plan        propose a scope for every global engram from its domain, tags\n' +
   '                and wording, using the scopes\' covers (the router learn uses).\n' +
   '                Unplaced engrams stay global and are counted. Changes nothing;\n' +
@@ -30,6 +35,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let to: string | undefined
   let keepLocal = false
   let dryRun = false
+  let includePrivate = false
   let plan = false
   let out: string | undefined
   let applyFile: string | undefined
@@ -45,6 +51,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       keepLocal = true
     } else if (a === '--dry-run') {
       dryRun = true
+    } else if (a === '--include-private') {
+      includePrivate = true
     } else if (a === '--plan') {
       plan = true
     } else if (a === '--out') {
@@ -82,7 +90,16 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   const plur = createPlur(flags)
-  const { results, success } = await plur.rescope(ids, to!, { keep_local: keepLocal, dry_run: dryRun })
+  const options = { keep_local: keepLocal, dry_run: dryRun, include_private: includePrivate }
+  let { results, success } = await plur.rescope(ids, to!, options)
+  // A locked memory moves once the owner says yes here; the others have moved already.
+  const locked = results.filter(r => r.refused_locked)
+  if (locked.length > 0 && !dryRun && checkOwnerTerminal({ what: 'Moving a locked memory' }).ok) {
+    await confirmLockedChange(locked.map(r => r.id).join(', '), `moving it to ${to}`, `plur rescope ${locked.map(r => r.id).join(' ')} --to ${to}`)
+    const moved = await plur.rescope(locked.map(r => r.id), to!, { ...options, ownerConfirmed: true })
+    results = results.map(r => r.refused_locked ? moved.results.find(m => m.id === r.id) ?? r : r)
+    success = results.every(r => r.status !== 'error')
+  }
 
   if (shouldOutputJson(flags)) {
     outputJson({ success, dry_run: dryRun || undefined, results })
@@ -115,7 +132,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 async function runPlan(out: string | undefined, flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
   const plan = await plur.planRescope()
-  emitPlan(plan, out)
+  emitPlan(plan, out, plur.storageRoot)
   const byScope = new Map<string, number>()
   for (const i of plan.items) byScope.set(i.to_scope, (byScope.get(i.to_scope) ?? 0) + 1)
   const remote = plan.items.filter(i => i.route === 'remote').length

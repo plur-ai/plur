@@ -1,13 +1,14 @@
-import { readSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSync, openSync, fstatSync, closeSync, constants as fsConstants } from 'fs'
+import { plurRoot } from '@plur-ai/core'
+import { readFileSync, writeFileSync, renameSync, unlinkSync, statSync, openSync, fstatSync, closeSync, constants as fsConstants } from 'fs'
 import { createHash } from 'crypto'
 import { join } from 'path'
-import { homedir } from 'os'
 import { type GlobalFlags } from '../plur.js'
 import { ensureSessionDir, ticketCounter } from '../lib/codex-hook-io.js'
-import { hookFolderOn, payloadDir, parsePayload } from '../lib/folder-gate.js'
+import { hookFolderOn, payloadDir } from '../lib/folder-gate.js'
 import { hookSessionKey } from '../lib/session-key.js'
 import { hookSessionDir } from '../lib/session-task.js'
 import { claimNudge, hasLearnSignal, lastUserMessage, learnFallbackInterval } from '../lib/learn-signal.js'
+import { readHookPayload } from '../lib/stdin.js'
 
 /**
  * plur hook-learn-check — Stop hook: learning nudges and periodic crash-recovery checkpoints.
@@ -25,9 +26,7 @@ const CHECKPOINT_INTERVAL = parseInt(process.env.PLUR_CHECKPOINT_INTERVAL || '10
 /**
  * The one shared session-key helper — payload `session_id`, then
  * CLAUDE_SESSION_ID, then ppid — so the checkpoint writer and every reader
- * (hook-session-end, plur_session_end, the deferred wrap-up) agree. Readers
- * also try the legacy env-first stripped key (legacyHookSessionKeys). The stop
- * counter is not migrated: an orphaned counter delays one nudge at most.
+ * (hook-session-end, plur_session_end, the deferred wrap-up) agree.
  */
 function sessionKey(payloadSessionId?: unknown): string {
   return hookSessionKey(payloadSessionId)
@@ -71,7 +70,7 @@ function incrementCounter(path: string): number {
  * cwd".
  */
 export function checkpointRoot(flags: GlobalFlags): string {
-  return flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+  return plurRoot(flags.path)
 }
 
 // The checkpoint stays where its readers look (hook-session-end,
@@ -139,25 +138,6 @@ function writeCheckpoint(id: string, count: number, cwd: string, flags: GlobalFl
   }
 }
 
-function readStdinRaw(): string {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    while (true) {
-      try {
-        const n = readSync(0, buf, 0, buf.length, null)
-        if (n === 0) break
-        chunks.push(Buffer.from(buf.subarray(0, n)))
-      } catch {
-        break
-      }
-    }
-    return Buffer.concat(chunks).toString('utf8')
-  } catch {
-    return ''
-  }
-}
-
 // Delivered as a one-turn instruction: Claude Code gives the model one
 // continuation turn to act on it. Keep it short and make the "nothing" path
 // near-silent. PLUR's instructions have the agent end every reply with a
@@ -173,19 +153,11 @@ export const LEARN_PROMPT = `[PLUR] Memory check: if your last response involved
 export const SIGNAL_PROMPT = `[PLUR] Memory check: the user's last message looks like a correction, a preference or a decision. If it states something worth keeping beyond this task, call plur_learn for it now. ${NOTHING_TO_KEEP}`
 
 export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
-  const raw = readStdinRaw()
+  const data = readHookPayload()
 
   // Silent unless the folder map says on.
-  if (!hookFolderOn(payloadDir(parsePayload(raw)), flags)) return
-
-  // Parse stdin for cwd, session_id and stop_hook_active (Claude Code payload)
-  let cwd = process.cwd()
-  let data: { cwd?: unknown; session_id?: unknown; stop_hook_active?: unknown; transcript_path?: unknown } = {}
-  try {
-    const parsed = JSON.parse(raw)
-    if (parsed && typeof parsed === 'object') data = parsed
-    if (typeof data.cwd === 'string' && data.cwd) cwd = data.cwd
-  } catch { /* use process.cwd fallback */ }
+  if (!hookFolderOn(payloadDir(data), flags)) return
+  const cwd = typeof data.cwd === 'string' && data.cwd ? data.cwd : process.cwd()
 
   // A continuation Stop — the turn our own nudge forced. Never nudge here
   // (that is the loop), and do not count it: the interval is per response.

@@ -133,7 +133,7 @@ describe('N4 — session start takes its injection deadline at handler entry', (
   })
 })
 
-describe('D4 — the injection replies carry the degraded mode and its reason', () => {
+describe('the injection replies carry the degraded mode and its reason', () => {
   const degraded = (orig: any) => async (t: string, o: any) => {
     const r = await orig(t, o)
     return { ...r, mode: 'hybrid-degraded', embedder_error: 'the embedding model is not downloaded yet — run `plur doctor`', degraded_reason: 'embedding_model_missing', results_complete: false }

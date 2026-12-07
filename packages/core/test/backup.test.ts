@@ -11,15 +11,8 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import * as yaml from 'js-yaml'
-import {
-  maybeDailyBackup,
-  listBackups,
-  planRestore,
-  restoreBackup,
-  validateStore,
-  _resetBackupProcessState,
-  BACKUP_DIR,
-} from '../src/backup.js'
+import { maybeDailyBackup, listBackups, validateStore, _resetBackupProcessState, BACKUP_DIR } from '../src/backup.js'
+import { planRestore, restoreBackup } from '../src/restore.js'
 import { EngramSchemaPassthrough } from '../src/schemas/engram.js'
 
 let root: string
@@ -91,7 +84,7 @@ describe('validateStore — the gate', () => {
   // `duplicate-ids` as a failure. The loader now resolves a repeated id without
   // loss (the later, different copy is read under a fresh id), so a snapshot of
   // such a file restores to the same engrams and is not refused.
-  it('accepts duplicate ids — the loader resolves them (P1)', () => {
+  it('accepts duplicate ids — the loader resolves them', () => {
     writeStore(3)
     const raw: any = yaml.load(fs.readFileSync(storePath, 'utf8'))
     raw.engrams[1].id = raw.engrams[0].id

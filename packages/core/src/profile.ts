@@ -1,3 +1,5 @@
+import { newFileMode } from './store-access.js'
+import { hasRestrictedReaders } from './readers.js'
 import * as fs from 'fs'
 import * as path from 'path'
 import type { Engram } from './schemas/engram.js'
@@ -8,6 +10,8 @@ export interface ProfileCache {
   generated_at: string
   engram_count: number
   dirty: boolean
+  /** The memories the profile was written from. Absent in a cache from before this was kept. */
+  engram_ids?: string[]
 }
 
 const PROFILE_PROMPT = `You are analyzing a user's memory engrams to create a brief cognitive profile.
@@ -34,7 +38,18 @@ export function loadProfileCache(storagePath: string): ProfileCache | null {
 }
 
 export function saveProfileCache(storagePath: string, cache: ProfileCache): void {
-  fs.writeFileSync(getCachePath(storagePath), JSON.stringify(cache, null, 2))
+  fs.writeFileSync(getCachePath(storagePath), JSON.stringify(cache, null, 2), { mode: newFileMode(getCachePath(storagePath)) })
+}
+
+/**
+ * Delete the cached profile when a memory it was written from is in
+ * `forgotten`. A cache that does not say what it was written from goes too: the
+ * profile may repeat a memory that is gone.
+ */
+export function dropProfileOf(storagePath: string, forgotten: ReadonlySet<string>): void {
+  const cache = loadProfileCache(storagePath)
+  if (!cache || (Array.isArray(cache.engram_ids) && !cache.engram_ids.some(id => forgotten.has(id)))) return
+  fs.rmSync(getCachePath(storagePath), { force: true })
 }
 
 export function markProfileDirty(storagePath: string): void {
@@ -73,6 +88,8 @@ function formatClusters(clusters: Map<string, Engram[]>): string {
 export async function generateProfile(
   engrams: Engram[], llm: LlmFunction, storagePath: string, cacheTtlHours: number = 24,
 ): Promise<string | null> {
+  // The profile is read by everyone, so it is not made from memories that name their readers.
+  engrams = engrams.filter(e => !hasRestrictedReaders(e))
   const cache = loadProfileCache(storagePath)
   if (cache && !profileNeedsRegeneration(cache, cacheTtlHours)) return cache.profile
   if (engrams.length === 0) return null
@@ -83,7 +100,7 @@ export async function generateProfile(
     if (!profile?.trim()) return cache?.profile ?? null
     saveProfileCache(storagePath, {
       profile: profile.trim(), generated_at: new Date().toISOString(),
-      engram_count: engrams.length, dirty: false,
+      engram_count: engrams.length, dirty: false, engram_ids: engrams.map(e => e.id),
     })
     return profile.trim()
   } catch { return cache?.profile ?? null }

@@ -1,7 +1,5 @@
-import { isatty } from 'tty'
-import { Plur, folderMapProblem, type ProjectConfig } from '@plur-ai/core'
-import { join, resolve } from 'path'
-import { homedir } from 'os'
+import { CLI_VERSION } from './version.js'
+import { plurRoot, Plur, commandFolderPolicy, commandFolders, folderMapProblem, resolveFolderPolicy, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type LlmFunction, type ProjectConfig } from '@plur-ai/core'
 import type { OutputOptions } from './output.js'
 
 export interface GlobalFlags extends OutputOptions {
@@ -107,11 +105,14 @@ export function parseGlobalFlags(rawArgv: string[]): {
  * same store — `import` with `--store` routes through createPlur precisely
  * so this stays true.
  */
-let lastInstance: Plur | null = null
+// On globalThis: the build gives the dispatcher and the commands a copy of
+// this module each, and both must see the one instance.
+const LAST = Symbol.for('@plur-ai/cli/last-instance')
+const shared = globalThis as { [LAST]?: Plur }
 
 /** The last Plur constructed in this process, or null if none was. */
 export function getLastPlurInstance(): Plur | null {
-  return lastInstance
+  return shared[LAST] ?? null
 }
 
 /**
@@ -122,7 +123,7 @@ export function getLastPlurInstance(): Plur | null {
  * the folder question passes it so asking changes nothing.
  */
 /**
- * Who the CLI writes for (overhaul D2, audit S1). The pinning policy
+ * Who the CLI writes for. The pinning policy
  * (`pinning.agents`) restricts an agent, never the owner. A person at a
  * terminal is the owner. The CLI is an agent when:
  *   - it runs a `hook-*` command (an editor runs those inside an agent
@@ -138,91 +139,60 @@ export function getLastPlurInstance(): Plur | null {
 let cliActor: 'owner' | 'agent' = 'owner'
 export function setCliActor(actor: 'owner' | 'agent'): void { cliActor = actor }
 
-/**
- * Environment variables agent harnesses set in the shells they run commands
- * in: Claude Code (CLAUDECODE), Codex (CODEX_SANDBOX, CODEX_THREAD_ID), the
- * Cursor agent (CURSOR_AGENT), Gemini CLI / Antigravity (GEMINI_CLI,
- * ANTIGRAVITY_AGENT), opencode (OPENCODE). Best effort: a harness that sets
- * none still runs commands without a terminal, which the stdin check catches.
- */
-export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'CURSOR_AGENT', 'GEMINI_CLI', 'ANTIGRAVITY_AGENT', 'OPENCODE'] as const
+// The agent-harness variables and their detection live in core, with the
+// owner check that also reads them (packages/core/src/owner-gate.ts).
+export { AGENT_ENV_MARKERS, agentEnvironmentMarker }
 
-/** The first agent marker set (non-empty, not "0") in `env`, or null. */
-export function agentEnvironmentMarker(env: NodeJS.ProcessEnv = process.env): string | null {
-  for (const k of AGENT_ENV_MARKERS) {
-    const v = env[k]
-    if (v !== undefined && v !== '' && v !== '0') return k
-  }
-  return null
-}
-
-export function resolveCliActor(env: NodeJS.ProcessEnv = process.env, stdinIsTTY: boolean = isatty(0)): 'owner' | 'agent' {
+export function resolveCliActor(env: NodeJS.ProcessEnv = process.env, stdinIsTTY: boolean = ownerTerminalState({ env }).stdin): 'owner' | 'agent' {
   if (env.PLUR_ACTOR === 'agent' || cliActor === 'agent') return 'agent'
   if (env.PLUR_ACTOR === 'owner') return 'owner'
   if (agentEnvironmentMarker(env)) return 'agent'
   return stdinIsTTY ? 'owner' : 'agent'
 }
 
-export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; autoDiscover?: boolean }): Plur {
-  const path = flags.path || process.env.PLUR_PATH || undefined
-  lastInstance = new Plur({
-    path,
+export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; autoDiscover?: boolean; extensionLlm?: LlmFunction }): Plur {
+  const root = plurRoot(flags.path)
+  // Every command is bound to the folder it runs in, so `plur learn`,
+  // `recall`, `inject`, `capture`, `import` … obey a remote-only folder
+  // exactly as the hooks and the MCP server do. Hooks re-bind to the folder
+  // their payload names, failing closed (bindHookFolder).
+  //
+  // Only the commands that work in every folder get here where memory is off,
+  // or with a folder map that cannot be read (lib/command-access.ts): they
+  // run unbound, and register no store of that folder. A hook is bound
+  // closed instead: it may have no folder in its payload to re-bind to.
+  // Binding only looks: it never imports a legacy trust.yaml.
+  let dirs: string[] = []
+  let off = true
+  try {
+    dirs = commandFolders()
+    off = folderMapProblem(root) !== null || dirs.some(d => resolveFolderPolicy(d, { root, readOnly: true }).mode === 'off')
+  } catch { /* off: nothing of this folder is registered */ }
+  const autoDiscover = off ? false : options?.autoDiscover
+  const instance = shared[LAST] = new Plur({
+    path: root,
     readonly: options?.readonly,
     actor: resolveCliActor(),
-    ...(options?.autoDiscover !== undefined ? { autoDiscover: options.autoDiscover } : {}),
+    configExtensions: true,
+    ...(options?.extensionLlm ? { extensionLlm: options.extensionLlm } : {}),
+    runtime: { name: 'plur-cli', version: CLI_VERSION },
+    ...(autoDiscover !== undefined ? { autoDiscover } : {}),
   })
-  // Every command is bound to the folder it runs in, so
-  // `plur learn`, `recall`, `inject`, `capture`, `import` … obey a remote-only
-  // folder exactly as the hooks and the MCP server do. Hooks re-bind to the
-  // folder their payload names, failing closed (bindHookFolder).
-  //
-  // A folder map that cannot be read, or a folder that cannot be resolved,
-  // leaves a CLI command unbound: local memory still prints and
-  // folderReadContext contacts no store. Binding only looks: it never imports
-  // a legacy trust.yaml.
-  const cwd = process.cwd()
   try {
-    // Checked first, silently: the CLI's own notice about a broken map is
-    // folderReadContext's, said once.
-    if (folderMapProblem(lastInstance.storageRoot)) return lastInstance
-    const policy = lastInstance.resolveFolderPolicy(cwd, { readOnly: true })
-    if (policy.reason !== 'malformed-map' && policy.reason !== 'resolver-error') lastInstance.bindFolderPolicy(cwd, policy)
-  } catch { /* unbound, as above */ }
-  return lastInstance
-}
-
-
-/**
- * One argument of a command printed for the user or the agent to run, or null
- * when it cannot be quoted safely. POSIX: single quotes. Windows: double quotes, which
- * PowerShell and cmd still expand for $, backtick, %, ! and the curly double
- * quotes, so a path holding one gets no command. A line break, bidi or
- * zero-width character never gets one.
- */
-function shellWord(s: string, platform: NodeJS.Platform = process.platform): string | null {
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(s)) return null
-  if (/^[A-Za-z0-9_@+=:,./~-]+$/.test(s)) return s
-  if (platform === 'win32') {
-    if (/[$`%!"\u201c\u201d\u201e]/.test(s) || s.endsWith('\\')) return null
-    return `"${s}"`
+    const { dir, policy } = commandFolderPolicy(d => instance.resolveFolderPolicy(d, { readOnly: true }), dirs)
+    const unreadable = policy.reason === 'malformed-map' || policy.reason === 'resolver-error'
+    if (!unreadable || cliActor === 'agent') instance.bindFolderPolicy(dir, policy)
+  } catch (err) {
+    if (cliActor === 'agent') instance.bindFolderUnresolved(dirs[0] ?? '.', (err as Error)?.message ?? String(err))
   }
-  return `'${s.replace(/'/g, `'\\''`)}'`
+  return instance
 }
 
-/**
- * The trust command a notice tells the user to run.
- *
- * `plur trust <dir>` writes `trust.yaml` in the store the CLI resolves —
- * `--path`, else `PLUR_PATH`, else `~/.plur`. A hook or server running on a
- * different store (its own `PLUR_PATH`, `--path`, an MCP config's env) checks
- * THAT store's file, and the user's shell usually has none of those set, so
- * the bare command would write a grant the adapter never reads. So when the
- * store is not the default one, the command names it.
- */
-export function trustCommand(dir: string | null, storageRoot?: string, platform: NodeJS.Platform = process.platform): string | null {
-  const target = dir === null ? '<dir>' : shellWord(dir, platform)
-  if (target === null) return null
-  if (!storageRoot || resolve(storageRoot) === resolve(join(homedir(), '.plur'))) return `plur trust ${target}`
-  const store = shellWord(resolve(storageRoot), platform)
-  return store === null ? null : `plur --path ${store} trust ${target}`
+/** Give extensions' observers a moment before a process that exits on its own terms ends. At once when none runs. */
+export async function settleExtensions(maxMs = 1_000): Promise<void> {
+  await getLastPlurInstance()?.extensionsSettled(maxMs)
 }
+
+// The trust command a notice tells the user to run is core's (project-remote.ts),
+// built with core's one shell module; re-exported here for the CLI's callers.
+export { trustCommand } from '@plur-ai/core'

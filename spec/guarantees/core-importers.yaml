@@ -26,11 +26,20 @@ anchors:
     tests:
     - packages/core/test/importers.test.ts::re-importing the same file is idempotent (all skipped)
     - packages/core/test/importers.test.ts::counts records that fail the learn gates as errors
-  packages/core/src/importers/engine.ts#secretPattern:
+  packages/core/src/importers/engine.ts#content:
     kind: guarantee
-    rule: A record with a secret in any content field is predicted as an error in the dry run, never as a skip.
+    rule: >-
+      The dry run and the real run ask the write gate first and the same way, so a record the save would refuse (empty
+      after normalising, over the size limit, a credential in any content field) is an error in both, never a skip.
     lean:
     - PlurSpec/R2Retrieval.lean:dry_predicts_real
+    tests:
+    - "packages/core/test/write-gate.test.ts::same statements, same actions, same refusals; and the real run stores exactly the predicted statements"
+  packages/core/src/importers/engine.ts#existing:
+    kind: guarantee
+    rule: A record that already exists is skipped before learn() runs, so the existing memory is never touched.
+    tests:
+    - packages/core/test/importers.test.ts::re-importing the same file is idempotent (all skipped)
   packages/core/src/importers/types.ts#(module):
     kind: guarantee
     rule: Importers never append to the store directly; every record passes learn()'s dedup and secret gates.

@@ -12,7 +12,10 @@ import { createHash } from 'crypto'
 import { readHistory, listHistoryMonths, sortKeysDeep, type HistoryEvent } from './history.js'
 import type { Engram } from './schemas/engram.js'
 
-export const SESSION_MANIFEST_SCHEMA = 'plur/session-manifest/v1'
+/** The schema written since 0.25: `record_hash` follows {@link computeRecordHash}. */
+export const SESSION_MANIFEST_SCHEMA = 'plur/session-manifest/v2'
+/** The schema 0.23 and 0.24 wrote: `record_hash` follows {@link computeRecordHashV1}. */
+export const SESSION_MANIFEST_SCHEMA_V1 = 'plur/session-manifest/v1'
 
 /** The engram fields `record_hash` covers. Bookkeeping (counts, timestamps, activation) is excluded: it changes on every read. */
 export const RECORD_HASH_FIELDS = [
@@ -20,19 +23,47 @@ export const RECORD_HASH_FIELDS = [
   'provenance', 'attribution', 'claim_class', 'polarity',
 ] as const
 
-/**
- * SHA-256 over the canonical bytes (sorted keys, no whitespace) of the
- * engram's content fields. Computed, never stored: a hash kept in the file it
- * protects is a corruption check, not an edit check.
- */
-export function computeRecordHash(engram: Partial<Engram> | Record<string, unknown>): string {
-  const src = engram as Record<string, unknown>
+function hashFields(src: Record<string, unknown>, extra: Record<string, unknown> = {}): string {
   const picked: Record<string, unknown> = {}
   for (const f of RECORD_HASH_FIELDS) {
     const v = src[f]
     if (v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0)) picked[f] = v
   }
-  return createHash('sha256').update(JSON.stringify(sortKeysDeep(picked))).digest('hex')
+  return createHash('sha256').update(JSON.stringify(sortKeysDeep({ ...picked, ...extra }))).digest('hex')
+}
+
+/**
+ * The first record hash: SHA-256 over the canonical bytes (sorted keys, no
+ * whitespace) of {@link RECORD_HASH_FIELDS}. Checkpoints in the history and
+ * manifests made by 0.23 and 0.24 are checked with it.
+ */
+export function computeRecordHashV1(engram: Partial<Engram> | Record<string, unknown>): string {
+  return hashFields(engram as Record<string, unknown>)
+}
+
+/**
+ * The record hash of a session manifest: the same fields, plus the rest of what
+ * the agent is shown or that decides whether it is: the summary, the exceptions,
+ * the structured data (not the `_` keys PLUR keeps its own notes in, nor a meta-engram's own
+ * measurements), whether it is in use, the pin and the validity dates. A rating moves a
+ * memory along exploring, leaning and decided, so of `commitment` only
+ * `locked` and `draft` count. Computed, never stored: a hash kept in the file
+ * it protects is a corruption check, not an edit check.
+ */
+export function computeRecordHash(engram: Partial<Engram> | Record<string, unknown>): string {
+  const src = engram as Record<string, unknown>
+  const temporal = (src.temporal ?? {}) as { valid_from?: unknown; valid_until?: unknown }
+  const data = Object.fromEntries(Object.entries(src.structured_data ?? {}).filter(([k]) => k !== 'meta' && !k.startsWith('_')))
+  return hashFields({ ...src, commitment: src.commitment === 'locked' || src.commitment === 'draft' ? src.commitment : undefined }, {
+    hash_version: 2,
+    summary: src.summary ?? null,
+    contraindications: Array.isArray(src.contraindications) && src.contraindications.length > 0 ? src.contraindications : null,
+    structured_data: Object.keys(data).length > 0 ? data : null,
+    status: src.status === 'retired' || src.status === 'candidate' ? src.status : 'active',
+    pinned: src.pinned === true,
+    valid_from: temporal.valid_from ?? null,
+    valid_until: temporal.valid_until ?? null,
+  })
 }
 
 export type ManifestRole = 'injected' | 'recalled' | 'written'
@@ -46,7 +77,7 @@ export interface ManifestEntry {
 }
 
 export interface SessionManifest {
-  schema: typeof SESSION_MANIFEST_SCHEMA
+  schema: typeof SESSION_MANIFEST_SCHEMA | typeof SESSION_MANIFEST_SCHEMA_V1
   session_id: string
   /** The configured identity (`provenance.identity`), or the unidentified marker. */
   actor: string
@@ -158,22 +189,30 @@ export interface ManifestVerification {
   session_id: string
   results: Array<{ id: string; role: ManifestRole; status: ManifestCheck; detail?: string }>
   counts: Record<ManifestCheck, number>
+  /** Listed with a hash, but not in this store: deleted, or held elsewhere. The check is incomplete. */
+  missing: number
   /**
-   * True when nothing CHANGED and, if any engram is listed, at least one
-   * matched. NOT AVAILABLE entries are counted; a check in which every listed
-   * engram is NOT AVAILABLE checked nothing, so it is not ok.
+   * True when nothing CHANGED, none is missing (unless `allowMissing`) and, if
+   * any engram is listed, at least one matched. An entry the writer itself had
+   * no hash for (a team memory) can be checked nowhere and is only counted.
    */
   ok: boolean
 }
 
 /** Re-hash each listed engram in the verifier's store. */
-export function verifySessionManifest(manifest: SessionManifest, engrams: readonly Engram[]): ManifestVerification {
-  if (manifest?.schema !== SESSION_MANIFEST_SCHEMA || !Array.isArray(manifest.engrams)) {
-    throw new Error(`not a PLUR session manifest (expected schema "${SESSION_MANIFEST_SCHEMA}")`)
+export function verifySessionManifest(manifest: SessionManifest, engrams: readonly Engram[], opts: { allowMissing?: boolean } = {}): ManifestVerification {
+  if ((manifest?.schema !== SESSION_MANIFEST_SCHEMA && manifest?.schema !== SESSION_MANIFEST_SCHEMA_V1) || !Array.isArray(manifest.engrams)) {
+    throw new Error(`not a PLUR session manifest (expected schema "${SESSION_MANIFEST_SCHEMA}" or "${SESSION_MANIFEST_SCHEMA_V1}")`)
   }
   const byId = new Map(engrams.map(e => [e.id, e]))
   const counts: Record<ManifestCheck, number> = { MATCH: 0, CHANGED: 0, 'NOT AVAILABLE': 0 }
-  const results = manifest.engrams.map(entry => {
+  // An entry of a v1 manifest is judged by the v1 rule: one that holds is
+  // restated as today's hash, one that does not is left to fail below.
+  const entries = manifest.schema === SESSION_MANIFEST_SCHEMA ? manifest.engrams : manifest.engrams.map(entry => {
+    const e = byId.get(entry.id)
+    return e && entry.record_hash === computeRecordHashV1(e) ? { ...entry, record_hash: computeRecordHash(e) } : entry
+  })
+  const results = entries.map(entry => {
     const e = byId.get(entry.id)
     let status: ManifestCheck
     let detail: string | undefined
@@ -185,7 +224,8 @@ export function verifySessionManifest(manifest: SessionManifest, engrams: readon
     return { id: entry.id, role: entry.role, status, ...(detail ? { detail } : {}) }
   })
   const nothingChecked = results.length > 0 && counts.MATCH === 0 && counts.CHANGED === 0
-  return { session_id: manifest.session_id, results, counts, ok: counts.CHANGED === 0 && !nothingChecked }
+  const missing = entries.filter(entry => entry.record_hash !== null && !byId.has(entry.id)).length
+  return { session_id: manifest.session_id, results, counts, missing, ok: counts.CHANGED === 0 && !nothingChecked && (missing === 0 || opts.allowMissing === true) }
 }
 
 /**

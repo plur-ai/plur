@@ -96,7 +96,7 @@ describe('#1532 review round (core)', () => {
 
   // --- F1 --------------------------------------------------------------------
 
-  it('F1: forget refuses on a 401 when this machine received that id from a server', async () => {
+  it('forget refuses on a 401 when this machine received that id from a server', async () => {
     const id = await localAndReceivedTwin()
     config([{ url: unauth.url, scope: TEAM }])
     const p = await open()
@@ -107,14 +107,14 @@ describe('#1532 review round (core)', () => {
     expect(yaml()).toMatch(/status: retired/)
   }, 60_000)
 
-  it('F1: feedback refuses on a 401 when this machine received that id from a server', async () => {
+  it('feedback refuses on a 401 when this machine received that id from a server', async () => {
     const id = await localAndReceivedTwin()
     config([{ url: unauth.url, scope: TEAM }])
     const p = await open()
     await expect(p.feedback(id, 'positive')).rejects.toThrow(/--scope primary/)
   }, 60_000)
 
-  it('F1: forget refuses on a 401 when the outbox delivered a row under that server id', async () => {
+  it('forget refuses on a 401 when the outbox delivered a row under that server id', async () => {
     config([])
     const id = (await (await open()).learn('local engram whose id the outbox map names', { scope: 'global' })).id
     mkdirSync(join(dir, 'cache'), { recursive: true })
@@ -126,7 +126,7 @@ describe('#1532 review round (core)', () => {
     expect(yaml()).not.toMatch(/status: retired/)
   }, 60_000)
 
-  it('F1: with no sign the id was ever remote, a 401 still retires the local engram with a warning', async () => {
+  it('with no sign the id was ever remote, a 401 still retires the local engram with a warning', async () => {
     config([])
     const id = (await (await open()).learn('purely local engram', { scope: 'global' })).id
     config([{ url: unauth.url, scope: TEAM }])
@@ -137,7 +137,7 @@ describe('#1532 review round (core)', () => {
 
   // --- F2 --------------------------------------------------------------------
 
-  it('F2: forget of a non-local id against two hanging stores is bounded', async () => {
+  it('forget of a non-local id against two hanging stores is bounded', async () => {
     config([{ url: hang.url, scope: TEAM }, { url: hang.url, scope: TEAM2 }])
     const p = await open()
     const t0 = Date.now()
@@ -146,7 +146,7 @@ describe('#1532 review round (core)', () => {
     expect(Date.now() - t0).toBeLessThan(16_000)
   }, 120_000)
 
-  it('F2: feedback of a non-local id against two hanging stores is bounded', async () => {
+  it('feedback of a non-local id against two hanging stores is bounded', async () => {
     config([{ url: hang.url, scope: TEAM }, { url: hang.url, scope: TEAM2 }])
     const p = await open()
     const t0 = Date.now()
@@ -156,7 +156,7 @@ describe('#1532 review round (core)', () => {
 
   // --- F3 --------------------------------------------------------------------
 
-  it('F3: learnRouted with no explicit deadline is bounded and falls through to the outbox', async () => {
+  it('learnRouted with no explicit deadline is bounded and falls through to the outbox', async () => {
     config([{ url: hang.url, scope: TEAM }])
     const p = await open()
     const t0 = Date.now()
@@ -167,7 +167,7 @@ describe('#1532 review round (core)', () => {
 
   // --- F5 --------------------------------------------------------------------
 
-  it('F5: updateEngram moves a local engram into a team scope when no remote engram has its id', async () => {
+  it('updateEngram moves a local engram into a team scope when no remote engram has its id', async () => {
     config([])
     const id = (await (await open()).learn('local engram moved by update', { scope: 'global' })).id
     config([{ url: stubUrl, scope: TEAM }])
@@ -177,7 +177,7 @@ describe('#1532 review round (core)', () => {
     expect(yaml()).toContain(`scope: ${TEAM}`)
   }, 60_000)
 
-  it('F5: updateEngram still refuses when the server holds an engram with that id', async () => {
+  it('updateEngram still refuses when the server holds an engram with that id', async () => {
     config([])
     const id = (await (await open()).learn('local engram with a live twin', { scope: 'global' })).id
     stub.seedEngram({ id, scope: TEAM, status: 'active', data: { statement: 'live twin', type: 'behavioral' } })
@@ -190,7 +190,7 @@ describe('#1532 review round (core)', () => {
 
   // --- F6 --------------------------------------------------------------------
 
-  it('F6: pinnedQuota with a scope costs the engram that scope holds', async () => {
+  it('pinnedQuota with a scope costs the engram that scope holds', async () => {
     config([])
     const id = (await (await open()).learn('short local', { scope: 'global' })).id
     const long = 'a long remote statement '.repeat(40)

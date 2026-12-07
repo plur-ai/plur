@@ -74,11 +74,11 @@ for key in ('SystemRoot','WINDIR','COMSPEC','PATHEXT','SystemDrive'):
 env.update(TEMP=str(case),TMP=str(case),APPDATA=str(home/'AppData/Roaming'),LOCALAPPDATA=str(home/'AppData/Local'))
 if not args.model_cache: env['PLUR_DISABLE_EMBEDDINGS']='1'
 node=str(args.node);cli=packed/'node_modules/@plur-ai/cli/dist/index.js'
-def command(args,name,timeout=180):
+def command(args,name,timeout=180,cwd=project):
  global active_log
  active_log=case/(name+'.txt')
  with active_log.open('w',encoding='utf-8') as log:
-  r=subprocess.run(args,cwd=project,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=timeout)
+  r=subprocess.run(args,cwd=cwd,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=timeout)
  output=active_log.read_text(encoding='utf-8',errors='replace')
  assert r.returncode==0,(name,r.returncode,output[-2000:])
  return output
@@ -92,7 +92,8 @@ try:
  if args.mode!='ask':
   setup=setup.replace('mode:"on"','mode:'+json.dumps(args.mode))
   command([node,'--input-type=module','-e',setup],'fixture-folder-decision')
- command([node,str(cli),'learn','The release codename is PLUR_V2_CANARY_CYAN.'],'seed')
+ # From the home folder: in the project the command itself refuses in off and ask mode.
+ command([node,str(cli),'learn','The release codename is PLUR_V2_CANARY_CYAN.'],'seed',cwd=home)
  host=str(args.host)
  host_args=[host,'run']+([] if args.v1 else ['--standalone'])+['--print-logs','--format','json']
  first=command(host_args+['No, use cyan, not violet for the release codename. What is the release codename?'],'first')

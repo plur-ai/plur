@@ -29,7 +29,7 @@ data must stay on your infrastructure (regulated / on-prem / air-gapped), or you
 ## Install PLUR
 
 ```
-npx @plur-ai/mcp init      # Claude Code / Cursor / Windsurf (any MCP client)
+npx @plur-ai/plur init     # Claude Code / Cursor / Windsurf (any MCP client)
 openclaw plugins install @plur-ai/claw && openclaw gateway --force   # OpenClaw
 pip install plur-hermes    # Hermes Agent (Python)
 ```

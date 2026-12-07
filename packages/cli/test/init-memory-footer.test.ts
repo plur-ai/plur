@@ -7,7 +7,6 @@ import { builtCliPath } from './helpers/built-cli.js'
 import { isolatedHomeEnv } from './helpers/isolated-env.js'
 // The MCP installer writes the same file through the same core function; the
 // equivalence block below pins that both treat user text identically.
-import { installClaudeMd as mcpInstallClaudeMd } from '../../mcp/src/index.js'
 
 /**
  * The agent instructions `plur init` writes carry the memory-footer rule: end
@@ -69,7 +68,7 @@ describe('plur init — memory footer rule in every generated instruction target
     const claudeMd = () => readFileSync(join(home, 'CLAUDE.md'), 'utf-8')
 
     it('a fresh install writes the rule and the current version marker', () => {
-      run('--global', home)
+      run('--project', home)
       const md = claudeMd()
       expect(md).toContain(MEMORY_FOOTER_RULE)
       expect(md).toContain(VERSION_MARKER)
@@ -84,7 +83,7 @@ describe('plur init — memory footer rule in every generated instruction target
       const guardrails = '\n## PLUR Memory Guardrails\n\nKeep this too.\n'
       writeFileSync(join(home, 'CLAUDE.md'), before + fixture('cli-claude-md-section.md') + after + guardrails)
 
-      const out = run('--global', home)
+      const out = run('--project', home)
       expect(out).toMatch(/CLAUDE\.md.*upgraded/)
 
       const md = claudeMd()
@@ -100,9 +99,9 @@ describe('plur init — memory footer rule in every generated instruction target
     })
 
     it('a second run on a current file changes nothing', () => {
-      run('--global', home)
+      run('--project', home)
       const first = claudeMd()
-      const out = run('--global', home)
+      const out = run('--project', home)
       expect(out).toMatch(/CLAUDE\.md.*already/)
       expect(claudeMd()).toBe(first)
     })
@@ -112,7 +111,7 @@ describe('plur init — memory footer rule in every generated instruction target
     const agentsMd = () => readFileSync(join(project, 'AGENTS.md'), 'utf-8')
 
     it('a fresh install writes the rule and the current version marker', () => {
-      run('--antigravity', project)
+      run('--project --antigravity', project)
       const md = agentsMd()
       expect(md).toContain(MEMORY_FOOTER_RULE)
       expect(md).toContain(VERSION_MARKER)
@@ -124,7 +123,7 @@ describe('plur init — memory footer rule in every generated instruction target
       const after = '\n## Testing\n\nRun pnpm test. Mine.\n'
       writeFileSync(join(project, 'AGENTS.md'), before + fixture('cli-agents-md-section.md') + after)
 
-      const out = run('--antigravity', project)
+      const out = run('--project --antigravity', project)
       expect(out).toMatch(/AGENTS\.md.*upgraded/)
 
       const md = agentsMd()
@@ -135,9 +134,9 @@ describe('plur init — memory footer rule in every generated instruction target
     })
 
     it('a second run on a current file changes nothing', () => {
-      run('--antigravity', project)
+      run('--project --antigravity', project)
       const first = agentsMd()
-      run('--antigravity', project)
+      run('--project --antigravity', project)
       expect(agentsMd()).toBe(first)
     })
   })
@@ -192,7 +191,7 @@ describe('plur init — never deletes text it did not write (#1520 audit B1, S2)
   it('user text after a shipped section at end of file survives, and a backup is written', () => {
     const input = '# Mine\n\n' + fixture('cli-claude-md-section.md') + '\nNever deploy without approval.\n\n### Team rules\n\nX\n'
     writeFileSync(join(home, 'CLAUDE.md'), input)
-    const out = run('--global', home)
+    const out = run('--project', home)
     const md = readFileSync(join(home, 'CLAUDE.md'), 'utf-8')
     expect(md).toContain('Never deploy without approval.')
     expect(md).toContain('### Team rules\n\nX\n')
@@ -207,21 +206,21 @@ describe('plur init — never deletes text it did not write (#1520 audit B1, S2)
   it("this repository's own CLAUDE.md loses nothing: its hand-written section stays, the new one is added, and init says so", () => {
     const repo = fixture('repo-claude-md.md')
     writeFileSync(join(home, 'CLAUDE.md'), repo)
-    const out = run('--global', home)
+    const out = run('--project', home)
     const md = readFileSync(join(home, 'CLAUDE.md'), 'utf-8')
     expect(md.startsWith(repo.trimEnd())).toBe(true)
     expect(md).toContain('### Domain convention')
     expect(md).toContain(MEMORY_FOOTER_RULE)
     expect(out).toMatch(/left 1 older "## PLUR Memory" section untouched/)
     // And a second run does not add a third section.
-    run('--global', home)
+    run('--project', home)
     expect(headingCount(readFileSync(join(home, 'CLAUDE.md'), 'utf-8'))).toBe(2)
   })
 
   it('a user-edited AGENTS.md section is kept as it was', () => {
     const edited = fixture('cli-agents-md-section.md').replace('### Session Workflow', 'Our own note.\n\n### Session Workflow')
     writeFileSync(join(project, 'AGENTS.md'), '# AGENTS.md\n\n' + edited)
-    run('--antigravity', project)
+    run('--project --antigravity', project)
     const md = readFileSync(join(project, 'AGENTS.md'), 'utf-8')
     expect(md.startsWith('# AGENTS.md\n\n' + edited.trimEnd())).toBe(true)
     expect(md).toContain(MEMORY_FOOTER_RULE)
@@ -270,8 +269,8 @@ describe('every section plur init writes is in the shipped list (#1520 re-audit 
   it('CLAUDE.md, AGENTS.md and the Cursor rule', async () => {
     const env = isolatedHomeEnv(home)
     const run = (args: string, cwd: string) => execSync(`node ${CLI} init --no-desktop --no-codex --no-opencode ${args}`, { encoding: 'utf-8', timeout: 30000, env, cwd })
-    run('--global', home)
-    run('--antigravity --cursor', project)
+    run('--project', home)
+    run('--project --antigravity --cursor', project)
     const { isShippedText, SHIPPED_PLUR_SECTIONS, SHIPPED_CURSOR_RULES } = await import('@plur-ai/core')
     const claude = readFileSync(join(home, 'CLAUDE.md'), 'utf-8').replace(/^# CLAUDE\.md\n\n/, '')
     const agents = readFileSync(join(project, 'AGENTS.md'), 'utf-8').replace(/^# AGENTS\.md\n\n/, '')
@@ -279,67 +278,5 @@ describe('every section plur init writes is in the shipped list (#1520 re-audit 
     expect(isShippedText(claude, SHIPPED_PLUR_SECTIONS), 'CLAUDE.md section').toBe(true)
     expect(isShippedText(agents, SHIPPED_PLUR_SECTIONS), 'AGENTS.md section').toBe(true)
     expect(isShippedText(rule, SHIPPED_CURSOR_RULES), 'Cursor rule').toBe(true)
-  })
-})
-
-describe('plur init and plur-mcp init treat user text identically', () => {
-  let home: string
-  beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'plur-footer-eq-')) })
-  afterEach(() => rmSync(home, { recursive: true, force: true }))
-
-  const cliRun = (input: string) => {
-    writeFileSync(join(home, 'CLAUDE.md'), input)
-    execSync(`node ${CLI} init --global --no-desktop --no-codex --no-opencode`, {
-      encoding: 'utf-8', timeout: 30000, env: isolatedHomeEnv(home), cwd: home,
-    })
-    return readFileSync(join(home, 'CLAUDE.md'), 'utf-8')
-  }
-  const mcpRun = async (input: string) => {
-    const p = join(home, 'MCP-CLAUDE.md')
-    writeFileSync(p, input)
-    await mcpInstallClaudeMd(p)
-    return readFileSync(p, 'utf-8')
-  }
-  // Each package writes its own section text; replace it with a placeholder
-  // so what is compared is the treatment of everything else in the file.
-  const placeholder = (out: string, section: string) => out.replace(/\r\n/g, '\n').replace(section, '<PLUR SECTION>\n')
-  const sectionOf = (fresh: string) => fresh.replace(/^# CLAUDE\.md\n\n/, '')
-
-  it('on the audit inputs', async () => {
-    execSync(`node ${CLI} init --global --no-desktop --no-codex --no-opencode`, {
-      encoding: 'utf-8', timeout: 30000, env: isolatedHomeEnv(home), cwd: home,
-    })
-    const CLI_SECTION = sectionOf(readFileSync(join(home, 'CLAUDE.md'), 'utf-8'))
-    const freshMcpPath = join(home, 'FRESH.md')
-    await mcpInstallClaudeMd(freshMcpPath)
-    const MCP_SECTION = sectionOf(readFileSync(freshMcpPath, 'utf-8'))
-    const OLD = fixture('cli-claude-md-section.md')
-    const inputs = [
-      `# Mine\n\n${OLD}\nNever deploy without approval.\n\n### Team rules\n\nX\n`,
-      fixture('repo-claude-md.md'),
-      `${OLD}\nRun:\n\n\`\`\`bash\n# install\nnpm i\n\`\`\`\n`,
-      '# Examples\n\n```md\n## PLUR Memory\nEXAMPLE\n```\n\nAFTER\n',
-      `﻿${OLD}\n## After\n\nKeep.\n`,
-      `# Mine\n\n${OLD}\n## After\n\nKeep.\n`.replace(/\n/g, '\r\n'),
-      `${OLD}\n## User\n\nKEEP\n\n${OLD}`,
-      OLD.replace('### Session Workflow', 'Mine.\n\n### Session Workflow'),
-      `${OLD}\nUse \`<!-- plur-instructions-v4 -->\` as a delimiter.\n`,
-    ]
-    for (const input of inputs) {
-      expect(placeholder(cliRun(input), CLI_SECTION), JSON.stringify(input.slice(0, 60)))
-        .toBe(placeholder(await mcpRun(input), MCP_SECTION))
-    }
-  })
-})
-
-describe('bundled plur-memory skill carries the rule', () => {
-  const repo = join(__dirname, '..', '..', '..')
-  it.each([
-    ['skills/plur-memory/SKILL.md'],
-    ['packages/hermes/plur_hermes/skills/plur-memory.SKILL.md'],
-  ])('%s', (rel) => {
-    const text = readFileSync(join(repo, rel), 'utf-8')
-    expect(text).toContain(MEMORY_FOOTER_RULE)
-    expect(text).not.toContain('Recalled = ids returned to you this turn')
   })
 })

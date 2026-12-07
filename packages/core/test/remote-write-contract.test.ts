@@ -73,6 +73,7 @@ const LOCAL = new Map([
   ['pack', 'local pack membership'],
   ['abstract', 'local abstraction bookkeeping'],
   ['derived_from', 'local derivation bookkeeping'],
+  ['readers', 'a memory that names its readers is not sent: no server enforces them (#2020)'],
 ])
 
 /**

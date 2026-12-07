@@ -1,8 +1,10 @@
+import { reattachExtensionSlots } from './extensions/slots.js'
 import * as fs from 'fs'
 import * as path from 'path'
 import * as yaml from 'js-yaml'
 import { EngramSchemaPassthrough, type Engram } from './schemas/engram.js'
 import { PackManifestSchema, type PackManifest } from './schemas/pack.js'
+import { heartbeatHeldLocks } from './store/async-lock.js'
 import { logger } from './logger.js'
 import { atomicWrite, fsyncDir, _atomicWriteAcl } from './atomic-write.js'
 import { recordLastWritten } from './backup.js'
@@ -24,7 +26,7 @@ export class EngramStoreUnreadableError extends Error {
       `It is NOT being treated as empty: the write path replaces the whole file, so a write against an ` +
       `"empty" store would destroy every engram in it.\n` +
       `Common cause: a git merge conflict in engrams.yaml after 'plur sync' — look for <<<<<<< markers. ` +
-      `Fix the file (or restore it from git history) and retry.`,
+      `An interrupted 'plur sync' is undone by running 'plur sync' again; otherwise fix the file (or restore it from git history) and retry.`,
     )
     this.name = 'EngramStoreUnreadableError'
   }
@@ -265,6 +267,8 @@ export interface HeldFile {
   staged: string
   /** Records present in the working tree but never committed. */
   held: unknown[]
+  /** Extension slots of records that are committed without them (a `shared` remote), by engram id. */
+  slots?: Record<string, Record<string, unknown>>
 }
 
 /** Recovery file for held records, inside `.git` so no `git add` can ever stage it. */
@@ -406,17 +410,16 @@ export function mergeHeldRecords(current: readonly unknown[], held: readonly unk
 }
 
 /** Held engrams.yaml records for the store at `filePath`, or null (not a synced root / nothing held / unreadable). */
-function heldEngramsFor(filePath: string): unknown[] | null {
+function heldEngramsFor(filePath: string): { held: unknown[]; slots: NonNullable<HeldFile['slots']>; renames: ReadonlyMap<string, string> } | null {
   if (path.basename(filePath) !== 'engrams.yaml') return null
   const root = path.dirname(path.resolve(filePath))
   if (!fs.existsSync(heldRecoveryPath(root))) return null
   try {
-    const held = readHeldRecovery(root)?.find(f => f.file === 'engrams.yaml')?.held ?? null
-    const merged = held ? readHeldMergeRenames(root) : []
-    if (!held || merged.length === 0) return held
+    const file = readHeldRecovery(root)?.find(f => f.file === 'engrams.yaml')
+    if (!file) return null
     // A concluded merge renamed committed engrams: held references follow.
-    const map = new Map(merged.map(r => [r.from, r.to] as const))
-    return held.map(r => renameEngramIdRefs(r, map))
+    const renames = new Map(readHeldMergeRenames(root).map(r => [r.from, r.to] as const))
+    return { held: renames.size > 0 ? file.held.map(r => renameEngramIdRefs(r, renames)) : file.held, slots: file.slots ?? {}, renames }
   } catch (err) {
     logger.warning(`${(err as Error).message}`)
     return null
@@ -559,6 +562,8 @@ export function parseRecordArrayFile<T>(
  * A caller that wants "unreadable means empty" must catch the error and say so at the call site.
  */
 export function loadEngrams(filePath: string): Engram[] {
+  // Parsing a large store blocks the timer that keeps a held lock fresh.
+  heartbeatHeldLocks()
   if (!fs.existsSync(filePath)) return []
   // A directory is a misconfiguration (`stores[].path` must name an
   // engrams.yaml, since it is handed straight to this function) — but NOT a
@@ -579,7 +584,8 @@ export function loadEngrams(filePath: string): Engram[] {
   let heldRenames: IdRename[] = []
   heldMergedPaths.delete(key)
   if (held) {
-    const merged = mergeHeldRecords(entries, held)
+    entries = reattachExtensionSlots(entries, held.slots, held.renames) as typeof entries
+    const merged = mergeHeldRecords(entries, held.held)
     if (merged.held.length > 0) entries = [...entries, ...merged.held]
     heldRenames = merged.renames
     heldMergedPaths.add(key)
@@ -679,14 +685,23 @@ export function getQuarantinedEntries(filePath: string): unknown[] {
   return quarantineByPath.get(resolveKey(filePath)) ?? []
 }
 
+/** The quarantined entries of a store file, each with its id and the first field that is wrong. Load first. */
+export function describeQuarantined(filePath: string): Array<{ id?: string; reason: string }> {
+  return getQuarantinedEntries(filePath).map(entry => {
+    const id = (entry as { id?: unknown } | null)?.id
+    const issue = EngramSchemaPassthrough.safeParse(normalizeEngramInput(entry)).error?.issues[0]
+    return { ...(typeof id === 'string' ? { id } : {}), reason: `${issue?.path.join('.') || 'record'}: ${issue?.message ?? 'not valid'}`.slice(0, 200) }
+  })
+}
+
 /** Thrown by {@link saveEngrams} when a write would shrink the store past the guard. */
 export class EngramStoreShrinkError extends Error {
   constructor(readonly filePath: string, readonly before: number, readonly after: number, readonly baseline: number = before) {
     super(
       `[plur] refusing to write ${filePath}: it holds ${before} engram(s) and this write would leave ${after}.\n` +
       (baseline > before
-        ? `Undeclared writes by this process already took it from ${baseline} to ${before}; the 10% tolerance is ` +
-          `cumulative since the last write that did not shrink it, and this one would exceed it.\n`
+        ? `Undeclared writes already took it from ${baseline} to ${before}; the 10% tolerance is ` +
+          `cumulative since the last write that added to it, and this one would exceed it.\n`
         : '') +
       `A write path replaces the whole file, so an unexpected shrink is how a corpus gets destroyed — ` +
       `most often because the file was read as empty or partially unreadable first.\n` +
@@ -725,19 +740,48 @@ export interface SaveEngramsOptions {
  * forget to declare themselves; a >10% drop is not a rounding error.
  *
  * CUMULATIVE (proved by `PlurSpec.R2Persist.Shrink.base_bounds`): the 10% is
- * measured from the baseline — the count at this process's last write to the
- * file that did not shrink it, or that declared `allowShrink` — so a series of
+ * measured from the baseline — the count at PLUR's last write to the file
+ * that added to it, or that declared `allowShrink` — so a series of
  * small tolerated writes cannot add up to a large loss. See {@link shrinkRuns}.
  */
 const SHRINK_TOLERANCE = 0.1
 
 /**
- * Per store file, in process only: the baseline of the current run of undeclared shrinks and the record count
- * this process last wrote. If the disk count is no longer `last` (someone else wrote), the baseline restarts at
- * the file as it is now, so a removal made elsewhere cannot block this process's next small removal.
+ * Per store file: the baseline of the current run of undeclared shrinks and the record count PLUR last wrote.
+ * If the disk count is no longer `last` (a pull, a restore, an edit by hand), the baseline restarts at the file as
+ * it is now, so a removal made elsewhere cannot block the next small removal.
+ *
+ * A run in progress (`base` above `last`) is also kept beside the store in `<store file>.shrink`, owner-only, so
+ * that many short processes share one baseline. Every save writes or removes it while its caller holds the store
+ * lock; sync stages an allowlist of files and this is not one of them. No run, no file.
  */
 interface ShrinkRun { base: number; last: number }
 const shrinkRuns = new Map<string, ShrinkRun>()
+
+/** Ending of the file that carries a run of undeclared shrinks from one process to the next. */
+export const SHRINK_MARK_SUFFIX = '.shrink'
+
+/** Take over the run another process left, when the file still holds a count that run wrote or was about to replace. */
+function adoptStoredRun(key: string, counted: number): void {
+  let mark: { base?: unknown; last?: unknown; was?: unknown }
+  try { mark = JSON.parse(fs.readFileSync(key + SHRINK_MARK_SUFFIX, 'utf8')) ?? {} } catch (err) {
+    // No mark: another process ended the run. An unreadable one: what this process knows stands.
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') shrinkRuns.delete(key)
+    return
+  }
+  if (typeof mark.base !== 'number' || !Number.isSafeInteger(mark.base)) return
+  if (mark.last === counted || mark.was === counted) shrinkRuns.set(key, { base: mark.base, last: counted })
+}
+
+/** Write the mark of a run in progress. Written before the store file, so a process killed in between loses no step. */
+function storeRun(key: string, run: ShrinkRun): void {
+  const was = shrinkRuns.get(key)?.last
+  try {
+    atomicWrite(key + SHRINK_MARK_SUFFIX, JSON.stringify({ ...run, ...(was === undefined ? {} : { was }) }) + '\n', { mode: OWNER_ONLY_MODE })
+  } catch (err) {
+    logger.warning(`[plur] ${key}: the shrink guard could not save its mark (${(err as Error).message}); other processes judge the next removal without it.`)
+  }
+}
 
 /**
  * Write the whole corpus to a store file.
@@ -788,9 +832,15 @@ export function saveEngrams(filePath: string, engrams: Engram[], opts: SaveEngra
   // It stays cheap because `countEngramsOnDisk` scans for record-start lines
   // instead of parsing (falling back to the parse only when the structure is
   // not recognisable) — this runs on every recall() via `_reactivateResults`.
-  const run: ShrinkRun = opts.allowShrink
+  let run: ShrinkRun = opts.allowShrink
     ? { base: outgoing.length, last: outgoing.length }
     : judgeShrink(filePath, outgoing.length)
+  const runKey = resolveKey(filePath)
+  // A rewrite with the same number of records (every recall makes one) does
+  // not end a run: a removal, a recall and another removal add up.
+  const inProgress = shrinkRuns.get(runKey)
+  if (!opts.allowShrink && inProgress?.last === run.last && inProgress.base > run.base) run = inProgress
+  if (run.base > run.last) storeRun(runKey, run)
   const ownerOnly = opts.ownerOnly === true && _atomicWriteAcl.platform !== 'win32'
   if (ownerOnly && fs.existsSync(filePath)) {
     // atomicWrite keeps an existing file's mode, so tighten it first.
@@ -798,7 +848,8 @@ export function saveEngrams(filePath: string, engrams: Engram[], opts: SaveEngra
   }
   atomicWrite(filePath, content, ownerOnly ? { mode: OWNER_ONLY_MODE } : {})
   // Only after the write landed: a refused or failed write leaves the run as it was.
-  shrinkRuns.set(resolveKey(filePath), run)
+  shrinkRuns.set(runKey, run)
+  if (run.base <= run.last) fs.rmSync(runKey + SHRINK_MARK_SUFFIX, { force: true })
   setExactDuplicates(filePath, 0)
   settleAfterWrite(filePath, outgoing)
   if (quarantineRenames.length > 0) {
@@ -844,6 +895,7 @@ function judgeShrink(filePath: string, outgoingCount: number): ShrinkRun {
   const key = resolveKey(filePath)
   const counted = countEngramsOnDisk(filePath)
   if (counted === null) return { base: outgoingCount, last: outgoingCount }
+  adoptStoredRun(key, counted)
   // Exact duplicates the loader read once are not engrams this write removes.
   const disk = Math.max(0, counted - (exactDuplicatesByPath.get(key) ?? 0))
   if (outgoingCount >= disk) return { base: outgoingCount, last: outgoingCount }
@@ -950,6 +1002,10 @@ export function initFilesystemStore(filePath: string): void {
 export interface LoadedPack {
   manifest: PackManifest
   engrams: Engram[]
+  /** The directory's name under the packs directory, when the pack was loaded from there. */
+  dir?: string
+  /** The licence the manifest itself names; `manifest.license` falls back to a default nobody chose. */
+  statedLicense?: string
 }
 
 function parseSkillMdFrontmatter(filePath: string): Record<string, any> {
@@ -990,7 +1046,7 @@ export function loadPack(packDir: string): LoadedPack {
 
   const manifest = result.data
   const engrams = loadEngrams(engramsPath)
-  return { manifest, engrams }
+  return { manifest, engrams, ...(typeof rawManifest.license === 'string' ? { statedLicense: rawManifest.license } : {}) }
 }
 
 /**
@@ -1023,7 +1079,7 @@ export function loadAllPacks(packsDir: string): LoadedPack[] {
     if (!isDir) continue
     if (!fs.existsSync(`${packDir}/SKILL.md`) && !fs.existsSync(`${packDir}/manifest.yaml`)) continue
     try {
-      packs.push(loadPack(packDir))
+      packs.push({ ...loadPack(packDir), dir: entry })
     } catch (err) {
       logger.warning(`Failed to load pack ${entry}: ${err}`)
     }
@@ -1221,8 +1277,8 @@ export function engramIdDatePrefix(now: Date = new Date()): string {
   return `ENG-${now.toISOString().slice(0, 10)}-`
 }
 
-export function generateEngramId(existing: Engram[], alsoAllocated: Iterable<string> = []): string {
-  const day = new Date().toISOString().slice(0, 10) // YYYY-MM-DD
+export function generateEngramId(existing: Engram[], alsoAllocated: Iterable<string> = [], now: Date = new Date()): string {
+  const day = now.toISOString().slice(0, 10) // YYYY-MM-DD
   const prefix = `ENG-${day}-`
   // Legacy compact form: ENG-YYYYMMDD → ENG-YYYY-MMDD-
   const legacyPrefix = `ENG-${day.slice(0, 4)}-${day.slice(5, 7)}${day.slice(8, 10)}-`

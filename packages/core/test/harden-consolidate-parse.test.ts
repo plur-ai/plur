@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest'
 import { parseConsolidationResponse, MAX_CONSOLIDATION_REPLY_CHARS } from '../src/consolidate.js'
 
-describe('parseConsolidationResponse is linear on hostile replies (H3)', () => {
+describe('parseConsolidationResponse is linear on hostile replies', () => {
   it('parses 4,000 newlines followed by x in well under a second', () => {
     const reply = '\n'.repeat(4000) + 'x'
     const t0 = performance.now()

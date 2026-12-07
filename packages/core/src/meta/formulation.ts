@@ -145,7 +145,8 @@ Return ONLY valid JSON, no markdown fencing.`
     consolidated: false,
     type: 'behavioral',
     scope: 'global',
-    visibility: 'private',
+    // No `visibility`: nobody stated one for an inferred memory, and an absent
+    // field already reads as private (`effectiveVisibility`).
     statement: parsed.statement,
     domain: 'meta',
     tags: ['meta-engram', common_structure.goal_type, common_structure.constraint_type],

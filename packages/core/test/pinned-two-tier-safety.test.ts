@@ -95,7 +95,9 @@ describe('the hard-tier cap', () => {
     // that matters is that the estimate bounds what is actually rendered, so
     // nothing caller-controlled can carry unbudgeted text into injection.
     const plur = new Plur({ path: dir })
-    const huge = 'z'.repeat(400_000)
+    // Three copies stay under the 1 MiB a save can be scanned for credentials
+    // in; a record past that is refused by the write gate (0.25.0).
+    const huge = 'z'.repeat(300_000)
     const e = await plur.learn('rule with bulky metadata', {
       pinned: true, pin_tier: 'hard', scope: 'global',
       abstract: huge, tags: [huge], source: 'src', knowledge_anchors: [{ path: 'p', snippet: huge }],

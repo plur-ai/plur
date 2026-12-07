@@ -26,6 +26,7 @@ import { loadTensions, saveTensions } from '../src/tension-store.js'
 import { Plur, RemoteOnlyWriteError } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
 import { backgroundPushesSettled } from './helpers/background-pushes.js'
+import { storeRows } from './queued-rows.js'
 
 const TOKEN = 'reaudit2-token'
 const TEAM = 'group:acme/client'
@@ -46,9 +47,7 @@ function map(): void {
   writeFileSync(join(root, 'folders.yaml'), yaml.dump({ version: 1, folders: [{ path: work, plur: 'remote-only', scope: TEAM }] }))
 }
 function rows(): any[] {
-  const f = join(root, 'engrams.yaml')
-  if (!existsSync(f)) return []
-  return ((yaml.load(readFileSync(f, 'utf8')) as { engrams?: any[] } | null)?.engrams) ?? []
+  return storeRows(root)
 }
 const row = (id: string) => rows().find(r => r.id === id)
 async function refused(fn: () => unknown): Promise<unknown> { try { await fn() } catch (e) { return e } return null }
@@ -68,7 +67,7 @@ afterEach(async () => {
   rmSync(base, { recursive: true, force: true })
 })
 
-describe('R2-B1: the guard keeps the store lock', () => {
+describe('the guard keeps the store lock', () => {
   it('25 concurrent bound saves with the server down are all kept, with distinct ids', async () => {
     const plur = bound()
     server.appendErrorResponse = { status: 503, body: 'down' }
@@ -106,7 +105,7 @@ describe('R2-B1: the guard keeps the store lock', () => {
   }, 180_000)
 })
 
-describe('R2-B2: a queued remote-only save is never retired', () => {
+describe('a queued remote-only save is never retired', () => {
   async function queue(statement: string) {
     const plur = bound()
     server.appendErrorResponse = { status: 503, body: 'down' }
@@ -160,7 +159,7 @@ describe('R2-B2: a queued remote-only save is never retired', () => {
   })
 })
 
-describe('R2-S2: a personal url scope is refused from the folder', () => {
+describe('a personal url scope is refused from the folder', () => {
   it('forget and feedback naming user:me do not reach the personal remote', async () => {
     config([{ url: baseUrl, token: TOKEN, scope: 'user:me', readonly: false }])
     server.seedEngram({ id: 'ENG-2026-10-02-010', scope: 'user:me', status: 'active', data: { statement: 'my personal remote note' } })
@@ -171,7 +170,7 @@ describe('R2-S2: a personal url scope is refused from the folder', () => {
   })
 })
 
-describe('R2-S4: an unscoped ingest goes to the folder scope', () => {
+describe('an unscoped ingest goes to the folder scope', () => {
   it('extracted candidates are saved to the team scope, not refused as global', async () => {
     const plur = bound()
     const out = await plur.ingest('Always run the team integration checks before merging.')
@@ -197,7 +196,7 @@ describe('R2-S5 (revised by re-audit 3, R3-1): the primaryStore handle', () => {
   })
 })
 
-describe('R2-S1: daily backups (owner decision pending)', () => {
+describe('daily backups (owner decision pending)', () => {
   // Pending the owner's decision between excluding queued remote-only rows
   // from the daily snapshot and disclosing that they are kept there. Enable
   // this test with the exclusion, if that is the decision.

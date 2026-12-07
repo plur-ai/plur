@@ -17,7 +17,7 @@ import { canonicalize } from '../src/project-config.js'
  * declares a scope, so the gate is on the directory, not on where the scope
  * resolves.
  */
-describe('trust.ts (D2)', () => {
+describe('trust.ts', () => {
   let root: string
   let dir: string
 

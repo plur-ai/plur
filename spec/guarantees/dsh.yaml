@@ -187,8 +187,9 @@ anchors:
     tests: ["packages/dsh/test/workspace-scope.test.ts::returns undefined on malformed YAML rather than throwing"]
   packages/dsh/src/workspace-scope.ts#shellWord:
     kind: guarantee
-    rule: "A printed command is never offered for a path holding characters the shell would expand, or a line-break, bidi or zero-width character."
-    none: "no test exercises this copy of the quoting rule"
+    rule: "A printed command is never offered for a path holding characters a shell would expand or change, or a line-break, bidi or zero-width character; this copy gives core's answer for every value."
+    tests:
+      - "packages/dsh/test/trust-command-parity.test.ts::the same command, or words where core gives none"
   packages/dsh/src/workspace-scope.ts#trustedWorkspaceScope:
     kind: guarantee
     rule: "A declared scope is adopted only from a trusted directory and never when it is global; a throwing trust check fails closed."

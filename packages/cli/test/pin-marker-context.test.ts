@@ -16,7 +16,7 @@ import {
   readPinMarker, bumpPinEpoch, recordPinsDelivered, pinMarkerPath, pinContext,
 } from '../src/lib/pin-marker.js'
 
-describe('pin marker: per-subagent context (H7) and CAS (H8)', () => {
+describe('pin marker: per-subagent context and CAS', () => {
   let dir: string
   const prevTmp = process.env.TMPDIR
   beforeEach(() => {
@@ -68,7 +68,7 @@ describe('pin marker: per-subagent context (H7) and CAS (H8)', () => {
     expect(pinMarkerPath(ctx.contextId)).not.toBe(pinMarkerPath(other.contextId))
   })
 
-  it('a bump cannot land between a delivery record\'s read and write (H8)', () => {
+  it('a bump cannot land between a delivery record\'s read and write', () => {
     let seamRan = false
     let inner: ReturnType<typeof bumpPinEpoch> | undefined
     recordPinsDelivered('s4', 0, {

@@ -1,10 +1,18 @@
+import { isPlainObject } from '../plain-object.js'
+import { createHash } from 'crypto'
 import { z } from 'zod'
 import { ActivationSchema, type Engram } from '../schemas/engram.js'
 import { logger } from '../logger.js'
 import { normalizeEngramInput } from '../normalize-engram.js'
 import { ScopeMetadataSchema, type ScopeMetadata } from '../schemas/scope-metadata.js'
 import type { ScopeSource } from '../scope-routing.js'
+import { isScopeWithin } from '../scope-util.js'
 import { redactToken } from '../redact-token.js'
+import { staysHere } from '../may-leave.js'
+import { STORED_PRIVATE_REASON } from '../visibility.js'
+import { authenticatedFetch, RemoteConfigurationError, RemoteRequestError, safeOrigin } from './authenticated-fetch.js'
+
+export { RemoteRequestError, safeOrigin }
 
 export interface WriteCheckResult { scope: string; writable: boolean; review_held: boolean; reason?: string }
 
@@ -53,15 +61,6 @@ function sanitiseResponseBody(raw: string): string {
 // eventually unblock the caller. 30 s is generous for a healthy
 // server while still keeping the process mortal on a blackholed route.
 export const LOAD_FETCH_TIMEOUT_MS = 30_000
-
-/**
- * `scheme://host[:port]` of a url, without userinfo, path or query: the only
- * form of a configured url that goes into a log line or a message, since the
- * configured url can carry credentials.
- */
-export function safeOrigin(url: string): string {
-  try { return new URL(url).origin } catch { return '<invalid url>' }
-}
 
 /**
  * Canonical endpoint identity for a configured remote URL: `https://x.com`,
@@ -131,9 +130,11 @@ export function _resetRemoteHostBreaker(): void {
  * never strip them (that would turn a fail-closed check into fail-open):
  *   - `visibility`: the pack-export privacy gate; an unvalidated row must DROP.
  *   - `pinned`: stripping silently un-pins a team engram.
+ *   - `commitment`: stripping turns a draft into an approved memory. (The other
+ *     half, a replacement link, is checked by `replacementLinkReadable`.)
  * Other optional fields only remove content or privilege when absent.
  */
-const NEVER_STRIP = new Set(['visibility', 'pinned'])
+const NEVER_STRIP = new Set(['visibility', 'pinned', 'commitment'])
 
 /** Per-process dedupe for salvage warnings: one line per (store, field-set), on BOTH read paths. */
 const warnedSalvages = new Set<string>()
@@ -167,6 +168,58 @@ export class RemoteAbortedError extends Error {
 }
 
 /**
+ * A write was asked to send an engram whose stored visibility is `private`.
+ * Nothing was sent. Not a server answer and not retryable: the row stays on
+ * this machine until the user chooses to share it.
+ */
+export class PrivateEngramNotSentError extends Error {
+  constructor(id: string, reason: string = STORED_PRIVATE_REASON) {
+    super(`Engram ${id} was not sent: ${reason}, so it stays on this machine.`)
+    this.name = 'PrivateEngramNotSentError'
+  }
+}
+
+/**
+ * Text from a local file store was about to go to a server. Nothing was sent:
+ * such a row belongs to that file, whatever id it shares with a server's.
+ */
+export class FileStoreEngramNotSentError extends Error {
+  constructor(id: string) {
+    super(`Engram ${id} was not sent: it belongs to a local file store, not to this server.`)
+    this.name = 'FileStoreEngramNotSentError'
+  }
+}
+
+/** A draft was about to go to a server that does not say it takes drafts. Nothing was sent. */
+export class DraftNotAcceptedError extends Error {
+  constructor(id: string, url: string) {
+    super(`Engram ${id} was not sent: it is a draft waiting for review, and ${safeOrigin(url)} does not take drafts. Approve it first.`)
+    this.name = 'DraftNotAcceptedError'
+  }
+}
+
+/**
+ * A row the loader read from a `stores[].path` file: stamped with a store, and
+ * not as a server's. With `stores`, the stamp must name a configured file store.
+ */
+export function isFileStoreRow(row: unknown, stores?: ReadonlyArray<{ path?: string; scope?: string }>): boolean {
+  const r = row as { _storeScope?: unknown; _fromRemoteStore?: unknown } | null | undefined
+  return typeof r?._storeScope === 'string' && r._fromRemoteStore !== true
+    && (!stores || stores.some(s => !!s.path && s.scope === r._storeScope))
+}
+
+/** The last gate before the wire, for every request that carries a memory's text. */
+function assertMaySend(row: { id?: unknown; visibility?: unknown; readers?: unknown }, scope: string): void {
+  const stays = staysHere(row)
+  if (stays) throw new PrivateEngramNotSentError(String(row.id), stays.reason)
+  // A stamp naming this store's own scope is no evidence of a file; the engine, which knows the config, decides that one.
+  if (isFileStoreRow(row) && (row as { _storeScope?: unknown })._storeScope !== scope) throw new FileStoreEngramNotSentError(String(row.id))
+}
+
+/** PATCH fields that say nothing about a memory's content. */
+const PATCH_STATE_FIELDS: ReadonlySet<string> = new Set(['pinned', 'status'])
+
+/**
  * The remote answered a write with a non-2xx status.
  *
  * The status is carried as a field so the outbox can record it and
@@ -174,10 +227,21 @@ export class RemoteAbortedError extends Error {
  */
 export class RemoteHttpError extends Error {
   readonly status: number
-  constructor(status: number, message: string, readonly code?: 'scope_lookup_failed') {
+  /**
+   * @param code the body's own `error` code, read before the body was shortened for display.
+   */
+  constructor(status: number, message: string, readonly code?: string) {
     super(message)
     this.name = 'RemoteHttpError'
     this.status = status
+  }
+}
+
+/** The server answered 2xx with an unusable answer (an invalid id). */
+export class RemoteProtocolError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'RemoteProtocolError'
   }
 }
 
@@ -280,6 +344,29 @@ interface BoundedResponse {
   readonly status: number
   readonly json?: unknown
   readonly text?: string
+  /** A non-2xx body's `error` code and `id`, read from the raw body. */
+  readonly code?: string
+  readonly errorId?: string
+}
+
+export function outOfScopeMessage(url: string, rows: number): string {
+  return `[plur:remote-store] ${safeOrigin(url)} sent ${rows} row(s) outside the scopes asked for — DROPPED.`
+}
+
+/** A server-assigned engram id this client accepts. */
+function isServerId(id: unknown): id is string {
+  return typeof id === 'string' && id.length > 0 && id.length <= 128 && /^[\w:./-]+$/.test(id)
+}
+
+/** The machine-readable part of an error body: parsed whole, not from the shortened display text. */
+function errorBodyFields(raw: string | null): { code?: string; errorId?: string } {
+  let body: unknown
+  try { body = JSON.parse(raw ?? '') } catch { return {} }
+  if (!isPlainObject(body)) return {}
+  return {
+    ...(typeof body.error === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(body.error) ? { code: body.error } : {}),
+    ...(isServerId(body.id) ? { errorId: body.id } : {}),
+  }
 }
 
 /**
@@ -298,8 +385,6 @@ function withoutLoaderMarkers(candidate: Record<string, unknown>): Record<string
   return out
 }
 
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === 'object' && !Array.isArray(v)
 const optString = (o: Record<string, unknown>, k: string): boolean => o[k] === undefined || typeof o[k] === 'string'
 
 /** Nested fields of a remote row whose items downstream code iterates as strings. */
@@ -351,6 +436,42 @@ function normalizeRemoteRowShape(candidate: Record<string, unknown>): Record<str
 }
 
 /**
+ * Can the row's replacement link be read? A malformed one must drop the row:
+ * cleaned away, a replaced memory would come back as current. Absent and null
+ * mean "not replaced".
+ */
+function replacementLinkReadable(candidate: Record<string, unknown>): boolean {
+  const relations = candidate.relations
+  if (relations === undefined || relations === null) return true
+  if (!isPlainObject(relations)) return false
+  const links = relations.superseded_by
+  return links === undefined || links === null || (Array.isArray(links) && links.every(v => typeof v === 'string'))
+}
+
+/**
+ * A server keeps the validity window FLAT in row data (valid_from /
+ * valid_until), while every local consumer reads the nested `temporal` block.
+ * Map flat → nested so a remote window drives local expiry, on the cached and
+ * the live leg alike. Nested values win; only text is mapped. Changes `row`.
+ */
+export function nestValidity(row: Record<string, unknown>, createdAt?: unknown): void {
+  const nested = isPlainObject(row.temporal) ? row.temporal : {}
+  const from = typeof row.valid_from === 'string' && typeof nested.valid_from !== 'string' ? row.valid_from : undefined
+  const until = typeof row.valid_until === 'string' && typeof nested.valid_until !== 'string' ? row.valid_until : undefined
+  if (from === undefined && until === undefined) return
+  row.temporal = {
+    ...nested,
+    // `temporal.learned_at` is required by the schema — prefer what the
+    // row carries, then the row's created_at, then "now" as a last resort.
+    learned_at: typeof nested.learned_at === 'string' ? nested.learned_at
+      : typeof createdAt === 'string' ? createdAt
+      : new Date().toISOString(),
+    ...(from !== undefined ? { valid_from: from } : {}),
+    ...(until !== undefined ? { valid_until: until } : {}),
+  }
+}
+
+/**
  * Validate a remote row against RemoteRowSchema, salvaging schema drift: on failure
  * strip exactly the top-level fields the issues name and re-parse ONCE, so an older
  * or newer server's drifted value does not hide the whole engram. A missing required
@@ -361,7 +482,10 @@ export function salvageRemoteRow(
   rawCandidate: Record<string, unknown>,
   logContext?: { url: string; rowId?: unknown },
 ): { data: Record<string, unknown>; salvagedFields: string[] } | null {
+  if (!replacementLinkReadable(rawCandidate)) return null
   const candidate = normalizeRemoteRowShape(withoutLoaderMarkers(rawCandidate))
+  // An explicit null is "no commitment", not a drifted one.
+  if (candidate.commitment === null) delete candidate.commitment
   const first = RemoteRowSchema.safeParse(candidate)
   if (first.success) return { data: first.data as Record<string, unknown>, salvagedFields: [] }
   const failing = [...new Set(first.error.issues.map(i => String(i.path[0] ?? '')).filter(Boolean))]
@@ -392,6 +516,12 @@ export function salvageRemoteRow(
  * honours `source` on `POST /engrams/:id/feedback`.
  */
 export const FEEDBACK_SOURCE_CAPABILITY = 'feedback.source'
+
+/**
+ * Capability a server advertises when it takes a save with `commitment: draft`
+ * into its review queue, and gives it to nobody else before it is approved.
+ */
+export const DRAFT_CAPABILITY = 'commitment.draft'
 
 /** Host grammar for server-supplied strings. */
 const HOST_RE = /^[a-z0-9.-]+(:\d{1,5})?$/
@@ -458,9 +588,90 @@ export interface MeResponse {
  */
 const CAPABILITY_CACHE = new Map<string, Promise<string[]>>()
 
+/** The sets in {@link CAPABILITY_CACHE} that have arrived, for callers that cannot wait. */
+const KNOWN_CAPABILITIES = new Map<string, string[]>()
+
 /** Test seam — forget every cached capability set. */
 export function _resetRemoteCapabilityCache(): void {
   CAPABILITY_CACHE.clear()
+  KNOWN_CAPABILITIES.clear()
+}
+
+/**
+ * The POST body for a team write: the one builder, for a first attempt and for
+ * the copy the outbox keeps. `undefined` fields drop out.
+ */
+export function buildWireBody(engram: Engram, idempotencyKey?: string): string {
+  // Transmit the full engram, not just the core four, so pins, validity
+  // windows, supersedes etc. round-trip. Optional fields are included only
+  // when set, so older servers that ignore unknown keys see no change.
+  const e = engram as any
+  // Canonical engrams carry the validity window nested under `temporal`
+  // (temporal.valid_from / temporal.valid_until) and supersession
+  // under `relations.supersedes` — the wire contract
+  // (POST /api/v1/engrams) takes them as FLAT top-level
+  // keys, so flatten here. Top-level reads are kept as a fallback for
+  // non-canonical shapes; they are always undefined on production engrams.
+  const valid_from  = e.temporal?.valid_from  ?? e.valid_from
+  const valid_until = e.temporal?.valid_until ?? e.valid_until
+  const supersedes  = Array.isArray(e.relations?.supersedes) && e.relations.supersedes.length > 0
+    ? e.relations.supersedes
+    : e.supersedes
+  // Who chose the scope. Stamped by learnRouted on the shape that crosses
+  // the wire; `structured_data` itself is not transmitted, so without this
+  // the server could not tell a scope the user typed from one the router
+  // picked out of `covers`. Omitted when absent rather than claiming
+  // `explicit` it cannot vouch for.
+  //
+  // `structured_data` is caller-settable on update, so the value is checked
+  // against the four `ScopeSource` values rather than trusted: anything else
+  // is omitted.
+  const rawScopeSource: unknown = e.structured_data?._scopeSource
+  const scope_source = typeof rawScopeSource === 'string' && SCOPE_SOURCES.has(rawScopeSource)
+    ? rawScopeSource
+    : undefined
+  return JSON.stringify({
+    // docs/remote-store-contract.md: the key is also recorded with the row,
+    // so a retry can find what an earlier, cut attempt stored.
+    ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+    statement: e.statement,
+    scope:     engram.scope,
+    domain:    e.domain,
+    type:      e.type,
+    ...(scope_source != null ? { scope_source } : {}),
+    ...(Array.isArray(e.tags) && e.tags.length > 0 ? { tags: e.tags } : {}),
+    ...(e.pinned !== undefined            ? { pinned: e.pinned }             : {}),
+    ...(e.rationale != null               ? { rationale: e.rationale }       : {}),
+    ...(e.commitment !== undefined        ? { commitment: e.commitment }     : {}),
+    ...(valid_from != null                ? { valid_from }                   : {}),
+    ...(valid_until != null               ? { valid_until }                  : {}),
+    ...(Array.isArray(supersedes) && supersedes.length > 0 ? { supersedes } : {}),
+    ...(e.locked_reason != null           ? { locked_reason: e.locked_reason } : {}),
+    // Provenance rides the wire when present (e.g. a rescoped copy carries
+    // "rescoped from <original id>" in `source`). Additive — servers that
+    // don't model `source` ignore the field, and it is omitted when unset.
+    ...(e.source != null                  ? { source: e.source }             : {}),
+    // Carry provenance records so the receiving store can answer
+    // origin/chain/licence questions. Omitted when unset.
+    ...(e.provenance != null              ? { provenance: e.provenance }     : {}),
+    // The conditions a measurement was taken under, the material that
+    // supports it, and its worked example. `measured_under` matters most: a
+    // measured claim carries what makes it true (hardware, dataset, source,
+    // date); without it, a result that held on one machine arrives at a
+    // teammate as an unconditional fact.
+    ...(e.measured_under != null          ? { measured_under: e.measured_under } : {}),
+    ...(Array.isArray(e.knowledge_anchors) && e.knowledge_anchors.length > 0
+      ? { knowledge_anchors: e.knowledge_anchors } : {}),
+    ...(e.dual_coding != null             ? { dual_coding: e.dual_coding }   : {}),
+    // Who is answerable for the claim, and what kind of claim it is, so the
+    // receiving side can tell a person's statement from a model's inference
+    // (`inject.ts` marks `claim_class: 'inferred'` at layers 1 and 2).
+    //
+    // `license` needs no line here: it lands in `provenance.license`, and
+    // `provenance` is already above.
+    ...(e.attribution != null             ? { attribution: e.attribution }   : {}),
+    ...(e.claim_class != null             ? { claim_class: e.claim_class }   : {}),
+  })
 }
 
 /**
@@ -477,7 +688,11 @@ export class RemoteStore {
     private readonly url: string,    // e.g. https://plur.example.com/sse — but we hit /api/v1
     private readonly token: string,
     private readonly scope: string,  // narrow listing on the server side
-    private readonly opts: { ttlMs?: number; tokenEnv?: string } = {},
+    private readonly opts: {
+      ttlMs?: number; tokenEnv?: string
+      /** Is this one of the scopes configured for the token? Asked about a row fetched by id. Absent: any. */
+      acceptsScope?: (scope: string) => boolean
+    } = {},
   ) {}
 
   /** The configured endpoint url — the key the per-host health state uses
@@ -508,16 +723,19 @@ export class RemoteStore {
    * body to read after the timer has been cleared. Callers branch on
    * `ok`/`status`; the payload is already here.
    */
-  private readBounded = async (res: Response): Promise<BoundedResponse> => {
+  private readBounded = (res: Response): Promise<BoundedResponse> => this.readBody(res, MAX_REMOTE_STORE_RESPONSE_BYTES)
+  private readBoundedPage = (res: Response): Promise<BoundedResponse> => this.readBody(res, MAX_REMOTE_PAGE_BYTES)
+
+  private async readBody(res: Response, cap: number): Promise<BoundedResponse> {
     // 2xx carries the payload; anything else carries an error body that gets
     // sanitised before it can reach a log line or an exception message.
     // security audit 2026-11-06: the caller's token is redacted from every error body, before truncation
     if (!res.ok) {
       const text = await readBodyCapped(res, MAX_REMOTE_STORE_RESPONSE_BYTES).catch(() => '')
-      return { ok: false, status: res.status, text: sanitiseResponseBody(redactToken(text ?? '(error body too large)', this.token)) }
+      return { ok: false, status: res.status, text: sanitiseResponseBody(redactToken(text ?? '(error body too large)', this.token)), ...errorBodyFields(text) }
     }
-    const body = await readJsonCapped(res, MAX_REMOTE_STORE_RESPONSE_BYTES).catch(() => ({ json: undefined }))
-    if (body === null) throw new Error(`remote response from ${safeOrigin(res.url || 'remote')} is too large (over ${MAX_REMOTE_STORE_RESPONSE_BYTES} bytes); refused`)
+    const body = await readJsonCapped(res, cap).catch(() => ({ json: undefined }))
+    if (body === null) throw new Error(`remote response from ${safeOrigin(res.url || 'remote')} is too large (over ${cap} bytes); refused`)
     return { ok: true, status: res.status, json: body.json }
   }
 
@@ -556,8 +774,10 @@ export class RemoteStore {
     try {
       let res: Response
       try {
-        res = await fetch(url, { ...init, signal: ctrl.signal })
+        res = await authenticatedFetch(url, { ...init, signal: ctrl.signal })
       } catch (err) {
+        // The address or key on this machine has to change: no news about the host.
+        if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError) throw err
         // A cut at the CALLER's budget says nothing about the host.
         if (callerSignal?.aborted) throw new RemoteAbortedError(url)
         // fetch only throws on network-level failures (and our abort) — an HTTP
@@ -618,31 +838,8 @@ export class RemoteStore {
       return null
     }
     const parsed = { data: salvaged.data }
-    // The server stores the validity window FLAT in row data
-    // (valid_from / valid_until), while every local consumer
-    // reads the nested `temporal` block (inject's expiry gate, decay). Map
-    // flat → nested on ingest so remote validity windows actually drive local
-    // expiry. Nested values win; only well-typed strings are mapped.
     const out = parsed.data as Record<string, unknown>
-    const nested = out.temporal && typeof out.temporal === 'object'
-      ? out.temporal as Record<string, unknown>
-      : {}
-    const flatFrom  = typeof out.valid_from  === 'string' ? out.valid_from  : undefined
-    const flatUntil = typeof out.valid_until === 'string' ? out.valid_until : undefined
-    const mapFrom  = flatFrom  !== undefined && typeof nested.valid_from  !== 'string'
-    const mapUntil = flatUntil !== undefined && typeof nested.valid_until !== 'string'
-    if (mapFrom || mapUntil) {
-      out.temporal = {
-        ...nested,
-        // `temporal.learned_at` is required by the schema — prefer what the
-        // row carries, then the row's created_at, then "now" as a last resort.
-        learned_at: typeof nested.learned_at === 'string' ? nested.learned_at
-          : typeof raw.created_at === 'string' ? raw.created_at
-          : new Date().toISOString(),
-        ...(mapFrom  ? { valid_from: flatFrom }   : {}),
-        ...(mapUntil ? { valid_until: flatUntil } : {}),
-      }
-    }
+    nestValidity(out, raw.created_at)
     // Rows stored without `tags` or `activation` get what a local engram gets
     // by default: inject walks `tags` and recall reads `activation`, so one
     // such row would otherwise fail session start, inject and recall for
@@ -657,6 +854,15 @@ export class RemoteStore {
       }
     }
     return out as unknown as Engram
+  }
+
+  /** One row the server sent for `id`: usable, that row, and of a scope this token is configured for; else null. */
+  private rowFor(id: string, raw: unknown): Engram | null {
+    const row = this.reshape(raw as { id?: unknown; scope?: unknown; status?: unknown; data?: unknown })
+    if (!row || row.id !== id) return null
+    if (row.scope === 'global' || !this.opts.acceptsScope || this.opts.acceptsScope(row.scope)) return row
+    logger.warning(outOfScopeMessage(this.url, 1))
+    return null
   }
 
   private headers(extra: Record<string, string> = {}): Record<string, string> {
@@ -694,15 +900,15 @@ export class RemoteStore {
    * scope set plus `scopes_status`, `scope_metadata_status`, `gitlab_host`,
    * `project_paths` and `key_expires_at`, validated at this trust boundary.
    * Scope-independent (keyed on the token alone).
-   * Throws {@link RemoteHttpError} on non-2xx; keeps the `Remote /me failed: <status>`
-   * message so callers' `/\b40[13]\b/` auth-expired checks still match.
+   * Throws {@link RemoteHttpError} on non-2xx; callers classify it by status.
    */
   async me(signal?: AbortSignal): Promise<MeResponse> {
     const r = await this.fetchBounded(`${this.apiBase}/me`, { headers: this.headers() }, this.readBounded, signal)
     if (!r.ok) {
-      let code: 'scope_lookup_failed' | undefined
-      try { if (r.status === 503 && JSON.parse(r.text ?? '').error === 'scope_lookup_failed') code = 'scope_lookup_failed' } catch { /* generic errors are not authentication evidence */ }
-      throw new RemoteHttpError(r.status, `Remote /me failed: ${r.status} ${r.text}`, code)
+      // The status only: a body can repeat part of the key, which no redaction finds (#1288).
+      // Only a 503 with this code is evidence that the key was accepted.
+      const code = r.code === 'scope_lookup_failed' && r.status !== 503 ? undefined : r.code
+      throw new RemoteHttpError(r.status, `Remote /me failed: ${r.status}`, code)
     }
     // A 200 whose JSON body is not an object (a string, number, array or null) is
     // read as an older server that sent no fields — never a TypeError from `in`.
@@ -716,6 +922,7 @@ export class RemoteStore {
       ? (body['capabilities'] as unknown[]).filter((c): c is string => typeof c === 'string' && /^[\w.:-]{1,64}$/.test(c))
       : []
     CAPABILITY_CACHE.set(this.capabilityKey(), Promise.resolve(capabilities))
+    KNOWN_CAPABILITIES.set(this.capabilityKey(), capabilities)
     const rawScopes = body['scopes']
     const scopes = Array.isArray(rawScopes)
       // Validate every /me scope to a safe grammar at the trust boundary:
@@ -851,6 +1058,7 @@ export class RemoteStore {
       try {
         // Page through results — the server caps at 200/page.
         const all: Engram[] = []
+        let outOfScope = 0
         let offset = 0
         const limit = 200
         const maxPages = 50  // hard cap to avoid runaway loops
@@ -868,8 +1076,12 @@ export class RemoteStore {
           try {
             let r: Response
             try {
-              r = await fetch(u, { headers: this.headers(), signal: ctrl.signal })
+              r = await authenticatedFetch(u, { headers: this.headers(), signal: ctrl.signal })
             } catch (err) {
+              if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError) {
+                logger.warning(`[plur:remote-store] ${this.scope}: ${err.message}`)
+                break
+              }
               // Network-level failure (fetch only throws on those + our abort):
               // mark the host so sibling stores skip their own timeouts.
               markRemoteHostDown(this.url)
@@ -929,7 +1141,8 @@ export class RemoteStore {
             // — the engram contents live in row.data. Reshape + validate; drop malformed.
             for (const row of rows) {
               const e = row && typeof row === 'object' ? this.reshape(row) : null
-              if (e) all.push(e)
+              if (e && e.scope !== 'global' && !isScopeWithin(e.scope, this.scope)) outOfScope++
+              else if (e) all.push(e)
             }
             const total = typeof page.total_count === 'number' ? page.total_count : Infinity
             if (all.length >= total || rows.length < limit) {
@@ -941,6 +1154,7 @@ export class RemoteStore {
             clearTimeout(t)
           }
         }
+        if (outOfScope > 0) logger.warning(outOfScopeMessage(this.url, outOfScope))
         if (paginationComplete) {
           this.cache = { ts: Date.now(), engrams: all }
           return all
@@ -958,6 +1172,35 @@ export class RemoteStore {
       }
     })()
     return this.inFlight
+  }
+
+  /**
+   * Which of these writes does the server hold? `ours` are the rows that carry
+   * one of the keys: only a key shows that a row is this client's. A row without
+   * any key but with the same text is `maybe`: it can be a teammate's. Throws
+   * when the whole scope could not be read: "could not look" is not "not there".
+   */
+  async findWrites(writes: ReadonlyArray<{ key: string; text: string }>): Promise<{ ours: string[]; maybe: string[] }> {
+    const keys = new Set(writes.map(w => w.key)), texts = new Set(writes.map(w => w.text))
+    const ours: string[] = [], maybe: string[] = []
+    const limit = 200
+    for (let offset = 0; ;) {
+      const r = await this.fetchBounded(`${this.apiBase}/engrams?scope=${encodeURIComponent(this.scope)}&limit=${limit}&offset=${offset}`, { headers: this.headers() }, this.readBoundedPage)
+      if (!r.ok) throw new RemoteHttpError(r.status, `Remote look-up failed: ${r.status} ${r.text}`, r.code)
+      const { rows, total_count } = (isPlainObject(r.json) ? r.json : {}) as { rows?: unknown; total_count?: unknown }
+      if (!Array.isArray(rows)) throw new RemoteProtocolError('Remote look-up: the server sent no list')
+      for (const row of rows) {
+        if (!isPlainObject(row) || !isServerId(row.id)) continue
+        const data = isPlainObject(row.data) ? row.data : {}
+        if (typeof data.idempotency_key === 'string') {
+          if (keys.has(data.idempotency_key)) ours.push(row.id)
+        } else if (row.status !== 'retired' && typeof data.statement === 'string'
+          && texts.has(createHash('sha256').update(data.statement).digest('hex'))) maybe.push(row.id)
+      }
+      offset += rows.length
+      if (typeof total_count === 'number' ? offset >= total_count : rows.length < limit) return { ours, maybe }
+      if (rows.length === 0) throw new RemoteProtocolError(`Remote look-up: the list ended after ${offset} of ${String(total_count)} rows`)
+    }
   }
 
   /**
@@ -985,79 +1228,19 @@ export class RemoteStore {
    */
   async appendAndGetServerId(
     engram: Engram,
-    opts?: { signal?: AbortSignal; idempotencyKey?: string },
-  ): Promise<{ id: string; review_required?: true; deduplicated?: true }> {
-    // Transmit the full engram, not just the core four, so pins, validity
-    // windows, supersedes etc. round-trip. Optional fields are included only
-    // when set, so older servers that ignore unknown keys see no change.
-    const e = engram as any
-    // Canonical engrams carry the validity window nested under `temporal`
-    // (temporal.valid_from / temporal.valid_until) and supersession
-    // under `relations.supersedes` — the wire contract
-    // (POST /api/v1/engrams) takes them as FLAT top-level
-    // keys, so flatten here. Top-level reads are kept as a fallback for
-    // non-canonical shapes; they are always undefined on production engrams.
-    const valid_from  = e.temporal?.valid_from  ?? e.valid_from
-    const valid_until = e.temporal?.valid_until ?? e.valid_until
-    const supersedes  = Array.isArray(e.relations?.supersedes) && e.relations.supersedes.length > 0
-      ? e.relations.supersedes
-      : e.supersedes
-    // Who chose the scope. Stamped by learnRouted on the shape that crosses
-    // the wire; `structured_data` itself is not transmitted, so without this
-    // the server could not tell a scope the user typed from one the router
-    // picked out of `covers`. Omitted when absent rather than claiming
-    // `explicit` it cannot vouch for.
-    //
-    // `structured_data` is caller-settable on update, so the value is checked
-    // against the four `ScopeSource` values rather than trusted: anything else
-    // is omitted.
-    const rawScopeSource: unknown = e.structured_data?._scopeSource
-    const scope_source = typeof rawScopeSource === 'string' && SCOPE_SOURCES.has(rawScopeSource)
-      ? rawScopeSource
-      : undefined
+    /** `body`: the body already built for this key; sent as it is. */
+    opts?: { signal?: AbortSignal; idempotencyKey?: string; body?: string },
+  ): Promise<{ id: string; review_required?: true; deduplicated?: true; by_key?: true }> {
+    // The last gate before the wire: an engram that says `private` is never
+    // POSTed. Every caller already keeps such a row back (learn, learnRouted,
+    // upload, rescope, the outbox flush) or removes the mark on the user's
+    // explicit say-so; this holds if one of them is changed or a new caller
+    // forgets. Thrown before any request is built.
+    assertMaySend(engram, this.scope)
+    const draft = (engram as { commitment?: unknown }).commitment === 'draft' || (opts?.body !== undefined && JSON.parse(opts.body).commitment === 'draft')
+    if (draft && staysHere({ commitment: 'draft' }, await this.hasCapability(DRAFT_CAPABILITY))) throw new DraftNotAcceptedError(engram.id, this.url)
     const idempotencyKey = opts?.idempotencyKey
-    const body = JSON.stringify({
-      // docs/remote-store-contract.md: the key is also recorded with the row,
-      // so a retry can find what an earlier, cut attempt stored.
-      ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
-      statement: e.statement,
-      scope:     engram.scope,
-      domain:    e.domain,
-      type:      e.type,
-      ...(scope_source != null ? { scope_source } : {}),
-      ...(Array.isArray(e.tags) && e.tags.length > 0 ? { tags: e.tags } : {}),
-      ...(e.pinned !== undefined            ? { pinned: e.pinned }             : {}),
-      ...(e.rationale != null               ? { rationale: e.rationale }       : {}),
-      ...(e.commitment !== undefined        ? { commitment: e.commitment }     : {}),
-      ...(valid_from != null                ? { valid_from }                   : {}),
-      ...(valid_until != null               ? { valid_until }                  : {}),
-      ...(Array.isArray(supersedes) && supersedes.length > 0 ? { supersedes } : {}),
-      ...(e.locked_reason != null           ? { locked_reason: e.locked_reason } : {}),
-      // Provenance rides the wire when present (e.g. a rescoped copy carries
-      // "rescoped from <original id>" in `source`). Additive — servers that
-      // don't model `source` ignore the field, and it is omitted when unset.
-      ...(e.source != null                  ? { source: e.source }             : {}),
-      // Carry provenance records so the receiving store can answer
-      // origin/chain/licence questions. Omitted when unset.
-      ...(e.provenance != null              ? { provenance: e.provenance }     : {}),
-      // The conditions a measurement was taken under, the material that
-      // supports it, and its worked example. `measured_under` matters most: a
-      // measured claim carries what makes it true (hardware, dataset, source,
-      // date); without it, a result that held on one machine arrives at a
-      // teammate as an unconditional fact.
-      ...(e.measured_under != null          ? { measured_under: e.measured_under } : {}),
-      ...(Array.isArray(e.knowledge_anchors) && e.knowledge_anchors.length > 0
-        ? { knowledge_anchors: e.knowledge_anchors } : {}),
-      ...(e.dual_coding != null             ? { dual_coding: e.dual_coding }   : {}),
-      // Who is answerable for the claim, and what kind of claim it is, so the
-      // receiving side can tell a person's statement from a model's inference
-      // (`inject.ts` marks `claim_class: 'inferred'` at layers 1 and 2).
-      //
-      // `license` needs no line here: it lands in `provenance.license`, and
-      // `provenance` is already above.
-      ...(e.attribution != null             ? { attribution: e.attribution }   : {}),
-      ...(e.claim_class != null             ? { claim_class: e.claim_class }   : {}),
-    })
+    const body = opts?.body ?? buildWireBody(engram, idempotencyKey)
     const r = await this.fetchBounded(`${this.apiBase}/engrams`, {
       method: 'POST',
       // Unique per LOGICAL write and stable across that write's retries — a
@@ -1071,16 +1254,21 @@ export class RemoteStore {
       }),
       body,
     }, this.readBounded, opts?.signal)
-    if (!r.ok) throw new RemoteHttpError(r.status, `Remote store append failed: ${r.status} ${r.text}`)
+    // The key was used before, and the server names what it stored under it.
+    if (r.status === 409 && idempotencyKey && r.errorId) {
+      this.cache = null
+      return { id: r.errorId, deduplicated: true, by_key: true }
+    }
+    if (!r.ok) throw new RemoteHttpError(r.status, `Remote store append failed: ${r.status} ${r.text}`, r.code)
     const data = (r.json ?? {}) as { id?: unknown; review_required?: unknown; deduplicated?: unknown }
     // Validate the server-assigned id's SHAPE, not just truthiness. It
     // becomes this engram's id (cached, rendered, used as a key), so a non-string,
     // empty, over-long, or control-char-bearing id from a buggy/hostile endpoint
     // must be rejected rather than trusted.
     const id = data.id
-    if (typeof id !== 'string' || id.length === 0 || id.length > 128 || !/^[\w:./-]+$/.test(id)) {
+    if (!isServerId(id)) {
       const shown = typeof id === 'string' ? `"${id.slice(0, 64).replace(/[^\w:./-]/g, '?')}"` : typeof id
-      throw new Error(`Remote store append: server returned an invalid id (${shown})`)
+      throw new RemoteProtocolError(`Remote store append: server returned an invalid id (${shown})`)
     }
     // Optimistic cache insert: the POST succeeded so the server
     // has the engram. Insert with the server-assigned id so the very next
@@ -1118,7 +1306,7 @@ export class RemoteStore {
       if (!r.ok) return null
       // An unparseable 2xx body arrives as `undefined` rather than throwing.
       if (r.json === undefined) return null
-      return this.reshape(r.json as any)
+      return this.rowFor(id, r.json)
     } catch {
       return null
     }
@@ -1185,8 +1373,7 @@ export class RemoteStore {
     if (!r.ok) return 'unknown'
     const row = r.json ?? null
     if (row === null) return 'unknown'
-    return this.reshape(row as { id?: unknown; scope?: unknown; status?: unknown; data?: unknown })
-      ? 'owned' : 'absent'
+    return this.rowFor(id, row) ? 'owned' : 'absent'
   }
 
   /**
@@ -1203,7 +1390,7 @@ export class RemoteStore {
     }, this.readBounded)
     if (r.ok) { this.cache = null; return 'removed' }
     if (r.status === 404 || r.status === 410) return 'absent'
-    throw new Error(`Remote delete failed: ${r.status} ${r.text}`)
+    throw new RemoteHttpError(r.status, `Remote delete failed: ${r.status} ${r.text}`)
   }
 
   /** Remove → DELETE /api/v1/engrams/:id (server soft-retires). */
@@ -1261,6 +1448,11 @@ export class RemoteStore {
     return (await pending).includes(name)
   }
 
+  /** {@link hasCapability} from what is already known; no request. */
+  knownCapability(name: string): boolean {
+    return KNOWN_CAPABILITIES.get(this.capabilityKey())?.includes(name) === true
+  }
+
   async count(filter?: { status?: string }): Promise<number> {
     // Cheap-ish: load (cached) and filter client-side.
     const all = await this.load()
@@ -1275,8 +1467,18 @@ export class RemoteStore {
    *
    * RemoteStore-specific — no file-backed counterpart; requires server support.
    * Used by setPinned, promote, reportFailure for remote routing.
+   * `structured_data` is left out, as in append: it holds PLUR's bookkeeping
+   * and extension slots, which stay on this machine.
+   *
+   * @param row the local row the text comes from. Text of a private row, or of
+   *   one read from a file store, is refused before any request.
    */
-  async patch(id: string, updates: Partial<Engram>): Promise<Engram | null> {
+  async patch(id: string, changes: Partial<Engram>, row?: Engram): Promise<Engram | null> {
+    const { structured_data: _local, ...updates } = changes
+    if (Object.entries(updates).some(([k, v]) => v !== undefined && !PATCH_STATE_FIELDS.has(k))) {
+      assertMaySend({ ...updates, id }, this.scope)
+      if (row) assertMaySend(row, this.scope)
+    }
     const r = await this.fetchBounded(`${this.apiBase}/engrams/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: this.headers({ 'Content-Type': 'application/json' }),
@@ -1291,7 +1493,7 @@ export class RemoteStore {
     // Server returns {engram: {id, scope, status, data: {...}, ...}}; reshape
     // to top-level Engram (same as load() does for rows[]).
     const body = (r.json ?? null) as { engram?: { id: string; scope: string; status: string; data?: any } } | null
-    const reshaped = body?.engram ? this.reshape(body.engram) : null
+    const reshaped = body?.engram ? this.rowFor(id, body.engram) : null
     if (reshaped) return reshaped
     // 2xx but the echoed row was missing or failed validation. Returning
     // null here would be indistinguishable from the 404 above — callers would

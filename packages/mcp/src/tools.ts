@@ -1,14 +1,16 @@
-import { existsSync, unlinkSync } from 'fs'
-import { join, dirname, resolve } from 'path'
-import { homedir } from 'os'
-import { Plur, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, markProfileDirty, selectModelForOperation, readHistoryForEngram, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig } from '@plur-ai/core'
+import { unlinkSync } from 'fs'
+import { join, dirname } from 'path'
+import { Plur, embed, suppressionProblem, semanticSearchNotice, semanticSearchProblem, describeHeldClaims, PLUR_PACKAGE, UPDATE_COMMAND, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, selectModelForOperation, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, parseReaders, serveMarkFields, serveMarks, serveMarkText, plurRoot, findCheckpoint, linkedSessionKeys, describeLeftovers, PACK_TRUST_NOTE, perSaveRecordsProblem } from '@plur-ai/core'
 import { folderMapAdvice } from './folder-map-advice.js'
 import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from './session-start-budget.js'
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
 import { RemoteOnlyWriteError, remoteOnlySessionLine, remoteOnlyUnservedNotice, WARM_REMOTE_RECALL_TIMEOUT_MS } from '@plur-ai/core'
-import { PinDeniedError, pinRequestOf } from '@plur-ai/core'
+import { namedStore, PinDeniedError, pinRequestOf, WriteRefusedError } from '@plur-ai/core'
+import { ExtensionRefusedError, heldBy } from '@plur-ai/core'
+import { changeWarnings, learnContextContent, refusalError } from '@plur-ai/core'
 import { enterpriseRecoveryHint } from '@plur-ai/core'
 import { emitCheckpoint, signWithActorKey, keysDirFor } from '@plur-ai/core'
+import { escapedText, plurCommand, trustCommand, SCOPE_GRAMMAR } from '@plur-ai/core'
 import { anchorManifest, notaryClaim, EXPERIMENTAL_NOTE } from '@plur-ai/gateway'
 import { makeHttpLlm, llmFromEnv } from '@plur-ai/gateway/harness'
 import { recordTelemetry } from './telemetry.js'
@@ -124,6 +126,13 @@ function attachRemoteStoreDegradation(response: Record<string, unknown>, plur: P
     : line
 }
 
+/** The `visibility` input of the tools that save through plur_learn's path; plur_learn itself explains it in full. */
+const VISIBILITY_INPUT = {
+  type: 'string',
+  enum: ['private', 'public', 'template'],
+  description: 'As on plur_learn. An explicit "private" keeps the memory on this machine, also in a team scope; omitted, a team-scope memory goes to the team store. "public" only when the user said it may be shared.',
+}
+
 /** Most ids plur_get takes in one call. */
 const GET_MAX_IDS = 50
 
@@ -136,6 +145,17 @@ const GET_MAX_IDS = 50
 /** The session-end upload outlived its 20 s budget; the upload itself is not cancelled. */
 class AnchorTimeout extends Error {
   constructor() { super('the gateway did not answer within 20 s') }
+}
+
+/**
+ * Record what a lookup returned for the session manifest: after the reply, and
+ * only when a session resolves. See {@link recallHandler}.
+ */
+function recordLookup(plur: Plur, args: Record<string, unknown>, ids: string[], query: string): void {
+  try {
+    const record = { session_id: _resolveInjectionSession(args), ids, query }
+    setImmediate(() => { try { plur.recordRecall(record) } catch { /* best-effort */ } })
+  } catch { /* best-effort */ }
 }
 
 /**
@@ -157,12 +177,33 @@ const recallHandler: ToolDefinition['handler'] = async (args, plur) => {
       ids,
       query: String(args.query ?? ''),
       source: ((args.mode as string | undefined) === 'keyword' ? 'recall' : 'recall_hybrid') as 'recall' | 'recall_hybrid',
+      injection_id: (result as { injection_id?: string }).injection_id,
     }
     setImmediate(() => {
       try { plur.recordRecall(record) } catch { /* recording what was returned must never fail the recall */ }
     })
   } catch { /* recording what was returned must never fail the recall */ }
   return result
+}
+
+/** What a caller tells extensions. Passed to them as given; PLUR neither reads nor stores it. */
+const HINTS_INPUT = { type: 'object', description: 'Values for installed extensions, passed to them as given (e.g. { "shape": "lookup" }). PLUR itself ignores them.' }
+const hintsOf = (args: Record<string, unknown>): { hints?: Record<string, unknown> } =>
+  args.hints !== null && typeof args.hints === 'object' && !Array.isArray(args.hints) ? { hints: args.hints as Record<string, unknown> } : {}
+
+/** The id a later rating can name, and what extensions returned and did. */
+function extensionFields(r: { injection_id?: string; extensions?: unknown }): Record<string, unknown> {
+  return { ...(r.injection_id ? { injection_id: r.injection_id } : {}), ...(r.extensions ? { extensions: r.extensions } : {}) }
+}
+
+/** What a save says when an extension held it, and what extensions returned. */
+function saveExtensionFields(engram: object, plur: Plur): Record<string, unknown> {
+  const held = heldBy(engram)
+  const extensions = plur.extensionsOf(engram)
+  return {
+    ...(extensions ? { extensions } : {}),
+    ...(held ? { held_by: held, warning: `The extension "${held}" holds this for review: it is saved as a draft and is not loaded automatically. Tell the user it is waiting for them.` } : {}),
+  }
 }
 
 const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
@@ -178,8 +219,11 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
       scope: args.scope as string | undefined,
       domain: args.domain as string | undefined,
       limit: args.limit as number | undefined,
+      include_replaced: args.include_replaced === true,
       remote_timeout_ms: 2000, // MCP recall remote budget
       deadline_at,
+      session_id: _resolveInjectionSession(args),
+      ...hintsOf(args),
       // The session default scope (including mid-session plur_session_scope
       // changes) establishes the remote dialing org context when no explicit
       // scope filter is passed. Same rule as writes: not exactly one open
@@ -192,8 +236,8 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
     const results = kwMeta.engrams
     const response: Record<string, unknown> = {
       results: results.map(e => {
-        const supersededBy = e.relations?.superseded_by
-        const annotation = supersededBy?.length ? ` [superseded by ${supersededBy.join(', ')}]` : ''
+        // Waiting for review, replaced by: said in the text the agent reads and as fields.
+        const annotation = serveMarkText(e)
         const raw = e as any
         // Surface measured_under so callers can see the measurement context.
         const measuredUnder: Record<string, string> | undefined = raw.measured_under
@@ -223,9 +267,11 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
           // stays fixed.
           content_hash: (e as { content_hash?: string }).content_hash,
           ...(measuredUnder ? { measured_under: measuredUnder } : {}),
+          ...serveMarkFields(e),
         }
       }),
       count: results.length,
+      ...extensionFields(kwMeta),
       mode: 'keyword',
     }
     attachRemoteStoreDegradation(response, plur)
@@ -244,8 +290,11 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
     scope: args.scope as string | undefined,
     domain: args.domain as string | undefined,
     limit: fetchLimit,
+    include_replaced: args.include_replaced === true,
     remote_timeout_ms: 2000, // MCP recall remote budget
     deadline_at,
+    session_id: _resolveInjectionSession(args),
+    ...hintsOf(args),
     // The session default scope (including mid-session plur_session_scope
     // changes) establishes the remote dialing org context when no explicit
     // scope filter is passed. Same rule as writes, and the same workspace
@@ -278,8 +327,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
   const response: Record<string, unknown> = {
     results: boundedResults.map(e => {
       const raw = e as any
-      const supersededBy = (e as any).relations?.superseded_by
-      const annotation = supersededBy?.length ? ` [superseded by ${supersededBy.join(', ')}]` : ''
+      const annotation = serveMarkText(e)
       // Surface measured_under so callers can see the measurement context.
       const measuredUnder: Record<string, string> | undefined = raw.measured_under
       const measuredAnnotation = measuredUnder
@@ -299,6 +347,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
         // formatter. Both shapes carry it or an agent gets it only sometimes.
         content_hash: raw.content_hash,
         ...(measuredUnder ? { measured_under: measuredUnder } : {}),
+        ...serveMarkFields(e),
       }
       if (includeEpisodes && raw.episode_ids?.length > 0) {
         const episodes = plur.timeline({ search: '' })
@@ -309,6 +358,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
       return base
     }),
     count: boundedResults.length,
+    ...extensionFields(meta),
     truncated,
     mode: meta.mode,
   }
@@ -595,23 +645,6 @@ const PLUR_GUIDE = `## PLUR Quick Start
 - **plur_recall** — search engrams by topic (default: hybrid BM25 + embeddings; use mode:"keyword" for BM25-only)
 - **plur_forget** — retire an outdated engram`
 
-/**
- * Strip XML parameter-envelope artifacts from a statement string.
- * When an LLM generates tool calls in the XML format, the raw statement
- * value sometimes contains the closing tag followed by the full duplicated body:
- *   "clean text</statement>\n\n<parameter name="statement">clean text..."
- * Truncate at whichever marker appears first.
- */
-function sanitizeStatement(raw: string): string {
-  const markers = ['</statement>', '<parameter name=']
-  let cut = raw.length
-  for (const m of markers) {
-    const pos = raw.indexOf(m)
-    if (pos !== -1 && pos < cut) cut = pos
-  }
-  return raw.slice(0, cut).trimEnd()
-}
-
 // Exported so the server dispatch loop can tick it once per tool call.
 /**
  * Composition feedback on a written engram.
@@ -658,7 +691,7 @@ export const mcpCanary = new CapabilityCanary({ threshold: 10 })
 mcpCanary.expect({
   id: 'session_start_hook',
   description: 'Automatic memory injection via hooks',
-  fix: 'Run: npx @plur-ai/mcp init',
+  fix: 'Run: npx @plur-ai/plur init',
 })
 mcpCanary.expect({
   id: 'learn_activity',
@@ -783,7 +816,7 @@ function learnDecision(engram: { id: string; write_count?: number }, plur?: { re
   | { decision: 'ADD' }
   | { decision: 'NOOP'; existing_id: string }
   | { decision: 'REINFORCE'; existing_id: string; reinforced: { existing_statement: string; swallowed: string } } {
-  // Overhaul D8: an exact normalised restatement that reinforced the engram
+  // An exact normalised restatement that reinforced the engram
   // it matched. The reply carries both texts so the caller sees what was
   // swallowed and what it was folded into.
   const r = plur?.reinforcementOf?.(engram)
@@ -792,7 +825,7 @@ function learnDecision(engram: { id: string; write_count?: number }, plur?: { re
 }
 
 /**
- * Write-time reinforcement default for MCP writes (overhaul D8). The ONE
+ * Write-time reinforcement default for MCP writes. The ONE
  * place the MCP default lives: plur_learn and plur_learn_batch pass it as
  * `reinforce_exact_default`, which applies only when config.yaml has no
  * `learn.reinforce_exact`. Core's own default stays off. The release default
@@ -801,7 +834,7 @@ function learnDecision(engram: { id: string; write_count?: number }, plur?: { re
 export const MCP_REINFORCE_EXACT_DEFAULT = true
 
 /**
- * Overhaul D2: what an agent's pin turned into. MCP tools write as `agent`;
+ * What an agent's pin turned into. MCP tools write as `agent`;
  * with `pinning.agents: request` the engram is stored unpinned and carries a
  * pin request, and the reply must say so — an agent told nothing would report
  * a pin that does not exist, or retry it.
@@ -851,37 +884,12 @@ function _estimatePinnedCost(
 }
 
 /**
- * One argument of a command printed for the user or the agent to run, or null
- * when it cannot be quoted safely (the same rule as the folder question).
- * POSIX: single quotes. Windows: double quotes, which PowerShell and cmd still
- * expand for $, backtick, %, ! and the curly double quotes, so a path holding
- * one gets no command. A line break, bidi or zero-width character never gets
- * one.
+ * The trust command the warning names: core's, built with core's one shell
+ * module. The server checks `<its store root>/trust.yaml`, so a store that is
+ * not the default one is named with `--path`. Re-exported for this package's
+ * callers and tests.
  */
-function _shellWord(s: string, platform: NodeJS.Platform = process.platform): string | null {
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(s)) return null
-  if (/^[A-Za-z0-9_@+=:,./~-]+$/.test(s)) return s
-  if (platform === 'win32') {
-    if (/[$`%!"\u201c\u201d\u201e]/.test(s) || s.endsWith('\\')) return null
-    return `"${s}"`
-  }
-  return `'${s.replace(/'/g, `'\\''`)}'`
-}
-
-/**
- * The trust command the warning names. The server checks
- * `<its store root>/trust.yaml`; a bare `plur trust <dir>` writes the store the
- * user's SHELL resolves (`PLUR_PATH` or `~/.plur`), which is not this one when
- * the MCP config gives the server its own `PLUR_PATH`. A non-default store is
- * therefore named with `--path`.
- */
-export function trustCommand(dir: string | null, storageRoot?: string, platform: NodeJS.Platform = process.platform): string | null {
-  const target = dir === null ? '<dir>' : _shellWord(dir, platform)
-  if (target === null) return null
-  if (!storageRoot || resolve(storageRoot) === resolve(join(homedir(), '.plur'))) return `plur trust ${target}`
-  const store = _shellWord(resolve(storageRoot), platform)
-  return store === null ? null : `plur --path ${store} trust ${target}`
-}
+export { trustCommand }
 
 /** plur_status's `folder_map` field: present only when the map is broken. */
 function folderMapStatus(root: string): { folder_map?: Record<string, unknown> } {
@@ -912,12 +920,7 @@ function folderMapStatus(root: string): { folder_map?: Record<string, unknown> }
  * be quoted safely.
  */
 export function folderOnCommand(entry: string, storageRoot?: string, platform: NodeJS.Platform = process.platform): string | null {
-  if (_UNSAFE_PATH_CHARS.test(entry)) return null
-  const target = _shellWord(entry, platform)
-  if (target === null) return null
-  if (!storageRoot || resolve(storageRoot) === resolve(join(homedir(), '.plur'))) return `plur folders set ${target} --on`
-  const store = _shellWord(resolve(storageRoot), platform)
-  return store === null ? null : `plur --path ${store} folders set ${target} --on`
+  return plurCommand(['folders', 'set', entry, '--on'], { platform, ...(storageRoot ? { store: storageRoot } : {}) })
 }
 
 /**
@@ -930,15 +933,12 @@ export function redactStoreErrors(errors: Record<string, string>): Record<string
   return Object.fromEntries(Object.entries(errors).map(([k, v]) => [k, String(v).split('\n', 1)[0].slice(0, 300)]))
 }
 
-/** Same grammar as the folder question's (core folder-ask.ts): bounded, no spaces or controls. */
-const UNTRUSTED_SCOPE_GRAMMAR = /^(?:global|[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._@/:-]{0,199})$/
+/** The scope grammar is core's (shell.ts). The domain one matches the folder question's (core folder-ask.ts): bounded, no spaces or controls. */
+const UNTRUSTED_SCOPE_GRAMMAR = SCOPE_GRAMMAR
 const UNTRUSTED_DOMAIN_GRAMMAR = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/
-/** Characters that break a line, reorder text or hide in a path printed to the model. */
-const _UNSAFE_PATH_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/
-/** JSON-quote untrusted text and escape what JSON.stringify leaves raw (line separators, bidi, zero-width). */
+/** Untrusted text as quoted data: core's escapedText, cut at 1024 characters. */
 function _escapedText(s: string): string {
-  return JSON.stringify(s.length > 1024 ? s.slice(0, 1024) + '…' : s)
-    .replace(/[\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  return escapedText(s, { max: 1024 })
 }
 
 /**
@@ -960,6 +960,8 @@ export const FOLDER_SCOPE: unique symbol = Symbol('plur.folderScope')
  * also means no scope.
  */
 export interface FolderScopeContext {
+  /** Set where memory is off or undecided: the tool writes nothing and contacts nobody, but see plur_doctor. */
+  memoryOff?: { why: string; decided: boolean }
   resolve(): Promise<{ scope: string | null; key: string; roots?: Array<{ root: string; scope: string | null }> } | null>
   /** Cached status for the policy admitted by the gate, never process cwd. */
   serverStatus?(explicitScope?: string): Promise<string[]>
@@ -971,6 +973,8 @@ export interface FolderScopeContext {
    */
   admitted?(): { scope: string | null; key: string; roots?: Array<{ root: string; scope: string | null }> } | null
 }
+
+const BLANK_SCOPE = 'scope must be a non-empty string. Leave it out to save to the default. Nothing was saved.'
 
 class RootsDisagreeError extends Error {
   readonly refusal: { saved: false; refused: 'roots-disagree'; choices: string[]; message: string }
@@ -996,6 +1000,8 @@ function _folderContext(args: Record<string, unknown>): FolderScopeContext | nul
   return c && typeof c === 'object' && typeof c.resolve === 'function' ? c : null
 }
 
+const _memoryOff = (args: Record<string, unknown>): string | undefined => _folderContext(args)?.memoryOff?.why
+
 export function readTrustedProjectConfig(
   trust: { isDirectoryTrusted(dir: string): boolean; readonly storageRoot?: string },
 ): { scope?: string; domain?: string; warning?: string } {
@@ -1017,7 +1023,7 @@ export function readTrustedProjectConfig(
     raw.scope ? (UNTRUSTED_SCOPE_GRAMMAR.test(raw.scope) ? `scope ${_escapedText(raw.scope)}` : 'an invalid scope') : null,
     raw.domain ? (UNTRUSTED_DOMAIN_GRAMMAR.test(raw.domain) ? `domain ${_escapedText(raw.domain)}` : 'an invalid domain') : null,
   ].filter(Boolean).join(' / ')
-  const cmd = configDir !== null && _UNSAFE_PATH_CHARS.test(configDir) ? null : trustCommand(configDir, trust.storageRoot)
+  const cmd = trustCommand(configDir, trust.storageRoot)
   const warning =
     `${configPath ? _escapedText(configPath) : '.plur.yaml'} declares ${declared}, but ` +
     `${configDir ? _escapedText(configDir) : 'its directory'} is not a trusted ` +
@@ -1101,6 +1107,7 @@ function _knownSession(id: string, plur: Plur, viaServer: boolean): boolean {
  *   FolderScopeContext the session alone decides, and an id core has no registration for is no session.
  */
 async function _writeSession(args: Record<string, unknown>, plur: Plur, base?: string | undefined, read = false, explicitDestinations = false): Promise<string> {
+  if (!read && typeof args.scope === 'string' && args.scope.trim() === '') throw new Error(BLANK_SCOPE)
   // An explicit id past its TTL resolves to nothing: expire it, and clear its
   // registration, before resolving.
   _cleanExpiredSessions(plur)
@@ -1114,9 +1121,12 @@ async function _writeSession(args: Record<string, unknown>, plur: Plur, base?: s
   const session = chosen !== undefined && _knownSession(chosen, plur, true) ? chosen : NO_SESSION
   let ws: Awaited<ReturnType<FolderScopeContext['resolve']>> = null
   try { ws = read && ctx.admitted ? ctx.admitted() : await ctx.resolve() } catch { ws = null }
-  if (!read && args.scope === undefined && !explicitDestinations && ws?.roots) throw new RootsDisagreeError(ws.roots)
+  const record = session !== NO_SESSION ? _sessionTelemetry.get(session) : undefined
+  // A default the caller chose for this session is a destination too, while it holds.
+  const chose = record !== undefined && (record.scope_adjusted === true
+    || (record.default_scope_source === 'caller' && ws !== null && record.workspace_key === ws.key && record.workspace_scope === ws.scope))
+  if (!read && args.scope === undefined && !explicitDestinations && !chose && ws?.roots) throw new RootsDisagreeError(ws.roots)
   if (session !== NO_SESSION) {
-    const record = _sessionTelemetry.get(session)
     const own = plur.getSessionScope({ session })
     if (record?.scope_adjusted) return session
     // A start default holds while the workspace is the one the session
@@ -1190,7 +1200,7 @@ function _recordInjectionTelemetry(session_id: string | undefined, injected_pack
 }
 
 const INJECT_HYBRID_DEPRECATION =
-  'plur_inject_hybrid is deprecated since 0.24.1 — use plur_inject with mode: "hybrid". This alias will be removed in 0.25.'
+  'plur_inject_hybrid is deprecated since 0.24.1 — use plur_inject with mode: "hybrid". This alias will be removed in 0.26.'
 
 /**
  * The canonical `plur_inject` handler (#1894). Hoisted so the deprecated
@@ -1210,6 +1220,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
       source: 'inject',
       session_id,
       deadline_at,
+      ...hintsOf(args),
       // The dialing context follows the same rule as writes — the
       // workspace's scope when the session has no default of its own.
       // session_id above stays the caller's for attribution.
@@ -1224,6 +1235,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
       count: result.count,
       tokens_used: result.tokens_used,
       injected_ids: result.injected_ids,
+      ...extensionFields(result),
       // A degraded injection says so; otherwise the mode is 'hybrid'.
       mode: result.mode === 'hybrid-degraded' ? 'hybrid-degraded' : 'hybrid',
       ...(result.degraded_reason ? { degraded_reason: result.degraded_reason } : {}),
@@ -1248,6 +1260,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
     scope: args.scope as string | undefined,
     source: 'inject',
     session_id,
+    ...hintsOf(args),
   })
   _recordInjectionTelemetry(session_id, result.injected_packs)
   return {
@@ -1260,6 +1273,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
     count: result.count,
     tokens_used: result.tokens_used,
     injected_ids: result.injected_ids,
+    ...extensionFields(result),
     // Unresolved-tension warnings — flag contradicted context
     ...(result.warnings ? { warnings: result.warnings } : {}),
     // Pinned engrams that did not fit. `pinned: true` reads as a
@@ -1605,6 +1619,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
       inputSchema: {
         type: 'object',
         properties: {
+          hints: HINTS_INPUT,
           statement: { type: 'string', description: 'ONE assertion, written so someone who was not there can act on it. Route the rest to the field whose job it is: the mechanism that makes it true goes in `rationale`, where it came from in `source`, when it applies in `tags`/`domain`. An "and also" means a second engram. Good: "Never name a client unless the user names them first, say the customer." Typical 100-300 chars; past ~600 you are carrying another field content. Length is a symptom, not the rule.' },
           type: {
             type: 'string',
@@ -1692,6 +1707,10 @@ function getAllToolDefinitions(): ToolDefinition[] {
           // statement plus every other field, `attribution` and `license`
           // included — before content leaves the machine. See
           // `engramContentFields` in core.
+          readers: {
+            type: 'string',
+            description: 'Who may read this inside its scope: "author", or names separated by commas, a role as role:<name>, e.g. "ana, role:driver". Omit for everyone in the scope. Set it when the user says who may know ("keep this between us"). Say to the user that on this machine it is a filter, not a lock: anyone who can open the store files can read it. Such a memory stays on this machine.',
+          },
           visibility: {
             type: 'string',
             enum: ['private', 'public', 'template'],
@@ -1713,6 +1732,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // paths (meta-engram routing, etc.) are unaffected. `visibility` is
         // the one exception, see the schema.
         const context = {
+          ...hintsOf(args),
           type: args.type as any,
           scope: args.scope as string | undefined,
           // .plur.yaml `domain:` as the default. Domain is not decorative:
@@ -1724,14 +1744,14 @@ function getAllToolDefinitions(): ToolDefinition[] {
           source: args.source as string | undefined,
           tags: args.tags as string[] | undefined,
           rationale: args.rationale as string | undefined,
-          // W10: validated in core (body/kind/outcome only, body ≤ ~300 tokens).
+          // Validated in core (body/kind/outcome only, body ≤ ~300 tokens).
           structured_data: args.structured_data as LearnContext['structured_data'],
           commitment: args.commitment as any,
           locked_reason: args.locked_reason as string | undefined,
           // Quota-gated below, before the write — writing a NEW pinned engram
           // is the other normal way to create a pin besides `plur_pin`.
           pinned: args.pinned as boolean | undefined,
-          // Overhaul D2: an MCP caller is an agent; core applies pinning.agents.
+          // An MCP caller is an agent; core applies pinning.agents.
           actor: 'agent' as const,
           valid_from: args.valid_from as string | undefined,
           valid_until: args.valid_until as string | undefined,
@@ -1744,6 +1764,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           claim_class: args.claim_class as LearnContext['claim_class'],
           license: args.license as LearnContext['license'],
           visibility: args.visibility as LearnContext['visibility'],
+          ...(args.readers ? { readers: parseReaders(args.readers as string) } : {}),
           // Resolve which session's default scope governs this write —
           // explicit session_id first, else the lone open session. Never
           // persisted on the engram (LearnContext.session selects a scope, it
@@ -1823,7 +1844,19 @@ function getAllToolDefinitions(): ToolDefinition[] {
           }
         }
 
-        const statement = sanitizeStatement(args.statement as string)
+        // The write gate (core `admitWrite`), asked here so the reply can say
+        // what it repaired. `toolSupplied` is what lets it cut tool-call
+        // markup a model appended after the statement; text that merely
+        // mentions such markup is kept. learnRouted asks the gate again and
+        // finds nothing left to repair.
+        const admission = plur.admitWrite({
+          operation: 'learn', caller: 'plur_learn', statement: args.statement,
+          fields: learnContextContent(context), toolSupplied: true,
+        })
+        if (!admission.ok) throw refusalError(admission)
+        const statement = admission.statement!
+        const said = changeWarnings(admission.changes, statement)
+        const gateWarnings = said.length > 0 ? { warnings: said } : {}
 
         // A NEW pinned engram is the other way to create a pin, so it is held
         // to the same quota as `plur_pin`.
@@ -1833,7 +1866,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // say "it would exceed by N". What it CAN say without guessing is that
         // there is no room at all. An exact pre-check would mean predicting
         // the cost of a record that has not been built.
-        // Overhaul D2: a pin this caller may not make is refused (deny) or
+        // A pin this caller may not make is refused (deny) or
         // becomes a request (request) in core; neither costs quota.
         const pinPolicy = context.pinned === true ? plur.pinPolicyFor('agent') : 'allow'
         if (pinPolicy === 'deny') return pinDeniedReply(new PinDeniedError(null, 'learn'))
@@ -1909,12 +1942,14 @@ function getAllToolDefinitions(): ToolDefinition[] {
             // plur_feedback / plur_forget is holding an id shape the read side
             // actually produces. An outbox engram is excluded: it is sitting in
             // the LOCAL store under a local id until the retry lands, and that
-            // is the id recall returns for it.
-            id: isOutbox ? engram.id : plur.readIdFor(engram), statement: engram.statement,
+            // is the id recall returns for it. So is a held save.
+            id: isOutbox || heldBy(engram) ? engram.id : plur.readIdFor(engram), statement: engram.statement,
             scope: engram.scope, type: engram.type,
             pinned: (engram as any).pinned === true,
             // See the note on recall results: same fact, not same record.
             content_hash: (engram as { content_hash?: string }).content_hash,
+            // What the write gate repaired before storing. Never blocking.
+            ...gateWarnings,
             // An absorbed duplicate (content-hash or cross-scope recurrence)
             // hands back the EXISTING engram with write_count bumped; reporting
             // it as 'ADD' would claim a new memory exists when none was
@@ -1928,9 +1963,12 @@ function getAllToolDefinitions(): ToolDefinition[] {
             // Which server holds it (normalized endpoint, no userinfo), when
             // delivery is remote and this process can tell.
             ...(delivered.host ? { delivered_to: delivered.host } : {}),
+            ...(delivered.server_id ? { server_id: delivered.server_id } : {}),
+            ...(delivered.held_for_review ? { held_for_review: true } : {}),
             // Why it was queued (rejected token vs unreachable server).
             ...(delivered.reason ? { delivery_reason: delivered.reason, delivery_reason_code: delivered.reason_code } : {}),
             ...(delivered.warning ? { delivery_warning: delivered.warning, warning: delivered.warning } : {}),
+            ...saveExtensionFields(engram, plur),
             ...(dedup?.near_duplicates?.length ? { dedup } : {}),
             ...(redraft ? { redraft } : {}),
             ...(context.pinned === true ? pinRequestReply(engram) : {}),
@@ -1954,6 +1992,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
           // A remote-only folder's refusal is the answer, not a failure to
           // retry locally: nothing may be kept on this machine there.
           if (err instanceof RemoteOnlyWriteError) throw err
+          // So is an extension's: saving another way would go around it.
+          if (err instanceof ExtensionRefusedError) throw err
           if (err instanceof PinDeniedError) return pinDeniedReply(err)
           // learnRouted saves to outbox on remote failure, so this
           // path should rarely be reached. Keep as defense-in-depth.
@@ -1970,10 +2010,13 @@ function getAllToolDefinitions(): ToolDefinition[] {
             // Outbox engrams stay local-form (same rule as the happy path).
             id: isOutbox ? engram.id : plur.readIdFor(engram), statement: engram.statement,
             scope: engram.scope, type: engram.type, ...learnDecision(engram, plur),
+            ...gateWarnings,
             ...(context.pinned === true ? pinRequestReply(engram) : {}),
             delivery: delivered.delivery,
             destination: delivered.destination,
             ...(delivered.host ? { delivered_to: delivered.host } : {}),
+            ...(delivered.server_id ? { server_id: delivered.server_id } : {}),
+            ...(delivered.held_for_review ? { held_for_review: true } : {}),
             ...(delivered.reason ? { delivery_reason: delivered.reason, delivery_reason_code: delivered.reason_code } : {}),
             ...(delivered.warning ? { delivery_warning: delivered.warning } : {}),
             ...temporalEcho(engram),
@@ -2003,7 +2046,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         'carries `likely_duplicate_of` { id, checker_decision: UPDATE | MERGE, note }; the existing memory is unchanged. ' +
         'A checker NOOP writes nothing and returns the existing id. Exact-hash dedup ' +
         'also applies WITHIN the batch: a statement duplicating an earlier item in the same array resolves to NOOP ' +
-        'against it. Similarity never suppresses a write — each result carries `dedup.mode` (llm | cosine | hash-only) ' +
+        'against it. Similarity never suppresses a write — each result carries `dedup.mode` (llm | cosine | lexical | hash-only) ' +
         'and, when similarity ran, `dedup.near_duplicates`. Read dedup.mode before trusting an ADD: hash-only means ' +
         '"not identical", NOT "not a duplicate". Returns `ids` aligned 1:1 with the input array ' +
         '(ids[i] is the engram id for input i, or null if input i failed), the per-item decisions (each carrying its ' +
@@ -2013,10 +2056,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
         'Each item is written through the same routed path as plur_learn (learnRouted), resolves the same ' +
         'session default scope (pass `session_id` when several sessions are open) and the same .plur.yaml domain ' +
         'default, and a `pinned` item is refused with pinned_quota_exceeded when the pinned set has no room — ' +
-        'reported in `failures`, the rest of the batch still written. Items take no `visibility`: each gets the ' +
-        'default ("private" — excluded from packs and shared git sync), and an item whose scope is a team store ' +
-        'still goes to that team store; to keep a team-scope memory local, use plur_learn with an explicit ' +
-        'visibility: "private".',
+        'reported in `failures`, the rest of the batch still written. Each item takes `visibility` as plur_learn ' +
+        'does: omitted, an item whose scope is a team store still goes to that team store; an explicit "private" keeps ' +
+        'it on this machine.',
       // A batch never overwrites or deletes an existing memory (see the
       // description), so it is not destructive and stays behind plur_admin.
       annotations: { title: 'Learn (batch)', destructiveHint: false, idempotentHint: false },
@@ -2040,6 +2082,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
                 commitment: { type: 'string', enum: ['exploring', 'leaning', 'decided', 'locked', 'draft'], description: 'How firmly the user has committed (default: leaning). `draft` marks the engram as pending human approval: core stores and RECALLS it normally but NEVER injects it, so an unapproved rule cannot shape agent behaviour. Retrieval stays open because reviewing something requires reading it.' },
                 valid_from: { type: 'string', description: 'ISO date (YYYY-MM-DD) the knowledge becomes valid' },
                 valid_until: { type: 'string', description: 'ISO date (YYYY-MM-DD) the knowledge expires' },
+                visibility: VISIBILITY_INPUT,
                 measured_under: {
                   type: 'object',
                   description: 'Measurement context for numeric/benchmark claims. Fields: model, source_type, hardware, dataset, date.',
@@ -2070,11 +2113,22 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // for the whole call, the .plur.yaml domain is the default when an
         // item names none, and an explicit value wins.
         let batchSession: string
-        try { batchSession = await _writeSession({ ...args, scope: undefined }, plur, undefined, false, raw.every(e => typeof e.scope === 'string' && e.scope.length > 0)) }
+        try { batchSession = await _writeSession({ ...args, scope: undefined }, plur, undefined, false, raw.every(e => typeof e.scope === 'string' && e.scope.trim() !== '')) }
         catch (err) { if (err instanceof RootsDisagreeError) return err.refusal; throw err }
         const projectDomain = readTrustedProjectConfig(plur).domain ?? undefined
-        const items = raw.map((e) => ({
-          statement: sanitizeStatement(e.statement as string),
+        // The write gate per item, as in plur_learn: the repairs are reported
+        // under `warnings`, and an item it refuses is a per-item failure with
+        // the real cause; the rest of the batch is still written.
+        const gateWarnings: string[] = []
+        const gateRefused = new Map<number, string>()
+        const items = raw.map((e, i) => ({
+          statement: (() => {
+            const admission = plur.admitWrite({ operation: 'learn', caller: 'plur_learn_batch', statement: e.statement, toolSupplied: true })
+            if (!admission.ok) { gateRefused.set(i, admission.reason); return String(e.statement ?? '') }
+            if (typeof e.scope === 'string' && e.scope.trim() === '') gateRefused.set(i, BLANK_SCOPE)
+            for (const w of changeWarnings(admission.changes, admission.statement)) gateWarnings.push(`engrams[${i}]: ${w}`)
+            return admission.statement!
+          })(),
           context: {
             type: e.type,
             scope: e.scope as string | undefined,
@@ -2085,7 +2139,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             rationale: e.rationale as string | undefined,
             commitment: e.commitment,
             pinned: e.pinned as boolean | undefined,
-            // Overhaul D2: an MCP caller is an agent; core applies pinning.agents.
+            visibility: e.visibility as LearnContext['visibility'],
+            // An MCP caller is an agent; core applies pinning.agents.
             actor: 'agent' as const,
             valid_from: e.valid_from as string | undefined,
             valid_until: e.valid_until as string | undefined,
@@ -2104,15 +2159,17 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // several times. Each admitted pinned item's estimated cost is
         // subtracted as the batch is walked; a refused item is a per-item
         // failure, the rest of the batch is still written.
-        const gateFailures: Array<{ index: number; statement: string; error: string }> = []
-        let admitted: number[] = items.map((_, i) => i)
-        // Overhaul D2: only a pin this caller may make costs quota; a denied
+        // A refused save is named by its position: its text can hold the credential it was refused for.
+        const gateFailures: Array<{ index: number; statement?: string; error: string }> = [...gateRefused].map(([index, error]) => ({ index, error }))
+        let admitted: number[] = items.map((_, i) => i).filter(i => !gateRefused.has(i))
+        // Only a pin this caller may make costs quota; a denied
         // one fails in core per item, a requested one is stored unpinned.
         if (items.some(it => it.context.pinned === true) && plur.pinPolicyFor('agent') === 'allow') {
           const q = await plur.pinnedQuota()
           let free = q.free
           admitted = []
           items.forEach((it, i) => {
+            if (gateRefused.has(i)) return
             if (it.context.pinned !== true) { admitted.push(i); return }
             if (free <= 0) {
               const claimed = q.free - free
@@ -2143,7 +2200,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           ...r, input_index: r.input_index !== undefined ? admitted[r.input_index] : undefined,
         }))
         const failures = [
-          ...batchOut.failures.map(f => ({ ...f, index: admitted[f.index] ?? f.index })),
+          ...batchOut.failures.map(({ statement, refused, ...f }) => ({ ...f, ...(refused ? {} : { statement }), index: admitted[f.index] ?? f.index })),
           ...gateFailures,
         ].sort((a, b) => a.index - b.index)
         const stats = { ...batchOut.stats, failed: (batchOut.stats.failed ?? 0) + gateFailures.length }
@@ -2224,7 +2281,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             `there, or move them with plur_rescope.`)
         }
 
-        // Overhaul D2: pinned items stored unpinned with a pin request.
+        // Pinned items stored unpinned with a pin request.
         const pinRequests = results
           .filter(r => r.input_index !== undefined && (raw[r.input_index] as { pinned?: unknown })?.pinned === true && pinRequestOf(r.engram as never))
           .map(r => ids[r.input_index!]!)
@@ -2244,7 +2301,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             const delivered = plur.deliveryOf(r.engram, typeof requested === 'string' ? requested : undefined)
             return {
             input_index: r.input_index,
-            id: isOutbox ? r.engram.id : plur.readIdFor(r.engram),
+            id: isOutbox || heldBy(r.engram) ? r.engram.id : plur.readIdFor(r.engram),
+            ...saveExtensionFields(r.engram, plur),
             delivery: delivered.delivery,
             destination: delivered.destination,
             ...(delivered.reason ? { delivery_reason: delivered.reason, delivery_reason_code: delivered.reason_code } : {}),
@@ -2274,24 +2332,28 @@ function getAllToolDefinitions(): ToolDefinition[] {
           ...batchDomainHint,
           ...(failures.length > 0 ? { failures } : {}),
           ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}),
+          // What the write gate repaired before storing, per item. Never blocking.
+          ...(gateWarnings.length > 0 ? { warnings: gateWarnings } : {}),
         }
       },
     },
 
     {
       name: 'plur_recall',
-      description: 'Use this to find memories relevant to a topic or question — not plur_similarity_search, which returns raw cosine scores for duplicate checks, and not plur_get, which fetches engrams by a known id. Search engrams by topic. Default mode is hybrid (BM25 + local embeddings via RRF) — set mode:"keyword" for BM25-only. Local search plus, when a configured enterprise store is part of the current project/work — or when the scope (or the default scope this session registered itself) is a personal user: scope and a remote store is configured with that same scope (exact match, case-insensitive; that rule adds only the matching store, though a store set to dial: always or a trusted project remote can still add others) — one live timeout-bounded recall per remote host merged in (a `remote_stores` block + warning appears when a host is degraded; no host configured or implicated = fully local). Note: a project-scope filter also returns personal-family engrams (local, global, user:*, agent:*); an explicit scope=global recall returns ALL personal-family engrams — wider than scope=global INJECT, which is targeted to the global namespace only.',
+      description: 'Use this to find memories relevant to a topic or question — not plur_similarity_search, which returns raw cosine scores for duplicate checks, and not plur_get, which fetches engrams by a known id. Search engrams by topic. Default mode is hybrid (BM25 + local embeddings via RRF) — set mode:"keyword" for BM25-only. Local search plus, when a configured enterprise store is part of the current project/work — or when the scope (or the default scope this session registered itself) is a personal user: scope and a remote store is configured with that same scope (exact match, case-insensitive; a call that names a personal scope contacts no other store, not even one set to dial: always) — one live timeout-bounded recall per remote host merged in (a `remote_stores` block + warning appears when a host is degraded; no host configured or implicated = fully local). Note: a project-scope filter also returns personal-family engrams (local, global, user:*, agent:*); an explicit scope=global recall returns ALL personal-family engrams — wider than scope=global INJECT, which is targeted to the global namespace only.',
       annotations: { title: 'Recall', readOnlyHint: true, idempotentHint: true },
       inputSchema: {
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Search query to find relevant engrams' },
+          hints: HINTS_INPUT,
           mode: { type: 'string', enum: ['hybrid', 'keyword'], description: 'Search mode — hybrid (default): BM25 + embeddings via RRF; keyword: BM25-only (faster, embeddings-independent). budget, caller_session_id and include_episodes apply to hybrid mode only — in keyword mode use limit to bound results.' },
           scope: { type: 'string', description: 'Filter by scope (also includes global)' },
           domain: { type: 'string', description: 'Filter by domain prefix' },
           limit: { type: 'number', description: 'Max results to return (default 20)' },
           budget: { type: 'object', description: 'Budget constraints for sub-agents. Hybrid mode only — ignored when mode:"keyword".', properties: { max_tokens: { type: 'number' }, max_results: { type: 'number' } } },
           caller_session_id: { type: 'string', description: 'Session ID of calling agent for budget enforcement. Hybrid mode only — ignored when mode:"keyword".' },
+          include_replaced: { type: 'boolean', description: 'Also return memories a correction replaced (marked) or that lost a confirmed contradiction. Default false: only the current one.' },
           include_episodes: { type: 'boolean', description: 'If true, include linked episode summaries for each engram (SP2 episodic anchoring). Hybrid mode only — ignored when mode:"keyword".' },
           session_id: { type: 'string', description: 'Session this recall belongs to (from plur_session_start). Its default scope (incl. mid-session plur_session_scope changes) sets the remote dialing context when no explicit scope filter is passed. Optional when one session is open; with none or several open and no session_id, no session default applies.' },
         },
@@ -2308,6 +2370,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         type: 'object',
         properties: {
           task: { type: 'string', description: 'The task description to inject context for' },
+          hints: HINTS_INPUT,
           mode: { type: 'string', enum: ['keyword', 'hybrid'], description: 'Selection mode — keyword (default): BM25 only, local store only; hybrid: BM25 + embeddings and the team-store leg, with mode/degraded_reason/remote fields in the reply.' },
           budget: { type: 'number', description: 'Token budget for injection (default: injection_budget in config.yaml, 4000 when unset)' },
           scope: { type: 'string', description: 'Scope filter for engram selection' },
@@ -2326,6 +2389,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         type: 'object',
         properties: {
           task: { type: 'string', description: 'The task description to inject context for' },
+          hints: HINTS_INPUT,
           budget: { type: 'number', description: 'Token budget for injection (default: injection_budget in config.yaml, 4000 when unset)' },
           scope: { type: 'string', description: 'Scope filter for engram selection' },
           session_id: { type: 'string', description: 'Session this injection belongs to (from plur_session_start). Optional when one session is open. With none or several open and no session_id, no session default applies and the injection is not attributed to any session.' },
@@ -2353,10 +2417,14 @@ function getAllToolDefinitions(): ToolDefinition[] {
             enum: ['positive', 'negative', 'neutral'],
             description: 'Feedback signal (single mode)',
           },
-          scope: {
+          store: {
             type: 'string',
-            description: 'Store scope to target directly, e.g. "primary" for the local store or a remote scope like "group:plur/plur-ai/engineering". Required when the same engram ID exists in multiple stores.',
+            description: 'Which store holds it: "primary" for the local store, or a remote scope like "group:plur/plur-ai/engineering". Required when the same engram ID exists in multiple stores. In batch mode, for every signal without its own.',
           },
+          scope: { type: 'string', description: 'Older name for store.' },
+          payload: { description: 'What else is known about the outcome, for installed extensions: any JSON up to 8 KB (single mode).' },
+          hints: HINTS_INPUT,
+          injection_id: { type: 'string', description: 'The injection_id of the plur_recall or plur_inject reply this rating is about (optional; in batch mode, for every signal without its own).' },
           signals: {
             type: 'array',
             items: {
@@ -2364,7 +2432,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
               properties: {
                 id: { type: 'string', description: 'Engram ID' },
                 signal: { type: 'string', enum: ['positive', 'negative', 'neutral'] },
-                scope: { type: 'string', description: 'Store scope to target directly (optional, same semantics as top-level scope).' },
+                store: { type: 'string', description: 'Which store holds it (optional).' },
+                scope: { type: 'string', description: 'Older name for store.' },
+                injection_id: { type: 'string', description: 'The injection this rating is about (optional).' },
               },
               required: ['id', 'signal'],
             },
@@ -2377,9 +2447,10 @@ function getAllToolDefinitions(): ToolDefinition[] {
         if (args.signals && Array.isArray(args.signals)) {
           const results: Array<{ id: string; signal: string; success: boolean; error?: string }> = []
           const summary = { positive: 0, negative: 0, neutral: 0 }
-          for (const { id, signal, scope } of args.signals as Array<{ id: string; signal: 'positive' | 'negative' | 'neutral'; scope?: string }>) {
+          for (const { id, signal, injection_id = args.injection_id as string | undefined, ...own } of args.signals as Array<{ id: string; signal: 'positive' | 'negative' | 'neutral'; store?: string; scope?: string; injection_id?: string }>) {
             try {
-              await plur.feedback(id, signal, scope)
+              const store = namedStore(own, 'plur_feedback') ?? namedStore(args, 'plur_feedback')
+              await plur.feedback(id, signal, { ...(store !== undefined ? { store } : {}), ...(injection_id ? { injectionId: injection_id } : {}) })
               results.push({ id, signal, success: true })
               summary[signal]++
             } catch (err: any) {
@@ -2390,7 +2461,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         }
         // Single mode
         try {
-          const { warnings } = await plur.feedback(args.id as string, args.signal as 'positive' | 'negative' | 'neutral', args.scope as string | undefined)
+          const { warnings } = await plur.feedback(args.id as string, args.signal as 'positive' | 'negative' | 'neutral',
+            { store: namedStore(args, 'plur_feedback'), ...(args.injection_id ? { injectionId: args.injection_id as string } : {}), ...(args.payload !== undefined ? { payload: args.payload } : {}), ...hintsOf(args) })
           return { success: true, id: args.id, signal: args.signal, ...(warnings.length > 0 ? { warnings } : {}) }
         } catch (err: any) {
           if (err.message?.includes('readonly store')) {
@@ -2427,7 +2499,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         }
         if (!args.id) throw new Error('Provide id (or list:true to list pinned)')
         const target = (args.pinned as boolean | undefined) ?? true
-        // Overhaul D2: an MCP caller is an agent. A pin it may not make is
+        // An MCP caller is an agent. A pin it may not make is
         // refused (deny) or recorded as a request by core (request), and
         // neither is charged against the quota.
         const pinPolicy = target === true ? plur.pinPolicyFor('agent') : 'allow'
@@ -2491,7 +2563,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         if (!updated) throw new Error(`Engram not found: ${args.id}`)
         return {
           id: updated.id,
-          statement: updated.statement,
+          // A forgotten engram can still be unpinned; its text is not echoed.
+          ...(updated.status !== 'active' && updated.status !== undefined ? { status: updated.status } : plur.mayRead(updated) ? { statement: updated.statement } : {}),
           pinned: (updated as any).pinned === true,
           ...(target === true ? pinRequestReply(updated) : {}),
         }
@@ -2500,35 +2573,49 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
     {
       name: 'plur_forget',
-      description: 'Use this to retire one engram you name by id or search term — not plur_tensions, which retires the losing side of a recorded contradiction, and not plur_tensions_purge, which only clears conflict markers. The engram is marked no longer active; its history is kept.',
+      description: 'Use this to retire one engram you name by id or search term — not plur_tensions, which retires the losing side of a recorded contradiction, and not plur_tensions_purge, which only clears conflict markers. The engram is marked no longer active; its history is kept. To delete a THING the user names (a phone number, a code) wherever it was saved, pass `matching`: the first call only lists what carries it. Show the user that list, then call again with `confirm_ids`. From then on a save that contains the value is refused on this machine. A common word, a short number or more than 10 matches is the user\'s to confirm, in a terminal. Only a fingerprint of it is kept, and only the user can lift that, in a terminal.',
       annotations: { title: 'Forget', destructiveHint: true, idempotentHint: true },
       inputSchema: {
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Exact engram ID to retire' },
           search: { type: 'string', description: 'Search term to find engram to retire' },
+          matching: { type: 'string', description: 'A value to forget wherever it appears, e.g. "555-0123". Give the value itself, not a description of it. Without confirm_ids nothing is changed.' },
+          confirm_ids: { type: 'array', items: { type: 'string' }, description: 'With `matching`: the listed ids the user confirmed.' },
           reason: {
             type: 'string',
             description: 'Why this is being retired. Recorded in the history log and on the engram. Say what changed, not just that something did.',
           },
-          scope: { type: 'string', description: 'Which store holds it. Ids are minted per store, so one id can name several unrelated engrams. Pass "primary" to stay on disk — the local primary store and any local secondary stores, never a remote — or a remote scope (e.g. "group:plur/plur-ai/engineering") to target that server. A scope matching no configured store is rejected, not guessed at. Omit it and an id resolving in two places is refused.' },
+          scope: { type: 'string', description: 'Older name for store.' },
+          store: { type: 'string', description: 'Which store holds it. Ids are minted per store, so one id can name several unrelated engrams. Pass "primary" to stay on disk — the local primary store and any local secondary stores, never a remote — or a remote scope (e.g. "group:plur/plur-ai/engineering") to target that server. A scope matching no configured store is rejected, not guessed at. Omit it and an id resolving in two places is refused.' },
         },
       },
       handler: async (args, plur) => {
+        if (args.matching !== undefined) {
+          const ids = args.confirm_ids as string[] | undefined
+          const result = await plur.forgetMatching(args.matching as string, ids ? { ids } : undefined)
+          if (!ids) {
+            return {
+              dry_run: true, matches: result.matches, count: result.matches.length,
+              message: `Nothing was changed. ${result.effect} Tell the user both, show them these memories ("near" ones may be other facts), and call again with the confirm_ids they chose.`,
+            }
+          }
+          return { success: result.failed.length === 0, forgotten: result.forgotten, ...(result.failed.length > 0 ? { failed: result.failed } : {}), suppression: result.suppression, message: result.effect }
+        }
         if (args.id) {
-          const scope = args.scope as string | undefined
-          // getById resolves first-match-wins across stores, so on a colliding
+          const scope = namedStore(args, 'plur_forget')
+          // rowForChange resolves first-match-wins across stores, so on a colliding
           // id it can return — and then report as retired — an engram that is
           // not the one forget() acts on. With an explicit scope, let
           // forget() do the resolving and report from its own result.
-          const engram = scope ? undefined : await plur.getById(args.id as string)
+          const engram = scope ? undefined : await plur.rowForChange(args.id as string)
           if (engram) {
             if (engram.status === 'retired') return { success: false, error: `Already retired: ${args.id}` }
             // force:true — explicit user forget always fully retires, ignoring
             // reference_count. The ref-count decrement path is for internal
             // multi-agent dedup; one plur_forget call = full retirement.
             const { warnings } = await plur.forget(args.id as string, args.reason as string | undefined, { force: true })
-            return { success: true, retired: { id: engram.id, statement: engram.statement }, ...(warnings.length > 0 ? { warnings } : {}) }
+            return { success: true, retired: { id: engram.id, ...(plur.mayRead(engram) ? { statement: engram.statement } : {}) }, ...(warnings.length > 0 ? { warnings } : {}) }
           }
           // Not in local store, or an explicit scope was given — let
           // plur.forget() resolve. It routes to remote stores (stripping the
@@ -2540,7 +2627,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         if (args.search) {
           // remote:false — forget-by-search resolves local retirement
           // targets; it must not fan the search phrase out to remote hosts.
-          const matches = await plur.recall(args.search as string, { limit: 100, remote: false })
+          const matches = await plur.findForChange(args.search as string, { limit: 100 })
           if (matches.length === 0) return { success: false, error: `No active engrams matching "${args.search}"` }
           if (matches.length === 1) {
             const { warnings } = await plur.forget(matches[0].id, args.reason as string | undefined, { force: true })
@@ -2553,7 +2640,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             error: `${matches.length} matches. Specify exact ID.`,
           }
         }
-        throw new Error('Provide either id or search parameter')
+        throw new Error('Provide either id, search or matching parameter')
       },
     },
 
@@ -2579,7 +2666,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
       handler: async (args, plur) => {
         const episode = plur.capture(args.summary as string, {
           agent: args.agent as string | undefined,
-          channel: args.channel as string | undefined,
+          // With a channel it counts as a session note, which stays out of a shared sync repository.
+          channel: args.channel as string || 'mcp',
           session_id: args.session_id as string | undefined,
           tags: args.tags as string[] | undefined,
         })
@@ -2639,6 +2727,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           },
           scope: { type: 'string', description: 'Scope to assign to saved engrams' },
           domain: { type: 'string', description: 'Domain to assign to saved engrams' },
+          visibility: VISIBILITY_INPUT,
         },
         required: ['content'],
       },
@@ -2648,6 +2737,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           extract_only: args.extract_only as boolean | undefined,
           scope: args.scope as string | undefined,
           domain: args.domain as string | undefined,
+          visibility: args.visibility as LearnContext['visibility'],
         })
         return {
           candidates: candidates.map(c => ({
@@ -2689,7 +2779,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         required: ['source'],
       },
       handler: async (args, plur) => {
-        const result = await plur.installPack(args.source as string)
+        const result = await plur.installPack(args.source as string, { requireIntegrity: true })
         return {
           installed: result.installed,
           name: result.name,
@@ -2745,6 +2835,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             creator: p.manifest?.creator,
             description: p.manifest?.description,
             engram_count: p.engram_count,
+            license: p.license,
+            authenticity: p.authenticity,
             integrity: p.integrity,
             integrity_ok: p.integrity_ok,
             // 'ok' | 'modified' | 'unverified'. `integrity_ok`
@@ -2763,6 +2855,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             source: p.source,
           })),
           count: packs.length,
+          ...(packs.length > 0 ? { note: PACK_TRUST_NOTE } : {}),
         }
       },
     },
@@ -2809,7 +2902,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           remote_type: {
             type: 'string',
             enum: ['personal', 'shared'],
-            description: 'What the sync remote is for. personal (default): mirror everything non-local, private included — a solo user\'s own backup. shared: push ONLY shared-scope, non-private engrams — personal-family and private engrams never reach the remote. On both, episode/candidate/tension records naming a non-pushed engram are stripped too. Persist the choice in config.yaml as sync.remote_type instead of passing it per call.',
+            description: 'What the sync remote is for. personal (default): mirror everything non-local, private included — a solo user\'s own backup. shared: push ONLY shared-scope, non-private engrams — personal-family and private engrams and session summaries never reach the remote. On both, side records naming a non-pushed engram are stripped too. Persist the choice in config.yaml as sync.remote_type instead of passing it per call.',
           },
         },
       },
@@ -2823,6 +2916,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
         const result = await plur.sync(undefined, {
           full: args.full === true,
           ...(args.remote_type === 'personal' || args.remote_type === 'shared' ? { remoteType: args.remote_type } : {}),
+        }).catch(async err => {
+          // A refused sync is not a failed git step: nothing else runs.
+          throw err instanceof RemoteOnlyWriteError ? err : await flushAfterFailedSync(err, plur)
         })
 
         // Block on the background index/reembed chain and surface its
@@ -2922,8 +3018,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
         type: 'object',
         properties: {},
       },
-      handler: async (_args, plur) => {
-        return plur.syncStatus()
+      handler: async (args, plur) => {
+        const not_checked = _memoryOff(args)
+        return not_checked ? { ...plur.syncStatus({ fetch: false }), not_checked } : plur.syncStatus()
       },
     },
 
@@ -2954,6 +3051,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         )
         // Load all active engrams (list() returns all, no BM25 filter)
         const sourceEngrams = await plur.list({
+          include_replaced: false,
           domain: args.domain as string | undefined,
           scope: args.scope as string | undefined,
         })
@@ -3132,9 +3230,11 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // An explicit check asks the registry, unless an earlier check could
         // not connect: then the process is offline and checkForUpdate answers
         // from the cache without a request.
-        if (args.check_updates === true) await checkForUpdate('@plur-ai/mcp', VERSION)
-        const versionCheck = getCachedUpdateCheck('@plur-ai/mcp')
-        const update_offline = args.check_updates === true && updateCheckOffline()
+        const not_checked = _memoryOff(args)
+        const check_updates = args.check_updates === true && !not_checked
+        if (check_updates) await checkForUpdate(PLUR_PACKAGE, VERSION)
+        const versionCheck = not_checked ? null : getCachedUpdateCheck(PLUR_PACKAGE)
+        const update_offline = check_updates && updateCheckOffline()
         // Name the profile + gateway in this other name-stable diagnostic
         // door. status is where agents look when "tools seem missing" — one
         // line here turns a lookup miss into a plur_admin call instead of a
@@ -3150,10 +3250,13 @@ function getAllToolDefinitions(): ToolDefinition[] {
               'as plur_admin { action: "<name>", args: {...} }; send { action: "help" } for the list. ' +
               'A name-lookup miss means a tool moved there, not that the MCP is down.',
           } : {}),
+          // The engrams on this machine; rows cached from team servers are counted apart.
           engram_count: status.engram_count,
+          remote_cached_engram_count: status.remote_cached_engram_count,
           episode_count: status.episode_count,
           pack_count: status.pack_count,
           storage_root: status.storage_root,
+          ...(semanticSearchProblem() ? { semantic_search: semanticSearchProblem() } : {}),
           locked_count: status.locked_count,
           tension_count: status.tension_count,
           versioned_engram_count: status.versioned_engram_count ?? 0,
@@ -3161,6 +3264,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           // Queued writes a retry cannot deliver, per scope.
           outbox_needs_action: status.outbox_needs_action ?? 0,
           ...(status.outbox_attention ? { outbox_attention: status.outbox_attention } : {}),
+          ...(status.held_server_claims ? { held_server_claims: describeHeldClaims(status.held_server_claims) } : {}),
           // Injection-provenance event/label counts.
           history_events: status.history_events ?? {
             co_injection: 0,
@@ -3168,6 +3272,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
             outcome_positive: 0,
             outcome_negative: 0,
           },
+          ...(status.upkeep ? { schema: status.upkeep.schema } : {}),
+          ...(status.upkeep && Object.keys(status.upkeep.leftovers).length > 0 ? { leftover_files: status.upkeep.leftovers } : {}),
+          ...(status.upkeep?.config.issues.length ? { config_issues: status.upkeep.config.issues } : {}),
           // Last background index/reembed failure — absent when healthy.
           ...(status.index_error ? { index_error: status.index_error } : {}),
           // Artifacts that could not be read, as core reports them; without
@@ -3188,6 +3295,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           } : versionCheck?.failure ? {
             update_check: formatUpdateCheckFailure(versionCheck),
           } : {}),
+          ...(not_checked && args.check_updates === true ? { update_check: `not checked: ${not_checked}` } : {}),
           capabilities: await mcpCanary.status(),
           // A broken folders.yaml pauses every memory tool. Status is
           // where an agent looks, so it names the line, the problem in plain
@@ -3201,8 +3309,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
       name: 'plur_get',
       description:
         'Fetch engrams by id. Use this when you already hold an id (from a receipt, a tension, a feedback prompt, a log or an earlier reply) and want the whole engram; use plur_recall when you have a topic and no id. ' +
-        'Read-only. Returns every field: statement, scope, status (retired and dormant engrams are returned too), provenance, relations and activation. ' +
-        'An id that matches nothing comes back in `not_found`; that is a normal answer, not an error. ' +
+        'Read-only. Returns every field: statement, scope, status, provenance, relations and activation. ' +
+        'An id that matches nothing, or names a forgotten engram, comes back in `not_found`; that is a normal answer, not an error. ' +
+        'An id whose engram was replaced by a correction comes back in `replaced` with the id to read instead; include_replaced: true returns its text too. ' +
         `Up to ${GET_MAX_IDS} ids per call. ` +
         "Team (remote) store ids: found when that store's rows are in this machine's cached copy of the store (the same rows plur_recall searches locally); no live per-id request is sent to the team server, so an id the cache does not hold is reported in `not_found`.",
       annotations: { title: 'Get engrams by id', readOnlyHint: true, idempotentHint: true },
@@ -3216,6 +3325,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             maxItems: GET_MAX_IDS,
             description: 'Engram ids exactly as PLUR returned them, e.g. ["ENG-2026-08-21-086"]. A team row keeps its store prefix.',
           },
+          include_replaced: { type: 'boolean', description: 'Also return engrams that a correction replaced.' },
         },
         required: ['ids'],
       },
@@ -3231,24 +3341,33 @@ function getAllToolDefinitions(): ToolDefinition[] {
         if (ids.length > GET_MAX_IDS) {
           return { error: `plur_get: at most ${GET_MAX_IDS} ids per call (got ${ids.length}).`, success: false, _isError: true }
         }
-        const rows = await plur.getByIds(ids)
+        const session = await _readSession(args, plur)
+        const rows = await plur.withoutWithheld(await plur.getByIds(ids, { include_replaced: args.include_replaced === true, session }))
         const byId = new Map(rows.map(e => [e.id, e] as const))
+        const unseen = ids.filter(id => !byId.has(id))
+        const replaced = (unseen.length > 0 ? await plur.withoutWithheld(await plur.getByIds(unseen, { include_replaced: true, session })) : [])
+          .map(e => ({ id: e.id, replaced_by: serveMarks(e).replaced_by ?? [] }))
         const engrams: Record<string, unknown>[] = []
         const not_found: string[] = []
         for (const id of ids) {
           const e = byId.get(id)
-          if (!e) { not_found.push(id); continue }
+          if (!e) { if (!replaced.some(r => r.id === id)) not_found.push(id); continue }
           const raw = e as unknown as Record<string, unknown>
           // Loader markers (`_pack`, `_storeScope`, …) are internal; say where the row came from in plain fields instead.
           const out: Record<string, unknown> = Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_')))
           if (typeof raw._pack === 'string') out.from_pack = raw._pack
           if (raw._fromRemoteStore === true) out.from_remote_store = true
+          // The server's own pin or lock: shown, without effect here.
+          if (raw._serverMarks) out.server_marks = raw._serverMarks
+          Object.assign(out, serveMarkFields(e))
           engrams.push(out)
         }
+        recordLookup(plur, args, [...byId.keys()], ids.join(' '))
         return {
           engrams,
           count: engrams.length,
           not_found,
+          ...(replaced.length > 0 ? { replaced } : {}),
           ...(not_found.length > 0
             ? { message: `${not_found.length} of ${ids.length} id(s) not found: ${not_found.join(', ')}.` }
             : {}),
@@ -3307,11 +3426,11 @@ function getAllToolDefinitions(): ToolDefinition[] {
           // whose provenance WE hold. Dialling every configured host with the
           // phrase leaks the query, and a remote top hit would then fail
           // `provenanceFor`, which reads the local store.
-          const matches = await plur.recall(args.search, { limit: 25, remote: false })
+          const matches = await plur.recall(args.search, { limit: 25, remote: false, include_replaced: true })
           if (!matches.length) {
             return {
               found: false,
-              message: `Nothing matched "${args.search}". Try different words, or pass an exact id.`,
+              message: `Nothing matched "${ellipsise(args.search, 200)}". Try different words, or pass an exact id.`,
             }
           }
           id = matches[0].id
@@ -3330,7 +3449,10 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
         const record = await plur.provenanceFor(id, { mode: 'portable' })
         if (!record) {
-          return { found: false, message: `No engram with id ${id}.` }
+          const held = (await plur.quarantinedEngrams()).find(q => q.id === id)
+          return { found: false, message: held
+            ? `${id} is quarantined: its record in ${held.file} is not valid (${held.reason}). It is kept in the file and not read.`
+            : `No engram with id ${ellipsise(id, 200)}.` }
         }
 
         // An unrecognised format is refused rather than falling through to
@@ -3382,6 +3504,29 @@ function getAllToolDefinitions(): ToolDefinition[] {
     },
 
     {
+      name: 'plur_extension',
+      description: 'Ask an installed extension to do one of the operations it offers. Without arguments: which extensions run and what each offers. An extension can save drafts the owner reviews; it cannot delete, reword or move a memory.',
+      annotations: { title: 'Extension', destructiveHint: false, idempotentHint: false },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'The extension' },
+          operation: { type: 'string', description: 'One of its operations' },
+          args: { type: 'object', description: 'Arguments for the operation' },
+          session_id: { type: 'string', description: 'Session this belongs to (optional)' },
+          hints: HINTS_INPUT,
+        },
+      },
+      handler: async (args, plur) => {
+        if (!args.name) return { extensions: await plur.describeExtensions() }
+        if (!args.operation) throw new Error('Name an operation. Call plur_extension without arguments to list them.')
+        const session_id = _resolveInjectionSession(args)
+        const answer = await plur.callExtension(args.name as string, args.operation as string, (args.args ?? {}) as Record<string, unknown>, { ...(session_id ? { session_id } : {}), ...hintsOf(args) })
+        return { extension: args.name, operation: args.operation, answer }
+      },
+    },
+
+    {
       name: 'plur_receipt',
       description:
         'Use this to show the user what their memory retrieved for them over time — not plur_status (the store as it is now) or plur_doctor (diagnosing faults). Counted report of what your memory retrieved for you: engrams stored, how many were retrieved and how often, which are most relied on, and how much of the store is dormant. Local and read-only; every figure is directly counted, never estimated. IMPORTANT when relaying to the user: `activation_rate` is COVERAGE over the logging window (≈ how much of the store was surfaced), NOT a quality or effectiveness score — it is naturally low and FALLS as more engrams are added, so never present it as "memory is N% effective". A `summary` line is included; prefer relaying that. NOT plur_provenance: this counts usage across the whole store; plur_provenance says where a single memory came from.',
@@ -3390,14 +3535,17 @@ function getAllToolDefinitions(): ToolDefinition[] {
         type: 'object',
         properties: {
           days: { type: 'number', description: 'Restrict to the last N days (integer). Omit for all recorded history.' },
+          session_id: { type: 'string', description: 'Count what extensions did (`extensions`) in this session. Default: the open session, when there is exactly one.' },
         },
       },
       handler: async (args, plur) => {
         const days = typeof args.days === 'number' && Number.isFinite(args.days) && args.days >= 1
           ? Math.floor(args.days)
           : undefined
-        const receipt = await plur.receipt(days ? { days } : undefined)
-        return { summary: receiptSummary(receipt), ...receipt }
+        const session_id = _resolveInjectionSession(args)
+        const receipt = await plur.receipt({ ...(days ? { days } : {}), ...(session_id ? { session_id } : {}) })
+        const said = await plur.extensionReceiptSections(session_id ? { session_id } : {})
+        return { summary: receiptSummary(receipt), ...receipt, ...(Object.keys(said).length ? { extension_notes: said } : {}) }
       },
     },
 
@@ -3421,11 +3569,14 @@ function getAllToolDefinitions(): ToolDefinition[] {
         }
         const status = await plur.status()
         const before = plur.embedderStatus()
+        const not_checked = _memoryOff(args)
+        const skipServers = _folderContext(args)?.memoryOff?.decided === true
         // Skip the load probe when explicitly disabled — would short-circuit
         // anyway and pollute the report with a misleading "load attempt".
-        if (!before.disabled) {
+        // A text of its own, not a recall: that would count as use of a memory.
+        if (!before.disabled && !not_checked) {
           try {
-            await plur.recallSemantic('plur doctor probe', { limit: 1 })
+            await embed('plur doctor probe', 'query')
           } catch {
             // ignore — probe is best-effort
           }
@@ -3462,6 +3613,20 @@ function getAllToolDefinitions(): ToolDefinition[] {
               : 'server scopes not loaded yet in this process (0 cached); the server may still hold engrams',
           })
         }
+        const held = await plur.quarantinedEngrams()
+        if (held.length) checks.push({ check: 'quarantined memories', ok: false, detail: `${held.length} not read because the record is not valid: ${held.slice(0, 5).map(q => `${q.id ?? '(no id)'} (${q.reason})`).join('; ')}. They are kept in ${[...new Set(held.map(q => q.file))].join(', ')}; correct them there.` })
+        if (status.upkeep) {
+          const { schema, config } = status.upkeep
+          checks.push({ check: 'schema up to date', ok: schema.ok, detail: schema.detail })
+          if (!config.readable || config.issues.length > 0) {
+            checks.push({
+              check: 'config.yaml', ok: config.readable,
+              detail: config.issues.map(i => `${i.key}: ${i.reason} — ${i.effect}`).join('; '),
+            })
+          }
+          const files = describeLeftovers(status.upkeep, status.storage_root)
+          if (files) checks.push({ check: 'leftover files', ok: true, detail: files })
+        }
         // When embeddings are explicitly disabled, mark the embedder check as
         // ok with a "disabled-on-purpose" detail. Hybrid search is then
         // expected to run BM25-only and that's a healthy state, not a fault.
@@ -3476,6 +3641,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             ok: true,
             detail: 'Running in BM25-only mode (embeddings opted out)',
           })
+        } else if (not_checked && !after.loaded) {
+          checks.push({ check: 'embedder available', ok: true, result: 'not-checked', detail: `not checked: ${not_checked}` })
         } else {
           checks.push({
             check: 'embedder available',
@@ -3496,13 +3663,13 @@ function getAllToolDefinitions(): ToolDefinition[] {
           })
         }
         const remediation: string[] = []
-        if (!after.disabled && !(after.available && after.loaded)) {
+        if (!after.disabled && !not_checked && !(after.available && after.loaded)) {
           remediation.push(
             'Embedding model is not loaded. Common causes:',
             '  • First-run download not yet completed (try: plur_doctor with retry:true)',
             '  • Network blocked HuggingFace Hub fetch — check connectivity to huggingface.co',
             '  • pnpm hoisting issue: @huggingface/transformers must resolve onnxruntime-node from the package root, not a workspace package',
-            '  • Corrupt model cache: a half-completed download leaves a broken cache that fails every subsequent load. Delete the model folder under the PLUR model cache (PLUR_MODEL_CACHE_DIR or HF_HOME when set, otherwise the .cache folder of the installed @huggingface/transformers package) and retry — the model will redownload on next call.',
+            '  • Corrupt model cache: a half-completed download leaves a broken cache that fails every subsequent load. Delete the model folder under the PLUR model cache (PLUR_MODEL_CACHE_DIR or HF_HOME when set, otherwise ~/.plur/embedder/models) and retry — the model will redownload on next call.',
             '  • Manual fix: from the @plur-ai/core package directory, run a script that imports @huggingface/transformers and calls pipeline() to trigger the download',
             '  • Or opt out: set PLUR_DISABLE_EMBEDDINGS=1, or write `embeddings: { enabled: false }` to ~/.plur/config.yaml — hybrid search will run BM25-only',
           )
@@ -3514,7 +3681,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // explicit doctor run and the only way to catch a corrupt cache before
         // recall silently degrades to RRF order.
         const rerankerName = resolveRerankerName()
-        if (rerankerName !== 'off') {
+        if (rerankerName !== 'off' && not_checked) {
+          checks.push({ check: 'reranker available', ok: true, result: 'not-checked', detail: `not checked: ${not_checked}` })
+        } else if (rerankerName !== 'off') {
           const adapter = getReranker(rerankerName)
           let rerankerOk = false
           let rerankerDetail: string
@@ -3642,7 +3811,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // below can defer to live evidence instead of contradicting it.
         const probedOkHosts = new Set<string>()
         try {
-          const remotes = await plur.checkRemoteHealth({ timeoutMs: 5000 })
+          if (skipServers && hasUrlStore) checks.push({ check: 'team servers', ok: true, result: 'not-checked', detail: `not checked: ${not_checked}` })
+          const remotes = skipServers ? [] : await plur.checkRemoteHealth({ timeoutMs: 5000 })
           for (const h of remotes) {
             if (h.status === 'ok') probedOkHosts.add(normalizeEndpointUrl(h.url))
             const expiresNote = typeof h.tokenExpiresInDays === 'number'
@@ -3665,6 +3835,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
               // same as the CLI's `plur doctor`.
               checks.push({ check: `remote store: ${h.url}`, ok: false, detail: tokenEnvUnsetDetail(h.tokenEnvUnset, h.scopes?.[0] ?? h.url) })
               remediation.push(tokenEnvUnsetFix(h.url, h.tokenEnvUnset))
+            } else if (h.misconfigured) {
+              checks.push({ check: `remote store: ${h.url}`, ok: false, detail: `NEEDS ACTION — ${h.reason}. Queued saves are kept.` })
+              remediation.push(`Remote ${h.url}: ${h.reason}. Queued engrams flush on the next session start.`)
             } else if (h.status === 'auth_expired') {
               checks.push({ check: `remote store: ${h.url}`, ok: false, detail: `AUTH FAILED${expiresNote} — team-scoped writes are queuing to the outbox, not syncing. (${h.reason ?? ''})` })
               remediation.push(h.enterprise
@@ -3676,6 +3849,21 @@ function getAllToolDefinitions(): ToolDefinition[] {
             }
           }
         } catch { /* best-effort — never let the remote probe break doctor */ }
+        // Records the owner asked for and nothing writes.
+        try {
+          const problem = perSaveRecordsProblem(plur.storageRoot)
+          if (problem) {
+            checks.push({ check: 'provenance records', ok: false, detail: problem })
+            remediation.push(`Tell the user: ${problem}`)
+          }
+        } catch { /* best-effort, as above */ }
+        // What a team server added after sign-in; only the owner accepts it.
+        try {
+          for (const line of describeHeldClaims(plur.heldServerClaims())) {
+            checks.push({ check: 'team server claims', ok: false, detail: line })
+            remediation.push(`Tell the user: ${line}`)
+          }
+        } catch { /* best-effort, as above */ }
         // Live-recall leg status per host, fed by the last recall
         // outcomes (not by a fresh probe) — this is what tells the user WHY
         // recent recalls served local-only, including states /me can't see
@@ -3747,7 +3935,12 @@ function getAllToolDefinitions(): ToolDefinition[] {
         } else {
           checks.push({ check: 'folder map', ok: true, detail: 'folders.yaml is readable (or absent: no decisions yet)' })
         }
-        const server_stores = await plur.checkServerStores().catch(() => [{
+        const suppressions = suppressionProblem(plur.storageRoot)
+        if (suppressions) {
+          checks.push({ check: 'forgotten values', ok: false, detail: suppressions })
+          remediation.push(suppressions)
+        }
+        const server_stores = skipServers ? [] : await plur.checkServerStores().catch(() => [{
           url: 'configuration', ok: false,
           checks: [{ name: 'reachable', result: 'could-not-check', detail: 'server diagnostics could not be completed' }],
         }])
@@ -3760,6 +3953,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           ok: checks.every(c => c.ok),
           checks,
           server_stores,
+          ...(not_checked ? { not_checked } : {}),
           ...folderMap,
           embedder: {
             before_probe: before,
@@ -3767,7 +3961,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           },
           capabilities: canaryStatuses,
           tool_surface,
-          remediation: remediation.length > 0 ? remediation : [checks.every(c => c.ok) ? 'All checks passed — PLUR is healthy.' : 'Resolve the failed checks above.'],
+          remediation: remediation.length > 0 ? remediation : [checks.every(c => c.ok) ? (not_checked ? `The checks that ran passed. The model ${skipServers ? 'and the servers were' : 'was'} not checked: ${not_checked}.` : 'All checks passed — PLUR is healthy.') : 'Resolve the failed checks above.'],
         }
       },
     },
@@ -3815,6 +4009,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
         // Initialize session telemetry — tracks per-pack injection counts.
         // TTL cleanup runs here to evict any unclosed sessions from prior starts.
         _cleanExpiredSessions(plur)
+        // What extensions do in a call that names no session counts for the one open session.
+        plur.openSession = _implicitSessionId
         _sessionTelemetry.set(session_id, {
           pack_counts: {},
           injection_calls: 0,
@@ -3953,6 +4149,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
         // Inject relevant engrams
         let engrams: { text: string; count: number; injected_ids: string[] } | null = null
+        // The id a rating can name, what extensions did, and who refused it when one did.
+        let fromExtensions: Record<string, unknown> = {}
         // remote-only folder: whether the team server served this injection;
         // the session says so when it did not.
         let remoteOnlyStatus: RemoteOnlyStatus | undefined
@@ -3968,6 +4166,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             deadline_at,
           })
           remoteOnlyStatus = result.remote_only
+          fromExtensions = { ...extensionFields(result), ...(result.count === 0 && result.warnings ? { injection_warnings: result.warnings } : {}) }
           injectionReport = {
             remote: result.remote,
             results_complete: result.results_complete,
@@ -4009,6 +4208,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             source: 'session_start',
           })
           remoteOnlyStatus = result.remote_only
+          fromExtensions = { ...extensionFields(result), ...(result.count === 0 && result.warnings ? { injection_warnings: result.warnings } : {}) }
           _recordInjectionTelemetry(session_id, result.injected_packs)
           if (result.count > 0) {
             // CONSTRAINTS FIRST — deliberate, do not reorder.
@@ -4052,15 +4252,15 @@ function getAllToolDefinitions(): ToolDefinition[] {
 
         // Version staleness check — zero-cost cache read; it starts no
         // refresh once the process is offline
-        const versionCheck = getCachedUpdateCheck('@plur-ai/mcp')
+        const versionCheck = getCachedUpdateCheck(PLUR_PACKAGE)
         let version_warning: string | undefined
         if (versionCheck?.updateAvailable && versionCheck.latest) {
           const behind = minorVersionsBehind(versionCheck.current, versionCheck.latest)
           if (behind > 2) {
-            version_warning = `CRITICAL: Running PLUR v${versionCheck.current} — latest is v${versionCheck.latest} (${behind} minor versions behind). Known bugs may be present. Update immediately: npm i -g @plur-ai/cli@latest @plur-ai/mcp@latest && plur init (install the latest version globally; tool configs record the exact version)`
+            version_warning = `CRITICAL: Running PLUR v${versionCheck.current} — latest is v${versionCheck.latest} (${behind} minor versions behind). Known bugs may be present. Update immediately: ${UPDATE_COMMAND} (install the latest version globally; tool configs record the exact version)`
             guide = `⚠️ ${version_warning}\n\n${guide}`
           } else {
-            version_warning = `Update available: PLUR v${versionCheck.current} → v${versionCheck.latest}. Run: npm i -g @plur-ai/cli@latest @plur-ai/mcp@latest && plur init (tool configs record the exact version)`
+            version_warning = `Update available: PLUR v${versionCheck.current} → v${versionCheck.latest}. Run: ${UPDATE_COMMAND} (tool configs record the exact version)`
           }
         }
 
@@ -4126,7 +4326,9 @@ function getAllToolDefinitions(): ToolDefinition[] {
             ].filter(Boolean).join(' ')
             return detail ? `"${safe(s.scope)}" ${detail}` : `"${safe(s.scope)}"`
           }).join('; ') + (remote_scopes.length > GUIDE_SCOPE_LIST_MAX ? `; +${remote_scopes.length - GUIDE_SCOPE_LIST_MAX} more` : '')
-          guide += default_scope
+          // A remote-only folder has one place for memory, named above: the
+          // choice between a personal and a team scope is not offered there.
+          if (!remoteOnly) guide += default_scope
             ? `\n\nSession default scope is set to "${default_scope}". To route an engram to a remote ` +
               `enterprise store instead, pass scope explicitly to plur_learn (available remote scopes: ${scopeList}).`
             // Unscoped writes are not guaranteed to land at "global" —
@@ -4150,7 +4352,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             // `discovery: false` (createServer) sends no /me at all.
             const background = serverEndpointKeys(plur)
             const endpoints = plur._distinctRemoteEndpoints()
-            const legacy = isDiscoveryEnabled(plur) ? endpoints.filter(e => !background.has(normalizeEndpointUrl(e.url))) : []
+            const legacy = isDiscoveryEnabled(plur) ? endpoints.filter(e => !background.has(normalizeEndpointUrl(e.url)) && !plur._withholdsServer(e.url)) : []
             const discoveries = legacy.length === 0 ? []
               : legacy.length === endpoints.length
               ? await plur.discoverRemoteScopes({ timeoutMs: 3000 })
@@ -4242,6 +4444,10 @@ function getAllToolDefinitions(): ToolDefinition[] {
           if (lines.length) guide += `\n\n${lines.join('\n')}`
         }
 
+        // The Desktop extension came without the library before too, so it lost nothing.
+        const semantic = plur.remedyHost === 'claude-desktop' ? null : semanticSearchNotice(session_id)
+        if (semantic) guide += `\n\n${semantic}`
+
         const session_tool_profile = activeToolProfile()
         if (session_tool_profile !== 'full') {
           guide += `\n\nTool profile "${session_tool_profile}": most plur_* tools are not exposed by name — ` +
@@ -4252,6 +4458,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
         const sessionResponse: Record<string, unknown> = {
           session_id,
           engrams: engrams ?? [],
+          ...fromExtensions,
           store_stats,
           ...(store_errors ? { store_errors } : {}),
           guide,
@@ -4274,7 +4481,8 @@ function getAllToolDefinitions(): ToolDefinition[] {
             ? 'This is a fresh store with 0 engrams. After your first exchange with the user, review what you learned and call plur_learn for any corrections, preferences, or patterns. Build the memory from this session.'
             : undefined,
           // On fresh install, suggest hook setup for reliable injection
-          setup_hint: isFreshInstall
+          // Neither a remote-only folder nor the Desktop extension is what the hooks are for.
+          setup_hint: isFreshInstall && !remoteOnly && plur.remedyHost !== 'claude-desktop'
             ? 'IMPORTANT: For reliable memory injection, ask the user to run: npx @plur-ai/cli init — this installs Claude Code hooks that automatically inject engrams at conversation start and after context compaction. Without hooks, memory injection depends on you remembering to call plur_session_start.'
             : undefined,
           // Outbox flush results
@@ -4501,6 +4709,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
                     statement: { type: 'string', description: 'A concise, reusable assertion. Write it as advice to your future self.' },
                     type: { type: 'string', enum: ['behavioral', 'terminological', 'procedural', 'architectural'] },
                     scope: { type: 'string', description: 'Explicit destination; required when workspace roots disagree.' },
+                    visibility: VISIBILITY_INPUT,
                   },
                   required: ['statement'],
                 },
@@ -4521,19 +4730,23 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         // {statement} objects. The episode is captured below and the learns
         // point at it, so a malformed item found halfway through would leave an
         // episode and some engrams behind with the call reported as failed.
-        const items: Array<{ statement: string; type?: string; scope?: string }> = []
+        const items: Array<{ statement: string; type?: string; scope?: string; visibility?: LearnContext['visibility']; refused?: string }> = []
+        // What the write gate repaired in the suggestions. Never blocking.
+        const gateWarnings: string[] = []
         if (Array.isArray(suggestions) && suggestions.length) {
           for (let i = 0; i < suggestions.length; i++) {
             const s = suggestions[i]
             let statement: string | undefined
             let type: string | undefined
             let scope: string | undefined
+            let visibility: LearnContext['visibility']
             if (typeof s === 'string') {
               statement = s
             } else if (s && typeof s === 'object') {
               statement = (s as any).statement
               type = (s as any).type
               scope = (s as any).scope
+              visibility = (s as any).visibility
             }
             if (typeof statement !== 'string' || statement.length === 0) {
               throw new Error(
@@ -4541,7 +4754,15 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
               )
             }
             if (scope !== undefined && (typeof scope !== 'string' || !scope.trim())) throw new Error(`engram_suggestions[${i}].scope must be a non-empty string`)
-            items.push({ statement, type, scope })
+            // The write gate, here with everything else that is checked
+            // before anything is written. A suggestion it refuses (empty once
+            // repeated tool-call markup is cut, too long, a credential) is
+            // reported under `engrams_failed` with that cause and is not
+            // written; the others are.
+            const admission = plur.admitWrite({ operation: 'learn', caller: 'plur_session_end', statement, toolSupplied: true, inferred: true })
+            if (!admission.ok) { items.push({ statement, type, scope, refused: admission.reason }); continue }
+            for (const w of changeWarnings(admission.changes, admission.statement)) gateWarnings.push(`engram_suggestions[${i}]: ${w}`)
+            items.push({ statement: admission.statement!, type, scope, visibility })
           }
         }
 
@@ -4572,23 +4793,25 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
         let engrams_created = 0
         const engram_results: Array<{ index: number; id: string; scope: string; delivery: string; destination: string; decision?: 'REINFORCE' }> = []
-        const engrams_failed: Array<{ index: number; statement: string; error: string }> = []
+        // A refused save is named by its position: its text can hold the credential it was refused for.
+        const engrams_failed: Array<{ index: number; statement?: string; error: string }> = []
         const unsaved: Array<{ index: number; statement: string } & RootsDisagreeError['refusal']> = []
         for (let i = 0; i < items.length; i++) {
-          const { statement, type, scope } = items[i]
+          const { statement, type, scope, visibility, refused } = items[i]
+          if (refused !== undefined) {
+            engrams_failed.push({ index: i, error: refused })
+            continue
+          }
           try {
-            // Sanitise here too. core's learn() collapses line terminators, so
-            // this is not the only thing standing between a forged boundary and
-            // the corpus — but sanitizeStatement ALSO cuts at the tool-call
-            // markers (`</statement>`, `<parameter name=`), and session_end is
-            // the write path where an agent transcribing its own session is
-            // most likely to carry them in.
-            const saved = await plur.learnRouted(sanitizeStatement(statement), {
+            // The statement is already the gate's normalised text (the loop
+            // above); learnRouted asks the gate again and changes nothing.
+            const saved = await plur.learnRouted(statement, {
               type: type as any,
               // No resolvable session → no session default; through the
               // server, the workspace's answer.
               session: await _writeSession({ ...args, scope }, plur, endSession),
               scope,
+              visibility,
               domain: projectDomain,
               // Link the engram back to the session that produced it, and
               // record that session in sources[].session_id like plur_learn
@@ -4598,7 +4821,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
               // An end-of-session summary is the model's reading of what
               // happened, not something the user stated outright.
               claim_class: 'inferred',
-              // Same write-time reinforcement as plur_learn (overhaul D8).
+              // Same write-time reinforcement as plur_learn.
               reinforce_exact_default: MCP_REINFORCE_EXACT_DEFAULT,
             })
             const delivered = plur.deliveryOf(saved)
@@ -4606,7 +4829,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
             engrams_created++
           } catch (err) {
             if (err instanceof RootsDisagreeError) { unsaved.push({ index: i, statement, ...err.refusal }); continue }
-            engrams_failed.push({ index: i, statement: statement.slice(0, 80), error: (err as Error).message })
+            engrams_failed.push({ index: i, ...(err instanceof WriteRefusedError ? {} : { statement: statement.slice(0, 80) }), error: (err as Error).message })
           }
         }
 
@@ -4634,25 +4857,9 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
         // Clean up session checkpoint — session ended cleanly
         try {
-          // `||`, not `??`: an EMPTY PLUR_PATH means unset, as in the CLI
-          // hooks; `??` would look in ./sessions.
-          const plurDir = process.env.PLUR_PATH || join(homedir(), '.plur')
-          const sessionsDir = join(plurDir, 'sessions')
-          // Try session_id first, then CLAUDE_SESSION_ID, then ppid. The
-          // Stop hook writes the checkpoint under safeSessionKey(id), which
-          // REPLACES unsafe characters with '_'; try that form first, then the
-          // stripped form older writers used.
-          const keys = [session_id, process.env.CLAUDE_SESSION_ID, String(process.ppid)]
-            .filter(Boolean)
-            .flatMap(k => [
-              (k!.replace(/[^A-Za-z0-9_-]/g, '_') || 'unknown').slice(0, 64),
-              k!.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
-            ])
-            .filter(Boolean)
-          for (const key of keys) {
-            const cp = join(sessionsDir, `${key}.checkpoint.json`)
-            if (existsSync(cp)) { unlinkSync(cp); break }
-          }
+          // The Stop hook keyed it on the editor's session id; `session_id` is PLUR's.
+          const checkpoint = findCheckpoint(plurRoot(), linkedSessionKeys(plurRoot(), session_id))
+          if (checkpoint) unlinkSync(checkpoint)
         } catch { /* cleanup is best-effort */ }
 
         const status = await plur.status()
@@ -4752,11 +4959,17 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           }
         }
 
+        // Last, so nothing an extension does holds back what the session saved.
+        const ended = await plur.endExtensionSession({ summary, ...(endSession ? { session_id: endSession } : {}) })
+
         return {
+          ...(ended.saved.length ? { extension_drafts: ended.saved } : {}),
+          ...(ended.extensions ? { extensions: ended.extensions } : {}),
           engrams_created,
           engram_results,
           ...(unsaved.length ? { unsaved } : {}),
           ...(engrams_failed.length ? { engrams_failed } : {}),
+          ...(gateWarnings.length ? { warnings: gateWarnings } : {}),
           episode_id: episode?.id ?? null,
           total_engrams: status.engram_count,
           ...(checkpoint_hash !== undefined ? { checkpoint_hash } : {}),
@@ -4827,7 +5040,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         // review): it creates a file and adds a source of rows; the owner adds
         // it with `plur stores add <path> <scope>`. A configured path still answers.
         if (url && !token) return { error: 'A remote store needs a token that the server accepts (token is required with url).' }
-        let result: { status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string; token_scopes?: string[] }
+        let result: { status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated'; scope: string; token_scopes?: string[] }
         try {
           result = url
             ? await plur.addRemoteStore({ url, token: token!, scope: requestedScope, requireConfiguredServer: true, shared: args.shared as boolean | undefined, readonly: args.readonly as boolean | undefined })
@@ -4878,7 +5091,8 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
       description: 'List all configured engram stores with their scope, path, and engram count. When a store declares self-describing scope metadata, its description and covers (topics the scope is the home for) are included so you can pick the right scope.',
       annotations: { title: 'List stores', readOnlyHint: true, idempotentHint: true },
       inputSchema: { type: 'object', properties: {} },
-      handler: async (_args, plur) => {
+      handler: async (args, plur) => {
+        const not_checked = _memoryOff(args)
         // Use async variant so remote store engram_count reflects real data
         // even on first call after server start.
         const stores = await plur.listStoresAsync()
@@ -4887,6 +5101,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           stores,
           count: stores.length,
           ...(outboxCount > 0 ? { outbox_pending: outboxCount } : {}),
+          ...(not_checked ? { not_checked } : {}),
         }
       },
     },
@@ -5020,11 +5235,11 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         const targetIds = (args.ids as string[] | undefined) ?? (args.id ? [args.id as string] : [])
         if (targetIds.length === 0) throw new Error('Provide id or ids')
 
-        const promoted: Array<{ id: string; statement: string }> = []
+        const promoted: Array<{ id: string; statement?: string }> = []
         const errors: Array<{ id: string; error: string }> = []
 
         for (const id of targetIds) {
-          const engram = await plur.getById(id)
+          const engram = await plur.rowForChange(id)
           if (!engram) { errors.push({ id, error: 'Not found' }); continue }
           if (engram.status === 'active') { errors.push({ id, error: 'Already active' }); continue }
           if (engram.status === 'retired') { errors.push({ id, error: 'Cannot promote retired' }); continue }
@@ -5041,7 +5256,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
             errors.push({ id, error: 'Not persisted — the engram may have been removed or its store is read-only' })
             continue
           }
-          promoted.push({ id, statement: engram.statement })
+          promoted.push({ id, ...(plur.mayRead(engram) ? { statement: engram.statement } : {}) })
         }
 
         return { promoted, errors, success: errors.length === 0 }
@@ -5050,7 +5265,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
     {
       name: 'plur_rescope',
-      description: 'Move existing engram(s) to a different scope — e.g. promote a personal/local engram into a team scope so it reaches the shared store. Bypasses the content-hash dedup that makes a plur_learn re-emit a silent no-op: rescope matches by id and moves the engram. Remote targets (a configured writable store scope): a copy is pushed via the routed write path (the server assigns the id, provenance is kept in the copy\'s source field) and the local original is soft-retired with a superseded_by link — set keep_local:true to keep it active. Local targets (local, global, project:*): the scope is rewritten in place, preserving id and activation. The target must be local/global/project:* or a scope with a configured writable store — anything else fails early (typo protection). Content is re-scanned for secrets/sensitive material before any shared/remote target and a hit blocks the move. Batch via ids; dry_run:true previews every decision without mutating anything. NOT candidate activation — that is plur_promote.',
+      description: 'Move existing engram(s) to a different scope — e.g. promote a personal/local engram into a team scope so it reaches the shared store. Bypasses the content-hash dedup that makes a plur_learn re-emit a silent no-op: rescope matches by id and moves the engram. Remote targets (a configured writable store scope): a copy is pushed via the routed write path (the server assigns the id, provenance is kept in the copy\'s source field) and the local original is soft-retired with a superseded_by link — set keep_local:true to keep it active. Local targets (local, global, project:*): the scope is rewritten in place, preserving id and activation. The target must be local/global/project:* or a scope with a configured writable store — anything else fails early (typo protection). Content is re-scanned for secrets/sensitive material before any shared/remote target and a hit blocks the move. A memory whose stored visibility is "private" is NOT sent to a remote target: the move is refused (dry_run says so too) unless include_private:true is passed, which is the user\'s decision. Batch via ids; dry_run:true previews every decision without mutating anything. NOT candidate activation — that is plur_promote.',
       // NOT destructive: a rescope never removes content. A local target
       // rewrites the scope in place (same id, same activation); a remote
       // target retires the local original only after the copy was pushed, and
@@ -5067,6 +5282,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           target_scope: { type: 'string', description: 'Destination scope: local, global, project:<name>, or a scope with a configured writable store (e.g. group:org/team)' },
           keep_local: { type: 'boolean', description: 'Remote targets only: keep the local original active after the push (default false — it is retired with a superseded_by link so it stops injecting)' },
           dry_run: { type: 'boolean', description: 'Preview the per-engram outcome without mutating anything, local or remote' },
+          include_private: { type: 'boolean', description: 'Remote targets only: also send a memory whose stored visibility is "private" (default false — such a move is refused, because the memory is marked private or was saved before visibility stopped being defaulted, and PLUR cannot tell which). Set true only when the user has said this memory may be shared with that team — it is their decision, not yours.' },
         },
         required: ['target_scope'],
       },
@@ -5076,6 +5292,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         const { results, success } = await plur.rescope(targetIds, args.target_scope as string, {
           keep_local: args.keep_local as boolean | undefined,
           dry_run: args.dry_run as boolean | undefined,
+          include_private: args.include_private === true,
         })
         return {
           results,
@@ -5122,23 +5339,25 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           const id = args.id as string | undefined
           if (!id) throw new Error(`action:"${args.action}" requires id (tension record id, e.g. T-2026-0703-001)`)
           if (args.action === 'confirm') {
-            const record = plur.confirmTension(id)
+            const [record] = await plur.tensionsForDisplay([plur.confirmTension(id)])
             return { record, message: `Tension ${id} confirmed as a real conflict. Resolve it with action:"resolve" + winner:<engram_id>.` }
           }
           if (args.action === 'dismiss') {
-            const record = plur.dismissTension(id)
+            const [record] = await plur.tensionsForDisplay([plur.dismissTension(id)])
             return { record, message: `Tension ${id} dismissed — the pair is suppressed from future scans.` }
           }
           if (args.action === 'resolve') {
             const winner = args.winner as string | undefined
             if (!winner) throw new Error('action:"resolve" requires winner (the engram id to keep)')
-            const { record, retired_id } = await plur.resolveTension(id, winner)
+            const { record: resolved, retired_id } = await plur.resolveTension(id, winner, { ownerConfirmed: false })
+            const [record] = await plur.tensionsForDisplay([resolved])
             return { record, retired: retired_id, message: `Tension ${id} resolved: ${winner} wins, ${retired_id} retired.` }
           }
           throw new Error(`Unknown action: ${args.action}. Use confirm, dismiss, or resolve.`)
         }
 
         const engrams = await plur.list({
+          include_replaced: false,
           scope: args.scope as string | undefined,
           domain: args.domain as string | undefined,
         })
@@ -5201,9 +5420,9 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
 
         // --- List mode: persisted tension records ---
         const statusArg = args.status as TensionStatus | 'all' | undefined
-        const records = statusArg === 'all'
+        const records = await plur.tensionsForDisplay(statusArg === 'all'
           ? plur.listTensions()
-          : plur.listTensions({ status: statusArg ? [statusArg] : ['detected', 'confirmed'] })
+          : plur.listTensions({ status: statusArg ? [statusArg] : ['detected', 'confirmed'] }))
 
         // Legacy relations.conflicts pairs (unvalidated importer heuristics)
         // are surfaced separately with the purge hint.
@@ -5312,7 +5531,8 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         const limit = (args.limit as number | undefined) ?? 50
 
         if (engramId) {
-          const events = plur.getEngramHistory(engramId)
+          // Also by the memory's own state: one forgotten on another machine has no local forget event.
+          const events = withoutForgottenText(plur.getEngramHistory(engramId), await plur.forgottenAmong([engramId]))
           return {
             engram_id: engramId,
             events: events.slice(-limit),
@@ -5335,8 +5555,9 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           if (allEvents.length >= limit) break
         }
         // Return most recent events
+        const recent = allEvents.slice(-limit)
         return {
-          events: allEvents.slice(-limit),
+          events: withoutForgottenText(recent, await plur.forgottenAmong(recent.flatMap(e => [e.engram_id, ...historyQuotes(e)]))),
           total: allEvents.length,
         }
       },
@@ -5423,6 +5644,8 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         let engrams = await plur.list({
           domain: args.filter_domain as string | undefined,
           scope: args.filter_scope as string | undefined,
+          // Left out by the export itself, which says so.
+          include_replaced: true,
         })
 
         // Additional thematic filters
@@ -5458,6 +5681,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
             description: args.description as string | undefined,
             creator: (args.creator as string) || undefined,
             license: (args.license as string) || undefined,
+            scope: args.filter_scope as string | undefined,
           })
         } catch (err) {
           // Export refuses to run without a licence. For an agent that refusal
@@ -5483,6 +5707,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           match_terms: result.match_terms,
           privacy_clean: result.privacy.clean,
           privacy_issues: result.privacy.issues.length,
+          ...(result.not_served ? { not_served: result.not_served } : {}),
           name,
         }
       },
@@ -5496,6 +5721,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Search query to find similar engrams' },
+          include_replaced: { type: 'boolean', description: 'Also return engrams a correction replaced, marked.' },
           limit: { type: 'number', description: 'Max results to return (default 20)' },
           scope: { type: 'string', description: 'Filter by scope (also includes global)' },
         },
@@ -5505,11 +5731,15 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         const results = await plur.similaritySearch(args.query as string, {
           limit: args.limit as number | undefined,
           scope: args.scope as string | undefined,
+          include_replaced: args.include_replaced === true,
+          session: await _readSession(args, plur),
         })
+        recordLookup(plur, args, results.map(r => r.engram.id), String(args.query ?? ''))
         return {
           results: results.map(r => ({
             engram_id: r.engram.id,
-            statement: r.engram.statement,
+            statement: r.engram.statement + serveMarkText(r.engram),
+            ...serveMarkFields(r.engram),
             scope: r.engram.scope,
             cosine_score: Math.round(r.score * 1000) / 1000,
             type: r.engram.type,
@@ -5542,6 +5772,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         refuseLocalFileInRemoteOnly(plur, 'The cognitive profile (kept in this machine\'s store)')
         const status = await plur.status()
         const storagePath = status.storage_root
+        dropProfileOf(storagePath, await plur.forgottenAmong(loadProfileCache(storagePath)?.engram_ids ?? []))
         if (!args.force_regenerate) {
           const cached = getProfileForInjection(storagePath)
           if (cached) return { profile: cached, source: 'cache' }
@@ -5553,7 +5784,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         }
         const model = (args.llm_model as string) ?? selectModelForOperation('profile', status.config?.llm)
         const llm = makeAgentLlm(plur, args.llm_base_url as string, args.llm_api_key as string, model)
-        const engrams = await plur.list({ scope: args.scope as string | undefined })
+        const engrams = await plur.withoutWithheld(await plur.list({ scope: args.scope as string | undefined, include_replaced: false }))
         const profile = await generateProfile(engrams, llm, storagePath, status.config?.profile?.cache_ttl_hours ?? 24)
         return { profile, source: 'generated', engram_count: engrams.length, model }
       },

@@ -30,7 +30,7 @@ import { Plur } from '../src/index.js'
 import { changeJournalPath, redactChangeJournal, readChangeJournal } from '../src/change-journal.js'
 import type { Engram } from '../src/schemas/engram.js'
 
-describe('change journal redaction (H1, H2)', () => {
+describe('change journal redaction', () => {
   let dir: string
   let plur: Plur
   let a: Engram
@@ -65,7 +65,7 @@ describe('change journal redaction (H1, H2)', () => {
     return mergedId
   }
 
-  it('forgetting the merged row removes meta.merged_statement from the journal (H1)', async () => {
+  it('forgetting the merged row removes meta.merged_statement from the journal', async () => {
     const mergedId = await mergeLike()
     await plur.forget(mergedId, 'privacy', { force: true })
     expect(journal()).not.toContain('zebra-merged-7731')
@@ -74,7 +74,7 @@ describe('change journal redaction (H1, H2)', () => {
     expect(rec.meta.members).toEqual([a.id, b.id])
   })
 
-  it('compacting away a member removes meta.merged_statement too (H1)', async () => {
+  it('compacting away a member removes meta.merged_statement too', async () => {
     await mergeLike()
     await plur.compact()
     // The merged row itself is still in the store, so its own snapshot keeps
@@ -84,7 +84,7 @@ describe('change journal redaction (H1, H2)', () => {
     expect(JSON.stringify(rec.meta)).not.toContain('zebra-merged-7731')
   })
 
-  it('any meta string quoting a redacted row\'s statement is removed (H1)', async () => {
+  it('any meta string quoting a redacted row\'s statement is removed', async () => {
     await plur.beginChange('test.note', { note: `was: ${a.statement}`, reason: 'kept' })
       .apply(tx => { tx.put({ ...tx.get(a.id)!, tags: ['x'] }) })
     await plur.forget(a.id, 'privacy', { force: true })
@@ -93,14 +93,14 @@ describe('change journal redaction (H1, H2)', () => {
     expect(rec.meta.reason).toBe('kept')
   })
 
-  it('forget reports a redaction failure in its warnings (H2)', async () => {
+  it('forget reports a redaction failure in its warnings', async () => {
     await plur.beginChange('test.edit').apply(tx => { tx.put({ ...tx.get(a.id)!, tags: ['x'] }) })
     mkdirSync(join(dir, 'changes.1.jsonl')) // unreadable generation: redaction throws
     const outcome = await plur.forget(a.id, 'privacy', { force: true })
     expect(outcome.warnings.join('\n')).toMatch(/change journal could not be redacted/)
   })
 
-  it('compact reports a redaction failure in its result (H2)', async () => {
+  it('compact reports a redaction failure in its result', async () => {
     await plur.beginChange('test.retire').apply(tx => { tx.put({ ...tx.get(b.id)!, status: 'retired' }) })
     mkdirSync(join(dir, 'changes.1.jsonl'))
     const res = await plur.compact()
@@ -108,14 +108,14 @@ describe('change journal redaction (H1, H2)', () => {
     expect((res.warnings ?? []).join('\n')).toMatch(/change journal could not be redacted/)
   })
 
-  it('a failed rename leaves no tmp file behind (H2)', async () => {
+  it('a failed rename leaves no tmp file behind', async () => {
     await plur.beginChange('test.edit').apply(tx => { tx.put({ ...tx.get(a.id)!, tags: ['x'] }) })
     fault.failJournalRename = true
     expect(() => redactChangeJournal(dir, [a.id])).toThrow(/simulated rename failure/)
     expect(readdirSync(dir).filter(f => f.endsWith('.tmp'))).toEqual([])
   })
 
-  it('a torn line naming a redacted row is dropped and counted, not passed through (H2)', async () => {
+  it('a torn line naming a redacted row is dropped and counted, not passed through', async () => {
     await plur.beginChange('test.edit').apply(tx => { tx.put({ ...tx.get(b.id)!, tags: ['x'] }) })
     appendFileSync(changeJournalPath(dir), `{"v":1,"state":"begun","id":"CHG-torn","rows":[{"id":"${a.id}","before":{"statement":"torn-secret-4410\n`)
     const n = redactChangeJournal(dir, [a.id])

@@ -154,6 +154,7 @@ describe('updateEngram() against a remote store', () => {
     patchImpl = async () => serverEngram(true)
     ;(plur as unknown as { _getRemoteDriver: () => unknown })._getRemoteDriver = () => ({
       patch: async (id: string, body: Record<string, unknown>) => patchImpl(id, body),
+      getById: async () => serverEngram(false),
     })
   })
 

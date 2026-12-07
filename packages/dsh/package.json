@@ -68,7 +68,7 @@
     "directory": "packages/dsh"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "author": "PLUR <info@plur.ai>",
   "exports": {

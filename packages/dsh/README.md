@@ -272,7 +272,10 @@ working folder:
   two ways to decide:
 
   - **Interactive** (you at a terminal): `plur folders set` works only from an
-    interactive terminal, and the next prompt in that folder follows it:
+    interactive terminal (stdin and stdout, in a shell no agent started), and
+    the next prompt in that folder follows it. That check is friction against
+    an agent, not a security boundary: a program running as you can open a
+    pseudo-terminal or edit `folders.yaml`.
 
     ```bash
     plur folders set /path/to/project --on    # memory on here
@@ -363,8 +366,18 @@ first-turn: wait
 refresh_attempted: 12
 blocks_written: 4
 blocks_unchanged: 8
+constraints_withheld: 0
+degraded_refreshes: 0
 errors_swallowed: 0
 ```
+
+Trust the counters, not the model: asked whether it sees memory in its prompt, a
+model often answers wrongly. `constraints_withheld > 0` means your constraints did
+not fit `injectionBudget` and the model got a notice instead; raise the budget.
+`degraded_refreshes > 0` means recall ran without the embedding model, so it
+matched words only. With `first-turn: skip`, memory arrives from the second
+prompt assembly, so a run with a single request gets none; use
+`injectionFirstTurn: wait` there.
 
 `errors_swallowed > 0` means PLUR failed and the plugin degraded quietly — by
 design, a memory failure never fails your turn.

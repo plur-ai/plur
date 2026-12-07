@@ -73,7 +73,7 @@ describe('recall / inject --json per-call report', { timeout: 60000 }, () => {
   })
 })
 
-describe('D4 — a missing embedding model is reported by cause', { timeout: 60000 }, () => {
+describe('a missing embedding model is reported by cause', { timeout: 60000 }, () => {
   let dir: string
   const home = mkdtempSync(join(tmpdir(), 'plur-1587-cli-d4-home-'))
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plur-1587-cli-d4-')) })

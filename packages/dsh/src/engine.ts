@@ -10,7 +10,8 @@
  * @module
  */
 import { resolve } from 'node:path'
-import type { FolderPolicy, Plur } from '@plur-ai/core'
+import { inspect } from 'node:util'
+import type { FolderMapProblem, FolderPolicy, Plur } from '@plur-ai/core'
 import type { Config } from './config.js'
 import type { PlurClient } from './client.js'
 
@@ -53,18 +54,26 @@ export interface Engine extends PlurClient {
   injectionBudget(): Promise<number>
   /** Can the embedding leg answer now? Core's `semanticModelState`; `unknown` when it cannot say. */
   semanticModelState(): Promise<'ready' | 'cached' | 'missing' | 'unknown'>
+  /** Core's one-per-machine line that semantic search is off, for this agent; null otherwise. */
+  semanticSearchNotice(agentId: string): Promise<string | null>
+  /** Why search is keyword only for want of the embedding library, or null. */
+  semanticSearchProblem(): Promise<string | null>
 }
 
 /** What core exports that this module uses. */
 interface CoreModule {
   Plur?: PlurCtor
   semanticModelState?: () => Promise<'ready' | 'cached' | 'missing' | 'unknown'>
+  semanticSearchNotice?: (agentId: string) => string | null
+  semanticSearchProblem?: () => string | null
   DEFAULT_INJECTION_BUDGET?: number
   isStorelessScope?: (scope: string) => boolean
   readOperatorScope?: () => string | null
   STORELESS_SCOPE_FAMILIES?: string
   folderSetOnCommand?: (folder: string, root: string) => string | null
   folderEscapedPath?: (p: string) => string
+  folderMapProblem?: (root: string) => FolderMapProblem | null
+  folderMapProblemText?: (problem: FolderMapProblem, root: string) => string
 }
 
 /** Core's default `injection_budget` (#2001), for a core that does not export it yet. */
@@ -84,17 +93,24 @@ async function loadEngine(
   importCore: () => Promise<unknown>,
   warn: (msg: string) => void,
 ): Promise<{ plur: Plur; Plur: PlurCtor; core: CoreModule } | undefined> {
+  // A host's logger that throws changes nothing: the load result is kept, and
+  // a rejected one would fail every later call.
+  const unavailable = (why: string): undefined => {
+    const store = config.path || process.env.PLUR_PATH || '~/.plur'
+    try { warn(`[plur] memory engine unavailable, continuing without memory (store: ${store}): ${why}`) } catch { /* as above */ }
+  }
   try {
     const mod = await importCore() as CoreModule & { default?: CoreModule }
     // Tolerate both a named export and a default-wrapped namespace: bundlers
     // and Node disagree about interop often enough to be worth two lines.
     const core: CoreModule = typeof mod.Plur === 'function' ? mod : (mod.default ?? mod)
     const Plur = core.Plur
-    if (typeof Plur !== 'function') return undefined
+    if (typeof Plur !== 'function') {
+      return unavailable(`core loaded but exports no Plur constructor (got ${typeof Plur}); the plugin and @plur-ai/core are probably different versions`)
+    }
     return { plur: new Plur({ path: config.path }), Plur, core }
   } catch (error) {
-    warn(`[plur] memory engine unavailable, continuing without memory: ${error}`)
-    return undefined
+    return unavailable(error instanceof Error ? String(error) : inspect(error))
   }
 }
 
@@ -187,6 +203,12 @@ export function createEngine(
         return 'unknown'
       }
     },
+    semanticSearchNotice: async (agentId) => {
+      try { return (await loaded())?.core.semanticSearchNotice?.(agentId) ?? null } catch { return null }
+    },
+    semanticSearchProblem: async () => {
+      try { return (await loaded())?.core.semanticSearchProblem?.() ?? null } catch { return null }
+    },
     trusts: async (dir) => {
       try {
         return (await engine())?.isDirectoryTrusted?.(dir) === true
@@ -221,6 +243,11 @@ export function createEngine(
         policy = core.plur.resolveFolderPolicy(dir, { readOnly: true })
       } catch (error) {
         return off(`PLUR is off here: the folder decision for ${JSON.stringify(dir)} could not be resolved (${error}); nothing is read or written.`)
+      }
+      if (policy.reason === 'malformed-map') {
+        const root = core.plur.storageRoot
+        const problem = core.core.folderMapProblem?.(root)
+        if (problem && core.core.folderMapProblemText) return off(`${core.core.folderMapProblemText(problem, root)} This is not an error — carry on without memory.`)
       }
       if (policy.mode === 'off' || policy.reason === 'malformed-map' || policy.reason === 'resolver-error') {
         return off(`PLUR is off for this folder (${JSON.stringify(dir)}): your folder map turns memory off here or could not be read, so nothing was read or written. `

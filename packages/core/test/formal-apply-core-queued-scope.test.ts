@@ -18,6 +18,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows } from './queued-rows.js'
 
 const REMOTE = 'https://plur.example.com/sse'
 const REMOTE2 = 'https://other.example.com/sse'
@@ -59,10 +60,7 @@ describe('Decisions D3 / D4 — a queued row keeps a scope its queue entry agree
   })
 
   const rowOf = (id: string): any => {
-    const p = join(dir, 'engrams.yaml')
-    if (!existsSync(p)) return undefined
-    const doc = yaml.load(readFileSync(p, 'utf8')) as { engrams?: any[] } | null
-    return (doc?.engrams ?? []).find(e => e.id === id)
+    return storeRows(dir).find(e => e.id === id)
   }
 
   async function queued(plur: Plur, statement: string) {
@@ -76,7 +74,7 @@ describe('Decisions D3 / D4 — a queued row keeps a scope its queue entry agree
     return e
   }
 
-  it('D3: a second cross-scope hit records the recurrence but does not widen the queued row', async () => {
+  it('a second cross-scope hit records the recurrence but does not widen the queued row', async () => {
     const plur = new Plur({ path: dir })
     const statement = 'retry idempotent POSTs at most three times'
     const e = await queued(plur, statement)
@@ -104,7 +102,7 @@ describe('Decisions D3 / D4 — a queued row keeps a scope its queue entry agree
     expect(rowOf(e.id).scope).toBe('global')
   })
 
-  it('D4: updateEngram to a local-family scope cancels the pending delivery', async () => {
+  it('updateEngram to a local-family scope cancels the pending delivery', async () => {
     const plur = new Plur({ path: dir })
     const e = await queued(plur, 'a team fact the user moves to local by editing it')
     const row = (await plur.getById(e.id))!
@@ -119,7 +117,7 @@ describe('Decisions D3 / D4 — a queued row keeps a scope its queue entry agree
     expect(res.expired_warnings.join('\n')).not.toContain(e.id)
   })
 
-  it('D4: updateEngram to a scope with a writable url store retargets the queue entry', async () => {
+  it('updateEngram to a scope with a writable url store retargets the queue entry', async () => {
     const plur = new Plur({ path: dir })
     const e = await queued(plur, 'a team fact that belongs to ops')
     const row = (await plur.getById(e.id))!
@@ -133,7 +131,7 @@ describe('Decisions D3 / D4 — a queued row keeps a scope its queue entry agree
     expect(posts.map(p => [p.url.startsWith('https://other.example.com'), p.body.scope])).toEqual([[true, SCOPE2]])
   })
 
-  it('D4: the leak guard runs against the new scope before retargeting', async () => {
+  it('the leak guard runs against the new scope before retargeting', async () => {
     const plur = new Plur({ path: dir })
     const e = await queued(plur, 'the staging box is reachable over the vpn')
     const row = (await plur.getById(e.id))!
@@ -148,7 +146,7 @@ describe('Decisions D3 / D4 — a queued row keeps a scope its queue entry agree
     expect(posts).toEqual([])
   })
 
-  it('D4: updateEngram to a scope with no writable url store cancels with a warning', async () => {
+  it('updateEngram to a scope with no writable url store cancels with a warning', async () => {
     const plur = new Plur({ path: dir })
     const e = await queued(plur, 'a team fact moved to a readonly scope')
     const row = (await plur.getById(e.id))!
@@ -161,7 +159,7 @@ describe('Decisions D3 / D4 — a queued row keeps a scope its queue entry agree
     expect(posts).toEqual([])
   })
 
-  it('D4: an update that keeps the scope leaves the queue entry alone', async () => {
+  it('an update that keeps the scope leaves the queue entry alone', async () => {
     const plur = new Plur({ path: dir })
     const e = await queued(plur, 'a team fact whose wording is corrected')
     const row = (await plur.getById(e.id))!

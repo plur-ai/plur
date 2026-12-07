@@ -51,7 +51,7 @@ describe('sweeping orphaned folder-nonce files', () => {
   })
 
   it('an unreadable file is swept by its age on disk, a fresh one is left', () => {
-    mkdirSync(join(root, 'folder-nonces'), { recursive: true })
+    mkdirSync(join(root, 'folder-nonces'), { recursive: true, mode: 0o700 })
     const stale = join(root, 'folder-nonces', 'garbage-old.yaml')
     const fresh = join(root, 'folder-nonces', 'garbage-new.yaml')
     writeFileSync(stale, ': : not yaml [')
@@ -73,7 +73,7 @@ describe('malformed nonce files never break folder answers (N12 of the #1529 rev
     try { fn(); return null } catch (e) { return e instanceof FolderMapError ? e.code : `${(e as Error)?.name}: ${(e as Error)?.message}` }
   }
   const garbage = (name: string, body: string) => {
-    mkdirSync(join(root, 'folder-nonces'), { recursive: true })
+    mkdirSync(join(root, 'folder-nonces'), { recursive: true, mode: 0o700 })
     writeFileSync(join(root, 'folder-nonces', name), body)
     return join(root, 'folder-nonces', name)
   }

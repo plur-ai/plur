@@ -52,7 +52,7 @@ const notFixable = (t: string) => {
   expect(p.status, `${JSON.stringify(t)} → ${p.status === 'fixable' ? p.after : p.status}`).not.toBe('fixable')
 }
 
-describe('R1: a tag, anchor, alias or block scalar anywhere means no repair', () => {
+describe('a tag, anchor, alias or block scalar anywhere means no repair', () => {
   for (const [name, t] of Object.entries({
     tagBlock: L('\tfolders:', '  - path: /a', '    note: !!str |', '      - path: /b', '        plur: on'),
     anchorBlock: L('\tfolders:', '  - path: /a', '    note: &x |', '      - path: /b', '        plur: on'),
@@ -69,7 +69,7 @@ describe('R1: a tag, anchor, alias or block scalar anywhere means no repair', ()
     emptyValueTabList: L('version: 1', 'folders:', '  - path: /e0', '    plur: off', '    note:', '\t- path: /hidden0', '        plur: on'),
   })) it(name, () => notFixable(t))
 
-  it('R4: text inside a value never reaches the summary (it is refused instead)', () => {
+  it('text inside a value never reaches the summary (it is refused instead)', () => {
     const p = planFolderMapRepair('folders:\n  - path: /a\n    note: !!str |\n      score: local\n\tversion: 1\n')
     expect(p.status).not.toBe('fixable')
     if (p.status === 'unfixable') for (const i of p.issues) expect(i.message).not.toContain('score')
@@ -81,7 +81,7 @@ describe('R1: a tag, anchor, alias or block scalar anywhere means no repair', ()
   })
 })
 
-describe('R2: entry keys are renamed only to plur / path, and only near-misses of those are reported', () => {
+describe('entry keys are renamed only to plur / path, and only near-misses of those are reported', () => {
   for (const [key, val] of [['untrusted', 'true'], ['trust', 'true'], ['trustee', 'true'], ['score', 'high'], ['escape', 'none'],
     ['scene', 'x'], ['plus', 'on'], ['blur', 'on'], ['scopes', 'x'], ['paths', 'x'], ['pat', 'x'], ['patch', 'x'],
     ['lateral', 'x'], ['literally', 'x'], ['math', 'x'], ['plural', 'x'], ['trsuted', 'true'], ['sope', 'x']]) {
@@ -116,7 +116,7 @@ describe('R2: entry keys are renamed only to plur / path, and only near-misses o
   })
 })
 
-describe('R3: a mode becomes on only from a literal on', () => {
+describe('a mode becomes on only from a literal on', () => {
   for (const v of ['ok', 'in', 'one', 'own', 'nn', 'an', 'onn', '0n', 'oN​', '﻿on', 'of', 'onf', 'non', 'no', 'yes']) {
     it(JSON.stringify(v), () => notFixable(L('version: 1', 'folders:', '  - path: /a', `    plur: ${v}`)))
   }
@@ -144,7 +144,7 @@ describe('the invariant also refuses an implicit on', () => {
   })
 })
 
-describe('S1: an escaped plur: value is never a literal on (final review)', () => {
+describe('an escaped plur: value is never a literal on (final review)', () => {
   for (const v of ['"\\x6fn"', '"o\\x6e"', '"\\u006fn"', '"\\U0000006fn"']) {
     it(v, () => notFixable(L('version: 1', 'folder:', '  - path: /a', `    plur: ${v}`)))
   }
@@ -153,7 +153,7 @@ describe('S1: an escaped plur: value is never a literal on (final review)', () =
   })
 })
 
-describe('S3: the refusal for an implicit on points at the slip, not at adding plur: on (final review)', () => {
+describe('the refusal for an implicit on points at the slip, not at adding plur: on (final review)', () => {
   it('scope-only entry with an indentation slip', () => {
     const p = planFolderMapRepair(L('version: 1', 'folders:', '  - path: /a', '     scope: group:x/y'))
     expect(p.status).toBe('unfixable')
@@ -166,7 +166,7 @@ describe('S3: the refusal for an implicit on points at the slip, not at adding p
   })
 })
 
-describe('R5: a map that is not UTF-8 is not fixable on any surface', () => {
+describe('a map that is not UTF-8 is not fixable on any surface', () => {
   it('folderMapProblem, the resolver and repair agree', () => {
     writeFileSync(folderMapPath(root), Buffer.concat([Buffer.from('# caf'), Buffer.from([0xe9]), Buffer.from('\nversion: 1\nfolders:\n  - path: /a\n    plur: On\n')]))
     expect(folderMapProblem(root)!.fixable).toBe(false)
@@ -176,7 +176,7 @@ describe('R5: a map that is not UTF-8 is not fixable on any surface', () => {
   })
 })
 
-describe('R6: the cap counts every line; a lone CR is refused', () => {
+describe('the cap counts every line; a lone CR is refused', () => {
   it('a comments-only file over the cap is not planned', () => {
     const t = Array.from({ length: 2500 }, (_, i) => `# ${i}`).join('\n') + '\n'
     expect(planFolderMapRepair(t).status).toBe('unfixable')

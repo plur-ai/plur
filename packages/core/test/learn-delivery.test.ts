@@ -152,7 +152,7 @@ describe('learn delivery (#1264)', () => {
   // engram in another scope — absorbed into team A's engram, or into a
   // `global` one — the warning named A (the scope NOT written to), or there
   // was no warning at all. The requested scope is what the user must hear.
-  describe('the save came back as an engram in a different scope (F8)', () => {
+  describe('the save came back as an engram in a different scope', () => {
     const OPS = 'group:example/ops'
 
     it('absorbed into another team scope: the warning names the scope asked for', async () => {

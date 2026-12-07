@@ -1,5 +1,7 @@
-import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { chmodSync, closeSync, existsSync, fsyncSync, openSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { basename, dirname } from 'path'
+import { makeStoreDir, newFileMode } from './store-access.js'
+import { assertLockHeld } from './store/async-lock.js'
 import { _ownerOnlyHost, checkOwnerOnly, currentWindowsAccount, protectOwnerOnly, type OwnerOnlyExec } from './owner-only.js'
 
 
@@ -12,6 +14,8 @@ export const CONFIG_FILE_MODE = 0o600
 
 /** Options for {@link atomicWrite}. */
 export interface AtomicWriteOptions {
+  /** The file whose lock protects this one, when it is not its own. */
+  lockedBy?: string
   /**
    * Mode for a file this write CREATES. Ignored when the destination already
    * exists — an existing file's mode is preserved instead, which is the more
@@ -143,12 +147,13 @@ export function protectWindowsOwnerOnly(path: string, account: string | null): s
 export function atomicWrite(filePath: string, content: string | Buffer, opts: AtomicWriteOptions = {}): void {
   const durable = opts.durable !== false
   const dir = dirname(filePath)
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  if (!existsSync(dir)) makeStoreDir(dir)
   // Preserve the destination's permissions: rename creates a new inode with the tmp's mode
   // (0644 under umask 022), but config.yaml holds tokens and must stay 0600. Read the mode
-  // BEFORE writing and apply it to the tmp BEFORE the rename. No destination: platform default.
-  let destMode: number | undefined = opts.mode
+  // BEFORE writing and apply it to the tmp BEFORE the rename.
+  // A new file in PLUR's own store is the owner's only (store-access.ts).
   const destExists = existsSync(filePath)
+  let destMode: number | undefined = newFileMode(filePath) ?? opts.mode
   try {
     // An EXISTING file's own mode wins over opts.mode: the operator may have
     // tightened it further, and a write must never loosen what it found.
@@ -224,6 +229,7 @@ export function atomicWrite(filePath: string, content: string | Buffer, opts: At
       // fails the tmp stays at its 0600 creation mode — stricter, never wider.
       try { chmodSync(tmp, destMode) } catch { /* not a mode-bearing filesystem */ }
     }
+    for (const p of [filePath, ...(opts.lockedBy ? [opts.lockedBy] : [])]) assertLockHeld(p)
     renameSync(tmp, filePath)
     if (durable) fsyncDir(dir)
   } catch (err) {

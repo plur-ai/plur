@@ -162,7 +162,7 @@ describe('review 1, end to end: two machines syncing through a git remote', () =
 })
 
 describe('second review of the fix branch', () => {
-  it('R1: an un-retire through PLUR is a recorded change', async () => {
+  it('an un-retire through PLUR is a recorded change', async () => {
     const { root, plur } = await storeWith(3)
     const id = load(root).engrams[0].id
     await plur.forget(id)
@@ -174,7 +174,7 @@ describe('second review of the fix branch', () => {
     expect(out.status, JSON.stringify(out)).toBe('verified')
   })
 
-  it('R2: compact() records the retired memories it removes', async () => {
+  it('compact() records the retired memories it removes', async () => {
     const { root, plur } = await storeWith(3)
     const id = load(root).engrams[0].id
     await plur.forget(id)
@@ -185,7 +185,7 @@ describe('second review of the fix branch', () => {
     expect(out.status, JSON.stringify(out)).toBe('verified')
   })
 
-  it('R3: a future-stamped month file does not capture later appends', () => {
+  it('a future-stamped month file does not capture later appends', () => {
     const root = fresh()
     const now = new Date().toISOString()
     appendHistory(root, { event: 'engram_created', engram_id: 'ENG-NOW', timestamp: now, data: {} })
@@ -195,7 +195,7 @@ describe('second review of the fix branch', () => {
     expect(own, 'an event stamped now went into the far-future file').toContain('ENG-AFTER')
   })
 
-  it('R7: an event naming a memory under any key explains its group', async () => {
+  it('an event naming a memory under any key explains its group', async () => {
     const { root } = await storeWith(3)
     emitCheckpoint(root, join(root, 'engrams.yaml'), 'session_end')
     const doc = load(root)
@@ -206,7 +206,7 @@ describe('second review of the fix branch', () => {
     expect(out.status, JSON.stringify(out)).toBe('verified')
   })
 
-  it('R9: a numeric id changed by a pull is still named', async () => {
+  it('a numeric id changed by a pull is still named', async () => {
     const { storeRecordMap, recordStoreSync } = await import('../src/history.js')
     const root = fresh()
     writeFileSync(join(root, 'engrams.yaml'), 'engrams:\n  - id: 12345\n    statement: numeric id\n    type: behavioral\n    status: active\n')
@@ -218,7 +218,7 @@ describe('second review of the fix branch', () => {
   })
 })
 
-describe('second review: a relative PLUR_KEYS_DIR (R10)', () => {
+describe('second review: a relative PLUR_KEYS_DIR', () => {
   it('resolves against the store, not the process working directory', async () => {
     const { keysDirFor } = await import('../src/actor-keys.js')
     const prev = process.env.PLUR_KEYS_DIR

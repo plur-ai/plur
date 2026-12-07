@@ -38,7 +38,7 @@ function setup(prefix: string) {
   return { dir, run }
 }
 
-describe('hook-inject: subagent pin context (H7)', () => {
+describe('hook-inject: subagent pin context', () => {
   let ctx: ReturnType<typeof setup>
   let pinId: string
   beforeAll(async () => {
@@ -63,7 +63,7 @@ describe('hook-inject: subagent pin context (H7)', () => {
   }, 120_000)
 })
 
-describe('hook-inject: a delivery without pins is not recorded (H9)', () => {
+describe('hook-inject: a delivery without pins is not recorded', () => {
   let ctx: ReturnType<typeof setup>
   beforeAll(async () => {
     ctx = setup('plur-pinctx-h9-')

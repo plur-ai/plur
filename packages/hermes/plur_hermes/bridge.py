@@ -60,6 +60,7 @@ _DEFAULT_RETRIES = 3
 _RETRY_DELAYS = (5, 15, 30)
 
 _SAFE_RESPONSE: dict = {"results": [], "count": 0, "injected_ids": []}
+_AUTO_RATING_SKIPPED: dict = {"skipped": "automatic ratings need @plur-ai/cli 0.25.0 or later"}
 
 _NOT_FOUND_MSG = (
     f"PLUR CLI not found. Install: npm install -g @plur-ai/cli@{_NPX_CLI_VERSION}"
@@ -157,6 +158,30 @@ def _flag_value(name: str, value: str) -> str:
     return value
 
 
+class PlurMemoryOffError(PlurBridgeError):
+    """Memory is off in the folder the CLI ran in, so it did nothing (not a failure).
+
+    ``code`` is the CLI's: ``folder-off``, ``folder-undecided``,
+    ``folder-map-unreadable`` or ``folder-unresolved``.
+    """
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _memory_off(stdout: str | None) -> "PlurMemoryOffError | None":
+    """The CLI's folder refusal (``{"success": false, "code": "folder-…"}``), or None."""
+    try:
+        payload = json.loads(stdout or "")
+    except ValueError:
+        return None
+    code = payload.get("code") if isinstance(payload, dict) else None
+    if not isinstance(code, str) or not code.startswith("folder-"):
+        return None
+    return PlurMemoryOffError(f"PLUR memory is off here: {payload.get('error') or code}", code)
+
+
 class PlurLockError(PlurBridgeError):
     """Raised when the CLI cannot acquire the engram-store write lock.
 
@@ -234,6 +259,23 @@ def _kill_process_group(proc: subprocess.Popen) -> None:
             continue
 
 
+def _hints(hints: dict[str, Any] | None) -> list[str]:
+    """``--hint key=value`` per hint. The CLI reads a value as JSON when it can,
+    so text that looks like JSON ("3") is quoted to stay text."""
+    out: list[str] = []
+    for key, value in (hints or {}).items():
+        if not key or key.startswith("-") or "=" in key:
+            raise ValueError(f"not a usable hint name: {key!r}")
+        text = json.dumps(value)
+        if isinstance(value, str):
+            try:
+                json.loads(value)
+            except ValueError:
+                text = value
+        out += ["--hint", f"{key}={text}"]
+    return out
+
+
 class PlurBridge:
     """Manages subprocess calls to the plur CLI."""
 
@@ -241,6 +283,7 @@ class PlurBridge:
                  dedup_cache_size: int = _DEFAULT_DEDUP_CACHE_SIZE,
                  dedup_cache_ttl: float | None = None):
         self._binary: str | None = None
+        self._no_feedback_source = False  # this CLI refused `feedback --source`
         self._plur_path = plur_path or os.environ.get("PLUR_PATH")
         self._dedup_cache_size = max(0, dedup_cache_size)
         # TTL resolution: explicit arg > PLUR_BRIDGE_DEDUP_TTL env > default.
@@ -442,6 +485,9 @@ class PlurBridge:
             return json.loads(result.stdout) if result.stdout.strip() else {"results": [], "count": 0}
 
         if result.returncode != 0:
+            off = _memory_off(result.stdout)
+            if off is not None:
+                raise off
             error_text = (result.stderr or "") + (result.stdout or "")
             clean_msg = _extract_cli_error_message(result.stderr, result.stdout)
             if _is_lock_failure(error_text):
@@ -467,7 +513,7 @@ class PlurBridge:
               abstract: str | None = None,
               derived_from: str | None = None,
               claim_class: str | None = None,
-              force: bool = False) -> dict:
+              force: bool = False, hints: dict[str, Any] | None = None) -> dict:
         needle = statement.strip().casefold()
         key = self._cache_key(needle, scope) if needle else ""
 
@@ -524,6 +570,7 @@ class PlurBridge:
         # security audit 2026-11-06: harvesters pass "inferred" so core's injection refusal applies
         if claim_class:
             args.extend(["--claim-class", _flag_value("claim_class", claim_class)])
+        args.extend(_hints(hints))
         result = self.call("learn", args, stdin=statement if via_stdin else None)
         if result == _SAFE_RESPONSE:
             # call() collapses an exhausted timeout into the read-path safe
@@ -563,12 +610,13 @@ class PlurBridge:
                 return {"id": engram.get("id"), "statement": engram.get("statement")}
         return None
 
-    def recall(self, query: str, limit: int = 10, fast: bool = False) -> dict:
+    def recall(self, query: str, limit: int = 10, fast: bool = False,
+               hints: dict[str, Any] | None = None) -> dict:
         # A query is data (formal R2 follow-up): one that begins with "-" could
         # be read as a flag, so it travels after "--", which `plur recall`
         # honours. Every other query keeps its argv shape.
         flag_like = query.lstrip().startswith("-")
-        args = ([] if flag_like else [query]) + ["--limit", str(limit)]
+        args = ([] if flag_like else [query]) + ["--limit", str(limit)] + _hints(hints)
         if fast:
             args.append("--fast")
         if flag_like:
@@ -576,7 +624,7 @@ class PlurBridge:
         return self.call("recall", args)
 
     def inject(self, task: str, budget: int | None = None, fast: bool = True,
-               pins: bool = True) -> dict:
+               pins: bool = True, hints: dict[str, Any] | None = None) -> dict:
         # No budget: no --budget flag, so the CLI uses config.yaml
         # injection_budget (default 4000), the same budget as every harness
         # (#2001). pins=False adds --no-pins: the context already holds them.
@@ -593,6 +641,7 @@ class PlurBridge:
             args.append("--fast")
         if not pins:
             args.append("--no-pins")
+        args += _hints(hints)
         if flag_like:
             args += ["--", task]
         # Short timeout, no retries — inject runs on the pre-LLM blocking path.
@@ -628,14 +677,43 @@ class PlurBridge:
         return self.call("forget", args)
 
     def feedback(self, id: str | None = None, signal: str | None = None,
-                 batch: list[tuple[str, str]] | None = None) -> dict:
+                 batch: list[tuple[str, str]] | None = None,
+                 hints: dict[str, Any] | None = None, source: str | None = None) -> dict:
+        """Rate one memory, or several. ``source="auto"`` is for a rating nobody
+        gave by hand: it moves ranking, not commitment (#1421)."""
         if batch:
             args = ["--batch", json.dumps([{"id": eid, "signal": sig} for eid, sig in batch])]
-            return self.call("feedback", args)
-        if not id or not signal:
+        elif id and signal:
+            # security audit 2026-11-06: feedback/promote do not honour "--", so flag-like values are refused
+            args = [_flag_value("id", id), _flag_value("signal", signal)]
+        else:
             raise PlurBridgeError("feedback() requires id and signal, or batch parameter")
-        # security audit 2026-11-06: feedback/promote do not honour "--", so flag-like values are refused
-        return self.call("feedback", [_flag_value("id", id), _flag_value("signal", signal)])
+        args += _hints(hints)
+        if source is None:
+            return self.call("feedback", args)
+        if self._no_feedback_source:
+            return _AUTO_RATING_SKIPPED.copy()
+        try:
+            return self.call("feedback", args + ["--source", _flag_value("source", source)])
+        except PlurBridgeError as e:
+            # A CLI from before 0.25.0 refuses the flag and records nothing.
+            # Without it the rating would count as given by hand, so it is dropped.
+            if "Unrecognised flag" not in str(e) or "--source" not in str(e):
+                raise
+            self._no_feedback_source = True
+            logger.warning("PLUR: automatic ratings are skipped: they need @plur-ai/cli 0.25.0 or later")
+            return _AUTO_RATING_SKIPPED.copy()
+
+    def extensions_list(self) -> dict:
+        return self.call("extensions", ["list"])
+
+    def extensions_doctor(self) -> dict:
+        return self.call("extensions", ["doctor"])
+
+    def extension_call(self, name: str, operation: str, args: dict[str, Any] | None = None) -> dict:
+        """Ask an installed extension to do something it offers."""
+        return self.call("ext", [_flag_value("name", name), _flag_value("operation", operation),
+                                 "--args", json.dumps(args or {})], retries=0)
 
     def promote(self, id: str) -> dict:
         return self.call("promote", [_flag_value("id", id)])

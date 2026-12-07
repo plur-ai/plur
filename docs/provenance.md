@@ -97,14 +97,29 @@ Nothing is written by default. Add this to `~/.plur/config.yaml`:
 
 ```yaml
 provenance:
-  generate: on_export      # never | on_export | always
+  generate: always         # never | always
 ```
 
 | Mode | What happens |
 |---|---|
 | `never` | Nothing is written to your own store. The default. |
-| `on_export` | A record is written to your store when engrams leave in a pack. |
-| `always` | A record is written to your store every time an engram is created. |
+| `on_export` | The same as `never`. PLUR accepts the value and has never acted on it: a pack always carries its own records (see below), and none are kept in your store. |
+| `always` | A record is written every time an engram is saved, changed or forgotten. **Needs the plur-provenance extension, see below.** |
+
+**A record on every save needs an extension since 0.25.0.** Up to 0.24, PLUR
+wrote those records itself when the setting said `always`. The plur-provenance
+extension writes them now, to the same folder and in the same format:
+
+```bash
+plur extensions add plur-provenance
+plur extensions approve plur-provenance
+```
+
+Without it, `always` writes nothing on a save, and `plur doctor` says so.
+Records written before are kept. Installed and approved, the extension writes
+records whatever `generate` says; set `always` if you want doctor to warn you
+when it stops running. It uploads nothing unless you turn that on in its own
+settings.
 
 `never` is the default for two reasons. A record per engram repeats the history
 log, which already holds the same events. And a record only starts to matter when
@@ -224,8 +239,9 @@ await plur.learn('Migrations run before deploys', {
 })
 ```
 
-`asserted_by` takes any address. A local name, a Decentralized Identifier, or an
-identifier for a running process all work. The provenance standard treats an
+`asserted_by` takes any address. A local name, a Decentralized Identifier, an
+Agent Name Service name (`ans://v1.4.2.travel.example.com`), or an identifier for
+a running process all work. PLUR records the name; it does not look it up. The provenance standard treats an
 agent identifier as an ordinary address and does not care which kind.
 
 **PLUR never reads your operating system account for this.** That would put your
@@ -480,6 +496,7 @@ any of them is caught later, not only an edit to the statement.
 ```bash
 plur manifest --session <id> --out session.json     # local, offline
 plur verify --manifest session.json                  # MATCH / CHANGED / NOT AVAILABLE per memory
+plur verify --manifest session.json --allow-missing  # also passes when some memories are not in this store
 ```
 
 The manifest never contains memory text, scope names, tags or domains, and no

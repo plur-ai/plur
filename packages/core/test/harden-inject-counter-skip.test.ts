@@ -11,7 +11,7 @@ import { tmpdir } from 'os'
 import { Plur, loadEngrams, BOOKKEEPING_RESERVE_MS } from '../src/index.js'
 import { readCoInjections } from '../src/history.js'
 
-describe('co_injection records a skipped counter (H7)', () => {
+describe('co_injection records a skipped counter', () => {
   let dir: string
   let plur: Plur
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plur-harden-counter-')); plur = new Plur({ path: dir }) })

@@ -1,12 +1,13 @@
+import { LLM_CMD_ENV, makeCommandLlm } from '@plur-ai/gateway/harness'
 import { Server, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
-import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { writeFileSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
-import { Plur, checkForUpdate, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
+import { Plur, PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate, disagreeingRoots, formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS, allowBackgroundModelLoad, mergeWithheld, sanitizeClientRuntime, type FolderPolicy, type RemedyHost } from '@plur-ai/core'
 import { FOLDER_SCOPE, type FolderScopeContext, getToolDefinitions, removedToolAnswer, mcpCanary, validateToolArgs, CURSOR_CORE_TOOL_NAMES, type ToolProfile, resolveToolProfile, setActiveToolProfile } from './tools.js'
 import { payloadDropLogPath, recordPayloadDrop } from './drop-log.js'
-import { FOLDER_GATED_TOOLS, createFolderGate, createWorkspaceDirs, folderOffAnswer, workspaceUnknownAnswer, workspaceWriteScope, workspaceKey } from './folder-gate.js'
+import { type MemoryOff, FOLDER_GATED_TOOLS, createFolderGate, createWorkspaceDirs, workspaceUnknownAnswer, workspaceWriteScope, workspaceKey } from './folder-gate.js'
 import { registerFlushOnExit } from './telemetry.js'
 import { setBackgroundDiscovery, startBackgroundDiscovery } from './background-discovery.js'
 import { VERSION } from './version.js'
@@ -15,35 +16,6 @@ import { VERSION } from './version.js'
 
 export function serverPidPath(baseDir?: string): string {
   return join(baseDir ?? join(homedir(), '.plur'), 'server.pid')
-}
-
-export interface EnterpriseToken {
-  url: string
-  token: string
-  username?: string
-}
-
-export function readEnterpriseToken(baseDir?: string): EnterpriseToken | undefined {
-  const configPath = join(baseDir ?? join(homedir(), '.plur'), 'config.json')
-  if (!existsSync(configPath)) return undefined
-  try {
-    const cfg = JSON.parse(readFileSync(configPath, 'utf8'))
-    const ent = cfg?.enterprise
-    if (!ent || typeof ent.url !== 'string' || typeof ent.token !== 'string') return undefined
-    return { url: ent.url, token: ent.token, username: ent.username }
-  } catch {
-    return undefined
-  }
-}
-
-let _pendingReload = false
-
-export function isPendingReload(): boolean {
-  return _pendingReload
-}
-
-export function clearPendingReload(): void {
-  _pendingReload = false
 }
 
 // Used by the plugin listed in Claude's directory, whose review rejects text
@@ -55,11 +27,21 @@ plur_learn saves a lasting correction, preference or convention. A note about th
 
 Hooks, where installed, add relevant notes to the conversation automatically. Otherwise nothing is saved or recalled unless one of these tools is called.
 
-In a folder where memory has not been decided, these tools save and return nothing and answer with a question about that folder. Show the question to the user and run only the answer they choose. Its commands start with plur; if that command is not installed, run the same command with npx -y @plur-ai/cli@${VERSION} in place of plur.`
+In a folder where memory has not been decided, these tools save and return nothing and answer with a question about that folder. Show the question to the user and run only the answer they choose. Its commands start with plur; if that command is not installed, run the same command with npx -y @plur-ai/plur@${VERSION} in place of plur.`
 
 /** Instructions for this server. Only PLUR_INSTRUCTIONS=neutral changes them. */
 export function resolveInstructions(env: NodeJS.ProcessEnv = process.env): string {
   return env.PLUR_INSTRUCTIONS === 'neutral' ? NEUTRAL_INSTRUCTIONS : INSTRUCTIONS
+}
+
+const NEUTRAL_DESCRIPTIONS: Record<string, string> = {
+  plur_session_start: 'Start a session: returns the saved notes relevant to a task, and a session id.',
+  plur_session_end: 'End a session: saves a summary and, in engram_suggestions, any corrections, preferences or conventions to keep from it.',
+}
+
+/** A tool's description for this server. Only PLUR_INSTRUCTIONS=neutral changes it. */
+export function toolDescription(tool: { name: string; description: string }, env: NodeJS.ProcessEnv = process.env): string {
+  return (env.PLUR_INSTRUCTIONS === 'neutral' && NEUTRAL_DESCRIPTIONS[tool.name]) || tool.description
 }
 
 export const INSTRUCTIONS = `PLUR is your persistent memory. Corrections, preferences, and conventions persist across sessions as engrams.
@@ -102,7 +84,7 @@ FOLDERS WHERE PLUR IS OFF: the user can turn memory off for a folder (plur folde
 
 REMOTE-ONLY FOLDERS: a folder the user set to remote-only keeps its memory on the team server only. There, plur_learn without a scope saves to the folder's team scope; a personal or local scope (user:, global, local, a project: scope no team store serves, a private memory) is refused with an error that names the folder — save without a scope instead, and do not retry with another personal scope. Recall reads only the team scope and installed packs.
 
-Setup: If this is a fresh install, suggest the user run: npx @plur-ai/mcp init
+Setup: If this is a fresh install, suggest the user run: npx @plur-ai/plur init
 This installs hooks for automatic injection + session management. One-time global setup.`
 
 // Exported so a test can check the guide's claims stay accurate (e.g. that
@@ -150,7 +132,7 @@ Persistent memory for AI agents. Corrections, preferences, and conventions are s
 
 ### Context Injection
 - **plur_inject** — select engrams for a task (BM25)
-- **plur_inject_hybrid** — select engrams for a task (BM25 + embeddings, recommended)
+- **plur_inject** with mode: "hybrid" — select engrams for a task (BM25 + embeddings, recommended)
 
 ### Episodic Timeline
 - **plur_capture** — record what happened in a session
@@ -225,8 +207,10 @@ export async function createServer(plur?: Plur, options?: {
   /** Where the user acts on next steps (`claude-desktop` from `plur-mcp desktop`); worded for it (#1977). */
   host?: RemedyHost
 }): Promise<Server> {
-  const instance = plur ?? new Plur(options?.host ? { remedyHost: options.host } : undefined)
-  // Overhaul D2: every write through the MCP server is an agent's, so the
+  // The model extensions may ask, as in the CLI: the command the user named.
+  const llmCommand = process.env[LLM_CMD_ENV]?.trim()
+  const instance = plur ?? new Plur({ configExtensions: true, autoMigrate: true, ...(llmCommand ? { extensionLlm: makeCommandLlm(llmCommand) } : {}), ...(options?.host ? { remedyHost: options.host } : {}) })
+  // Every write through the MCP server is an agent's, so the
   // pinning policy (`pinning.agents`) applies to it. An embedder that set an
   // actor on the instance it passes keeps its choice.
   if (instance.defaultActor === undefined) instance.setDefaultActor('agent')
@@ -242,7 +226,17 @@ export async function createServer(plur?: Plur, options?: {
   // tools use the cached scopes until it settles. `discovery: false` turns it
   // off for this instance (plur_session_start then starts none either).
   setBackgroundDiscovery(instance, options?.discovery !== false)
-  startBackgroundDiscovery(instance)
+  // Bound first: a repository a server does not list sends it nothing, /me
+  // included. The editor's roots are not known yet, so this is the start folder.
+  // Where memory is off or undecided nothing is sent; plur_session_start
+  // refreshes once the editor names a folder where it is on.
+  const folderGate = createFolderGate(instance)
+  const bindNothing = () => instance.bindFolderPolicy(folder, { mode: 'ask', remoteAllowed: false, source: 'default', withheld: { servers: 'all', certain: true } })
+  if (folderGate.whyOff({ roots: [], cwd: folder }) !== null) bindNothing()
+  else {
+    try { instance.bindFolderPolicy(folder, instance.resolveFolderPolicy(folder, { readOnly: true })) } catch { /* the first call binds or refuses */ }
+    startBackgroundDiscovery(instance)
+  }
   // Record what we actually exposed, so plur_doctor reports THIS surface
   // rather than re-deriving one from the environment — which is not the
   // authority here, since the profile arrives as an option.
@@ -258,7 +252,7 @@ export async function createServer(plur?: Plur, options?: {
   // (version-check.ts).
   const announceUpdate = (r: { updateAvailable: boolean; current: string; latest: string | null }) => {
     if (r.updateAvailable) {
-      console.error(`[plur] Update available: ${r.current} → ${r.latest}. Run: npm i -g @plur-ai/cli@latest @plur-ai/mcp@latest && plur init (tool configs record the exact version)`)
+      console.error(`[plur] Update available: ${r.current} → ${r.latest}. Run: ${UPDATE_COMMAND} (tool configs record the exact version)`)
     }
   }
   // The registry could not be reached: say which one and why, advertise nothing.
@@ -273,10 +267,10 @@ export async function createServer(plur?: Plur, options?: {
   let memoryOnHere = false
   try { memoryOnHere = instance.resolveFolderPolicy(folder, { readOnly: true }).mode === 'on' } catch { /* treat as not on */ }
   const checkOptions = { cacheFile: memoryOnHere ? join(instance.storageRoot, 'cache', 'update-check.json') : undefined }
-  checkForUpdate('@plur-ai/mcp', VERSION, onCheck, checkOptions)
+  checkForUpdate(PLUR_PACKAGE, VERSION, onCheck, checkOptions)
   if (!versionRecheckTimer) {
     versionRecheckTimer = setInterval(() => {
-      checkForUpdate('@plur-ai/mcp', VERSION, onCheck, checkOptions)
+      checkForUpdate(PLUR_PACKAGE, VERSION, onCheck, checkOptions)
     }, VERSION_CHECK_SUCCESS_TTL_MS)
     versionRecheckTimer.unref?.()
   }
@@ -323,9 +317,7 @@ export async function createServer(plur?: Plur, options?: {
   // handler, fail closed on a roots failure. Its folder is the one this
   // server serves (`folder`, default cwd).
   const workspace = createWorkspaceDirs(server, { cwd: () => folder })
-  // The folder map's off / ask for this MCP session. The session's
-  // unanswered folder-question nonces die with the connection.
-  const folderGate = createFolderGate(instance)
+  // The session's unanswered folder-question nonces die with the connection.
   _endFolderQuestion.set(server, () => folderGate.end())
   const priorOnClose = server.onclose
   server.onclose = () => {
@@ -379,13 +371,13 @@ export async function createServer(plur?: Plur, options?: {
     const key = (git: FolderPolicy['git']) => git?.kind === 'scope' ? `scope:${git.scope}`
       : git?.kind === 'local' || git?.kind === 'unknown' ? 'local' : 'absent'
     const git = defaults.every(d => key(d) === key(defaults[0])) ? defaults[0]
-      : defaults.some(Boolean) ? { kind: 'unknown' as const, reason: 'ambiguous-mapping' as const } : undefined
+      : defaults.some(Boolean) ? disagreeingRoots(defaults) : undefined
     // Explicit map scopes need the same agreement as Git defaults. A mixed
     // workspace has no session default; the first root is not authoritative.
     const scope = defaultPolicies.every(p => p.scope === defaultPolicies[0]?.scope) ? defaultPolicies[0]?.scope : undefined
     boundStatusPolicy = { dir: pick.dir, policy: { ...pick.policy, git,
       scope: pick.policy.mode === 'remote-only' ? pick.policy.scope : scope } }
-    instance.bindFolderPolicy(pick.dir, { ...pick.policy, git })
+    instance.bindFolderPolicy(pick.dir, { ...pick.policy, git, withheld: mergeWithheld(defaultPolicies.map(p => p.withheld)) })
   }
 
   // Tool calls run one at a time: the folder gate and the binding live on the
@@ -406,7 +398,7 @@ export async function createServer(plur?: Plur, options?: {
   server.setRequestHandler('tools/list', async () => ({
     tools: tools.map(t => ({
       name: t.name,
-      description: t.description,
+      description: toolDescription(t),
       inputSchema: t.inputSchema,
       ...(t.annotations && { annotations: t.annotations }),
     })),
@@ -459,6 +451,7 @@ export async function createServer(plur?: Plur, options?: {
     // scope comes from it, so a read costs no second roots request and is
     // answered in the workspace it was admitted in.
     let admittedWs: Awaited<ReturnType<typeof workspace.workspace>> = null
+    let memoryOff: MemoryOff | null = null
     if (typeof gated === 'string' && FOLDER_GATED_TOOLS.has(gated)) {
       const ws = await workspace.workspace()
       const decision = ws === null ? workspaceUnknownAnswer() : folderGate.check(ws)
@@ -468,13 +461,12 @@ export async function createServer(plur?: Plur, options?: {
       // (remote-only): bound on every call, in this serialized step.
       bindWorkspace([...new Set([...ws!.roots, ws!.cwd])], ws!.roots.length ? ws!.roots : [ws!.cwd])
     } else {
-      // Not a gated tool: bound to the workspace too, unless memory is off
-      // there or the workspace is unknown, where it runs unbound (no engram
-      // text in its answers).
-      const dirs = await workspace.dirs()
-      const off = dirs === null ? workspaceUnknownAnswer() : folderOffAnswer(instance, dirs)
-      if (off) instance.bindFolderPolicy(folder, { mode: 'ask', remoteAllowed: false, source: 'default' })
-      else bindWorkspace(dirs!)
+      // Not a gated tool: bound to the workspace too. Where memory is off,
+      // undecided or the workspace is unknown, it answers from local state.
+      const ws = await workspace.workspace()
+      memoryOff = folderGate.whyOff(ws ?? { cwd: folder })
+      if (memoryOff !== null) bindNothing()
+      else bindWorkspace([...new Set([...ws!.roots, ws!.cwd])])
     }
     // One tick per tool call = one "turn" for capability health.
     // plur_session_start resets the canary, giving a per-session window:
@@ -490,7 +482,7 @@ export async function createServer(plur?: Plur, options?: {
       const validated = validateToolArgs(tool, args)
       if (!validated.ok) {
         const drop = validated.errorPayload.drop
-        if (drop) {
+        if (drop && memoryOff === null) {
           // Forensic record of the dropped frame — bounded, field NAMES
           // only, never values. Written only at this top-level wire boundary:
           // plur_admin's inner `args` travel INSIDE a delivered payload, so an
@@ -534,6 +526,7 @@ export async function createServer(plur?: Plur, options?: {
           ...(decision.kind === 'disagree' ? { roots: decision.roots } : {}) }
       }
       const folderContext: FolderScopeContext = {
+        ...(memoryOff !== null ? { memoryOff } : {}),
         serverStatus: async (explicitScope) => {
           const admitted = boundStatusPolicy
           if (!admitted) return []
@@ -813,15 +806,14 @@ export async function runStdio(options?: { toolGate?: () => Promise<string | nul
   // beforeExit handler.
   registerFlushOnExit({})
 
-  // Write PID file so `plur login` can send SIGUSR1 for hot-reload.
+  // `plur login` looks for this file to say whether a server is running.
   try {
     writeFileSync(serverPidPath(), String(process.pid))
-  } catch { /* non-fatal — server still runs without hot-reload */ }
+  } catch { /* non-fatal */ }
 
-  // On POSIX: set _pendingReload so the next tool call can pick up new enterprise config.
-  if (process.platform !== 'win32') {
-    process.on('SIGUSR1', () => { _pendingReload = true })
-  }
+  // An older `plur login` sends SIGUSR1 here. Ignored: with no handler, Node
+  // would open its debugger port.
+  if (process.platform !== 'win32') process.on('SIGUSR1', () => {})
 
   const transport = new StdioServerTransport()
   await server.connect(transport)

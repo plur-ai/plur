@@ -8,6 +8,7 @@
  * checks it. Unsigned checkpoints stay valid L2; a signature from an unknown
  * identity is a named failure, not a skip. Uses only `node:crypto`.
  */
+import { atomicWrite } from './atomic-write.js'
 import * as fs from 'node:fs'
 import * as crypto from 'node:crypto'
 import * as yaml from 'js-yaml'
@@ -271,17 +272,7 @@ export function registerPublicKey(
 
   const serialized = yaml.dump({ keys: registry.keys }, { lineWidth: 120 })
 
-  // Create store root if it doesn't exist yet (unlikely but defensive).
-  if (!fs.existsSync(storeRoot)) fs.mkdirSync(storeRoot, { recursive: true })
-
-  const tmp = `${registryPath}.${process.pid}.tmp`
-  try {
-    fs.writeFileSync(tmp, serialized, 'utf8')
-    fs.renameSync(tmp, registryPath)
-  } catch (err) {
-    try { fs.unlinkSync(tmp) } catch { /* nothing to clean */ }
-    throw err
-  }
+  atomicWrite(registryPath, serialized)
 }
 
 /**

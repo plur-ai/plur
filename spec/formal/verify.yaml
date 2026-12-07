@@ -13,6 +13,67 @@ libraries: [PlurSpec]
 allowed_axioms: [propext, Classical.choice, Quot.sound]
 strict_drift: false   # enforced-tier drift always fails; true fails legacy drift too
 models:
+  - model: PlurSpec/KernelLock.lean
+    tier: enforced
+    required_theorems:
+      - PlurSpec.KernelLock.at_most_one_holder
+      - PlurSpec.KernelLock.kernel_holders_exclusive
+    covers:
+      - packages/core/src/store/kernel-lock.ts
+      - packages/core/src/store/async-lock.ts
+      - packages/core/src/file-lock.ts
+  - model: PlurSpec/SaveDurable.lean
+    tier: enforced
+    required_theorems:
+      - PlurSpec.SaveDurable.no_acknowledged_save_lost
+    covers:
+      - packages/core/src/atomic-write.ts
+  - model: PlurSpec/OutboxQueue.lean
+    tier: enforced
+    required_theorems:
+      - PlurSpec.OutboxQueue.Move.arriving
+      - PlurSpec.OutboxQueue.Move.leaving
+      - PlurSpec.OutboxQueue.never_two_live
+      - PlurSpec.OutboxQueue.one_key_one_body
+      - PlurSpec.OutboxQueue.off_the_queue_is_delivered
+      - PlurSpec.OutboxQueue.Progress.eventually_settled
+      - PlurSpec.OutboxQueue.Withdraw.gone_or_listed
+      - PlurSpec.OutboxQueue.Withdraw.teammate_untouched
+      - PlurSpec.OutboxQueue.Moves.move_is_safe
+    covers:
+      - packages/core/src/outbox-store.ts
+      - packages/core/src/outbox-write.ts
+      - packages/core/src/move-record.ts
+      - packages/core/src/unsent-content.ts
+      - packages/core/src/remote-failure.ts
+      - packages/core/src/plur/outbox.ts
+  - model: PlurSpec/PrivateEgress.lean
+    tier: enforced
+    required_theorems:
+      - PlurSpec.PrivateEgress.private_never_leaves
+      - PlurSpec.PrivateEgress.path_respects
+    covers:
+      - packages/core/src/visibility.ts
+      - packages/core/src/readers.ts
+      - packages/core/src/may-leave.ts
+      - packages/core/src/store/remote-store.ts
+      - packages/core/src/packs/privacy.ts
+      - packages/core/src/sync.ts
+  - model: PlurSpec/SyncMerge.lean
+    tier: enforced
+    required_theorems:
+      - PlurSpec.SyncMerge.never_loses
+      - PlurSpec.SyncMerge.failed_read_stops
+      - PlurSpec.SyncMerge.Steps.sequence_never_loses
+      - PlurSpec.SyncMerge.Steps.pushed_was_checked
+      - PlurSpec.SyncMerge.Shared.leaves_only_by_right
+    covers:
+      - packages/core/src/sync.ts
+      - packages/core/src/sync-join.ts
+      - packages/core/src/sync-loss.ts
+      - packages/core/src/sync-store.ts
+      - packages/core/src/sync-merge.ts
+      - packages/core/src/sync-shared.ts
   - model: PlurSpec/UploadCommand.lean
     tier: legacy
     covers:
@@ -121,6 +182,7 @@ models:
       - packages/core/src/plur/outbox.ts
       - packages/core/src/store-resolver.ts
       - packages/core/src/session-scopes.ts
+      - packages/core/src/write-gate.ts
   - model: PlurSpec/Outbox.lean
     tier: enforced
     required_theorems:
@@ -145,11 +207,9 @@ models:
   - model: PlurSpec/Persistence.lean
     tier: enforced
     required_theorems:
-      - PlurSpec.Persistence.Sync.crash_safe
       - PlurSpec.Persistence.Sync.recover_no_loss
-      - PlurSpec.Persistence.Lock.fixed_mutex
     covers:
-      - packages/core/src/sync.ts
+      - packages/core/src/sync-interrupted.ts
       - packages/core/src/file-lock.ts
       - packages/core/src/atomic-write.ts
       - packages/core/src/migrations/runner.ts

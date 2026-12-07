@@ -14,7 +14,7 @@ const CLI = builtCliPath(join(__dirname, '..'))
  * a `.plur.yaml` scope/domain it finds on disk. See
  * `packages/core/src/trust.ts` for the model.
  */
-describe('plur trust / untrust (D2)', () => {
+describe('plur trust / untrust', () => {
   let plurHome: string
   let target: string
 
@@ -126,6 +126,15 @@ describe('plur trust / untrust (D2)', () => {
       // The ancestor grant is untouched — the subdirectory is still trusted.
       const list = JSON.parse(run('trust --list'))
       expect(list.trusted).toContain(target)
+    })
+
+    it('says so after removing the folder\'s own grant too (#1417)', () => {
+      const sub = join(target, 'inner')
+      mkdirSync(sub)
+      const both = () => writeFileSync(join(plurHome, 'folders.yaml'), `version: 1\nfolders:\n  - path: ${target}\n    trusted: true\n  - path: ${sub}\n    trusted: true\n`)
+      both()
+      expect(JSON.parse(run(`untrust ${sub}`))).toEqual({ success: true, removed: true, still_trusted: true, covering_ancestor: target })
+      expect(JSON.parse(run(`untrust ${target}`))).toEqual({ success: true, removed: true, still_trusted: false })
     })
 
     it('untrusting the named covering ancestor actually revokes coverage', () => {

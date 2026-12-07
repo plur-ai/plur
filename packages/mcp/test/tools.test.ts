@@ -684,6 +684,8 @@ describe('MCP tools', () => {
     await callTool('plur_capture', { summary: 'Test episode', agent: 'test' })
     const result = await callTool('plur_timeline', {}) as any
     expect(result.episodes.length).toBe(1)
+    // A channel makes it a session note: a shared sync leaves it out.
+    expect(result.episodes[0].channel).toBe('mcp')
   })
 
   it('plur_status returns counts', async () => {

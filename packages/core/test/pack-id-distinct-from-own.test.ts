@@ -188,7 +188,7 @@ describe('pack memory ids are distinct from my own memory ids', () => {
       expect(await plur.getById(target), `relation target ${target} resolves`).not.toBeNull()
     }
     // The list path hands out the same rewritten graph.
-    const listed = (await plur.list()).find(e => e.id === id('ENG-PACK-OLD'))
+    const listed = (await plur.list({ include_replaced: true })).find(e => e.id === id('ENG-PACK-OLD'))
     expect(listed?.relations?.superseded_by).toEqual([id('ENG-PACK-NEW')])
 
     // Feedback on a namespaced id still writes back, and the pack file keeps its own references.

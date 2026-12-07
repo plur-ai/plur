@@ -1,4 +1,5 @@
-import type { CoInjectionEvent, InjectionSource } from './history.js'
+import type { ExtensionActivity } from './extensions/types.js'
+import type { CoInjectionEvent } from './history.js'
 
 export interface ReceiptInput {
   /** Engram IDs in the user's own store (personal + team, excluding packs). */
@@ -86,6 +87,8 @@ export interface Receipt {
   }
   /** Events dropped for a timestamp after `now` (clock skew). */
   skipped_future: number
+  /** What each extension did, as counts; for one session when the receipt was asked for one. Absent when none did anything. */
+  extensions?: Record<string, ExtensionActivity>
 }
 
 const DAY_MS = 86_400_000

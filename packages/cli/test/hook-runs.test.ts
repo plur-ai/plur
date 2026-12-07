@@ -21,7 +21,7 @@ it('a write failure is reported on stderr and never throws', () => {
   expect(() => recordHookRun('codex', notDirectory)).not.toThrow()
   expect(error).toHaveBeenCalled()
 })
-it('hook notes (H13, H14) sit beside the trust timestamps and survive a run record', () => {
+it('hook notes sit beside the trust timestamps and survive a run record', () => {
   recordHookRun('claude', root)
   expect(recordHookNote('claude', 'event', { event: 'skill', reason: 'cache-cold', mode: 'keyword', extra: undefined }, root)).toBe(true)
   recordHookRun('codex', root)

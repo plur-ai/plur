@@ -39,7 +39,7 @@ const PINS: Engram[] = [
   pin('ENG-2026-0107-007', `Always ${LONG} (copy seven)`, { created_at: '2026-01-07T00:00:00.000Z' }),
 ]
 
-describe('pin tie-break: plur pins and unified injection agree (D3)', () => {
+describe('pin tie-break: plur pins and unified injection agree', () => {
   let dir: string
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plur-pin-order-')) })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))

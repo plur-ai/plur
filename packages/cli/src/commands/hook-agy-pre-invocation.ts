@@ -1,4 +1,4 @@
-import { skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
+import { memoryOffNotice, plurRoot, semanticSearchNotice, skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { agyHookFolder, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
 import type { FolderPolicy } from '@plur-ai/core'
@@ -106,13 +106,22 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       // The question, once per conversation; an empty message after that. It
       // is cached as this turn's message so mid-turn invocations replay it.
       // No store discovery: asking must not register this folder's .plur store.
-      const ask = folderAskOnce({ dir: about, policy, sessionId: conversationId, flags, plur: createAskPlur(flags), prompt: user?.text ?? '' }) ?? ''
+      const ask = folderAskOnce({ dir: about, policy, sessionId: conversationId, flags, plur: () => createAskPlur(flags), prompt: user?.text ?? '' }) ?? ''
       writeAgyTurnCache({ conversationId, step: user?.stepIndex ?? 0, textHash: userHash, message: ask, mode: policy.mode })
       if (ask) emitInjectSteps(ask)
       return
     }
 
     agyMarkSessionStarted(conversationId)
+
+    const off = memoryOffNotice(plurRoot(flags.path), conversationId)
+    if (off !== null) {
+      // Cached, so that this turn's later invocations repeat it.
+      writeAgyTurnCache({ conversationId, step: user?.stepIndex ?? 0, textHash: userHash, message: off, ...(user ? { offset: user.offset } : {}),
+        ...(policy ? { mode: policy.mode, ...(policy.scope ? { scope: policy.scope } : {}) } : {}) })
+      if (off) emitInjectSteps(off)
+      return
+    }
 
     const plur = createPlur(flags)
     if (workspace && policy) bindHookFolder(plur, workspace, policy)
@@ -123,8 +132,9 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     // under. The project's remote settings are passed so team memory reaches
     // Antigravity; the helper applies the trust gate with the capability.
     const projectRemote = resolveProjectRemote(plur, workspace ?? process.cwd())
-    // With a workspace, the session scope is the folder policy's.
-    const projectConfig = policy ? sessionSettings(policy, projectRemote.config) : projectRemote.config
+    // The session scope is the folder policy's. Without a workspace there is
+    // none: a .plur.yaml near the hooks folder is nobody's decision.
+    const projectConfig = policy ? sessionSettings(policy, projectRemote.config) : {}
     // Pins with EVERY block (#2001): Antigravity keeps only the last
     // ephemeral message, so the previous turn's copy of the pins is gone when
     // this one is built. Once-per-context would leave the model without them.
@@ -163,7 +173,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       message = refusal + (body ? `${header}\n\n${body}` : (isFirst ? header : ''))
       // A store in the workspace that was found but not added: once
       // per conversation and workspace folder.
-      const hint = workspace ? skippedStoreNotice(plur, conversationId, workspace) : null
+      const hint = [workspace ? skippedStoreNotice(plur, conversationId, workspace) : null, semanticSearchNotice(conversationId)].filter(Boolean).join('\n')
       if (hint) message = message ? `${hint}\n${message}` : hint
       // An untrusted .plur.yaml: memories load without its settings, and the
       // trust question rides along once per conversation (owner, 2026-11-14).

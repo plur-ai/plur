@@ -22,6 +22,7 @@ import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
 import { backgroundPushesSettled } from './helpers/background-pushes.js'
+import { storeRows, writeStoreRows } from './queued-rows.js'
 
 const TOKEN = 'decisions-token'
 const SCOPE = 'group:test'
@@ -65,8 +66,7 @@ describe('outbox decisions C3 and C4', () => {
   }
 
   function outboxRow(id: string): any {
-    const doc = yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as { engrams: any[] }
-    return doc.engrams.find(e => e.id === id)?.structured_data?._outbox
+    return storeRows(dir).find(e => e.id === id)?.structured_data?._outbox
   }
 
   // ---- C3 -----------------------------------------------------------------
@@ -177,10 +177,9 @@ describe('outbox decisions C3 and C4', () => {
     const plur = new Plur({ path: dir })
     const id = await queue(plur, 'Queued by an older client')
     // Simulate the older client: no key on the row.
-    const file = join(dir, 'engrams.yaml')
-    const doc = yaml.load(readFileSync(file, 'utf8')) as { engrams: any[] }
-    delete doc.engrams.find(e => e.id === id).structured_data._outbox.idempotency_key
-    writeFileSync(file, yaml.dump(doc))
+    const all = storeRows(dir)
+    delete all.find(e => e.id === id).structured_data._outbox.idempotency_key
+    writeStoreRows(dir, all)
     const fresh = new Plur({ path: dir }) as any
 
     // The POST lands; the merge-back then throws (a store-lock timeout, a

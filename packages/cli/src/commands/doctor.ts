@@ -2,7 +2,7 @@ import { readCodexEntry, configuredTokenVariables, codexMcpEnvironment, codexSto
 import { CLI_VERSION } from '../version.js'
 import { codexConfigTomlPath } from '../mcp-config.js'
 import { spawn, type ChildProcess } from 'child_process'
-import { stopProcessTree, stopTreeOnSignal } from '../lib/process-tree.js'
+import { stopProcessTree, stopTreeOnSignal } from '@plur-ai/gateway/harness'
 import { existsSync, readFileSync, realpathSync, statSync, accessSync, constants } from 'fs'
 import { join, extname, dirname, resolve, win32 } from 'path'
 import { homedir, platform } from 'os'
@@ -33,10 +33,14 @@ import { codexHome, missingNodeEntryPaths, readCodexPlurMcpCommand, isOwnWin32Cm
 import { opencodeConfigDir, opencodeConfigPath, readOpencodeConfig, PLUR_OPENCODE_PLUGIN } from '../opencode-config.js'
 import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
+import { spawnSync } from 'child_process'
+import { toolCallRecording } from './hook-observe.js'
+import { inspectExtensions, perSaveRecordsProblem } from '@plur-ai/core'
 import yaml from 'js-yaml'
-import { computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest } from '@plur-ai/core'
+import { doubleHookWarnings, execHookWarnings, type InstallWarning } from '../lib/install-checks.js'
+import { suppressionProblem, UPDATE_COMMAND, embedderHome, embeddingLibrary, describeHeldClaims, type HeldServerClaims, computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest, describeLeftovers, inspectStoreUpkeep, type StoreUpkeep } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
-import { readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
+import { hookInstallInterrupted, readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
 import type { ServerStoreCheck } from '@plur-ai/core'
 import { repairAdvice, repairCommandFor } from './folders.js'
 import { repoFileIsTracked } from './init.js'
@@ -93,7 +97,17 @@ export interface ClaudeCodeMcpReport {
 }
 
 interface DoctorReport {
+  /** Configured extensions, from their files. Their own checks run in a separate process, stopped after 15 seconds. One that does not run is a warning, not a failure. */
+  extensions?: Array<{ name: string; state: string; version?: string; note?: string; hooks?: string[]; jobs?: Array<{ name: string; schedule?: string }>; checks?: Array<{ check: string; status: string; detail?: string }>; held?: number; receipt?: string }>
+  /** Set when config.yaml asks for a provenance record per save and nothing writes it. A warning, not a failure. */
+  perSaveRecords?: string
+  /** Whether the hooks record tool calls in `observations/` (config.yaml `observations.capture`). */
+  toolCallRecording?: 'on' | 'off'
   serverStores?: ServerStoreCheck[]
+  /** Findings about the installed hooks, each with its fix (lib/install-checks.ts). */
+  installWarnings?: InstallWarning[]
+  /** Where the embedding library comes from; null: not installed, keyword search only. */
+  embeddingLibrary?: { source: 'package' | 'embedder'; path: string } | null
   hookTrust?: Array<{ tool: HookTool; label: string; ok: boolean; detail: string; fix?: string }>
   configs: ConfigFileReport[]
   hooksInstalled: boolean
@@ -198,6 +212,12 @@ interface DoctorReport {
    */
   staleContentHashes: number
   /**
+   * Schema version, files left by interrupted processes and config problems:
+   * the report `plur_doctor` and `plur_status` show. A pending migration
+   * fails `overall`; the rest is advisory. Absent when it could not be made.
+   */
+  upkeep?: StoreUpkeep & { root: string }
+  /**
    * Pins against the pinned share of the injection budget (overhaul D3).
    * Pins that do not fit are not loaded at injection; a pin is never dropped
    * invisibly, so doctor names the overflow. `null` when it cannot be read.
@@ -232,6 +252,8 @@ interface DoctorReport {
    * The server is named by origin only. Advisory: does not fail the check.
    */
   legacyScopeEntries: Array<{ server: string; scopes: string[] }>
+  /** What team servers claim beyond what the owner accepted at sign-in. */
+  heldServerClaims?: HeldServerClaims[]
   /**
    * Store entries in config.yaml that look configured but do not work as
    * written (#1968): two entries for one server serving the same scope, a key
@@ -294,6 +316,10 @@ interface DoctorReport {
    * machine. Not folded into `overall`: like Codex, it is machine-level.
    */
   opencode: OpencodeReport | null
+  /** Memories not read because their record is not valid. Any fails `overall`. */
+  quarantined?: { count: number; files: string[]; sample: string[] }
+  /** Registered scopes whose server describes them and whose entry here has no covers (#1173). Any fails `overall`. */
+  scopesMissingCovers?: string[]
   /**
    * Queued team writes. `ok` is false when any entry is
    * `needs_action` — refused in a way retrying cannot fix (401/403/404/422, a
@@ -312,6 +338,10 @@ interface DoctorReport {
     held?: Array<{ count: number; reason: string; next_step: string }>
     /** With writes queued: why the push-claims folder cannot be written. */
     claims_problem?: string
+    /** Why outbox.yaml cannot be read; what it holds is then not counted here. */
+    file_problem?: string
+    /** Writes an older version queued on another machine that shares this store through git. */
+    elsewhere?: Array<{ scope: string; count: number }>
   } | null
   /**
    * The folder map (`folders.yaml`) when it exists but cannot be used:
@@ -330,6 +360,8 @@ interface DoctorReport {
     /** What that repair changes (lines and keys, no values). */
     repair_summary?: string
   } | null
+  /** Why memory is off because of the list of forgotten values, with the repair. */
+  suppressionProblem?: string | null
   /**
    * `ok`: every check passed, including the live memory-server handshake.
    * `fail`: a check failed (a handshake that was run and refused included).
@@ -422,7 +454,7 @@ function collectHookCommands(value: unknown, out: string[] = []): string[] {
 
 /**
  * The string-hook editors (Cursor, Codex, Antigravity) whose PLUR hook
- * launcher path still contains whitespace — the fallback `plur init` writes
+ * launcher path holds whitespace or a shell metacharacter — the fallback `plur init` writes
  * on Windows when no 8.3 short path exists. Such a hook relies
  * on PowerShell's `& "<path>"` (Codex, Cursor) or cannot run at all
  * (Antigravity, whose `cmd /C` escapes quotes).
@@ -441,8 +473,8 @@ function windowsHookFallbackEditors(configs: ConfigFileReport[]): string[] {
     try { parsed = JSON.parse(readFileSync(c.path, 'utf8')) } catch { continue }
     const fallback = collectHookCommands(parsed).some((cmd) => {
       if (!isPlurHookCommand(cmd)) return false
-      const launcher = cmd.slice(0, cmd.search(/\shook-[a-z0-9]/i)).replace(/^&\s+/, '').replace(/"/g, '')
-      return /\s/.test(launcher)
+      const launcher = cmd.slice(0, cmd.search(/\shook-[a-z0-9]/i))
+      return /^&\s/.test(launcher) || /[\s'()&$`;,{}%^!]/.test(launcher)
     })
     if (fallback) out.push(name)
   }
@@ -565,6 +597,16 @@ function commandIsExecutableFile(path: string): boolean {
   }
 }
 
+/** Absent when the store is not a YAML file here, or the report could not be made. */
+function readUpkeep(flags: GlobalFlags): DoctorReport['upkeep'] {
+  try {
+    const root = plurRoot(flags)
+    return { ...inspectStoreUpkeep(join(root, 'engrams.yaml'), join(root, 'config.yaml')), root }
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Count engrams whose `content_hash` does not match the current
  * `computeContentHash(statement)` result. Pure read — no writes, no
@@ -573,7 +615,7 @@ function commandIsExecutableFile(path: string): boolean {
  */
 function countStaleContentHashes(flags: GlobalFlags): number {
   try {
-    const paths = detectPlurStorage(flags.path || process.env.PLUR_PATH || undefined)
+    const paths = detectPlurStorage(flags.path)
     const engrams = loadEngrams(paths.engrams)
     let count = 0
     for (const e of engrams) {
@@ -606,6 +648,55 @@ export async function readPinOverflow(flags: GlobalFlags): Promise<{ pinOverflow
   }
 }
 
+/** What `plur extensions doctor` says, from its own process: an extension that hangs does not hang doctor. */
+function askExtensions(flags: GlobalFlags): { extensions?: NonNullable<DoctorReport['extensions']>; problem?: string } {
+  const cli = process.argv[1]
+  if (!cli || !/[\\/](?:plur|index\.js)$/.test(cli)) return {}
+  const r = spawnSync(process.execPath, [cli, 'extensions', 'doctor', '--json', ...(flags.path ? ['--path', flags.path] : [])], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4_000_000 })
+  try { return JSON.parse(r.stdout) as { extensions: NonNullable<DoctorReport['extensions']> } } catch { return { problem: r.error ? 'its checks did not finish in 15 seconds' : 'its checks could not run' } }
+}
+
+/** The configured extensions, why one does not run, and what the running ones report. */
+function checkExtensions(flags: GlobalFlags): DoctorReport['extensions'] {
+  try {
+    const found = inspectExtensions(plurRoot(flags)).map(e => ({
+      name: e.name, state: e.state, ...(e.manifest ? { version: e.manifest.version } : {}),
+      ...(e.reason ? { note: e.reason } : e.manifest?.needsLocalRecords ? { note: 'needs records on this machine, so it is not loaded in a remote-only folder' } : {}),
+    }))
+    if (found.length === 0) return undefined
+    if (!found.some(e => e.state === 'approved')) return found
+    const asked = askExtensions(flags)
+    return found.map(e => {
+      if (e.state !== 'approved') return e
+      if (asked.problem) return { ...e, note: asked.problem }
+      const a = asked.extensions?.find(x => x.name === e.name)
+      return a ? { ...e, hooks: a.hooks, jobs: a.jobs, checks: a.checks, held: a.held, ...(a.receipt ? { receipt: a.receipt } : {}) } : e
+    })
+  } catch {
+    return undefined
+  }
+}
+
+function checkPerSaveRecords(flags: GlobalFlags): string | null {
+  try { return perSaveRecordsProblem(plurRoot(flags)) } catch { return null }
+}
+
+/** Quarantined memories, and (with a server check) scopes without covers. An unreadable store is reported by its own check. */
+async function checkHeldBack(flags: GlobalFlags, skip: boolean): Promise<Pick<DoctorReport, 'quarantined' | 'scopesMissingCovers'>> {
+  let plur: ReturnType<typeof createPlur> | undefined
+  const out: Pick<DoctorReport, 'quarantined' | 'scopesMissingCovers'> = {}
+  try {
+    plur = createPlur(flags, { readonly: true, autoDiscover: false })
+    if (!skip) {
+      const missing = plur.scopesMissingCovers(await plur.discoverRemoteScopes({ timeoutMs: 5000 }))
+      if (missing.length) out.scopesMissingCovers = missing
+    }
+    const held = await plur.quarantinedEngrams()
+    if (held.length) out.quarantined = { count: held.length, files: [...new Set(held.map(q => q.file))], sample: held.slice(0, 5).map(q => `${q.id ?? '(no id)'}: ${q.reason}`) }
+  } catch { /* see above */ } finally { plur?.close() }
+  return out
+}
+
 /** Classify the outbox. Local read only; never throws. */
 async function checkOutbox(flags: GlobalFlags): Promise<DoctorReport['outbox']> {
   try {
@@ -616,7 +707,12 @@ async function checkOutbox(flags: GlobalFlags): Promise<DoctorReport['outbox']> 
     // A push claim that cannot be recorded holds every queued write here.
     // Checked only when something is queued.
     const claims_problem = summary.pending > 0 ? plur.outboxClaimsProblem() : undefined
-    return { ok: summary.needs_action === 0 && !claims_problem, ...summary, ...(claims_problem ? { claims_problem } : {}) }
+    const file_problem = plur.outboxFileProblem()
+    const elsewhere = await plur.queuedElsewhere()
+    return {
+      ok: summary.needs_action === 0 && !claims_problem && !file_problem, ...summary,
+      ...(claims_problem ? { claims_problem } : {}), ...(file_problem ? { file_problem } : {}), ...(elsewhere.length > 0 ? { elsewhere } : {}),
+    }
   } catch {
     return null
   }
@@ -638,7 +734,7 @@ async function checkServers(flags: GlobalFlags): Promise<ServerStoreCheck[]> {
  */
 function findIgnoredDuplicateStores(flags: GlobalFlags): DoctorReport['ignoredDuplicateStores'] {
   try {
-    const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+    const root = plurRoot(flags)
     const stores = loadConfig(join(root, 'config.yaml')).stores ?? []
     return classifyStoreDuplicates(stores, join(root, 'engrams.yaml')).ignored.map(d => ({
       path: d.entry.path ?? '', scope: d.entry.scope, duplicateOf: d.duplicateOf, primary: d.primary,
@@ -659,6 +755,14 @@ function findLegacyScopeEntries(flags: GlobalFlags): DoctorReport['legacyScopeEn
   } catch {
     return []
   }
+}
+
+function findHeldServerClaims(flags: GlobalFlags): HeldServerClaims[] {
+  let plur: ReturnType<typeof createPlur> | undefined
+  try {
+    plur = createPlur(flags, { readonly: true, autoDiscover: false })
+    return plur.heldServerClaims()
+  } catch { return [] } finally { plur?.close() }
 }
 
 /** The doctor text for `findLegacyScopeEntries`; empty when there is nothing to say. */
@@ -724,17 +828,13 @@ function quoted(scopes: string[]): string {
 /** The `stores` list of config.yaml as written, or `[]` when it is absent or unreadable. */
 function readRawStores(flags: GlobalFlags): unknown[] {
   try {
-    const path = join(plurRootOf(flags), 'config.yaml')
+    const path = join(plurRoot(flags), 'config.yaml')
     if (!existsSync(path)) return []
     const stores = (yaml.load(readFileSync(path, 'utf8')) as { stores?: unknown } | null)?.stores
     return Array.isArray(stores) ? stores : []
   } catch {
     return []
   }
-}
-
-function plurRootOf(flags: GlobalFlags): string {
-  return flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
 }
 
 /**
@@ -885,6 +985,8 @@ async function checkScopeStores(flags: GlobalFlags, rawStores: unknown[], skip: 
       else if (h.status === 'auth_expired') rows.push({ ...row, result: 'fail', detail: h.tokenEnvUnset
         ? `its key variable ${h.tokenEnvUnset} is unset`
         : typeof h.tokenExpiresInDays === 'number' && h.tokenExpiresInDays < 0 ? 'the key has expired' : 'the server refused the key' })
+      // Core's own wording (authenticated-fetch.ts): origins only.
+      else if (h.misconfigured) rows.push({ ...row, result: 'fail', detail: h.reason ?? 'its address or key has to be changed in config.yaml' })
       else rows.push({ ...row, result: 'could-not-check', detail: 'the server could not be reached or did not answer in time' })
     }
     for (const [key, r] of endpoints) {
@@ -902,7 +1004,7 @@ async function checkScopeStores(flags: GlobalFlags, rawStores: unknown[], skip: 
  * here and its `error` instead (H15), so doctor says it could not check.
  */
 export function readInvalidConfigKeys(flags: GlobalFlags): { keys: string[]; error?: string } {
-  const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+  const root = plurRoot(flags)
   const path = join(root, 'config.yaml')
   try {
     if (!existsSync(path)) return { keys: [] }
@@ -910,11 +1012,6 @@ export function readInvalidConfigKeys(flags: GlobalFlags): { keys: string[]; err
   } catch (err: unknown) {
     return { keys: [], error: `${path}: ${((err as Error)?.message ?? String(err)).split('\n')[0]}` }
   }
-}
-
-/** The invalid keys alone (H4); an unreadable file has none. */
-export function findInvalidConfigKeys(flags: GlobalFlags): string[] {
-  return readInvalidConfigKeys(flags).keys
 }
 
 /**
@@ -984,7 +1081,7 @@ function findTokenEnv(flags: GlobalFlags): { unset: DoctorReport['tokenEnvUnset'
   const unset: DoctorReport['tokenEnvUnset'] = []
   const found: DoctorReport['tokenEnvFound'] = []
   try {
-    const root = flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+    const root = plurRoot(flags)
     const stores = loadConfig(join(root, 'config.yaml')).stores ?? []
     const entries = declaredPlurMcpEnvs()
     for (const s of stores) {
@@ -1103,7 +1200,7 @@ function inspectConfigs(): ConfigFileReport[] {
  * probing it on a configured install could hide a crashing server behind a
  * good npx copy, or time out a working local build.
  */
-function resolveProbeTarget(): { entry: McpServerEntry; source: string } {
+function resolveProbeTarget(): { entry: McpServerEntry | null; source: string; error?: string } {
   // Probe what Claude Code launches first: ~/.claude.json (user, then
   // this folder's local scope), then the other harnesses' files; a
   // settings.json entry, which nothing launches, only as a last resort.
@@ -1130,7 +1227,8 @@ function resolveProbeTarget(): { entry: McpServerEntry; source: string } {
     const declared = readPlurMcpEntry(readConfig(cf.path))
     if (declared) return { entry: declared, source: isClaudeSettingsFile(cf.path) ? `${cf.label} — not read by Claude Code` : cf.label }
   }
-  return { entry: buildMcpServerEntry(), source: 'recommended default (no config declares a plur server)' }
+  const source = 'recommended default (no config declares a plur server)'
+  try { return { entry: buildMcpServerEntry(), source } } catch (err) { return { entry: null, source, error: (err as Error).message } }
 }
 
 /**
@@ -1145,7 +1243,9 @@ async function mcpHandshake(
   envOverride?: Record<string, string>,
   target?: { entry: McpServerEntry; source: string; env: NodeJS.ProcessEnv; cwd?: string },
 ): Promise<{ ok: boolean; serverName?: string; serverVersion?: string; toolCount?: number; error?: string; probed?: string; command?: string }> {
-  const { entry, source } = target ?? resolveProbeTarget()
+  const probe: ReturnType<typeof resolveProbeTarget> = target ?? resolveProbeTarget()
+  const { entry, source } = probe
+  if (!entry) return { ok: false, probed: source, error: probe.error ?? 'no MCP server entry to start' }
   // The entry's own env matters: a config pinning PLUR_TOOL_PROFILE=full gets a
   // different tool surface, and probing without it would report a count the
   // user never sees. envOverride still wins — it is how the cursor-profile
@@ -1880,6 +1980,20 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
   // short name exists), name the editor: its hooks may not run.
   const windowsHookFallback = platform() === 'win32' ? windowsHookFallbackEditors(configs) : []
 
+  const userSettings = join(homedir(), '.claude', 'settings.json'), projectSettings = join(process.cwd(), '.claude', 'settings.json')
+  const installWarnings: InstallWarning[] = [
+    ...execHookWarnings([userSettings, projectSettings]),
+    ...doubleHookWarnings(userSettings, projectSettings),
+    ...(windowsHookFallback.includes('Antigravity') ? [{
+      result: 'warn' as const, check: 'antigravity-hooks' as const, broken: true,
+      detail: 'Antigravity\'s hooks will not run: the PLUR hook path needs quotes, and cmd /C takes none',
+      fix: 'enable 8.3 names on the volume (`fsutil 8dot3name set`), then run `plur init`',
+    }] : []),
+  ]
+  try { buildMcpServerEntry() } catch (err) {
+    installWarnings.push({ result: 'warn', check: 'mcp-entry', broken: false, detail: (err as Error).message, fix: 'reinstall PLUR (`npm install -g @plur-ai/plur`), then run `plur init`' })
+  }
+
   // Antigravity health, from agy's OWN two files only.
   const agyDetected = existsSync(join(homedir(), '.gemini', 'antigravity-cli'))
   const agyHooksReport = configs.find((c) => c.label === 'Antigravity (~/.gemini/config/hooks.json)')
@@ -1912,8 +2026,10 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // the overall doctor check (BM25 still works); it just signals semantic
     // recall is disabled until the model loads.
     const outbox = await checkOutbox(flags)
+    const extensions = checkExtensions(flags)
+    const perSaveRecords = checkPerSaveRecords(flags)
     const rawStores = readRawStores(flags)
-    const [serverStores, remoteStores] = await Promise.all([checkServers(flags), checkScopeStores(flags, rawStores, skipHandshake)])
+    const [serverStores, remoteStores, heldBack] = await Promise.all([checkServers(flags), checkScopeStores(flags, rawStores, skipHandshake), checkHeldBack(flags, skipHandshake)])
     const installs = readHookInstalls(plurRoot(flags)), runs = readHookRuns(plurRoot(flags))
     const hookTrust: NonNullable<DoctorReport['hookTrust']> = []
     for (const [tool, label, wired] of [
@@ -1924,10 +2040,13 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       if (!wired) continue
       const installed = Date.parse(installs[tool] ?? ''), ran = Date.parse(runs[tool] ?? '')
       // No install record (hooks installed before install records were
-      // kept): any real run counts.
-      const ok = Number.isFinite(ran) && ran <= Date.now() && (!Number.isFinite(installed) || ran > installed)
-      hookTrust.push({ tool, label, ok, detail: ok ? `hooks ran ${runs[tool]}` : 'hooks have not run yet after installation',
-        ...(!ok ? { fix: tool === 'codex' ? 'run /hooks and trust PLUR, then start a new session in Codex' : `start a new session in ${label}` } : {}) })
+      // kept): any real run counts. An install that did not finish: none does.
+      const interrupted = hookInstallInterrupted(tool, plurRoot(flags))
+      const ok = !interrupted && Number.isFinite(ran) && ran <= Date.now() && (!Number.isFinite(installed) || ran > installed)
+      // Only init writes the record, so without one a new session alone may not clear this (#1719).
+      const first = Number.isFinite(installed) ? '' : 'run `plur init`, then '
+      hookTrust.push({ tool, label, ok, detail: ok ? `hooks ran ${runs[tool]}` : interrupted ? 'the last installation did not finish' : 'hooks have not run yet after installation',
+        ...(!ok ? { fix: first + (tool === 'codex' ? 'run /hooks and trust PLUR, then start a new session in Codex' : `start a new session in ${label}`) } : {}) })
     }
     // A broken folders.yaml pauses memory everywhere — a real failure.
     let folderMap: NonNullable<DoctorReport['folderMap']> | null = null
@@ -1944,19 +2063,23 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
         }
       }
     } catch { /* doctor never fails on its own probe */ }
+    const suppressions = suppressionProblem(plurRoot(flags))
     const { unset: tokenEnvUnset, found: tokenEnvFound } = findTokenEnv(flags)
+    const upkeep = readUpkeep(flags)
     // Every check except the live handshake. The handshake then decides
     // between ok (reachable), fail (refused) and unverified (not run): a
     // connection the doctor did not check is never reported as ok.
     const staticChecksPass =
-      folderMap === null &&
+      (upkeep?.schema.ok ?? true) &&
+      folderMap === null && suppressions === null &&
       serverStores.every(s => s.ok) && hookTrust.every(h => h.ok) &&
-      hooksInstalled && mcpRegistered &&
+      hooksInstalled && mcpRegistered && !installWarnings.some(w => w.broken) &&
       (!claudeCodeHooks || claudeCodeMcp.registered) &&
       brokenNodeMcp.length === 0 &&
       (!cursorProjectDetected || cursorWired) &&
       // A queued write no retry will deliver is a real failure.
       (outbox?.ok ?? true) &&
+      !heldBack.quarantined && !heldBack.scopesMissingCovers &&
       // A team store with no token cannot work; MCP plur_doctor says not ok too.
       tokenEnvUnset.length === 0 &&
       // A per-scope remote store whose key was refused or has expired.
@@ -1971,7 +2094,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // PGLite + embedding-gemma: the vector cache is keyed on dimension only, so
     // the role-prefix change needs a one-time re-embed. The backend half uses
     // the real resolver (config or PLUR_BACKEND); the embedder half is env-only.
-    const gemmaRoot = process.env.PLUR_PATH || join(homedir(), '.plur')
+    const gemmaRoot = plurRoot(flags)
     const pgliteGemmaReembedNeeded =
       resolveBackendTier({
         env: process.env.PLUR_BACKEND,
@@ -1990,7 +2113,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     // `--json` consumers see it too. "Selected" goes through the real
     // resolver: `backend: pglite` in config.yaml counts exactly as
     // PLUR_BACKEND=pglite does.
-    const orphanRoot = process.env.PLUR_PATH || join(homedir(), '.plur')
+    const orphanRoot = plurRoot(flags)
     const orphanPglitePath = join(orphanRoot, 'store.pglite')
     const pgliteSelected = resolveBackendTier({
       env: process.env.PLUR_BACKEND,
@@ -2004,17 +2127,17 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
 
     const ignoredDuplicateStores = findIgnoredDuplicateStores(flags)
     const legacyScopeEntries = findLegacyScopeEntries(flags)
-    const storeProblems = findStoreProblems(rawStores, { legacy: legacyScopeEntries, primaryPath: join(plurRootOf(flags), 'engrams.yaml') })
+    const storeProblems = findStoreProblems(rawStores, { legacy: legacyScopeEntries, primaryPath: join(plurRoot(flags), 'engrams.yaml') })
     const { keys: invalidConfigKeys, error: invalidConfigKeysError } = readInvalidConfigKeys(flags)
     const skippedProjectStores = findSkippedProjectStores(flags)
 
     return {
       configs, hooksInstalled, mcpRegistered, claudeCodeMcp, datacoreCollision, staleNpxHooks, ...(staleEventTimeouts.length ? { staleEventTimeouts } : {}), staleNpxMcp, brokenNodeMcp,
-      legacyScopeEntries, storeProblems, versionSplit, remoteStores,
+      legacyScopeEntries, heldServerClaims: findHeldServerClaims(flags), storeProblems, versionSplit, remoteStores, ...heldBack,
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
-      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, folderMap, overall, serverStores, hookTrust,
+      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), ...(perSaveRecords ? { perSaveRecords } : {}), toolCallRecording: toolCallRecording(flags) ? 'on' : 'off', folderMap, suppressionProblem: suppressions, overall, serverStores, hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
     }
   })
 }
@@ -2137,15 +2260,44 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     outputText(`  ${repairAdvice(m, flags ?? {})}`)
     if (m.repair_summary) outputText(`  The repair changes ${m.repair_summary}.`)
   }
+  if (report.suppressionProblem) outputText(`✗ ${report.suppressionProblem}`)
   outputText(`${tick(report.hooksInstalled)} Hooks installed`)
   for (const h of report.hookTrust ?? []) {
     outputText(`${tick(h.ok)} hooks — ${h.label}: ${h.detail}`)
     if (h.fix) outputText(`  ${h.fix}`)
   }
+  for (const w of report.installWarnings ?? []) {
+    outputText(`${w.broken ? tick(false) : '⚠ '} ${w.detail}`)
+    outputText(`  Fix: ${w.fix}`)
+  }
   for (const server of report.serverStores ?? []) for (const c of server.checks) {
     outputText(`${tick(c.result === 'ok')} ${server.url} — ${c.name}: ${c.result === 'could-not-check' ? 'could not check: ' : ''}${c.detail}`)
   }
+  for (const e of report.extensions ?? []) {
+    outputText(`${e.state === 'approved' ? tick(true) : '!'} Extension ${e.name}${e.version ? ` ${e.version}` : ''}: ${e.state === 'approved' ? 'approved' : 'not running'}${e.note ? `, ${e.note}` : ''}`)
+    for (const c of e.checks ?? []) if (c.status !== 'ok') outputText(`  ${c.status}: ${c.check}${c.detail ? `, ${JSON.stringify(c.detail)}` : ''}`)
+    if (e.held) outputText(`  ${e.held} held for your review: plur extensions pending`)
+  }
+  if (report.toolCallRecording) {
+    outputText(`ℹ  Tool calls are ${report.toolCallRecording === 'on' ? 'recorded in observations/ (to stop: observations: { capture: false } in config.yaml)' : 'not recorded (observations.capture in config.yaml)'}`)
+  }
+  if (report.perSaveRecords) outputText(`! Provenance records: ${report.perSaveRecords}`)
+  if (report.quarantined) {
+    outputText(`${tick(false)} quarantined: ${report.quarantined.count} memories are not read because their record is not valid (${report.quarantined.sample.join('; ')})`)
+    outputText(`   They are kept in ${report.quarantined.files.join(', ')}. Fix: correct those fields there.`)
+  }
+  if (report.scopesMissingCovers) {
+    outputText(`${tick(false)} scope covers: the server describes ${quoted(report.scopesMissingCovers)}, config.yaml does not, so saves without a scope cannot be matched to them`)
+    outputText('   Fix: copy what the server says:')
+    command('plur scopes refresh')
+  }
   // Queued team writes.
+  if (report.outbox?.file_problem) {
+    outputText(`${tick(false)} Outbox: outbox.yaml cannot be read (${report.outbox.file_problem}), so its queued team writes are not sent. The file is left as it is; repair it, or restore a copy from backups/.`)
+  }
+  for (const e of report.outbox?.elsewhere ?? []) {
+    outputText(`  ${e.count} team write(s) for ${e.scope} are queued on another machine that syncs with this one. That machine sends them once it runs this version; registering a store for ${e.scope} here sends them from here.`)
+  }
   if (report.outbox && report.outbox.pending > 0) {
     const o = report.outbox
     const heldLines = describeHeld({ ...o })
@@ -2294,7 +2446,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
 
   for (const editor of report.windowsHookFallback ?? []) {
     outputText('')
-    outputText(`✗ ${editor} hooks: the PLUR hook path contains a space and no 8.3 short name is available,`)
+    outputText(`✗ ${editor} hooks: the PLUR hook path has a space or a special character and no plain 8.3 short name,`)
     outputText(editor === 'Antigravity'
       ? '   and Antigravity runs hooks through cmd /C, where no quoted path works — its hooks will not run.'
       : '   so init wrote PowerShell\'s `& "<path>"` form, which runs only if the editor uses PowerShell.')
@@ -2316,7 +2468,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     outputText('   Hooks had the same problem and were fixed. Symptom: Claude Code')
     outputText('   sessions silently lose PLUR memory after a new @plur-ai/mcp publish.')
     outputText('   Fix: install @plur-ai/mcp@latest globally next to the CLI')
-    outputText('   (npm i -g @plur-ai/cli@latest @plur-ai/mcp@latest), then run `plur init` to')
+    outputText(`   (${UPDATE_COMMAND.replace(/ && plur init$/, '')}), then run \`plur init\` to`)
     outputText('   switch to the local MCP binary (no npx, no race).')
   }
 
@@ -2347,14 +2499,23 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     command('plur pin audit')
   }
 
+  if (report.upkeep && !report.upkeep.schema.ok) {
+    outputText('')
+    outputText(`✗ Store schema: ${report.upkeep.schema.detail}`)
+    if (report.upkeep.schema.pending > 0) command('plur migrate up')
+  }
+  const leftovers = report.upkeep ? describeLeftovers(report.upkeep, report.upkeep.root) : null
+  if (leftovers) {
+    outputText('')
+    outputText(`⚠  ${leftovers}`)
+  }
+
   if (report.staleContentHashes > 0) {
     outputText('')
     outputText(`⚠  ${report.staleContentHashes} engram${report.staleContentHashes === 1 ? '' : 's'} have a stale content_hash.`)
-    outputText('   This happens after upgrading from a version where normalizeStatement used ASCII \\w')
-    outputText('   — any statement containing non-ASCII letters hashes differently under the new')
-    outputText('   normalizer. Stale hashes act as dedup attractors: re-learns that hash-match the')
-    outputText('   old value are absorbed into the wrong engram. Pure-ASCII stores are unaffected.')
-    outputText('   Fix: run `plur migrate` (migration 006 recomputes them, with backup and rollback)')
+    outputText('   An older PLUR version wrote them, or the text was edited by hand. Saved again, such a')
+    outputText('   memory may be stored a second time.')
+    outputText('   Fix: run `plur migrate` (it recomputes them after a backup)')
     outputText('   or `plur reindex-hashes --apply` for the repair alone.')
   }
 
@@ -2377,6 +2538,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   }
 
   for (const line of legacyScopeEntryLines(report.legacyScopeEntries ?? [])) outputText(line)
+  for (const line of describeHeldClaims(report.heldServerClaims ?? [])) outputText(`\n⚠  ${line}`)
 
   // #1968: entries that look configured but do not work as written.
   for (const p of report.storeProblems ?? []) {
@@ -2476,8 +2638,13 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     outputText(`○ Embedding layer DISABLED — ${report.embedder.disabledReason ?? 'embeddings disabled'}`)
     outputText('  Hybrid recall is running in BM25-only mode (this is intentional).')
     outputText('  Re-enable: unset PLUR_DISABLE_EMBEDDINGS or set embeddings.enabled: true in ~/.plur/config.yaml')
+  } else if (report.embeddingLibrary === null && !report.embedder.modelLoaded) {
+    outputText('○ Embedding library not installed — search is keyword only')
+    outputText(`  Fix: run \`plur init\`, which installs it into ${embedderHome()} (about 85 MB), then \`plur doctor\` to download the model.`)
+    if (process.platform === 'linux' && existsSync('/etc/alpine-release')) outputText('  The runtime has no build for Alpine Linux; keyword search is what works there.')
   } else if (report.embedder.modelLoaded) {
     outputText('✓ Embedding model loaded — hybrid search is fully operational')
+    if (report.embeddingLibrary) outputText(`  Library: ${report.embeddingLibrary.source === 'embedder' ? embedderHome() : report.embeddingLibrary.path}`)
   } else {
     outputText('✗ Embedding model NOT loaded — hybrid search will silently degrade to BM25-only')
     if (report.embedder.lastError) {
@@ -2518,7 +2685,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   } else {
     outputText('✗ Issues detected.')
     if (!report.hooksInstalled || !report.mcpRegistered) {
-      outputText('  Fix: run `npx @plur-ai/cli init`')
+      outputText('  Fix: run `npx @plur-ai/plur init`')
     } else if (report.claudeCodeMcp && !report.claudeCodeMcp.registered && hookHarnesses(report.configs).includes('Claude Code')) {
       outputText(`  Fix: ${report.claudeCodeMcp.fix ?? 'run `plur init`'}`)
     }
@@ -2528,7 +2695,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
       outputText('       — or replace the plur entry command with an absolute path to your shell.')
     }
     if (report.outbox && !report.outbox.ok) {
-      outputText(report.outbox.claims_problem
+      if (!report.outbox.file_problem) outputText(report.outbox.claims_problem
         ? '  Fix: make the PLUR store\'s cache/outbox-claims folder writable (disk space, permissions), then `plur outbox --flush`.'
         : '  Fix: see the Outbox line above — queued team writes need a person to act.')
     }
@@ -2542,7 +2709,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     }
     if (report.embedder.vcRuntime) {
       outputText(`  Fix: ${report.embedder.vcRuntime.fix}`)
-    } else if (!report.embedder.modelLoaded && !report.embedder.disabled) {
+    } else if (!report.embedder.modelLoaded && !report.embedder.disabled && report.embeddingLibrary !== null) {
       outputText('  Fix: from the @plur-ai/core package directory, run a script that imports')
       outputText('       @huggingface/transformers and calls pipeline() once to trigger the')
       outputText('       BGE-small-en-v1.5 download (~130MB).')

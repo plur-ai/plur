@@ -6,7 +6,7 @@
  * created_at → temporal.learned_at (UTC → ISO Z); last_seen_at (else updated_at) →
  * activation.last_accessed; expires_at → temporal.valid_until; source `gp-engram:<file>#<id>`.
  * NOT mapped: `review_after` (valid_until would hard-skip, stronger than the source),
- * soft-deleted rows, other tables. Loads better-sqlite3 as store/sqlite-store.ts does.
+ * soft-deleted rows, other tables.
  */
 import { existsSync } from 'fs'
 import { basename } from 'path'

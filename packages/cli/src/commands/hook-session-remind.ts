@@ -1,5 +1,6 @@
 import { type GlobalFlags } from '../plur.js'
-import { hookFolderOn, payloadDir, parsePayload, readStdinRaw } from '../lib/folder-gate.js'
+import { hookFolderOn, payloadDir } from '../lib/folder-gate.js'
+import { readHookPayload } from '../lib/stdin.js'
 
 /**
  * plur hook-session-remind — SessionStart hook.
@@ -15,7 +16,7 @@ import { hookFolderOn, payloadDir, parsePayload, readStdinRaw } from '../lib/fol
 export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
   // Silent unless the folder map says on.
   // An `ask` folder is asked by hook-inject on the first prompt instead.
-  if (!hookFolderOn(payloadDir(parsePayload(readStdinRaw())), flags)) return
+  if (!hookFolderOn(payloadDir(readHookPayload()), flags)) return
 
   const output = {
     hookSpecificOutput: {

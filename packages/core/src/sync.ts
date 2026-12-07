@@ -1,18 +1,44 @@
+/**
+ * `plur sync`: one store, several machines, a git repository between them.
+ *
+ * Git never touches the live files. A sync reads them, the remote's version
+ * (one commit, by its hash) and the last version both had; merges them by
+ * record in memory (sync-store.ts); checks the result; builds a commit from an
+ * explicit list of files in an index of its own; pushes that commit by hash;
+ * and only then replaces each live file in one step, if it is still what was
+ * read, and moves the branch. Stopped anywhere, every file is the old or the
+ * new one, whole, and the next sync does the rest: until the branch has moved,
+ * it merges from the same starting point again and gets the same result.
+ *
+ * What never leaves this machine stays in the live file all the while.
+ */
+import { newFileMode } from './store-access.js'
 import { execFileSync } from 'child_process'
-import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
+import { createHash } from 'crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'fs'
 import * as yaml from 'js-yaml'
-import { basename, join, relative } from 'path'
+import { homedir } from 'os'
+import { basename, dirname, join, relative, sep } from 'path'
 import { atomicWrite } from './atomic-write.js'
-import { recordLastWritten } from './backup.js'
-import { ENGRAM_ID_TOKEN, engramStoreEntries, freshDuplicateId, heldRecoveryPath, mergeHeldRecords, readHeldMergeRenames, readHeldRecovery, recordIdRenames, renameEngramIdRefs, sameEngramContent, SYNC_HELD_RENAME_REASON, writeHeldRecovery, type HeldFile, type IdRename } from './engrams.js'
+import { withLock } from './file-lock.js'
+import { BACKUP_DIR, recordLastWritten } from './backup.js'
+import { engramStoreEntries, parseEngramEntry, recordIdRenames, SYNC_HELD_RENAME_REASON } from './engrams.js'
+import { knownExtensionNames, withoutExtensionSlots } from './extensions/slots.js'
 import { recordStoreSync, storeRecordMap } from './history.js'
+import { isPlainObject } from './plain-object.js'
+import { hasRestrictedReaders } from './readers.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import { isSharedScope } from './scope-util.js'
-import {
-    GIT_COMMAND_TIMEOUT_MS,
-    heartbeatHeldLocks
-} from './store/async-lock.js'
-
+import { assertLocksHeld, LockLostError } from './store/async-lock.js'
+import { assertOwnRepository, git, gitEnv, gitRaw, gitSafe, isGitRepo, repositoryProblem, storeGitEnv } from './sync-git.js'
+import { repairOldSync } from './sync-interrupted.js'
+import { keepBeforeJoin, remoteBranch, SyncJoinNeededError } from './sync-join.js'
+import { assertNoUnrecordedLoss, idOf, removedRows } from './sync-loss.js'
+import { mergeValue, same } from './sync-merge.js'
+import { mergeNotes, noteAuthor, NOTES_FILE, notesNotice } from './sync-notes.js'
+import { authorCheck } from './sync-shared.js'
+import { mergeSide, mergeStore, type StoreMerge, type StoreRules } from './sync-store.js'
+import { effectiveVisibility } from './visibility.js'
 
 export interface SyncStatus {
   initialized: boolean
@@ -40,21 +66,23 @@ export interface SyncResult {
   files_changed: number
   /** Present when syncing to a remote — describes what the push set includes/excludes. */
   warning?: string
+  /** Something to tell the user once. */
+  notice?: string
   /**
-   * Set when the commit succeeded but `git push` did NOT. The local repo is
-   * ahead of the remote and the engrams are not on the server.
-   *
-   * `action` stays `'synced'` because the local commit genuinely happened —
-   * the same split used for a failed outbox flush. A caller that cares whether
-   * the data reached the remote must read this field, not `action`.
+   * Set when there was something to push and it did NOT reach the remote.
+   * A caller that cares whether the data reached the remote must read this
+   * field, not `action`.
    */
   push_error?: string
+  /** Set when the remote could not be asked for its changes, so this machine may be behind. */
+  fetch_error?: string
 }
 
 const GITIGNORE = `# PLUR — secrets (machine-local, NEVER synced)
 config.yaml
 secrets.yaml
 agent-keystore.json
+outbox.yaml
 *.token
 keys/
 
@@ -68,12 +96,24 @@ embeddings/
 *.sqlite
 store.pglite/
 exchange/
+embedder/
+cache/
+
+# PLUR — lock databases (always empty; they only carry a kernel lock)
+*.lockdb
+
+# PLUR — the shrink guard's mark for this machine
+*.shrink
 
 # PLUR — local backups. Machine-local by design: a snapshot is a
 # whole-corpus copy INCLUDING scope:local engrams, so pushing one would leak
 # exactly the engrams the scope strip exists to hold back.
 backups/
 *.superseded-*
+
+# PLUR — extensions: their code, records and approvals stay on this machine.
+extensions/
+extensions-approved.yaml*
 `
 
 /**
@@ -87,11 +127,13 @@ const SYNC_PATHS = ['engrams.yaml', 'episodes.yaml', 'candidates.yaml', 'tension
 /**
  * Secret-bearing files that must never be tracked. Untracked on every sync, so a
  * repo where an older client already committed one stops carrying it forward.
- * Includes `agent-keystore.json` (an encrypted agent key). (Rotating an exposed
+ * Includes `agent-keystore.json` (an encrypted agent key), `outbox.yaml`
+ * (this machine's queue of waiting team saves), and extensions: their code,
+ * records and approvals stay on this machine. (Rotating an exposed
  * token/key and purging git history remain manual, operational steps — code
  * can only stop the bleeding.)
  */
-const SECRET_PATHS = ['config.yaml', 'secrets.yaml', 'agent-keystore.json'] as const
+const SECRET_PATHS = ['config.yaml', 'secrets.yaml', 'agent-keystore.json', 'outbox.yaml', 'extensions-approved.yaml', 'extensions'] as const
 
 /**
  * Files inside a pack that are syncable — an explicit ALLOWLIST, mirroring the
@@ -106,175 +148,72 @@ const SECRET_PATHS = ['config.yaml', 'secrets.yaml', 'agent-keystore.json'] as c
  */
 const PACK_ALLOW_NAMES = ['SKILL.md', 'engrams.yaml', 'INTEGRITY', 'metadata.json'] as const
 
-function git(args: string[], cwd: string): string {
-  // A git command blocks the event loop for up to its 30 s timeout, so a lock
-  // held around sync (Plur.sync holds the store lock) cannot heartbeat from a
-  // timer. Touch it here, before each command.
-  heartbeatHeldLocks()
-  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS }).trim()
-}
-
-function gitSafe(args: string[], cwd: string): string | null {
-  try {
-    return git(args, cwd)
-  } catch {
-    return null
-  }
-}
-
-function isGitRepo(root: string): boolean {
-  return existsSync(join(root, '.git'))
-}
-
 function hasGitCli(): boolean {
   try {
-    execFileSync('git', ['--version'], { encoding: 'utf8', timeout: 5_000 })
+    execFileSync('git', ['--version'], { cwd: homedir(), encoding: 'utf8', timeout: 5_000 })
     return true
   } catch {
     return false
   }
 }
 
-function getRemote(root: string): string | null {
-  return gitSafe(['remote', 'get-url', 'origin'], root)
+/**
+ * config.yaml says whether the remote is shared, which decides what is pushed.
+ * It is this machine's own file, and one that is in the store's repository may
+ * have come from the remote. Such a file does not change what kind of remote
+ * this is. `configured` is what it says, if anything; the kind each sync used
+ * is kept in `.git`.
+ */
+export function assertOwnRemoteType(root: string, configured: SyncRemoteType | undefined): void {
+  assertOwnRepository(root)
+  if (!isGitRepo(root)) return
+  const kept = join(root, '.git', 'plur-remote-type')
+  const last = existsSync(kept) ? readFileSync(kept, 'utf8') : undefined
+  const now = configured ?? 'personal'
+  if ((last === undefined ? now !== 'shared' && syncRemote(root) !== null : last !== now) && gitSafe(['ls-files', '--cached', '--', 'config.yaml'], root)) {
+    throw new Error(`[plur] refusing to sync: config.yaml is in the git repository of the store, so it may have come from the remote, and it changes what is pushed (remote_type: ${now}).\n`
+      + `Check that ${join(root, 'config.yaml')} says what you set, then run: git -C ${JSON.stringify(root)} rm --cached config.yaml`)
+  }
+  if (last !== now) atomicWrite(kept, now, { mode: 0o600 })
 }
 
-function isDirty(root: string): boolean {
-  const status = gitSafe(['status', '--porcelain'], root)
-  return status !== null && status.length > 0
+/** The address this store syncs with, or null. */
+export function syncRemote(root: string): string | null {
+  return isGitRepo(root) && repositoryProblem(root) === null ? gitSafe(['remote', 'get-url', 'origin'], root) : null
 }
 
 function countDiff(root: string, direction: 'ahead' | 'behind'): number {
-  const tracking = gitSafe(['rev-parse', '--abbrev-ref', '@{u}'], root)
-  if (!tracking) return 0
-  const flag = direction === 'ahead' ? '--left-only' : '--right-only'
-  const count = gitSafe(['rev-list', flag, '--count', 'HEAD...@{u}'], root)
+  if (!gitSafe(['rev-parse', '--abbrev-ref', '@{u}'], root)) return 0
+  const count = gitSafe(['rev-list', direction === 'ahead' ? '--left-only' : '--right-only', '--count', 'HEAD...@{u}'], root)
   return count ? parseInt(count, 10) : 0
 }
 
-export function getSyncStatus(root: string): SyncStatus {
-  if (!isGitRepo(root)) {
+/** `fetch: false`: from what is on disk, leaving the repository as it is. */
+export function getSyncStatus(root: string, options: { fetch?: boolean } = {}): SyncStatus {
+  if (!isGitRepo(root) || repositoryProblem(root) !== null) {
     return { initialized: false, remote: null, dirty: false, branch: null, ahead: 0, behind: 0 }
   }
-  const branch = gitSafe(['rev-parse', '--abbrev-ref', 'HEAD'], root)
-  const remote = getRemote(root)
+  const remote = syncRemote(root)
   // Fetch remote state if available (ignore errors for offline)
-  if (remote) gitSafe(['fetch', 'origin', '--quiet'], root)
+  if (remote && options.fetch !== false) gitSafe(['fetch', 'origin', '--quiet'], root)
+  // Lock databases stay on disk, and a .gitignore written before 0.25 does not name them.
+  const status = gitSafe(['--no-optional-locks', 'status', '--porcelain', '--', '.', ':(exclude,glob)**/*.lockdb', ':(exclude,glob)**/*.shrink'], root)
   return {
     initialized: true,
     remote,
-    dirty: isDirty(root),
-    branch,
+    dirty: status !== null && status.length > 0,
+    branch: gitSafe(['rev-parse', '--abbrev-ref', 'HEAD'], root),
     ahead: countDiff(root, 'ahead'),
     behind: countDiff(root, 'behind'),
   }
 }
 
-/**
- * Stage exactly the engram-store files for commit. First untracks any secret a
- * previous client may have committed, then force-adds the allowlisted store files.
- * The `-f` overrides any user gitignore/excludes that would otherwise drop a real
- * engram file, WITHOUT neutralizing the user's global excludes for everything
- * else, and config.yaml/secrets are never in the pathspec so they can never be
- * staged.
- * Returns the number of files staged (added/modified/deleted).
- */
-function stageStoreFiles(root: string): number {
-  assertNoUnmergedStoreFiles(root)
-  for (const secret of SECRET_PATHS) {
-    gitSafe(['rm', '--cached', '--ignore-unmatch', '--quiet', '--', secret], root)
-  }
-  // Root store files (allowlist), EXCEPT `packs` which is staged by its own
-  // file-level allowlist below — never as a whole force-added directory.
-  const present = SYNC_PATHS.filter((p) => p !== 'packs' && existsSync(join(root, p)))
-  const pathspecs: string[] = [...present, ...packStorePaths(root)]
-  if (pathspecs.length > 0) {
-    // Only the allowlisted root files + the allowlisted pack files are staged, so
-    // no secret file (root or nested in a pack) can ever ride along.
-    git(['add', '-A', '-f', '--', ...pathspecs], root)
-  }
-  const staged = gitSafe(['diff', '--cached', '--name-only'], root)
-  return staged ? staged.split('\n').filter(Boolean).length : 0
-}
-
-/**
- * Refuse to stage while any store file is unmerged: `git add -A -f` would mark it resolved and commit and push
- * the conflict markers. Checks only the store allowlist; unrelated conflicted files are not sync's business.
- */
-function assertNoUnmergedStoreFiles(root: string): void {
-  const unmerged = gitSafe(['diff', '--name-only', '--diff-filter=U'], root)
-  if (!unmerged) return
-  const conflicted = unmerged
-    .split('\n')
-    .map(f => f.trim())
-    .filter(Boolean)
-    .filter(f => SYNC_PATHS.some(p => f === p || f.startsWith(`${p}/`)))
-  if (conflicted.length === 0) return
-  throw new Error(
-    `[plur] refusing to sync: ${conflicted.join(', ')} ${conflicted.length === 1 ? 'is' : 'are'} unmerged.\n` +
-    `Staging an unmerged file would mark the conflict "resolved" with its markers still in it, and commit ` +
-    `(and push) that as your engram store.\n` +
-    `Resolve the conflict first. If a previous sync left an autostash behind, your complete copy may be in ` +
-    `'git stash list' — check it BEFORE running 'git stash drop' or 'git reset --hard'.`,
-  )
-}
-
-/**
- * The EXACT allowlisted files inside `packs/` to stage. Returns concrete
- * paths, not globs, so a `git add` pathspec can never zero-match (which is
- * fatal, e.g. "packs/<glob>/metadata.json" when no pack has one).
- * Unions on-disk files (adds/modifies) with currently-tracked ones (so a deletion
- * still stages via `-A`). Only SKILL.md / engrams.yaml / INTEGRITY / metadata.json
- * are eligible — any other file in a pack dir (a secret, a stray asset) is excluded
- * by construction.
- */
-function packStorePaths(root: string): string[] {
-  const packsDir = join(root, 'packs')
-  if (!existsSync(packsDir)) return []
-  const allow = new Set<string>(PACK_ALLOW_NAMES)
-  const paths = new Set<string>()
-  const stack: string[] = [packsDir]
-  while (stack.length > 0) {
-    const dir = stack.pop()!
-    for (const ent of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, ent.name)
-      if (ent.isDirectory()) stack.push(full)
-      else if (allow.has(ent.name)) paths.add(relative(root, full))
-    }
-  }
-  // Tracked allowlisted files (so a removed pack file's deletion stages via -A).
-  const tracked = gitSafe(['ls-files', '--', 'packs'], root)
-  if (tracked) {
-    for (const f of tracked.split('\n').filter(Boolean)) {
-      if (allow.has(f.split('/').pop() ?? '')) paths.add(f)
-    }
-  }
-  return [...paths]
-}
-
 const YAML_DUMP_OPTS = { lineWidth: 120, noRefs: true, quotingType: '"' as const }
-
-/**
- * Sibling store files that ride along with engrams.yaml in SYNC_PATHS and can
- * embed engram-DERIVED text: `episodes.yaml` (session summaries, e.g. the
- * `plur_report_failure` episode quotes an engram's failure context),
- * `candidates.yaml` (pending contradiction pairs — legacy, no in-core writer,
- * but synced when present), and `tensions.yaml` (statement_a/statement_b are
- * verbatim snapshots of the two engrams' statements). Stripping only
- * engrams.yaml would let a `shared` remote receive private-derived text
- * through these files even though the engrams themselves were withheld.
- */
-const SIBLING_STRIP_FILES = ['episodes.yaml', 'candidates.yaml', 'tensions.yaml'] as const
-
-/**
- * Dump options matching the sibling-file writers (episodes.ts / tension-store.ts
- * both use `{ lineWidth: 120, noRefs: true }`), so a stripped sibling blob is
- * byte-identical to what the file would contain if it only ever held the kept
- * records — the same determinism that prevents an infinite-dirty loop.
- */
+/** As episodes.ts and tension-store.ts write their files. */
 const SIBLING_DUMP_OPTS = { lineWidth: 120, noRefs: true }
 
-interface EngramRecord { id?: string; scope?: string; visibility?: string; [k: string]: unknown }
+/** Side files that can hold text derived from memories: a record goes to the remote only with every memory it names. */
+export const SIBLING_STRIP_FILES = ['episodes.yaml', 'candidates.yaml', 'tensions.yaml'] as const
 
 /**
  * Error thrown when sync finds an engrams.yaml it cannot parse.
@@ -300,1055 +239,681 @@ export class SyncStoreUnreadableError extends Error {
   }
 }
 
-/**
- * Read engrams.yaml as a record list for the strip filters.
- *
- * `null` means ABSENT — there is nothing to strip and nothing to protect. It
- * never doubles as "unparseable": conflating the two would push a corrupt,
- * unstripped store. Unparseable throws.
- */
-function readEngramList(root: string): { raw: unknown; list: EngramRecord[] } | null {
-  const path = join(root, 'engrams.yaml')
-  if (!existsSync(path)) return null
-  const content = readFileSync(path, 'utf8')
-  // The loader's shape rule, not a looser local copy (e.g. a bare top-level
-  // array, which `parseEngramFile` refuses): sync must never strip, commit and
-  // push a file PLUR itself cannot load. Anything the loader refuses, sync
-  // refuses.
-  let list: unknown[]
-  try {
-    list = engramStoreEntries(path, content, Buffer.byteLength(content))
-  } catch {
-    throw new SyncStoreUnreadableError(path)
-  }
-  return { raw: yaml.load(content), list: list as EngramRecord[] }
-}
+interface EngramRecord { id?: string; scope?: string; visibility?: string; readers?: unknown; [k: string]: unknown }
 
 /**
  * Push-set predicate per remote type. `personal`: everything except
  * `scope:local` (private engrams follow the user across their own machines —
  * it is their backup). `shared`: ONLY shared-family scopes (`isSharedScope`)
- * with a non-private visibility — personal-family (`local`/`global`/`user:*`/
+ * with a non-private visibility that are not retired, not drafts and name no readers — personal-family (`local`/`global`/`user:*`/
  * `agent:*`) and private-visibility engrams are excluded by construction.
- * NOTE the default visibility is 'private', so a shared remote receives
- * only engrams whose visibility was set deliberately — conservative on purpose,
- * consistent with the "private stays local" write-path semantics.
+ * NOTE an engram with no visibility field counts as private
+ * (`effectiveVisibility`), so a shared remote receives only engrams whose
+ * visibility was set to `public` or `template` deliberately — conservative on
+ * purpose, consistent with the "private stays local" write-path semantics.
  */
 function pushKeep(remoteType: SyncRemoteType): (e: EngramRecord) => boolean {
   // A queued remote-only save is never committed or pushed, whatever the remote:
   // history would keep it after delivery.
   if (remoteType === 'shared') {
-    return e => !isRemoteOnlyQueued(e) && isSharedScope(e?.scope ?? '') && (e?.visibility ?? 'private') !== 'private'
+    // A retired row leaves the shared file: teammates lose the memory on their
+    // next pull (a record deleted on either side stays deleted). A personal
+    // remote below is a backup and keeps the row.
+    return e => !isRemoteOnlyQueued(e) && e?.status !== 'retired' && e?.commitment !== 'draft' && isSharedScope(e?.scope ?? '') && effectiveVisibility(e) !== 'private' && !hasRestrictedReaders(e)
   }
   return e => !isRemoteOnlyQueued(e) && e?.scope !== 'local'
 }
 
-/**
- * Ids of the engrams this remote type actually receives — the membership set
- * the sibling-file keep-predicate checks references against. Empty when
- * engrams.yaml is absent/unparseable: with no provable push set, every
- * id-referencing sibling record is conservatively outside it.
- */
-function pushIds(root: string, remoteType: SyncRemoteType): Set<string> {
-  const parsed = readEngramList(root)
-  if (!parsed) return new Set()
-  const keep = pushKeep(remoteType)
-  return new Set(
-    parsed.list.filter(keep).map(e => String(e?.id ?? '')).filter(Boolean),
-  )
+export function syncablePath(file: string): boolean {
+  if (file.split('/').some(part => part === '..' || part === '.' || part === '')) return false
+  return file === 'packs' ? false : (SYNC_PATHS as readonly string[]).includes(file) ||
+    (file.startsWith('packs/') && (PACK_ALLOW_NAMES as readonly string[]).includes(basename(file)))
 }
 
-/**
- * Read a sibling store file as a record array (the shape episodes.ts /
- * tension-store.ts write). Returns null when absent; throws
- * {@link SyncStoreUnreadableError} when unparseable or not an array.
- */
-function readSiblingList(root: string, file: string): unknown[] | null {
-  const path = join(root, file)
-  // ABSENT is the only "nothing to strip" answer. Unparseable and wrongly
-  // shaped are refusals, matching what readEngramList does: skipping the
-  // filter would leave the already force-staged blob untouched, and a
-  // malformed episodes.yaml carrying text DERIVED from private engrams would
-  // be pushed verbatim to a shared remote.
-  if (!existsSync(path)) return null
-  let raw: unknown
+/** path -> [mode, blob] of every file in a commit; empty for none. */
+type Tree = Map<string, [mode: string, blob: string]>
+export function treeOf(root: string, commit: string | null): Tree {
+  if (commit === null) return new Map()
+  return new Map(gitRaw(['ls-tree', '-r', '-z', commit], root).split('\0').filter(Boolean).map(line => {
+    const tab = line.indexOf('\t')
+    const [mode, , blob] = line.slice(0, tab).split(' ')
+    return [line.slice(tab + 1), [mode, blob]] as const
+  }))
+}
+
+/** A blob's content, or null for no blob. A failed read stops the sync: taken for an absent file it would become an empty store. */
+function blobText(root: string, entry: [string, string] | undefined, file: string): string | null {
+  if (!entry) return null
   try {
-    raw = yaml.load(readFileSync(path, 'utf8'))
+    return gitRaw(['cat-file', 'blob', entry[1]], root)
+  } catch (err) {
+    if (err instanceof LockLostError) throw err
+    throw new Error(`[plur] sync stopped: git could not read ${file} from the store's repository (${(err as NodeJS.ErrnoException).code ?? 'git error'}). Your memories are as they were, and nothing was pushed.`)
+  }
+}
+
+/** Files an older version committed and this one does not. */
+const LEGACY_FILES = new Set(['.tensions-purged'])
+
+/**
+ * Refuse a remote whose new commits add or change anything but the files sync
+ * carries. Nothing else would be taken over, but somebody put it there. A
+ * stale extra file from an older release is not new, and does not count.
+ */
+function assertOnlyStoreFiles(theirs: Tree, base: Tree): void {
+  const bad = [...theirs].filter(([file, [mode, blob]]) => {
+    const was = base.get(file)
+    if (was && was[0] === mode && was[1] === blob) return false
+    return !(syncablePath(file) || LEGACY_FILES.has(file)) || (mode !== '100644' && mode !== '100755')
+  }).map(([file]) => file)
+  if (bad.length === 0) return
+  const shown = bad.slice(0, 10).join(', ') + (bad.length > 10 ? `, … (${bad.length} paths)` : '')
+  throw new Error(`[plur] refusing to pull: the sync remote contains files outside the engram store (${shown}). Only ${SYNC_PATHS.filter(p => p !== 'packs').join(', ')} and pack files are synced. Remove them from the remote, or check who can push to it.`)
+}
+
+/** Parse one version of a store file. `refuse` makes the error for one that is not what PLUR writes. */
+function parseFile(root: string, file: string, text: string | null, refuse: () => Error): { top: Record<string, unknown>; rows: unknown[] } {
+  if (text === null) return { top: {}, rows: [] }
+  try {
+    if (file !== 'engrams.yaml') {
+      const rows = yaml.load(text)
+      // An empty list serialises as `[]`; null means the bytes said nothing.
+      if (!Array.isArray(rows)) throw new Error('not a list')
+      return { top: {}, rows }
+    }
+    // The loader's own shape rule: what PLUR cannot load is not synced either way.
+    const rows = engramStoreEntries(join(root, file), text, Buffer.byteLength(text))
+    // Another key beside `engrams:` is rare, and parsing a large store once more is slow.
+    const raw = /^(?!engrams:)[^\s#-]/m.test(text) ? yaml.load(text) : {}
+    const { engrams: _rows, ...top } = isPlainObject(raw) ? raw : {}
+    return { top, rows }
   } catch {
-    throw new SyncStoreUnreadableError(path)
-  }
-  // An empty list serialises as `[]`; null means the bytes said nothing.
-  if (raw == null) throw new SyncStoreUnreadableError(path)
-  if (!Array.isArray(raw)) throw new SyncStoreUnreadableError(path)
-  return raw
-}
-
-/**
- * Keep-predicate for sibling-file records: push a record only when EVERY engram id anywhere in its serialization
- * is in the push set (shape-agnostic, covers free text). Personal/private or unknown ids fail — strip-on-doubt,
- * since a false keep is a leak. Records with no engram references are kept.
- */
-function siblingKeep(pushedIds: Set<string>): (record: unknown) => boolean {
-  return (record: unknown) => {
-    const text = JSON.stringify(record) ?? ''
-    const refs = text.match(ENGRAM_ID_TOKEN)
-    if (!refs) return true
-    return refs.every(id => pushedIds.has(id))
+    throw refuse()
   }
 }
 
-/** Count of sibling records the strip withholds for this remote type — for the sync warning. */
-function droppedSiblingCount(root: string, remoteType: SyncRemoteType): number {
-  const keep = siblingKeep(pushIds(root, remoteType))
-  let dropped = 0
+const readLive = (root: string, file: string): string | null => {
+  try { return readFileSync(join(root, file), 'utf8') } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+}
+
+/** The pack files sync carries, by path. */
+function livePackFiles(root: string): Map<string, string> {
+  const out = new Map<string, string>()
+  const walk = (dir: string): void => {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, ent.name)
+      if (ent.isDirectory()) walk(full)
+      else if (ent.isFile()) {
+        const file = relative(root, full).split(sep).join('/')
+        if (syncablePath(file)) out.set(file, readFileSync(full, 'utf8'))
+      }
+    }
+  }
+  if (existsSync(join(root, 'packs'))) walk(join(root, 'packs'))
+  return out
+}
+
+/** One sync's result for a set of files: what each live file and each committed file becomes (null: none). */
+interface Plan {
+  /** The live files as they were read. */
+  read: Map<string, string | null>
+  live: Map<string, string | null>
+  repo: Map<string, string>
+  store: StoreMerge
+  /** Rows of engrams.yaml here after the sync. */
+  rows: unknown[]
+  keep: StoreRules['keep']
+  /** Notes in a shared repository that are not about its memories. */
+  otherNotes: number
+  /** What was written on a machine and the result does not have: files for `backups/`, and what to call it. */
+  losing: { files: Map<string, string>; names: string[] }
+  /** Packs that stay out of a shared repository. */
+  heldPacks: number
+  /** Such packs that are in it already. */
+  sentPacks: string[]
+}
+
+/** Text for `rows`: `candidates` in order, the first that says the same is used as it is, so an unchanged file keeps its bytes. */
+function textFor(rows: unknown[], top: Record<string, unknown> | null, candidates: Array<{ text: string | null; rows: unknown[]; top: Record<string, unknown> }>): string {
+  const want = JSON.stringify([top ?? {}, rows])
+  for (const c of candidates) if (c.text !== null && (JSON.stringify([c.top, c.rows]) === want || (c.rows.length === rows.length && same(c.top, top ?? {}) && sameRecords(c.rows, rows)))) return c.text
+  return top === null ? yaml.dump(rows, SIBLING_DUMP_OPTS) : yaml.dump({ ...top, engrams: rows }, YAML_DUMP_OPTS)
+}
+
+/** The same records, in any order. */
+function sameRecords(a: unknown[], b: unknown[]): boolean {
+  const left = new Map<string, unknown[]>()
+  for (const r of a) left.set(String(idOf(r)), [...(left.get(String(idOf(r))) ?? []), r])
+  return b.every(r => {
+    const group = left.get(String(idOf(r)))
+    const i = group?.findIndex(x => same(x, r)) ?? -1
+    if (i === -1) return false
+    group!.splice(i, 1)
+    return true
+  })
+}
+
+function makePlan(root: string, rules: StoreRules & { remote: boolean; removedThere(row: unknown): boolean; noteByMe(id: string): boolean | undefined; removeNotes: boolean }, base: Tree, theirs: Tree): Plan {
+  const plan: Plan = { read: new Map(), live: new Map(), repo: new Map(), store: undefined as never, rows: [], keep: rules.keep, otherNotes: 0, losing: { files: new Map(), names: [] }, heldPacks: 0, sentPacks: [] }
+  const versions = (file: string) => {
+    const [b, t] = [base, theirs].map(tree => blobText(root, tree.get(file), file))
+    const l = readLive(root, file)
+    plan.read.set(file, l)
+    const refuseRemote = (): Error => new Error(`[plur] refusing to pull: ${file} on the remote cannot be read as a PLUR file. Your memories here are as they were, and nothing was pushed.\n`
+      + `Its earlier versions are in the repository: git -C ${JSON.stringify(root)} log ${git(['rev-parse', '--abbrev-ref', 'HEAD'], root)}@{u} -- ${file}`)
+    const parsed = { base: parseFile(root, file, b, refuseRemote), live: parseFile(root, file, l, () => new SyncStoreUnreadableError(join(root, file))), theirs: b === t ? undefined : parseFile(root, file, t, refuseRemote) }
+    return { b, l, t, base: parsed.base, live: parsed.live, theirs: parsed.theirs ?? parsed.base }
+  }
+
+  const v = versions('engrams.yaml')
+  const known = rules.shared ? knownExtensionNames(root) : null
+  const store = mergeStore({ base: v.base.rows, live: v.live.rows, theirs: v.theirs.rows }, { ...rules, ...(known ? { bare: row => withoutExtensionSlots(row as EngramRecord, known) } : {}) })
+  plan.store = store
+  const liveIds = new Set(store.live.map(idOf)), repoIds = new Set(store.repo.map(idOf))
+  const before = new Set(v.base.rows.map(idOf))
+  const removed = assertNoUnrecordedLoss(root, store.goneHere.filter(r => !rules.removedThere(r)), v.live.rows.filter(r => before.has(idOf(r))).length, id => liveIds.has(id), 'the pull')
+  // Without a remote there is nobody to lose them for, and the check is made when one is connected.
+  const sent = rules.remote ? assertNoUnrecordedLoss(root, store.goneThere, v.theirs.rows.length, id => repoIds.has(id), 'the push') : []
+  if (v.l === null && v.b !== null && store.goneThere.length > 0) {
+    // The file went missing, with too few memories in it for the check above: an accident, so it is put back.
+    for (const r of store.goneThere) { store.live.push(r); store.repo.push(r) }
+  } else removed.push(...sent)
+  if (removed.length > 0) {
+    plan.losing.files.set('removed.yaml', yaml.dump({ engrams: removed }, YAML_DUMP_OPTS))
+    plan.losing.names.push(`removed with no record of a forget: ${some(removed.map(r => String(idOf(r))))}`)
+  }
+  plan.rows = store.live
+  const top = mergeValue(v.base.top, v.l === null ? v.base.top : v.live.top, v.theirs.top) as Record<string, unknown>
+  if (v.l !== null || v.t !== null) {
+    const live = textFor(store.live, top, [{ text: v.l, ...v.live }, { text: v.t, ...v.theirs }])
+    plan.live.set('engrams.yaml', live)
+    // A shared remote gets rows; another key beside them is this machine's.
+    plan.repo.set('engrams.yaml', textFor(store.repo, rules.shared ? v.theirs.top : top, [{ text: v.t, ...v.theirs }, { text: live, rows: store.live, top }]))
+  }
+
+  const pushed = new Set([...store.live.filter(rules.keep).map(r => String(idOf(r))), ...store.waiting])
   for (const file of SIBLING_STRIP_FILES) {
-    const records = readSiblingList(root, file)
-    if (!records) continue
-    dropped += records.filter(r => !keep(r)).length
+    const f = versions(file)
+    if (f.l === null && f.t === null) continue
+    // PLUR removes records, not these files: a missing one is an accident, and is put back.
+    const rows = { base: f.base.rows, live: f.l === null ? f.base.rows : f.live.rows, theirs: f.theirs.rows }
+    const notes = rules.shared && file === NOTES_FILE ? mergeNotes(rows, store, pushed, rules) : undefined
+    const side = notes ?? mergeSide(file, rows, store, pushed, rules.shared)
+    if (notes) plan.otherNotes = notes.others
+    const live = textFor(side.live, null, [{ text: f.l, ...f.live }, { text: f.t, ...f.theirs }])
+    if (f.l !== null || side.live.length > 0) plan.live.set(file, live)
+    if (!notes || f.t !== null || side.repo.length > 0) plan.repo.set(file, textFor(side.repo, null, [{ text: f.t, ...f.theirs }, { text: live, rows: side.live, top: {} }]))
   }
-  return dropped
+  planPacks(root, plan, base, theirs, rules.shared)
+  if (store.conflicts.length > 0) {
+    plan.losing.files.set('conflicts.yaml', yaml.dump(store.conflicts, YAML_DUMP_OPTS))
+    plan.losing.names.push(`changed on two machines, and one text was taken: ${some([...new Set(store.conflicts.map(c => c.id))])}`)
+  }
+  const ignore = [readLive(root, '.gitignore'), blobText(root, theirs.get('.gitignore'), '.gitignore')]
+  plan.read.set('.gitignore', ignore[0])
+  const lines = (ignore[0] ?? GITIGNORE).split('\n')
+  const extra = (ignore[1] ?? '').split('\n').filter(l => l.trim() !== '' && !lines.includes(l))
+  const text = extra.length > 0 ? `${(ignore[0] ?? GITIGNORE).trimEnd()}\n${extra.join('\n')}\n` : ignore[0] ?? GITIGNORE
+  plan.live.set('.gitignore', text)
+  plan.repo.set('.gitignore', ignore[1] !== null && text.split('\n').every(l => l.trim() === '' || ignore[1]!.split('\n').includes(l)) ? ignore[1] : text)
+  return plan
+}
+
+const some = (names: string[]): string => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '')
+
+/** Keep what this sync does not, in a folder named by its content: the same sync again makes the same one. */
+function keepLosing(root: string, plan: Plan): string | undefined {
+  const { files, names } = plan.losing
+  if (names.length === 0) return undefined
+  const dir = join(root, BACKUP_DIR, `sync-kept-${createHash('sha256').update(JSON.stringify([...files])).digest('hex').slice(0, 12)}`)
+  for (const [file, text] of files) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true, mode: 0o700 })
+    atomicWrite(join(dir, file), text, { mode: 0o600 })
+  }
+  return `Sync did not keep everything. ${names.join('. ')}.${files.size > 0 ? `\nThe rest is in ${dir}` : ''}`
+}
+
+/** Said once for each such pack. */
+function sentPacksNotice(root: string, packs: string[]): string | undefined {
+  const told = join(root, '.git', 'plur-packs-told')
+  const before = existsSync(told) ? readFileSync(told, 'utf8').split('\n') : []
+  const fresh = packs.filter(p => !before.includes(p))
+  if (fresh.length === 0) return undefined
+  atomicWrite(told, [...before, ...fresh].join('\n'), { mode: 0o600 })
+  return `The shared repository holds packs with memories that are not marked for sharing: ${some(fresh)}. If one is yours, take it out: `
+    + 'move its folder out of packs/ and sync. Earlier commits, and the copies of members who have it, stay.'
 }
 
 /**
- * Warning shown when a remote is involved: states what the push set actually
- * includes/excludes for this remote type. Returns undefined when
- * there is nothing noteworthy to say.
+ * Does a pack hold a memory that a shared remote does not get from the store
+ * either, or rows PLUR does not understand? One difference: in a pack `global`
+ * is the usual scope, and means everybody who has the pack.
  */
-function stripWarning(root: string, remoteType: SyncRemoteType): string | undefined {
-  const parsed = readEngramList(root)
+function packStaysHere(text: string | null): boolean {
+  if (text === null) return false
+  try {
+    const keep = pushKeep('shared')
+    return (yaml.load(text) as { engrams: EngramRecord[] }).engrams.some(e => !keep(e.scope === 'global' ? { ...e, scope: 'public' } : e))
+  } catch { return true }
+}
+
+/** A pack file as it counts for "changed": without ratings, what they raise (`commitment`, up to `decided`) and use. */
+function packContent(file: string, text: string | null): unknown {
+  if (text === null || basename(file) !== 'engrams.yaml') return text
+  try {
+    const { engrams, ...top } = yaml.load(text) as { engrams: unknown[] }
+    return JSON.stringify([top, engrams.map(e => {
+      const row = (parseEngramEntry(e) ?? e) as EngramRecord
+      return { ...row, activation: 0, feedback_signals: 0, injection_count: 0, commitment: undefined, set: ['draft', 'locked'].find(c => c === row.commitment) }
+    })])
+  } catch { return text }
+}
+
+/**
+ * Packs are taken over whole: the side that changed one. Both did: the remote's,
+ * and the one here is kept aside. The packs folder gone altogether is an
+ * accident, and is put back. A shared repository gets what is here only when
+ * {@link packStaysHere} says nothing of it stays; else it keeps what it has.
+ */
+function planPacks(root: string, plan: Plan, base: Tree, theirs: Tree, shared: boolean): void {
+  const here = livePackFiles(root)
+  const missing = !existsSync(join(root, 'packs'))
+  const blobs = new Map<string, string>()
+  const text = (tree: Tree, file: string): string | null => {
+    const entry = tree.get(file)
+    if (entry && !blobs.has(entry[1])) blobs.set(entry[1], blobText(root, entry, file)!)
+    return entry ? blobs.get(entry[1])! : null
+  }
+  const files = [...new Set([...here.keys(), ...theirs.keys(), ...base.keys()])].filter(f => f.startsWith('packs/') && syncablePath(f))
+  for (const pack of new Set(files.map(f => f.split('/').slice(0, 2).join('/')))) {
+    const of = files.filter(f => f === pack || f.startsWith(`${pack}/`))
+    const changedThere = of.some(f => text(theirs, f) !== text(base, f))
+    const isRows = (f: string) => basename(f) === 'engrams.yaml'
+    const liveOf = (f: string) => here.get(f) ?? null
+    const stays = shared && of.some(f => isRows(f) && packStaysHere(liveOf(f)))
+    if (stays) plan.heldPacks++
+    if (shared && of.some(f => isRows(f) && packStaysHere(text(theirs, f)))) plan.sentPacks.push(pack)
+    if (!stays && !missing && changedThere) {
+      const changedHere = of.some(f => {
+        const [b, l, t] = [text(base, f), liveOf(f), text(theirs, f)].map(x => packContent(f, x))
+        return l !== b && l !== t
+      })
+      if (changedHere) {
+        for (const f of of) if (here.has(f)) plan.losing.files.set(f, here.get(f)!)
+        plan.losing.names.push(`${pack} changed on two machines, and the other one's was taken`)
+      }
+    }
+    for (const f of of) {
+      const live = liveOf(f)
+      const next = !stays && (changedThere || missing) ? text(theirs, f) : live
+      const repo = stays ? text(theirs, f) : next
+      plan.read.set(f, live)
+      plan.live.set(f, next)
+      if (repo !== null) plan.repo.set(f, repo)
+    }
+  }
+}
+
+/** The line of a commit message that says PLUR removed this id on purpose, for the machine that pulls it. */
+const REMOVED = 'plur-removed: '
+
+/** Write a commit of exactly `files`, in an index of its own: whatever is staged in the repository stays out. */
+function writeCommit(root: string, files: ReadonlyMap<string, string>, reuse: Tree, parents: string[], message: string): { commit: string; tree: string } {
+  const lines = [...files].filter(([file]) => syncablePath(file)).map(([file, text]) => {
+    const had = reuse.get(file)
+    const blob = had && blobText(root, had, file) === text ? had[1] : git(['hash-object', '-w', '--stdin'], root, { input: text })
+    return `100644 ${blob}\t${file}`
+  })
+  const index = join(root, '.git', `plur-sync-index-${process.pid}`)
+  rmSync(index, { force: true })
+  try {
+    git(['update-index', '--add', '-z', '--index-info'], root, { input: lines.map(l => `${l}\0`).join(''), index })
+    const tree = git(['write-tree'], root, { index })
+    // The message from stdin: it can name thousands of ids.
+    return { tree, commit: git(['commit-tree', tree, ...parents.flatMap(p => ['-p', p]), '-F', '-'], root, { input: message }) }
+  } finally {
+    rmSync(index, { force: true })
+  }
+}
+
+const treeId = (root: string, commit: string): string => git(['rev-parse', `${commit}^{tree}`], root)
+const contains = (root: string, commit: string, ancestor: string): boolean => gitSafe(['merge-base', '--is-ancestor', ancestor, commit], root) !== null
+
+/** Where sync sends and gets its commits: one branch of one address. */
+function address(root: string): string {
+  const push = git(['remote', 'get-url', '--push', 'origin'], root)
+  return push === git(['remote', 'get-url', 'origin'], root) ? 'origin' : push
+}
+function branchOf(root: string): string {
+  const upstream = gitSafe(['rev-parse', '--abbrev-ref', '@{u}'], root)
+  return upstream?.startsWith('origin/') ? upstream.slice('origin/'.length) : git(['symbolic-ref', '--short', 'HEAD'], root)
+}
+
+/**
+ * The commit the remote has now, by its hash, with its content here; null for a
+ * remote without that branch. Asked of the remote itself: a tracking ref can be
+ * of another repository (origin was given a new address).
+ */
+function fetchTip(root: string, branch: string): string | null {
+  for (let i = 0; ; i++) {
+    const tip = git(['ls-remote', '--', address(root), `refs/heads/${branch}`], root).split('\t')[0] || null
+    if (tip === null || gitSafe(['cat-file', '-e', `${tip}^{tree}`], root) !== null) return tip
+    // Without a ref of its own: the tracking ref is moved at the end, if nothing is in its way.
+    git(['fetch', '--quiet', '--no-tags', '--refmap=', '--', address(root), `refs/heads/${branch}`], root)
+    if (gitSafe(['cat-file', '-e', `${tip}^{tree}`], root) !== null) return tip
+    if (i === 3) throw new Error('the remote keeps changing')
+  }
+}
+
+/**
+ * Put the files of the plan in place. False when one is not what was read:
+ * another program wrote it, and the caller merges again. The caller holds the
+ * locks of the store's files; those of the packs are taken here.
+ */
+function replaceLive(root: string, plan: Plan): boolean {
+  const changes = [...plan.live].filter(([file, text]) => text !== plan.read.get(file))
+  const locked = (paths: string[], fn: () => boolean): boolean => paths.length === 0 ? fn() : withLock(paths[0], () => locked(paths.slice(1), fn))
+  const packs = changes.map(([file]) => file).filter(file => file.startsWith('packs/'))
+  // A rating changes a pack's engrams.yaml under the lock of that file; an install or removal holds the one of the folder.
+  const own = packs.filter(file => file.endsWith('/engrams.yaml') && plan.read.get(file) !== null).map(file => join(root, file)).sort()
+  return locked(packs.length > 0 ? [join(root, 'packs'), ...own] : [], () => putInPlace(root, plan, changes))
+}
+
+function putInPlace(root: string, plan: Plan, changes: Array<[string, string | null]>): boolean {
+  for (const [file, text] of plan.read) if (readLive(root, file) !== text) return false
+  // engrams.yaml last: until it is replaced, the next sync gives the same memories the same fresh ids again.
+  changes.sort(([a], [b]) => Number(a === 'engrams.yaml') - Number(b === 'engrams.yaml'))
+  const store = join(root, 'engrams.yaml')
+  for (const [file, text] of changes) {
+    // Again, for a program that takes no lock.
+    if (readLive(root, file) !== plan.read.get(file)) return false
+    const path = join(root, file)
+    const records = file === 'engrams.yaml' ? storeRecordMap(store) : null
+    if (text === null) rmSync(path, { force: true })
+    else {
+      mkdirSync(dirname(path), { recursive: true })
+      atomicWrite(path, text, { mode: storeFileMode(existsSync(path) ? path : store) })
+    }
+    if (file !== 'engrams.yaml') continue
+    // A sync is a PLUR write: the daily backup's shrink gate and the history know of it.
+    recordLastWritten(store, plan.rows.length)
+    recordStoreSync(root, records, 'sync-pull')
+  }
+  const files = changes.map(([file]) => file).filter(f => (SIBLING_STRIP_FILES as readonly string[]).includes(f))
+  const stays = new Set(plan.rows.filter(r => !plan.keep(r)).map(idOf))
+  recordIdRenames(root, plan.store.renames.filter(r => stays.has(r.to)), SYNC_HELD_RENAME_REASON, { store, cause: 'sync-pull', files })
+  recordIdRenames(root, plan.store.renames.filter(r => !stays.has(r.to)), 'sync: both devices saved a different engram under the same id while offline; the one not yet pushed was given a fresh id', { store, cause: 'sync-merge', files })
+  recordIdRenames(root, plan.store.split, 'duplicate id: a later, different engram in the file was given a fresh id', { store, cause: 'sync-merge' })
+  return true
+}
+
+/** Lock files of a git command that was killed. A ref or a setting is written in an instant, so one this old has no owner. */
+function dropStaleLocks(root: string, branch: string): void {
+  for (const name of ['HEAD.lock', 'config.lock', 'index.lock', `refs/heads/${branch}.lock`, `refs/remotes/origin/${branch}.lock`]) {
+    const path = join(root, '.git', name)
+    try { if (Date.now() - statSync(path).mtimeMs > 10 * 60_000) rmSync(path, { force: true }) } catch { /* there is none */ }
+  }
+}
+
+/**
+ * Move the branch, and tell git's own index about it, for whoever looks with
+ * git. A lock in the way leaves the branch where it is: the next sync starts
+ * from the older common version, with the same result.
+ */
+function moveBranch(root: string, commit: string): void {
+  if (gitSafe(['update-ref', '-m', 'plur sync', 'HEAD', commit], root) === null) return
+  // An older version could commit a secret. It is not in the new commit, and not staged any more either.
+  for (const secret of SECRET_PATHS) gitSafe(['rm', '-r', '--cached', '--ignore-unmatch', '--quiet', '--', secret], root)
+  gitSafe(['reset', '--quiet', '--', ...SYNC_PATHS.filter(p => p !== 'packs' || existsSync(join(root, 'packs')))], root)
+}
+
+/** What the push leaves out, or sends that the user may not expect. Undefined when there is nothing noteworthy to say. */
+function stripWarning(plan: Plan, remoteType: SyncRemoteType): string | undefined {
+  const rows = plan.rows as EngramRecord[]
+  const ids = new Set(rows.filter(pushKeep(remoteType)).map(e => e.id))
+  const withheld = rows.length - rows.filter(pushKeep(remoteType)).length
+  const side = [...plan.live].filter(([file]) => (SIBLING_STRIP_FILES as readonly string[]).includes(file) && !(remoteType === 'shared' && file === NOTES_FILE))
+    .reduce((n, [file, text]) => n + Math.max(0, (yaml.load(text ?? '[]') as unknown[]).length - (yaml.load(plan.repo.get(file) ?? '[]') as unknown[]).length), 0)
   if (remoteType === 'shared') {
-    const strippedEngrams = parsed ? parsed.list.filter(e => !pushKeep('shared')(e)).length : 0
-    const strippedSiblings = droppedSiblingCount(root, 'shared')
-    if (strippedEngrams === 0 && strippedSiblings === 0) return undefined
+    if (withheld === 0 && side === 0 && plan.heldPacks === 0) return undefined
     const parts: string[] = []
-    if (strippedEngrams > 0) parts.push(`${strippedEngrams} personal-scope or private-visibility engram(s)`)
-    if (strippedSiblings > 0) parts.push(`${strippedSiblings} episode/candidate/tension record(s) derived from non-pushed engrams`)
+    if (withheld > 0) parts.push(`${withheld} personal-scope, private-visibility or forgotten engram(s)`)
+    if (side > 0) parts.push(`${side} candidate/tension record(s) derived from non-pushed engrams`)
+    if (plan.heldPacks > 0) parts.push(`${plan.heldPacks} pack(s) with a memory that is private, unmarked, personal, a draft or for named readers`)
+    const repo = new Set(plan.store.repo.map(idOf))
+    const stay = rows.filter(e => !ids.has(e.id) && repo.has(e.id)).length
     return `Shared remote: pushed only shared-scope, non-private engrams — ${parts.join(' and ')} stayed local.`
+      + (stay > 0 ? ` ${stay} of them, saved by someone else or by nobody known, stay in the shared repository: only the author takes a memory out of it, or a forget.` : '')
   }
-  if (!parsed) return undefined
-  // The personal remote does not receive all engrams: `pushKeep('personal')`
-  // strips every scope:local engram, and the sensitivity guard auto-demotes
-  // engrams to local, so the excluded set grows silently over time. A backup
-  // warning that overstates coverage is worse than none: it is read exactly
-  // once, when deciding whether other backups are needed.
-  const privateCount = parsed.list.filter(
-    e => e?.scope !== 'local' && (e?.visibility ?? 'private') === 'private',
-  ).length
-  const localCount = parsed.list.filter(e => e?.scope === 'local').length
-  const strippedSiblings = droppedSiblingCount(root, 'personal')
+  // Said in full: it is read once, when deciding whether other backups are needed.
+  const local = rows.filter(e => e?.scope === 'local').length
+  const privateCount = rows.filter(e => e?.scope !== 'local' && effectiveVisibility(e) === 'private').length
   const parts: string[] = []
-  if (localCount > 0) {
-    parts.push(
-      `${localCount} scope:local engram(s) are NOT pushed and are NOT backed up by sync` +
-      (localCount === parsed.list.length ? ' — this remote backs up nothing' : ''),
-    )
-  }
-  if (strippedSiblings > 0) {
-    parts.push(`${strippedSiblings} episode/candidate/tension record(s) naming a non-pushed engram stayed local`)
-  }
-  if (privateCount > 0) {
-    parts.push(`${privateCount} private-visibility engram(s) ARE pushed — use a private git remote`)
-  }
+  if (local > 0) parts.push(`${local} scope:local engram(s) are NOT pushed and are NOT backed up by sync` + (local === rows.length ? ' — this remote backs up nothing' : ''))
+  if (side > 0) parts.push(`${side} episode/candidate/tension record(s) naming a non-pushed engram stayed local`)
+  if (privateCount > 0) parts.push(`${privateCount} private-visibility engram(s) ARE pushed — use a private git remote`)
   if (parts.length === 0) return undefined
   return `Note: ${parts.join('. ')}. For a team remote, set sync.remote_type: shared to exclude private engrams too.`
 }
 
-/**
- * Replace a *staged* blob using git plumbing (hash-object + update-index) so the
- * working tree keeps everything while the commit (and therefore the remote)
- * never sees the excluded content. Must run after staging — the path is already
- * in the index, put there by stageStoreFiles.
- */
-function stageBlob(root: string, relPath: string, content: string): void {
-  const hash = execFileSync('git', ['hash-object', '-w', '--stdin'], {
-    cwd: root, input: content, encoding: 'utf8', timeout: 30_000,
-  }).trim()
-  git(['update-index', '--cacheinfo', `100644,${hash},${relPath}`], root)
-}
+/** Loose objects above this size (KiB) are packed after a sync. Git's own clean-up counts objects, and here each is a copy of the whole store. */
+const LOOSE_LIMIT_KIB = 100 * 1024
 
 /**
- * Strip every staged store file down to this remote type's push set: the
- * engrams.yaml scope/visibility filter plus the sibling-file
- * derived-record filter. Called on every commit path (init, commit,
- * conflict resolution) so no path can stage verbatim content.
+ * Pack the repository when its loose objects pass the limit, and drop the ones
+ * nothing refers to any more (a commit that was not pushed). Best effort: a
+ * sync does not fail over it.
  */
-function stageStripped(root: string, remoteType: SyncRemoteType): void {
-  stageStrippedEngrams(root, remoteType)
-  stageStrippedSiblings(root, remoteType)
+export function repackIfLarge(root: string, limitKiB = LOOSE_LIMIT_KIB): boolean {
+  const size = /^size: (\d+)$/m.exec(gitSafe(['count-objects', '-v'], root) ?? '')
+  if (!size || Number(size[1]) <= limitKiB) return false
+  try {
+    assertLocksHeld()
+    const opts = { cwd: root, env: storeGitEnv(root), timeout: 10 * 60_000, stdio: 'ignore' as const }
+    execFileSync('git', ['repack', '-d', '-q'], opts)
+    execFileSync('git', ['prune', '--expire=1.hour.ago'], opts)
+    return true
+  } catch {
+    return false
+  }
 }
 
-/**
- * Replace the *staged* engrams.yaml blob with one that keeps only the push set
- * for this remote type.
- *
- * Re-serializes with the same YAML options PLUR uses everywhere, so the
- * stripped blob is deterministic across runs — this is what prevents an
- * infinite-dirty-state loop: a sync whose only change is to a stripped engram
- * produces the identical stripped blob and therefore no new commit.
- */
-function stageStrippedEngrams(root: string, remoteType: SyncRemoteType): void {
-  const parsed = readEngramList(root)
-  if (!parsed) return
-  const { raw, list } = parsed
+export interface SyncOptions {
+  remoteType?: SyncRemoteType
+  /** Accepted since a shared remote was refused a private history; it gets no local history at all now. */
+  freshHistory?: boolean
+  /** Take this user's session notes, which versions before 0.25 sent, out of a shared repository. They stay on this machine. */
+  removeNotes?: boolean
+  /** Is this memory in the queue for a team server (outbox-store.ts)? Given by the caller: that module builds on this one. */
+  waiting?: StoreRules['waiting']
+  /** Take over a remote that has a history of its own: `true`, or a folder that already holds that history. */
+  join?: boolean | string
+}
+
+const stamp = (): string => new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14)
+
+/** The caller holds the locks of the store's files. */
+export function sync(root: string, remote?: string, options: SyncOptions = {}): SyncResult {
+  if (!hasGitCli()) throw new Error('git is not installed. Install git to enable sync.')
+  // Default `personal` mirrors everything; `shared` is an explicit opt-in.
+  const remoteType: SyncRemoteType = options.remoteType ?? 'personal'
+  const shared = remoteType === 'shared'
+  if (options.freshHistory && !shared) {
+    throw new Error('A fresh history is only for a shared remote (sync.remote_type: shared in config.yaml); a personal remote gets the whole history.')
+  }
+  if (options.removeNotes && !shared) throw new Error('--remove-notes is for a shared remote (sync.remote_type: shared in config.yaml); a personal remote keeps your session notes.')
+  // Nothing is created, and nothing pushed, over a remote with a history this store is not part of.
+  assertOwnRepository(root)
+  const fresh = !isGitRepo(root)
+  if (!fresh) repairOldSync(root)
+  const connect = remote !== undefined && (fresh || syncRemote(root) === null)
+  const theirBranch = connect ? remoteBranch(root, remote) : null
+  if (fresh && theirBranch !== null && !options.join) throw new SyncJoinNeededError(root, remote!)
+  // Read before anything is created: a store PLUR cannot read is refused.
+  for (const file of ['engrams.yaml', ...SIBLING_STRIP_FILES]) parseFile(root, file, readLive(root, file), () => new SyncStoreUnreadableError(join(root, file)))
+  if (fresh) execFileSync('git', ['init'], { cwd: root, env: gitEnv(root), stdio: 'pipe' })
+  const state = { created: fresh, connecting: connect, pushed: false }
+  if (!connect) return runSync(root, options, shared, state)
+  const undo = (): void => {
+    // Refused: the store is as unconnected as it was.
+    gitSafe(['config', '--unset', 'plur.joining'], root)
+    gitSafe(['remote', 'remove', 'origin'], root)
+    if (fresh) rmSync(join(root, '.git'), { recursive: true, force: true })
+  }
+  try {
+    if (theirBranch !== null) {
+      const mine = gitSafe(['rev-parse', '-q', '--verify', 'HEAD'], root)
+      const ref = `refs/remotes/origin/${theirBranch}`
+      if (typeof options.join === 'string') git(['fetch', '--quiet', '--no-tags', '--', options.join, `+refs/heads/${theirBranch}:${ref}`], root)
+      git(['fetch', '--quiet', '--no-tags', '--', remote, `+refs/heads/${theirBranch}:${ref}`], root)
+      if (!options.join && (mine === null || gitSafe(['merge-base', mine, ref], root) === null)) throw new SyncJoinNeededError(root, remote)
+      if (mine === null) git(['symbolic-ref', 'HEAD', `refs/heads/${theirBranch}`], root)
+      else if (git(['symbolic-ref', '--short', 'HEAD'], root) !== theirBranch) git(['branch', '-m', theirBranch], root)
+      track(root, theirBranch)
+      // Until the first sync is through, the two histories need not be related.
+      if (options.join) git(['config', 'plur.joining', 'true'], root)
+    }
+    // Last: a process killed before this leaves a store that is simply not connected.
+    git(['remote', 'add', 'origin', remote], root)
+    return runSync(root, options, shared, state)
+  } catch (err) {
+    if (!state.pushed) undo()
+    throw err
+  }
+}
+
+function track(root: string, branch: string): void {
+  git(['config', `branch.${branch}.remote`, 'origin'], root)
+  git(['config', `branch.${branch}.merge`, `refs/heads/${branch}`], root)
+}
+
+function runSync(root: string, options: SyncOptions, shared: boolean, state: { created: boolean; connecting: boolean; pushed: boolean }): SyncResult {
+  const remoteType: SyncRemoteType = shared ? 'shared' : 'personal'
+  const origin = syncRemote(root)
   const keep = pushKeep(remoteType)
-  const filtered = list.filter(keep)
-  if (filtered.length === list.length) return
-  const out = yaml.dump({ ...(raw as object), engrams: filtered }, YAML_DUMP_OPTS)
-  stageBlob(root, 'engrams.yaml', out)
-}
+  const removedHere = removedRows(root)
+  const author = authorCheck(root)
+  const branch = branchOf(root)
+  dropStaleLocks(root, branch)
+  let pulled = 0
+  let committed = 0
+  let pushed = false
+  let aside: string | undefined
+  let losing: string | undefined
+  let fetchError: string | undefined
+  let pushError: string | undefined
 
-/**
- * Replace the *staged* episodes/candidates/tensions blobs with ones that keep
- * only records derived from this remote's push set: an engram withheld from
- * the remote must also be withheld in its derived text in the sibling store
- * files. Applies to `personal` remotes too:
- * a scope:local engram never leaves the machine, so a side record naming one
- * does not either.
- */
-function stageStrippedSiblings(root: string, remoteType: SyncRemoteType): void {
-  const keep = siblingKeep(pushIds(root, remoteType))
-  for (const file of SIBLING_STRIP_FILES) {
-    const records = readSiblingList(root, file)
-    if (!records) continue
-    const kept = records.filter(keep)
-    if (kept.length === records.length) continue
-    stageBlob(root, file, yaml.dump(kept, SIBLING_DUMP_OPTS))
-  }
-}
-
-function initRepo(root: string, remoteType: SyncRemoteType): void {
-  git(['init'], root)
-  atomicWrite(join(root, '.gitignore'), GITIGNORE)
-  stageStoreFiles(root)
-  stageStripped(root, remoteType)
-  git(['commit', '-m', 'Initial PLUR engram store'], root)
-}
-
-function commitChanges(root: string, remoteType: SyncRemoteType): number {
-  const filesChanged = stageStoreFiles(root)
-  if (filesChanged === 0) return 0
-  stageStripped(root, remoteType)
-  // Count changes from the STAGED tree (after stripping) vs HEAD. When the only
-  // change is to a scope:local engram, the stripped blob is identical to HEAD, so
-  // nothing is staged and we must NOT commit — otherwise every sync would loop
-  // forever, since the working tree always differs from the stripped HEAD blob.
-  const diff = gitSafe(['diff', '--cached', '--shortstat'], root)
-  if (!diff || diff.length === 0) return 0
-  const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
-  git(['commit', '-m', `plur sync ${now}`], root)
-  // Parse "N files changed" from shortstat
-  const match = diff.match(/(\d+) file/)
-  return match ? parseInt(match[1], 10) : filesChanged
-}
-
-function hasConflictMarkers(root: string): boolean {
-  // Check if any tracked files contain conflict markers
-  const result = gitSafe(['grep', '-l', '<<<<<<<'], root)
-  return result !== null && result.length > 0
-}
-
-/** A store file whose held records are set aside across the pull — see {@link HeldFile}. */
-type WithheldFile = HeldFile
-
-/**
- * Hold withheld records aside across a pull. HEAD holds the stripped store, so a working tree with withheld records
- * is permanently dirty and `git pull` would refuse; reset each such file to its staged blob, pull, then restore.
- * Nothing withheld reaches a commit.
- * CRASH SAFETY: held records are written to fsynced `.git/plur-held.json` BEFORE any reset and deleted only after
- * every record is back (`finally` does not run on signals). While it exists, readers count its records as part of
- * the store and the next sync or write restores them.
- */
-function holdWithheld(root: string, remoteType: SyncRemoteType): WithheldFile[] {
-  const files: WithheldFile[] = []
-  const parsed = readEngramList(root)
-  const candidates: Array<{ file: string; held: unknown[] }> = []
-  if (parsed) {
-    candidates.push({ file: 'engrams.yaml', held: parsed.list.filter(e => !pushKeep(remoteType)(e)) })
-  }
-  const keepSibling = siblingKeep(pushIds(root, remoteType))
-  for (const file of SIBLING_STRIP_FILES) {
-    const records = readSiblingList(root, file)
-    if (records) candidates.push({ file, held: records.filter(r => !keepSibling(r)) })
-  }
-  for (const { file, held } of candidates) {
-    if (held.length === 0) continue
-    const staged = gitSafe(['show', `:${file}`], root)
-    if (staged === null) continue // untracked: pull cannot be blocked by it
-    const saved = readFileSync(join(root, file), 'utf8')
-    // gitSafe trims; compare on trimmed content.
-    if (saved.trim() === staged) continue
-    files.push({ file, saved, staged, held })
-  }
-  if (files.length === 0) return files
-  // Durable BEFORE the tree is touched: from here until the restore completes,
-  // this file is the only copy of the held records.
-  writeHeldRecovery(root, files, null)
-  for (const f of files) git(['checkout', '--', f.file], root)
-  return files
-}
-
-/** The committed blob of `file` at HEAD (trimmed, like `gitSafe`), or null when HEAD does not carry it. */
-function headBlob(root: string, file: string): string | null {
-  return gitSafe(['show', `HEAD:${file}`], root)
-}
-
-/** Replace engram-id tokens in a record by `map` (old id -> new id), everywhere in it. */
-function renameIdRefs(v: unknown, map: ReadonlyMap<string, string>): unknown {
-  return renameEngramIdRefs(v, map)
-}
-
-/** Held sibling records not already present verbatim in `current` — a restore may be re-run after a crash. */
-function missingSiblingRecords(current: readonly unknown[], held: readonly unknown[]): unknown[] {
-  return held.filter(h => !current.some(c => sameEngramContent(c, h)))
-}
-
-/**
- * Put held records back after a pull (successful, failed, or being recovered). Idempotent.
- * - File unchanged since before the hold → nothing; unchanged by the pull → saved bytes back verbatim.
- * - Changed by the pull → new file plus held records not in it; a same-id clash re-ids the held LOCAL record
- *   (never pushed, so nothing outside this machine refers to it; {@link mergeHeldRecords}), records the rename and makes held sibling references follow.
- * - Unreadable now: if HEAD carries the pulled version it is KEPT and returned `unresolved` (held records stay in
- *   the recovery file); writing pre-pull bytes would commit a revert. Only when HEAD still holds the pre-pull blob
- *   do the saved bytes go back.
- */
-function restoreWithheld(root: string, files: WithheldFile[], merged: readonly IdRename[] = []): { renames: IdRename[]; rewrote: string[]; unresolved: WithheldFile[] } {
-  // engrams.yaml first: its renames are applied to held sibling records.
-  let ordered = [...files].sort((a, b) => Number(b.file === 'engrams.yaml') - Number(a.file === 'engrams.yaml'))
-  // Renames the record merge made to COMMITTED engrams during this pull:
-  // held records were written on this machine, so a reference in them to the
-  // old id meant this machine's engram, which now has the new id. Every held
-  // record follows, held engrams included (their relations), before anything
-  // else is decided about them.
-  if (merged.length > 0) {
-    const map = new Map(merged.map(r => [r.from, r.to] as const))
-    ordered = ordered.map(f => ({ ...f, held: f.held.map(r => renameIdRefs(r, map)) }))
-  }
-  const renamed = new Map<string, string>(merged.map(r => [r.from, r.to] as const))
-  const allRenames: IdRename[] = []
-  const rewrote: string[] = []
-  const unresolved: WithheldFile[] = []
-  for (const f of ordered) {
-    const path = join(root, f.file)
-    const current = existsSync(path) ? readFileSync(path, 'utf8') : null
-    const head = headBlob(root, f.file)
-    const pulledMoved = head !== f.staged
-    // Not integrated → "not pulled", the saved bytes go back. Integrated but
-    // unusable → keep the pull, hold the records.
-    const unusable = (): void => {
-      if (pulledMoved) unresolved.push(f)
-      else atomicWrite(path, f.saved)
+  for (let round = 0; ; round++) {
+    const head = gitSafe(['rev-parse', '-q', '--verify', 'HEAD'], root)
+    let tip: string | null = head
+    if (origin !== null) {
+      try { tip = fetchTip(root, branch) } catch (err) {
+        if (err instanceof LockLostError) throw err
+        fetchError = ((err as Error).message || '').trim() || 'git fetch failed'
+      }
     }
-    if (current === f.saved) continue
-    if (current === null) {
-      if (!pulledMoved || head !== null) { atomicWrite(path, f.saved); continue }
-      // The pull deleted the file: keep that, but not the never-pushed records.
-      atomicWrite(path, f.file === 'engrams.yaml'
-        ? yaml.dump({ engrams: f.held }, YAML_DUMP_OPTS)
-        : yaml.dump(f.held, SIBLING_DUMP_OPTS))
-      continue
+    const base = head !== null && tip !== null ? gitSafe(['merge-base', head, tip], root) : null
+    const joining = Boolean(options.join) || gitSafe(['config', 'plur.joining'], root) === 'true'
+    if (origin !== null && head !== null && tip !== null && base === null && !joining) throw new SyncJoinNeededError(root, origin)
+    const theirs = treeOf(root, tip), before = treeOf(root, base)
+    if (tip !== head) assertOnlyStoreFiles(theirs, before)
+    let notes: Set<string> | undefined
+    const removedThere = (row: unknown): boolean => {
+      notes ??= new Set(base === null || tip === null ? [] : gitRaw(['log', '--format=%B', `${base}..${tip}`], root).split('\n').filter(l => l.startsWith(REMOVED)).map(l => l.slice(REMOVED.length).trim()))
+      return notes.has(String(idOf(row))) || removedHere(row) !== null
     }
-    if (current.trim() === f.staged) {
-      if (renamed.size > 0 && f.file !== 'engrams.yaml') {
-        // The pull left this sibling alone, but it holds records naming a held
-        // engram that was just re-id'd: put them back under the new id.
-        let base: unknown
-        try { base = yaml.load(current) } catch { base = null }
-        if (Array.isArray(base)) {
-          atomicWrite(path, yaml.dump([...base, ...f.held.map(r => renameIdRefs(r, renamed))], SIBLING_DUMP_OPTS))
-          rewrote.push(f.file)
-          continue
+    const plan = makePlan(root, { shared, keep: row => keep(row as EngramRecord), ...author, removedHere, waiting: options.waiting ?? (() => false), bare: row => row, remote: origin !== null, removedThere, noteByMe: noteAuthor(root, [base, tip]), removeNotes: options.removeNotes === true }, before, theirs)
+
+    // Before the push: a sync stopped after it starts from the result.
+    losing = keepLosing(root, plan) ?? losing
+
+    // What a personal remote gets on top of its own history is this machine's; a shared one gets no local history.
+    const ahead = head !== null && tip !== null && tip !== head && !contains(root, tip, head)
+    const parents = tip === null ? (shared && origin !== null || head === null ? [] : [head]) : ahead && !shared && base !== null ? [tip, head!] : [tip]
+    const removed = [...plan.store.removed].map(id => `${REMOVED}${id}`)
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
+    const message = head === null && tip === null ? 'Initial PLUR engram store' : `plur sync ${now}${removed.length > 0 ? `\n\n${removed.join('\n')}` : ''}`
+    const made = writeCommit(root, plan.repo, theirs, parents, message)
+    const nothingNew = parents.length === 1 && treeId(root, parents[0]) === made.tree
+    const commit = nothingNew ? parents[0] : made.commit
+    const changed = nothingNew ? 0 : git(['diff-tree', '-r', '--name-only', '--no-renames', ...(tip ?? (parents.length > 0 ? head : null) ? [(tip ?? head)!, commit] : ['--root', '--no-commit-id', commit])], root).split('\n').filter(Boolean).length
+
+    if (origin !== null && commit !== tip) {
+      if (fetchError !== undefined) pushError = fetchError
+      else {
+        try {
+          // By hash and unforced: git turns it down when the remote has moved on.
+          git(['push', '--quiet', '--no-follow-tags', '--', address(root), `${commit}:refs/heads/${branch}`], root)
+          pushed = state.pushed = true
+          pushError = undefined
+        } catch (err) {
+          if (err instanceof LockLostError) throw err
+          pushError = ((err as Error).message || '').trim() || 'git push failed'
+          // Somebody else pushed meanwhile: start again from the fetch.
+          let moved = false
+          try { moved = fetchTip(root, branch) !== tip } catch { /* it does not answer: reported below */ }
+          if (moved && round < 5) continue
         }
       }
-      atomicWrite(path, f.saved)
-      continue
     }
-    let raw: unknown
-    try {
-      raw = yaml.load(current)
-    } catch {
-      unusable()
-      continue
+    if (pushError !== undefined && state.connecting) throw new Error(pushError)
+    if (fetchError === undefined && tip !== null && tip !== head) pulled += Number(git(['rev-list', '--count', head === null ? tip : `${head}..${tip}`], root))
+    committed += changed
+    if (pushError === undefined && origin !== null) {
+      gitSafe(['update-ref', `refs/remotes/origin/${branch}`, commit], root)
+      if (gitSafe(['config', `branch.${branch}.merge`], root) === null) track(root, branch)
     }
-    if (f.file === 'engrams.yaml') {
-      // Same shape rule as every other reader.
-      let pulledOk = true
-      try { engramStoreEntries(path, current, Buffer.byteLength(current)) } catch { pulledOk = false }
-      if (pulledOk && raw && typeof raw === 'object' && Array.isArray((raw as any).engrams)) {
-        const pulled = (raw as any).engrams as unknown[]
-        const { held, renames } = mergeHeldRecords(pulled, f.held)
-        if (held.length > 0) atomicWrite(path, yaml.dump({ ...(raw as object), engrams: [...pulled, ...held] }, YAML_DUMP_OPTS))
-        for (const r of renames) { renamed.set(r.from, r.to); allRenames.push(r) }
-      } else {
-        unusable()
+    // What was pulled is taken over also when the push was turned down.
+    if (joining) keepBeforeJoin(root, [...plan.read.keys()])
+    if (!replaceLive(root, plan)) {
+      if (round < 8) continue
+      throw new Error('[plur] sync stopped: another program keeps writing to the store. Your memories are safe; run plur sync again.')
+    }
+    // Not on the remote: a personal store keeps the commit here; for a shared one the next sync makes it again from the files.
+    const next = pushError !== undefined && shared ? tip : commit
+    if (next !== null && next !== head) {
+      if (head !== null && !contains(root, next, head)) {
+        aside = `${joining ? 'plur-before-join' : 'plur-history'}-${stamp()}-${head.slice(0, 7)}`
+        gitSafe(['branch', '--no-track', aside, head], root)
       }
-    } else if (Array.isArray(raw)) {
-      const heldNow = renamed.size > 0 ? f.held.map(r => renameIdRefs(r, renamed)) : f.held
-      if (renamed.size > 0 && JSON.stringify(heldNow) !== JSON.stringify(f.held)) rewrote.push(f.file)
-      const missing = missingSiblingRecords(raw, heldNow)
-      if (missing.length > 0) atomicWrite(path, yaml.dump([...raw, ...missing], SIBLING_DUMP_OPTS))
-    } else {
-      unusable()
+      moveBranch(root, next)
     }
+    if (joining) gitSafe(['config', '--unset', 'plur.joining'], root)
+    return report(plan)
   }
-  return { renames: allRenames, rewrote, unresolved }
-}
 
-/** Sync-result text for held records that are waiting on an unreadable store file. */
-function heldPendingNote(root: string, unresolved: readonly WithheldFile[]): string | undefined {
-  if (unresolved.length === 0) return undefined
-  const n = unresolved.reduce((k, f) => k + f.held.length, 0)
-  return `${unresolved.map(f => f.file).join(', ')} as pulled cannot be read, so ${n} scope:local record(s) were NOT put back: ` +
-    `they are kept in ${relative(root, heldRecoveryPath(root))} (and every PLUR reader still sees them). ` +
-    `The remote's version was kept, not reverted. Fix the file, then sync again to restore them.`
-}
-
-/**
- * Put back the held records of a sync that did not finish (killed, crashed, or
- * power lost between holding and restoring) — the first thing every sync does.
- * Deletes the recovery file only once everything in it is back; whatever still
- * cannot be restored (an unreadable store file) stays in it.
- */
-function recoverHeld(root: string): WithheldFile[] {
-  const files = readHeldRecovery(root)
-  if (!files) return []
-  // Killed between the record merge and the merge commit: the
-  // merge is half-done (merged files in the tree, MERGE_HEAD set) and its
-  // renames are not in the store yet. Abort it — the tree goes back to HEAD,
-  // which is what the held records were set aside from — and let this sync
-  // pull again; that pull merges and renames afresh.
-  if (gitSafe(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], root) !== null) gitSafe(['merge', '--abort'], root)
-  // Killed after the merge commit: its renames were saved with the held
-  // records before the commit, and the held records follow them as in an
-  // uninterrupted sync. Empty while a merge is still half-done.
-  const merged = readHeldMergeRenames(root)
-  const restored = restoreWithheld(root, files, merged)
-  if (merged.length > 0) {
-    recordIdRenames(root, merged, SYNC_MERGE_RENAME_REASON, { store: join(root, 'engrams.yaml'), cause: 'sync-recovery' })
-  }
-  if (restored.renames.length > 0) {
-    recordIdRenames(root, restored.renames, SYNC_HELD_RENAME_REASON,
-      { store: join(root, 'engrams.yaml'), cause: 'sync-recovery', files: restored.rewrote })
-  }
-  writeHeldRecovery(root, restored.unresolved)
-  return restored.unresolved
-}
-
-/**
- * Sibling records as they were in the working tree BEFORE the pull, per file.
- * After a clash rename these are exactly the records whose references to the old
- * id meant the local engram: the pulled engram with that id did not exist here
- * yet. Unreadable or absent files are skipped (nothing to rewrite from).
- */
-function readSiblingsBeforePull(root: string): Map<string, unknown[]> {
-  const out = new Map<string, unknown[]>()
-  for (const file of SIBLING_STRIP_FILES) {
-    try {
-      const records = readSiblingList(root, file)
-      if (records) out.set(file, records)
-    } catch { /* unreadable: sync refuses it elsewhere; nothing to rewrite from */ }
-  }
-  return out
-}
-
-/**
- * On a PERSONAL remote sibling files are committed, not held, so rewrite references to renamed local engrams in
- * sibling records that predate the pull (records the pull brought are left alone); otherwise a reference would
- * silently point at the other machine's engram. Returns the files rewritten for the caller to commit.
- */
-function rewriteLocalSiblingRefs(root: string, renamed: ReadonlyMap<string, string>, before: Map<string, unknown[]>): string[] {
-  const rewrote: string[] = []
-  const names = (r: unknown) => (JSON.stringify(r) ?? '').match(ENGRAM_ID_TOKEN)?.some(t => renamed.has(t)) ?? false
-  for (const [file, pre] of before) {
-    const local = pre.filter(names)
-    if (local.length === 0) continue
-    let current: unknown[] | null
-    try { current = readSiblingList(root, file) } catch { continue }
-    if (!current) continue
-    let changed = false
-    const next = current.map(r => {
-      if (!names(r) || !local.some(p => sameEngramContent(p, r))) return r
-      changed = true
-      return renameIdRefs(r, renamed)
-    })
-    if (changed) {
-      atomicWrite(join(root, file), yaml.dump(next, SIBLING_DUMP_OPTS))
-      rewrote.push(file)
+  function report(plan: Plan): SyncResult {
+    repackIfLarge(root)
+    const warning = origin === null ? undefined : stripWarning(plan, remoteType)
+    const notice = [losing, sentPacksNotice(root, plan.sentPacks), origin !== null && shared ? notesNotice(root, plan.otherNotes) : undefined].filter(Boolean).join('\n')
+    const kept = aside?.startsWith('plur-history') ? `. The earlier history stays on this machine, on the branch ${aside}.` : ''
+    const result = { remote: origin, files_changed: committed, ...(warning ? { warning } : {}), ...(notice ? { notice } : {}), ...(pushError ? { push_error: pushError } : {}), ...(fetchError ? { fetch_error: fetchError } : {}) }
+    if (state.created) {
+      return { action: 'initialized', message: origin === null ? 'Initialized local git repo. Call plur.sync with remote to enable cross-device sync.' : `Initialized and pushed to ${origin}`, ...result, files_changed: 0 }
     }
-  }
-  return rewrote
-}
-
-/** security audit 2026-11-06: refuse a pull whose incoming commits add or change anything but allowlisted regular files. */
-export function assertIncomingAllowlisted(root: string): void {
-  const branch = gitSafe(['rev-parse', '--abbrev-ref', 'HEAD'], root) || 'main'
-  const ref = `origin/${branch}`
-  if (gitSafe(['rev-parse', '-q', '--verify', ref], root) === null) return // nothing fetched for this branch
-  // Only what the incoming commits ADD or CHANGE is checked, so a remote that
-  // already carries a stale extra file from an older release keeps syncing.
-  // With no HEAD yet, everything is incoming: diff against the empty tree.
-  const range = gitSafe(['rev-parse', '-q', '--verify', 'HEAD'], root) !== null ? ['HEAD...' + ref] : ['4b825dc642cb6eb9a060e54bf8d69288fbee4904', ref]
-  const raw = gitSafe(['diff', '--raw', '-z', '--no-renames', '--diff-filter=AMT', ...range], root)
-  if (raw === null) throw new Error('[plur] refusing to pull: could not list what the sync remote would change')
-  const rootFiles = new Set<string>(SYNC_PATHS.filter(p => p !== 'packs'))
-  const packNames = new Set<string>(PACK_ALLOW_NAMES)
-  const bad: string[] = []
-  const parts = raw.split('\0').filter(Boolean)
-  // --raw -z: ":<old mode> <new mode> <old sha> <new sha> <status>" NUL "<path>" NUL
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const mode = parts[i].slice(1).split(' ')[1]
-    const file = parts[i + 1]
-    const allowedPath = rootFiles.has(file) ||
-      (file.startsWith('packs/') && !file.split('/').some(seg => seg === '..' || seg === '') && packNames.has(basename(file)))
-    if (!allowedPath || (mode !== '100644' && mode !== '100755')) bad.push(file)
-  }
-  if (bad.length > 0) {
-    const shown = bad.slice(0, 10).join(', ') + (bad.length > 10 ? `, … (${bad.length} paths)` : '')
-    throw new Error(`[plur] refusing to pull: the sync remote contains files outside the engram store (${shown}). Only ${[...rootFiles].join(', ')} and pack files are synced. Remove them from the remote, or check who can push to it.`)
-  }
-}
-
-/** @returns whether the pull integrated, the sibling files rewritten after a clash rename (to commit), and held files still waiting. */
-function pullRebase(root: string, remoteType: SyncRemoteType): { ok: boolean; rewroteSiblings: string[]; unresolved: WithheldFile[] } {
-  const before = readSiblingsBeforePull(root)
-  // What the store held before the pull, so the memories it changes are named
-  // in history (recordStoreSync).
-  const recordsBefore = storeRecordMap(join(root, 'engrams.yaml'))
-  const held = holdWithheld(root, remoteType)
-  let ok = false
-  let restored: { renames: IdRename[]; rewrote: string[]; unresolved: WithheldFile[] } = { renames: [], rewrote: [], unresolved: [] }
-  const mergeRenames: IdRename[] = []
-  try {
-    ok = pullRebaseClean(root, remoteType, mergeRenames)
-  } finally {
-    // On a throw from the restore the recovery file stays: the next sync or
-    // store write finishes the job.
-    restored = restoreWithheld(root, held, mergeRenames)
-  }
-  let committed: string[] = []
-  if (restored.renames.length > 0) {
-    const renamed = new Map(restored.renames.map(r => [r.from, r.to] as const))
-    committed = rewriteLocalSiblingRefs(root, renamed, before)
-    const files = [...new Set([...restored.rewrote, ...committed])]
-    recordIdRenames(root, restored.renames, SYNC_HELD_RENAME_REASON, { store: join(root, 'engrams.yaml'), cause: 'sync-pull', files })
-  }
-  // LAST: only now is every held record back (or still in the file, if unresolved).
-  if (held.length > 0) writeHeldRecovery(root, restored.unresolved)
-  recordStoreSync(root, recordsBefore, 'sync-pull')
-  return { ok, rewroteSiblings: committed, unresolved: restored.unresolved }
-}
-
-/**
- * @param mergeRenames receives the engram renames the record merge made, so the
- *   caller can carry them into the records held aside for privacy.
- */
-function pullRebaseClean(root: string, remoteType: SyncRemoteType, mergeRenames: IdRename[] = []): boolean {
-  const branch = gitSafe(['rev-parse', '--abbrev-ref', 'HEAD'], root) || 'main'
-  const result = gitSafe(['pull', '--rebase', 'origin', branch], root)
-  if (result !== null) return true
-  // Rebase conflict — abort and try merge
-  gitSafe(['rebase', '--abort'], root)
-  // `--no-rebase` is explicit: git 2.27+ refuses a pull of divergent branches
-  // unless a reconcile mode is configured, so the bare form would fail in
-  // exactly the case this fallback exists for.
-  //
-  // `--no-commit`: the merge stops before committing, clean or conflicted, so
-  // the store files can be merged as records before anything is
-  // committed. Git merges YAML line by line, so two devices that each saved a
-  // memory offline both append to the end of engrams.yaml and always conflict;
-  // and a "clean" line merge can still put two different engrams under one id.
-  const mergeResult = gitSafe(['pull', '--no-rebase', '--no-commit', 'origin', branch], root)
-  if (gitSafe(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], root) !== null) {
-    let renames: IdRename[]
-    try {
-      renames = mergeStoreRecords(root)
-    } catch (err) {
-      gitSafe(['merge', '--abort'], root)
-      throw err
+    if (origin === null) {
+      return committed === 0
+        ? { action: 'up-to-date', message: 'No changes to commit. Add a remote with await plur.sync({ remote: "..." }) to enable cross-device sync.', ...result }
+        : { action: 'committed', message: `Committed ${committed} file(s) locally.`, ...result }
     }
-    if (hasConflictMarkers(root)) {
-      gitSafe(['merge', '--abort'], root)
-      throw new Error('Sync conflict: YAML files have merge conflicts that require manual resolution. Your local changes are preserved.')
-    }
-    // The renames are saved with the held records BEFORE the
-    // commit, so a process killed the moment the commit exists still has them
-    // on restart (`recoverHeld`). They take effect only once MERGE_HEAD is gone.
-    const heldNow = renames.length > 0 ? readHeldRecovery(root) : null
-    if (heldNow && heldNow.length > 0) writeHeldRecovery(root, heldNow, renames)
-    stageStoreFiles(root)
-    stageStripped(root, remoteType)
-    const merged = gitSafe(['commit', '--no-edit', '-m', 'plur sync: merged both devices\' changes'], root)
-    if (merged === null) {
-      if (heldNow && heldNow.length > 0) writeHeldRecovery(root, heldNow, null)
-      gitSafe(['merge', '--abort'], root)
-      return false
-    }
-    mergeRenames.push(...renames)
-    if (renames.length > 0) {
-      recordIdRenames(root, renames, SYNC_MERGE_RENAME_REASON, { store: join(root, 'engrams.yaml'), cause: 'sync-merge' })
-    }
-    return countDiff(root, 'behind') === 0
-  }
-  if (mergeResult !== null) return true
-  // Merge conflict — check for conflict markers before staging
-  if (hasConflictMarkers(root)) {
-    // Abort the merge rather than committing corrupt files
-    gitSafe(['merge', '--abort'], root)
-    throw new Error('Sync conflict: YAML files have merge conflicts that require manual resolution. Your local changes are preserved.')
-  }
-  stageStoreFiles(root)
-  // Strip the staged blob exactly like every other commit path, so
-  // scope:local engrams never ride into the remote on the conflict-resolution
-  // commit.
-  stageStripped(root, remoteType)
-  const committed = gitSafe(['commit', '-m', 'plur sync: merge conflict resolved (kept both)'], root)
-  // When the rebase refused (dirty tree), the merge fallback aborted, and
-  // there were no conflict markers to catch, the remote changes were never
-  // integrated. The honest test is the ledger, not the exit code of the last
-  // command: if we are still behind the upstream, the pull did not happen.
-  if (committed === null) return false
-  return countDiff(root, 'behind') === 0
-}
-
-const SYNC_MERGE_RENAME_REASON =
-  'sync: both devices saved a different engram under the same id while offline; the one not yet pushed was given a fresh id'
-
-const UNMERGEABLE = 'Sync conflict: YAML files have merge conflicts that require manual resolution. Your local changes are preserved.'
-
-/** Equality on parsed YAML values, key order ignored. */
-function same(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (a === undefined || b === undefined) return false
-  return sameEngramContent(a, b)
-}
-
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
-
-/**
- * Three-way merge of one value both devices changed. Unchanged on one side →
- * the other side's change. Changed on both:
- * - `status`: a retirement wins (a forgotten or superseded memory stays so);
- * - lists: union, minus what either side removed (a link added on either
- *   device survives);
- * - objects: merged key by key;
- * - numbers: the larger (counters only grow);
- * - anything else: this device's value.
- * `undefined` means the key is absent.
- */
-function mergeValue(base: unknown, ours: unknown, theirs: unknown, key?: string): unknown {
-  if (same(ours, theirs)) return ours
-  if (same(ours, base)) return theirs
-  if (same(theirs, base)) return ours
-  if (key === 'status' && (ours === 'retired' || theirs === 'retired')) return 'retired'
-  if (Array.isArray(ours) && Array.isArray(theirs)) {
-    const b = Array.isArray(base) ? base : []
-    const has = (list: unknown[], v: unknown) => list.some(x => same(x, v))
-    const removed = (v: unknown) => has(b, v) && (!has(ours, v) || !has(theirs, v))
-    const out = ours.filter(v => !removed(v))
-    for (const v of theirs) if (!removed(v) && !has(out, v)) out.push(v)
-    return out
-  }
-  if (isPlainObject(ours) && isPlainObject(theirs)) {
-    const b = isPlainObject(base) ? base : {}
-    const out: Record<string, unknown> = {}
-    for (const k of new Set([...Object.keys(ours), ...Object.keys(theirs)])) {
-      const v = mergeValue(b[k], ours[k], theirs[k], k)
-      if (v !== undefined) out[k] = v
-    }
-    return out
-  }
-  if (typeof ours === 'number' && typeof theirs === 'number') return Math.max(ours, theirs)
-  // Removed on one side, changed on the other: the removal was deliberate.
-  if (ours === undefined || theirs === undefined) return undefined
-  return ours
-}
-
-/**
- * Three-way merge of two record lists, matched by `id` (or, for a record
- * without one, by its content). The result follows the remote's order, then
- * this device's additions. A record deleted on either side stays deleted.
- * Records both sides added under one id are merged field by field — for
- * engrams, {@link renameLocalClashes} has already split genuine clashes apart.
- */
-function mergeRecordLists(
-  base: unknown[], ours: unknown[], theirs: unknown[],
-  mergeOne: (base: unknown, ours: unknown, theirs: unknown) => unknown = mergeValue,
-): unknown[] {
-  const keyOf = (r: unknown): string => {
-    const id = (r as { id?: unknown } | null)?.id
-    return typeof id === 'string' ? `id:${id}` : `content:${JSON.stringify(r) ?? ''}`
-  }
-  const index = (list: unknown[]) => new Map(list.map(r => [keyOf(r), r] as const))
-  const b = index(base), o = index(ours), t = index(theirs)
-  const out: unknown[] = []
-  const seen = new Set<string>()
-  for (const [k, rt] of t) {
-    seen.add(k)
-    const inBase = b.has(k), inOurs = o.has(k)
-    if (inBase && !inOurs) continue // this device deleted it
-    if (!inOurs) { out.push(rt); continue }
-    const merged = mergeOne(inBase ? b.get(k) : undefined, o.get(k), rt)
-    if (merged !== undefined) out.push(merged)
-  }
-  for (const [k, ro] of o) {
-    if (seen.has(k)) continue
-    if (b.has(k)) continue // the other device deleted it
-    out.push(ro)
-  }
-  return out
-}
-
-/**
- * Engrams both sides added under one id with different content (each device
- * mints `max(same-day suffix)+1`). The local one was never pushed — the merge
- * base predates it — so it takes a fresh id, and every reference to it on
- * this side follows (keep both, rename one).
- */
-function renameLocalClashes(base: unknown[], ours: unknown[], theirs: unknown[]): { ours: unknown[]; renames: IdRename[] } {
-  const idOf = (r: unknown) => (r as { id?: unknown } | null)?.id
-  const baseIds = new Set(base.map(idOf).filter((x): x is string => typeof x === 'string'))
-  const theirsById = new Map<string, unknown>()
-  for (const r of theirs) { const id = idOf(r); if (typeof id === 'string') theirsById.set(id, r) }
-  const taken = new Set<string>([...baseIds, ...theirsById.keys()])
-  for (const r of ours) { const id = idOf(r); if (typeof id === 'string') taken.add(id) }
-  const map = new Map<string, string>()
-  const renames: IdRename[] = []
-  for (const r of ours) {
-    const id = idOf(r)
-    if (typeof id !== 'string' || baseIds.has(id) || !theirsById.has(id)) continue
-    if (sameEngramContent(theirsById.get(id), r)) continue
-    const to = freshDuplicateId(id, r, taken)
-    taken.add(to)
-    map.set(id, to)
-    renames.push({ from: id, to })
-  }
-  if (map.size === 0) return { ours, renames }
-  return { ours: ours.map(r => renameIdRefs(r, map)), renames }
-}
-
-/**
- * Sibling records (reviews, episodes, candidates) both sides added under one id with different content. Review ids
- * are a per-day sequence, so offline devices mint the same id for different reviews; a field merge would lose one.
- * Same rule as engrams: keep both, rename one (nothing refers to sibling ids). A review of the SAME engram pair is
- * one review, merged by {@link mergeReview} keeping the furthest lifecycle state.
- */
-function renameSiblingClashes(file: string, base: unknown[], ours: unknown[], theirs: unknown[]): unknown[] {
-  const idOf = (r: unknown) => (r as { id?: unknown } | null)?.id
-  const pairOf = reviewPairOf
-  const baseIds = new Set(base.map(idOf).filter((x): x is string => typeof x === 'string'))
-  const theirsById = new Map<string, unknown>()
-  for (const r of theirs) { const id = idOf(r); if (typeof id === 'string') theirsById.set(id, r) }
-  const taken = new Set<string>([...baseIds, ...theirsById.keys()])
-  for (const r of ours) { const id = idOf(r); if (typeof id === 'string') taken.add(id) }
-  return ours.map(r => {
-    const id = idOf(r)
-    if (typeof id !== 'string' || baseIds.has(id) || !theirsById.has(id)) return r
-    const other = theirsById.get(id)
-    if (sameEngramContent(other, r)) return r
-    if (file === 'tensions.yaml' && pairOf(r) !== null && pairOf(r) === pairOf(other)) return r
-    const to = freshDuplicateId(id, r, taken)
-    taken.add(to)
-    return { ...(r as object), id: to }
-  })
-}
-
-/** A review's unordered engram pair (`tensionPairKey` form), or null for a record that is not one. */
-function reviewPairOf(r: unknown): string | null {
-  const t = r as { engram_a?: unknown; engram_b?: unknown } | null
-  return typeof t?.engram_a === 'string' && typeof t?.engram_b === 'string' ? [t.engram_a, t.engram_b].sort().join(':') : null
-}
-
-type ReviewLifecycle = { status?: unknown; resolved_by?: unknown; resolved_at?: unknown }
-/** How far along `detected → confirmed → dismissed | resolved` a review is. A resolution retired a memory, so it outranks a dismissal. */
-const REVIEW_RANK: Record<string, number> = { detected: 0, confirmed: 1, dismissed: 2, resolved: 3 }
-const reviewRank = (r: unknown): number => REVIEW_RANK[String((r as ReviewLifecycle | null)?.status ?? 'detected')] ?? 0
-const lifecycleOf = (r: unknown) => {
-  const x = (r ?? {}) as ReviewLifecycle
-  return { status: x.status ?? 'detected', resolved_by: x.resolved_by ?? null, resolved_at: x.resolved_at ?? null }
-}
-
-/**
- * Of two records of one review, the one whose lifecycle state stands:
- * N3): the furthest along, so a resolution (with its winner and time) or a
- * dismissal is never reopened by the other device's detected/confirmed copy.
- * Two different resolutions: the earlier one, then the smaller winner id — the
- * same answer whichever device merges.
- */
-function standingReview(x: unknown, y: unknown): unknown {
-  if (reviewRank(x) !== reviewRank(y)) return reviewRank(x) > reviewRank(y) ? x : y
-  const key = (r: unknown) => { const l = lifecycleOf(r); return `${l.resolved_at ?? '\uffff'}\0${l.resolved_by ?? ''}` }
-  return key(x) <= key(y) ? x : y
-}
-
-/** `record` with the lifecycle fields of `from`. */
-const withLifecycle = (record: unknown, from: unknown): unknown => ({ ...(record as object), ...lifecycleOf(from) })
-
-/** Field merge of one review record both devices changed; the lifecycle comes from {@link standingReview}. */
-function mergeReview(base: unknown, ours: unknown, theirs: unknown): unknown {
-  const merged = mergeValue(base, ours, theirs)
-  if (merged === undefined || reviewPairOf(ours) === null || reviewPairOf(ours) !== reviewPairOf(theirs)) return merged
-  return withLifecycle(merged, standingReview(ours, theirs))
-}
-
-/**
- * One record per unordered memory pair (`recordTensions` keeps one
- * locally). Two devices that detected the same pair under different daily ids
- * hold one review twice. The merged list keeps one: the id already in the base,
- * else the remote's (already published), else the first; its fields are that
- * record's, its lifecycle the standing one of the group.
- */
-function onePerReviewPair(list: unknown[], base: unknown[], theirs: unknown[]): unknown[] {
-  const idOf = (r: unknown) => (r as { id?: unknown } | null)?.id
-  const baseIds = new Set(base.map(idOf))
-  const theirIds = new Set(theirs.map(idOf))
-  const groups = new Map<string, unknown[]>()
-  for (const r of list) {
-    const pair = reviewPairOf(r)
-    if (pair !== null) groups.set(pair, [...(groups.get(pair) ?? []), r])
-  }
-  const out: unknown[] = []
-  for (const r of list) {
-    const pair = reviewPairOf(r)
-    const group = pair === null ? undefined : groups.get(pair)
-    if (!group || group.length === 1) { out.push(r); continue }
-    if (group[0] !== r) continue // emitted at the group's first position
-    const keep = group.find(x => baseIds.has(idOf(x))) ?? group.find(x => theirIds.has(idOf(x))) ?? group[0]
-    out.push(withLifecycle(keep, group.reduce((a, x) => standingReview(a, x))))
-  }
-  return out
-}
-
-/**
- * Merge the store files of an in-progress `git merge` as records, so
- * both devices' offline saves, corrections and forgets survive. Writes and
- * stages each merged file. Throws when a conflicted file cannot be merged this
- * way (not a store file, or not a shape PLUR writes); the caller aborts the
- * merge, leaving the local store as it was.
- *
- * Every side read here is a COMMITTED blob, i.e. already stripped of records
- * this remote never receives; those held records are put back afterwards by
- * the caller's restore step, exactly as after any pull.
- */
-function mergeStoreRecords(root: string): IdRename[] {
-  const unmerged = (gitSafe(['diff', '--name-only', '--diff-filter=U'], root) ?? '').split('\n').filter(Boolean)
-  const mergeable = new Set<string>(['engrams.yaml', ...SIBLING_STRIP_FILES])
-  if (unmerged.some(f => !mergeable.has(f))) throw new Error(UNMERGEABLE)
-  const baseRev = gitSafe(['merge-base', 'HEAD', 'MERGE_HEAD'], root)
-  if (!baseRev) throw new Error(UNMERGEABLE)
-
-  const load = (rev: string, file: string): { text: string | null; raw: unknown } => {
-    const text = gitSafe(['show', `${rev}:${file}`], root)
-    if (text === null) return { text, raw: undefined }
-    try { return { text, raw: yaml.load(text) } } catch { return { text, raw: null } }
-  }
-  const sides = (file: string) => ({ base: load(baseRev, file), ours: load('HEAD', file), theirs: load('MERGE_HEAD', file) })
-  const write = (file: string, content: string) => {
-    atomicWrite(join(root, file), content)
-    git(['add', '-f', '--', file], root)
-  }
-
-  // engrams.yaml first: its id renames apply to the sibling records too.
-  let renames: IdRename[] = []
-  const map = new Map<string, string>()
-  {
-    const file = 'engrams.yaml'
-    const s = sides(file)
-    const conflicted = unmerged.includes(file)
-    const changedBoth = s.base.text !== s.ours.text && s.base.text !== s.theirs.text
-    if (conflicted || changedBoth) {
-      const list = (text: string | null): unknown[] | null => {
-        if (text === null) return []
-        try { return engramStoreEntries(join(root, file), text, Buffer.byteLength(text)) } catch { return null }
-      }
-      const b = list(s.base.text), o = list(s.ours.text), t = list(s.theirs.text)
-      if (!b || !o || !t) {
-        if (conflicted) throw new Error(UNMERGEABLE)
-      } else {
-        const clash = renameLocalClashes(b, o, t)
-        renames = clash.renames
-        for (const r of renames) map.set(r.from, r.to)
-        const engrams = mergeRecordLists(b, clash.ours, t)
-        const top = (v: unknown) => (isPlainObject(v) ? v : {})
-        const merged = mergeValue(top(s.base.raw), top(s.ours.raw), top(s.theirs.raw)) as Record<string, unknown>
-        write(file, yaml.dump({ ...merged, engrams }, YAML_DUMP_OPTS))
-      }
-    }
-  }
-
-  for (const file of SIBLING_STRIP_FILES) {
-    const s = sides(file)
-    const conflicted = unmerged.includes(file)
-    const oursChanged = s.base.text !== s.ours.text
-    const changedBoth = oursChanged && s.base.text !== s.theirs.text
-    if (!conflicted && !changedBoth && !(oursChanged && map.size > 0)) continue
-    const list = (side: { text: string | null; raw: unknown }): unknown[] | null =>
-      side.text === null ? [] : Array.isArray(side.raw) ? side.raw : null
-    const b = list(s.base), o = list(s.ours), t = list(s.theirs)
-    if (!b || !o || !t) {
-      if (conflicted) throw new Error(UNMERGEABLE)
-      continue
-    }
-    const oursNow = renameSiblingClashes(file, b, map.size > 0 ? o.map(r => renameIdRefs(r, map)) : o, t)
-    const merged = file === 'tensions.yaml'
-      ? onePerReviewPair(mergeRecordLists(b, oursNow, t, mergeReview), b, t)
-      : mergeRecordLists(b, oursNow, t)
-    write(file, yaml.dump(merged, SIBLING_DUMP_OPTS))
-  }
-  return renames
-}
-
-/**
- * A pull that rewrote engrams.yaml is a PLUR write too: record the count that
- * landed for the daily backup's shrink gate. Without it a legitimate pulled
- * shrink of more than 10% (another machine forgot or compacted) would be
- * refused as "shrunk" by the next day's backup, until PLUR's next local write
- * recorded the new count.
- * Only a file that passes the loader's shape rule is counted; anything else is
- * left for the gate to refuse.
- */
-function recordPulledCount(storePath: string, before: string | null): void {
-  if (!existsSync(storePath)) return
-  const after = readFileSync(storePath, 'utf8')
-  if (after === before) return
-  let count: number
-  try {
-    count = engramStoreEntries(storePath, after, Buffer.byteLength(after)).length
-  } catch {
-    return
-  }
-  recordLastWritten(storePath, count)
-}
-
-export function sync(root: string, remote?: string, options?: { remoteType?: SyncRemoteType }): SyncResult {
-  if (!hasGitCli()) {
-    throw new Error('git is not installed. Install git to enable sync.')
-  }
-  // Default `personal` mirrors everything; `shared` is an explicit opt-in.
-  const remoteType: SyncRemoteType = options?.remoteType ?? 'personal'
-
-  // State 1: No git repo — initialize
-  if (!isGitRepo(root)) {
-    initRepo(root, remoteType)
-    if (remote) {
-      git(['remote', 'add', 'origin', remote], root)
-      // Detect default branch name
-      const branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], root)
-      git(['push', '-u', 'origin', branch], root)
-      return { action: 'initialized', message: `Initialized and pushed to ${remote}`, remote, files_changed: 0, warning: stripWarning(root, remoteType) }
-    }
-    return {
-      action: 'initialized',
-      message: 'Initialized local git repo. Call plur.sync with remote to enable cross-device sync.',
-      remote: null,
-      files_changed: 0,
-    }
-  }
-
-  // Held records of a sync that never finished go back before anything else
-  // reads or commits the store.
-  let heldPending = recoverHeld(root)
-
-  // Add remote if provided and not yet set
-  const existingRemote = getRemote(root)
-  if (remote && !existingRemote) {
-    git(['remote', 'add', 'origin', remote], root)
-    const filesChanged = commitChanges(root, remoteType)
-    const branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], root)
-    git(['push', '-u', 'origin', branch], root)
-    return { action: 'synced', message: `Remote added and pushed to ${remote}`, remote, files_changed: filesChanged, warning: stripWarning(root, remoteType) }
-  }
-
-  // State 2: Git repo, no remote
-  if (!existingRemote) {
-    const filesChanged = commitChanges(root, remoteType)
-    if (filesChanged === 0) {
-      return { action: 'up-to-date', message: 'No changes to commit. Add a remote with await plur.sync({ remote: "..." }) to enable cross-device sync.', remote: null, files_changed: 0 }
-    }
-    return { action: 'committed', message: `Committed ${filesChanged} file(s) locally.`, remote: null, files_changed: filesChanged }
-  }
-
-  // State 3: Git repo with remote — full sync
-  const filesChanged = commitChanges(root, remoteType)
-
-  // Fetch to check if we need to pull/push
-  gitSafe(['fetch', 'origin', '--quiet'], root)
-  const behind = countDiff(root, 'behind')
-  const aheadBefore = countDiff(root, 'ahead')
-
-  // Capture the pull result so a pull that silently failed is not reported as
-  // `synced`, and re-measure rather than trust it — `behind` below is the
-  // count BEFORE pulling, i.e. what we meant to pull, not what we actually got.
-  let pullFailed = false
-  if (behind > 0) {
-    assertIncomingAllowlisted(root)
-    const storePath = join(root, 'engrams.yaml')
-    const before = existsSync(storePath) ? readFileSync(storePath, 'utf8') : null
-    const pulledResult = pullRebase(root, remoteType)
-    pullFailed = !pulledResult.ok
-    if (pulledResult.unresolved.length > 0) heldPending = readHeldRecovery(root) ?? pulledResult.unresolved
-    recordPulledCount(storePath, before)
-    // Committed sibling records rewritten after a rename: commit them now so
-    // this sync pushes the correction (it is the user's own remote).
-    if (pulledResult.ok && pulledResult.rewroteSiblings.length > 0) commitChanges(root, remoteType)
-  }
-  const behindAfter = behind > 0 ? countDiff(root, 'behind') : 0
-  const pulled = behind - behindAfter
-
-  // Push if we have local commits.
-  //
-  // NOT via `gitSafe`: it swallows the error and returns null, so a rejected
-  // push (expired credentials, no network, non-fast-forward) would look
-  // identical to a successful one, and an agent caller would report the sync
-  // worked while the engrams sit unpushed.
-  let pushError: string | null = null
-  const aheadAfter = countDiff(root, 'ahead')
-  if (aheadAfter > 0) {
-    try {
-      git(['push', 'origin'], root)
-    } catch (err) {
-      pushError = ((err as Error).message || '').trim() || 'git push failed'
-    }
-  }
-
-  const heldNote = heldPendingNote(root, heldPending)
-  const warn = (): string | undefined => {
-    // stripWarning parses engrams.yaml; with held records pending it may be the unreadable file.
-    let w: string | undefined
-    try { w = stripWarning(root, remoteType) } catch { w = undefined }
-    return heldNote ? (w ? `${heldNote} ${w}` : heldNote) : w
-  }
-
-  if (filesChanged === 0 && behind === 0 && aheadBefore === 0 && !heldNote) {
-    return { action: 'up-to-date', message: 'Already in sync.', remote: existingRemote, files_changed: 0, warning: stripWarning(root, remoteType) }
-  }
-
-  const parts: string[] = []
-  if (filesChanged > 0) parts.push(`${filesChanged} file(s) committed`)
-  // Report what was actually integrated, and say so plainly when it was not:
-  // claiming a pull that did not happen makes a user believe two machines
-  // agree when they do not.
-  if (pulled > 0) parts.push(`pulled ${pulled} remote commit(s)`)
-  if (pullFailed || behindAfter > 0) {
-    parts.push(`NOT pulled — still ${behindAfter} commit(s) behind the remote; resolve locally and retry`)
-  }
-  // `aheadAfter` is measured BEFORE the push, so it counts the commits this
-  // sync pushed.
-  if (aheadAfter > 0 && !pushError) parts.push('pushed')
-  // Say it in the message too — a caller reading only the text still sees it.
-  if (pushError) parts.push('NOT pushed — the commit is local only')
-  if (heldNote) parts.push(`scope:local records NOT restored — see ${relative(root, heldRecoveryPath(root))}`)
-
-  return {
-    action: 'synced',
-    message: `Synced. ${parts.join(', ')}.`,
-    remote: existingRemote,
-    files_changed: filesChanged,
-    warning: warn(),
-    ...(pushError ? { push_error: pushError } : {}),
+    if (committed === 0 && pulled === 0 && !pushed && !fetchError && !pushError) return { action: 'up-to-date', message: 'Already in sync.', ...result }
+    const parts: string[] = []
+    if (committed > 0) parts.push(`${committed} file(s) committed`)
+    if (pulled > 0) parts.push(`pulled ${pulled} remote commit(s)`)
+    if (pushed && !pushError) parts.push('pushed')
+    // Say it in the message too — a caller reading only the text still sees it.
+    if (pushError) parts.push(`NOT pushed — ${shared ? 'your changes are' : 'the commit is'} local only`)
+    if (fetchError) parts.push('the remote could not be reached, so its changes were NOT pulled')
+    return { action: fetchError && !pushError ? 'committed' : 'synced', message: `${fetchError ? 'Not synced' : 'Synced'}. ${parts.join(', ')}${kept || '.'}`, ...result }
   }
 }
 
-/** security audit 2026-11-06: files derived from a store take the store file's mode (undefined when it cannot be stat'ed). */
+/** security audit 2026-11-06: files derived from a store take the store file's mode (undefined when it cannot be stat'ed); in PLUR's own store, 0600. */
 export function storeFileMode(storeFile: string): number | undefined {
+  const own = newFileMode(storeFile)
+  if (own !== undefined) return own
   try { return statSync(storeFile).mode & 0o777 } catch { return undefined }
 }

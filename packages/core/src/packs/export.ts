@@ -1,3 +1,4 @@
+import { withoutExtensionSlots } from '../extensions/slots.js'
 import * as fs from 'fs'
 import yaml from 'js-yaml'
 import * as path from 'path'
@@ -5,7 +6,9 @@ import { userStructuredData } from '../content-fields.js'
 import { buildPackProvenanceRecord, buildProvenanceRecord, serializeProvenanceRecord } from '../provenance.js'
 import type { Engram } from '../schemas/engram.js'
 import { computePackIntegrity } from './integrity.js'
-import { type PrivacyScanResult, scanPrivacy } from './privacy.js'
+import { primaryReplacements } from '../inject.js'
+import { compileServe, type RefuseReason, type ServableEngram, type ServeContext } from '../serve-rule.js'
+import { isBlockingPrivacyIssue, type PrivacyScanResult, scanPrivacy } from './privacy.js'
 
 
 // --- Export ---
@@ -77,6 +80,8 @@ export interface ExportResult {
   path: string
   engram_count: number
   privacy: PrivacyScanResult
+  /** Memories left out because the serving rule does not let them be exported (waiting for review, replaced, forgotten, expired). */
+  not_served?: Array<{ engram_id: string; reason: RefuseReason }>
   match_terms: string[]
   integrity: string
 }
@@ -110,6 +115,17 @@ export function assertSafePackName(name: string): void {
 }
 
 
+const SESSION_KEY = /^_*(?:[a-z]+[_-]?)?sessions?(?:[_-]?(?:id|ids|key|uuid|ref))?$/i
+
+/** `value` without keys that name a session and `session:…` values, at any depth; undefined when nothing is left. */
+function withoutSessions(value: unknown): unknown {
+  if (typeof value === 'string') return /^\s*session:/i.test(value) ? undefined : value
+  if (Array.isArray(value)) return value.map(withoutSessions).filter(v => v !== undefined)
+  if (value === null || typeof value !== 'object') return value
+  const kept = Object.entries(value).filter(([k]) => !SESSION_KEY.test(k)).map(([k, v]) => [k, withoutSessions(v)] as const).filter(([, v]) => v !== undefined)
+  return kept.length > 0 || Object.keys(value).length === 0 ? Object.fromEntries(kept) : undefined
+}
+
 export function exportPack(
   engrams: Engram[],
   outputDir: string,
@@ -122,8 +138,23 @@ export function exportPack(
    * caller passes it or names a licence explicitly.
    */
   configuredLicense?: string,
+  /** The extensions this PLUR home has known: their slots on a memory stay out of the pack. */
+  extensionNames?: ReadonlySet<string>,
+  /** The instant validity dates are judged at, epoch ms. */
+  nowMs: number = Date.now(),
+  /** What the store this pack leaves from keeps out of everything it gives. */
+  kept: Pick<ServeContext, 'suppressed'> = {},
 ): ExportResult {
   assertSafePackName(manifest.name)
+  // This machine's own memories: no installed pack's, none in `local`, and a
+  // team server's only when the caller named its scope.
+  const own = engrams.filter(e => !(e as { _pack?: unknown })._pack && e.scope !== 'local'
+    && ((e as { _fromRemoteStore?: boolean })._fromRemoteStore !== true || e.scope === manifest.scope))
+  if (engrams.length > 0 && own.length === 0) throw new Error('Nothing to export: these memories are from installed packs, a team server whose scope was not named, or the scope local.')
+  engrams = own
+  // An extension's slot stays on this machine (EXT-10). Dropped first, so the
+  // privacy scan judges what would really leave.
+  engrams = engrams.map(e => withoutExtensionSlots(e, extensionNames))
 
   // Refuse to guess the one field with legal weight.
   //
@@ -145,16 +176,40 @@ export function exportPack(
     )
   }
 
+  // What may be exported at all. A pack carries no replacement links, so a
+  // replaced memory would arrive as current: one that has a link is left out
+  // whether or not its replacement is in this pack.
+  const replacements = primaryReplacements(engrams)
+  const decide = compileServe({
+    purpose: 'export',
+    nowMs,
+    context: {
+      ...kept,
+      resolve: id => ({ id, scope: 'global', status: 'active' }) as ServableEngram,
+      replacedBy: id => {
+        const ids = replacements.get(id)
+        return ids && { ids, why: 'superseded' }
+      },
+    },
+  })
+  const notServed: NonNullable<ExportResult['not_served']> = []
+  engrams = engrams.filter(e => {
+    const decision = decide(e as ServableEngram)
+    if (!decision.serve) notServed.push({ engram_id: e.id, reason: decision.reason })
+    return decision.serve
+  })
+
   // Privacy scan: filter out problematic engrams
   const allPrivacy = scanPrivacy(engrams)
 
   // A pack is a SHARED artifact, so exclude EVERY engram scanPrivacy flagged:
   // not only secrets and private-tagged ones, but also PII (personal paths,
-  // emails, private IPs) and prompt-injection. scanPrivacy only flags
-  // content that has no place in a shared pack, so ANY issue is disqualifying.
+  // emails, private IPs) and prompt-injection. The one issue that holds
+  // nothing back is `names_people`: an address in an identity field says who
+  // asserted the memory, which is what the field is for.
   // The full scan is still returned in `privacy`, so the caller sees exactly
   // which engrams were held back and why.
-  const blockedIds = new Set(allPrivacy.issues.map(i => i.engram_id))
+  const blockedIds = new Set(allPrivacy.issues.filter(isBlockingPrivacyIssue).map(i => i.engram_id))
   const safeEngrams = engrams.filter(e => !blockedIds.has(e.id))
 
   // Derive match_terms from engram tags and domains
@@ -239,7 +294,9 @@ export function exportPack(
     // host topology legitimately), so it MUST be stripped from the export: it
     // holds internal hosts, scope names and `_demoted.patterns`. One set decides
     // both halves; user-set keys (even `_`-prefixed) are scanned and kept.
-    const userSd = userStructuredData(cleaned.structured_data)
+    // A session named as the source, or under a key of the user's own, goes too.
+    if (/^\s*session:/i.test(cleaned.source ?? '')) delete cleaned.source
+    const userSd = withoutSessions(userStructuredData(cleaned.structured_data))
     if (userSd === undefined) delete (cleaned as { structured_data?: unknown }).structured_data
     else cleaned.structured_data = userSd as Record<string, unknown>
     // Strip knowledge_anchors (local file paths)
@@ -302,7 +359,7 @@ export function exportPack(
         license: packLicense,
         integrity,
       },
-      safeEngrams,
+      exportEngrams,
     )
     fs.writeFileSync(path.join(provDir, 'pack.jsonld'), serializeProvenanceRecord(packRecord))
     provenanceFiles.push(path.join('provenance', 'pack.jsonld'))
@@ -311,13 +368,16 @@ export function exportPack(
     // record may name another member (this one revised that one); it may not
     // name an engram that stays behind.
     const members = new Set(safeEngrams.map(e => e.id))
-    for (const engram of safeEngrams) {
+    for (const [i, engram] of exportEngrams.entries()) {
       // Portable by default: a record that stands on its own, names no engram
       // outside the pack, and carries no session identifier.
       // A member with no licence of its own inherits the pack's, recorded as
       // inheritance rather than as the engram's own choice: the assembler
       // granted it, and may not hold rights over every engram in the pack.
-      const record = buildProvenanceRecord(engram, [], {
+      // Its references are the original's: the record keeps those to members and
+      // counts the ones it leaves out, which the stripped row no longer has.
+      const { relations, derived_from, provenance } = safeEngrams[i]!
+      const record = buildProvenanceRecord({ ...engram, relations, derived_from, provenance }, [], {
         mode: 'portable',
         members,
         packLicense,
@@ -333,6 +393,7 @@ export function exportPack(
     path: outputDir,
     engram_count: safeEngrams.length,
     privacy: allPrivacy,
+    ...(notServed.length > 0 ? { not_served: notServed } : {}),
     match_terms: matchTerms,
     integrity,
     ...(shipsProvenance ? { provenance_files: provenanceFiles } : {}),

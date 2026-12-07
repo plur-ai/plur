@@ -1,5 +1,6 @@
-import { readSync } from 'fs'
 import { type GlobalFlags } from '../plur.js'
+import { hookFolderOn, payloadDir } from '../lib/folder-gate.js'
+import { readHookPayload } from '../lib/stdin.js'
 
 /**
  * plur hook-revert-detect — PostToolUse hook for revert-style operations (git
@@ -48,35 +49,8 @@ export function detectRevert(toolName: string, command: string): DetectionResult
   return { matched: false, command: null, description: null }
 }
 
-function readStdinRaw(): string {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    while (true) {
-      try {
-        const n = readSync(0, buf, 0, buf.length, null)
-        if (n === 0) break
-        chunks.push(Buffer.from(buf.subarray(0, n)))
-      } catch {
-        break
-      }
-    }
-    return Buffer.concat(chunks).toString('utf8')
-  } catch {
-    return ''
-  }
-}
-
-export async function run(_args: string[], _flags: GlobalFlags): Promise<void> {
-  const raw = readStdinRaw()
-  if (!raw.trim()) return
-
-  let data: Record<string, unknown>
-  try {
-    data = JSON.parse(raw)
-  } catch {
-    return
-  }
+export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
+  const data = readHookPayload()
 
   const toolName = String(data.tool_name ?? data.name ?? '')
   const toolInput = (data.tool_input ?? {}) as Record<string, unknown>
@@ -85,6 +59,8 @@ export async function run(_args: string[], _flags: GlobalFlags): Promise<void> {
 
   const result = detectRevert(toolName, command)
   if (!result.matched) return
+  // Silent unless the folder map says on: there is nothing to save to.
+  if (!hookFolderOn(payloadDir(data), flags)) return
 
   const reminder =
     'REVERT DETECTED: just ran "' + (result.description ?? 'revert command') + '" — ' +

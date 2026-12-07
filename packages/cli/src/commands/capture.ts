@@ -34,7 +34,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // to this folder.
   let episode
   try {
-    episode = plur.capture(summary, { agent, session_id })
+    episode = plur.capture(summary, { agent, session_id, channel: 'cli' }) // a channel makes it a session note: not for a shared sync repository
   } catch (err) {
     exit(1, (err as Error).message)
   }

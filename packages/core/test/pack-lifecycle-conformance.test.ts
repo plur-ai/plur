@@ -29,8 +29,9 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as yaml from 'js-yaml'
-import { installPack, previewPack, sanitizePackEngrams, listPacks } from '../src/packs.js'
+import { installPack, previewPack, sanitizePackEngrams, listPacks, scanPrivacy } from '../src/packs.js'
 import { loadEngrams } from '../src/engrams.js'
+import { effectiveVisibility } from '../src/visibility.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 
 const engram = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -124,8 +125,11 @@ describe('invariant 1 — a declared private engram refuses the whole pack', () 
     expect(preview.warnings.join('\n')).not.toMatch(/declare visibility/)
     const result = await installPack(packsDir, dir)
     expect(result.installed).toBe(1)
-    // Held as private on this side: it would not be re-exported (§5.4).
-    expect(installedEngrams(result.name)[0].visibility).toBe('private')
+    // Held as private on this side: it would not be re-exported (§5.4). No
+    // value is written for it — absent reads as private.
+    const held = installedEngrams(result.name)[0]
+    expect(effectiveVisibility(held)).toBe('private')
+    expect(scanPrivacy([held]).issues.map(i => i.type)).toContain('private_visibility')
   })
 
   it('a public engram raises no visibility finding at all', async () => {

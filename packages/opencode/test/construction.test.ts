@@ -53,7 +53,7 @@ describe('Plur construction — cwd wiring', () => {
   // permanently. `cwd` here is the session's git root, exactly where a
   // cloned repo would ship one. This plugin must never let that happen as a
   // side effect of merely loading.
-  it('constructs Plur with autoDiscover: false (D1)', async () => {
+  it('constructs Plur with autoDiscover: false', async () => {
     PlurCtor.mockClear()
 
     await PlurPlugin({ directory: '/tmp/some-dir' } as any)

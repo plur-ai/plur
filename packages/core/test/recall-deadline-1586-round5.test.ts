@@ -77,7 +77,7 @@ const cachedCount = (dir: string): number => {
   return Object.keys((emb as any)._readEmbeddingCacheEntries(p, { name: 'slow-test', dim: 384 })).length
 }
 
-describe('R3 — a cut-off recall keeps the vectors it computed', () => {
+describe('a cut-off recall keeps the vectors it computed', () => {
   it('each cut-off recall caches strictly more, and the store becomes fully hybrid', async () => {
     const { plur, dir } = await storeWith(24)
     emb.setEmbeddingsEnabled(true)

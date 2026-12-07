@@ -583,12 +583,12 @@ describe('sync', () => {
       rmSync(bareRemote, { recursive: true, force: true })
     })
 
-    it('shared: strips episodes referencing engrams outside the push set, keeps the rest', () => {
+    it('shared: only an episode about pushed engrams is sent', () => {
       sync(dir, bareRemote, { remoteType: 'shared' })
       const committed = git('show HEAD:episodes.yaml', dir)
-      // Pushed-engram reference and reference-free episodes ride along…
+      // A note about a pushed engram rides along; one that names no engram is about the person…
       expect(committed).toContain('EP-1')
-      expect(committed).toContain('EP-2')
+      expect(committed).not.toContain('EP-2')
       // …a personal-engram-derived episode is stripped (its text quoted the engram)…
       expect(committed).not.toContain('EP-3')
       expect(committed).not.toContain('personal cross-project note was wrong')
@@ -678,7 +678,7 @@ describe('sync', () => {
       const result = await sync(dir, bareRemote, { remoteType: 'shared' })
       expect(result.warning).toBeDefined()
       expect(result.warning).toMatch(/stayed local/)
-      expect(result.warning).toMatch(/episode\/candidate\/tension record/)
+      expect(result.warning).toMatch(/candidate\/tension record/)
     })
 
     // Guard for the OTHER potential push path: packs are the only non-root

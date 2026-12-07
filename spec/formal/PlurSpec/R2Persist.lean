@@ -51,6 +51,14 @@ fingerprint, transaction and sweep this model covers are unchanged.
 Codex round 10 on #1663 (2026-10-18): still holds. sync.ts's push-set predicate also leaves a queued
 remote-only save out (isRemoteOnlyQueued), so it is never staged; storage-indexed.ts filters
 secondary stores the same way. Locks, atomic writes and the staging order are unchanged.
+
+Checked against integration/0.25.0 (2026-12-06): §1 updated, the rest still holds.
+The guard ladder is now the steal guard UNDER the kernel lock (`KernelLock.lean`), shared with
+0.24 clients. Two changes: there is no eighth and last slot (the model never had one), and the
+next holder removes the guard files it finds (the new step `clear`; a 0.24 stealer still uses
+`clean`). `ladder_mutex` is the lock file alone, with an exact "is it dead" answer;
+`ladder_guard_excl` is the part `KernelLock.lean` builds on. engrams.ts: extension slots and the
+clock only. backup.ts also copies outbox.yaml beside the day's snapshot.
 -/
 
 set_option linter.deprecated false
@@ -221,6 +229,9 @@ inductive Step : S → S → Prop
       Step s { s with lock := finishLock s.lock h x, pc := upd s.pc p (.done h k (decide (x = h))) }
   /-- `clearStealSlots`: after a confirmed claim, unlink any slot of the ladder. -/
   | clean (p h k j : Nat) (s : S) : s.dead p = false → s.pc p = .done h k true →
+      Step s { s with slot := upd2 s.slot h j none }
+  /-- 0.25: a holder removes the guard files it finds, whichever lock they were for. -/
+  | clear (p h j : Nat) (s : S) : s.dead p = false → s.hold p = true →
       Step s { s with slot := upd2 s.slot h j none }
   | release (p h k : Nat) (b : Bool) (s : S) : s.dead p = false → s.pc p = .done h k b →
       Step s { s with slot := upd2 s.slot h k (relSlot s.slot h k p), pc := upd s.pc p .idle }
@@ -501,6 +512,17 @@ theorem inv_step (s s' : S) (hi : Inv s) (hs : Step s s') : Inv s' := by
       by_cases hk : h' = h ∧ j' = j
       · obtain ⟨rfl, rfl⟩ := hk; exact absurd hL hLn
       · rw [if_neg hk]; exact hi.lower p' h' k' j' hd' ht hj hL
+  | clear p h j s hd hh =>
+    -- The lock is the live holder's, and a guard matters only while a dead token is the lock.
+    have hL := hi.holders p hh hd
+    have no : ∀ p' h' k', s.dead p' = false → (s.pc p').held = some (h', k') → s.lock = some h' → False := by
+      intro p' h' k' hd' ht hl
+      rw [hL] at hl; cases hl
+      have := hi.tokDead p' p hd' (heldTok _ _ _ ht)
+      rw [hd] at this; cases this
+    exact ⟨hi.holders, hi.tokDead, hi.seen, hi.claims, hi.doneOk,
+      fun p' h' k' hd' ht hl => (no p' h' k' hd' ht hl).elim,
+      fun p' h' k' j' hd' ht _ hl => (no p' h' k' hd' ht hl).elim⟩
   | release p h k b s hd hpc =>
     exact inv_relSlot s hi p h k hd (by rw [hpc]; rfl)
   | die p s hd =>

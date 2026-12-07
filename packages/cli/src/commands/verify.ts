@@ -5,7 +5,7 @@
  *   plur verify                Human-readable report
  *   plur verify --signatures   Also verify Ed25519 signatures on checkpoints
  *   plur verify --json         Full structured result
- *   plur verify --manifest <file|swarm reference> [--notary <0x address>] [--gateway <url>] [--trust-gateway-notary]
+ *   plur verify --manifest <file|swarm reference> [--notary <0x address>] [--gateway <url>] [--trust-gateway-notary] [--allow-missing]
  *                              Re-hash each listed engram: MATCH / CHANGED / NOT AVAILABLE.
  */
 import { join } from 'path'
@@ -65,6 +65,13 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   if (changed) {
     outputText('')
     outputText(`  store changed since the newest checkpoint (${changed.month} #${changed.index}); ${changed.events_since} recorded change(s) explain it. Run \`plur checkpoint\` to attest the current state.`)
+  }
+
+  for (const x of r.removals) {
+    outputText('')
+    outputText(`  removed on purpose (${x.month} #${x.index}, ${x.at}, by ${x.by ?? 'unknown'}): ${x.kind === 'compacted'
+      ? `${x.engram_ids.length} forgotten memor${x.engram_ids.length === 1 ? 'y' : 'ies'} deleted` : `conflict links of ${x.engram_ids.length} memor${x.engram_ids.length === 1 ? 'y' : 'ies'} cleared`}`)
+    outputText(`    ${x.engram_ids.slice(0, 10).join(', ')}${x.engram_ids.length > 10 ? `, … (${x.engram_ids.length}; all with --json)` : ''}`)
   }
 
   if (r.torn_tail) {

@@ -1,21 +1,29 @@
-import { runMigrations, rollbackMigrations, getSchemaVersion, CURRENT_SCHEMA_VERSION, exportPgliteEmbeddingsToCache, resolveBackendTier, loadConfig, resolveFolderPolicy, RemoteOnlyWriteError } from '@plur-ai/core'
+import { inspectStoreUpkeep, type StoreMigration, runMigrations, rollbackMigrations, getSchemaVersion, CURRENT_SCHEMA_VERSION, exportPgliteEmbeddingsToCache, resolveBackendTier, loadConfig, resolveFolderPolicy, RemoteOnlyWriteError } from '@plur-ai/core'
 import { existsSync } from 'fs'
 import { join, dirname } from 'path'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { detectPlurStorage } from '@plur-ai/core'
 
+/** What happened to the local stores besides the primary one. */
+function otherStoreLines(stores: StoreMigration[]): string[] {
+  return stores.map(s => `Store ${s.path} ("${s.scope}"): ` + (s.status === 'migrated'
+    ? `${s.applied.length} step(s) done`
+    : `left as it is, ${s.status === 'readonly' ? 'read-only' : 'it failed'}${s.error ? ` (${s.error})` : ''}`))
+}
+
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  const path = flags.path || process.env.PLUR_PATH || undefined
-  const paths = detectPlurStorage(path)
+  const paths = detectPlurStorage(flags.path)
   const subcommand = args[0] || 'up'
 
   if (subcommand === 'status') {
     const version = getSchemaVersion(paths.config)
+    const stores = inspectStoreUpkeep(paths.engrams, paths.config).schema.stores ?? []
     const result = {
       schema_version: version,
       latest_version: CURRENT_SCHEMA_VERSION,
       pending: CURRENT_SCHEMA_VERSION - version,
+      ...(stores.length > 0 ? { stores } : {}),
     }
     if (shouldOutputJson(flags)) {
       outputJson(result)
@@ -26,6 +34,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       } else {
         outputText('Up to date.')
       }
+      for (const s of stores) outputText(`Store ${s.path} ("${s.scope}"): ${s.version}/${CURRENT_SCHEMA_VERSION}${s.readonly ? ', read-only, left as it is' : s.waiting ? ', in a project git folder: migrated only by this command' : ''}`)
     }
     return
   }
@@ -92,7 +101,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
             outputInfo(`Backup: ${result.backup_path}`, flags)
           }
         }
+        for (const line of otherStoreLines(result.stores)) outputText(line)
       }
+      if (result.stores.some(s => s.status === 'failed')) process.exitCode = 1
     } catch (err: any) {
       exit(1, err.message)
     }
@@ -122,7 +133,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
           }
           outputInfo(`Schema version: ${result.schema_version}`, flags)
         }
+        for (const line of otherStoreLines(result.stores)) outputText(line)
       }
+      if (result.stores.some(s => s.status === 'failed')) process.exitCode = 1
     } catch (err: any) {
       exit(1, err.message)
     }

@@ -1,6 +1,6 @@
 /**
- * Who may pin an engram (overhaul D2) and how the pinned set fits its share
- * of the injection budget (overhaul D3).
+ * Who may pin an engram and how the pinned set fits its share
+ * of the injection budget.
  *
  * ## The write policy
  *
@@ -59,7 +59,7 @@ export interface PinRequest {
   requested_at: string
   /**
    * Who asked: `agent`, `unknown` when the caller did not say, or
-   * `consolidate` when a merge replaced a pinned original (overhaul R2).
+   * `consolidate` when a merge replaced a pinned original.
    */
   by: PinActor | 'unknown' | 'consolidate'
   /** Why, when the caller said. */
@@ -154,7 +154,7 @@ export function isPinTransition(before: { pinned?: unknown } | null | undefined,
 
 /**
  * True when a write keeps a row pinned but makes the pin stronger: a higher
- * effective priority, or a move to the hard tier (H5). Under `request` or
+ * effective priority, or a move to the hard tier. Under `request` or
  * `deny` that is refused for a restricted caller like a new pin; lowering a
  * pin, unpinning and a new pin ({@link isPinTransition}) are not escalations.
  */
@@ -168,7 +168,7 @@ export function isPinEscalation(
 }
 
 /**
- * The refusal for a pin escalation by a restricted caller (H5). A pin request
+ * The refusal for a pin escalation by a restricted caller. A pin request
  * cannot carry it: the request record lives on unpinned rows only, so under
  * `request` it is refused as under `deny`, with the owner's command named.
  */
@@ -196,7 +196,7 @@ export function formatPendingPinRequestsLine(pending: readonly unknown[] | numbe
   return `${n} pin request${n === 1 ? '' : 's'} waiting for the owner — review with \`plur pin review\`.`
 }
 
-// ── Fit report (D3) ─────────────────────────────────────────────────────────
+// ── Fit report ─────────────────────────────────────────────────────────
 
 /** True when the engram is a prohibition, by the injection's own polarity predicate. */
 export function isProhibition(e: { statement: string; polarity?: unknown }): boolean {
@@ -204,7 +204,7 @@ export function isProhibition(e: { statement: string; polarity?: unknown }): boo
 }
 
 /**
- * Order of pins that tie on origin, tier and priority (D3): prohibitions
+ * Order of pins that tie on origin, tier and priority: prohibitions
  * first, then oldest first, then id. Exported so injection can adopt the same
  * order; the fit report uses it as the tiebreak a task's relevance score is
  * at injection time.

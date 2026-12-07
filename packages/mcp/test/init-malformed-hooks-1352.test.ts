@@ -18,7 +18,7 @@ import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, realpathSy
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { spawnSync } from 'child_process'
-import { hooksShapeProblem } from '../src/index.js'
+import { hooksShapeProblem } from '@plur-ai/gateway/harness'
 
 const MCP = join(__dirname, '..', 'dist', 'index.js')
 
@@ -67,7 +67,7 @@ function expectSkipped(name: string): void {
   const { status, out } = init()
   expect(out).not.toMatch(/TypeError/)
   expect(status, out).toBe(0)
-  expect(out).toMatch(/Hooks:\s+skipped/)
+  expect(out).toMatch(/Injection hooks \(9\): skipped/)
   expect(out).toContain(where)
   expect(out).toMatch(/CLAUDE\.md:/) // init went past the hooks step
   expect(readFileSync(settingsPath(), 'utf8')).toBe(raw)
@@ -88,7 +88,7 @@ describe('plur-mcp init with a malformed hooks section (#1352)', { timeout: 300_
     writeFileSync(settingsPath(), raw)
     const { status, out } = init()
     expect(status, out).toBe(0)
-    expect(out).toMatch(/Hooks:\s+skipped.*`hooks` is not an object; Claude Code expects an object mapping each event/)
+    expect(out).toMatch(/Injection hooks \(9\): skipped.*`hooks` is not an object; Claude Code expects an object mapping each event/)
     expect(readFileSync(settingsPath(), 'utf8')).toBe(raw)
   })
 
@@ -99,7 +99,7 @@ describe('plur-mcp init with a malformed hooks section (#1352)', { timeout: 300_
     const { status, out } = init()
     expect(out).not.toMatch(/TypeError/)
     expect(status, out).toBe(0)
-    expect(out).not.toMatch(/Hooks:\s+skipped/)
+    expect(out).not.toMatch(/hooks \(\d.*\): skipped/)
     const after = JSON.parse(readFileSync(settingsPath(), 'utf8'))
     expect(after.hooks.Stop[0]).toEqual({ matcher: '*', hooks: null })
     expect(Object.keys(after.hooks).length).toBeGreaterThan(1)

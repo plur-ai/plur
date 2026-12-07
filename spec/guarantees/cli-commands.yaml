@@ -1,4 +1,14 @@
 anchors:
+  packages/cli/src/commands/upload.ts#heldPrivate:
+    kind: guarantee
+    rule: plur upload never sends a memory whose row says private unless --include-private is given.
+    tests:
+      - >-
+        packages/cli/test/private-not-sent.test.ts::--yes sends the plain memory, does not send the private ones, and
+        names them as skipped
+      - packages/cli/test/private-not-sent.test.ts::--only cannot pull a private memory in without --include-private
+    promises:
+      - PRV-1
   packages/cli/src/commands/audit.ts#detectEntityConflict:
     kind: note
     why: Describes how the conflict heuristic matches negation phrases; it states no rule the code must keep.
@@ -157,12 +167,6 @@ anchors:
       - >-
         packages/cli/test/save-deadline-outbox.test.ts::6: feedback --scope primary rates a local engram whose id also
         exists remotely
-  packages/cli/src/commands/folders.ts#nonceRequired:
-    kind: guarantee
-    rule: Unless both stdin and stdout are terminals, folders set/rm and trust are refused without a valid nonce.
-    tests:
-      - packages/cli/test/folders.test.ts::outside a terminal, set and rm without --nonce are refused
-      - packages/cli/test/folders.test.ts::only a TTY on both stdin and stdout skips the nonce
   packages/cli/src/commands/folders.ts#nonceSession:
     kind: guarantee
     rule: >-
@@ -172,6 +176,17 @@ anchors:
       - >-
         packages/cli/test/folder-not-now-session-flag.test.ts::--session that disagrees with PLUR_FOLDER_SESSION is
         refused
+  packages/cli/src/commands/folders.ts#requireOwnerForFolder:
+    kind: guarantee
+    rule: >-
+      Unless both stdin and stdout are terminals outside an agent session, folders set/rm and trust are refused without
+      a valid nonce, before the store is opened, so a refused run writes nothing.
+    tests:
+      - packages/cli/test/folders.test.ts::outside a terminal, set and rm without --nonce are refused
+      - packages/cli/test/folders.test.ts::only a TTY on both stdin and stdout skips the nonce
+      - packages/cli/test/owner-gate-commands.test.ts::%s
+      - packages/cli/test/owner-gate-commands.test.ts::a nonce that was never issued is refused and writes nothing
+      - "packages/cli/test/owner-gate-commands.test.ts::the \"yes\" command works from the agent's shell, and a second use is refused"
   packages/cli/src/commands/folders.ts#repair:
     kind: guarantee
     rule: >-
@@ -309,11 +324,6 @@ anchors:
   packages/cli/src/commands/hook-codex-post-tool.ts#TOOLS_BETWEEN_NUDGES:
     kind: note
     why: Explains why the sentinel and nudge ride on PostToolUse in Codex; "never" describes when SessionStart did not run.
-  packages/cli/src/commands/hook-codex-session-end.ts#run:
-    kind: guarantee
-    rule: Session end never deletes files through a symlinked or foreign session directory.
-    tests:
-      - packages/cli/test/session-dir-hardening-1060.test.ts::does not delete a victim file through a symlinked dir
   packages/cli/src/commands/hook-codex-session-start.ts#refusal:
     kind: guarantee
     rule: When the project's remote settings were refused, the Codex session start says so to the model.
@@ -426,13 +436,6 @@ anchors:
   packages/cli/src/commands/hook-inject.ts#isReminderDue:
     kind: note
     why: "Uses \"never\" loosely: a missing reminder file means no reminder was sent yet."
-  packages/cli/src/commands/hook-inject.ts#legacyMarkerKeys:
-    kind: guarantee
-    rule: >-
-      With a payload session id, only markers derived from that id are read, never environment or parent-process ones,
-      so a new session is not skipped.
-    tests:
-      - packages/cli/test/session-key-h1.test.ts::a new payload session still gets its session-start injection
   packages/cli/src/commands/hook-inject.ts#lock:
     kind: guarantee
     rule: A crashed hook's inject lock goes stale, so it never blocks later prompts for good.
@@ -453,7 +456,7 @@ anchors:
     rule: A failing state-dir write never crashes the prompt.
     tests:
       - packages/cli/test/hook-inject-lock.test.ts::never crashes the prompt when the state dir is unwritable
-  packages/cli/src/commands/hook-inject.ts#plur:
+  packages/cli/src/commands/hook-inject.ts#ask:
     kind: guarantee
     rule: Asking the folder question in Claude Code never registers the folder's .plur store.
     tests:
@@ -463,12 +466,13 @@ anchors:
       - >-
         packages/cli/test/folder-safety-1588.test.ts::a parent .mcp.json naming plur: the repository is asked, no store
         is registered
-  packages/cli/src/commands/hook-inject.ts#processDeferredWrapups:
+  packages/cli/src/commands/hook-inject.ts#from:
     kind: guarantee
     rule: >-
-      An orphaned session checkpoint from a remote-only folder, or one whose folder cannot be resolved, is never
-      captured on this machine.
+      An orphaned session checkpoint is captured only for a folder that is on; one from a remote-only folder is never
+      kept on this machine.
     tests:
+      - "packages/cli/test/cx-folder-decisions.test.ts::a session that ended without wrap-up in a folder that is %s is not saved from another folder, and expires"
       - >-
         packages/cli/test/folder-remote-only.test.ts::C-1: the deferred wrap-up captures nothing when the checkpoint
         folder cannot be resolved
@@ -594,11 +598,17 @@ anchors:
     kind: guarantee
     rule: A checkpoint is written atomically, so a reader never sees a partial file.
     none: no test races a reader against a checkpoint write
+  packages/cli/src/commands/hook-observe.ts#toolCallRecording:
+    kind: guarantee
+    rule: Tool calls are not recorded when config.yaml says so, or when what it says cannot be read.
+    tests:
+      - packages/cli/test/hook-observe-secrets.test.ts::a config.yaml that cannot be read
+      - packages/cli/test/hook-observe-secrets.test.ts::a value that is not true or false
   packages/cli/src/commands/hook-observe.ts#run:
     kind: guarantee
-    rule: The observe hook always passes its input through to stdout unchanged.
+    rule: The observe hook prints nothing.
     tests:
-      - packages/cli/test/hook-noop.test.ts::hook-observe passes stdin through and writes no observations
+      - packages/cli/test/hook-noop.test.ts::hook-observe prints nothing and writes no observations
   packages/cli/src/commands/hook-session-end.ts#closeSession:
     kind: guarantee
     rule: >-
@@ -618,10 +628,6 @@ anchors:
       - >-
         packages/cli/test/folder-remote-only.test.ts::the session-end outbox flush is bound to the payload folder, not
         the hook process folder
-  packages/cli/src/commands/hook-session-end.ts#sessionKeys:
-    kind: guarantee
-    rule: The session-end hook never blocks the session and retries queued team writes within a bounded budget.
-    tests:
       - >-
         packages/cli/test/hook-outbox-flush.test.ts::Claude Code session-end exits within its budget when the store
         never finishes connecting
@@ -681,14 +687,6 @@ anchors:
     rule: Running init again does not duplicate PLUR's hooks.
     tests:
       - packages/cli/test/init.test.ts::is idempotent — re-running does not duplicate hooks or mcp entries
-  packages/cli/src/commands/init.ts#cliPkg:
-    kind: guarantee
-    rule: >-
-      plur init takes @plur-ai/mcp only from the CLI's own install root, never from a package planted in an ancestor
-      directory.
-    tests:
-      - "packages/cli/test/init-mcp-entry-install-root.test.ts::npm: a drive-root ancestor is ignored"
-      - "packages/cli/test/init-mcp-entry-install-root.test.ts::pnpm: above the store is ignored"
   packages/cli/src/commands/init.ts#CODEX_TRUST_NOTICE:
     kind: note
     why: >-
@@ -783,16 +781,13 @@ anchors:
       - >-
         packages/cli/test/init-telemetry.test.ts::promptTelemetryOptIn: explicit PLUR_TELEMETRY skips the prompt and
         writes nothing
-  packages/cli/src/commands/init.ts#refusal:
+  packages/cli/src/commands/init.ts#installClaudeHooks:
     kind: guarantee
     rule: >-
       A Claude Code settings file that does not parse is left byte-identical and the refusal is reported, never replaced
       by a merge into an empty object.
     tests:
       - packages/cli/test/config-clobber-1059.test.ts::leaves the file byte-identical and reports the refusal
-  packages/cli/src/commands/init.ts#resolveMcpEntrypoint:
-    kind: note
-    why: Explains the development-checkout lookup; "never" describes what happened without it.
   packages/cli/src/commands/init.ts#run:
     kind: note
     why: Explains to maintainers that Cursor setup always comes with the Claude Code hooks; no rule of its own.
@@ -814,10 +809,14 @@ anchors:
       - >-
         packages/cli/test/init-windows-1267.test.ts::removes only PLUR hooks from an entry and keeps hooks PLUR did not
         write
-  packages/cli/src/commands/init.ts#target:
+  packages/cli/src/commands/init.ts#installAgentsMd:
     kind: guarantee
-    rule: Antigravity setup only writes the project AGENTS.md, never the Codex global one it would not read.
-    none: no test runs init --antigravity with a Codex AGENTS.md present
+    rule: >-
+      The AGENTS.md section goes to the tool's own user file, and into the current folder only with --project;
+      Antigravity setup never writes the Codex file it would not read.
+    tests:
+      - "packages/cli/test/init-placement-1796.test.ts::run in a repository, it writes nothing into the repository"
+      - "packages/cli/test/init-placement-1796.test.ts::--project writes both into the repository"
   packages/cli/src/commands/init.ts#telemetryConfigPath:
     kind: note
     why: Summarises the telemetry prompt rules; the rules are backed on the prompt function.
@@ -1114,6 +1113,29 @@ anchors:
       - >-
         packages/cli/test/remote.test.ts::connects: url store in config.yaml, folder mapped in folders.yaml, nothing in
         .plur.yaml
+  packages/cli/src/commands/remote.ts#mapNotWritable:
+    kind: guarantee
+    rule: >-
+      With a folders.yaml that is broken, plur remote stops before the server is asked and before a store is registered:
+      config.yaml and folders.yaml are unchanged and the message says so.
+    tests:
+      - >-
+        packages/cli/test/owner-gate-commands.test.ts::with a folders.yaml that cannot be written, config.yaml is
+        unchanged and the message says nothing was changed
+  packages/cli/src/commands/remote.ts#requireOwnerToConnect:
+    kind: guarantee
+    rule: >-
+      Connecting a folder with plur remote (or init-remote) is refused without the owner at an interactive terminal or
+      a nonce issued for this folder and its scope, before a token is read, a server is dialled or a file is written.
+    tests:
+      - >-
+        packages/cli/test/owner-gate-commands.test.ts::with no terminal it exits 1 and config.yaml and folders.yaml are
+        byte for byte as they were
+      - packages/cli/test/owner-gate-commands.test.ts::%s
+      - packages/cli/test/owner-gate-commands.test.ts::plur remote connects the folder
+      - packages/cli/test/owner-gate-commands.test.ts::the nonce for this folder and scope connects it once, from the agent's shell
+      - packages/cli/test/owner-gate-commands.test.ts::a nonce for another scope, another folder, or none at all, connects nothing
+      - packages/cli/test/owner-gate-commands.test.ts::a nonce cannot point a scope that has a store at another server
   packages/cli/src/commands/rerank-eval.ts#run:
     kind: guarantee
     rule: A harmful reranker verdict never disables reranking; it only exits 1.
@@ -1265,7 +1287,7 @@ anchors:
   packages/cli/src/commands/verify-manifest.ts#(module):
     kind: guarantee
     rule: >-
-      plur verify --manifest exits 0 only when every held memory matches and, for a download, the hash and the expected
+      plur verify --manifest exits 0 only when every held memory matches, none is missing (or that was allowed) and, for a download, the hash and the expected
       notary's signature check out; a gateway's own notary is not trusted by default.
     lean:
       - PlurSpec/Provenance.lean:exit_zero_iff
@@ -1340,3 +1362,18 @@ anchors:
     rule: never fails the status.
     tests:
       - packages/cli/test/consolidate-cli.test.ts
+  packages/cli/src/commands/init.ts#installMcpBinary:
+    kind: guarantee
+    rule: >-
+      An init run through npx never registers a server in npx's cache; editors get the pinned npx entry, or an installed
+      server that is already recorded.
+    tests:
+      - "packages/cli/test/init-npx-run.test.ts::editors get the pinned npx entry, and a launcher whose server is gone is removed"
+  packages/cli/src/commands/init.ts#writeSettings:
+    kind: guarantee
+    rule: >-
+      A Claude Code settings file is replaced whole, with a backup; a file changed since it was read and a hard link are
+      refused.
+    tests:
+      - "packages/cli/test/init-settings-writer-1501.test.ts::replaces the file by rename, follows a symlink to its target"
+      - "packages/cli/test/init-settings-writer-1501.test.ts::a hard-linked settings file is not rewritten, and init says so"

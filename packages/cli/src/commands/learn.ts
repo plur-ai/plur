@@ -1,3 +1,8 @@
+import { changeWarnings, heldBy } from '@plur-ai/core'
+import { extensionFields } from '../lib/extension-output.js'
+import { hintsOption, takeHint } from '../lib/hints.js'
+import { withLockedConfirmation } from '../lib/locked-confirm.js'
+import { parseReaders, scopeArg } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 
@@ -5,7 +10,7 @@ import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../o
  * Flags this command accepts. Anything else is refused rather than silently
  * dropped.
  */
-export const FLAGS_WITH_VALUES = ['--scope', '--type', '--domain', '--source', '--rationale', '--tags', '--visibility', '--abstract', '--derived-from', '--knowledge-anchors', '--dual-coding', '--supersedes', '--license', '--claim-class', '--asserted-by', '--body', '--kind', '--outcome']
+export const FLAGS_WITH_VALUES = ['--scope', '--type', '--domain', '--source', '--rationale', '--tags', '--visibility', '--readers', '--abstract', '--derived-from', '--knowledge-anchors', '--dual-coding', '--supersedes', '--license', '--claim-class', '--asserted-by', '--body', '--kind', '--outcome', '--hint']
 
 /**
  * How long `plur learn` waits for a team server before saving to the outbox,
@@ -15,14 +20,15 @@ export const REMOTE_WRITE_TIMEOUT_MS = 5_000
 
 export const FLAGS = [
   '--scope', '--type', '--domain', '--source', '--rationale', '--tags',
-  '--visibility', '--abstract', '--derived-from', '--knowledge-anchors',
+  '--visibility', '--readers', '--abstract', '--derived-from', '--knowledge-anchors',
   '--dual-coding', '--supersedes', '--license', '--claim-class', '--asserted-by',
-  '--body', '--kind', '--outcome',
+  '--body', '--kind', '--outcome', '--hint',
 ]
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
 
+  const hints: Record<string, unknown> = {}
   let statement = ''
   // No hardcoded scope: when --scope is absent the scope key is OMITTED
   // from the LearnContext entirely so it flows through the unscoped-routing logic
@@ -40,6 +46,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let rationale: string | undefined
   let tags: string[] | undefined
   let visibility: 'private' | 'public' | 'template' | undefined
+  let readers: string | undefined
   let abstract: string | undefined
   let derivedFrom: string | undefined
   let knowledgeAnchors: Array<{ path: string; relevance?: string; snippet?: string }> | undefined
@@ -51,7 +58,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let license: string | undefined
   let claimClass: 'observed' | 'documented' | 'structural' | 'asserted' | 'inferred' | 'revised' | undefined
   let assertedBy: string | undefined
-  // W10: the structured form — body (when / do / why / pitfalls / anchors),
+  // The structured form — body (when / do / why / pitfalls / anchors),
   // kind and a stated outcome. Validated in core.
   let body: string | undefined
   let kind: string | undefined
@@ -90,6 +97,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       type = v as typeof type; i++
     }
     else if (arg === '--domain' && i + 1 < args.length) { domain = args[++i]; i++ }
+    else if (arg === '--hint') { takeHint(args[++i], hints); i++ }
     else if (arg === '--source' && i + 1 < args.length) { source = args[++i]; i++ }
     else if (arg === '--rationale' && i + 1 < args.length) { rationale = args[++i]; i++ }
     else if (arg === '--tags' && i + 1 < args.length) {
@@ -106,6 +114,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       }
       visibility = v as typeof visibility; i++
     }
+    else if (arg === '--readers' && i + 1 < args.length) { readers = value('--readers', args[++i]); i++ }
     else if (arg === '--abstract' && i + 1 < args.length) { abstract = args[++i]; i++ }
     else if (arg === '--derived-from' && i + 1 < args.length) { derivedFrom = args[++i]; i++ }
     else if (arg === '--knowledge-anchors' && i + 1 < args.length) {
@@ -166,7 +175,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   if (!statement) {
     exit(1, 'Usage: plur learn <statement> [--scope <scope>] [--type <type>] [--domain <domain>] ' +
-      '[--source <s>] [--rationale <r>] [--tags a,b,c] [--visibility private|public|template] ' +
+      '[--source <s>] [--rationale <r>] [--tags a,b,c] [--visibility private|public|template] [--readers <who>] ' +
       '[--abstract <id>] [--derived-from <id>] [--knowledge-anchors <json>] [--dual-coding <json>] ' +
       '[--supersedes id1,id2] [--license <spdx-id>] [--claim-class <kind>] [--asserted-by <who>] ' +
       '[--body <text>] [--kind <kind>] [--outcome <o>]\n' +
@@ -178,6 +187,10 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       '                 Whether somebody stated this or a model worked it out.\n' +
       '  --asserted-by  who is answerable for it. Any address: a local name, a\n' +
       '                 Decentralized Identifier, or an identifier for a process.\n' +
+      '  --readers      who may read it inside its scope: author, or names separated by\n' +
+      '                 commas, a role as role:<name>. A filter on this machine, not a\n' +
+      '                 lock: whoever can open the store files reads everything. The\n' +
+      '                 memory is not sent to a team server, a shared repository or a pack.\n' +
       '  --body         the structured form: When / Asks / Do / Why / Pitfalls / Anchors,\n' +
       '                 about 300 tokens at most. Indexed for recall.\n' +
       '  --kind         rule | tool | fact | preference | experience | failure_lesson.\n' +
@@ -203,6 +216,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     ...(rationale !== undefined ? { rationale } : {}),
     ...(tags !== undefined ? { tags } : {}),
     ...(visibility !== undefined ? { visibility } : {}),
+    ...(readers !== undefined ? { readers: parseReaders(readers) } : {}),
     ...(abstract !== undefined ? { abstract } : {}),
     ...(derivedFrom !== undefined ? { derived_from: derivedFrom } : {}),
     ...(knowledgeAnchors !== undefined ? { knowledge_anchors: knowledgeAnchors } : {}),
@@ -219,6 +233,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     // PLUR_SESSION_ID lets a wrapping harness thread its own id through;
     // otherwise the run identifies itself as a CLI run.
     session_id: process.env.PLUR_SESSION_ID || `cli:${process.pid}`,
+    ...hintsOption(hints),
   }
 
   // ALWAYS use learnRouted (not learn): learn() stamps _demoted but does NOT do
@@ -231,7 +246,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // into large stores, leave the store lock behind, and exit before core's
   // outbox fallback runs. A server that does not answer in time takes the
   // outbox; this awaits whatever core does. Exit 1 only when core throws.
-  const engram = await plur.learnRouted(statement, ctx, { remoteTimeoutMs: REMOTE_WRITE_TIMEOUT_MS })
+  const engram = await withLockedConfirmation(ownerConfirmed => plur.learnRouted(statement, ctx, { remoteTimeoutMs: REMOTE_WRITE_TIMEOUT_MS, ownerConfirmed }))
 
   // Where the engram went — remote, outbox or local. A shared scope that
   // stayed local also carries a warning, because nothing else would tell the
@@ -241,7 +256,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // does. A server-minted id is bare and can collide with ids minted on this
   // machine the same day; the namespaced form (`ENG-GTE-…`) names the store. An
   // outbox row keeps its local id: it sits in the local store until the retry lands.
-  const reportedId = delivered.delivery === 'outbox' ? engram.id : plur.readIdFor(engram)
+  // So does a save an extension holds for review.
+  const held = heldBy(engram)
+  const reportedId = delivered.delivery === 'outbox' || held ? engram.id : plur.readIdFor(engram)
 
   // Surface a scope demotion instead of swallowing it silently.
   // When learnRouted demotes a sensitive shared-scope write to local/private it
@@ -276,7 +293,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     } catch { /* advisory only */ }
   }
 
-  // Overhaul D8: with learn.reinforce_exact on, an exact restatement
+  // With learn.reinforce_exact on, an exact restatement
   // reinforced an existing engram instead of writing a new one.
   const reinforced = plur.reinforcementOf(engram)
 
@@ -289,6 +306,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       type: engram.type,
       domain: engram.domain ?? null,
       delivery: delivered.delivery,
+      ...(held ? { held_by: held } : {}),
+      ...extensionFields({ extensions: plur.extensionsOf(engram) }),
       destination: delivered.destination,
       ...(delivered.reason ? { delivery_reason: delivered.reason, delivery_reason_code: delivered.reason_code } : {}),
       ...(delivered.warning ? { delivery_warning: delivered.warning } : {}),
@@ -299,6 +318,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
         ? { demoted: { from: demoted.from, to: demoted.to, patterns: demoted.patterns }, ...(scopeProvided ? { requested_scope: demoted.from } : {}) }
         : {}),
       ...(domainHint ? { domain_hint: domainHint } : {}),
+      ...(changeWarnings([], engram.statement).length ? { warnings: changeWarnings([], engram.statement) } : {}),
       ...(routed ? { routed: { scope: routed.scope, confidence: routed.confidence, reason: routed.reason } } : {}),
       ...(routeRefused ? { route_refused: { scope: routeRefused.scope, confidence: routeRefused.confidence, reason: routeRefused.reason } } : {}),
     })
@@ -308,11 +328,13 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       ? `Reinforced the existing engram: "${engram.statement}" (your text "${reinforced.swallowed}" says the same)`
       : `Learned: "${engram.statement}"`, flags)
     outputInfo(`  ID: ${reportedId} | Scope: ${engram.scope} | Type: ${engram.type}${engram.domain ? ` | Domain: ${engram.domain}` : ''}`, flags)
+    // Not in use yet, whatever "Learned" suggests: never suppressed.
+    if (held) outputText(`  Waiting for review: the extension "${held}" holds it as a draft, so it is not loaded automatically.`)
     if (delivered.delivery === 'outbox') {
       // Not where a reader assumes a team save went — never suppressed.
+      // The reason names the scope and the cause, so there is no "Saved:" line.
       outputText(`  Queued in the outbox: ${delivered.reason ?? `saved on this machine and queued for ${engram.scope}.`}`)
-    }
-    if (delivered.destination.startsWith('saved on this laptop only —') || delivered.delivery === 'outbox') {
+    } else if (delivered.explained) {
       outputText(`  Saved: ${delivered.destination}`)
     } else outputInfo(`  Saved: ${delivered.destination}`, flags)
     if (demoted) {
@@ -341,10 +363,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       outputText(
         `  Warning: No scope was given. This content matched the shared scope ${routeRefused.scope} ` +
         `(confidence ${routeRefused.confidence}), which unscoped writes are never auto-routed into — ` +
-        `it was stored at ${engram.scope} instead. Pass --scope ${routeRefused.scope} if it belongs to ` +
+        `it was stored at ${engram.scope} instead. Pass --scope ${scopeArg(routeRefused.scope) ?? '<that scope>'} if it belongs to ` +
         `the team, or move it with plur rescope.`,
       )
     }
+    for (const w of changeWarnings([], engram.statement)) outputInfo(`  Warning: ${w}`, flags)
     if (domainHint) {
       outputInfo(`  Hint: ${domainHint}`, flags)
     }

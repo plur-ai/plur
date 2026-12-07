@@ -9,12 +9,22 @@
  * pack reported `modified`; uninstalling one removed the row by manifest name,
  * leaving the other `unverified` — tamper detection silently lost.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import yaml from 'js-yaml'
+import { withLock } from '../src/file-lock.js'
 import { installPack, uninstallPack, listPacks } from '../src/packs.js'
+
+const full = vi.hoisted(() => ({ disk: false, then: undefined as undefined | (() => void) }))
+vi.mock('../src/atomic-write.js', async original => {
+  const real = await original<typeof import('../src/atomic-write.js')>()
+  return { ...real, atomicWrite: (...a: Parameters<typeof real.atomicWrite>) => {
+    if (full.disk && a[0].endsWith('registry.yaml')) { full.then?.(); throw new Error('ENOSPC') }
+    return real.atomicWrite(...a)
+  } }
+})
 
 const ENGRAMS = `engrams:
   - id: ENG-2026-09-26-001
@@ -46,6 +56,29 @@ const rows = (): Row[] => (yaml.load(readFileSync(join(packs, 'registry.yaml'), 
 const status = () => Object.fromEntries(listPacks(packs).map(p => [p.path.split('/').pop(), p.integrity_status]))
 
 describe('registry rows keyed by directory', () => {
+  it('an install whose registry row cannot be written leaves the pack that was there, or none', async () => {
+    await installPack(packs, source('pack-one', 'n', 'First.'))
+    const before = rows()
+    full.disk = true
+    try {
+      await expect(installPack(packs, source('pack-one', 'n', 'Second.'))).rejects.toThrow('ENOSPC')
+      await expect(installPack(packs, source('pack-new', 'm'))).rejects.toThrow('ENOSPC')
+    } finally { full.disk = false }
+    expect(readFileSync(join(packs, 'pack-one', 'SKILL.md'), 'utf8')).toContain('First.')
+    expect(rows()).toEqual(before)
+    expect(status()).toEqual({ 'pack-one': 'ok' })
+    expect(readdirSync(packs).filter(n => n.startsWith('pack-'))).toEqual(['pack-one'])
+  })
+
+  it('a failed install is undone before another one can change the folder', async () => {
+    await installPack(packs, source('pack-one', 'n'))
+    let free = true
+    full.disk = true
+    full.then = () => { try { withLock(packs, () => {}, { maxRetries: 0 }) } catch { free = false } }
+    try { await expect(installPack(packs, source('pack-one', 'n', 'Second.'))).rejects.toThrow('ENOSPC') } finally { full.disk = false; full.then = undefined }
+    expect(free).toBe(false)
+  })
+
   it('install records the directory in the row', async () => {
     const r = await installPack(packs, source('pack-one', 'shared-name'))
     expect(r.registry.dir).toBe('pack-one')

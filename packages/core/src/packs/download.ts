@@ -80,15 +80,19 @@ export async function downloadAndExtractPack(url: string): Promise<{ packDir: st
     // Bound expansion BEFORE extracting even the first archive entry. This
     // also bounds tar metadata, padding and sparse-file payloads.
     const archive = gunzipSync(Buffer.concat(chunks), { maxOutputLength: MAX_PACK_ARCHIVE_BYTES })
-    const archivePath = path.join(tmpRoot, 'pack.tar')
-    fs.writeFileSync(archivePath, archive, { mode: 0o600 })
+    // node-tar 8 ignores `sync: true` on list() and extract(): both would run
+    // in the background, and the checks below would stop nothing. The *Sync
+    // forms finish (or throw) before the next line. The ratio keeps tar from
+    // unpacking a second layer of compression past the bound above.
+    const input = { input: archive, strict: true, maxDecompressionRatio: 1 }
     let entries = 0
-    tar.list({ file: archivePath, sync: true, strict: true, onReadEntry(entry) {
+    tar.listSync({ ...input, onEntry(entry) {
       if (++entries > MAX_PACK_ENTRIES) throw new Error('pack archive exceeds entry limit')
       if (entry.type !== 'File' && entry.type !== 'OldFile' && entry.type !== 'Directory') {
         throw new Error('pack archive contains a symbolic link, hard link, or special file')
       }
       const name = entry.path
+      if (/[\u0000-\u001f\u007f]/.test(name)) throw new Error('pack archive path contains a control character')
       if (name.startsWith('/') || /^[a-z]:/i.test(name) || name.includes('\\') || name.split('/').some(unsafeSegment)) {
         throw new Error('pack archive path escapes extraction directory')
       }
@@ -98,8 +102,7 @@ export async function downloadAndExtractPack(url: string): Promise<{ packDir: st
     } })
     const extractDir = path.join(tmpRoot, FLAT_ARCHIVE_DIRNAME)
     fs.mkdirSync(extractDir)
-    tar.extract({ file: archivePath, cwd: extractDir, sync: true, strict: true,
-      preservePaths: false, preserveOwner: false, noChmod: true, maxDepth: 64 })
+    tar.extractSync({ ...input, cwd: extractDir, preservePaths: false, preserveOwner: false, maxDepth: 64 })
     const names = fs.readdirSync(extractDir)
     const subdirs = names.filter(e => fs.lstatSync(path.join(extractDir, e)).isDirectory())
     const hasPackFiles = names.some(e => ['SKILL.md', 'engrams.yaml', 'manifest.yaml'].includes(e))

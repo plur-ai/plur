@@ -1,3 +1,5 @@
+import { hasRestrictedReaders } from '../readers.js'
+import { isStoredPrivate } from '../visibility.js'
 import type { Engram } from '../schemas/engram.js'
 import type { LlmFunction } from '../types.js'
 import type { MetaField } from '../schemas/meta-engram.js'
@@ -30,6 +32,9 @@ export interface ExtractionResult {
   duration_ms: number
 }
 
+const notHeldBack = (e: Engram): boolean =>
+  !hasRestrictedReaders(e) && !isStoredPrivate(e) && e.commitment !== 'draft' && e.scope !== 'local'
+
 /**
  * Full meta-engram extraction pipeline: Stages 1 → 2 → 3 → 4 → 5(optional) → 6
  */
@@ -38,13 +43,16 @@ export async function extractMetaEngrams(
   llm: LlmFunction,
   options: ExtractOptions = {},
 ): Promise<ExtractionResult> {
+  // A meta memory is for everyone in its scope, so it is not made from memories that were held back.
+  engrams = engrams.filter(notHeldBack)
+  const scopeOf = new Map(engrams.map(e => [e.id, e.scope]))
   const start = Date.now()
   const {
     run_validation = false,
-    validation_engrams = [],
     existing_metas = [],
     min_cluster_size = 2,
   } = options
+  const validation_engrams = (options.validation_engrams ?? []).filter(notHeldBack)
 
   let rejected_as_platitudes = 0
 
@@ -72,6 +80,13 @@ export async function extractMetaEngrams(
     if (meta === null) {
       rejected_as_platitudes++
     } else {
+      // Memories of one scope give a memory in that scope.
+      const scopes = new Set(cluster?.members.map(m => scopeOf.get(m.engram_id)))
+      const [scope] = scopes
+      if (scopes.size === 1 && scope) {
+        meta.scope = scope
+        for (const source of meta.sources) source.scope = scope
+      }
       // Enrich evidence entries with domain info from cluster members
       if (cluster) {
         const metaField = meta.structured_data?.meta as MetaField | undefined

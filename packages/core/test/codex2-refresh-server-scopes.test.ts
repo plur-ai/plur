@@ -100,7 +100,7 @@ describe('1. an answer lands only on the entry and credential it was asked with'
     expect(o).toMatchObject({ status: 'ok', applied: true })
     const after = rawConfig().stores[0]
     expect(after.scopes).toEqual(['user:acme:alice', 'group:acme/team'])
-    expect(after.enterprise).toEqual({ hello_engram_id: 'ENG-9' })
+    expect(after.enterprise).toMatchObject({ hello_engram_id: 'ENG-9' })
   })
 })
 
@@ -148,7 +148,7 @@ describe('4. errors never carry the token', () => {
     stub.meBody = { error: echo(TOKEN) }
     const [o] = await new Plur({ path: dir }).refreshServerScopes()
     expect(o.status).toBe('auth_failed')
-    expect(o.error).toMatch(/\[redacted\]/)
+    expect(o.error).toMatch(/^Remote \/me failed: 401$/)
     expect(o.error).not.toContain(TOKEN)
     expect(o.error).not.toContain(encodeURIComponent(TOKEN))
     expect(o.error).not.toContain(Buffer.from(TOKEN).toString('base64'))

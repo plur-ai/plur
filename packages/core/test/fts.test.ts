@@ -276,7 +276,8 @@ describe('tokenizer contract (#834)', () => {
     // The Han fixture below is UNCHANGED across 3 -> 4, which is the point of
     // pinning it: the version bump is required by what the change COULD alter,
     // not only by what it did.
-    expect(TOKENIZER_VERSION).toBe(4)
+    // Bumped 4 -> 5 by #995: composed text, and two-letter words in every script.
+    expect(TOKENIZER_VERSION).toBe(5)
     expect(ftsTokenize('测试部署应该用 docker compose')).toEqual([
       'docker', 'compose',
       '测试', '试部', '部署', '署应', '应该', '该用',
