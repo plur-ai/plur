@@ -265,7 +265,7 @@ async function executeDedupDecision(
     case 'NOOP': {
       if (targetId) {
         const existing = await deps.getById(targetId)
-        if (existing) return { engram: existing, decision: 'NOOP', existing_id: targetId }
+        if (existing && existing.status !== 'retired') return { engram: existing, decision: 'NOOP', existing_id: targetId }
       }
       return { engram: await deps.learn(statement, context), decision: 'ADD' }
     }
