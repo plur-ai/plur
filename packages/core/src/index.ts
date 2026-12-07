@@ -158,11 +158,12 @@ export {
 // shared by the CLI's editor hooks and the opencode plugin. See folder-ask.ts.
 export {
     claimSkippedStoreHint, clearFolderAsk, folderAsk, folderAskOnce, escapedPath as folderEscapedPath, folderMarkerDir, folderRepairCommand,
-    folderSetOnCommand, hostFolderAsk, isFolderAskText, sessionSettings, skippedStoreHintClaimed, skippedStoreHintLine,
+    folderSetOnCommand, hostFolderAsk, isFolderAskText, memoryOffNotice, sessionSettings, skippedStoreHintClaimed, skippedStoreHintLine,
     skippedStoreNotice, type FolderAsk,
     type FolderAskAnswer, type FolderAskOptions,
     type FolderAskScopeRanker
 } from './folder-ask.js'
+export { suppressionProblem } from './suppression-store.js'
 // Shell arguments and `plur …` command lines: the one implementation. Also
 // published on its own as `@plur-ai/core/shell`. See shell.ts.
 export {

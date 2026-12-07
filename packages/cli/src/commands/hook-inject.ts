@@ -6,7 +6,7 @@ import { randomUUID, randomBytes } from 'crypto'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { checkpointRoot } from './hook-learn-check.js'
 import { hookFolderPolicy, payloadDir, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
-import { linkSession, sweepSessionFiles, skippedStoreNotice, semanticSearchNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
+import { memoryOffNotice, plurRoot, linkSession, sweepSessionFiles, skippedStoreNotice, semanticSearchNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
 import type { FolderPolicy } from '@plur-ai/core'
 import { injectWithFallback, hybridEnabled, effectiveInjectMode, type Injectable, type InjectOutcome, type InjectFallbackHooks } from '../lib/codex-hook-io.js'
 import { exitWhenStoreIdle, EXIT_LOCK_WAIT_MS } from '../lib/store-lock-exit.js'
@@ -833,6 +833,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // source clear the payload already carries a new session id, so this only
   // starts that session's marker (see isEpochBumpStart, H10).
   if (isEpochBumpStart(input)) bumpPinEpoch(input.session_id, { notesRoot: flags.path })
+  const eventName = claudeHookEventName(input, { rehydrate: isRehydrate, event })
+  const off = NO_CONTEXT_EVENTS.has(eventName) ? null : memoryOffNotice(plurRoot(flags.path), sessionKey(input))
+  if (off !== null) {
+    if (off) await emitContextConfirmed(eventName, off)
+    return
+  }
   runCeilingMs = event ? EVENT_CEILING_MS : HOOK_CEILING_MS
 
   // Watchdog: guarantee this process exits even if something in the hook run

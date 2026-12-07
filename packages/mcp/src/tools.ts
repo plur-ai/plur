@@ -1,6 +1,6 @@
 import { unlinkSync } from 'fs'
 import { join, dirname } from 'path'
-import { Plur, semanticSearchNotice, semanticSearchProblem, describeHeldClaims, PLUR_PACKAGE, UPDATE_COMMAND, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, selectModelForOperation, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, parseReaders, serveMarkFields, serveMarks, serveMarkText, plurRoot, findCheckpoint, linkedSessionKeys, describeLeftovers, PACK_TRUST_NOTE, perSaveRecordsProblem } from '@plur-ai/core'
+import { Plur, suppressionProblem, semanticSearchNotice, semanticSearchProblem, describeHeldClaims, PLUR_PACKAGE, UPDATE_COMMAND, extractMetaEngrams, validateMetaEngram, confidenceBand, generateProfile, getProfileForInjection, selectModelForOperation, getCachedUpdateCheck, checkForUpdate, updateCheckOffline, formatUpdateCheckFailure, minorVersionsBehind, scanForTensions, CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath, isSharedScope, resolveRerankerName, getReranker, classifyRerankerFailure, modelCacheFolder, SUGGEST_DISPLAY_MIN_CONFIDENCE, mcpRemoteWarningLine, doctorRemoteRemediation, normalizeEndpointUrl, REMOTE_STATUS_TTL_MS, PROBE_CLEARABLE_STATES, summariseProvenance, formatLayer3, renderProvenanceSummary, type LearnContext, describeOutboxForSession, flushAfterFailedSync, summarizeOutbox, type OutboxSummary, folderMapProblem, type FolderMapProblem, tokenEnvUnsetDetail, tokenEnvUnsetFix, resolveRecallDeadlineMs, loadConfig, dropProfileOf, historyQuotes, loadProfileCache, withoutForgottenText, parseReaders, serveMarkFields, serveMarks, serveMarkText, plurRoot, findCheckpoint, linkedSessionKeys, describeLeftovers, PACK_TRUST_NOTE, perSaveRecordsProblem } from '@plur-ai/core'
 import { folderMapAdvice } from './folder-map-advice.js'
 import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from './session-start-budget.js'
 import type { LlmFunction, MetaField, TensionStatus, RerankerEvalResult, HistoryEvent, Receipt, RemoteStoreStatusEntry, RecallRemoteReport, RemoteOnlyStatus } from '@plur-ai/core'
@@ -3906,6 +3906,11 @@ function getAllToolDefinitions(): ToolDefinition[] {
           remediation.push(`Folder map: ${fm.file} ${fm.problem}. ${fm.advice}`)
         } else {
           checks.push({ check: 'folder map', ok: true, detail: 'folders.yaml is readable (or absent: no decisions yet)' })
+        }
+        const suppressions = suppressionProblem(plur.storageRoot)
+        if (suppressions) {
+          checks.push({ check: 'forgotten values', ok: false, detail: suppressions })
+          remediation.push(suppressions)
         }
         const server_stores = await plur.checkServerStores().catch(() => [{
           url: 'configuration', ok: false,

@@ -1,4 +1,4 @@
-import { skippedStoreNotice, semanticSearchNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
+import { plurRoot, suppressionProblem, skippedStoreNotice, semanticSearchNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { existsSync, readFileSync, unlinkSync } from 'fs'
 import { cursorHookFolder, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, isFolderAskText, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
@@ -139,7 +139,8 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     // only covers embedder/remote-store health, not .cursor/mcp.json or
     // .cursor/hooks.json wiring, which is the likelier cause of a failure
     // here.
-    fullContext = '[PLUR Memory — injection FAILED this session start] ' +
+    const off = suppressionProblem(plurRoot(flags.path))
+    fullContext = off ? `[PLUR] ${off} Tell the user; the repair is theirs to choose.` : '[PLUR Memory — injection FAILED this session start] ' +
       `(${(err as Error).message ?? 'unknown error'}). Recalled memory is unavailable; run ` +
       '`plur doctor` in a TERMINAL (the CLI command — checks .cursor/ wiring; ' +
       'the plur_doctor MCP tool only checks the embedder/remote-store, not this) to diagnose.'

@@ -19,6 +19,7 @@ import { z } from 'zod'
 import { atomicWrite } from './atomic-write.js'
 import { userStructuredData } from './content-fields.js'
 import { ftsTokenize } from './fts.js'
+import { escapedText } from './shell.js'
 
 /**
  * `value`: the text named by the owner, wherever it appears. `statement`: a
@@ -246,8 +247,10 @@ const keyPath = (path: string): string => join(dirname(path), 'suppressions.key'
 /** The key of this store's fingerprints; made on first use when `create`. */
 export function suppressionKey(path: string, create = false): string {
   const file = keyPath(path)
-  if (existsSync(file)) return readFileSync(file, 'utf8').trim()
-  if (!create) throw new Error(`${file} is missing, so ${path}, the list of what was forgotten by content, cannot be used. Nothing is saved or given until it is back. Restore it from a backup, or delete suppressions.yaml to give up the list.`)
+  const kept = existsSync(file) ? readFileSync(file, 'utf8').trim() : ''
+  // An emptied or cut-off key would match nothing.
+  if (/^[0-9a-f]{64}$/.test(kept)) return kept
+  if (!create) throw new Error(`${file} is missing or damaged, so ${path}, the list of what was forgotten by content, cannot be used. Nothing is saved or given until it is back. Restore it from a backup, or delete suppressions.yaml to give up the list.`)
   const key = randomBytes(32).toString('hex')
   atomicWrite(file, `${key}\n`, { mode: 0o600 })
   return key
@@ -270,4 +273,19 @@ export function saveSuppressions(path: string, list: readonly Suppression[]): vo
 export function suppressionMatcher(path: string): SuppressionMatcher | null {
   const list = loadSuppressions(path).filter(s => s.status === 'active')
   return list.length > 0 ? new SuppressionMatcher(suppressionKey(path), list) : null
+}
+
+/** Why this store's memory is off because of the list, with the repair, in one line. Null: the list is fine, or there is none. */
+export function suppressionProblem(root: string): string | null {
+  const path = join(root, 'suppressions.yaml')
+  let file = path
+  try {
+    loadSuppressions(path)
+    file = keyPath(path)
+    suppressionMatcher(path)
+    return null
+  } catch {
+    return `PLUR memory is off: the list of forgotten values cannot be read. Repair: put ${escapedText(file)} back from a backup, ` +
+      `or delete ${escapedText(path)} to give up the list; what was forgotten can then be saved again.`
+  }
 }

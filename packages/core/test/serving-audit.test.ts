@@ -1,9 +1,12 @@
 /** What a lookup by id, a failure report and an unreadable access field give out. */
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'fs'
+import { execFileSync } from 'child_process'
+import { mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { Plur } from '../src/index.js'
+import { _resetBackupProcessState, maybeDailyBackup } from '../src/backup.js'
+import { restoreBackup } from '../src/restore.js'
 import type { Requester } from '../src/serve-rule.js'
 import { asReceived } from '../src/sync-shared.js'
 
@@ -76,6 +79,26 @@ describe('a list of forgotten values that cannot be used', () => {
     expect(await fresh().getById(e.id)).toBeNull()
     expect((await fresh().status()).engram_count).toBe(1)
   })
+  it('a restored store and a joined machine keep their memory: neither file travels without the other', async () => {
+    const plur = open(); const kept = await plur.learn('The boat leaves at noon', g)
+    const e = await plur.learn(`The ${SECRET} hangs behind the clock`, g)
+    _resetBackupProcessState(); rmSync(join(plur.dir, 'backups'), { recursive: true, force: true })
+    expect(maybeDailyBackup(plur.dir, join(plur.dir, 'engrams.yaml')).taken).toBe(true)
+    await plur.forgetMatching('cellar key hangs', { ids: [e.id] })
+    const remote = mkdtempSync(join(tmpdir(), 'plur-joined-')); dirs.push(remote)
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', join(remote, 'r.git')])
+    await plur.sync(join(remote, 'r.git'))
+    const second = new Plur({ path: join(remote, 'b'), autoDiscover: false })
+    await second.learn('The second machine is grey', g)
+    await second.sync(join(remote, 'r.git'), { join: true })
+    expect(readdirSync(join(remote, 'b')).filter(f => f.startsWith('suppressions'))).toEqual([])
+    expect((await new Plur({ path: join(remote, 'b'), autoDiscover: false }).list()).map(m => m.id)).toContain(kept.id)
+    restoreBackup(plur.dir, join(plur.dir, 'engrams.yaml'))
+    expect((await new Plur({ path: plur.dir, autoDiscover: false }).list()).map(m => m.id)).toEqual([kept.id])
+    // Moved to a new machine as a backup of the memories alone.
+    for (const f of ['suppressions.yaml', 'suppressions.key']) unlinkSync(join(plur.dir, f))
+    expect((await new Plur({ path: plur.dir, autoDiscover: false }).list()).map(m => m.id)).toEqual([kept.id])
+  }, 30_000)
 })
 
 describe('two people\'s stores on one machine', () => {

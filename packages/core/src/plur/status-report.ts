@@ -22,6 +22,7 @@ import type {
     LlmFunction
 } from '../types.js'
 import { type StatusResult } from './types.js'
+import { suppressionProblem } from '../suppression-store.js'
 
 export interface StatusReportMethods {
   /**
@@ -384,6 +385,8 @@ Generate an improved version of the procedure that prevents this failure. Return
     // Each is isolated so one bad file cannot suppress the rest of the report —
     // which is the information an operator needs precisely when one file IS bad.
     const storeErrors: Record<string, string> = {}
+    const suppressions = suppressionProblem(this.paths.root)
+    if (suppressions) storeErrors.suppressions = suppressions
     const readOr = <T>(name: string, read: () => T, fallback: T): T => {
       try {
         return read()
