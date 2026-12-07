@@ -1,30 +1,32 @@
 /-!
 # SyncMerge — a sync never loses a memory nobody removed
 
-**Property:** after a sync, every memory of either machine is there, unless it was removed: it was
-in the version both started from and one machine no longer has it. A removal that nothing
-records is taken over only in small numbers.
-**Model:** what a sync does with `engrams.yaml`: read three versions from git, merge them record by
-record (`withUniqueIds`, `renameLocalClashes`, `mergeRecordLists`), and refuse the result when it
-drops too much (`assertNoUnrecordedLoss`, `sync-loss.ts`). The same check guards a push, of what
-both sides last agreed on against the store here. Two marks that conflict become the more private one. A read that failed is not an absent file (`committedFile`).
+**Property:** a memory this machine has had stays here, and one the remote has had stays there,
+unless somebody removed it: whatever step a sync is killed at, and whoever saves or pushes in between.
+A removal that nothing records is taken over only in small numbers, added up over syncs. In a shared
+repository a row leaves only when it was retired or compacted, or when its author withdraws it.
+**Model:** §0 to §3 merge three versions record by record in memory (`sync-store.ts`) and refuse a
+result that drops too much (`sync-loss.ts`). §4 is the sequence around it (`sync.ts`): read the live
+file and the remote's commit, check, push that one commit unforced, replace the live file if it is
+still what was read, move the branch last. §5 is the shared rule.
 **Why:** 0.22.0 to 0.24.1 took a failed read of a store over 1 MB for an empty one, and emptied it
 (`failed_read_as_empty`).
 
-Covers `sync.ts` (the pull and the merge) and `sync-join.ts` (a join is a merge with nothing in
-common). The records kept back for privacy across a pull are `Persistence.Sync`.
+How §4 reads the code: one memory, seen as there or not there in three places: the live file, the
+last commit both sides had, the remote. The merge treats memories one by one, so this is
+every memory. `stale` flags say the live file or the remote changed since the read.
 
 Assumptions and limits, not tied to code:
-* a fresh id is new to all three versions;
+* a fresh id is new to all three versions, and a push git accepts was based on the remote's tip;
 * an id stands for another memory when both its text and its date of making differ. One of the two
   alone is an edit;
-* the check is per sync: small unrecorded removals, sync after sync, each pass;
-* git itself merges files only where a record merge would give the same;
-* "recorded" is an input: the row says retired, this machine compacted it, or it was a queued team
-  save. Two machines that edit one memory keep one text of it; that memory is not lost;
-* who may change a shared store is not modelled: anyone who can push can forget.
+* "recorded" is an input: the row says retired, a machine compacted it, or the commit that removed it
+  names it. Two machines that edit one memory keep one text of it; that memory is not lost;
+* a program that takes no lock and writes between the last comparison and the rename;
+* packs are taken over whole, and are not in the model.
 
-Replayed on real code by the sync tests for large stores, unrecorded removals and joins.
+Replayed on real code by `sync-steps.test.ts` (stopped at every step), `sync-gaps.test.ts`,
+`sync-large-store.test.ts`, `sync-marks.test.ts`, `sync-join.test.ts`, `sync-two-devices-offline.test.ts`.
 -/
 
 namespace PlurSpec.SyncMerge
@@ -147,7 +149,7 @@ inductive Read where
   | failed
   deriving DecidableEq, Repr
 
-/-- `committedFile`: absent only when git says so. A failed read stops the sync. -/
+/-- `blobText`: absent only when git says so. A failed read stops the sync. -/
 def rows : Read → Option (List Rec)
   | .file l => some l
   | .absent => some []
@@ -209,6 +211,19 @@ theorem never_loses (fresh : Nat → Nat) (recorded : Rec → Bool) (b o t res :
       · exact Or.inr (theirs_kept fresh b o t r hr hn)
   · cases h
 
+/-! ### Small losses add up
+
+What went without a record in earlier syncs is written down before the push and counted again. -/
+
+def passes (earlier lost size : Nat) : Bool := decide (earlier + lost ≤ max 2 ((size + earlier) / 10))
+
+/-- **However many syncs it takes**, at most two or a tenth of what there was go without a record. -/
+theorem losses_add_up (earlier lost size : Nat) (h : passes earlier lost size = true) :
+    earlier + lost ≤ max 2 ((size + earlier) / 10) := of_decide_eq_true h
+
+/-- Two at a time used to empty a store of eight. The second time is refused now. -/
+theorem two_at_a_time_refused : passes 0 2 8 = true ∧ passes 2 2 6 = false := by decide
+
 /-- **A push takes no more from the remote than that**: the memories both sides last agreed on,
 against the store here. -/
 theorem push_keeps (recorded : Rec → Bool) (agreed here : List Rec) (h : small recorded agreed here = true) :
@@ -268,5 +283,223 @@ theorem refilled_store_refused :
     sync up nothing (.file (store 5)) (.file (store 5)) (.file ((store 5).map fun r => ⟨r.id, r.id + 70, 9⟩)) = none ∧
     (sync up nothing (.file (store 5)) (.file (store 5)) (.file ((store 5).map fun r => ⟨r.id, r.id + 70, 0⟩))).isSome = true := by
   decide
+
+/-! ## 4. The sequence: crashes, other writers, other machines -/
+
+namespace Steps
+
+/-- Protections of the code. -/
+structure Env where
+  /-- The live file is replaced only if it is still what was read. -/
+  comparesLive : Bool := true
+  /-- The push is unforced: refused when the remote has moved on. -/
+  unforced : Bool := true
+  /-- The branch moves after the push and the replacement, not before. -/
+  branchLast : Bool := true
+  /-- A read of the remote that failed stops the sync. -/
+  failStops : Bool := true
+  /-- The plan is checked before anything is pushed. -/
+  checksFirst : Bool := true
+
+structure Plan where
+  live : Bool     -- the memory is in the live file, as read
+  remote : Bool   -- and in the remote's commit, as read
+  liveStale : Bool := false
+  remoteStale : Bool := false
+  checked : Bool := false
+  pushed : Bool := false
+  replaced : Bool := false
+  deriving DecidableEq, Repr
+
+structure S where
+  live   : Bool := false
+  base   : Bool := false  -- in the last commit both sides had, as this machine's branch knows it
+  remote : Bool := false
+  plan   : Option Plan := none
+  /-- History, for the property: was it ever here, ever there, did anybody remove it, and did
+  an unchecked plan ever get pushed? -/
+  hadHere   : Bool := false
+  hadThere  : Bool := false
+  removed   : Bool := false
+  unchecked : Bool := false
+  deriving DecidableEq, Repr
+
+/-- The merge for one memory: on both sides, or new on one. -/
+def merged (b l t : Bool) : Bool := (l && t) || (!b && (l || t))
+
+inductive Act where
+  | save           -- another process here saves it
+  | removeHere
+  | pushElsewhere  -- another machine adds it to the remote
+  | removeElsewhere
+  | touch          -- another machine pushes something else
+  | write          -- another process here writes something else
+  | read
+  | readFails      -- the remote's version could not be read
+  | check
+  | push
+  | replace
+  | moveBranch
+  | crash
+  deriving DecidableEq, Repr
+
+def stale (s : S) (l r : Bool) : Option Plan :=
+  s.plan.map fun p => { p with liveStale := p.liveStale || l, remoteStale := p.remoteStale || r }
+
+def step (e : Env) (s : S) : Act → Option S
+  | .save => if s.hadHere || s.removed then none
+      else some { s with live := true, hadHere := true, plan := stale s true false }
+  | .removeHere => some { s with live := false, removed := true, plan := stale s true false }
+  | .pushElsewhere => if s.removed then none
+      else some { s with remote := true, hadThere := true, plan := stale s false true }
+  | .removeElsewhere => some { s with remote := false, removed := true, plan := stale s false true }
+  | .touch => some { s with plan := stale s false true }
+  | .write => some { s with plan := stale s true false }
+  | .read => some { s with plan := some { live := s.live, remote := s.remote } }
+  | .readFails => if e.failStops then some { s with plan := none }
+      else some { s with plan := some { live := s.live, remote := false } }
+  | .check => s.plan.map fun p => { s with plan := some { p with checked := true } }
+  | .push => match s.plan with
+    | some p =>
+      if (e.checksFirst && !p.checked) || p.pushed then none
+      -- Refused by git: start again from the fetch.
+      else if e.unforced && p.remoteStale then some { s with plan := none }
+      else
+        let m := merged s.base p.live p.remote
+        some { s with remote := m, hadThere := s.hadThere || m, unchecked := s.unchecked || !p.checked,
+                      plan := some { p with pushed := true, remoteStale := false } }
+    | none => none
+  | .replace => match s.plan with
+    | some p =>
+      if !p.pushed || p.replaced then none
+      else if e.comparesLive && p.liveStale then some { s with plan := none }
+      else
+        let m := merged s.base p.live p.remote
+        some { s with live := m, hadHere := s.hadHere || m, plan := some { p with replaced := true, liveStale := false } }
+    | none => none
+  | .moveBranch => match s.plan with
+    | some p =>
+      if !p.pushed || (e.branchLast && !p.replaced) then none
+      else some { s with base := merged s.base p.live p.remote, plan := none }
+    | none => none
+  | .crash => some { s with plan := none }
+
+def run (e : Env) : S → List Act → Option S
+  | s, [] => some s
+  | s, a :: as => (step e s a).bind fun s' => run e s' as
+
+inductive Reach (e : Env) : S → Prop
+  | init : Reach e {}
+  | step (s s' : S) (a : Act) : Reach e s → step e s a = some s' → Reach e s'
+
+structure Sound (e : Env) : Prop where
+  comparesLive : e.comparesLive = true
+  unforced : e.unforced = true
+  branchLast : e.branchLast = true
+  failStops : e.failStops = true
+  checksFirst : e.checksFirst = true
+
+/-- The property, for one memory. -/
+def Kept (s : S) : Prop :=
+  s.removed = false → (s.hadHere = true → s.live = true) ∧ (s.hadThere = true → s.remote = true)
+
+structure Inv (s : S) : Prop where
+  kept : Kept s
+  base : s.removed = false → s.base = true → s.live = true ∧ s.remote = true
+  plan : ∀ p, s.plan = some p → s.removed = false →
+    (s.base = true → p.live = true ∧ p.remote = true) ∧
+    (p.liveStale = false → p.replaced = false → p.live = s.live) ∧
+    (p.remoteStale = false → p.pushed = false → p.remote = s.remote) ∧
+    (p.pushed = true → merged s.base p.live p.remote = true → s.remote = true) ∧
+    (p.replaced = true → merged s.base p.live p.remote = true → s.live = true)
+
+theorem inv_step (e : Env) (he : Sound e) (s s' : S) (a : Act) (hi : Inv s) (h : step e s a = some s') : Inv s' := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := he
+  obtain ⟨kept, base, plan⟩ := hi
+  unfold Kept at kept
+  cases hp : s.plan with
+  | none => cases a <;> simp [step, stale, hp, h4] at h <;> constructor <;> grind [Kept]
+  | some p =>
+    have plan := plan p hp
+    cases a <;> simp [step, stale, hp, h1, h2, h3, h4, h5] at h <;> constructor <;> grind [Kept, merged]
+
+theorem inv_reach (e : Env) (he : Sound e) (s : S) (hr : Reach e s) : Inv s := by
+  induction hr with
+  | init => constructor <;> simp [Kept]
+  | step s s' a _ h ih => exact inv_step e he s s' a ih h
+
+/-- **A sync never loses a memory nobody removed**, over the whole sequence: killed at any step, with
+saves by other processes here and pushes by other machines at any step, any number of times. -/
+theorem sequence_never_loses (e : Env) (he : Sound e) (s : S) (hr : Reach e s) : Kept s :=
+  (inv_reach e he s hr).kept
+
+/-- **What is pushed was checked.** -/
+theorem pushed_was_checked (e : Env) (he : e.checksFirst = true) (s : S) (hr : Reach e s) : s.unchecked = false := by
+  induction hr with
+  | init => rfl
+  | step s s' a _ h ih =>
+    cases hp : s.plan <;> cases a <;> simp [step, stale, hp, he] at h <;> grind
+
+/-- (live, remote, removed) after a schedule. -/
+def see (e : Env) (as : List Act) : Option (Bool × Bool × Bool) := (run e {} as).map fun s => (s.live, s.remote, s.removed)
+
+def all : List Act := [.read, .check, .push, .replace, .moveBranch]
+
+/-- A save reaches the remote, a pulled memory arrives, a removal goes through; and a sync killed after
+its push is finished by the next. -/
+theorem works :
+    see {} (.save :: all) = some (true, true, false) ∧
+    see {} (.pushElsewhere :: all) = some (true, true, false) ∧
+    see {} ((.save :: all) ++ (.removeHere :: all)) = some (false, false, true) ∧
+    see {} ([.pushElsewhere, .read, .check, .push, .crash] ++ all) = some (true, true, false) := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide
+
+/-- Needed, each one: a save during the sync is overwritten; another machine's push is overwritten; a
+kill after an early branch move turns "not here yet" into "removed here"; a failed read empties
+the store; an unchecked plan is pushed. -/
+theorem each_needed :
+    see { comparesLive := false } [.read, .save, .check, .push, .replace] = some (false, false, false) ∧
+    see { unforced := false } [.read, .pushElsewhere, .check, .push] = some (false, false, false) ∧
+    see { branchLast := false } ([.pushElsewhere, .read, .check, .push, .moveBranch, .crash] ++ all) = some (false, false, false) ∧
+    see { failStops := false } ((.save :: all) ++ [.readFails, .check, .push, .replace]) = some (false, false, false) ∧
+    (run { checksFirst := false } {} [.read, .push]).map (·.unchecked) = some true := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide
+
+end Steps
+
+/-! ## 5. A shared repository -/
+
+namespace Shared
+
+/-- What this machine has of a row that is in the shared repository. -/
+inductive Here where
+  /-- Not in the live file. `compacted`: this machine has a record of removing that memory. -/
+  | gone (compacted : Bool)
+  | shareable
+  | retired
+  /-- Private, for named readers, a draft, or in a personal scope. -/
+  | heldBack
+  deriving DecidableEq, Repr
+
+/-- Does this machine's sync take the row out? (`mergeStore`, shared.) -/
+def takesOut (mine : Bool) : Here → Bool
+  | .gone compacted => compacted
+  | .shareable => false
+  | .retired => true
+  | .heldBack => mine
+
+/-- **A row leaves a shared repository only by a recorded removal or its author's withdrawal.** -/
+theorem leaves_only_by_right (mine : Bool) (h : Here) (ht : takesOut mine h = true) :
+    h = .retired ∨ h = .gone true ∨ (h = .heldBack ∧ mine = true) := by
+  cases h <;> simp_all [takesOut]
+
+/-- A teammate's mark changes nothing there, and a file that went missing here removes nothing. -/
+theorem others_stay : takesOut false .heldBack = false ∧ ∀ mine, takesOut mine (.gone false) = false :=
+  ⟨rfl, fun _ => rfl⟩
+
+/-- Non-vacuity: the author can withdraw. -/
+theorem author_withdraws : takesOut true .heldBack = true := rfl
+
+end Shared
 
 end PlurSpec.SyncMerge

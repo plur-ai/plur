@@ -19,6 +19,10 @@ Checked against integration/0.25.0 (2026-12-06), by reading the diff since 0.24.
   `crash_safe` and `recover_no_loss` hold. New: a held record also carries its extension slots,
   and a pulled row gets its slots back; that changes fields of a record, not which records exist.
   A shared remote no longer receives retired rows; `keep` is any predicate, so nothing changes.
+  Since d32b1ea0 (2026-12-07) git no longer touches the live files, and nothing is held aside: the
+  steps of §1 are those of 0.24 and older. What is left is putting back what such a sync set aside
+  when it was stopped (`sync-interrupted.ts` `putHeldBack`), which is `recover_no_loss`. The new sequence
+  is `SyncMerge.Steps`.
 * §2, migrations: the version stamp goes through `updateConfigFile` (same lock, atomic write).
 * §3, the lock: replaced. See `KernelLock.lean`.
 * §3b, the heartbeat: unchanged. It is what `KernelLock.Env.heartbeatInTime` rests on, and its
