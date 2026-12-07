@@ -158,7 +158,8 @@
 - **Named readers count at the moment of sending too**, as the private mark does.
   A move to a team scope whose answer is lost says that the outcome is not known;
   running it again settles it, and forgetting the memory or marking it private
-  removes a copy that did arrive.
+  removes a copy that did arrive. `plur outbox`, status and doctor list an
+  interrupted move with the command that settles it.
 - **The private mark counts at the moment of sending.** A memory marked private
   while the queue is being sent is not sent. If its text was already on its way,
   the memory stays here and the server's copy is retired. Updating or evolving a
@@ -753,6 +754,13 @@
   export is reported, with the store path, through the host's logger. `/plur`
   counts blocks whose constraints did not fit and recalls without the embedding
   model (#1011, #1821).
+- **Hermes: each session keeps its own memory state.** With one provider serving
+  several sessions, a session's episode is recorded under its own id, platform
+  and count, and sessions that never end are dropped after a day (#1083, #1084,
+  #1086).
+- **Hermes: ratings the plugin infers from a reply no longer settle a memory.**
+  They move its ranking only, like PLUR's other automatic ratings. They need
+  `@plur-ai/cli` 0.25.0; with an older one they are skipped (#1421).
 
 ### Changes
 

@@ -60,6 +60,7 @@ _DEFAULT_RETRIES = 3
 _RETRY_DELAYS = (5, 15, 30)
 
 _SAFE_RESPONSE: dict = {"results": [], "count": 0, "injected_ids": []}
+_AUTO_RATING_SKIPPED: dict = {"skipped": "automatic ratings need @plur-ai/cli 0.25.0 or later"}
 
 _NOT_FOUND_MSG = (
     f"PLUR CLI not found. Install: npm install -g @plur-ai/cli@{_NPX_CLI_VERSION}"
@@ -282,6 +283,7 @@ class PlurBridge:
                  dedup_cache_size: int = _DEFAULT_DEDUP_CACHE_SIZE,
                  dedup_cache_ttl: float | None = None):
         self._binary: str | None = None
+        self._no_feedback_source = False  # this CLI refused `feedback --source`
         self._plur_path = plur_path or os.environ.get("PLUR_PATH")
         self._dedup_cache_size = max(0, dedup_cache_size)
         # TTL resolution: explicit arg > PLUR_BRIDGE_DEDUP_TTL env > default.
@@ -676,14 +678,31 @@ class PlurBridge:
 
     def feedback(self, id: str | None = None, signal: str | None = None,
                  batch: list[tuple[str, str]] | None = None,
-                 hints: dict[str, Any] | None = None) -> dict:
+                 hints: dict[str, Any] | None = None, source: str | None = None) -> dict:
+        """Rate one memory, or several. ``source="auto"`` is for a rating nobody
+        gave by hand: it moves ranking, not commitment (#1421)."""
         if batch:
-            args = ["--batch", json.dumps([{"id": eid, "signal": sig} for eid, sig in batch])] + _hints(hints)
-            return self.call("feedback", args)
-        if not id or not signal:
+            args = ["--batch", json.dumps([{"id": eid, "signal": sig} for eid, sig in batch])]
+        elif id and signal:
+            # security audit 2026-11-06: feedback/promote do not honour "--", so flag-like values are refused
+            args = [_flag_value("id", id), _flag_value("signal", signal)]
+        else:
             raise PlurBridgeError("feedback() requires id and signal, or batch parameter")
-        # security audit 2026-11-06: feedback/promote do not honour "--", so flag-like values are refused
-        return self.call("feedback", [_flag_value("id", id), _flag_value("signal", signal)] + _hints(hints))
+        args += _hints(hints)
+        if source is None:
+            return self.call("feedback", args)
+        if self._no_feedback_source:
+            return _AUTO_RATING_SKIPPED.copy()
+        try:
+            return self.call("feedback", args + ["--source", _flag_value("source", source)])
+        except PlurBridgeError as e:
+            # A CLI from before 0.25.0 refuses the flag and records nothing.
+            # Without it the rating would count as given by hand, so it is dropped.
+            if "Unrecognised flag" not in str(e) or "--source" not in str(e):
+                raise
+            self._no_feedback_source = True
+            logger.warning("PLUR: automatic ratings are skipped: they need @plur-ai/cli 0.25.0 or later")
+            return _AUTO_RATING_SKIPPED.copy()
 
     def extensions_list(self) -> dict:
         return self.call("extensions", ["list"])

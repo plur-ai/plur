@@ -69,12 +69,13 @@ def _provider(bridge=None):
 def _set_pending(p: PlurMemoryProvider, engrams: list, session_key: str = "") -> None:
     """Helper: pre-populate the pending list for a session (as prefetch() would)."""
     with p._injected_lock:
-        p._pending_by_session[session_key] = list(engrams)
+        p._use_session(session_key).pending = list(engrams)
 
 
 def _get_pending(p: PlurMemoryProvider, session_key: str = "") -> list:
     with p._injected_lock:
-        return list(p._pending_by_session.get(session_key, []))
+        state = p._sessions.get(session_key)
+        return list(state.pending) if state else []
 
 
 # ---------------------------------------------------------------------------
@@ -445,7 +446,7 @@ class TestSyncTurn:
         p._agent_context = "primary"
         # trigger strategy-2 marker
         p.sync_turn("msg", "I learned:\n- use black for formatting")
-        assert p._learn_by_session.get("", 0) >= 1
+        assert p._sessions[""].learn_count >= 1
         assert bridge.learn.call_args.kwargs["claim_class"] == "inferred"
 
     def test_noop_when_standalone_hooks_active(self):
@@ -510,7 +511,7 @@ class TestOnSessionEnd:
         p = PlurMemoryProvider(bridge=bridge)
         p._session_id = "sess-001"
         p._platform = "cli"
-        p._learn_by_session["sess-001"] = 3
+        p._use_session("sess-001").learn_count = 3
         p.on_session_end([])
         bridge.capture.assert_called_once()
         args = bridge.capture.call_args
@@ -521,10 +522,10 @@ class TestOnSessionEnd:
         bridge = _mock_bridge()
         p = PlurMemoryProvider(bridge=bridge)
         p._session_id = "sess-001"
-        p._learn_by_session["sess-001"] = 5
+        p._use_session("sess-001").learn_count = 5
         p.on_session_end([])
         assert p._session_id == ""
-        assert p._learn_by_session.get("sess-001") is None
+        assert "sess-001" not in p._sessions
 
     def test_pending_list_cleared_on_session_end(self):
         bridge = _mock_bridge()
@@ -694,7 +695,7 @@ class TestEntryPointFactory:
 # ---------------------------------------------------------------------------
 
 class TestThreadSafety:
-    """Verify that _pending_by_session is safe under concurrent prefetch + sync_turn."""
+    """Verify that a session's pending list is safe under concurrent prefetch + sync_turn."""
 
     def test_concurrent_prefetch_and_sync(self):
         bridge = _mock_bridge(inject_result={
