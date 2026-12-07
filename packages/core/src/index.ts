@@ -166,7 +166,7 @@ export {
 // Shell arguments and `plur …` command lines: the one implementation. Also
 // published on its own as `@plur-ai/core/shell`. See shell.ts.
 export {
-    escapedText, isBareShellWord, isDefaultStore, isDisplaySafeText, plurCommand, scopeArg, shellArg, shellArgProblem, SCOPE_GRAMMAR,
+    escapedText, isDefaultStore, isDisplaySafeText, plurCommand, scopeArg, shellArg, shellArgProblem, SCOPE_GRAMMAR,
     type PlurCommandArg, type PlurCommandOptions, type ShellArgProblem, type ShellOptions
 } from './shell.js'
 export { generateGuardrails } from './guardrails.js'
@@ -196,25 +196,24 @@ export {
 } from './backup.js'
 export type { BackupEntry, BackupOutcome, StoreValidity } from './backup.js'
 export { planRestore, restoreBackup, type RestorePlan, type RestoreResult, restoreFolderRefusal, type ForgottenMemory, type RestoreOptions } from './restore.js'
-export { computeContentHash, legacyContentHash, sameContent, isHashable, normalizeStatement, HASH_NORMALIZER_VERSION } from './content-hash.js'
+export { computeContentHash, sameContent, isHashable, normalizeStatement } from './content-hash.js'
 export { buildBatchDedupPrompt, buildDedupPrompt, parseDedupResponse } from './dedup.js'
 export { bareEngramId, legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from './engrams.js'
 export { freshTailBoost } from './fresh-tail.js'
-export { resolveClock, type Clock, type ClockOption } from './clock.js'
+export { type Clock, type ClockOption } from './clock.js'
 export { withoutForgottenText, historyQuotes } from './history.js'
 export { appendHistory, appendHistoryStamped, attestStore, canonicalEventBytes, clearChainHeadMemCache, computeEventHash, computeQueryHash, countEngramsInStore, countInjectionEvents, emitCheckpoint, findLatestInjectionFor, generateEventId, generateInjectionId, hashEngramsFile, listHistoryMonths, readChainHead, readCoInjections, readHistory, readHistoryForEngram, sortKeysDeep, tailSeekLastHash, type CheckpointData, type CheckpointSigningOptions, type CoInjectionData, type CoInjectionEvent, type CoInjectionReadResult, type HistoryEvent, type InjectionEventCounts, type InjectionSource } from './history.js'
 export { assignLayer, formatLayer1, formatLayer2, formatLayer3, formatWithLayer, type InjectionLayer } from './inject.js'
 export { selectUnified, buildUnifiedPool, buildInjectionQuery, rankForInjection, packUnified, type RelevanceSignals, type RelevanceSignalName, type UnifiedConfig, type UnifiedResult } from './inject-unified.js'
 export { estimateTokens, pinnedShareRatio, pinnedHardCap, effectivePinnedPriority } from './inject.js'
 export { scanForInversions, type InversionSuspect } from './inversion-scan.js'
-export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, runMigrationsAsync, setSchemaVersion, type Migration, type MigrationResult, type StoreMigration } from './migrations/index.js'
+export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, setSchemaVersion, type Migration, type MigrationResult, type StoreMigration } from './migrations/index.js'
 export { resolveOperationTier, selectModel, selectModelForOperation, type LlmTierConfig, type ModelTier } from './model-routing.js'
 export {
     classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, flushAfterFailedSync, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict, type RemedyHost
 } from './outbox-health.js'
 import type { RemedyHost } from './outbox-health.js'
 export { orderBySupersedes } from './outbox-order.js'
-export { OUTBOX_FILE } from './outbox-store.js'
 export { dropProfileOf, generateProfile, getProfileForInjection, loadProfileCache, markProfileDirty, profileNeedsRegeneration, saveProfileCache, type ProfileCache } from './profile.js'
 export { computeReceipt } from './receipt.js'
 export type { Receipt, ReceiptInput, ReceiptTopEntry } from './receipt.js'
@@ -228,7 +227,7 @@ export type {
   WriteAdmission, WriteAdmitted, WriteChange, WriteChangeKind, WriteOperation, WritePolicy, WriteRefusalCode, WriteRefused, WriteRequest,
 } from './write-gate.js'
 export type { FindingKind, RecordFinding } from './secrets.js'
-export { buildSessionManifest, canonicalManifestBytes, computeRecordHash, computeRecordHashV1, RECORD_HASH_FIELDS, SESSION_MANIFEST_SCHEMA, SESSION_MANIFEST_SCHEMA_V1, verifySessionManifest, type ManifestCheck, type ManifestEntry, type ManifestRole, type ManifestVerification, type SessionManifest, type WormPutResult, type WormStore } from './session-manifest.js'
+export { buildSessionManifest, canonicalManifestBytes, computeRecordHash, RECORD_HASH_FIELDS, SESSION_MANIFEST_SCHEMA, verifySessionManifest, type ManifestCheck, type ManifestEntry, type ManifestRole, type ManifestVerification, type SessionManifest, type WormPutResult, type WormStore } from './session-manifest.js'
 export { resolveScopeTarget, ScopeConflictError, type ScopeTarget } from './store-resolver.js'
 export { authenticatedFetch, RemoteConfigurationError } from './store/authenticated-fetch.js'
 export { RemoteHttpError, TOKEN_ENV_UNSET_RE, tokenEnvUnsetDetail, TokenEnvUnsetError, tokenEnvUnsetFix, tokenEnvUnsetMessage } from './store/remote-store.js'
@@ -249,13 +248,13 @@ export type {
 } from './serve-rule.js'
 export { ForgetNeedsOwnerError, isForgetNeedsOwnerError } from './plur/forget-matching.js'
 export type { ForgetMatch, ForgetMatchingResult, SuppressionInfo } from './plur/forget-matching.js'
-export { hasRestrictedReaders, parseReaders, READERS_STAY_REASON, readersText } from './readers.js'
-export { asksForAdvice, extractUserFacts, USER_FACT_TAG, type ConversationTurn } from './user-facts.js'
-export { effectiveVisibility, isStoredPrivate, STORED_PRIVATE_REASON, type Visibility } from './visibility.js'
+export { hasRestrictedReaders, parseReaders } from './readers.js'
+export { extractUserFacts, type ConversationTurn } from './user-facts.js'
+export { effectiveVisibility, isStoredPrivate, type Visibility } from './visibility.js'
 export { detectPlurStorage, type PlurPaths } from './storage.js'
 export { pruneBackups, registerClaudeUserMcp, type RegisterClaudeUserMcpOptions, type RegisterClaudeUserMcpResult } from './claude-user-config.js'
 export {
-  loadConfig, readConfig, readConfigDocument, updateConfigFile, describeConfigIssue, storeEntryForDisk, tokenFromEnv,
+  loadConfig, readConfig, updateConfigFile, storeEntryForDisk, tokenFromEnv,
   ConfigUnreadableError, ConfigInvalidError,
   type ConfigIssue, type ConfigStatus, type ConfigReadResult, type ConfigDocument, type ConfigUpdate, type ConfigUpdateOptions,
 } from './config.js'
@@ -346,7 +345,7 @@ export { namedStore } from './plur/feedback-pin.js'
 export type { FeedbackOptions, StoreOption } from './plur/feedback-pin.js'
 export type { ForgetOptions } from './plur/forget-rescope.js'
 export type { KeywordRecallResult } from './plur/recall.js'
-export { EXTENSION_SLOT_KEY, rememberExtension, withExtensionSlot } from './extensions/slots.js'
+export { rememberExtension } from './extensions/slots.js'
 export { hashStoreFile, verifyChain, type BreakReason, type ChainBreak, type ChainFork, type ChainVerifyOutcome, type ChainVerifyResult, type SignatureResult, type SignatureVerdict, type VerifyChainOptions } from './verify-chain.js'
 /**
  * Owner-only protection: `writeConfigFile` is how config.yaml is
