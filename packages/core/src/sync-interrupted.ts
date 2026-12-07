@@ -1,194 +1,99 @@
 /**
- * A sync that was stopped half-way (Ctrl-C, a kill, a power cut). While it
- * takes over the remote's version it keeps a note in `.git`: the commit this
- * machine had. The next sync, or the next PLUR that opens the store for
- * writing, finds the note and puts the repository back to that commit. What was
- * saved in between is kept: it is in the work tree, in no commit, so it is
- * copied aside first and added again.
+ * What a sync of PLUR 0.24 or older left when it was stopped half-way. Those
+ * versions let git rewrite the live files: they committed, set the records that
+ * never leave this machine aside (`.git/plur-held.json`), and ran a rebase or
+ * a merge. This puts the files back as they were before that, where it is
+ * certain that nothing was saved to them since; otherwise it names the command.
  */
-import { createHash, randomUUID } from 'crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'fs'
 import yaml from 'js-yaml'
 import { join } from 'path'
 import { atomicWrite } from './atomic-write.js'
 import { BACKUP_DIR } from './backup.js'
-import { mergeHeldRecords, sameEngramContent } from './engrams.js'
-import { withLock } from './file-lock.js'
-import { logger } from './logger.js'
-import { readItems, type StoreItems } from './sync-loss.js'
-import { SIBLING_STRIP_FILES, _syncInternals as s } from './sync.js'
+import { engramStoreEntries, mergeHeldRecords, readHeldMergeRenames, readHeldRecovery, recordIdRenames, renameEngramIdRefs, sameEngramContent, SYNC_HELD_RENAME_REASON, writeHeldRecovery, type HeldFile, type IdRename } from './engrams.js'
+import { reattachExtensionSlots } from './extensions/slots.js'
+import { git, gitRaw, gitSafe, SIBLING_STRIP_FILES } from './sync.js'
 
-/** Tells this process from an older one that had the same pid. */
-const RUN = randomUUID()
-interface Note { pid: number; run?: string; head?: string; branch?: string; aside?: string; during?: string; wrote?: Record<string, string> }
-/** A function: this module and sync.ts import each other. */
-const files = (): string[] => ['engrams.yaml', ...SIBLING_STRIP_FILES]
+const read = (path: string): string | null => existsSync(path) ? readFileSync(path, 'utf8') : null
 
-const notePath = (root: string): string => join(root, '.git', 'plur-sync-running.json')
-const readNote = (root: string): Note | null => {
-  if (!existsSync(notePath(root))) return null
-  try { return JSON.parse(readFileSync(notePath(root), 'utf8')) as Note } catch { return { pid: 0 } }
-}
-export const hasInterruptedSync = (root: string): boolean => existsSync(notePath(root))
-const writeNote = (root: string, note: Note): void => atomicWrite(notePath(root), JSON.stringify(note), { mode: 0o600 })
-
-/** Run `fn` as the sync of `root`. An error ends a sync in order, so the note goes then too. */
-export function asRunningSync<T>(root: string, fn: () => T): T {
-  // The outermost call owns the note.
-  if (!existsSync(join(root, '.git')) || readNote(root)?.run === RUN) return fn()
-  writeNote(root, { pid: process.pid, run: RUN })
-  try { return fn() } finally { rmSync(notePath(root), { force: true }) }
+export function repairOldSync(root: string): void {
+  const dir = join(root, '.git')
+  const rebase = ['rebase-merge', 'rebase-apply'].map(d => join(dir, d)).find(existsSync)
+  const what = rebase ? 'rebase' : existsSync(join(dir, 'MERGE_HEAD')) ? 'merge' : null
+  if (what !== null) undo(root, what, rebase)
+  else if (gitSafe(['symbolic-ref', '-q', 'HEAD'], root) === null) {
+    throw new Error(`[plur] refusing to sync: the store's repository in ${root} is on no branch. Go back to yours first, for example: git -C ${JSON.stringify(root)} switch -`)
+  }
+  putHeldBack(root)
 }
 
-/** Run `fn`, which moves the repository from the commit it is on now to another one. */
-export function movingFrom<T>(root: string, fn: () => T): T {
-  const branch = s.gitSafe(['symbolic-ref', '--short', 'HEAD'], root)
-  if (branch === null) return fn()
-  writeNote(root, { pid: process.pid, run: RUN, head: s.git(['rev-parse', 'HEAD'], root), branch })
-  const out = fn()
-  writeNote(root, { pid: process.pid, run: RUN })
-  return out
+/** End an unfinished rebase or merge and put the store files back as they were committed before it. */
+function undo(root: string, what: 'rebase' | 'merge', state: string | undefined): void {
+  const refuse = (): Error => new Error(`[plur] refusing to sync: the store is unmerged: a git ${what} is under way in ${root}, and something may have been saved since it began.\n`
+    + `Copy engrams.yaml first, then undo it: git -C ${JSON.stringify(root)} ${what} --abort`)
+  const before = state ? read(join(state, 'orig-head'))?.trim() : git(['rev-parse', 'HEAD'], root)
+  const branch = state ? read(join(state, 'head-name'))?.trim() : git(['symbolic-ref', 'HEAD'], root)
+  if (!before || !branch?.startsWith('refs/heads/') || gitSafe(['log', '-1', '--format=%s', before], root)?.match(/^(plur sync|Initial PLUR)/) == null) throw refuse()
+  const files = ['engrams.yaml', ...SIBLING_STRIP_FILES]
+  const blob = (rev: string, file: string): string | null => {
+    const listed = git(['ls-tree', rev, '--', file], root)
+    return listed === '' ? null : gitRaw(['cat-file', 'blob', listed.split(/\s+/)[2]], root)
+  }
+  const revs = [before, 'HEAD', ...(state ? [read(join(state, 'onto'))?.trim()] : ['MERGE_HEAD'])].filter((r): r is string => !!r)
+  // Git's own work: a version of the file, the beginning of one (git was stopped while writing), or one with conflict markers.
+  for (const file of files) {
+    const now = read(join(root, file))
+    if (now === null || /^(<{7}|>{7}) /m.test(now) || revs.some(rev => blob(rev, file)?.startsWith(now))) continue
+    throw refuse()
+  }
+  const kept = join(root, BACKUP_DIR, `interrupted-sync-${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 17)}`)
+  mkdirSync(kept, { recursive: true, mode: 0o700 })
+  for (const file of files) if (existsSync(join(root, file))) copyFileSync(join(root, file), join(kept, file))
+  for (const file of files) {
+    const text = blob(before, file)
+    if (text !== null) atomicWrite(join(root, file), text)
+  }
+  // The fresh ids an unfinished merge gave out go with it.
+  const held = readHeldRecovery(root)
+  if (held) writeHeldRecovery(root, held, null)
+  git([what, '--quit'], root)
+  git(['symbolic-ref', 'HEAD', branch], root)
+  gitSafe(['reset', '--quiet'], root)
 }
 
-const hash = (text: string): string => createHash('sha256').update(text).digest('hex')
-
-/** Note what the sync itself is about to write to a store file: if it is still that after an interruption, nothing was saved to it since. */
-export function noteWrite(root: string, file: string, text: string): void {
-  const note = readNote(root)
-  if (note?.run === RUN && note.head) writeNote(root, { ...note, wrote: { ...note.wrote, [file]: hash(text) } })
-}
-
-const inProgress = (root: string): 'rebase' | 'merge' | null =>
-  existsSync(join(root, '.git', 'rebase-merge')) || existsSync(join(root, '.git', 'rebase-apply')) ? 'rebase'
-    : existsSync(join(root, '.git', 'MERGE_HEAD')) ? 'merge' : null
-
-/** A rebase or merge PLUR did not start, in the store's repository. */
-export function assertNothingInProgress(root: string): void {
-  const what = inProgress(root)
-  if (what === null) return
-  throw new Error(`[plur] refusing to sync: the store may be unmerged: a git ${what} is under way in ${root}, and PLUR has no record of starting it.\n`
-    + `To undo it: git -C ${JSON.stringify(root)} ${what} --abort\nThe files as they are now are lost with that; copy engrams.yaml first if you saved something since.`)
-}
-
-function alive(pid: number): boolean {
-  if (pid === process.pid || !(pid > 0)) return false
-  try { process.kill(pid, 0); return true } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM' }
-}
-
-/** Git's own lock files, left by a command that was killed. One still held by a git that outlived its sync is waited for. */
-function dropGitLocks(root: string, branch: string | undefined): void {
-  const until = Date.now() + 5_000
-  for (const name of ['index.lock', 'HEAD.lock', 'ORIG_HEAD.lock', 'config.lock', 'packed-refs.lock', ...(branch ? [`refs/heads/${branch}.lock`, `refs/remotes/origin/${branch}.lock`] : [])]) {
-    const path = join(root, '.git', name)
-    for (;;) {
-      let age: number
-      try { age = Date.now() - statSync(path).mtimeMs } catch { break }
-      if (age > 5_000 || Date.now() > until) { rmSync(path, { force: true }); break }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+/** Put the records an old sync had set aside back into the files. Every PLUR reader sees them meanwhile (engrams.ts). */
+function putHeldBack(root: string): void {
+  const files = readHeldRecovery(root)
+  if (!files) return
+  const merged = readHeldMergeRenames(root)
+  const renamed = new Map(merged.map(r => [r.from, r.to] as const))
+  const renames: IdRename[] = []
+  const waiting: HeldFile[] = []
+  // engrams.yaml first: its renames apply to the side records.
+  for (const f of [...files].sort((a, b) => Number(b.file === 'engrams.yaml') - Number(a.file === 'engrams.yaml'))) {
+    const path = join(root, f.file)
+    const now = read(path)
+    if (now === f.saved) continue
+    // Also when git was stopped while writing it: then it is the beginning of that version.
+    if (now === null || (renamed.size === 0 && f.staged.startsWith(now.trim()))) { atomicWrite(path, f.saved); continue }
+    const held = f.held.map(r => renameEngramIdRefs(r, renamed))
+    try {
+      if (f.file === 'engrams.yaml') {
+        engramStoreEntries(path, now, Buffer.byteLength(now))
+        const doc = yaml.load(now) as { engrams: unknown[] }
+        const rows = reattachExtensionSlots(doc.engrams, f.slots ?? {}, renamed)
+        const back = mergeHeldRecords(rows, held)
+        for (const r of back.renames) { renamed.set(r.from, r.to); renames.push(r) }
+        atomicWrite(path, yaml.dump({ ...doc, engrams: [...rows, ...back.held] }, { lineWidth: 120, noRefs: true, quotingType: '"' }))
+      } else {
+        const rows = yaml.load(now)
+        if (!Array.isArray(rows)) throw new Error('not a list')
+        atomicWrite(path, yaml.dump([...rows, ...held.filter(h => !rows.some(r => sameEngramContent(r, h)))], { lineWidth: 120, noRefs: true }))
+      }
+    } catch {
+      waiting.push(f)
     }
   }
-}
-
-const items = (root: string, rev: string | undefined): StoreItems => {
-  try { return rev ? readItems(join(root, 'engrams.yaml'), s.committedFile(root, rev, 'engrams.yaml')) : new Map() } catch { return new Map() }
-}
-const records = (text: string | null): unknown[] => {
-  try { const v = text === null ? [] : yaml.load(text); return Array.isArray(v) ? v : [] } catch { return [] }
-}
-const has = (list: readonly unknown[], r: unknown): boolean => list.some(x => sameEngramContent(x, r))
-
-/**
- * Undo an interrupted sync. The caller holds the store's locks. Returns a
- * function that adds what was saved since, to be called once the records the
- * sync had set aside are back; null when there was nothing to undo.
- */
-export function undoInterrupted(root: string): (() => void) | null {
-  const note = readNote(root)
-  if (note === null || (note.run === RUN && note.aside === undefined)) return null
-  dropGitLocks(root, note.branch)
-  const { head, branch } = note
-  if (!head || !branch) { rmSync(notePath(root), { force: true }); return null }
-  const on = s.gitSafe(['symbolic-ref', '--short', 'HEAD'], root)
-  const now = s.gitSafe(['rev-parse', 'HEAD'], root)
-  // It had finished moving.
-  if (note.aside === undefined && on === branch && now !== head && inProgress(root) === null && s.git(['diff', '--name-only', '--diff-filter=U'], root) === '') {
-    rmSync(notePath(root), { force: true })
-    return null
-  }
-  let { aside, during } = note
-  if (aside === undefined) {
-    aside = join(root, BACKUP_DIR, `interrupted-sync-${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 17)}`)
-    during = now ?? head
-    mkdirSync(aside, { recursive: true, mode: 0o700 })
-    for (const f of files()) if (existsSync(join(root, f))) copyFileSync(join(root, f), join(aside, f))
-    // From here on a second interruption starts from the copies.
-    writeNote(root, { ...note, aside, during })
-  }
-  const tip = s.gitSafe(['rev-parse', '-q', '--verify', `refs/remotes/origin/${branch}`], root) ?? undefined
-  s.gitSafe(['rebase', '--quit'], root)
-  s.gitSafe(['merge', '--quit'], root)
-  s.git(['update-ref', `refs/heads/${branch}`, head], root)
-  s.git(['symbolic-ref', 'HEAD', `refs/heads/${branch}`], root)
-  // Only the files sync carries: nothing else in the folder is git's to touch.
-  s.git(['read-tree', head], root)
-  const tracked = new Set(s.git(['ls-tree', '-r', '--name-only', head], root).split('\n'))
-  for (const f of files()) {
-    if (tracked.has(f)) s.git(['checkout-index', '-f', '--', f], root)
-    else rmSync(join(root, f), { force: true })
-  }
-  logger.info(`[plur] an interrupted sync in ${root} was undone; the files as it left them are in ${aside}`)
-  const copy = (f: string): string | null => {
-    const text = existsSync(join(aside!, f)) ? readFileSync(join(aside!, f), 'utf8') : null
-    return text !== null && note.wrote?.[f] === hash(text) ? null : text
-  }
-  return () => {
-    addSaved(root, copy('engrams.yaml'), [items(root, during), items(root, head), items(root, tip)])
-    for (const f of SIBLING_STRIP_FILES) {
-      const here = existsSync(join(root, f)) ? readFileSync(join(root, f), 'utf8') : null
-      const known = [...records(here), ...[during, head, tip].flatMap(rev => { try { return rev ? records(s.committedFile(root, rev, f)) : [] } catch { return [] } })]
-      const extra = records(copy(f)).filter(r => !has(known, r))
-      if (extra.length > 0) atomicWrite(join(root, f), yaml.dump([...records(here), ...extra], s.SIBLING_DUMP_OPTS))
-    }
-    rmSync(notePath(root), { force: true })
-  }
-}
-
-/** Put the rows of `saved` that no commit has into the store: a changed row is merged into it, a new one added. */
-function addSaved(root: string, saved: string | null, commits: StoreItems[]): void {
-  let rows: StoreItems
-  // Conflict markers: nothing can have been saved to such a file.
-  try { rows = readItems(join(root, 'engrams.yaml'), saved) } catch { return }
-  // A row the interrupted merge had given a fresh id is the one that is here under its own.
-  const renamed = (id: string, row: unknown): boolean => {
-    const old = /^(.+)-D[0-9a-f]{8}(?:-\d+)?$/.exec(id)?.[1]
-    return old !== undefined && commits.some(c => { const x = c.get(old); return x !== undefined && sameEngramContent({ ...(x.row() as object), id }, row) })
-  }
-  const changed = [...rows].filter(([id, item]) => !renamed(id, item.row()) && !commits.some(c => { const x = c.get(id); return x !== undefined && (x.text !== undefined && x.text === item.text || sameEngramContent(x.row(), item.row())) }))
-  if (changed.length === 0) return
-  const path = join(root, 'engrams.yaml')
-  const text = existsSync(path) ? readFileSync(path, 'utf8') : 'engrams: []\n'
-  const doc = yaml.load(text) as { engrams: unknown[] }
-  const at = new Map(doc.engrams.map((r, i) => [(r as { id?: unknown } | null)?.id, i] as const))
-  const fresh: unknown[] = []
-  for (const [id, item] of changed) {
-    const row = item.row()
-    const i = at.get(id)
-    const base = commits[0].get(id)?.row()
-    if (i === undefined || (base !== undefined && s.isOther(base, doc.engrams[i])) || (base === undefined && s.isOther(row, doc.engrams[i]))) fresh.push(row)
-    else doc.engrams[i] = s.mergeValue(base ?? doc.engrams[i], row, doc.engrams[i])
-  }
-  const { held } = mergeHeldRecords(doc.engrams, fresh)
-  atomicWrite(path, yaml.dump({ ...doc, engrams: [...doc.engrams, ...held] }, s.YAML_DUMP_OPTS))
-}
-
-/** On opening a store for writing: undo a sync that died. Does nothing while one runs, and leaves what fails to the next sync. */
-export function recoverOnOpen(root: string): void {
-  const note = readNote(root)
-  if (note === null || note.run === RUN || alive(note.pid)) return
-  const locked = (paths: string[], fn: () => void): void => paths.length === 0 ? fn() : withLock(join(root, paths[0]), () => locked(paths.slice(1), fn), { maxRetries: 3 })
-  try {
-    locked(['engrams.yaml', 'tensions.yaml', 'episodes.yaml', 'candidates.yaml'], () => s.recover(root))
-  } catch (err) {
-    logger.warning(`[plur] an interrupted sync in ${root} was not undone yet: ${(err as Error).message}. Run: plur sync`)
-  }
+  recordIdRenames(root, [...merged, ...renames], SYNC_HELD_RENAME_REASON, { store: join(root, 'engrams.yaml'), cause: 'sync-recovery' })
+  writeHeldRecovery(root, waiting)
 }

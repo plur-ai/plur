@@ -94,6 +94,16 @@ describe('a remote that already has history', () => {
     expect(read('b').find(e => e.id === FIFTY[0].id)?.status).toBe('retired')
   })
 
+  it('a side record here follows its memory to the fresh id, also when the remote has no such file', async () => {
+    const id = 'ENG-2026-1101-001'
+    machine('b', [row(id, { statement: 'Another memory of this machine', created_at: '2026-12-05T00:00:00.000Z' })])
+    fs.writeFileSync(at('b', 'episodes.yaml'), yaml.dump([{ id: 'EP-1', summary: `About ${id}`, timestamp: '2026-12-05T00:00:00.000Z' }]))
+    await open('b').sync(at('remote.git'), { join: true })
+    const mine = read('b').find((e: any) => e.statement === 'Another memory of this machine')!
+    expect(mine.id).not.toBe(id)
+    expect((yaml.load(fs.readFileSync(at('b', 'episodes.yaml'), 'utf8')) as any[])[0].summary).toBe(`About ${mine.id}`)
+  })
+
   it('refuses a remote that holds something else, or does not answer, and changes nothing', async () => {
     fs.mkdirSync(at('other')); git(['init', '-q', '-b', 'main'], at('other'))
     fs.writeFileSync(at('other', 'main.c'), 'int x;')
@@ -152,8 +162,8 @@ it.skipIf(win)('a join killed at any git command loses nothing, and running it a
 
 it.skipIf(win)('a write that lands during a sync is committed and pulled around, never reported as a conflict', () => {
   git(['clone', '-q', 'remote.git', 'b'])
-  for (const moment of ['fetch', 'rebase']) {
-    const n = moment === 'fetch' ? 1 : 2
+  for (const moment of ['ls-remote', 'commit-tree']) {
+    const n = moment === 'ls-remote' ? 1 : 2
     write('a', [...read('a'), row(`ENG-2026-1206-10${n}`)])
     process.env.PATH = savedPath
     sync(at('a'))

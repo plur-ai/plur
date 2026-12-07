@@ -1,8 +1,8 @@
-// A sync uses the one remote version it fetched and checked, undoes its own unfinished work, and takes links from a
-// shared repository only for memories that are in it.
+// A sync uses the one remote version it fetched and checked, commits only the store, and takes links from a shared
+// repository only for memories that are in it.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { execFileSync, spawnSync } from 'child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { execFileSync } from 'child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { delimiter, join } from 'path'
 import * as yaml from 'js-yaml'
@@ -71,7 +71,7 @@ describe.skipIf(win)('a remote that changes while a sync runs', () => {
       rmSync(at('moved'), { force: true })
       beforeGit(`if [ -s '${at('count')}' ]; then echo x >> '${at('count')}'; fi
 if [ $(wc -l < '${at('count')}') -eq ${n + 1} ] && [ ! -e '${at('moved')}' ]; then touch '${at('moved')}'; "$REAL" -C '${at('remote.git')}' update-ref refs/heads/main ${next}; fi
-if [ "$1" = fetch ] && [ ! -s '${at('count')}' ]; then echo x >> '${at('count')}'; fi`)
+if [ "$1" = ls-remote ] && [ ! -s '${at('count')}' ]; then echo x >> '${at('count')}'; fi`)
       let err: Error | null = null
       try { sync(at('b')) } catch (e) { err = e as Error }
       process.env.PATH = savedPath
@@ -79,7 +79,7 @@ if [ "$1" = fetch ] && [ ! -s '${at('count')}' ]; then echo x >> '${at('count')}
       reached++
       check(err, n)
     }
-    expect(reached).toBeGreaterThan(8)
+    expect(reached).toBeGreaterThan(5)
   }
   it.each([['nothing of its own', rows(8)], ['a save', [...rows(8), row(9)]], ['an edit of the same memory', [row(1, { domain: 'mine' }), ...rows(8).slice(1)]]])(
     'files outside the store do not arrive, with %s here', (_, mine) => {
@@ -121,56 +121,55 @@ it.each([['personal', 'sync:\n  remote_type: personal\n', false], ['nothing, aft
     await once()
   })
 
-describe.skipIf(win)('a sync that was interrupted', () => {
-  /** A sync of b in its own process, killed as it starts its `n`th git command; false when it had fewer. */
-  const child = (n: number, signal: string, after: boolean): boolean => {
-    rmSync(at('count'), { force: true }); rmSync(at('killed'), { force: true })
-    const kill = `touch '${at('killed')}'; kill -${signal} $PPID; exit 1`
-    beforeGit(`n=$(cat '${at('count')}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '${at('count')}'
-if [ $n -eq ${n} ]; then ${after ? `"$REAL" "$@" >/dev/null 2>&1; ` : ''}${kill}; fi`)
-    const script = at('run.mts')
-    writeFileSync(script, `import { Plur } from '${join(__dirname, '..', 'dist', 'index.js')}'\nconst p = new Plur({ path: process.argv[2], autoDiscover: false })\nawait p.sync()\np.close()\n`.replace(/: string/g, ''))
-    spawnSync(process.execPath, [script, at('b')], { encoding: 'utf8', env: process.env, cwd: base })
-    process.env.PATH = savedPath
-    return existsSync(at('killed'))
-  }
-  // Every third command each, so together every one.
-  it.each([['KILL', false, 1], ['KILL', true, 2], ['INT', true, 3]] as const)('%s at a git command (after it ran: %s, from command %i): the next save and sync work, and no memory is lost', async (signal, after, from) => {
-    twoMachines(rows(6))
-    git(['clone', '-q', 'remote.git', 'mate'])
-    const want = new Set(statements(rows(6)))
-    let k = 0
-    for (let n = from as number; ; n += 3) {
-      // Both sides changed the file, and one memory stays on this machine.
-      write('mate', [...(git(['pull', '-q'], at('mate')), read('mate')), row(1000 + ++k)]); commit('mate', 'm'); git(['push', '-q'], at('mate'))
-      write('b', [...read('b'), row(3000 + k), row(5000 + k, { scope: 'local' })])
-      for (const i of [1000, 3000, 5000]) want.add(`Fact ${i + k}`)
-      const killed = child(n, signal, after)
-      const plur = new Plur({ path: at('b'), autoDiscover: false })
-      const said = `Saved after interruption ${k} about topic ${k * 7919}`
-      await plur.learn(said, { scope: 'global' })
-      want.add(said)
-      const result = await plur.sync()
-      plur.close()
-      expect(result.push_error, `${n}`).toBeUndefined()
-      expect(result.message, `${n}`).not.toContain('NOT')
-      expect(statements(read('b')), `killed at ${n}`).toEqual([...want].sort())
-      expect(statements(onRemote()), `killed at ${n}`).toEqual([...want].filter(s => !/^Fact 5\d\d\d$/.test(s)).sort())
-      expect(git(['status', '--porcelain', '--untracked-files=no'], at('b')).replace(/^M?\s*M? engrams\.yaml$/m, '').trim()).toBe('')
-      if (!killed) break
-    }
-    expect(k).toBeGreaterThan(20)
-  }, 600_000)
+describe('what a sync commits and says', () => {
+  it('a file someone staged in the store\'s repository is not committed, in the first sync or later', () => {
+    const files = () => git(['ls-tree', '-r', '--name-only', 'main'], at('remote.git')).split('\n').sort()
+    git(['init', '-q', '--bare', '-b', 'main', 'remote.git'])
+    mkdirSync(at('a')); git(['init', '-q'], at('a'))
+    const stage = (name: string) => { writeFileSync(at('a', name), 'private'); git(['add', '-f', name], at('a')) }
+    write('a', rows(2)); stage('notes.txt'); stage('secrets.yaml')
+    sync(at('a'), at('remote.git'))
+    expect(files()).toEqual(['.gitignore', 'engrams.yaml'])
+    write('a', rows(3)); stage('notes.txt'); mkdirSync(at('a', 'history')); stage('history/x.jsonl')
+    sync(at('a'))
+    expect(files()).toEqual(['.gitignore', 'engrams.yaml'])
+    expect(onRemote()).toHaveLength(3)
+    expect(existsSync(at('a', 'notes.txt'))).toBe(true)
+  })
 
-  it('work of another program in the repository is not undone: the message names the command', () => {
+  it('the same key added on both machines, at two places of one row, leaves a readable store', () => {
+    const wide = row(1, { a1: 1, a2: 2, a3: 3, a4: 4, a5: 5, a6: 6, a7: 7, a8: 8 })
+    twoMachines([wide, ...rows(3).slice(1)])
+    const { id, ...rest } = wide
+    write('a', [{ id, domain: 'ops', ...rest }, ...rows(3).slice(1)])
+    write('b', [{ ...wide, domain: 'dev' }, ...rows(3).slice(1)])
+    sync(at('a')); sync(at('b')); sync(at('a'))
+    expect(read('a')).toEqual(read('b'))
+    expect(['ops', 'dev']).toContain(read('a')[0].domain)
+  })
+
+  it('a remote that does not answer is not "in sync"', () => {
     twoMachines(rows(3))
-    git(['clone', '-q', 'remote.git', 'mate'])
-    write('mate', [row(1, { domain: 'a' }), ...rows(3).slice(1)]); commit('mate', 'm'); git(['push', '-q'], at('mate'))
-    write('b', [row(1, { domain: 'b' }), ...rows(3).slice(1)]); git(['commit', '-qam', 'mine'], at('b'))
-    expect(() => git(['pull', '--rebase', '-q'], at('b'))).toThrow()
-    expect(() => sync(at('b'))).toThrow(/git -C .* rebase --abort/)
-    git(['rebase', '--abort'], at('b'))
-    sync(at('b'))
+    renameSync(at('remote.git'), at('away.git'))
+    const r = sync(at('a'))
+    expect(r.message).toMatch(/could not be reached/)
+    expect(r.action).not.toBe('up-to-date')
+    expect(r.fetch_error).toBeTruthy()
+    renameSync(at('away.git'), at('remote.git'))
+    expect(sync(at('a'))).toMatchObject({ action: 'up-to-date', message: 'Already in sync.' })
+  })
+
+  it('a store file or the packs folder that went missing is put back, not removed elsewhere', () => {
+    twoMachines(rows(3))
+    writeFileSync(at('a', 'episodes.yaml'), yaml.dump([{ id: 'EP-1', summary: 'x' }]))
+    mkdirSync(at('a', 'packs', 'p'), { recursive: true }); writeFileSync(at('a', 'packs', 'p', 'SKILL.md'), 'x')
+    sync(at('a'))
+    rmSync(at('a', 'episodes.yaml')); rmSync(at('a', 'packs'), { recursive: true })
+    sync(at('b')); write('b', [...read('b'), row(9)]); sync(at('b'))
+    expect(sync(at('a')).message).not.toContain('NOT')
+    expect(existsSync(at('a', 'episodes.yaml')) && existsSync(at('a', 'packs', 'p', 'SKILL.md'))).toBe(true)
+    expect(read('a')).toHaveLength(4)
+    expect(git(['ls-tree', '-r', '--name-only', 'main'], at('remote.git'))).toContain('episodes.yaml')
   })
 })
 

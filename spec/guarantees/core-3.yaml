@@ -1098,72 +1098,6 @@ anchors:
       - SYN-1
       - SYN-4
       - SYN-6
-  packages/core/src/sync.ts#assertIncomingAllowlisted:
-    kind: guarantee
-    rule: >-
-      A pull is refused when the incoming commits add or change anything but allowlisted regular files, so a pushed
-      config, trust or key file never lands locally.
-    tests:
-      - >-
-        packages/core/test/sync-pull-allowlist.test.ts::a pushed config.yaml / trust.yaml / keys file never lands
-        locally
-      - packages/core/test/sync-pull-allowlist.test.ts::an ordinary store change from a teammate still pulls
-  packages/core/src/sync.ts#assertNoUnmergedStoreFiles:
-    kind: guarantee
-    rule: sync refuses to stage while a store file is unmerged, so conflict markers are never committed and pushed
-    tests:
-      - packages/core/test/sync-corrupt-push-guard.test.ts::refuses to stage an unmerged store file
-  packages/core/src/sync.ts#diff:
-    kind: guarantee
-    rule: when only withheld content changed, sync makes no commit, so it cannot loop forever
-    tests:
-      - >-
-        packages/core/test/sync.test.ts::does not create empty commits when only local engrams change (no infinite-dirty
-        trap)
-  packages/core/src/sync.ts#waiting:
-    kind: guarantee
-    rule: records held by an unfinished sync are put back before anything else reads or commits the store
-    lean:
-      - PlurSpec/Persistence.lean:recover_no_loss
-    tests:
-      - >-
-        packages/core/test/formal-audit-persist-sync-crash.test.ts::mid-pull: the store still holds all 5 local engrams,
-        and the next sync restores them
-  packages/core/src/sync.ts#holdWithheld:
-    kind: guarantee
-    rule: withheld records never reach a commit, and a sync killed at any step loses none of them
-    lean:
-      - PlurSpec/Persistence.lean:crash_safe
-      - PlurSpec/Persistence.lean:r2_no_leak
-    tests:
-      - >-
-        packages/core/test/formal-audit-persist-sync-crash.test.ts::mid-pull: the store still holds all 5 local engrams,
-        and the next sync restores them
-  packages/core/src/sync.ts#list:
-    kind: guarantee
-    rule: sync refuses to strip, commit or push a store file the loader would refuse
-    lean:
-      - PlurSpec/R2Persist.lean:readers_agree
-    tests:
-      - packages/core/test/formal-r2-persist-shape.test.ts::sync refuses a bare top-level array too, and commits nothing
-    promises:
-      - SYN-3
-  packages/core/src/sync.ts#mergeResult:
-    kind: note
-    why: >-
-      explains git behaviour (newer git refuses divergent pulls; offline appends always conflict) that the merge flags
-      work around
-  packages/core/src/sync.ts#mergeStoreRecords:
-    kind: guarantee
-    rule: >-
-      merging store files keeps both devices' offline saves, corrections and forgets, or aborts and leaves the local
-      store as it was
-    tests:
-      - >-
-        packages/core/test/sync-two-devices-offline.test.ts::keeps both sides, keeps the forget, keeps the correction
-        link, and persists it
-    promises:
-      - SYN-5
   packages/core/src/sync.ts#PACK_ALLOW_NAMES:
     kind: guarantee
     rule: only allowlisted pack files are ever synced, so a secret file inside a pack never reaches the sync repository
@@ -1171,27 +1105,6 @@ anchors:
       - packages/core/test/sync.test.ts::never commits a secret nested inside a pack dir (#387 review)
     promises:
       - SYN-2
-  packages/core/src/sync.ts#packStorePaths:
-    kind: guarantee
-    rule: only the allowlisted pack files are staged, and staging never fails on a pattern that matches nothing
-    tests:
-      - packages/core/test/sync.test.ts::never commits a secret nested inside a pack dir (#387 review)
-      - "packages/core/test/sync.test.ts::guard: sibling store files inside a pack dir are never staged"
-  packages/core/src/sync.ts#present:
-    kind: guarantee
-    rule: pack files are staged one allowlisted file at a time, never as a whole force-added directory
-    tests:
-      - packages/core/test/sync.test.ts::never commits a secret nested inside a pack dir (#387 review)
-  packages/core/src/sync.ts#pullRebaseClean:
-    kind: guarantee
-    rule: machine-local memories never reach the remote while resolving a pull, and the remote changes are actually pulled
-    tests:
-      - >-
-        packages/core/test/formal-persistence-sync.test.ts::with a scope:local engram and a local commit: rebases,
-        pushes, keeps the local engram
-      - >-
-        packages/core/test/formal-audit-sync-merge-fallback.test.ts::pulls the remote change when the rebase conflicts
-        but a merge is clean
   packages/core/src/sync.ts#pushKeep:
     kind: guarantee
     rule: a queued remote-only save is never committed or pushed by sync, whatever the remote
@@ -1199,55 +1112,6 @@ anchors:
       - >-
         packages/core/test/remote-only-derived-copies.test.ts::git sync never commits a queued remote-only save
         (personal and shared)
-  packages/core/src/sync.ts#readEngramList:
-    kind: guarantee
-    rule: an unparseable store file makes sync throw; it is never treated as absent and pushed unstripped
-    tests:
-      - packages/core/test/sync-corrupt-push-guard.test.ts::throws rather than committing a conflict-marked engrams.yaml
-    promises:
-      - SYN-3
-  packages/core/src/sync.ts#recordPulledCount:
-    kind: guarantee
-    rule: >-
-      a pull that shrank the store does not make the next daily backup refuse as shrunk, and only a loadable file is
-      counted
-    lean:
-      - PlurSpec/R2Persist.lean:pull_then_snap
-      - PlurSpec/R2Persist.lean:ext_still_refused
-    tests:
-      - >-
-        packages/core/test/formal-r2-persist-followups.test.ts::the next daily backup after a pulled 50% shrink is
-        taken, not refused
-  packages/core/src/sync.ts#recoverHeld:
-    kind: guarantee
-    rule: the recovery file is deleted only once every held record is back in the store
-    lean:
-      - PlurSpec/Persistence.lean:recover_no_loss
-    tests:
-      - >-
-        packages/core/test/formal-audit-persist-sync-crash.test.ts::a pulled engrams.yaml the loader refuses is kept as
-        pulled (no revert pushed); the held records wait in the recovery file and come back once it is fixed
-  packages/core/src/sync.ts#renameLocalClashes:
-    kind: guarantee
-    rule: >-
-      when both devices added different engrams under one id, both are kept and the local one takes a fresh id with
-      every local reference following it
-    lean:
-      - PlurSpec/Persistence.lean:r2_rekey_no_loss
-    tests:
-      - >-
-        packages/core/test/sync-two-devices-offline.test.ts::every local reference follows the rename, and withheld
-        content stays off the remote
-  packages/core/src/sync.ts#restoreWithheld:
-    kind: guarantee
-    rule: "held local records are never lost on pull: a same-id clash re-ids the local record and both stay reachable"
-    lean:
-      - PlurSpec/R2Persist.lean:restore_both_reachable
-      - PlurSpec/R2Persist.lean:local_ref_follows
-    tests:
-      - >-
-        packages/core/test/formal-r2-apply-persist-sync-collision.test.ts::both records survive under distinct ids; the
-        pulled one keeps the id
   packages/core/src/sync.ts#SECRET_PATHS:
     kind: guarantee
     rule: secret-bearing files are never tracked by sync, and one an older client committed is untracked on the next sync
@@ -1258,47 +1122,6 @@ anchors:
         sync (#392)
     promises:
       - SYN-2
-  packages/core/src/sync.ts#SIBLING_DUMP_OPTS:
-    kind: guarantee
-    rule: >-
-      a stripped side-record file is written byte-identically each time, so an unchanged store never produces a new
-      commit
-    tests:
-      - >-
-        packages/core/test/sync.test.ts::shared: no new commit when only a stripped sibling record changes
-        (deterministic blob, #396 property)
-  packages/core/src/sync.ts#stageBlob:
-    kind: guarantee
-    rule: the commit never contains withheld content while the working tree keeps all of it
-    tests:
-      - packages/core/test/sync.test.ts::strips scope:local engrams from the committed (remote) engrams.yaml
-      - packages/core/test/sync.test.ts::keeps scope:local engrams in the local working tree (no data loss)
-  packages/core/src/sync.ts#stageStoreFiles:
-    kind: guarantee
-    rule: config and secret files are never staged, and force-adding store files does not disable the user's global excludes
-    tests:
-      - packages/core/test/sync.test.ts::never commits config.yaml even when it holds a Bearer token
-      - packages/core/test/sync.test.ts::does not neutralize the user global excludes with /dev/null (#384)
-    promises:
-      - SYN-2
-  packages/core/src/sync.ts#stageStrippedSiblings:
-    kind: guarantee
-    rule: a side record naming a memory withheld from the remote is withheld too, on personal remotes as well
-    tests:
-      - >-
-        packages/core/test/sync-personal-private.test.ts::side records naming a machine-local memory are stripped from
-        every file; records about mirrored memories still go
-    promises:
-      - SYN-6
-  packages/core/src/sync.ts#standingReview:
-    kind: guarantee
-    rule: >-
-      merging two copies of a review keeps the furthest-along state, so a resolution or dismissal is never reopened, and
-      both devices get the same answer
-    tests:
-      - >-
-        packages/core/test/sync-two-devices-offline.test.ts::one record per pair survives and keeps the most advanced
-        state
   packages/core/src/sync.ts#storeFileMode:
     kind: guarantee
     rule: Files derived from a store take that store file's permission mode.
@@ -1873,37 +1696,96 @@ anchors:
     tests:
       - "packages/core/test/write-gate.test.ts::refuses a credential in the statement or in any other field, and names the field"
       - "packages/core/test/write-gate.test.ts::the size limit counts UTF-8 bytes after normalising: 4,096 is stored, 4,097 is refused"
-  packages/core/src/sync.ts#assertNoUnrecordedLoss:
+  packages/core/src/sync.ts#assertOnlyStoreFiles:
     kind: guarantee
     rule: >-
-      A sync that would remove more than a tenth of a side's memories without a record that they were forgotten is
-      refused, with nothing written and nothing pushed.
+      A pull is refused when the incoming commits add or change anything but allowlisted regular files, so a pushed
+      config, trust or key file never lands locally.
     tests:
-      - packages/core/test/sync-large-store.test.ts::a store another machine emptied is not taken over, with or without changes of one's own
-      - packages/core/test/sync-large-store.test.ts::forgotten memories compacted away on another machine are still removed here
-  packages/core/src/sync.ts#assertPushKeepsStore:
+      - >-
+        packages/core/test/sync-pull-allowlist.test.ts::a pushed config.yaml / trust.yaml / keys file never lands
+        locally
+      - packages/core/test/sync-pull-allowlist.test.ts::an ordinary store change from a teammate still pulls
+  packages/core/src/sync.ts#parseFile:
+    kind: guarantee
+    rule: sync refuses to strip, commit or push a store file the loader would refuse
+    lean:
+      - PlurSpec/R2Persist.lean:readers_agree
+    tests:
+      - packages/core/test/formal-r2-persist-shape.test.ts::sync refuses a bare top-level array too, and commits nothing
+    promises:
+      - SYN-3
+  packages/core/src/sync-merge.ts#standingReview:
     kind: guarantee
     rule: >-
-      A machine whose store lost more than a tenth of the memories it last shared with the remote, with no record that
-      they were forgotten, does not push.
+      merging two copies of a review keeps the furthest-along state, so a resolution or dismissal is never reopened, and
+      both devices get the same answer
     tests:
-      - packages/core/test/sync-gaps.test.ts::an emptied or missing store is not pushed, also when it was committed before
-  packages/core/src/sync.ts#runSync:
+      - >-
+        packages/core/test/sync-two-devices-offline.test.ts::one record per pair survives and keeps the most advanced
+        state
+  packages/core/src/sync-store.ts#(module):
     kind: guarantee
     rule: >-
-      A write that lands while a sync runs is committed and the pull is tried again; it is not reported as a conflict.
-      A store is not pushed over a remote that holds another history.
+      A sync keeps both devices' saves, corrections and forgets. Different memories under one id are both kept, and
+      every local reference follows the one that gets a fresh id. What is withheld from the remote stays in the live
+      file and out of every commit. A row leaves a shared repository through a forget or its author only.
+    lean:
+      - PlurSpec/Persistence.lean:crash_safe
+      - PlurSpec/Persistence.lean:r2_no_leak
+      - PlurSpec/Persistence.lean:r2_rekey_no_loss
+      - PlurSpec/R2Persist.lean:restore_both_reachable
+      - PlurSpec/R2Persist.lean:local_ref_follows
     tests:
+      - >-
+        packages/core/test/sync-two-devices-offline.test.ts::keeps both sides, keeps the forget, keeps the correction
+        link, and persists it
+      - >-
+        packages/core/test/sync-two-devices-offline.test.ts::every local reference follows the rename, and withheld
+        content stays off the remote
+      - >-
+        packages/core/test/sync-personal-private.test.ts::side records naming a machine-local memory are stripped from
+        every file; records about mirrored memories still go
+      - "packages/core/test/sync-steps.test.ts::leaves whole files, and the next save and sync have everything"
+      - packages/core/test/sync-steps.test.ts::memories are removed or taken over
+    promises:
+      - SYN-5
+      - SYN-6
+  packages/core/src/sync-interrupted.ts#(module):
+    kind: guarantee
+    rule: >-
+      Records an older version's unfinished sync had set aside are put back before a sync reads the store, and its
+      unfinished rebase or merge is ended only when nothing can have been saved since.
+    lean:
+      - PlurSpec/Persistence.lean:recover_no_loss
+    tests:
+      - packages/core/test/sync-steps.test.ts::the records it set aside are read meanwhile, and the next sync puts them back
+      - packages/core/test/sync-steps.test.ts::a write before that sync keeps them once
+  packages/core/src/sync.ts#sync:
+    kind: guarantee
+    rule: >-
+      A sync refuses a store or a remote it cannot read, a remote with another history, and a removal of more than a
+      tenth of the memories that nothing records, and leaves everything as it was. It pushes the commit it checked,
+      unforced, and starts again when the remote or the files changed meanwhile.
+    lean:
+      - PlurSpec/R2Persist.lean:pull_then_snap
+      - PlurSpec/R2Persist.lean:ext_still_refused
+    tests:
+      - packages/core/test/sync-corrupt-push-guard.test.ts::throws rather than committing a conflict-marked engrams.yaml
+      - packages/core/test/sync-steps.test.ts::an unreadable store on the remote is refused, not taken over
       - packages/core/test/sync-join.test.ts::a write that lands during a sync is committed and pulled around, never reported as a conflict
       - packages/core/test/sync-join.test.ts::is not pushed over by a new machine, which is left as it was
       - packages/core/test/sync-join.test.ts::a join killed at any git command loses nothing, and running it again finishes it
-  packages/core/src/sync.ts#ownFiles:
-    kind: guarantee
-    rule: A pull that changes a file outside the engram store is refused, and the files are put back.
-    tests:
+      - packages/core/test/sync-large-store.test.ts::a store another machine emptied is not taken over, with or without changes of one's own
+      - packages/core/test/sync-large-store.test.ts::forgotten memories compacted away on another machine are still removed here
+      - packages/core/test/sync-gaps.test.ts::an emptied or missing store is not pushed, also when it was committed before
       - packages/core/test/sync-pinned.test.ts::files outside the store do not arrive, with %s here
-  packages/core/src/sync.ts#push:
-    kind: guarantee
-    rule: A sync pushes the commit it checked, unforced; when the remote moved on it fetches, checks and merges again.
-    tests:
       - packages/core/test/sync-pinned.test.ts::a save pushed meanwhile is fetched, checked and merged, and the push is made again
+      - >-
+        packages/core/test/formal-r2-persist-followups.test.ts::the next daily backup after a pulled 50% shrink is
+        taken, not refused
+      - >-
+        packages/core/test/sync.test.ts::does not create empty commits when only local engrams change (no infinite-dirty
+        trap)
+    promises:
+      - SYN-3

@@ -53,13 +53,16 @@ it.skipIf(win)('a git read that fails stops the sync: nothing is written, nothin
   const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
   mkdirSync(at('bin'))
   let n = 0
-  for (const what of ['HEAD:', 'MERGE_HEAD:', ':engrams.yaml']) {
+  // The last common version, and the remote's.
+  for (const what of ['merge-base', 'main']) {
     n++
     write('a', [...read('a').map(id => row(id)), row(`ENG-2026-1203-00${n}`)])
     sync(at('a'))
     write('b', [...read('b').filter(id => id !== 'ENG-2026-1203-900').map(id => row(id)), row(`ENG-2026-1204-00${n}`), row('ENG-2026-1203-900', { scope: 'local' })])
     const before = { b: read('b'), remote: git(['rev-parse', 'main'], at('remote.git')) }
-    writeFileSync(at('bin', 'git'), `#!/bin/sh\nif [ "$1" = show ]; then case "$2" in ${what}*) exit 128;; esac; fi\nexec '${real}' "$@"\n`)
+    git(['fetch', '-q'], at('b'))
+    const blob = git(['rev-parse', `${what === 'main' ? 'origin/main' : git(['merge-base', 'HEAD', 'origin/main'], at('b'))}:engrams.yaml`], at('b'))
+    writeFileSync(at('bin', 'git'), `#!/bin/sh\nif [ "$1 $3" = 'cat-file ${blob}' ]; then exit 128; fi\nexec '${real}' "$@"\n`)
     chmodSync(at('bin', 'git'), 0o755)
     process.env.PATH = [at('bin'), savedPath].join(delimiter)
     expect(() => sync(at('b')), what).toThrow('git could not read engrams.yaml')

@@ -194,6 +194,7 @@ it('a refused reconnect leaves no remote behind', () => {
   twoMachines(rows(8))
   git(['remote', 'remove', 'origin'], at('a'))
   write('a', rows(1))
+  expect(sync(at('a')).action).toBe('committed')
   expect(() => sync(at('a'), at('remote.git'))).toThrow(/the push would remove 7 of 8/)
   expect(git(['remote'], at('a'))).toBe('')
   write('a', rows(9))

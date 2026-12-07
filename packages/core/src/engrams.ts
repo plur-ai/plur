@@ -267,8 +267,6 @@ export interface HeldFile {
   staged: string
   /** Records present in the working tree but never committed. */
   held: unknown[]
-  /** Rows committed in the remote's version, as they are here: with marks of this machine's own (a `shared` remote). */
-  own?: unknown[]
   /** Extension slots of records that are committed without them (a `shared` remote), by engram id. */
   slots?: Record<string, Record<string, unknown>>
 }
@@ -412,7 +410,7 @@ export function mergeHeldRecords(current: readonly unknown[], held: readonly unk
 }
 
 /** Held engrams.yaml records for the store at `filePath`, or null (not a synced root / nothing held / unreadable). */
-function heldEngramsFor(filePath: string): { held: unknown[]; own: unknown[]; slots: NonNullable<HeldFile['slots']>; renames: ReadonlyMap<string, string> } | null {
+function heldEngramsFor(filePath: string): { held: unknown[]; slots: NonNullable<HeldFile['slots']>; renames: ReadonlyMap<string, string> } | null {
   if (path.basename(filePath) !== 'engrams.yaml') return null
   const root = path.dirname(path.resolve(filePath))
   if (!fs.existsSync(heldRecoveryPath(root))) return null
@@ -421,7 +419,7 @@ function heldEngramsFor(filePath: string): { held: unknown[]; own: unknown[]; sl
     if (!file) return null
     // A concluded merge renamed committed engrams: held references follow.
     const renames = new Map(readHeldMergeRenames(root).map(r => [r.from, r.to] as const))
-    return { held: renames.size > 0 ? file.held.map(r => renameEngramIdRefs(r, renames)) : file.held, own: file.own ?? [], slots: file.slots ?? {}, renames }
+    return { held: renames.size > 0 ? file.held.map(r => renameEngramIdRefs(r, renames)) : file.held, slots: file.slots ?? {}, renames }
   } catch (err) {
     logger.warning(`${(err as Error).message}`)
     return null
@@ -586,8 +584,6 @@ export function loadEngrams(filePath: string): Engram[] {
   let heldRenames: IdRename[] = []
   heldMergedPaths.delete(key)
   if (held) {
-    const own = new Map(held.own.map(r => [(r as { id?: unknown }).id, r] as const))
-    if (own.size > 0) entries = entries.map(e => own.get((e as { id?: unknown } | null)?.id) ?? e)
     entries = reattachExtensionSlots(entries, held.slots, held.renames) as typeof entries
     const merged = mergeHeldRecords(entries, held.held)
     if (merged.held.length > 0) entries = [...entries, ...merged.held]

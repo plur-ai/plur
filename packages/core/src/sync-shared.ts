@@ -20,8 +20,8 @@ export function knownAuthor(row: unknown): string | undefined {
   return typeof by === 'string' && by !== '' && by !== ATTRIBUTION_UNIDENTIFIED ? by : undefined
 }
 
-/** Did this machine's user write a memory? Its author is the configured identity, or this machine's history has the save. */
-export function authorCheck(root: string): (row: unknown) => boolean {
+/** `mine`: did this machine's user write a memory? Its author is the configured identity, or `savedHere`: this machine's history has the save. */
+export function authorCheck(root: string): { mine(row: unknown): boolean; savedHere(row: unknown): boolean } {
   let me: string | undefined
   try { me = (readConfig(join(root, 'config.yaml')).config as { provenance?: { identity?: string } }).provenance?.identity?.trim() || undefined } catch { me = undefined }
   let saved: Set<string> | undefined
@@ -36,12 +36,12 @@ export function authorCheck(root: string): (row: unknown) => boolean {
     }
     return out
   }
-  return row => {
-    const r = row as Row
-    if (me !== undefined && knownAuthor(row) === me) return true
+  const savedHere = (row: unknown): boolean => {
+    const r = row as Row | undefined
     // With the time: a teammate's memory can have an id this machine also gave out.
-    return typeof r.created_at === 'string' && (saved ??= saves()).has(`${String(r.id)} ${r.created_at}`)
+    return typeof r?.created_at === 'string' && (saved ??= saves()).has(`${String(r.id)} ${r.created_at}`)
   }
+  return { savedHere, mine: row => (me !== undefined && knownAuthor(row) === me) || savedHere(row) }
 }
 
 const LINKS = ['supersedes', 'superseded_by'] as const
@@ -73,7 +73,8 @@ export function withLinksInside(row: unknown, ids: ReadonlySet<unknown>): unknow
 export function asReceived(row: unknown, prior: unknown, ids: ReadonlySet<unknown>): unknown {
   const r = row as Row | null
   const p = prior as Row | undefined
-  if (r === null || typeof r !== 'object' || r.status === 'retired') return row
+  if (r === null || typeof r !== 'object') return row
+  if (r.status === 'retired') return p === undefined ? undefined : row
   if (p === undefined && !isSharedScope(String(r.scope ?? ''))) return undefined
   const out: Row = { ...r }
   if (out.readers !== undefined) delete out.readers
