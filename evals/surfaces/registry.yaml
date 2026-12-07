@@ -273,6 +273,46 @@ items:
     what: "Apply labels a model proposed for memories."
     adapter: todo
     promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.forgetMatching:
+    kind: write
+    what: "Retire every memory that carries a value, and refuse that value in later saves; the dry run lists the matches."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.learnUserFacts:
+    kind: write
+    what: "Save the facts about the user a model finds in a conversation (only when the owner turned it on)."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.releaseHeldDraft:
+    kind: write
+    what: "The owner approves a draft an extension held; one in a team scope is sent to the team."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.dismissRemoval:
+    kind: write
+    what: "The owner drops a waiting removal of a team-server copy; recorded in history, nothing is sent."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.callExtension:
+    kind: write
+    what: "Ask an extension to do one of its operations; it can read memories and save drafts."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.runExtensionJobs:
+    kind: write
+    what: "Run the jobs extensions declare; they can read memories and save drafts."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.endExtensionSession:
+    kind: write
+    what: "Tell extensions a session ended and save what they propose as drafts."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.purgeExtensionSlots:
+    kind: write
+    what: "Remove one extension's data from every memory of the primary store."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
 
   # ---- The Plur class (packages/core/src): public methods and getters: read ----
   plur.sessionManifest:
@@ -440,6 +480,36 @@ items:
   plur.pinFitReport:
     kind: read
     what: "The pinned memories against their share of the budget."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.rowForChange:
+    kind: read
+    what: "The stored row an id names, whatever its status, for code about to change it."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.findForChange:
+    kind: read
+    what: "Local memories matching a query, for code about to change or remove one."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.withoutWithheld:
+    kind: read
+    what: "The rows of a list or a lookup that extensions let an agent see."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.heldDrafts:
+    kind: read
+    what: "The drafts extensions hold for the owner."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.tensionsForDisplay:
+    kind: read
+    what: "Contradiction records with the text of a forgotten side left out."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.pendingRemoval:
+    kind: read
+    what: "A removal waiting for the owner, with the text of the rows as the team server has it."
     adapter: todo
     promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
 
@@ -614,7 +684,6 @@ items:
   plur.suppressedTensionPairKeys: {kind: other, what: "Pairs a contradiction scan must skip."}
   plur.hasUnresolvedTension: {kind: other, what: "Whether a memory is part of an open contradiction."}
   plur.getTensionsConfig: {kind: other, what: "Contradiction scan settings."}
-  plur.statConfigMtime: {kind: other, what: "When config.yaml last changed."}
   plur.ignoredDuplicateStores: {kind: other, what: "Store entries in config that are ignored as duplicates."}
   plur.removeDuplicatePrimaryStores: {kind: other, what: "Remove config entries that name the primary file."}
   plur.reloadConfigIfChanged: {kind: other, what: "Reload config.yaml if it changed."}
@@ -662,6 +731,27 @@ items:
   plur.reinforcementOf: {kind: other, what: "Whether a save was an exact repeat that reinforced an existing memory."}
   plur.setDefaultActor: {kind: other, what: "Set who this instance writes for by default."}
   plur.pinPolicyFor: {kind: other, what: "Whether a caller may pin."}
+  plur.extensions: {kind: other, what: "Getter: the same calls as callExtension, describeExtensions and extensionChecks."}
+  plur.describeExtensions: {kind: other, what: "The operations and jobs running extensions offer."}
+  plur.extensionChecks: {kind: other, what: "Run the checks extensions declare, for doctor."}
+  plur.extensionReceiptSections: {kind: other, what: "The line each extension adds to the receipt."}
+  plur.extensionsOf: {kind: other, what: "What extensions returned for a save just made."}
+  plur.extensionsSettled: {kind: other, what: "Wait for extension observers before the process exits."}
+  plur.extensionProblems: {kind: other, what: "Why configured extensions are not running."}
+  plur.countExtensionSlots: {kind: other, what: "How many memories carry one extension's data."}
+  plur.admitWrite: {kind: other, what: "Ask the write gate about a save without making it; answers with the text it was given."}
+  plur.mayRead: {kind: other, what: "Whether a memory the caller already holds may be shown to whoever asks."}
+  plur.forgottenAmong: {kind: other, what: "Which of the given ids were forgotten; ids only."}
+  plur.quarantinedEngrams: {kind: other, what: "Ids, files and reasons of records that are not valid; no memory text."}
+  plur.suppressions: {kind: other, what: "What was forgotten by content: ids and fingerprints, no text."}
+  plur.liftSuppression: {kind: other, what: "Allow a value forgotten by content to be saved again; changes no memory."}
+  plur.outboxFileProblem: {kind: other, what: "Why outbox.yaml cannot be read."}
+  plur.queuedElsewhere: {kind: other, what: "Counts of team writes another machine queued."}
+  plur.configIssues: {kind: other, what: "Settings in config.yaml that were not used as written."}
+  plur.configStatus: {kind: other, what: "Whether config.yaml could be read at the last load."}
+  plur.heldServerClaims: {kind: other, what: "What team servers claim beyond what the owner accepted; reads config.yaml only."}
+  plur.acceptServerClaims: {kind: other, what: "Record the server claims the owner accepted."}
+  plur.scopesMissingCovers: {kind: other, what: "Registered scopes that lack the topics their server sends."}
 
   # ---- MCP tools (packages/mcp/src/tools.ts), every profile: write ----
   mcp.plur_learn:
@@ -765,6 +855,11 @@ items:
     adapter: todo
     note: "Exists only in the lean and cursor profiles; every hidden tool is reachable through it, write and read alike."
     promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_extension:
+    kind: write
+    what: "Ask an installed extension to do one of its operations; it can read memories and save drafts."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
 
   # ---- MCP tools (packages/mcp/src/tools.ts), every profile: read ----
   mcp.plur_recall:
@@ -1019,6 +1114,16 @@ items:
     what: "End-of-turn hook: rates the memories given this session against the reply, in a background worker."
     adapter: todo
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.extensions:
+    kind: write
+    what: "plur extensions: install, approve, remove and run extensions, and decide about the drafts they hold."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.ext:
+    kind: write
+    what: "Short name of plur extensions."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
 
   # ---- CLI commands (packages/cli/src/index.ts): read ----
   cli.recall:
@@ -1182,6 +1287,13 @@ items:
       PRV-1: "out-of-scope: downloads model files; no memory is in the request"
       OFF-1: not-covered
       TEAM-5: not-covered
+  cli.mcp:
+    kind: egress
+    what: "plur mcp: start the MCP server in this process; the tools are classified one by one above."
+    promises:
+      PRV-1: not-covered
+      OFF-1: not-covered
+      TEAM-5: not-covered
 
   # ---- CLI commands (packages/cli/src/index.ts): other ----
   cli.status: {kind: other, what: "plur status: store counts and health."}
@@ -1204,6 +1316,7 @@ items:
   cli.hook-codex-guard: {kind: other, what: "Codex tool hook: blocks tools until the session was started."}
   cli.hook-codex-post-tool: {kind: other, what: "Codex tool hook: marks the session started, reminds about saving."}
   cli.hook-agy-guard: {kind: other, what: "Antigravity tool hook: blocks tools until the session was started."}
+  cli.uninstall: {kind: other, what: "Remove PLUR's hooks and server entries from the editors' settings; keeps the memories."}
 
   # ---- Egress sites: network and process primitives in package source: egress ----
   "egress.core/src/device-sign-in.ts#requestDeviceCode:fetch":
@@ -1231,20 +1344,6 @@ items:
     kind: egress
     what: "The optional OpenAI embedder: sends the text of memories and questions to the OpenAI API."
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
-  "egress.core/src/embedders/transformers-base.ts#importTransformers:import(@huggingface/transformers)":
-    kind: egress
-    what: "Loads the embedding library; a first use downloads the model from Hugging Face."
-    promises:
-      PRV-1: "out-of-scope: downloads model files; no memory is in the request"
-      OFF-1: not-covered
-      TEAM-5: not-covered
-  "egress.core/src/embeddings.ts#modelDownloadDisabled:import(@huggingface/transformers)":
-    kind: egress
-    what: "Loads the embedding library to read whether downloads are allowed."
-    promises:
-      PRV-1: "out-of-scope: reads a setting; no memory is in the request"
-      OFF-1: not-covered
-      TEAM-5: not-covered
   "egress.core/src/npm-latest.ts#npmLatest:execFile(?)":
     kind: egress
     what: "The update check: runs npm view in a child process to ask the registry for the latest version."
@@ -1265,21 +1364,6 @@ items:
     what: "Sends a search question to a team server (POST /api/v1/recall)."
     promises:
       PRV-1: "out-of-scope: sends the search question, not a stored memory"
-      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
-      TEAM-5: not-covered
-  "egress.core/src/store/remote-store.ts#RemoteStore.fetchBounded:fetch":
-    kind: egress
-    what: "Every write to a team server (POST, PATCH, DELETE, feedback) and the identity and write-check requests."
-    note: "PRV-1's eval counts the bodies of POST /api/v1/engrams only. A private memory leaving through PATCH, feedback, a URL or a header would not be seen. The hostile server's recorder (helpers/hostile-server.ts) sees all of it."
-    promises:
-      PRV-1: not-covered
-      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
-      TEAM-5: not-covered
-  "egress.core/src/store/remote-store.ts#RemoteStore.load:fetch":
-    kind: egress
-    what: "Downloads a team scope's memories page by page (GET)."
-    promises:
-      PRV-1: "out-of-scope: a download; the request carries the scope name; no memory is in the request"
       OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
       TEAM-5: not-covered
   "egress.core/src/sync.ts#git:execFileSync(git)":
@@ -1309,13 +1393,6 @@ items:
     what: "Claude Desktop extension: asks the company server who the key is."
     promises:
       PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
-      OFF-1: not-covered
-      TEAM-5: not-covered
-  "egress.mcp/src/index.ts#runInit:import(?)":
-    kind: egress
-    what: "plur-mcp init: loads the embedding library under a name built at run time."
-    promises:
-      PRV-1: "out-of-scope: loads a library; no memory is in the request"
       OFF-1: not-covered
       TEAM-5: not-covered
   "egress.cli/src/commands/doctor.ts#mcpHandshake:spawn(?)":
@@ -1353,13 +1430,6 @@ items:
       PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
       OFF-1: not-covered
       TEAM-5: not-covered
-  "egress.cli/src/commands/remote.ts#probeLegacy:fetch":
-    kind: egress
-    what: "plur remote: asks an older server who the token is."
-    promises:
-      PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
-      OFF-1: not-covered
-      TEAM-5: not-covered
   "egress.cli/src/commands/ui.ts#openBrowser:spawn(?)":
     kind: egress
     what: "plur ui: opens the browser on the local viewer."
@@ -1381,10 +1451,6 @@ items:
   "egress.cli/src/lib/auto-rate.ts#spawnWorker:spawn(?)":
     kind: egress
     what: "End-of-turn hook: starts the background rating worker."
-    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
-  "egress.cli/src/lib/llm-bridge.ts#makeCommandLlm:spawn(?)":
-    kind: egress
-    what: "Runs the model command the user configured and writes the prompt, which contains memories, to it."
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
   "egress.gateway/src/client.ts#ProvenanceGateway.request:fetch":
     kind: egress
@@ -1409,15 +1475,118 @@ items:
     kind: egress
     what: "The memory viewer listens on a port and serves memories."
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  "egress.core/src/embedders/transformers-base.ts#loadLibrary:import(@huggingface/transformers)":
+    kind: egress
+    what: "Loads the embedding library; a first use downloads the model from Hugging Face."
+    promises:
+      PRV-1: "out-of-scope: loads or downloads a library or model files; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/embedders/transformers-base.ts#loadLibrary:import(?)":
+    kind: egress
+    what: "Loads the embedding library plur init installed; a first use downloads the model from Hugging Face."
+    promises:
+      PRV-1: "out-of-scope: loads or downloads a library or model files; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/store/authenticated-fetch.ts#authenticatedFetch:fetch":
+    kind: egress
+    what: "Every request that carries a key: all reads and writes of a team server, searches there, and the sign-in and identity requests."
+    note: "PRV-1's eval counts the bodies of POST /api/v1/engrams only. A private memory leaving through PATCH, feedback, a URL or a header would not be seen. The hostile server's recorder (helpers/hostile-server.ts) sees all of it."
+    promises:
+      PRV-1: not-covered
+      OFF-1: "covered-by: evals/folders/test_promise_OFF1_off_folder_reads_and_writes_nothing.test.ts"
+      TEAM-5: not-covered
+  "egress.core/src/telemetry-flush.ts#postJson:fetch":
+    kind: egress
+    what: "Posts the opt-in usage counters."
+    promises:
+      PRV-1: not-covered
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/extensions/module-loader.ts#importApproved:import(?)":
+    kind: egress
+    what: "Runs the code of an extension the owner approved; that code can use the network itself."
+    promises:
+      PRV-1: not-covered
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/sync-join.ts#remoteBranch:execFileSync(git)":
+    kind: egress
+    what: "Asks a sync remote which branches it has (git ls-remote)."
+    promises:
+      PRV-1: "out-of-scope: a question to the remote; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/sync-join.ts#fetchHistory:spawn(git)":
+    kind: egress
+    what: "Downloads the history of a sync remote into a temporary folder (git clone)."
+    promises:
+      PRV-1: "out-of-scope: a download; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.core/src/sync.ts#gitMessage:execFileSync(git)":
+    kind: egress
+    what: "Commits of sync whose message comes from standard input; the push is a separate call."
+    promises:
+      PRV-1: not-covered
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.mcp/src/index.ts#runInit:spawn(?)":
+    kind: egress
+    what: "plur-mcp init: runs plur init, which can install the embedding library and upload local memories."
+    promises:
+      PRV-1: not-covered
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/commands/doctor.ts#askExtensions:spawnSync(?)":
+    kind: egress
+    what: "plur doctor: runs plur extensions doctor in a process of its own; the extensions run there."
+    promises:
+      PRV-1: not-covered
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/commands/mcp.ts#run:import(?)":
+    kind: egress
+    what: "plur mcp: loads the MCP server into this process."
+    promises:
+      PRV-1: not-covered
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/lib/embedder-install.ts#runNpm:spawn(?)":
+    kind: egress
+    what: "plur init: installs the embedding library with npm."
+    promises:
+      PRV-1: "out-of-scope: loads or downloads a library or model files; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.cli/src/lib/extension-install.ts#installExtension:spawnSync(?)":
+    kind: egress
+    what: "plur extensions: installs an extension package with npm."
+    promises:
+      PRV-1: "out-of-scope: downloads a package; no memory is in the request"
+      OFF-1: not-covered
+      TEAM-5: not-covered
+  "egress.gateway/src/command-llm.ts#makeCommandLlm:spawn(?)":
+    kind: egress
+    what: "Runs the model command the user configured and writes the prompt, which contains memories, to it."
+    promises:
+      PRV-1: not-covered
+      OFF-1: not-covered
+      TEAM-5: not-covered
 
   # ---- Egress sites: network and process primitives in package source: other ----
-  "egress.core/src/git-origin.ts#defaultRunner:spawnSync(git)": {kind: other, what: "Reads the folder's git remote URL with a local git command; contacts nothing."}
   "egress.core/src/owner-only.ts#defaultOwnerOnlyExec:execFileSync(?)": {kind: other, what: "Windows only: runs icacls and whoami to restrict a file to its owner."}
   "egress.core/src/sync.ts#hasGitCli:execFileSync(git)": {kind: other, what: "Runs git --version to see whether git is installed."}
   "egress.mcp/src/folder-gate.ts#ancestorHosts:execFileSync(ps)": {kind: other, what: "Runs ps to find which editor started the server."}
   "egress.cli/src/commands/ui-server.ts#(module):import(net)": {kind: other, what: "Imports isIPv6 only, to format an address."}
   "egress.cli/src/index.ts#(module):import(?)": {kind: other, what: "Loads the module of the command being run, from the fixed COMMANDS table."}
-  "egress.cli/src/lib/git-tracked.ts#git:spawnSync(git)": {kind: other, what: "Asks local git whether a file is tracked; contacts nothing."}
   "egress.cli/src/lib/hook-command.ts#resolveShortPath:spawnSync(?)": {kind: other, what: "Windows only: resolves a short path with a local command."}
   "egress.cli/src/lib/hook-command.ts#claudeVersionOutput:spawnSync(?)": {kind: other, what: "Runs claude --version to pick the hook format."}
   "egress.ui/src/server.ts#(module):import(net)": {kind: other, what: "Imports isIPv6 only, to format an address."}
+  "egress.core/src/git-probe.ts#probeGit:spawnSync(?)": {kind: other, what: "Asks local git about a folder (its remote URL, whether a file is tracked); contacts nothing."}
+  "egress.core/src/sync-join.ts#show:execFileSync(git)": {kind: other, what: "Reads a file from history already downloaded; contacts nothing."}
+  "egress.core/src/sync.ts#repackIfLarge:execFileSync(git)": {kind: other, what: "Packs the local repository; contacts nothing."}
+  "egress.core/src/sync.ts#gitRaw:execFileSync(git)": {kind: other, what: "Reads git objects of the local repository; contacts nothing."}
+  "egress.gateway/src/process-tree.ts#stopProcessTree:spawnSync(?)": {kind: other, what: "Windows only: ends a process tree with taskkill."}
+

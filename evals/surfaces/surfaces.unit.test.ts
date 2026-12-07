@@ -63,11 +63,11 @@ describe('surfaces: the list comes from the code', () => {
   it('the egress scan finds the team server, git, the update check and the model download', () => {
     const ids = enumerateEgressSites().map(i => i.id)
     for (const known of [
-      'egress.core/src/store/remote-store.ts#RemoteStore.fetchBounded:fetch',
+      'egress.core/src/store/authenticated-fetch.ts#authenticatedFetch:fetch',
       'egress.core/src/remote-recall.ts#remoteRecall:fetch',
       'egress.core/src/sync.ts#git:execFileSync(git)',
       'egress.core/src/npm-latest.ts#npmLatest:execFile(?)',
-      'egress.core/src/embedders/transformers-base.ts#importTransformers:import(@huggingface/transformers)',
+      'egress.core/src/embedders/transformers-base.ts#loadLibrary:import(@huggingface/transformers)',
       'egress.core/src/telemetry-flush.ts#sendHeartbeat:fetch',
       'egress.core/src/packs/download.ts#downloadAndExtractPack:fetch',
     ]) expect(ids, `the code has ${known}; the scan missed it`).toContain(known)
