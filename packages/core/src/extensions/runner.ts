@@ -225,6 +225,10 @@ export class HookRunner {
   /** What stands in for an extension that needs local records, in a remote-only folder. */
   private readonly withoutRecords = new Map<string, PlurExtension | null>()
   private setups: Promise<void> | null = null
+  /** The extensions whose start is over, well or badly. */
+  private readonly settled = new Set<string>()
+  /** How long work waits for extensions that are still starting. @internal */
+  startMs = HOOK_TOTALS.startMs
 
   /**
    * Refuses a registration core could not run safely: an unknown
@@ -320,10 +324,11 @@ export class HookRunner {
           if (prepared) await prepared
         } catch (err) {
           this.drop(reg, err)
+          this.settled.add(reg.name)
           continue
         }
         const setup = reg.extension.setup
-        if (typeof setup !== 'function') continue
+        if (typeof setup !== 'function') { this.settled.add(reg.name); continue }
         const started = this.detached(() => new Promise<void>(resolve => resolve(setup.call(reg.extension, { extension: { name: reg.name, version: reg.extension.version, options: reg.options }, home: this._home, log }))))
         started.catch(() => {})
         try {
@@ -331,6 +336,7 @@ export class HookRunner {
         } catch (err) {
           this.drop(reg, err)
         }
+        this.settled.add(reg.name)
       }
     })())
   }
@@ -377,30 +383,44 @@ export class HookRunner {
 
   /** The extensions that can do work here once started: registered, and neither failed nor replaced by a stand-in. */
   async started(remoteOnly: boolean): Promise<Registered[]> {
-    await withDeadline(this._ready(), HOOK_TOTALS.startMs)
-    return this.present(remoteOnly).filter(r => !this.failed.has(r.name))
+    await withDeadline(this._ready(), this.startMs)
+    return this.present(remoteOnly).filter(r => this.settled.has(r.name) && !this.failed.has(r.name))
+  }
+
+  /** The extensions {@link started} left out because they are still starting. */
+  starting(remoteOnly: boolean): Registered[] {
+    return this.present(remoteOnly).filter(r => !this.settled.has(r.name))
   }
 
   /**
    * Run one job or operation under a time limit, outside the caller's client
    * context and with the extension's own hooks kept out. The answer is a JSON
    * copy within {@link WORK_LIMITS}.answerBytes. Work past its limit is
-   * abandoned: code that never gives control back cannot be interrupted.
+   * abandoned and its context stops working: code that never gives control
+   * back cannot be interrupted. `onStart` gets the work itself.
    */
-  async work(reg: Registered, what: string, limitMs: number, ctx: WorkContext, run: (ctx: JobContext) => unknown): Promise<unknown> {
+  async work(reg: Registered, what: string, limitMs: number, ctx: WorkContext, run: (ctx: JobContext) => unknown, onStart?: (work: Promise<unknown>) => void): Promise<unknown> {
     const limitAt = Date.now() + limitMs
+    const missed = `extension "${reg.name}": ${what} missed its ${limitMs} ms time limit`
+    let over = false
+    /** The same object, with every asynchronous method refusing once the time is over. */
+    const whileRunning = <T extends object>(of: T): T => Object.fromEntries(Object.entries(of).map(([key, fn]) => [key,
+      key === 'now' ? fn : key === 'partition' ? (name: string) => whileRunning(fn(name) as object) : async (...args: unknown[]) => { if (over) throw new Error(missed); return await fn(...args) }])) as T
     const full: JobContext = {
       ...ctx,
       home: this._home,
       extension: { name: reg.name, version: reg.extension.version, options: reg.options },
-      records: ctx.remoteOnly ? unwritable(reg.records) : reg.records,
+      memory: whileRunning(ctx.memory),
+      llm: whileRunning({ llm: ctx.llm }).llm,
+      records: whileRunning(ctx.remoteOnly ? unwritable(reg.records) : reg.records),
       deadline: { at: limitAt, remainingMs: () => Math.max(0, limitAt - Date.now()) },
       log: this._hookLog(reg.name),
     }
     const started = this.asExtension(reg.name, () => this.detached(() => new Promise<unknown>(resolve => resolve(run(full)))))
     started.catch(() => {})
+    onStart?.(started)
     const value = await withDeadline(started, limitMs)
-    if (value === DEADLINE_MISSED) throw new Error(`extension "${reg.name}": ${what} missed its ${limitMs} ms time limit`)
+    if (value === DEADLINE_MISSED) { over = true; throw new Error(missed) }
     if (value === undefined) return null
     const json = JSON.stringify(value)
     if (json === undefined || Buffer.byteLength(json) > WORK_LIMITS.answerBytes) throw new Error(`extension "${reg.name}": ${what} answered with more than ${WORK_LIMITS.answerBytes} bytes, or not with JSON`)

@@ -27,6 +27,7 @@ import { isStoredPrivate } from '../visibility.js'
 import type { UploadLocalResult } from '../types.js'
 import type { RankingInfo } from '../hybrid-search.js'
 import { generateInjectionId, readCoInjections } from '../history.js'
+import type { Requester } from '../serve-rule.js'
 import { resolveScopeTarget } from '../store-resolver.js'
 import { NO_SESSION } from '../session-scopes.js'
 
@@ -82,7 +83,7 @@ export interface ExtensionMethods {
   runExtensionJobs(options?: { name?: string; job?: string; scopes?: string[]; hints?: Record<string, unknown> }): Promise<ExtensionJobResult[]>
 
   /** Ask an extension to do one of the operations it declares. Throws when it cannot. */
-  callExtension(name: string, operation: string, args?: Record<string, unknown>, options?: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }): Promise<unknown>
+  callExtension(name: string, operation: string, args?: Record<string, unknown>, options?: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string; requester?: Requester }): Promise<unknown>
 
   /**
    * Tell extensions a session ended. What they propose is saved as drafts
@@ -118,7 +119,7 @@ export interface ExtensionMethods {
   /** @internal */ _coInjections(since?: string): CoInjection[]
   /** @internal */ _pairwiseSimilarity(rows: Engram[]): Promise<{ mode: 'cosine' | 'lexical'; pairs: MemoryPair[] }>
   /** The context of a job or an operation. */
-  /** @internal */ _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }, readOnly?: boolean): WorkContext
+  /** @internal */ _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string; requester?: Requester }, readOnly?: boolean): WorkContext
   /** @internal The store a memory belongs to, as extensions see it. */ _storeName(row: Pick<Engram, 'scope'>): string
   /** @internal The app behind the current call, as it named itself. */ _claimedClient(): { claimedClient?: HookContext['claimedClient'] }
   /** @internal */ _extensionLlm(reg: Registered, prompt: string): Promise<string>
@@ -260,7 +261,8 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
   async runExtensionJobs(options: { name?: string; job?: string; scopes?: string[]; hints?: Record<string, unknown> } = {}): Promise<ExtensionJobResult[]> {
     this._assertWritable()
     const runner = await this._extensionHooks()
-    const wanted = (runner ? await runner.started(this._remoteOnly !== null) : []).filter(r => options.name === undefined || r.name === options.name)
+    const ready = runner ? await runner.started(this._remoteOnly !== null) : []
+    const wanted = [...ready, ...(runner?.starting(this._remoteOnly !== null) ?? [])].filter(r => options.name === undefined || r.name === options.name)
       .flatMap(reg => jobsOf(reg.extension).filter(j => options.job === undefined || j.name === options.job).map(job => ({ reg, job })))
     const results: ExtensionJobResult[] = []
     mkdirSync(extensionsDir(this.paths.root), { recursive: true, mode: 0o700 })
@@ -271,7 +273,9 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
       const result = (status: ExtensionJobResult['status'], more: object = {}): void => {
         results.push({ extension: reg.name, job: job.name, status, ms: Math.round(performance.now() - started), ...more })
       }
+      if (!ready.includes(reg)) { result('failed', { error: 'the extension is still starting' }); continue }
       let entered = false
+      let working: Promise<unknown> | undefined
       const lock = join(extensionsDir(this.paths.root), `.job-${reg.name}-${job.name}`)
       // The lock turns another process away; within this one it would queue.
       if (jobsRunning.has(lock)) { result('running'); continue }
@@ -280,7 +284,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
         const answer = await withAsyncLock(lock, async () => {
           entered = true
           this._countExtensionWork(reg.name, 'ran')
-          return await runner!.work(reg, `job ${job.name}`, limitMs, this._workContext(runner!, reg, options), ctx => job.run(ctx))
+          return await runner!.work(reg, `job ${job.name}`, limitMs, this._workContext(runner!, reg, options), ctx => job.run(ctx), w => { working = w })
         }, { acquireTimeout: 500 })
         result('done', answer === null ? {} : { answer })
       } catch (err) {
@@ -288,15 +292,19 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
         this._countExtensionWork(reg.name, 'failed')
         result('failed', { error: boundedReason((err as Error)?.message ?? String(err)) })
       } finally {
-        jobsRunning.delete(lock)
+        // A run past its time limit may still be going: it counts as running until it ends.
+        const ended = (): void => { jobsRunning.delete(lock) }
+        if (working && results.at(-1)?.status === 'failed') working.then(ended, ended)
+        else ended()
       }
     }
     return results
   },
 
-  async callExtension(name: string, operation: string, args: Record<string, unknown> = {}, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string } = {}): Promise<unknown> {
+  async callExtension(name: string, operation: string, args: Record<string, unknown> = {}, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string; requester?: Requester } = {}): Promise<unknown> {
     const runner = await this._extensionHooks()
     const reg = (runner ? await runner.started(this._remoteOnly !== null) : []).find(r => r.name === name)
+    if (!reg && runner?.starting(this._remoteOnly !== null).some(r => r.name === name)) throw new Error(`Extension "${name}" is still starting. Try again in a moment.`)
     if (!reg) throw new Error(`Extension "${name}" is not running here. See: plur extensions list`)
     const found = operationsOf(reg.extension).find(([o]) => o === operation)
     if (!found) throw new Error(`Extension "${name}" has no operation "${operation}". It has: ${operationsOf(reg.extension).map(([o]) => o).join(', ') || 'none'}`)
@@ -439,8 +447,8 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     return { mode: cosine ? 'cosine' : 'lexical', pairs }
   },
 
-  _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string }, readOnly = false): WorkContext {
-    const caller = runner._memoryCaller(reg, options.scopes)
+  _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string; requester?: Requester }, readOnly = false): WorkContext {
+    const caller = runner._memoryCaller(reg, options.scopes, options.requester)
     const writing = (): never => { throw new ExtensionNotAllowedError(reg.name, 'save or change memories, or call a model, in a check') }
     const { scopes, hints, session_id } = options
     return {
@@ -510,8 +518,8 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
   },
 
   async _extensionHooks(dir?: string): Promise<HookRunner | null> {
-    if (!this._configExtensions) return this._hooks
     if (extensionsSwitchedOff()) return null
+    if (!this._configExtensions) return this._hooks
     const config = stampOf(this.paths.config)
     const approvals = stampOf(approvalsPath(this.paths.root))
     if (config === '-' && approvals === '-') return null

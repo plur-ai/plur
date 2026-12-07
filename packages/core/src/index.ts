@@ -323,7 +323,7 @@ export type {
   AfterServeEvent, AfterServeResult, AfterWriteEvent, AfterWriteOperation, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent,
   BeforeWriteOperation, BeforeWriteResult, CheckContext, CoInjection, ExtensionCheck, PriorWork, SessionEndEvent, SessionEndResult, SessionStartEvent, SessionStartResult, ExtensionActivity, ExtensionLearnContext, ExtensionMemory, ExtensionMemoryReads, ExtensionMemoryUpdate, ExtensionOperationDefinition, MemoryPair, ExtensionHooks, ExtensionJob, ExtensionOperation, ExtensionRecord, ExtensionRecords,
   ExtensionRegistration, ExtensionReport, ExtensionReportEntry, ExtensionsResult, FilterServedResult, HookContext, HookName,
-  JobContext, MigrateContext, ObserverResult, OutcomeEvent, PlurExtension, PolicyHook, RankItem, RankResult, ServeCriteria, ServedItem, ServeOperation, SetupContext,
+  JobContext, MigrateContext, ObserverResult, OutcomeEvent, PlurExtension, PolicyHook, SavedMemory, RankItem, RankResult, ServeCriteria, ServedItem, ServeOperation, SetupContext,
 } from './extensions/types.js'
 // Installing, approving and looking at extensions: what `plur extensions` is
 // built from. No MCP tool uses the ones that change anything.

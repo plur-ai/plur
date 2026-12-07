@@ -118,7 +118,8 @@ For a little data on one memory, use your slot, from a job or an operation: `ctx
 
 - `jobs: [{ name, schedule, run(ctx) }]` run only with `plur extensions run-jobs`. `schedule` is advice for the user.
 - `operations: { stats: { description, run(args, ctx) } }` are called with `plur ext <name> stats --args '{}'` or the MCP tool `plur_extension`.
-- Both get a `ctx.memory` that can write, and `ctx.llm(prompt)`.
+- Both get a `ctx.memory` that can write, and `ctx.llm(prompt)`. After the time limit, both stop working, and so does `ctx.records`.
+- `learn` and `update` return the memory. Without `memory-text`, or when the person asking may not read it, they return only its id and the words you gave.
 - `checks: [{ name, run(ctx) }]` return `{ status: 'ok' | 'warn' | 'fail', detail }` for `plur doctor`.
 - `receipt(ctx)` returns one line for `plur receipt`.
 

@@ -66,7 +66,8 @@ export function approvalText({ manifest, hash, files, policies, previous }: Appr
     '',
     'PLUR does not enforce this list. An approved extension is a program that runs as you:',
     'it can read and change your files and use the network, whatever it declares.',
-    'Approve it only if you trust whoever made it. Any change to its files asks you again.',
+    'Approve it only if you trust whoever made it. PLUR checks its files each time it starts,',
+    'and asks you again if any changed. A PLUR already running keeps the code it loaded.',
   ].join('\n')
 }
 
