@@ -1,0 +1,167 @@
+/**
+ * The merge of a sync, on records in memory. Three versions go in: `base`, what
+ * this machine and the remote last had in common; `live`, the files here, with
+ * everything that never leaves this machine; `theirs`, the remote's. Two come
+ * out: what the files here become, and what the repository becomes.
+ *
+ * On a shared remote the repository is the remote's rows plus this user's
+ * shareable changes. A row leaves it through a forget, or when its author
+ * withdraws it; anything else in it, whatever its scope or marks, is left
+ * alone. What comes from it is read through {@link asReceived}.
+ */
+import { ENGRAM_ID_TOKEN, freshDuplicateId, renameEngramIdRefs, sameEngramContent, type IdRename } from './engrams.js'
+import { mergeRecordLists, mergeReview, mergeValue, onePerReviewPair, renameSiblingClashes, same } from './sync-merge.js'
+import { idOf, isOther, withUniqueIds } from './sync-loss.js'
+import { asReceived, withLinksInside } from './sync-shared.js'
+
+export interface Versions { base: unknown[]; live: unknown[]; theirs: unknown[] }
+
+export interface StoreRules {
+  shared: boolean
+  /** Does this remote receive the row? */
+  keep(row: unknown): boolean
+  /** Did this user write it? */
+  mine(row: unknown): boolean
+  /** Is it on record that this machine removed it? */
+  compacted(row: unknown): boolean
+  /** The row without what extensions keep on it (a shared remote). */
+  bare(row: unknown): unknown
+}
+
+export interface StoreMerge {
+  live: unknown[]
+  repo: unknown[]
+  /** Memories of this machine given a fresh id, because the remote has another under theirs. */
+  renames: IdRename[]
+  /** Second memories under one id in one file, given a fresh id. */
+  split: IdRename[]
+  /** Memories the files here lose, and memories the repository loses with no record. */
+  goneHere: unknown[]
+  goneThere: unknown[]
+  /** Ids the repository loses on purpose. */
+  removed: Set<string>
+  /** Ids of the remote's and the base's rows that are used here. */
+  acceptedTheirs: Set<string>
+  acceptedBase: Set<string>
+}
+
+const byId = (rows: readonly unknown[]): Map<string, unknown> => new Map(rows.flatMap(r => { const id = idOf(r); return id === undefined ? [] : [[id, r] as const] }))
+
+/** Two rows under an id neither side had before: one memory when the words are the same and the time does not speak against it. */
+function sameMemory(a: unknown, b: unknown): boolean {
+  if (sameEngramContent(a, b)) return true
+  const [x, y] = [a, b] as Array<{ statement?: unknown; created_at?: unknown }>
+  return typeof x?.statement === 'string' && x.statement === y?.statement && (x.created_at ?? y.created_at) === (y.created_at ?? x.created_at)
+}
+
+export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
+  const { shared, keep, mine } = rules
+  const [base, theirs, unique] = [v.base, v.theirs, v.live].map(withUniqueIds)
+  const B = byId(base.rows), T = byId(theirs.rows)
+  // A row without an id is kept as it is, on the side or sides that have it.
+  const odd = (rows: readonly unknown[]) => rows.filter(r => idOf(r) === undefined)
+
+  const received = (rows: ReadonlyMap<string, unknown>, prior: ReadonlyMap<string, unknown>): Map<string, unknown> => {
+    if (!shared) return new Map(rows)
+    const ids = new Set([...rows].filter(([id, r]) => asReceived(r, prior.get(id), new Set()) !== undefined).map(([id]) => id))
+    return new Map([...ids].map(id => [id, asReceived(rows.get(id), prior.get(id), ids)] as const))
+  }
+  const b_ = received(B, new Map())
+  const t_ = received(T, b_)
+
+  // Fresh ids for memories of this machine whose id is another memory there.
+  const taken = new Set([...B.keys(), ...T.keys(), ...unique.rows.map(r => String(idOf(r)))])
+  const map = new Map<string, string>()
+  for (const row of unique.rows) {
+    const id = idOf(row)
+    if (id === undefined) continue
+    const clash = B.has(id) ? (b_.has(id) ? isOther(b_.get(id), row) : T.has(id) && keep(row) && isOther(B.get(id), row))
+      : T.has(id) && (t_.has(id) || keep(row)) && !sameMemory(t_.get(id) ?? T.get(id), row)
+    if (!clash) continue
+    const to = freshDuplicateId(id, row, taken)
+    taken.add(to)
+    map.set(id, to)
+  }
+  const L = byId(map.size > 0 ? unique.rows.map(r => renameEngramIdRefs(r, map)) : unique.rows)
+
+  const inside = new Set([...t_.keys(), ...[...L].filter(([, r]) => keep(r)).map(([id]) => id)])
+  const project = (row: unknown): unknown => shared ? withLinksInside(rules.bare(row), inside) : row
+  const out: StoreMerge = {
+    live: [], repo: [], split: [...unique.renames, ...theirs.renames], goneHere: [], goneThere: [], removed: new Set(),
+    renames: [...map].map(([from, to]) => ({ from, to })), acceptedTheirs: new Set(t_.keys()), acceptedBase: new Set(b_.keys()),
+  }
+  const here = (row: unknown) => { if (row !== undefined) out.live.push(row) }
+  const there = (row: unknown) => { out.repo.push(row) }
+
+  for (const id of new Set([...T.keys(), ...L.keys()])) {
+    const l = L.get(id), b = b_.get(id), raw = T.get(id), t = t_.get(id)
+    if (l === undefined) {
+      if (b === undefined || t === undefined) { here(t); there(raw) }
+      else if (rules.compacted(b)) out.removed.add(id)
+      else if (shared) { here(t); there(raw) }
+      else out.goneThere.push(b)
+      continue
+    }
+    if (raw === undefined) {
+      const was = B.has(id)
+      if (!keep(l)) {
+        // Someone else's memory, marked here, that is no longer there.
+        if (shared && was && (l as { status?: unknown }).status !== 'retired' && !mine(b ?? l)) out.goneHere.push(l)
+        else here(l)
+      } else if (was) out.goneHere.push(l)
+      else { here(l); there(project(l)) }
+      continue
+    }
+    if (!keep(l)) {
+      const retired = (l as { status?: unknown }).status === 'retired'
+      if (t === undefined) { here(l); there(raw) }
+      else if (!shared || (retired ? (raw as { status?: unknown }).status !== 'retired' : mine(raw))) { here(l); out.removed.add(id) }
+      else { here(mergeValue(b ?? t, l, t)); there(raw) }
+      continue
+    }
+    const p = project(l), seen = t ?? raw
+    const m = mergeValue(b, p, seen)
+    if (isOther(l, m)) out.goneHere.push(l)
+    here(shared ? mergeValue(p, l, m) : m)
+    there(!shared ? m : same(m, seen) && (same(seen, raw) || !mine(raw)) ? raw : mine(raw) ? m : mergeValue(seen, m, raw))
+  }
+  out.live.push(...mergeRecordLists(odd(base.rows), odd(unique.rows), odd(theirs.rows)))
+  out.repo.push(...(shared ? odd(theirs.rows) : mergeRecordLists(odd(base.rows), odd(unique.rows), odd(theirs.rows))))
+  return out
+}
+
+/**
+ * Keep-predicate for side records: push a record only when EVERY engram id anywhere in its serialization
+ * is in the push set (shape-agnostic, covers free text). Personal/private or unknown ids fail — strip-on-doubt,
+ * since a false keep is a leak. Records with no engram references are kept.
+ */
+function namesOnly(ids: ReadonlySet<string>): (record: unknown) => boolean {
+  return record => ((JSON.stringify(record) ?? '').match(ENGRAM_ID_TOKEN) ?? []).every(id => ids.has(id))
+}
+
+/** The same for a side file (episodes, candidates, tensions). `pushed`: ids of the live memories this remote receives. */
+export function mergeSide(file: string, v: Versions, m: StoreMerge, pushed: ReadonlySet<string>, shared: boolean): { live: unknown[]; repo: unknown[] } {
+  const key = (r: unknown) => idOf(r) ?? JSON.stringify(r)
+  const tensions = file === 'tensions.yaml'
+  // A contradiction from a shared remote counts when both memories came from there too.
+  const received = (rows: unknown[], ids: ReadonlySet<string>) => shared && tensions ? rows.filter(namesOnly(ids)) : rows
+  const b = received(v.base, m.acceptedBase), t = received(v.theirs, m.acceptedTheirs)
+  // References here follow a memory to its fresh id; a record that is the remote's own does not.
+  const map = new Map(m.renames.map(r => [r.from, r.to] as const))
+  const known = new Set(map.size > 0 ? v.theirs.map(r => JSON.stringify(r)) : [])
+  const renamed = map.size > 0 ? v.live.map(r => known.has(JSON.stringify(r)) ? r : renameEngramIdRefs(r, map)) : v.live
+  const mayGo = namesOnly(pushed)
+  const there = new Set(t.map(r => JSON.stringify(r)))
+  const stays = (r: unknown) => !mayGo(r) && !(shared && there.has(JSON.stringify(r)))
+  const private_ = renamed.filter(stays)
+  const held = new Set(private_.map(key))
+  const go = (rows: unknown[]) => rows.filter(r => !held.has(key(r)))
+  const ours = renameSiblingClashes(file, go(b), renamed.filter(r => !stays(r)), go(t))
+  const merged = tensions ? onePerReviewPair(mergeRecordLists(go(b), ours, go(t), mergeReview), go(b), go(t)) : mergeRecordLists(go(b), ours, go(t))
+  const live = [...merged, ...private_]
+  if (!shared) return { live, repo: merged }
+  const now = new Map(merged.map(r => [key(r), r] as const))
+  const theirs = new Set(v.theirs.map(key))
+  const gone = (r: unknown) => ((JSON.stringify(r) ?? '').match(ENGRAM_ID_TOKEN) ?? []).some(id => m.removed.has(id))
+  return { live, repo: [...v.theirs.map(r => now.get(key(r)) ?? r), ...merged.filter(r => !theirs.has(key(r)) && mayGo(r))].filter(r => !gone(r)) }
+}

@@ -1,104 +1,87 @@
 /**
- * Which memories one version of engrams.yaml has and another does not. A sync
- * asks this on every pull and push, of stores of tens of megabytes, so a file
- * in the layout PLUR writes is cut into its rows without parsing it. Any other
- * file is parsed.
+ * Removals a sync may not carry on by itself. A memory that is gone on one side
+ * was forgotten, withdrawn or compacted, which is on record, or it was lost.
+ * A few of the second kind pass; many are refused, counted over all syncs since
+ * the last accepted removal: two at a time would empty a small store.
  */
-import yaml from 'js-yaml'
-import { engramStoreEntries, resolveDuplicateIds } from './engrams.js'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'fs'
+import { join } from 'path'
+import { atomicWrite } from './atomic-write.js'
+import { computeContentHash } from './content-hash.js'
+import { resolveDuplicateIds, type IdRename } from './engrams.js'
 
-interface Item { text?: string; row: () => unknown }
-/** The rows of one version, by id. */
-export type StoreItems = ReadonlyMap<string, Item>
+type Row = { id?: unknown; statement?: unknown; created_at?: unknown; status?: unknown; structured_data?: { _outbox?: unknown } } | null
 
-const idOf = (r: unknown): unknown => (r as { id?: unknown } | null)?.id
+export const idOf = (r: unknown): string | undefined => {
+  const id = (r as Row)?.id
+  return typeof id === 'string' ? id : undefined
+}
 
 /** The duplicate-id rule of the loader, on raw rows: the first copy keeps the id, a different later one gets a fresh id. */
-export function withUniqueIds(rows: unknown[]): { rows: unknown[]; renames: Array<{ from: string; to: string }> } {
-  const named = rows.filter((r): r is { id: string } => typeof idOf(r) === 'string')
-  const { engrams, renames, exactDuplicates } = resolveDuplicateIds(named)
+export function withUniqueIds(rows: unknown[]): { rows: unknown[]; renames: IdRename[] } {
+  const { engrams, renames, exactDuplicates } = resolveDuplicateIds(rows.filter((r): r is { id: string } => idOf(r) !== undefined))
   if (renames.length === 0 && exactDuplicates === 0) return { rows, renames }
-  return { rows: [...engrams, ...rows.filter(r => typeof idOf(r) !== 'string')], renames }
-}
-
-export function itemsOf(rows: unknown[]): StoreItems {
-  return new Map(withUniqueIds(rows).rows.map(r => [typeof idOf(r) === 'string' ? idOf(r) as string : `content:${JSON.stringify(r)}`, { row: () => r }]))
-}
-
-const ROW_START = /^ {2}- id: (["']?)([A-Z]+-[\w-]+)\1$/
-
-/**
- * The rows as text, or null when the file is not laid out as PLUR writes it:
- * a line `engrams:`, then rows that start with `  - id: …` and continue
- * four or more spaces in. YAML indentation makes such a start a row and
- * nothing else: text inside a row is deeper.
- */
-function cut(text: string): StoreItems | null {
-  const lines = text.split(/\r?\n/)
-  const start = lines.indexOf('engrams:')
-  if (start === -1) return null
-  const out = new Map<string, Item>()
-  const add = (id: string, from: number, to: number) => {
-    const part = lines.slice(from, to).join('\n').trimEnd()
-    out.set(id, { text: part, row: () => (yaml.load(part) as unknown[])[0] })
-  }
-  let id: string | null = null
-  let from = 0
-  let i = start + 1
-  for (; i < lines.length; i++) {
-    const line = lines[i]
-    if (line.startsWith('    ')) {
-      // The id would go on here.
-      if (id === null || (i === from + 1 && line[4] === ' ')) return null
-      continue
-    }
-    if (line === '') continue
-    const m = ROW_START.exec(line)
-    if (!m) {
-      if (/^[A-Za-z_]/.test(line)) break
-      return null
-    }
-    if (id !== null) add(id, from, i)
-    id = m[2]
-    from = i
-    if (out.has(id)) return null
-  }
-  if (id === null) return null
-  add(id, from, i)
-  return out
-}
-
-/** Throws when the text is not a store PLUR can read. */
-export function readItems(path: string, text: string | null): StoreItems {
-  if (text === null) return new Map()
-  return cut(text) ?? itemsOf(engramStoreEntries(path, text, Buffer.byteLength(text)))
+  return { rows: [...engrams, ...rows.filter(r => idOf(r) === undefined)], renames }
 }
 
 /** An emptied store gives out the day's ids again, so the same id can be another memory: other words, and made at another time. */
 export function isOther(a: unknown, b: unknown): boolean {
-  const [x, y] = [a, b] as Array<{ statement?: unknown; created_at?: unknown } | null>
+  const [x, y] = [a, b] as Row[]
   return x?.statement !== y?.statement && String(x?.created_at ?? '') !== String(y?.created_at ?? '')
 }
 
-/** The rows of `side` that `kept` does not have, also not under the fresh id a second row with one id gets. */
-export function lostRows(side: StoreItems, kept: StoreItems): unknown[] {
-  let renamed: Map<string, Item[]> | undefined
-  const underFreshId = (id: string, row: unknown): boolean => {
-    if (!renamed) {
-      renamed = new Map()
-      for (const [k, item] of kept) {
-        const old = /^(.+)-D[0-9a-f]{8}(?:-\d+)?$/.exec(k)?.[1]
-        if (old !== undefined) renamed.set(old, [...(renamed.get(old) ?? []), item])
+/** Set to 1 to let one sync take over a removal of many memories that nothing records. */
+const ACCEPT_REMOVALS_ENV = 'PLUR_SYNC_ACCEPT_REMOVALS'
+
+const ledger = (root: string): string => join(root, '.git', 'plur-sync-removals.json')
+function earlierRemovals(root: string): string[] {
+  try {
+    const ids = JSON.parse(readFileSync(ledger(root), 'utf8')) as unknown
+    return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
+  } catch { return [] }
+}
+
+/** More than a tenth of `size` memories (and more than two) gone, with no record: refused. `has`: is this id still, or again, there? */
+export function assertNoUnrecordedLoss(root: string, gone: readonly unknown[], size: number, has: (id: string) => boolean, what: string): void {
+  if (process.env[ACCEPT_REMOVALS_ENV] === '1') return rmSync(ledger(root), { force: true })
+  const lost = gone.filter(r => (r as Row)?.status !== 'retired' && !(r as Row)?.structured_data?._outbox).map(r => String(idOf(r)))
+  if (lost.length === 0) return
+  const earlier = earlierRemovals(root).filter(id => !has(id) && !lost.includes(id))
+  const all = [...earlier, ...lost]
+  const of = size + earlier.length
+  if (all.length <= Math.max(2, of / 10)) return atomicWrite(ledger(root), JSON.stringify(all), { mode: 0o600 })
+  throw new Error(
+    `[plur] sync stopped: ${what} would remove ${all.length} of ${of} memories${earlier.length > 0 ? ` (${earlier.length} of them went in earlier syncs)` : ''}, and nothing records that they were forgotten. ` +
+    `PLUR 0.22.0 to 0.24.1 could empty a store larger than 1 MB this way. Your memories here are as they were, and nothing was pushed.\n` +
+    `The earlier versions are in the git history of the store and in its backups/ folder on each machine. ` +
+    `If the removal is intended, run the sync once with ${ACCEPT_REMOVALS_ENV}=1.`,
+  )
+}
+
+/** Was this memory compacted away here? An id can be given out again, so the event has to be about the same memory. */
+export function compactedRows(root: string): (row: unknown) => boolean {
+  type Removed = { content_hash?: string; created_at?: string; at: string }
+  let byId: Map<string, Removed[]> | undefined
+  const load = (): Map<string, Removed[]> => {
+    const out = new Map<string, Removed[]>()
+    const dir = join(root, 'history')
+    for (const name of existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.jsonl')) : []) {
+      for (const line of readFileSync(join(dir, name), 'utf8').split('\n')) {
+        if (!line.includes('"store_compacted"')) continue
+        try {
+          const { data, timestamp } = JSON.parse(line) as { timestamp: string; data: { engram_ids: string[]; removed?: Array<{ id: string } & Omit<Removed, 'at'>> } }
+          const details = new Map((data.removed ?? []).map(r => [r.id, r] as const))
+          for (const id of data.engram_ids) out.set(id, [...(out.get(id) ?? []), { content_hash: details.get(id)?.content_hash, created_at: details.get(id)?.created_at, at: timestamp }])
+        } catch { /* a torn line */ }
       }
     }
-    return (renamed.get(id) ?? []).some(item => !isOther(row, item.row()))
+    return out
   }
-  const lost: unknown[] = []
-  for (const [id, item] of side) {
-    const k = kept.get(id)
-    if (k && ((item.text !== undefined && item.text === k.text) || !isOther(item.row(), k.row()))) continue
-    const row = item.row()
-    if (!underFreshId(id, row)) lost.push(row)
+  return row => {
+    const r = row as Row
+    return ((byId ??= load()).get(String(r?.id)) ?? []).some(c => {
+      if (c.content_hash === undefined && c.created_at === undefined) return typeof r?.created_at !== 'string' || r.created_at <= c.at
+      return (c.created_at !== undefined && c.created_at === r?.created_at) || (typeof r?.statement === 'string' && c.content_hash === computeContentHash(r.statement))
+    })
   }
-  return lost
 }

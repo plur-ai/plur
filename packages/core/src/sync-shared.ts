@@ -73,7 +73,8 @@ export function withLinksInside(row: unknown, ids: ReadonlySet<unknown>): unknow
 export function asReceived(row: unknown, prior: unknown, ids: ReadonlySet<unknown>): unknown {
   const r = row as Row | null
   const p = prior as Row | undefined
-  if (r === null || typeof r !== 'object' || r.status === 'retired') return row
+  if (r === null || typeof r !== 'object') return row
+  if (r.status === 'retired') return p === undefined ? undefined : row
   if (p === undefined && !isSharedScope(String(r.scope ?? ''))) return undefined
   const out: Row = { ...r }
   if (out.readers !== undefined) delete out.readers

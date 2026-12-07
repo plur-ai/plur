@@ -1,8 +1,8 @@
 // A sync uses the one remote version it fetched and checked, undoes its own unfinished work, and takes links from a
 // shared repository only for memories that are in it.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { execFileSync, spawnSync } from 'child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { execFileSync, spawn, spawnSync } from 'child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { delimiter, join } from 'path'
 import * as yaml from 'js-yaml'
@@ -162,6 +162,64 @@ if [ $n -eq ${n} ]; then ${after ? `"$REAL" "$@" >/dev/null 2>&1; ` : ''}${kill}
     expect(k).toBeGreaterThan(20)
   }, 600_000)
 
+  /** The sync of b in its own process, killed right after the first git command that has `word` among its arguments. */
+  const killedAfter = (word: string, remoteType?: 'shared'): void => {
+    rmSync(at('killed'), { force: true })
+    beforeGit(`case " $* " in *" ${word} "*) "$REAL" "$@" >/dev/null 2>&1; touch '${at('killed')}'; kill -KILL $PPID; exit 1;; esac`)
+    writeFileSync(at('run.mjs'), `import { Plur } from '${join(__dirname, '..', 'dist', 'index.js')}'\nawait new Plur({ path: process.argv[2], autoDiscover: false }).sync(undefined, ${JSON.stringify({ remoteType })})\n`)
+    spawnSync(process.execPath, [at('run.mjs'), at('b')], { encoding: 'utf8', env: process.env, cwd: base })
+    process.env.PATH = savedPath
+    expect(existsSync(at('killed'))).toBe(true)
+  }
+  /** b has a save of its own and one that stays here; the remote has another save. */
+  const bothChanged = (): void => {
+    twoMachines(rows(6))
+    git(['clone', '-q', 'remote.git', 'mate'])
+    write('mate', [...read('mate'), row(20)]); commit('mate', 'm'); git(['push', '-q'], at('mate'))
+    write('b', [...read('b'), row(30), row(40, { scope: 'local' })])
+  }
+
+  it('right after it took over a shared version: what came with it is still checked', () => {
+    const open = { scope: 'group:x', visibility: 'public' }
+    twoMachines(rows(4, open), { remoteType: 'shared' })
+    git(['clone', '-q', 'remote.git', 'mate'])
+    write('mate', read('mate').map(r => ({ ...r, readers: { mode: 'named', principals: ['someone'] } }))); commit('mate', 'm'); git(['push', '-q'], at('mate'))
+    write('b', [...read('b'), row(40)])
+    killedAfter('rebase', 'shared')
+    sync(at('b'), undefined, { remoteType: 'shared' })
+    expect(read('b')).toEqual([...rows(4, open), row(40)])
+    expect(onRemote()).toEqual(rows(4, open))
+  })
+
+  it('a repair that fails half-way, then a save: the next sync has everything', async () => {
+    bothChanged()
+    writeFileSync(at('b', 'episodes.yaml'), yaml.dump([{ id: 'EP-1', summary: 'x' }]))
+    killedAfter('merge')
+    beforeGit(`case " $* " in *" checkout-index "*episodes.yaml*) exit 1;; esac`)
+    const plur = new Plur({ path: at('b'), autoDiscover: false })
+    await plur.learn('Saved between two repairs', { scope: 'global' })
+    plur.close()
+    process.env.PATH = savedPath
+    sync(at('b'))
+    expect(statements(read('b'))).toEqual([...statements([...rows(6), row(20), row(30), row(40)]), 'Saved between two repairs'].sort())
+    expect(yaml.load(readFileSync(at('b', 'episodes.yaml'), 'utf8'))).toHaveLength(1)
+  })
+
+  it.skipIf(process.platform !== 'linux')('a git command that outlived it keeps its lock', () => {
+    bothChanged()
+    killedAfter('merge')
+    const lock = at('b', '.git', 'index.lock')
+    writeFileSync(lock, ''); utimesSync(lock, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000))
+    const alive = spawn('git', ['cat-file', '--batch'], { cwd: at('b'), stdio: ['pipe', 'ignore', 'ignore'] })
+    try {
+      expect(() => sync(at('b'))).toThrow(/still running/)
+      expect(existsSync(lock)).toBe(true)
+    } finally { alive.kill('SIGKILL') }
+    spawnSync('sleep', ['0.3'])
+    sync(at('b'))
+    expect(statements(read('b'))).toEqual(statements([...rows(6), row(20), row(30), row(40)]))
+  }, 60_000)
+
   it('work of another program in the repository is not undone: the message names the command', () => {
     twoMachines(rows(3))
     git(['clone', '-q', 'remote.git', 'mate'])
@@ -171,6 +229,58 @@ if [ $n -eq ${n} ]; then ${after ? `"$REAL" "$@" >/dev/null 2>&1; ` : ''}${kill}
     expect(() => sync(at('b'))).toThrow(/git -C .* rebase --abort/)
     git(['rebase', '--abort'], at('b'))
     sync(at('b'))
+  })
+})
+
+describe('what a sync commits and says', () => {
+  it('a file someone staged in the store\'s repository is not committed, in the first sync or later', () => {
+    const files = () => git(['ls-tree', '-r', '--name-only', 'main'], at('remote.git')).split('\n').sort()
+    git(['init', '-q', '--bare', '-b', 'main', 'remote.git'])
+    mkdirSync(at('a')); git(['init', '-q'], at('a'))
+    const stage = (name: string) => { writeFileSync(at('a', name), 'private'); git(['add', '-f', name], at('a')) }
+    write('a', rows(2)); stage('notes.txt'); stage('secrets.yaml')
+    sync(at('a'), at('remote.git'))
+    expect(files()).toEqual(['engrams.yaml'])
+    write('a', rows(3)); stage('notes.txt'); mkdirSync(at('a', 'history')); stage('history/x.jsonl')
+    sync(at('a'))
+    expect(files()).toEqual(['engrams.yaml'])
+    expect(onRemote()).toHaveLength(3)
+    expect(existsSync(at('a', 'notes.txt'))).toBe(true)
+  })
+
+  it('the same key added on both machines, at two places of one row, leaves a readable store', () => {
+    const wide = row(1, { a1: 1, a2: 2, a3: 3, a4: 4, a5: 5, a6: 6, a7: 7, a8: 8 })
+    twoMachines([wide, ...rows(3).slice(1)])
+    const { id, ...rest } = wide
+    write('a', [{ id, domain: 'ops', ...rest }, ...rows(3).slice(1)])
+    write('b', [{ ...wide, domain: 'dev' }, ...rows(3).slice(1)])
+    sync(at('a')); sync(at('b')); sync(at('a'))
+    expect(read('a')).toEqual(read('b'))
+    expect(['ops', 'dev']).toContain(read('a')[0].domain)
+  })
+
+  it('a remote that does not answer is not "in sync"', () => {
+    twoMachines(rows(3))
+    renameSync(at('remote.git'), at('away.git'))
+    const r = sync(at('a'))
+    expect(r.message).toMatch(/could not be reached/)
+    expect(r.action).not.toBe('up-to-date')
+    expect(r.fetch_error).toBeTruthy()
+    renameSync(at('away.git'), at('remote.git'))
+    expect(sync(at('a'))).toMatchObject({ action: 'up-to-date', message: 'Already in sync.' })
+  })
+
+  it('a store file or the packs folder that went missing is put back, not removed elsewhere', () => {
+    twoMachines(rows(3))
+    writeFileSync(at('a', 'episodes.yaml'), yaml.dump([{ id: 'EP-1', summary: 'x' }]))
+    mkdirSync(at('a', 'packs', 'p'), { recursive: true }); writeFileSync(at('a', 'packs', 'p', 'SKILL.md'), 'x')
+    sync(at('a'))
+    rmSync(at('a', 'episodes.yaml')); rmSync(at('a', 'packs'), { recursive: true })
+    sync(at('b')); write('b', [...read('b'), row(9)]); sync(at('b'))
+    expect(sync(at('a')).message).not.toContain('NOT')
+    expect(existsSync(at('a', 'episodes.yaml')) && existsSync(at('a', 'packs', 'p', 'SKILL.md'))).toBe(true)
+    expect(read('a')).toHaveLength(4)
+    expect(git(['ls-tree', '-r', '--name-only', 'main'], at('remote.git'))).toContain('episodes.yaml')
   })
 })
 
