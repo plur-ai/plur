@@ -9,7 +9,7 @@ import { hookFolderPolicy, payloadDir, sessionSettings, folderAskOnce, untrusted
 import { linkSession, sweepSessionFiles, skippedStoreNotice, semanticSearchNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
 import type { FolderPolicy } from '@plur-ai/core'
 import { injectWithFallback, hybridEnabled, effectiveInjectMode, type Injectable, type InjectOutcome, type InjectFallbackHooks } from '../lib/codex-hook-io.js'
-import { waitForOwnStoreLock, exitWhenStoreIdle, EXIT_LOCK_WAIT_MS } from '../lib/store-lock-exit.js'
+import { exitWhenStoreIdle, EXIT_LOCK_WAIT_MS } from '../lib/store-lock-exit.js'
 import { correctionReminder } from './hook-correction-detect.js'
 import { recordInjected } from '../lib/auto-rate.js'
 import { recordHookRun, recordHookNote, type HookNote } from '../lib/hook-runs.js'
@@ -1084,9 +1084,6 @@ let runFlags: GlobalFlags = {}
 // True while a hybrid search started by injectForHook has not settled.
 let hybridInFlight = false
 let runStartedAt = Date.now()
-
-// Lives in lib/store-lock-exit.ts so every force-exiting hook shares it.
-export { waitForOwnStoreLock }
 
 /** A session marker: PLUR's session id and the head of the first prompt. */
 function markerText(task: string, fields: { sessionId: string; injection?: string }): string {

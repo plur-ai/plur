@@ -48,14 +48,6 @@ function storeIdle(lockPath: string | null): boolean {
   return lockPath ? !ownLockOnDisk(lockPath) : true
 }
 
-/** Wait (bounded) while this process may hold the lock at `lockPath`. */
-export async function waitForOwnStoreLock(lockPath: string, maxMs: number): Promise<void> {
-  const until = Date.now() + maxMs
-  while (Date.now() < until && ownLockOnDisk(lockPath)) {
-    await new Promise(r => setTimeout(r, 25))
-  }
-}
-
 /**
  * The store lock of the store this process opened, or null when it opened
  * none. Hooks build their Plur through `createPlur`, which records it — so no
