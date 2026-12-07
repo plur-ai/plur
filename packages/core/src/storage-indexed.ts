@@ -7,7 +7,7 @@ import { withoutRemoteOnlyQueued } from './remote-only-rows.js'
 import { isPersonalScope, isScopeWithin } from './scope-util.js'
 import type { Engram } from './schemas/engram.js'
 import type { StoreEntry } from './schemas/config.js'
-import { escapeLikePattern, type StorageFilter } from './storage-adapter.js'
+import { type StorageFilter } from './storage-adapter.js'
 import { storeFileMode } from './sync.js'
 
 const require = createRequire(import.meta.url)

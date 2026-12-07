@@ -1,4 +1,3 @@
-import { sameContent } from '../content-hash.js'
 import { legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
 import { Plur } from '../index.js'
 import type { StoreEntry } from '../schemas/config.js'

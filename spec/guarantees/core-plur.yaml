@@ -839,7 +839,7 @@ anchors:
       - >-
         packages/core/test/formal-writepath-tension.test.ts::an UNREADABLE tensions.yaml does not let the engram lock
         (fail closed)
-  packages/core/src/plur/learn-dedup.ts#sharedWrite:
+  packages/core/src/plur/learn-dedup.ts#learnDedupMethods._isTeamValidation:
     kind: guarantee
     rule: A team save is never absorbed into an existing memory, not even another team's; the match is only credited.
     lean:

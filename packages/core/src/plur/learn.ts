@@ -24,7 +24,6 @@ import { hasRestrictedReaders, READERS_STAY_REASON, readersKey } from '../reader
 import type { Engram } from '../schemas/engram.js'
 import { type ScopeSource } from '../scope-routing.js'
 import { isSharedScope } from '../scope-util.js'
-import type { SecretMatch } from '../secrets.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
 import type { RowsSeen } from './outbox.js'
 import { correctsDelivered, freezeBody, holdsMarkedRow, markSend, recordAttempt, textHash, unmarkSend, withdrawUnheard, type QueuedWrite } from '../outbox-write.js'

@@ -20,7 +20,6 @@ import { logger } from './logger.js'
 import type {
   DerivedIndexAdapter,
   ScopeRestriction,
-  StorageAdapter,
   StorageFilter,
   VectorIndexStrategy,
   VectorSearchHit,

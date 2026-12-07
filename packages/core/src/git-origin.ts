@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from 'fs'
-import { dirname, join, resolve } from 'path'
+import { isPlainObject } from './plain-object.js'
+import { readFileSync } from 'fs'
+import { dirname, join } from 'path'
 import yaml from 'js-yaml'
 import { canonicalize } from './project-config.js'
 import { findGitRoot, probeGit } from './git-probe.js'
@@ -270,9 +271,6 @@ export function gitDefaultScope(
 // ── loadGitScopeSources ────────────────────────────────────────────────────
 
 const DISCOVERY_STATUSES: readonly string[] = ['ok', 'not_synced', 'failed', 'auth_failed', 'degraded'] satisfies DiscoveryStatus[]
-
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** The canonical identity of an http(s) endpoint url, or null for anything
  *  else (normalizeEndpointUrl returns other strings as written, userinfo included). */

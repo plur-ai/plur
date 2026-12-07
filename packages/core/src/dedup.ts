@@ -1,4 +1,3 @@
-import type { Engram } from './schemas/engram.js'
 import type { DedupDecision } from './types.js'
 
 /**

@@ -22,6 +22,7 @@
 // daily counter heartbeat, a miss is emitted at the moment it happens (fire-
 // and-forget) because the signal is the event, not a daily aggregate.
 
+import { postJson } from './telemetry-post.js'
 import { createHmac } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -172,26 +173,7 @@ async function postMissSignal(
   opts: MissSignalOpts,
   env: NodeJS.ProcessEnv,
 ): Promise<boolean> {
-  const endpoint = resolveEndpoint(opts, env)
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
-  const fetchImpl = opts.fetch ?? globalThis.fetch
-  if (!fetchImpl) return false
-
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const res = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    })
-    return res.ok
-  } catch {
-    return false
-  } finally {
-    clearTimeout(timer)
-  }
+  return postJson(resolveEndpoint(opts, env), payload, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, opts.fetch ?? globalThis.fetch)
 }
 
 /**

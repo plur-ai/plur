@@ -238,6 +238,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     return !this._isRemoteWriteScope(scope)
   },
 
+  /** A hit is only CREDITED: a team save is never absorbed, not even into another team's engram. */
   _isTeamValidation(scope: string, _hit: Engram): boolean {
     return isSharedScope(scope)
   },

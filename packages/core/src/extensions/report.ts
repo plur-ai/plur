@@ -2,6 +2,7 @@
  * What extensions returned and did during one operation: the value that
  * becomes `result.extensions`.
  */
+import { isPlainObject } from '../plain-object.js'
 import type { ExtensionReport, ExtensionReportEntry, ExtensionsResult } from './types.js'
 
 /** The most data one extension may return for one call: 8 KB of JSON. */
@@ -11,10 +12,6 @@ export const EXTENSION_DATA_CAP_BYTES = 8 * 1024
 const REASON_MAX_CHARS = 300
 
 type Section = Exclude<keyof ExtensionReport, 'context' | 'labels'>
-
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
 
 /** A reason as it is kept: one line, bounded. */
 export function boundedReason(text: unknown, fallback = 'no reason given'): string {

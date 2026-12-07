@@ -559,7 +559,7 @@ anchors:
       - >-
         packages/core/test/recall-deadline-1586-round7.test.ts::the migration import is not overridden by an older delta
         record
-  packages/core/src/embeddings.ts#rawScore:
+  packages/core/src/embeddings.ts#similarities:
     kind: note
     why: States an empirical fact about cosine scores on same-language text to justify clamping.
   packages/core/src/embeddings.ts#readDisabledFromEnv:

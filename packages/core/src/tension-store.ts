@@ -6,7 +6,6 @@
  * root, written atomically. Mutations go through the Plur class, which holds
  * the file lock; this module stays pure I/O + helpers.
  */
-import { existsSync, readFileSync } from 'fs'
 import yaml from 'js-yaml'
 import { atomicWrite } from './atomic-write.js'
 import { storeFileMode } from './sync.js'

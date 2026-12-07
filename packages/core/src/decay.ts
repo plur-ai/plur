@@ -1,4 +1,3 @@
-import type { Engram } from './schemas/engram.js'
 
 const DECAY_RATE = 0.05
 const FLOOR = 0.05
