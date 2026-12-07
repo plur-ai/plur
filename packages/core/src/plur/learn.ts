@@ -461,6 +461,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
               this._noteSeenOnServer([{ id: serverId, scope: engram.scope }])
               if (write) this._noteDelivered(engram.id, serverId, write.target_url, maybeTheirs)
               pushed = true
+              this._countHeldSent(engram)
               this._noteRemoteWriteSucceeded(remoteDriver.endpointUrl)
             } catch (err) {
               // The POST did not land. The in-flight claim is still held, and is
@@ -953,6 +954,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         timestamp: now,
         data: { type: serverEngram.type, scope: serverEngram.scope, source: serverEngram.source, routed_to: 'remote' },
       })
+      this._countHeldSent(serverEngram)
       if (unpersistableHit) await this._noteUnpersistableRecurrence(unpersistableHit, scope, serverEngram.id)
     } catch (err) {
       logger.warning(

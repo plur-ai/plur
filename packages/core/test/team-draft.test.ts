@@ -117,3 +117,16 @@ it('in a folder that keeps nothing on this machine, a draft the server does not 
   await expect(plur.learnRouted(FACT, { commitment: 'draft' })).rejects.toThrow(/draft/)
   expect(sent()).toEqual([])
 })
+
+it.each(['learn', 'learnRouted'] as const)('%s: a save an extension holds is counted once when the server takes the draft', async how => {
+  open(['commitment.draft'])
+  plur.close()
+  plur = new Plur({ path: root, autoDiscover: false, extensions: [{ apiVersion: 1, name: 'gate', version: '1.0.0', hooks: { beforeWrite: () => ({ hold: true, reason: 'look' }) } }] })
+  await plur.learn('A first one, so the server has been asked what it takes', { scope: TEAM, commitment: 'draft' })
+  await settle()
+  const before = (await plur.receipt()).extensions!.gate.sent_for_review
+  await plur[how](FACT, { scope: TEAM })
+  await settle()
+  expect(sent().at(-1)).toBe('draft')
+  expect((await plur.receipt()).extensions!.gate.sent_for_review).toBe(before + 1)
+})

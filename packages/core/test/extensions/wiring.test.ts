@@ -1,6 +1,6 @@
 /**
  * Extension hooks called from the engine: saving, searching and injecting.
- * One test per rule of docs/design/extensions-v1.md sections 4 to 6 and 11.
+ * One test per rule of docs/writing-extensions.md.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'

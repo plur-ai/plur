@@ -160,9 +160,12 @@ export async function run(args: string[], flags: GlobalFlags, ask: AskOwner = as
 
   if (sub === 'pending') {
     if (target !== undefined) return exit(1, USAGE)
-    const pending = await createPlur(flags, { autoDiscover: false }).heldDrafts()
-    if (json) return outputJson({ pending })
-    if (pending.length === 0) return outputText('Nothing is held for your review.')
+    const plur = createPlur(flags, { autoDiscover: false })
+    const pending = await plur.heldDrafts()
+    const sent = Object.values((await plur.receipt({ days: 30 })).extensions ?? {}).reduce((n, a) => n + a.sent_for_review, 0)
+    if (json) return outputJson({ pending, sent_to_team_servers: sent })
+    if (sent > 0) outputText(`${sent} held team save${sent === 1 ? '' : 's'} went to a team server as drafts in the last 30 days. They are reviewed there.`)
+    if (pending.length === 0) return outputText('Nothing is held for your review on this machine.')
     for (const d of pending) outputText(`${d.id} (${d.scope}) held by ${d.held_by}: ${JSON.stringify(d.statement)}`)
     return outputText('Keep one: plur extensions release <id>. Drop one: plur extensions reject <id>.')
   }

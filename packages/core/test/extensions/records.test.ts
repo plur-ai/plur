@@ -1,4 +1,4 @@
-/** An extension's own records: owner-only files, apart per extension, partition and kind (design section 7, L6). */
+/** An extension's own records: owner-only files, apart per extension, partition and kind. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'

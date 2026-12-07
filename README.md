@@ -528,6 +528,10 @@ plur keys init && plur checkpoint && plur verify --signatures
 
 **A provenance record for every save** comes from the `plur-provenance` extension, not from PLUR itself. Details: [docs/provenance.md](docs/provenance.md#proving-what-an-agent-had-in-mind-experimental).
 
+## Extensions (experimental)
+
+An extension adds behaviour to PLUR: it can check saves, reorder results or run a job you schedule. None is installed by default, and none runs until you approve it. [Using extensions](docs/extensions.md) · [Writing one](docs/writing-extensions.md)
+
 ## Syncing across devices
 
 `plur.sync(remote)` is git underneath: it commits your engram store and pushes it to the remote you give it. What gets pushed depends on the remote's declared type (`sync.remote_type` in `config.yaml`, or the `remote_type` argument):

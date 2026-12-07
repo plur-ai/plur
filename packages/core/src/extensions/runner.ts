@@ -80,7 +80,7 @@ export const DEFAULT_RANK_CAP = 0.5
 export const CONTEXT_MAX_CHARS = 1000
 
 /** Counts of an extension that did nothing yet. */
-export const noActivity = (): ExtensionActivity => ({ refused: 0, held: 0, withheld: 0, added: 0, reordered: 0, failed: 0, saved: 0, changed: 0, ran: 0 })
+export const noActivity = (): ExtensionActivity => ({ refused: 0, held: 0, sent_for_review: 0, withheld: 0, added: 0, reordered: 0, failed: 0, saved: 0, changed: 0, ran: 0 })
 
 /** What the engine adds to the context of a job or an operation. */
 export type WorkContext = Omit<JobContext, 'extension' | 'deadline' | 'log' | 'records' | 'home'>

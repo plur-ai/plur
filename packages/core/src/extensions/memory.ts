@@ -1,5 +1,5 @@
 /**
- * What an extension may do with memories through PLUR (design L3, L4, L8).
+ * What an extension may do with memories through PLUR.
  *
  * Reading: the searches the caller could make, without counting as use.
  * Writing, for jobs and operations: a new memory, which waits for the owner's

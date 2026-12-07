@@ -1,6 +1,6 @@
 /**
  * What an extension does when asked: jobs and operations, with access to
- * memories (design L3 to L5, L7, L8, section 9).
+ * memories.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
