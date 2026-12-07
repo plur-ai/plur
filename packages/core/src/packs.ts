@@ -1023,26 +1023,6 @@ function _installPackDir(
   // put back rather than leaving nothing there.
   const displaced = `${destDir}.replacing-${process.pid}-${Date.now()}`
   let movedAside = false
-  // The folder's lock: a sync replaces pack files under it too.
-  withLock(packsDir, () => {
-    try {
-      if (fs.existsSync(destDir)) {
-        fs.renameSync(destDir, displaced)
-        movedAside = true
-      }
-      fs.renameSync(staging, destDir)
-    } catch (err) {
-      if (movedAside && !fs.existsSync(destDir)) {
-        try { fs.renameSync(displaced, destDir) } catch { /* best-effort restore */ }
-      }
-      fs.rmSync(staging, { recursive: true, force: true })
-      throw err
-    }
-  })
-  // The renames themselves are metadata operations on the PARENT directory;
-  // without this the swap can be lost even though the contents were flushed.
-  try { fsyncDir(path.dirname(destDir)) } catch { /* best-effort, as elsewhere */ }
-
   const registryEntry: RegistryEntry & { dir: string } = {
     name: preview.manifest.name,
     dir: path.basename(destDir),
@@ -1053,16 +1033,30 @@ function _installPackDir(
     creator: preview.manifest.creator,
     ...(opts.allowInjection && injectionIssues.length > 0 ? { injection_allowed: true as const } : {}),
   }
-  // The previous install is kept until the new one is recorded, and put back when that fails.
-  try {
-    addToRegistry(packsDir, registryEntry)
-  } catch (err) {
-    withLock(packsDir, () => {
-      fs.rmSync(destDir, { recursive: true, force: true })
-      if (movedAside) fs.renameSync(displaced, destDir)
-    })
-    throw err
-  }
+  // The folder's lock: a sync replaces pack files under it too. Held until the
+  // new install is recorded: when that fails, the previous one is put back.
+  withLock(packsDir, () => {
+    let swapped = false
+    try {
+      if (fs.existsSync(destDir)) {
+        fs.renameSync(destDir, displaced)
+        movedAside = true
+      }
+      fs.renameSync(staging, destDir)
+      swapped = true
+      // The renames themselves are metadata operations on the PARENT directory;
+      // without this the swap can be lost even though the contents were flushed.
+      try { fsyncDir(path.dirname(destDir)) } catch { /* best-effort, as elsewhere */ }
+      addToRegistry(packsDir, registryEntry)
+    } catch (err) {
+      try {
+        if (swapped) fs.rmSync(destDir, { recursive: true, force: true })
+        if (movedAside) fs.renameSync(displaced, destDir)
+      } catch { /* best-effort restore */ }
+      fs.rmSync(staging, { recursive: true, force: true })
+      throw err
+    }
+  })
   fs.rmSync(displaced, { recursive: true, force: true })
 
   // One authoritative installation: the copies found above are removed with

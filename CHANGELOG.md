@@ -89,7 +89,7 @@ happened when two machines had both saved memories before syncing.
   keep their copy until the server has it.
 - **An edit that loses is kept.** When two machines changed the same text, or
   memories went with no record of a forget, sync names them and keeps the other
-  text in `backups/`. Ratings of one pack on two machines are merged.
+  text in `backups/`. The same when both changed a pack.
 - **An unreadable store on the remote is refused**, not taken over. A remote that
   cannot be reached is reported, not called "in sync".
 
