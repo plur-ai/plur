@@ -60,6 +60,9 @@ describe('a move to a team scope', () => {
     expect(r.error).toMatch(/edited.*run the same move again/s)
     expect(active()).toMatchObject([{ id: s.id, scope: 'global', ...change }])
     const p = open()
+    // The old copy goes first (move-again.test.ts).
+    expect((await p.rescope(s.id, TEAM)).results[0].error).toMatch(/plur outbox --flush/)
+    await p.flushOutbox({ force: true })
     expect((await p.rescope(s.id, TEAM)).results[0]).toMatchObject({ status: 'rescoped', new_id: 'ENG-SRV-002' })
     await p.flushOutbox({ force: true })
     expect([1, 2].map(n => stub.getEngram(`ENG-SRV-00${n}`)?.status)).toEqual(['retired', 'active'])

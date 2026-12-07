@@ -2,7 +2,7 @@ import { namedStore, type StoreOption } from './feedback-pin.js'
 import { staysHere, type Stays } from '../may-leave.js'
 import { editMoves, endMove, forgetMove, holdsMove, readMoves, removeSent, touchMoves, type MoveSend } from '../move-record.js'
 import { lacksContent, movedContent, unsentContent } from '../unsent-content.js'
-import { addRemoval, removalOf, sameServer, textHash, withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
+import { addRemoval, removalOf, sameServer, textHash, withdrawSent, withoutContent, type QueuedWrite, type Removal } from '../outbox-write.js'
 import { heldBy } from './write-pass.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
 import type { WritePass } from './write-pass.js'
@@ -100,7 +100,7 @@ export interface ForgetRescopeMethods {
 
   /** Record, on each row a move is about to send, the key it goes under. */
   /** @internal */
-  _recordMoves(ids: string[], target: string, url: string, opts: { keepLocal: boolean; includePrivate: boolean }): Promise<Map<string, MoveSend & { again?: boolean }>>
+  _recordMoves(ids: string[], target: string, url: string, opts: { keepLocal: boolean; includePrivate: boolean }): Promise<Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>>
 
   /**
    * One engram's rescope up to its local change, which {@link _finishRescope}
@@ -185,6 +185,15 @@ function countForget(engram: Engram, force: boolean | undefined, reason: string 
   }
   return { before, after }
 }
+
+/** Is a copy of this memory in `scope` on a server still to be removed? */
+function removalPending(row: Engram, scope: string): boolean {
+  let r = (row as { structured_data?: { _retireRemote?: Removal } }).structured_data?._retireRemote
+  while (r && r.target_scope !== scope) r = r.then
+  return r !== undefined
+}
+const copyPending = (id: string, scope: string): string =>
+  `${id} stays here: an earlier copy may already be at "${scope}" and has to be removed first. Run \`plur outbox --flush\`, then move it again.`
 
 export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
   async forget(id: string, reasonOrOptions?: string | ForgetOptions, more?: ForgetOptions): Promise<MutationOutcome> {
@@ -754,12 +763,13 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // Before that, the keys of what is about to be sent are recorded (move-record.ts).
     const results: Array<RescopeResult | RescopeStep> = []
     const moved: MovedInBatch[] = []
-    const sends = route === 'remote' && !opts.dryRun ? await this._recordMoves(ids, target, remoteDriver!.endpointUrl, opts) : new Map<string, MoveSend & { again?: boolean }>()
+    const sends = route === 'remote' && !opts.dryRun ? await this._recordMoves(ids, target, remoteDriver!.endpointUrl, opts) : new Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>()
     for (const id of ids) {
       const send = sends.get(id)
       sends.delete(id)
       if (send) touchMoves(this.paths.root)
-      const r = await this._rescopeOne(id, target, route, remoteDriver, opts, moved, send)
+      const r = send?.unsettled ? { id, status: 'error' as const, to_scope: target, error: copyPending(id, target) }
+        : await this._rescopeOne(id, target, route, remoteDriver, opts, moved, send)
       results.push(r)
       // Not sent after all: its record goes. One of an earlier move, whose
       // outcome is still unknown, stays unless this one ended it.
@@ -768,8 +778,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     return await this._finishRescope(results)
   },
 
-  async _recordMoves(ids: string[], target: string, url: string, opts: { keepLocal: boolean; includePrivate: boolean }): Promise<Map<string, MoveSend & { again?: boolean }>> {
-    const sends = new Map<string, MoveSend & { again?: boolean }>()
+  async _recordMoves(ids: string[], target: string, url: string, opts: { keepLocal: boolean; includePrivate: boolean }): Promise<Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>> {
+    const sends = new Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>()
     const rows = (await this._loadCached(this.paths.engrams)).filter(e => ids.includes(e.id) && e.status !== 'retired' && e.scope !== target)
     const replaced = new Map<string, MoveSend[]>()
     const record = (edit: Parameters<typeof editMoves>[1]): void => {
@@ -788,7 +798,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         const old = known.filter(m => m !== same && (!opts.keepLocal || m.scope === target))
         if (old.length > 0) replaced.set(row.id, old)
         moves[row.id] = [...known.filter(m => m !== same), send]
-        sends.set(row.id, { ...send, again: same !== undefined })
+        // A copy there that is to be removed: the server could answer with that one.
+        const unsettled = removalPending(row, target) || old.some(m => m.scope === target)
+        sends.set(row.id, { ...send, again: same !== undefined, unsettled })
       }
     })
     if (replaced.size > 0) {
@@ -1218,6 +1230,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
   _retireRescopedSource(id: string, toScope: string, newId: string, result: (error?: Error) => RescopeResult, content: string): RescopeStep {
     const now = this._now().toISOString()
     let edited = false
+    let pending = false
     return {
       id,
       change: t => {
@@ -1225,6 +1238,9 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         // push was in flight: nothing to retire here, and history must not
         // record a retirement that did not happen.
         if (t.status === 'retired') return false
+        // When in doubt, the original stays: the copy there may be the one to be removed.
+        pending = removalPending(t, toScope)
+        if (pending) return false
         // Only what was moved is retired.
         edited = textHash(movedContent(t)) !== content
         if (edited) return false
@@ -1251,7 +1267,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
             data: { reason: `rescoped to ${toScope}`, rescoped_to: newId, routed_to: 'rescope' },
           })
         }
-        return result(error ?? (edited ? new Error('it was edited while it was being moved') : undefined))
+        return result(error ?? (pending ? new Error(copyPending(id, toScope)) : edited ? new Error('it was edited while it was being moved') : undefined))
       },
     }
   },

@@ -140,6 +140,9 @@ describe('a move to a team scope whose answer is lost', () => {
   it('edited, then moved again: the new text is there once, the old copy goes', async () => {
     const id = await lost()
     await edit(id, { statement: `${MARK} moved and corrected` })
+    // The old copy goes first (move-again.test.ts).
+    expect((await plur.rescope(id, TEAM)).results[0].error).toMatch(/plur outbox --flush/)
+    await plur.flushOutbox({ force: true })
     expect((await plur.rescope(id, TEAM)).results[0]).toMatchObject({ status: 'rescoped', new_id: 'ENG-SRV-002' })
     await plur.flushOutbox({ force: true })
     expect([copy(1)?.status, copy(2)?.status]).toEqual(['retired', 'active'])
