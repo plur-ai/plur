@@ -951,6 +951,8 @@ function canonicalBytesOf(value: unknown): Buffer {
  * @param engramsPath - absolute path to engrams.yaml.
  * @returns the number of active engrams.
  * @throws if the store cannot be read or parsed.
+ *
+ * @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26.
  */
 export function countEngramsInStore(engramsPath: string): number {
   return attestStore(engramsPath).engram_count

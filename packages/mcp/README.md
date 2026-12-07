@@ -23,7 +23,7 @@ Restart your editor. Use `plur init --cursor`, `--codex` or `--opencode` to set 
 
 For other MCP clients, configure the installed `plur-mcp` executable as a stdio server using the client's configuration format. MCP tools alone do not provide automatic injection; that needs a supported editor adapter.
 
-The MCP package also provides `plur-mcp init` for its own Claude Code/Cursor setup and bundled pack installation. The [main setup guide](../../README.md#install) uses `plur init` for the broader editor setup. Upgrade both packages, rerun init, and restart the editor.
+`plur-mcp init` runs the same setup as `plur init`; see the [main setup guide](../../README.md#install). After an upgrade, run `plur init` again and restart the editor.
 
 ## What happens
 

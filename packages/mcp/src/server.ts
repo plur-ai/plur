@@ -122,7 +122,7 @@ Persistent memory for AI agents. Corrections, preferences, and conventions are s
 
 ### Context Injection
 - **plur_inject** — select engrams for a task (BM25)
-- **plur_inject_hybrid** — select engrams for a task (BM25 + embeddings, recommended)
+- **plur_inject** with mode: "hybrid" — select engrams for a task (BM25 + embeddings, recommended)
 
 ### Episodic Timeline
 - **plur_capture** — record what happened in a session

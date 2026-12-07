@@ -13,7 +13,7 @@ export interface RegistryEntry {
   name: string
   /**
    * The install directory under the packs directory: what identifies the row.
-   * Absent on legacy rows; those are matched by `name` (`findRegistryRow`).
+   * Absent on legacy rows; those are matched by `name` (`findRegistryRowIndex`).
    */
   dir?: string
   installed_at: string

@@ -211,7 +211,7 @@ function* publishLockFile(lockPath: string, token: string): Steps<void> {
   if (now !== token) throw Object.assign(new Error(`EEXIST: lock taken over during acquire, '${lockPath}'`), { code: 'EEXIST' })
 }
 
-/** {@link publishLockFile}, synchronously. */
+/** {@link publishLockFile}, synchronously. @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26. */
 export function publishLockFileSync(lockPath: string, token: string): void {
   runSync(publishLockFile(lockPath, token))
 }

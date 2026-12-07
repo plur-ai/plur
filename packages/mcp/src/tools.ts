@@ -1185,7 +1185,7 @@ function _recordInjectionTelemetry(session_id: string | undefined, injected_pack
 }
 
 const INJECT_HYBRID_DEPRECATION =
-  'plur_inject_hybrid is deprecated since 0.24.1 — use plur_inject with mode: "hybrid". This alias will be removed in 0.25.'
+  'plur_inject_hybrid is deprecated since 0.24.1 — use plur_inject with mode: "hybrid". This alias will be removed in 0.26.'
 
 /**
  * The canonical `plur_inject` handler (#1894). Hoisted so the deprecated

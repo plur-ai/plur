@@ -197,8 +197,8 @@ one with `plur remote` or `plur stores add` first).
   queries answer empty.
 - **A save that repeats one already waiting to be sent from this folder** is
   counted on that queued save instead of being queued twice.
-- **A save that cannot reach the server** waits in the outbox (a row in
-  `engrams.yaml` marked for delivery, see `plur outbox`) and is removed once it
+- **A save that cannot reach the server** waits in the outbox (`outbox.yaml` in
+  your PLUR home, see `plur outbox`) and is removed once it
   is delivered. Such a queued save can only be delivered or forgotten,
   whichever PLUR session acts on it, in the folder or not: forgetting deletes
   it outright. Every other change that would make it something else is
