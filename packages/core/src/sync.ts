@@ -363,6 +363,8 @@ interface Plan {
   /** Rows of engrams.yaml here after the sync. */
   rows: unknown[]
   keep: StoreRules['keep']
+  /** Notes in a shared repository that are not about its memories. */
+  otherNotes: number
 }
 
 /** Text for `rows`: `candidates` in order, the first that says the same is used as it is, so an unchanged file keeps its bytes. */
@@ -386,7 +388,7 @@ function sameRecords(a: unknown[], b: unknown[]): boolean {
 }
 
 function makePlan(root: string, rules: StoreRules & { remote: boolean; removedThere(row: unknown): boolean; noteByMe(id: string): boolean | undefined; removeNotes: boolean }, base: Tree, theirs: Tree): Plan {
-  const plan: Plan = { read: new Map(), live: new Map(), repo: new Map(), store: undefined as never, rows: [], keep: rules.keep }
+  const plan: Plan = { read: new Map(), live: new Map(), repo: new Map(), store: undefined as never, rows: [], keep: rules.keep, otherNotes: 0 }
   const versions = (file: string) => {
     const [b, t] = [base, theirs].map(tree => blobText(root, tree.get(file), file))
     const l = readLive(root, file)
@@ -425,11 +427,12 @@ function makePlan(root: string, rules: StoreRules & { remote: boolean; removedTh
     if (f.l === null && f.t === null) continue
     // PLUR removes records, not these files: a missing one is an accident, and is put back.
     const rows = { base: f.base.rows, live: f.l === null ? f.base.rows : f.live.rows, theirs: f.theirs.rows }
-    const notes = rules.shared && file === NOTES_FILE
-    const side = notes ? mergeNotes(rows, store, rules) : mergeSide(file, rows, store, pushed, rules.shared)
+    const notes = rules.shared && file === NOTES_FILE ? mergeNotes(rows, store, pushed, rules) : undefined
+    const side = notes ?? mergeSide(file, rows, store, pushed, rules.shared)
+    if (notes) plan.otherNotes = notes.others
     const live = textFor(side.live, null, [{ text: f.l, ...f.live }, { text: f.t, ...f.theirs }])
     if (f.l !== null || side.live.length > 0) plan.live.set(file, live)
-    if (!notes || f.t !== null) plan.repo.set(file, textFor(side.repo, null, [{ text: f.t, ...f.theirs }, { text: live, rows: side.live, top: {} }]))
+    if (!notes || f.t !== null || side.repo.length > 0) plan.repo.set(file, textFor(side.repo, null, [{ text: f.t, ...f.theirs }, { text: live, rows: side.live, top: {} }]))
   }
   planPacks(root, plan, base, theirs)
   const ignore = [readLive(root, '.gitignore'), blobText(root, theirs.get('.gitignore'), '.gitignore')]
@@ -790,7 +793,7 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
   function report(plan: Plan): SyncResult {
     repackIfLarge(root)
     const warning = origin === null ? undefined : stripWarning(plan, remoteType)
-    const notice = origin !== null && shared ? notesNotice(root, plan.repo.get(NOTES_FILE)) : undefined
+    const notice = origin !== null && shared ? notesNotice(root, plan.otherNotes) : undefined
     const kept = aside?.startsWith('plur-history') ? `. The earlier history stays on this machine, on the branch ${aside}.` : ''
     const result = { remote: origin, files_changed: committed, ...(warning ? { warning } : {}), ...(notice ? { notice } : {}), ...(pushError ? { push_error: pushError } : {}), ...(fetchError ? { fetch_error: fetchError } : {}) }
     if (state.created) {

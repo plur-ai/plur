@@ -28,7 +28,7 @@ Do these if they apply to you:
 
 - **You sync your store with git:** read "Check this if you use git sync" below.
 - **You sync with a shared repository** (`remote_type: shared`): earlier versions
-  also sent your session notes. Take yours out with `plur sync --remove-notes`;
+  also sent your session summaries. Take yours out with `plur sync --remove-notes`;
   they stay on your machine. Earlier commits in the repository keep them.
 - **A script or CI job uses `plur` or the Python SDK:** turn its folder on with
   `plur folders set <folder> --on`. In a folder nobody decided about, scripts and
@@ -162,9 +162,10 @@ happened when two machines had both saved memories before syncing.
 - **A redirect from a server is reported, not followed.**
 - **A shared sync repository does not get your local git history**, only what may
   be shared now.
-- **Session notes and timeline entries never go to a shared sync repository.** A
-  personal one still gets them. The members' notes already there stay until their
-  author removes them.
+- **Session summaries no longer go to a shared sync repository.** Only a note that
+  names memories the repository has, and no others, still does, such as a failure
+  report. A personal repository gets them all. Summaries already in a shared one
+  stay until their author removes them.
 - **A shared repository cannot replace a memory that is only on your machine.**
   Links and contradictions that arrive from it apply to memories in it.
 - **Only the author takes a memory out of a shared repository** by marking it

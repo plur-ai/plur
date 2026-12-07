@@ -311,7 +311,7 @@ describe('session notes (episodes.yaml) and a shared repository', () => {
   const there = () => ids(git(['show', 'main:episodes.yaml'], at('remote.git')))
   const share = (d: string, more = {}) => sync(at(d), undefined, { ...SHARED, ...more })
 
-  it('they do not go there', () => {
+  it('a note that names no memory does not go there', () => {
     twoMachines(rows(2, open), SHARED)
     notes('a', 'EP-1')
     expect(share('a').warning).toBeUndefined()
@@ -319,6 +319,20 @@ describe('session notes (episodes.yaml) and a shared repository', () => {
     expect(onRemote()).toHaveLength(3)
     expect(git(['ls-tree', '-r', '--name-only', 'main'], at('remote.git'))).not.toContain('episodes.yaml')
     expect(here('a')).toEqual(['EP-1'])
+  })
+
+  it('a note about memories the repository has goes there; a session summary, or one that also names another memory, does not', () => {
+    twoMachines([...rows(2, open), row(3)], SHARED)
+    write('a', [...rows(2, open), row(3)])
+    const note = (id: string, more: object = {}) => ({ id, summary: `applied ${row(1).id}`, ...more })
+    const list = [note('EP-1'), note('EP-2', { summary: `${row(1).id} and ${row(3).id}` }), note('EP-3', { session_id: 's' }), note('EP-4', { channel: 'mcp' }), note('EP-5', { agent: 'openclaw' }), note('EP-6', { summary: 'Worked on my paperwork' })]
+    writeFileSync(at('a', 'episodes.yaml'), yaml.dump(list))
+    expect(share('a').notice).toBeUndefined()
+    share('b')
+    expect(there()).toEqual(['EP-1'])
+    expect(here('b')).toEqual(['EP-1'])
+    expect(share('a', { removeNotes: true }).files_changed).toBe(0)
+    expect(here('a')).toHaveLength(6)
   })
 
   it('those an older version sent stay until their author takes them out; the author keeps them', () => {
@@ -329,7 +343,7 @@ describe('session notes (episodes.yaml) and a shared repository', () => {
     git(['pull', '-q'], at('b')); notes('b', 'EP-A1', 'EP-A2', 'EP-B'); old('b')
     git(['clone', '-q', 'remote.git', 'a2']); git(['config', 'user.email', 'ann@x'], at('a2'))
 
-    expect(share('b').notice).toMatch(/3 session note\(s\).*plur sync --remove-notes/s)
+    expect(share('b').notice).toMatch(/3 other session note\(s\).*plur sync --remove-notes/s)
     expect(share('b').notice).toBeUndefined()
     notes('b', 'EP-B', 'EP-A1', 'EP-NEW'); share('b')
     expect(there()).toEqual(['EP-A1', 'EP-A2', 'EP-B'])

@@ -1,18 +1,18 @@
 /**
- * Session notes and timeline entries (episodes.yaml) say what a person did.
- * They are never sent to a shared repository; a personal one is the user's own
- * and keeps syncing them. Versions before 0.25 sent them. Those stay in the
+ * Session notes and timeline entries (episodes.yaml) say what a person did. A
+ * shared repository never receives one, except a note about memories it has
+ * ({@link aboutShared}); a personal repository is the user's own and keeps
+ * syncing them all. Versions before 0.25 sent more. Those stay in the
  * repository until their author takes them out (`plur sync --remove-notes`);
  * then they leave the other members' files too, and the author keeps them.
  */
 import { existsSync } from 'fs'
-import yaml from 'js-yaml'
 import { join } from 'path'
 import { atomicWrite } from './atomic-write.js'
 import { ENGRAM_ID_TOKEN, renameEngramIdRefs } from './engrams.js'
 import { gitSafe } from './sync-git.js'
 import { idOf } from './sync-loss.js'
-import type { StoreMerge, Versions } from './sync-store.js'
+import { mergeSide, type StoreMerge, type Versions } from './sync-store.js'
 
 export const NOTES_FILE = 'episodes.yaml'
 
@@ -39,8 +39,29 @@ export function noteAuthor(root: string, revs: ReadonlyArray<string | null>): (i
   }
 }
 
-/** The notes here and in a shared repository after a sync: nothing is added to either. */
-export function mergeNotes(v: Versions, m: StoreMerge, rules: { noteByMe(id: string): boolean | undefined; removeNotes: boolean }): { live: unknown[]; repo: unknown[] } {
+/**
+ * Is this note about memories the repository receives (`pushed`), and about no
+ * other? What is written for a session or a turn is about the person, also when
+ * it lists ids: agents end their replies with the memories they used.
+ */
+function aboutShared(note: unknown, pushed: ReadonlySet<string>): boolean {
+  const n = note as { session_id?: unknown; channel?: unknown; agent?: unknown } | null
+  if (n?.session_id || n?.channel || n?.agent === 'openclaw') return false
+  const ids = (JSON.stringify(note) ?? '').match(ENGRAM_ID_TOKEN) ?? []
+  return ids.length > 0 && ids.every(id => pushed.has(id))
+}
+
+/** The notes here and in a shared repository after a sync. `others`: how many in the repository are not about its memories; none is added to them. */
+export function mergeNotes(all: Versions, m: StoreMerge, pushed: ReadonlySet<string>, rules: { noteByMe(id: string): boolean | undefined; removeNotes: boolean }): { live: unknown[]; repo: unknown[]; others: number } {
+  const part = (about: boolean): Versions => {
+    const of = (rows: unknown[]) => rows.filter(r => aboutShared(r, pushed) === about)
+    return { base: of(all.base), live: of(all.live), theirs: of(all.theirs) }
+  }
+  const about = mergeSide(NOTES_FILE, part(true), m, pushed, true), rest = mergeRest(part(false), m, rules)
+  return { live: [...about.live, ...rest.live], repo: [...about.repo, ...rest.repo], others: rest.repo.length }
+}
+
+function mergeRest(v: Versions, m: StoreMerge, rules: { noteByMe(id: string): boolean | undefined; removeNotes: boolean }): { live: unknown[]; repo: unknown[] } {
   const key = (r: unknown) => idOf(r) ?? JSON.stringify(r)
   const was = new Set(v.base.map(key)), is = new Set(v.theirs.map(key))
   const map = new Map(m.renames.map(r => [r.from, r.to] as const))
@@ -53,11 +74,10 @@ export function mergeNotes(v: Versions, m: StoreMerge, rules: { noteByMe(id: str
 }
 
 /** Said once per store: there are notes in the shared repository, and how to take them out. */
-export function notesNotice(root: string, text: string | undefined): string | undefined {
-  const n = (yaml.load(text ?? '[]') as unknown[] | null)?.length ?? 0
+export function notesNotice(root: string, n: number): string | undefined {
   const told = join(root, '.git', 'plur-notes-told')
   if (n === 0 || existsSync(told)) return undefined
   atomicWrite(told, '', { mode: 0o600 })
-  return `${n} session note(s) that earlier PLUR versions sent are in the shared repository. PLUR no longer sends them there. `
+  return `${n} other session note(s) that earlier PLUR versions sent are in the shared repository. PLUR now sends only notes about memories in it. `
     + 'To take yours out, run: plur sync --remove-notes (they stay on this machine; earlier commits in the repository keep them).'
 }

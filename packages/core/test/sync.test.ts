@@ -583,12 +583,21 @@ describe('sync', () => {
       rmSync(bareRemote, { recursive: true, force: true })
     })
 
-    it('shared: episodes do not go there, and stay here', () => {
+    it('shared: only an episode about pushed engrams is sent', () => {
       sync(dir, bareRemote, { remoteType: 'shared' })
-      expect(git('ls-tree -r --name-only HEAD', dir)).not.toContain('episodes.yaml')
+      const committed = git('show HEAD:episodes.yaml', dir)
+      // A note about a pushed engram rides along; one that names no engram is about the person…
+      expect(committed).toContain('EP-1')
+      expect(committed).not.toContain('EP-2')
+      // …a personal-engram-derived episode is stripped (its text quoted the engram)…
+      expect(committed).not.toContain('EP-3')
+      expect(committed).not.toContain('personal cross-project note was wrong')
+      // …and an UNKNOWN engram reference is stripped too — strip-on-doubt.
+      expect(committed).not.toContain('EP-4')
       // Working tree keeps everything (no data loss).
       const onDisk = readFileSync(join(dir, 'episodes.yaml'), 'utf8')
-      for (const id of ['EP-1', 'EP-2', 'EP-3', 'EP-4']) expect(onDisk).toContain(id)
+      expect(onDisk).toContain('EP-3')
+      expect(onDisk).toContain('EP-4')
     })
 
     it('shared: strips tensions whose pair includes a non-pushed engram (statement snapshots leak)', () => {
@@ -617,12 +626,12 @@ describe('sync', () => {
       const clone = mkdtempSync(join(tmpdir(), 'plur-clone-'))
       try {
         execSync(`git clone ${bareRemote} .`, { cwd: clone, stdio: 'pipe' })
-        for (const file of ['engrams.yaml', 'candidates.yaml', 'tensions.yaml']) {
+        for (const file of ['engrams.yaml', 'episodes.yaml', 'candidates.yaml', 'tensions.yaml']) {
           const remoteCopy = readFileSync(join(clone, file), 'utf8')
           expect(remoteCopy, file).not.toContain('personal cross-project note')
           expect(remoteCopy, file).not.toContain('ENG-GLOBAL')
         }
-        expect(existsSync(join(clone, 'episodes.yaml'))).toBe(false)
+        expect(readFileSync(join(clone, 'episodes.yaml'), 'utf8')).toContain('EP-1')
         expect(readFileSync(join(clone, 'tensions.yaml'), 'utf8')).toContain('T-2026-0730-001')
       } finally {
         rmSync(clone, { recursive: true, force: true })
@@ -645,8 +654,8 @@ describe('sync', () => {
       sync(dir, bareRemote, { remoteType: 'shared' })
       const countAfterFirst = parseInt(git('rev-list --count HEAD', dir), 10)
       writeFileSync(
-        join(dir, 'tensions.yaml'),
-        TENSIONS.replace('personal note contradicts', 'personal note EDITED contradicts'),
+        join(dir, 'episodes.yaml'),
+        EPISODES.replace('personal cross-project note was wrong', 'personal cross-project note was wrong EDITED'),
       )
       const result = await sync(dir, undefined, { remoteType: 'shared' })
       expect(result.files_changed).toBe(0)
@@ -657,12 +666,12 @@ describe('sync', () => {
     it('shared: still commits when a pushable sibling record changes', async () => {
       sync(dir, bareRemote, { remoteType: 'shared' })
       writeFileSync(
-        join(dir, 'tensions.yaml'),
-        TENSIONS.replace('overlapping team guidance', 'overlapping team guidance UPDATED'),
+        join(dir, 'episodes.yaml'),
+        EPISODES.replace('routed ENG-TEAM to the team store', 'routed ENG-TEAM to the team store UPDATED'),
       )
       const result = await sync(dir, undefined, { remoteType: 'shared' })
       expect(result.files_changed).toBeGreaterThan(0)
-      expect(git('show HEAD:tensions.yaml', dir)).toContain('UPDATED')
+      expect(git('show HEAD:episodes.yaml', dir)).toContain('UPDATED')
     })
 
     it('shared: warning also reports the stripped sibling record count', async () => {
