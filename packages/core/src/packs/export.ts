@@ -146,6 +146,12 @@ export function exportPack(
   kept: Pick<ServeContext, 'suppressed'> = {},
 ): ExportResult {
   assertSafePackName(manifest.name)
+  // This machine's own memories: no installed pack's, none in `local`, and a
+  // team server's only when the caller named its scope.
+  const own = engrams.filter(e => !(e as { _pack?: unknown })._pack && e.scope !== 'local'
+    && ((e as { _fromRemoteStore?: boolean })._fromRemoteStore !== true || e.scope === manifest.scope))
+  if (engrams.length > 0 && own.length === 0) throw new Error('Nothing to export: these memories are from installed packs, a team server whose scope was not named, or the scope local.')
+  engrams = own
   // An extension's slot stays on this machine (EXT-10). Dropped first, so the
   // privacy scan judges what would really leave.
   engrams = engrams.map(e => withoutExtensionSlots(e, extensionNames))

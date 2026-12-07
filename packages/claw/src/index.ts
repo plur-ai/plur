@@ -1,4 +1,4 @@
-import { PlurContextEngine, type PlurContextEngineOptions } from './context-engine.js'
+import { PlurContextEngine, requesterOf, type PlurContextEngineOptions } from './context-engine.js'
 import { ensureSystemPrompt, PLUR_SYSTEM_SECTION } from './system-prompt.js'
 import { join } from 'path'
 import { semanticSearchProblem, checkForUpdate, formatUpdateCheckFailure, CapabilityCanary, recordEvent, flushIfNeeded, registerFlushOnExit, shortPackIntegrity, renderMemoryBlock, serveMarkText, plurRoot } from '@plur-ai/core'
@@ -109,7 +109,7 @@ const plugin = {
       // prompt (openclaw: installModelPromptTransform /
       // installRuntimeContextMessageForPrompt). The previous turn's pins are
       // gone, so each block carries them. Budget: config.yaml injection_budget.
-      const injection = await e.plur.inject(task, { budget: e.plur.injectionBudget(), include_pinned: true })
+      const injection = await e.plur.inject(task, { budget: e.plur.injectionBudget(), include_pinned: true, requester: requesterOf(ctx?.sessionKey) })
       maybeFlushAfter(recordEvent('recall'))
       const lines: string[] = []
       const warnings = await canary.warnings()

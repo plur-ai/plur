@@ -244,6 +244,7 @@ Options:
       creator,
       license,
       provenance,
+      scope,
     })
 
     if (shouldOutputJson(flags)) {

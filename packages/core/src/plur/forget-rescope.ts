@@ -328,6 +328,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           }
           throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
         }
+        // Another store's row on the same server, a read-only one's perhaps.
+        if (!this._rowInStore(remoteEngram, entry)) throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
         refuseLocked(remoteEngram)
         const removed = await driver.remove(serverId)
         if (removed) told?.('forget', remoteEngram)
@@ -1082,7 +1084,11 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       }
       if (maybeTheirs && !opts.keepLocal) {
         const there = await remoteDriver!.getById(serverId).catch(() => null)
-        const missing = lacks(there ?? { statement: source.statement, scope: target } as Engram)
+        if (!there) {
+          return { id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId, kept_local: true,
+            error: `The server says "${target}" already has this text (${serverId}), but that memory could not be read, so ${id} stays here.` }
+        }
+        const missing = lacks(there)
         if (missing.length > 0) {
           return { id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId, kept_local: true,
             error: `"${target}" already has this text (${serverId}), but not all this memory says (${missing.join(', ')}), so ${id} stays here. Add that there, then forget ${id}.` }

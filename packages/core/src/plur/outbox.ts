@@ -1,3 +1,5 @@
+import { assertOwnRepository, isGitRepo } from '../sync-git.js'
+import { repairOldSync } from '../sync-interrupted.js'
 import { makeStoreDir, newFileMode } from '../store-access.js'
 import { plurCommand } from '../shell.js'
 import { editMoves, hasWithdrawnMove, interruptedMoves, readMoves } from '../move-record.js'
@@ -560,6 +562,11 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     if (options?.join && origin && remote && origin !== remote) throw new Error('This store already syncs with another remote. Nothing was changed.')
     const history = options?.join && remote && !origin ? await fetchHistory(this.paths.root, remote, options.progress === true) : null
     const locked = async () => await this._withStoreLock(this.paths.engrams, async () => {
+      // An older sync can have left conflict markers: repaired before the store is read.
+      withLock(this.paths.tensions, () => withLock(this.paths.episodes, () => withLock(this.paths.candidates, () => {
+        assertOwnRepository(this.paths.root)
+        if (isGitRepo(this.paths.root)) repairOldSync(this.paths.root)
+      })))
       // What is still queued in engrams.yaml leaves it before it is committed.
       await this._moveLegacyQueue()
       return withLock(this.paths.tensions, () =>
