@@ -498,12 +498,15 @@ function packStaysHere(text: string | null): boolean {
   } catch { return true }
 }
 
-/** A pack file as it counts for "changed": without ratings and use. */
+/** A pack file as it counts for "changed": without ratings, what they raise (`commitment`, up to `decided`) and use. */
 function packContent(file: string, text: string | null): unknown {
   if (text === null || basename(file) !== 'engrams.yaml') return text
   try {
     const { engrams, ...top } = yaml.load(text) as { engrams: unknown[] }
-    return JSON.stringify([top, engrams.map(e => ({ ...(parseEngramEntry(e) ?? e as object), activation: 0, feedback_signals: 0 }))])
+    return JSON.stringify([top, engrams.map(e => {
+      const row = (parseEngramEntry(e) ?? e) as EngramRecord
+      return { ...row, activation: 0, feedback_signals: 0, injection_count: 0, commitment: undefined, set: ['draft', 'locked'].find(c => c === row.commitment) }
+    })])
   } catch { return text }
 }
 
