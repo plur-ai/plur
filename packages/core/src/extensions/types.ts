@@ -111,6 +111,9 @@ export interface ExtensionMemoryUpdate {
   slot?: unknown
 }
 
+/** A memory that was saved or changed. Only the id, and the words the extension gave, when it or the person it acts for may not read it. */
+export type SavedMemory = Pick<Engram, 'id'> & Partial<Engram>
+
 /** Memory access for jobs and operations. Needs the permission `write-memories`. */
 export interface ExtensionMemory extends ExtensionMemoryReads {
   /**
@@ -118,9 +121,9 @@ export interface ExtensionMemory extends ExtensionMemoryReads {
    * until the owner releases it, and it carries the extension's name. An exact
    * copy of a memory already there saves nothing and returns that one.
    */
-  learn(statement: string, context?: ExtensionLearnContext): Promise<Engram>
-  update(id: string, change: ExtensionMemoryUpdate): Promise<Engram>
-  /** Put a contradiction on the owner's review list. It resolves nothing. */
+  learn(statement: string, context?: ExtensionLearnContext): Promise<SavedMemory>
+  update(id: string, change: ExtensionMemoryUpdate): Promise<SavedMemory>
+  /** Put a contradiction between two of the owner's own memories on their review list. It resolves nothing. */
   noteContradiction(a: string, b: string, reason: string): Promise<void>
 }
 

@@ -18,7 +18,8 @@ plur extensions list
 
 ## What approval means
 
-- You approve the exact files, dependencies included. If one byte changes, the extension stops running until you approve it again.
+- You approve the exact files, dependencies included. PLUR checks them each time it starts. If one byte changed, the extension does not run until you approve it again.
+- A PLUR that is already running, such as your editor's MCP server, keeps the approved code it loaded until it restarts. Code it loads later is checked then. Files the extension opens by itself, and programs it starts, are not checked.
 - The question shows what the extension says it does: reading memory text, saving memories, calling a model, using the network, refusing saves or searches.
 
 ## What approval does not protect you from
@@ -66,7 +67,7 @@ If a job needs a model, name a command in `PLUR_LLM_CMD`. Each extension gets 50
 | `plur extensions disable <name>` | Switches it off. Its approval and data stay. `enable` switches it on again. |
 | `plur extensions remove <name>` | Removes its files and its approval. Its data stays, unused. |
 | `plur extensions purge <name>` | After `remove`: deletes its data. |
-| `PLUR_EXTENSIONS=off` | Starts PLUR without any extension. |
+| `PLUR_EXTENSIONS=off` | Runs PLUR without any extension, also one a program passes in itself. |
 
 `disable`, `remove` and `purge` do not load the extension, so they work when it hangs or crashes.
 

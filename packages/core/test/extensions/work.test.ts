@@ -2,7 +2,7 @@
  * What an extension does when asked: jobs and operations, with access to
  * memories.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -204,6 +204,117 @@ export default { apiVersion: 1, name: 'judge', version: '1.0.0',
     await plur.recall('x')
     expect(seen).toEqual([['judge', []], ['reader', ['loop']]])
   })
+})
+
+describe('what an extension gets back', () => {
+  const READERS = { mode: 'named' as const, principals: ['ana'], roles: [] }
+  const WRITE_ONLY = { permissions: ['operations', 'write-memories'] as const }
+  const asBor = async <T>(fn: (m: ExtensionMemory) => Promise<T>, others: PlurExtension[] = []): Promise<T> => {
+    let value!: T
+    const plur = engine([ext({ operations: { go: { run: async (_a, ctx) => { value = await fn(ctx.memory) } } } }), ...others])
+    await plur.callExtension('loop', 'go', {}, { requester: { principal: 'bor' } })
+    return value
+  }
+
+  it('without leave to read, a save or a change answers with the id and the words it gave, not the memory', async () => {
+    const mine = await plain().learn(DEPLOY, { scope: 'global', tags: ['zebratag'], rationale: 'zebrawhy' })
+    const other = await plain().learn('The zebratext is secret', { scope: 'global' })
+    const { value } = await as(async m => [await m.learn(DEPLOY, { scope: 'global' }), await m.update(other.id, { slot: 1 }), await m.update(other.id, {}), await m.learn('A new note on herons', { scope: 'global' })], WRITE_ONLY)
+    expect(value.slice(0, 3).map(r => r.id)).toEqual([mine.id, other.id, other.id])
+    expect(value.map(r => r.statement)).toEqual([DEPLOY, undefined, undefined, 'A new note on herons'])
+    expect(JSON.stringify(value)).not.toContain('zebra')
+  })
+
+  it('an operation acts for the person who asked: a memory for other readers is not there for it', async () => {
+    const hidden = await plain().learn('The zebratext is for Ana', { scope: 'global', readers: READERS })
+    const open = await plain().learn(DEPLOY, { scope: 'global' })
+    expect(await asBor(async m => [await m.getById(hidden.id), (await m.list()).length])).toEqual([null, 1])
+    await expect(asBor(m => m.update(hidden.id, { slot: 1 }))).rejects.toThrow(/no such memory/)
+    await expect(asBor(m => m.noteContradiction(hidden.id, open.id, 'x'))).rejects.toThrow(/not both there/)
+    expect(JSON.stringify(await asBor(m => m.learn('The zebratext is for Ana', { scope: 'global', tags: ['mine'] })))).not.toContain('"ana"')
+    expect(plain().listTensions()).toEqual([])
+    expect((await plain().rowForChange(hidden.id))!).toMatchObject({ readers: hidden.readers, write_count: hidden.write_count })
+  })
+
+  it('nor is one another extension withholds, or a copy in a scope it was not started with', async () => {
+    const a = await plain().learn('The zebratext stays back', { scope: 'global', rationale: 'zebrawhy' })
+    const b = await plain().learn(DEPLOY, { scope: 'global' })
+    const policy: PlurExtension = { apiVersion: 1, name: 'policy', version: '1.0.0', hooks: { filterServed: items => ({ remove: items.filter(i => i.statement.includes('zebra')).map(i => i.id) }) } }
+    await expect(asBor(m => m.update(a.id, { slot: 1 }), [policy])).rejects.toThrow(/no such memory/)
+    await expect(asBor(m => m.noteContradiction(a.id, b.id, 'x'), [policy])).rejects.toThrow(/not both there/)
+    expect(JSON.stringify(await asBor(m => m.learn('The zebratext stays back', { scope: 'global' }), [policy]))).not.toContain('zebrawhy')
+    const scoped = await as(m => m.learn('The zebratext stays back', { scope: 'project:b' }), {}, { scopes: ['project:b'] })
+    expect(JSON.stringify(scoped.value)).not.toContain('zebrawhy')
+  })
+
+  it('a contradiction is not noted about a memory of a pack or another store', async () => {
+    writeFileSync(join(dir, 'config.yaml'), `backend: yaml\nstores:\n  - path: ${JSON.stringify(join(dir, 'team.yaml'))}\n    scope: group:acme/ops\n`)
+    const mine = await plain().learn(DEPLOY, { scope: 'global' })
+    writeFileSync(join(dir, 'team.yaml'), JSON.stringify({ engrams: [{ ...mine, id: 'ENG-2026-01-01-001', statement: 'Walruses enjoy quiet beaches', scope: 'group:acme/ops' }] }))
+    const theirs = (await plain().list()).find(e => e.id !== mine.id)!
+    expect(await plain().rowForChange(theirs.id)).toMatchObject({ statement: 'Walruses enjoy quiet beaches' })
+    await expect(as(m => m.noteContradiction(mine.id, theirs.id, 'x'))).rejects.toThrow(/not both there/)
+  })
+})
+
+describe('time', () => {
+  it('work past its limit can no longer save, change, record or ask a model', async () => {
+    const mine = await plain().learn(DEPLOY, { scope: 'global' })
+    let late!: Promise<unknown[]>
+    const run = async (ctx: JobContext) => {
+      const after = async (fn: () => Promise<unknown>) => await fn().then(() => 'done', e => (e as Error).message)
+      late = new Promise(r => setTimeout(r, 80)).then(async () => [
+        await after(() => ctx.memory.learn('A late note on herons', { scope: 'global' })), await after(() => ctx.memory.update(mine.id, { tags: ['late'] })),
+        await after(() => ctx.memory.getById(mine.id)), await after(() => ctx.records.append('k', 1)), await after(() => ctx.records.partition('p').append('k', 1)), await after(() => ctx.llm('x')),
+      ])
+      await late
+    }
+    const plur = engine([ext({ jobs: [{ name: 'slow', timeout_ms: 20, run }] })], { extensionLlm: async () => 'x' })
+    expect(await plur.runExtensionJobs()).toMatchObject([{ status: 'failed' }])
+    expect(await plur.runExtensionJobs()).toMatchObject([{ status: 'running' }])
+    for (const said of await late) expect(said).toMatch(/time limit/)
+    expect((await plain().list()).map(e => [e.id, e.tags])).toEqual([[mine.id, mine.tags]])
+    await new Promise(r => setTimeout(r, 120))
+    expect(await plur.runExtensionJobs()).toMatchObject([{ status: 'failed' }])
+    await late
+  })
+
+  it('nothing runs in an extension that is still starting', async () => {
+    let ready = false
+    let finish!: () => void
+    const ran: boolean[] = []
+    const work = () => { ran.push(ready) }
+    const slow: PlurExtension = ext({ async setup() { await new Promise<void>(r => { finish = r }); ready = true }, jobs: [{ name: 'j', run: work }], operations: { o: { run: work } }, checks: [{ name: 'c', run: () => { work(); return { status: 'ok' } } }], receipt: work })
+    const plur = engine([slow])
+    const runner = (plur as unknown as { _hooks: { startMs: number } })._hooks
+    runner.startMs = 20
+    expect(await plur.runExtensionJobs()).toMatchObject([{ extension: 'loop', job: 'j', status: 'failed', error: expect.stringContaining('still starting') }])
+    await expect(plur.callExtension('loop', 'o')).rejects.toThrow(/still starting/)
+    expect(await plur.extensionChecks()).toEqual([])
+    expect(await plur.extensionReceiptSections()).toEqual({})
+    finish()
+    runner.startMs = 5000
+    await plur.callExtension('loop', 'o')
+    expect(ran).toEqual([true])
+  })
+})
+
+it('PLUR_EXTENSIONS=off also stops an extension passed in code, also when set later', async () => {
+  const calls: string[] = []
+  const spy = ext({ setup() { calls.push('setup') }, hooks: { beforeWrite() { calls.push('write'); return { allow: true } }, beforeServe() { calls.push('serve') } }, jobs: [{ name: 'j', run() { calls.push('job') } }] })
+  const started = engine([spy])
+  await started.learn(DEPLOY, { scope: 'global' })
+  expect(calls).toEqual(['setup', 'write'])
+  calls.length = 0
+  vi.stubEnv('PLUR_EXTENSIONS', 'off')
+  try {
+    for (const plur of [started, engine([spy])]) {
+      await plur.learn('Walruses enjoy quiet beaches', { scope: 'global' })
+      await plur.recall('walrus')
+      expect(await plur.runExtensionJobs()).toEqual([])
+    }
+  } finally { vi.unstubAllEnvs() }
+  expect(calls).toEqual([])
 })
 
 describe('what the plugins asked for', () => {
