@@ -1547,7 +1547,10 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
       const Pool = pg.Pool ?? pg.default?.Pool
       this.pool = new Pool({ connectionString: this.connectionString, max: 1 })
     }
-    await this.pool.query(`DROP SCHEMA IF EXISTS "${this.schema}" CASCADE`)
+    const drop = () => this.pool!.query(`DROP SCHEMA IF EXISTS "${this.schema}" CASCADE`)
+    // A query another connection is still finishing can deadlock with the drop
+    // (40P01). Postgres ends one of the two, so a second try goes through.
+    await drop().catch((err: { code?: string }) => { if (err?.code !== '40P01') throw err; return drop() })
     this.initPromise = null
   }
 }
