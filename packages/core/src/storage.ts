@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync } from 'fs'
+import { existsSync } from 'fs'
 import { join } from 'path'
 import { plurRoot } from './plur-home.js'
+import { makeStoreDir, registerStoreRoot } from './store-access.js'
 
 export interface PlurPaths {
   root: string
@@ -22,9 +23,10 @@ export interface PlurPaths {
 export function detectPlurStorage(explicitPath?: string): PlurPaths {
   const root = plurRoot(explicitPath)
 
-  if (!existsSync(root)) mkdirSync(root, { recursive: true })
+  registerStoreRoot(root)
+  if (!existsSync(root)) makeStoreDir(root)
   const packsDir = join(root, 'packs')
-  if (!existsSync(packsDir)) mkdirSync(packsDir, { recursive: true })
+  if (!existsSync(packsDir)) makeStoreDir(packsDir)
 
   return {
     root,

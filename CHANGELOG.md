@@ -66,6 +66,9 @@ Good to know:
 - Empty hidden `.*.lockdb` files appear next to the store files. Leave them there.
 - If you go back to 0.24, team saves waiting in `outbox.yaml` are kept, but not
   sent until you upgrade again.
+- **Another account or a container reads your store:** the store's folder is
+  closed to others at the next save. To keep sharing it, make it writable for
+  their group first (`chmod g+ws`).
 
 ### Check this if you use git sync
 
@@ -204,6 +207,17 @@ happened when two machines had both saved memories before syncing.
   are in `remote_cached_engram_count` (#1827).
 
 ### Fixed
+
+**Privacy and proof**
+
+- **On a shared computer, other accounts can no longer read your memories.** New
+  files are readable by you only. Folders you share and stores inside a
+  repository stay as they are; so does Windows.
+- An exported pack no longer names your sessions.
+- `plur verify --manifest` says INCOMPLETE (exit code 2) when listed memories are
+  missing; `--allow-missing` accepts that. It also notices changed exceptions,
+  summaries, structured data and status.
+- Memories an agent looks up by id or by similarity are on the session's list.
 
 **A save that was lost, refused or misplaced**
 

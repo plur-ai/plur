@@ -1,3 +1,4 @@
+import { newFileMode } from '../store-access.js'
 import { forgetMove, readMoves, withdrawMoves } from '../move-record.js'
 import { dropOldQuotesOnce } from '../forgotten-quotes.js'
 import { SharedFileStore } from '../extensions/shared-file-store.js'
@@ -57,7 +58,7 @@ export interface StoreIoMethods {
   receiptsConfig(): { store: 'off' | 'swarm'; gateway_url?: string; stamp_id?: string }
 
   /** Re-hash every engram a manifest lists against this store. */
-  verifyManifest(manifest: SessionManifest): Promise<ManifestVerification>
+  verifyManifest(manifest: SessionManifest, opts?: { allowMissing?: boolean }): Promise<ManifestVerification>
 
   /**
    * Resolve the active storage tier. Order:
@@ -357,8 +358,8 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     }
   },
 
-  async verifyManifest(manifest: SessionManifest): Promise<ManifestVerification> {
-    return verifySessionManifest(manifest, await this._loadAllEngrams())
+  async verifyManifest(manifest: SessionManifest, opts?: { allowMissing?: boolean }): Promise<ManifestVerification> {
+    return verifySessionManifest(manifest, await this._loadAllEngrams(), opts)
   },
 
   _resolveBackend(): BackendSelection {
@@ -437,7 +438,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
       if (result.purged_count > 0) {
         logger.info(`[plur] Auto-purged ${result.purged_count} legacy tension refs from ${result.engrams_modified} engrams across ${result.stores_cleaned} stores`)
       }
-      fs.writeFileSync(sentinel, new Date().toISOString() + '\n', 'utf8')
+      fs.writeFileSync(sentinel, new Date().toISOString() + '\n', { encoding: 'utf8', mode: newFileMode(sentinel) })
     } catch {
       // Non-fatal — purge will retry next startup
     }

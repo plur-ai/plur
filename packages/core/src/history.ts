@@ -1,3 +1,4 @@
+import { makeStoreDir } from './store-access.js'
 import * as fs from 'fs'
 import { withLock } from './file-lock.js'
 import { storeFileMode } from './sync.js'
@@ -459,7 +460,7 @@ export function appendHistoryStamped(
   // security audit 2026-11-06: history files are never wider than engrams.yaml
   const fileMode = storeFileMode(join(root, 'engrams.yaml'))
   // A failure here shows, with a warning, when the line is written below.
-  try { fs.mkdirSync(historyDir, { recursive: true }) } catch { /* see above */ }
+  try { makeStoreDir(historyDir) } catch { /* see above */ }
 
   const date = event.timestamp.slice(0, 7) // YYYY-MM
   // Recomputed under the lock (targetMonthFile): an event stamped before a
@@ -736,7 +737,7 @@ export function appendHistoryBatch(root: string, events: readonly HistoryEvent[]
     return ok
   }
   try {
-    if (!fs.existsSync(historyDir)) fs.mkdirSync(historyDir, { recursive: true })
+    if (!fs.existsSync(historyDir)) makeStoreDir(historyDir)
   } catch (err) {
     logger.warning(`[plur] history directory ${historyDir} could not be created: ${(err as Error).message}. The operation itself succeeded.`)
     return false

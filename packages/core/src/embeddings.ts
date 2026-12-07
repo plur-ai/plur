@@ -1,3 +1,4 @@
+import { makeStoreDir, newFileMode } from './store-access.js'
 import type { Engram } from './schemas/engram.js'
 import { withoutRemoteOnlyQueued } from './remote-only-rows.js'
 import type { EmbedRole } from './embedders/types.js'
@@ -437,7 +438,7 @@ const CACHE_LOCK_OPTS = { maxRetries: 4, baseDelay: 10 }
 function withCacheLock(cachePath: string, fn: () => void): boolean {
   try {
     const dir = dirname(cachePath)
-    if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true })
+    if (dir && !existsSync(dir)) makeStoreDir(dir)
     withLock(cachePath, fn, CACHE_LOCK_OPTS)
     return true
   } catch {
@@ -454,7 +455,7 @@ function appendEntries(cachePath: string, meta: { name: string; dim: number }, e
     const dp = deltaPath(cachePath)
     // A line cut short by a killed process has no newline: start on a fresh
     // line, so it never swallows this record.
-    appendFileSync(dp, (endsTorn(dp) ? '\n' : '') + lines)
+    appendFileSync(dp, (endsTorn(dp) ? '\n' : '') + lines, { mode: newFileMode(dp) })
   })
 }
 
@@ -694,7 +695,7 @@ function loadMainCache(cachePath: string, active: { name: string; dim: number })
 
 function saveCache(cachePath: string, cache: EmbeddingCache): void {
   const dir = dirname(cachePath)
-  if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true })
+  if (dir && !existsSync(dir)) makeStoreDir(dir)
   // Derived state: every vector here is recomputable from the corpus, so the
   // fsync is pure cost. Losing this cache to a power cut costs a re-embed, not
   // data.

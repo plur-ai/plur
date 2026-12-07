@@ -148,6 +148,17 @@ class AnchorTimeout extends Error {
 }
 
 /**
+ * Record what a lookup returned for the session manifest: after the reply, and
+ * only when a session resolves. See {@link recallHandler}.
+ */
+function recordLookup(plur: Plur, args: Record<string, unknown>, ids: string[], query: string): void {
+  try {
+    const record = { session_id: _resolveInjectionSession(args), ids, query }
+    setImmediate(() => { try { plur.recordRecall(record) } catch { /* best-effort */ } })
+  } catch { /* best-effort */ }
+}
+
+/**
  * plur_recall, with what it returned recorded for the session manifest:
  * ids and a query hash, only when a session resolves. Recording is
  * best-effort and never changes the reply.
@@ -3343,6 +3354,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           Object.assign(out, serveMarkFields(e))
           engrams.push(out)
         }
+        recordLookup(plur, args, [...byId.keys()], ids.join(' '))
         return {
           engrams,
           count: engrams.length,
@@ -5702,6 +5714,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
           include_replaced: args.include_replaced === true,
           session: await _readSession(args, plur),
         })
+        recordLookup(plur, args, results.map(r => r.engram.id), String(args.query ?? ''))
         return {
           results: results.map(r => ({
             engram_id: r.engram.id,

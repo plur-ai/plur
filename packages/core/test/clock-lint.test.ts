@@ -81,7 +81,7 @@ const ALLOWED: Allowed[] = [
   { file: 'plur/remote-results.ts', has: 'return Date.now() + resolveRecallDeadlineMs', why: 'deadline: the recall deadline' },
   { file: 'plur/remote-results.ts', has: 'opts?.now ?? Date.now()', why: 'remote health record: cooldown check' },
   { file: 'plur/remote-results.ts', has: 'recordWriteOutcome(url, true, Date.now()', why: 'remote health record' },
-  { file: 'plur/store-io.ts', has: "fs.writeFileSync(sentinel, new Date().toISOString() + '\\n', 'utf8')", why: 'one-time migration marker: when it really ran' },
+  { file: 'plur/store-io.ts', has: "fs.writeFileSync(sentinel, new Date().toISOString() + '\\n'", why: 'one-time migration marker: when it really ran' },
   { file: 'plur/store-io.ts', has: 'const age = Date.now() - cache.ts', why: 'remote row cache: time-to-live' },
   { file: 'plur/store-io.ts', has: 'const deadline = Date.now() + REMOTE_GUARD_BUDGET_MS', why: 'deadline: id-collision probe budget' },
   { file: 'plur/store-io.ts', has: 'const left = deadline - Date.now()', why: 'deadline: id-collision probe budget' },

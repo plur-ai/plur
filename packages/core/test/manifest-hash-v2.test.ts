@@ -39,6 +39,7 @@ describe('session manifest hashes', () => {
     expect(check(manifest, e)).toBe('MATCH')
     for (const edit of [
       { scope: 'global' }, { pinned: true }, { commitment: 'locked' }, { commitment: 'draft' },
+      { status: 'retired' }, { summary: 'Deploys go out on Friday' }, { contraindications: ['not before a holiday'] }, { structured_data: { body: 'changed' } },
       { temporal: { ...e.temporal, valid_until: '2020-01-01' } }, { temporal: { ...e.temporal, valid_from: '2098-01-01' } },
     ]) expect(check(manifest, { ...e, ...edit }), JSON.stringify(edit)).toBe('CHANGED')
   })
@@ -51,6 +52,10 @@ describe('session manifest hashes', () => {
     expect(now.commitment, 'precondition: the ratings moved the commitment').toBe('decided')
     expect(check(manifest, now)).toBe('MATCH')
     expect(check(manifest, { ...now, pinned: false })).toBe('MATCH')
+    // PLUR's own bookkeeping, and a status only PLUR's upkeep sets.
+    expect(check(manifest, { ...now, structured_data: { _outbox: { attempts: 1 }, meta: { confidence: 1 } } })).toBe('MATCH')
+    expect(check(manifest, { ...now, status: 'dormant' })).toBe('MATCH')
+    expect(check(manifest, { ...now, contraindications: [] })).toBe('MATCH')
   })
 
   it('a 0.24 manifest still verifies, by its own rule', () => {

@@ -1,3 +1,4 @@
+import { makeStoreDir, newFileMode } from '../store-access.js'
 import { plurCommand } from '../shell.js'
 import { editMoves, hasWithdrawnMove, interruptedMoves, readMoves } from '../move-record.js'
 import { staysHere, takeLeaving, type Leaving } from '../may-leave.js'
@@ -388,7 +389,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       try {
         // Inside the try: a temp file written part-way (disk full) is
         // removed too.
-        fs.writeFileSync(tmp, body)
+        fs.writeFileSync(tmp, body, { mode: newFileMode(tmp) })
         fs.linkSync(tmp, target)
         return true
       } catch (err) {
@@ -396,7 +397,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         if (code === 'EEXIST') return false
         // A filesystem without hard links: O_EXCL on open instead.
         if (code === 'EPERM' || code === 'ENOTSUP' || code === 'ENOSYS') {
-          try { fs.writeFileSync(target, body, { flag: 'wx' }); return true } catch (e) {
+          try { fs.writeFileSync(target, body, { flag: 'wx', mode: newFileMode(target) }); return true } catch (e) {
             if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false
             throw e
           }
@@ -407,7 +408,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       }
     }
     try {
-      fs.mkdirSync(this.outboxClaimsDir(), { recursive: true })
+      makeStoreDir(this.outboxClaimsDir())
       const stale = readRaw(path)
       if (stale !== undefined && heldBy(stale, path)) return { status: 'busy' }
       const key = keyFor()
@@ -440,7 +441,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         if (readRaw(path) !== stale) { changedHands = true; return { status: 'busy' } }
         const tmp = `${path}.${process.pid}.${token}.tmp`
         try {
-          fs.writeFileSync(tmp, body)
+          fs.writeFileSync(tmp, body, { mode: newFileMode(tmp) })
           fs.renameSync(tmp, path)
         } catch (err) {
           // Not renamed: the stale claim is still in place. Remove the temp file.
@@ -534,8 +535,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
         for (const id of keep) trimmed[id] = entries[id]
         entries = trimmed
       }
-      fs.mkdirSync(dirname(this.outboxIdMapPath()), { recursive: true })
-      fs.writeFileSync(this.outboxIdMapPath(), JSON.stringify(entries), 'utf8')
+      makeStoreDir(dirname(this.outboxIdMapPath()))
+      fs.writeFileSync(this.outboxIdMapPath(), JSON.stringify(entries), { encoding: 'utf8', mode: newFileMode(this.outboxIdMapPath()) })
     } catch { /* derived state — a failed write must never fail a flush */ }
   },
 
@@ -802,7 +803,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
 
   outboxClaimsProblem(): string | undefined {
     try {
-      fs.mkdirSync(this.outboxClaimsDir(), { recursive: true })
+      makeStoreDir(this.outboxClaimsDir())
       fs.accessSync(this.outboxClaimsDir(), fs.constants.W_OK)
       return undefined
     } catch (err) {

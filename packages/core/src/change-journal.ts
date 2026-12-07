@@ -54,6 +54,7 @@
  * the journal format, the folding of its lines into records, and the row
  * comparison undo uses.
  */
+import { makeStoreDir } from './store-access.js'
 import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { randomBytes } from 'crypto'
@@ -315,7 +316,7 @@ export function findUndoConflicts(
 function appendLine(root: string, line: JournalLine): void {
   const path = changeJournalPath(root)
   const dir = dirname(path)
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  if (!existsSync(dir)) makeStoreDir(dir)
   appendFileSync(path, JSON.stringify(line) + '\n', { encoding: 'utf8', mode: 0o600 })
   // Durable before the store write that depends on it.
   const fd = openSync(path, 'r')

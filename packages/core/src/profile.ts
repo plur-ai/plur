@@ -1,3 +1,4 @@
+import { newFileMode } from './store-access.js'
 import { hasRestrictedReaders } from './readers.js'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -37,7 +38,7 @@ export function loadProfileCache(storagePath: string): ProfileCache | null {
 }
 
 export function saveProfileCache(storagePath: string, cache: ProfileCache): void {
-  fs.writeFileSync(getCachePath(storagePath), JSON.stringify(cache, null, 2))
+  fs.writeFileSync(getCachePath(storagePath), JSON.stringify(cache, null, 2), { mode: newFileMode(getCachePath(storagePath)) })
 }
 
 /**

@@ -1,3 +1,4 @@
+import { makeStoreDir } from './store-access.js'
 import { existsSync, readFileSync, readdirSync, rmSync, mkdirSync, lstatSync, realpathSync, statSync, writeFileSync } from 'fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { homedir } from 'os'
@@ -481,7 +482,7 @@ export function withFolderMapLock<T>(root: string, fn: () => T): T {
 
 function locked<T>(root: string, fn: () => T): T {
   if (lockHeld) return fn()
-  if (!existsSync(root)) mkdirSync(root, { recursive: true })
+  if (!existsSync(root)) makeStoreDir(root)
   return withLock(folderMapPath(root), () => {
     lockHeld = true
     try { return fn() } finally { lockHeld = false }

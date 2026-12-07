@@ -5,6 +5,7 @@
  * when a memory is forgotten, the entries about it are taken out of them. A
  * plan printed to the terminal, or moved or copied afterwards, is not known here.
  */
+import { makeStoreDir } from './store-access.js'
 import { lstatSync, mkdirSync, readFileSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { atomicWrite } from './atomic-write.js'
@@ -25,7 +26,7 @@ function readList(root: string): string[] {
 export function notePlanFile(root: string, path: string): void {
   const file = resolve(path)
   if (readList(root).includes(file)) return
-  mkdirSync(dirname(listPath(root)), { recursive: true })
+  makeStoreDir(dirname(listPath(root)))
   withLock(listPath(root), () => {
     atomicWrite(listPath(root), JSON.stringify([...readList(root).filter(f => f !== file), file].slice(-MAX_FILES)), { mode: 0o600 })
   })

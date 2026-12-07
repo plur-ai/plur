@@ -103,4 +103,15 @@ describe('session end and recall recording (audit findings 4, 5)', () => {
     const text = existsSync(hist) ? readdirSync(hist).filter(f => f.endsWith('.jsonl')).map(f => readFileSync(join(hist, f), 'utf8')).join('') : ''
     expect(text).toContain('recall_returned')
   })
+  it('a memory looked up by id is on the session\'s list', async () => {
+    plur = new Plur({ path: dir, autoDiscover: false })
+    const e = await plur.learn('Invoices are sent on Friday', { scope: 'global' })
+    const start = await callTool('plur_session_start', { task: 'zzz' })
+    const before = (await plur.sessionManifest(start.session_id)).engrams.map(x => x.role)
+    await getToolDefinitions('full').find(t => t.name === 'plur_get')!.handler({ ids: [e.id], session_id: start.session_id }, plur)
+    await new Promise(r => setTimeout(r, 200))
+    const text = readdirSync(join(dir, 'history')).filter(f => f.endsWith('.jsonl')).map(f => readFileSync(join(dir, 'history', f), 'utf8')).join('')
+    const looked = text.split('\n').filter(l => l.includes('recall_returned')).map(l => JSON.parse(l).data)
+    expect(looked, `before: ${before}`).toEqual([expect.objectContaining({ ids: [e.id], session_id: start.session_id })])
+  })
 })

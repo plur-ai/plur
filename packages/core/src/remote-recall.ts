@@ -9,6 +9,7 @@
  *   store entry whose scope equals it exactly, never another user's and never wider; no context → zero calls. `dial: always|never` per store and `PLUR_REMOTE_RECALL=off` override.
  */
 
+import { makeStoreDir } from './store-access.js'
 import { atomicWrite } from './atomic-write.js'
 import * as fs from 'fs'
 import { plurRoot } from './plur-home.js'
@@ -539,7 +540,7 @@ const HEALTH_LOCK_OPTS = { maxRetries: 3, baseDelay: 25 }
  */
 function withRemoteHealthLock<T>(statePath: string, fn: () => T, fallback: () => T): T {
   try {
-    fs.mkdirSync(dirname(statePath), { recursive: true })
+    makeStoreDir(dirname(statePath))
     return withLock(statePath, fn, HEALTH_LOCK_OPTS)
   } catch {
     return fallback()
