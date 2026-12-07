@@ -118,7 +118,7 @@ it('a default the caller set for the session is a destination (#1712)', async ()
   expect(await call('plur_learn', { statement: 'Release notes wait here', session_id })).toMatchObject({ saved: false, refused: 'roots-disagree' })
   await call('plur_session_scope', { op: 'set', scope: 'global', session_id })
   expect(await call('plur_learn', { statement: 'Release notes are short', session_id })).toMatchObject({ scope: 'global' })
-  await call('plur_session_end', { summary: 'done', session_id })
+  await call('plur_session_end', { summary: 'done', session_id, engram_suggestions: [] })
 })
 it.each(['', '  '])('a blank scope %j does not get past the refusal (#1713)', async scope => {
   const r = await call('plur_learn_batch', { engrams: [{ statement: 'Blank scope must not save this', scope }] })
