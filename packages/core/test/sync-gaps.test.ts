@@ -118,6 +118,16 @@ it('the same ids given out on two machines, at two ends of the file, are no loss
   expect(statements(onRemote())).toEqual(statements([...rows(20), ...added('a'), ...added('b')]))
 })
 
+it.each([false, true])('an older version that put another memory before one everybody has, under its id, loses neither (given a fresh id there: %s)', renamed => {
+  twoMachines(rows(20))
+  const twins = [1, 2, 3, 4].map(n => row(n, { statement: `Twin ${n}`, created_at: `2026-12-02T10:00:00.00${n}Z` }))
+  write('a', [...twins, ...rows(20)].map((r, i) => renamed && i >= 4 && i < 8 ? { ...r, id: `${r.id}-D0123456${i}` } : r)); pushRaw('a')
+  write('b', [...rows(20), row(50)])
+  sync(at('b')); sync(at('a')); sync(at('b'))
+  for (const d of ['a', 'b']) expect(statements(read(d)), d).toEqual(statements([...rows(20), ...twins, row(50)]))
+  expect(new Set(read('b').map(r => r.id)).size).toBe(25)
+})
+
 it('two side records under one id both survive the merge', () => {
   twoMachines(rows(4))
   const episodes = (d: string, list: object[]) => writeFileSync(at(d, 'episodes.yaml'), yaml.dump(list))

@@ -59,7 +59,23 @@ function sameMemory(a: unknown, b: unknown): boolean {
 export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
   const { shared, keep, mine } = rules
   const [base, theirs, unique] = [v.base, v.theirs, v.live].map(withUniqueIds)
-  const B = byId(base.rows), T = byId(theirs.rows)
+  const T = byId(theirs.rows)
+  const fresh = new Map<string, string[]>()
+  for (const id of T.keys()) {
+    const old = /^(.+)-D[0-9a-f]{8}(?:-\d+)?$/.exec(id)?.[1]
+    if (old !== undefined) fresh.set(old, [...(fresh.get(old) ?? []), id])
+  }
+  const underFreshId = (id: string, row: unknown, has: ReadonlyMap<string, unknown>) => (fresh.get(id) ?? []).find(x => !has.has(x) && sameMemory({ ...(T.get(x) as object), id }, row))
+  // An older PLUR can give a memory both sides had a fresh id, and its own id to another: it is followed.
+  const map = new Map<string, string>()
+  const had = byId(base.rows)
+  for (const [id, row] of had) {
+    const to = T.has(id) && isOther(row, T.get(id)) ? underFreshId(id, row, had) : undefined
+    if (to !== undefined) map.set(id, to)
+  }
+  const follow = (rows: readonly unknown[]) => map.size > 0 ? rows.map(r => renameEngramIdRefs(r, map)) : rows
+  const B = byId(follow(base.rows))
+  const ours = unique.rows.map(r => map.has(String(idOf(r))) && !isOther(r, had.get(String(idOf(r)))) ? renameEngramIdRefs(r, map) : r)
   // A row without an id is kept as it is, on the side or sides that have it.
   const odd = (rows: readonly unknown[]) => rows.filter(r => idOf(r) === undefined)
 
@@ -72,26 +88,19 @@ export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
   const t_ = received(T, b_)
 
   // Fresh ids for memories of this machine whose id is another memory there.
-  const taken = new Set([...B.keys(), ...T.keys(), ...unique.rows.map(r => String(idOf(r)))])
-  const map = new Map<string, string>()
-  const fresh = new Map<string, string[]>()
-  for (const id of T.keys()) {
-    const old = /^(.+)-D[0-9a-f]{8}(?:-\d+)?$/.exec(id)?.[1]
-    if (old !== undefined) fresh.set(old, [...(fresh.get(old) ?? []), id])
-  }
-  for (const row of unique.rows) {
+  const taken = new Set([...B.keys(), ...T.keys(), ...ours.map(r => String(idOf(r)))])
+  for (const row of ours) {
     const id = idOf(row)
     if (id === undefined) continue
     const clash = B.has(id) ? (b_.has(id) ? isOther(b_.get(id), row) : T.has(id) && keep(row) && isOther(B.get(id), row))
       : T.has(id) && (t_.has(id) || keep(row)) && !sameMemory(t_.get(id) ?? T.get(id), row) && !rules.savedHere(T.get(id))
     if (!clash) continue
     // A sync that was stopped after its push has given it one already.
-    const given = [...(fresh.get(id) ?? [])].find(x => !B.has(x) && sameMemory({ ...(T.get(x) as object), id }, row))
-    const to = given ?? freshDuplicateId(id, row, taken)
+    const to = underFreshId(id, row, B) ?? freshDuplicateId(id, row, taken)
     taken.add(to)
     map.set(id, to)
   }
-  const L = byId(map.size > 0 ? unique.rows.map(r => renameEngramIdRefs(r, map)) : unique.rows)
+  const L = byId(follow(ours))
 
   const inside = new Set([...t_.keys(), ...[...L].filter(([, r]) => keep(r)).map(([id]) => id)])
   const project = (row: unknown): unknown => shared ? withLinksInside(rules.bare(row), inside) : row
