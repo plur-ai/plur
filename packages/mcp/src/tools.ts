@@ -5681,6 +5681,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
             description: args.description as string | undefined,
             creator: (args.creator as string) || undefined,
             license: (args.license as string) || undefined,
+            scope: args.filter_scope as string | undefined,
           })
         } catch (err) {
           // Export refuses to run without a licence. For an agent that refusal
