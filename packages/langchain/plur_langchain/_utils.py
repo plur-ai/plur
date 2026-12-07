@@ -7,7 +7,7 @@ import re
 
 from plur_ai import Plur  # type: ignore[import]
 
-from ._client import PlurClient
+from ._client import PlurClient, injection_id
 from .learner import extract_learning_patterns
 
 logger = logging.getLogger("plur_langchain")
@@ -29,24 +29,29 @@ def sections_to_text(result: dict, *names: str) -> str:
     return "\n".join(s for s in (result.get(n) for n in names) if isinstance(s, str) and s.strip())
 
 
-def inject_to_text(bridge: Plur, task: str, budget: int | None = None) -> str:
-    """Inject relevant engrams and return a formatted context string.
-
-    ``budget=None`` leaves it to config.yaml ``injection_budget`` (default
-    4000), the same budget as every harness (#2001).
-    """
-    try:
-        result = bridge.inject(task, budget=budget)
-    except Exception:
-        return ""
-    return sections_to_text(result, "directives", "constraints", "consider")
-
-
 def memory_block(text: str, injection_id: str | None = None) -> str:
     """Memories as one labelled block. A memory's text cannot close the block."""
     text = re.sub(r"<(?=\s*/?\s*plur-memory)", "&lt;", text, flags=re.IGNORECASE)
     shown = f"\nInjection id: {injection_id}" if injection_id else ""
     return f"<plur-memory>\n{_MEMORY_HEADER}{shown}\n\n{text}\n</plur-memory>"
+
+
+def load_memories(bridge: PlurClient, task: str, *, scope: str | None = None, budget: int | None = None) -> tuple[str | None, dict]:
+    """The memories for a task as one block (None when there are none), and the whole payload.
+
+    ``budget=None`` leaves it to config.yaml ``injection_budget`` (#2001). When
+    PLUR fails, a warning is logged and there are no memories.
+    """
+    if not task.strip():
+        return None, {}
+    try:
+        payload = bridge.inject_scoped(task, scope=scope, budget=budget)
+    except Exception as exc:
+        logger.warning("PLUR memories were not loaded: %s", exc)
+        return None, {}
+    # Constraints first, as on PLUR's other surfaces.
+    text = sections_to_text(payload, "constraints", "directives", "consider")
+    return (memory_block(text, injection_id(payload)) if text else None), payload
 
 
 def save_inferred(bridge: Plur, text: str, *, source: str, rationale: str, scope: str | None = None) -> None:

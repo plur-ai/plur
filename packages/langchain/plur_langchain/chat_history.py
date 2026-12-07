@@ -6,7 +6,7 @@ from typing import Optional, Sequence
 from langchain_core.chat_history import BaseChatMessageHistory  # type: ignore[import]
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage  # type: ignore[import]
 
-from ._utils import inject_to_text, make_bridge, save_inferred
+from ._utils import load_memories, make_bridge, save_inferred
 
 
 class PlurChatMessageHistory(BaseChatMessageHistory):
@@ -45,13 +45,8 @@ class PlurChatMessageHistory(BaseChatMessageHistory):
 
     @property
     def messages(self) -> list[BaseMessage]:
-        if not self._last_human_input:
-            return list(self._messages)
-        context = inject_to_text(self._bridge, self._last_human_input, budget=self.inject_budget)
-        if not context:
-            return list(self._messages)
-        system_msg = SystemMessage(content=f"[Relevant memory]\n{context}")
-        return [system_msg] + list(self._messages)
+        block, _ = load_memories(self._bridge, self._last_human_input, budget=self.inject_budget)
+        return [*([SystemMessage(content=block)] if block else []), *self._messages]
 
     def add_message(self, message: BaseMessage) -> None:
         if isinstance(message, HumanMessage):

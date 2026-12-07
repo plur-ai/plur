@@ -10,8 +10,8 @@ from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from ._client import injection_id, router_tier
-from ._utils import logger, make_bridge, memory_block, save_inferred, sections_to_text
+from ._client import router_tier
+from ._utils import load_memories, make_bridge, save_inferred
 
 
 # Turns whose memories are held at once; a turn normally drops its own when it ends.
@@ -79,16 +79,8 @@ class PlurMiddleware(AgentMiddleware):
         return memory
 
     def _load(self, task: str) -> dict[str, Any]:
-        if not task.strip():
-            return {}
-        try:
-            payload = self._bridge.inject_scoped(task, scope=self.scope, budget=self.budget)
-        except Exception as exc:
-            logger.warning("PLUR memories were not loaded: %s", exc)
-            return {}
-        # Constraints first, as on PLUR's other surfaces.
-        text = sections_to_text(payload, "constraints", "directives", "consider")
-        return {"block": memory_block(text, injection_id(payload)) if text else None, "tier": router_tier(payload)}
+        block, payload = load_memories(self._bridge, task, scope=self.scope, budget=self.budget)
+        return {"block": block, "tier": router_tier(payload)}
 
     def _prepare(self, request: ModelRequest) -> ModelRequest:
         memory = self._memory(request.state)
