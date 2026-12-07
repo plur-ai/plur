@@ -39,10 +39,12 @@ models:
       - PlurSpec.OutboxQueue.Progress.eventually_settled
       - PlurSpec.OutboxQueue.Withdraw.gone_or_listed
       - PlurSpec.OutboxQueue.Withdraw.teammate_untouched
+      - PlurSpec.OutboxQueue.Moves.move_is_safe
     covers:
       - packages/core/src/outbox-store.ts
       - packages/core/src/outbox-write.ts
       - packages/core/src/move-record.ts
+      - packages/core/src/unsent-content.ts
       - packages/core/src/remote-failure.ts
       - packages/core/src/plur/outbox.ts
   - model: PlurSpec/PrivateEgress.lean

@@ -4,7 +4,7 @@
 **Property:** a memory this machine has had stays here, and one the remote has had stays there,
 unless somebody removed it: whatever step a sync is killed at, and whoever saves or pushes in between.
 A removal that nothing records is taken over only in small numbers, added up over syncs. In a shared
-repository a row leaves only when it was retired or compacted, or when its author withdraws it.
+repository a row leaves only by a forget, or when its author withdraws it or moves it away.
 **Model:** §0 to §3 merge three versions record by record in memory (`sync-store.ts`) and refuse a
 result that drops too much (`sync-loss.ts`). §4 is the sequence around it (`sync.ts`): read the live
 file and the remote's commit, check, push that one commit unforced, replace the live file if it is
@@ -23,7 +23,9 @@ Assumptions and limits, not tied to code:
 * "recorded" is an input: the row says retired, a machine compacted it, or the commit that removed it
   names it. Two machines that edit one memory keep one text of it; that memory is not lost;
 * a program that takes no lock and writes between the last comparison and the rename;
-* packs are taken over whole, and are not in the model.
+* packs are taken over whole, and are not in the model. A pack changed on two machines, a text that
+  lost a conflict, and the few rows removed without a record are kept in `backups/` and named;
+* a memory waiting in the queue for a team server has left the live file and counts as there.
 
 Replayed on real code by `sync-steps.test.ts` (stopped at every step), `sync-gaps.test.ts`,
 `sync-large-store.test.ts`, `sync-marks.test.ts`, `sync-join.test.ts`, `sync-two-devices-offline.test.ts`.
@@ -473,9 +475,16 @@ namespace Shared
 
 /-- What this machine has of a row that is in the shared repository. -/
 inductive Here where
-  /-- Not in the live file. `compacted`: this machine has a record of removing that memory. -/
-  | gone (compacted : Bool)
+  /-- Not in the live file, and no record says why. -/
+  | gone
+  /-- Not in the live file: waiting in the queue for a team server. -/
+  | waiting
+  /-- Not in the live file: on record as forgotten and compacted. -/
+  | compacted
+  /-- Delivered to a server, or retired by a move. -/
+  | movedAway
   | shareable
+  /-- Forgotten. -/
   | retired
   /-- Private, for named readers, a draft, or in a personal scope. -/
   | heldBack
@@ -483,19 +492,21 @@ inductive Here where
 
 /-- Does this machine's sync take the row out? (`mergeStore`, shared.) -/
 def takesOut (mine : Bool) : Here → Bool
-  | .gone compacted => compacted
-  | .shareable => false
-  | .retired => true
-  | .heldBack => mine
+  | .gone | .waiting | .shareable => false
+  | .compacted | .retired => true
+  | .movedAway | .heldBack => mine
 
-/-- **A row leaves a shared repository only by a recorded removal or its author's withdrawal.** -/
+/-- **A row leaves a shared repository only by a recorded forget, or when its author withdraws it or
+moves it away.** -/
 theorem leaves_only_by_right (mine : Bool) (h : Here) (ht : takesOut mine h = true) :
-    h = .retired ∨ h = .gone true ∨ (h = .heldBack ∧ mine = true) := by
+    h = .retired ∨ h = .compacted ∨ ((h = .heldBack ∨ h = .movedAway) ∧ mine = true) := by
   cases h <;> simp_all [takesOut]
 
-/-- A teammate's mark changes nothing there, and a file that went missing here removes nothing. -/
-theorem others_stay : takesOut false .heldBack = false ∧ ∀ mine, takesOut mine (.gone false) = false :=
-  ⟨rfl, fun _ => rfl⟩
+/-- A teammate's mark or move changes nothing there, and a row that went missing here, or waits in
+the queue, is not taken out. -/
+theorem others_stay : takesOut false .heldBack = false ∧ takesOut false .movedAway = false ∧
+    ∀ mine, takesOut mine .gone = false ∧ takesOut mine .waiting = false :=
+  ⟨rfl, rfl, fun _ => ⟨rfl, rfl⟩⟩
 
 /-- Non-vacuity: the author can withdraw. -/
 theorem author_withdraws : takesOut true .heldBack = true := rfl
