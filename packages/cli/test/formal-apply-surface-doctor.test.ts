@@ -13,7 +13,7 @@ const settings = (command: unknown) => ({
   hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command }] }] },
 })
 
-describe('doctor hasAnyPlurHook (S4.2)', () => {
+describe('doctor hasAnyPlurHook', () => {
   it('recognises the Windows shim path (backslashes)', () => {
     expect(_hasAnyPlurHook(settings('C:\\Users\\me\\.plur\\bin\\plur-hook.cmd hook-inject'))).toBe(true)
   })

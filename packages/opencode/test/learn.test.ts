@@ -25,7 +25,7 @@ describe('learnFromTurn — self-report path (primary)', () => {
   // it harvests the ASSISTANT's own text, which can quote a hostile
   // file/webpage the agent was asked to summarize — did not. Claw gates
   // both of its equivalent paths (context-engine.ts) the same way.
-  it('respects the auto_learn: false kill switch (D3)', async () => {
+  it('respects the auto_learn: false kill switch', async () => {
     const plur = { config: { auto_learn: false }, learnRouted: vi.fn().mockResolvedValue({}) }
     await learnFromTurn(plur, ['---\n🧠 I learned:\n- Something worth remembering here.'])
     expect(plur.learnRouted).not.toHaveBeenCalled()
@@ -47,7 +47,7 @@ describe('learnFromTurn — self-report path (primary)', () => {
   // agent's own extraction, not a verbatim human assertion — mark it so
   // (formatLayer3 renders `(inferred)` / `Kind: inferred`), so it can never
   // be mistaken for something explicitly taught via plur_learn.
-  it('marks every self-reported statement claim_class: inferred (D5)', async () => {
+  it('marks every self-reported statement claim_class: inferred', async () => {
     const plur = { learnRouted: vi.fn().mockResolvedValue({}) }
     await learnFromTurn(plur, ['---\n🧠 I learned:\n- The deploy script needs sudo access.'])
     expect(plur.learnRouted).toHaveBeenCalledWith(
@@ -149,7 +149,7 @@ describe('learnFromUserText — correction path (secondary)', () => {
   // extraction from the user's text, not a verbatim quote — mark it inferred
   // the same as the self-report path, so it renders as `(inferred)` rather
   // than reading like something explicitly taught.
-  it('marks every extracted correction claim_class: inferred (D5)', async () => {
+  it('marks every extracted correction claim_class: inferred', async () => {
     const plur = { learnRouted: vi.fn().mockResolvedValue({}) }
     await learnFromUserText(plur, 'No, the API uses snake_case not camelCase.')
     expect(plur.learnRouted).toHaveBeenCalledWith(

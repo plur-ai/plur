@@ -381,7 +381,7 @@ anchors:
       blocks the operation
     tests:
       - >-
-        packages/core/test/seen-on-server-store.test.ts::S1: concurrent writers lose no line while the file is being
+        packages/core/test/seen-on-server-store.test.ts::concurrent writers lose no line while the file is being
         bounded
     lean:
       - PlurSpec/RemoteHealth.lean:append_survives_one_rotation
@@ -390,9 +390,9 @@ anchors:
     kind: guarantee
     rule: a damaged seen-on-server record is ignored, never an error
     tests:
-      - "packages/core/test/seen-on-server-store.test.ts::S3: a record without a numeric at is ignored"
+      - "packages/core/test/seen-on-server-store.test.ts::a record without a numeric at is ignored"
       - >-
-        packages/core/test/seen-on-server-store.test.ts::S3: forget after a 401 is not broken by a damaged record (no
+        packages/core/test/seen-on-server-store.test.ts::forget after a 401 is not broken by a damaged record (no
         RangeError)
   packages/core/src/sensitivity-writeback.ts#mergeSensitivityForWriteback:
     kind: guarantee
@@ -763,7 +763,7 @@ anchors:
     tests:
       - >-
         packages/core/test/pglite-duplicate-ids.test.ts::syncFromYaml keeps both copies: the first under its id, the
-        later under a fresh id (P1)
+        later under a fresh id
   packages/core/src/storage-pglite.ts#clause:
     kind: guarantee
     rule: the PGLite scope filter never admits a string-prefix sibling, and mounted grants never widen the allow-list

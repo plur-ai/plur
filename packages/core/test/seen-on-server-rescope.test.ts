@@ -14,7 +14,7 @@ import { seenOnServer } from '../src/seen-on-server.js'
 import { computeContentHash } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
 
-it('S6: the deduped rescope branch records the server id it returns', async () => {
+it('the deduped rescope branch records the server id it returns', async () => {
   const stub = new StubServer('t')
   const { url } = await stub.start()
   const dir = mkdtempSync(join(tmpdir(), 'plur-rescope-dedup-'))

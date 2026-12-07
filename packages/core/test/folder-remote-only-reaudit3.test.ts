@@ -77,7 +77,7 @@ function stillQueued(id: string): void {
   expect(r.structured_data?._outbox?.target_scope).toBe(TEAM)
 }
 
-describe('R3-1: primaryStore is the store passed in', () => {
+describe('primaryStore is the store passed in', () => {
   it('keeps identity and class, unbound and bound', () => {
     const s = new YamlPrimaryStore(join(root, 'engrams.yaml'))
     const plur = new Plur({ path: root, store: s })
@@ -88,7 +88,7 @@ describe('R3-1: primaryStore is the store passed in', () => {
   })
 })
 
-describe('R3-2 / R3-3: the hold is on the row, for every writer', () => {
+describe('the hold is on the row, for every writer', () => {
   it('an update from outside to a local-family scope that has a url store is refused', async () => {
     const q = await queue('client fact for the global store')
     config([{ url: baseUrl, token: TOKEN, scope: 'global', readonly: false }])
@@ -163,7 +163,7 @@ describe('R3-2 / R3-3: the hold is on the row, for every writer', () => {
   })
 })
 
-describe('R3-4: unscoped pin / feedback / forget never reach a personal url store', () => {
+describe('unscoped pin / feedback / forget never reach a personal url store', () => {
   it('leaves the personal remote row untouched', async () => {
     config([{ url: baseUrl, token: TOKEN, scope: 'user:me', readonly: false }])
     server.seedEngram({ id: 'ENG-2026-10-02-077', scope: 'user:me', status: 'active', data: { statement: 'my personal remote note' } })
@@ -178,7 +178,7 @@ describe('R3-4: unscoped pin / feedback / forget never reach a personal url stor
   })
 })
 
-describe('R3-5: a rebind during a locked operation', () => {
+describe('a rebind during a locked operation', () => {
   it('cannot empty the store', async () => {
     const seed = new Plur({ path: root })
     // A store with whole-corpus saves only (like YAML), so a write after the

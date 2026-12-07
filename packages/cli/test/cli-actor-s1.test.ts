@@ -25,7 +25,7 @@ import { resolveCliActor, setCliActor, agentEnvironmentMarker } from '../src/plu
 
 const CLI = builtCliPath(join(__dirname, '..'))
 
-describe('resolveCliActor (S1)', () => {
+describe('resolveCliActor', () => {
   afterEach(() => setCliActor('owner'))
   const clean: NodeJS.ProcessEnv = { PATH: '/usr/bin' }
 
@@ -82,7 +82,7 @@ async function cli(args: string[], env: NodeJS.ProcessEnv) {
   return { stdout, stderr, status }
 }
 
-describe('pinning.agents: request — no shell bypass (S1)', () => {
+describe('pinning.agents: request — no shell bypass', () => {
   it('plur pin from a non-terminal is refused, even with PLUR_ACTOR=owner and a piped yes', async () => {
     const e = await store().learn('Never push to main')
     for (const extra of [{}, { PLUR_ACTOR: 'owner' }, { CLAUDECODE: '1', PLUR_ACTOR: 'owner' }]) {
@@ -150,7 +150,7 @@ describe('pinning.agents: request — no shell bypass (S1)', () => {
     }
   }, 120_000)
 
-  it('H11: plur import of a pinned record from a non-terminal imports it unpinned, as a pin request, and says so', async () => {
+  it('plur import of a pinned record from a non-terminal imports it unpinned, as a pin request, and says so', async () => {
     const file = join(home, 'in.json')
     writeFileSync(file, JSON.stringify([
       { statement: 'Always run the linter before committing', pinned: true },
@@ -167,7 +167,7 @@ describe('pinning.agents: request — no shell bypass (S1)', () => {
     expect(r.stdout + r.stderr).toMatch(/not pinned/i)
   }, 60_000)
 
-  it('H11: under deny, the pinned record is still imported, unpinned, with no error', async () => {
+  it('under deny, the pinned record is still imported, unpinned, with no error', async () => {
     writeFileSync(join(root, 'config.yaml'), 'embeddings:\n  enabled: false\nindex: false\npinning:\n  agents: deny\n')
     const file = join(home, 'in.json')
     writeFileSync(file, JSON.stringify([{ statement: 'Always run the linter before committing', pinned: true }]))
@@ -181,7 +181,7 @@ describe('pinning.agents: request — no shell bypass (S1)', () => {
     expect(row.pinned).toBeUndefined()
   }, 60_000)
 
-  it.skipIf(!ptyAvailable)('H11: at a terminal the owner confirms with yes and the imported record is pinned', async () => {
+  it.skipIf(!ptyAvailable)('at a terminal the owner confirms with yes and the imported record is pinned', async () => {
     const file = join(home, 'in.json')
     writeFileSync(file, JSON.stringify([{ statement: 'Always run the linter before committing', pinned: true }]))
     const yes = await runInPty([process.execPath, CLI, 'import', '--from', 'generic', '--file', file, '--store', root], { env: baseEnv(), cwd: home, answer: 'yes' })
@@ -190,7 +190,7 @@ describe('pinning.agents: request — no shell bypass (S1)', () => {
     expect(row.pinned).toBe(true)
   }, 60_000)
 
-  it('H12: plur pins undo that would re-pin an engram is refused from a non-terminal, even with PLUR_ACTOR=owner', async () => {
+  it('plur pins undo that would re-pin an engram is refused from a non-terminal, even with PLUR_ACTOR=owner', async () => {
     const e = await store().learn('When deploying the docs site, run the link checker first', { pinned: true })
     const applied = await store().applyPinAudit(
       { kind: PIN_AUDIT_PROPOSAL_KIND, version: PIN_AUDIT_PROPOSAL_VERSION, items: [{ id: e.id, statement: e.statement, action: 'unpin' }] } as any,

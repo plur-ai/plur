@@ -41,7 +41,7 @@ function mkEngram(id: string, statement: string): Engram {
   } as unknown as Engram
 }
 
-describe('duplicate ids in one YAML (F7)', () => {
+describe('duplicate ids in one YAML', () => {
   let dir: string
   let adapter: PGLiteAdapter
 
@@ -51,7 +51,7 @@ describe('duplicate ids in one YAML (F7)', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('syncFromYaml keeps both copies: the first under its id, the later under a fresh id (P1)', async () => {
+  it('syncFromYaml keeps both copies: the first under its id, the later under a fresh id', async () => {
     const yamlPath = join(dir, 'engrams.yaml')
     const list = [
       mkEngram('ENG-DUP-1', 'first copy'),
@@ -74,7 +74,7 @@ describe('duplicate ids in one YAML (F7)', () => {
     ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))
   }, PGLITE_TIMEOUT)
 
-  it('reindex — the documented recovery path — also keeps both copies (P1)', async () => {
+  it('reindex — the documented recovery path — also keeps both copies', async () => {
     const yamlPath = join(dir, 'engrams.yaml')
     const list = [mkEngram('ENG-DUP-2', 'a'), mkEngram('ENG-DUP-2', 'b')]
     writeFileSync(yamlPath, yaml.dump({ engrams: list }), 'utf8')

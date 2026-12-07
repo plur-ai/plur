@@ -1027,7 +1027,7 @@ anchors:
     kind: guarantee
     rule: A yes/no word in a mode field is never guessed into a mode.
     tests:
-      - "packages/core/test/folder-map-repair-invariant.test.ts::R3: a mode becomes on only from a literal on"
+      - "packages/core/test/folder-map-repair-invariant.test.ts::a mode becomes on only from a literal on"
     lean:
       - PlurSpec/FolderRules.lean:suggest_safe
   packages/core/src/folder-map-check.ts#keepsWhatWasWritten:
@@ -1043,7 +1043,7 @@ anchors:
     kind: guarantee
     rule: A one-letter-off mode guess never switches memory on and never selects remote-only.
     tests:
-      - "packages/core/test/folder-map-repair-invariant.test.ts::R3: a mode becomes on only from a literal on"
+      - "packages/core/test/folder-map-repair-invariant.test.ts::a mode becomes on only from a literal on"
     lean:
       - PlurSpec/FolderRules.lean:guess_never_on
       - PlurSpec/FolderRules.lean:guess_never_remote_only
@@ -1083,7 +1083,7 @@ anchors:
     rule: Any folder map the line-based repair could read differently from YAML is refused whole, never partly repaired.
     tests:
       - >-
-        packages/core/test/folder-map-repair-safety.test.ts::F2: block scalars and nested values are never re-indented
+        packages/core/test/folder-map-repair-safety.test.ts::block scalars and nested values are never re-indented
         into structure
       - packages/core/test/folder-map-repair.test.ts::refuses all of it when one problem is unfixable (no half repair)
   packages/core/src/folder-map-check.ts#printable:
@@ -1110,13 +1110,13 @@ anchors:
     kind: guarantee
     rule: A commented-out mode is never read as a mode.
     tests:
-      - "packages/core/test/folder-map-repair-safety.test.ts::F1: a commented-out mode is never turned into a mode"
+      - "packages/core/test/folder-map-repair-safety.test.ts::a commented-out mode is never turned into a mode"
   packages/core/src/folder-map-check.ts#yamlFeatureLine:
     kind: guarantee
     rule: A folder map using a YAML tag, anchor, alias or block scalar anywhere is never repaired.
     tests:
       - >-
-        packages/core/test/folder-map-repair-invariant.test.ts::R1: a tag, anchor, alias or block scalar anywhere means
+        packages/core/test/folder-map-repair-invariant.test.ts::a tag, anchor, alias or block scalar anywhere means
         no repair
   packages/core/src/folders.ts#(module):
     kind: guarantee
@@ -1358,7 +1358,7 @@ anchors:
     tests:
       - packages/core/test/folders.test.ts::line that differs only in case (case-sensitive filesystem)
       - >-
-        packages/core/test/folders.test.ts::F2: untrust removes a ~-spelled trust.yaml line (the map matcher, not string
+        packages/core/test/folders.test.ts::untrust removes a ~-spelled trust.yaml line (the map matcher, not string
         equality)
   packages/core/src/folders.ts#nonces:
     kind: guarantee
@@ -1410,9 +1410,9 @@ anchors:
     tests:
       - "packages/core/test/folder-map-write.test.ts::%s leaves the map as it was when trust.yaml cannot be written, and works when run again"
       - >-
-        packages/core/test/folders.test.ts::F2: rm removes the trust.yaml line of every matched trusted entry, applied
+        packages/core/test/folders.test.ts::rm removes the trust.yaml line of every matched trusted entry, applied
         and name-only
-      - "packages/core/test/folders.test.ts::F2: a revocation never adds to trust.yaml and leaves unrelated lines alone"
+      - "packages/core/test/folders.test.ts::a revocation never adds to trust.yaml and leaves unrelated lines alone"
   packages/core/src/folders.ts#removeLegacyTrustEntry:
     kind: guarantee
     rule: >-
@@ -1420,7 +1420,7 @@ anchors:
       throws rather than half-applying.
     tests:
       - >-
-        packages/core/test/folders.test.ts::F2: folders rm of a trusted entry also removes its trust.yaml line; no
+        packages/core/test/folders.test.ts::folders rm of a trusted entry also removes its trust.yaml line; no
         re-import
   packages/core/src/folders.ts#repairFolderMap:
     kind: guarantee
@@ -1452,7 +1452,7 @@ anchors:
     tests:
       - packages/core/test/folders.test.ts::off wins over a more specific on entry and over a .plur.yaml
       - >-
-        packages/core/test/folders.test.ts::D1: an untrusted .plur.yaml under a map decision uses the map, never the
+        packages/core/test/folders.test.ts::an untrusted .plur.yaml under a map decision uses the map, never the
         hint
     promises:
       - OFF-1
@@ -1706,7 +1706,7 @@ anchors:
       - PlurSpec/Provenance.lean:future_stamp_joins_current
       - PlurSpec/Provenance.lean:noLaterThan_sstep
     tests:
-      - "packages/core/test/verify-review-0.23.test.ts::R3: a future-stamped month file does not capture later appends"
+      - "packages/core/test/verify-review-0.23.test.ts::a future-stamped month file does not capture later appends"
       - >-
         packages/core/test/verify-review-0.23.test.ts::a future-stamped event joins the current month file and the chain
         stays one
@@ -1801,7 +1801,7 @@ anchors:
       Memories changed by a sync pull are recorded by id, never content, so verify does not report them as edits behind
       PLUR's back.
     tests:
-      - "packages/core/test/verify-review-0.23.test.ts::R9: a numeric id changed by a pull is still named"
+      - "packages/core/test/verify-review-0.23.test.ts::a numeric id changed by a pull is still named"
   packages/core/src/history.ts#storeRecordMap:
     kind: note
     why: Describes a helper's return value; 'cannot be read' names when it is null.

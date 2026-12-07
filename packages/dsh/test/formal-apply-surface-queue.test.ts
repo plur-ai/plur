@@ -31,7 +31,7 @@ function learning(plur: unknown, timeoutMs: number, queue = createWriteQueue({ h
   return { say, counters, queue }
 }
 
-describe('dsh write queue: soft timeout does not release the slot (S3)', () => {
+describe('dsh write queue: soft timeout does not release the slot', () => {
   it('an auto-learn write past its soft timeout still serialises the next write', async () => {
     const order: string[] = []
     let n = 0

@@ -17,7 +17,7 @@ const mk = (id: string, statement: string): Engram => EngramSchema.parse({
   activation: { retrieval_strength: 0.9, storage_strength: 1, frequency: 3, last_accessed: '2026-01-02' },
 }) as Engram
 
-describe('unified injection writes no recall bookkeeping (R5)', () => {
+describe('unified injection writes no recall bookkeeping', () => {
   let dir: string
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plur-unified-nowrite-')) })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))

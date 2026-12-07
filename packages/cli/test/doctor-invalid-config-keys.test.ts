@@ -12,7 +12,7 @@ import { invalidConfigKeyLines, readInvalidConfigKeys } from '../src/commands/do
 let dir: string | undefined
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined })
 
-describe('doctor: invalid overhaul config values (H4)', () => {
+describe('doctor: invalid overhaul config values', () => {
   it('names each ignored key', () => {
     dir = mkdtempSync(join(tmpdir(), 'plur-doctor-h4-'))
     writeFileSync(join(dir, 'config.yaml'), 'injection:\n  mode: hybrid\n  recall_limit: 5\npinning:\n  agents: maybe\n')

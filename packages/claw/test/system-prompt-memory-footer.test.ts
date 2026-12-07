@@ -82,7 +82,7 @@ describe('ensureSystemPrompt never deletes text it did not write (#1520 audit B2
     return { r, out }
   }
 
-  it('B2: a user heading that starts with "## PLUR Memory System" before the real section survives', () => {
+  it('a user heading that starts with "## PLUR Memory System" before the real section survives', () => {
     const { out } = load('# Agent\n## PLUR Memory System Guardrails\nMY POLICY\n' + legacyV3() + '\n## Tail\nKEEP\n')
     expect(out).toContain('## PLUR Memory System Guardrails\nMY POLICY')
     expect(out).toContain('## Tail\nKEEP')
@@ -90,7 +90,7 @@ describe('ensureSystemPrompt never deletes text it did not write (#1520 audit B2
     expect(count(out, CLAW_RULE_PARTS[0])).toBe(1)
   })
 
-  it('B2: a "### PLUR Memory System" user heading is not the section and leaves no stray "#"', () => {
+  it('a "### PLUR Memory System" user heading is not the section and leaves no stray "#"', () => {
     const input = '### PLUR Memory System\nMY NOTES\n'
     const { out } = load(input)
     expect(out.startsWith(input.trimEnd())).toBe(true)
@@ -111,7 +111,7 @@ describe('ensureSystemPrompt never deletes text it did not write (#1520 audit B2
     expect(out).not.toContain('plur-instructions-v3')
   })
 
-  it('S1: a fenced older marker inside an edited section does not cut it short', () => {
+  it('a fenced older marker inside an edited section does not cut it short', () => {
     const input = '## PLUR Memory System\nOLD\n```md\n<!-- plur-instructions-v1 -->\n```\nOLD REMAINDER\n<!-- plur-instructions-v3 -->\nUSER\n'
     const { out } = load(input)
     expect(out.startsWith(input.trimEnd())).toBe(true)

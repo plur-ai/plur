@@ -26,7 +26,7 @@ function e(n: number): Engram {
 }
 const first = (n: number) => Array.from({ length: n }, (_, i) => e(i + 1))
 
-describe('P2: undeclared shrinks are tolerated cumulatively, not per write', () => {
+describe('undeclared shrinks are tolerated cumulatively, not per write', () => {
   let dir: string
   let file: string
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plur-p2-')); file = join(dir, 'engrams.yaml') })

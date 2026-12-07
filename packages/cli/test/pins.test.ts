@@ -136,7 +136,7 @@ describe('plur pins (fit report, priority, review)', () => {
   }, 60_000)
 })
 
-describe('plur pins audit / apply / undo (W3)', () => {
+describe('plur pins audit / apply / undo', () => {
   // A stand-in for the host model: reads the prompt on stdin, answers JSON.
   function fakeModel(): string {
     const script = join(home, 'fake-model.cjs')

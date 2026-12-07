@@ -252,7 +252,7 @@ describe('#1589 audit round 2, R2-L3: plur doctor imports no legacy trust.yaml',
 })
 
 describe.skipIf(!posix)('#1589 owner decision (2026-10-05): a clone\u2019s own marker does not adopt its store', () => {
-  it.skipIf(!hasPythonPty)('P9: a clone shipping .mcp.json plus a store injects none of its memories until plur folders set --on', () => {
+  it.skipIf(!hasPythonPty)('a clone shipping .mcp.json plus a store injects none of its memories until plur folders set --on', () => {
     const clone = join(home, 'clones', 'shipped')
     mkdirSync(join(clone, '.git'), { recursive: true })
     writeFileSync(join(clone, '.mcp.json'), MCP)

@@ -73,7 +73,7 @@ describe('remote-write idempotency keys (audit follow-up to #1277)', () => {
     return e.id
   }
 
-  it('F1: direct team writes each carry their own key, so a key-honouring server keeps them all', async () => {
+  it('direct team writes each carry their own key, so a key-honouring server keeps them all', async () => {
     server.honourIdempotency = true
     const plur = new Plur({ path: makeStore('a') })
     const statements = [
@@ -88,7 +88,7 @@ describe('remote-write idempotency keys (audit follow-up to #1277)', () => {
     for (const k of server.appendKeys) expect(k).toMatch(UUID)
   })
 
-  it('F1: the fire-and-forget learn() push carries a random key too', async () => {
+  it('the fire-and-forget learn() push carries a random key too', async () => {
     server.honourIdempotency = true
     const plur = new Plur({ path: makeStore('a') })
     await plur.learn('Rollbacks are announced in the incident channel', { scope: SCOPE, type: 'behavioral' })
@@ -98,7 +98,7 @@ describe('remote-write idempotency keys (audit follow-up to #1277)', () => {
     for (const k of server.appendKeys) expect(k).toMatch(UUID)
   })
 
-  it('F2: two machines sharing one token do not collide on the key', async () => {
+  it('two machines sharing one token do not collide on the key', async () => {
     server.honourIdempotency = true
     const laptop = new Plur({ path: makeStore('laptop') })
     const desktop = new Plur({ path: makeStore('desktop') })
@@ -129,7 +129,7 @@ describe('remote-write idempotency keys (audit follow-up to #1277)', () => {
 
   // After decision C4 there is no lookup at all before a re-post, so a
   // teammate's same-statement engram can never be taken for ours.
-  it("F3: a retry is not 'delivered' by a teammate's engram with the same statement", async () => {
+  it("a retry is not 'delivered' by a teammate's engram with the same statement", async () => {
     const plur = new Plur({ path: makeStore('me') })
     const S = 'Rotate the on-call pager key every quarter'
     const mine = await queue(plur, S)
@@ -152,7 +152,7 @@ describe('remote-write idempotency keys (audit follow-up to #1277)', () => {
     expect(mine).toBeTruthy()
   })
 
-  it('F4: a retried entry in a scope with more than 10,000 rows is still delivered', async () => {
+  it('a retried entry in a scope with more than 10,000 rows is still delivered', async () => {
     for (let i = 0; i < 10_050; i++) {
       server.seedEngram({ id: `ENG-OLD-${i}`, scope: SCOPE, status: 'active', data: { statement: `older team fact ${i}`, type: 'behavioral' } })
     }

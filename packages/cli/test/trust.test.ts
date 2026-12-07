@@ -14,7 +14,7 @@ const CLI = builtCliPath(join(__dirname, '..'))
  * a `.plur.yaml` scope/domain it finds on disk. See
  * `packages/core/src/trust.ts` for the model.
  */
-describe('plur trust / untrust (D2)', () => {
+describe('plur trust / untrust', () => {
   let plurHome: string
   let target: string
 

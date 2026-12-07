@@ -105,7 +105,7 @@ describe('upsertInstructionSection — a file ending inside an open block (re-au
   })
 })
 
-describe('upsertInstructionSection — never deletes user text (B1)', () => {
+describe('upsertInstructionSection — never deletes user text', () => {
   it('user prose and a ### subsection after a shipped section at end of file survive', () => {
     const input = `# Mine\n\n${OLD}\nNever deploy without approval.\n\n### Team rules\n\nX\n`
     const r = upTwice(input)
@@ -150,7 +150,7 @@ describe('upsertInstructionSection — never deletes user text (B1)', () => {
   })
 })
 
-describe('upsertInstructionSection — code fences (S1)', () => {
+describe('upsertInstructionSection — code fences', () => {
   it('a "# comment" in a fence after the section is not a boundary, and nothing is lost', () => {
     const input = `${OLD}\nRun:\n\n\`\`\`bash\n# install\nnpm i\n\`\`\`\n`
     const r = upTwice(input)

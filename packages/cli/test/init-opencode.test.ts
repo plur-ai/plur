@@ -121,7 +121,7 @@ describe('writeOpencodeConfig', () => {
   // what was already there. The damaging case: a user who pointed PLUR at a
   // non-default store via environment.PLUR_PATH — overwriting it silently
   // rerouted their plur_learn calls to ~/.plur with nothing telling them.
-  describe('preserves an existing mcp.plur entry (B2)', () => {
+  describe('preserves an existing mcp.plur entry', () => {
     it('leaves a custom local entry with environment.PLUR_PATH completely untouched', () => {
       const p = join(dir, 'opencode.json')
       const customEntry = {
@@ -183,7 +183,7 @@ describe('writeOpencodeConfig', () => {
   // OOM, full disk, or suspend in that window loses a config that can carry
   // 40+ MCP server entries. writeOpencodeConfig now routes through
   // @plur-ai/core's atomicWrite (tmp file -> fsync -> rename) instead.
-  describe('atomic, symlink-safe writes (B3)', () => {
+  describe('atomic, symlink-safe writes', () => {
     itNotRoot('never truncates the destination when the write fails partway', () => {
       const p = join(dir, 'opencode.json')
       const original = JSON.stringify({ model: 'keep-me', mcp: { other: { type: 'local' } } })

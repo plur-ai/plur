@@ -306,7 +306,7 @@ describe('plur consolidate: plan, apply, undo', () => {
     expect(b.id).toBeTruthy()
   })
 
-  it('apply collapses line breaks in an edited merged statement and refuses one carrying a secret (S8)', async () => {
+  it('apply collapses line breaks in an edited merged statement and refuses one carrying a secret', async () => {
     await teach([
       { s: 'Use UTC timestamps in logs', v: axis(0, DIM) },
       { s: 'Log timestamps in UTC', v: near(axis(0, DIM), 5, 0.95) },
@@ -320,7 +320,7 @@ describe('plur consolidate: plan, apply, undo', () => {
     expect((await plur.getById(res.applied[0].merged_id))!.statement).toBe('Use UTC timestamps in every log line always')
   })
 
-  it('in a group scope, apply re-checks that every member still has one author (S12)', async () => {
+  it('in a group scope, apply re-checks that every member still has one author', async () => {
     const SCOPE = 'group:acme/notes'
     const [a, b, c] = await teach([
       { s: 'Review dependency updates weekly', v: axis(0, DIM), scope: SCOPE },

@@ -997,7 +997,7 @@ anchors:
     tests:
       - packages/cli/test/hook-session-model.test.ts::SessionEnd removes every file of the session and no other
       - >-
-        packages/core/test/folder-safety-1588.test.ts::R4-L2: claiming a hint sweeps hint and question markers older
+        packages/core/test/folder-safety-1588.test.ts::claiming a hint sweeps hint and question markers older
         than 7 days, and nothing else
   packages/core/src/session-files.ts#safeSessionKey:
     kind: guarantee
@@ -1062,7 +1062,7 @@ anchors:
     tests:
       - packages/core/test/project-config.test.ts::stops at .git boundary — never escapes to parent dirs
       - >-
-        packages/core/test/folder-safety-1588.test.ts::P12: a symlink into a repository sub-folder does not pick up a
+        packages/core/test/folder-safety-1588.test.ts::a symlink into a repository sub-folder does not pick up a
         .plur.yaml above the repository
   packages/core/src/project-config.ts#finishList:
     kind: guarantee

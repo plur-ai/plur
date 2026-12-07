@@ -15,7 +15,7 @@ import { builtCliPath } from './helpers/built-cli.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 
-describe('--help / --version after `--` are statement text (S4)', () => {
+describe('--help / --version after `--` are statement text', () => {
   let dir: string
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'plur-s4-help-'))

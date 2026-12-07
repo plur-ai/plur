@@ -279,7 +279,7 @@ anchors:
     kind: guarantee
     rule: A hook engine that cannot be bound to its folder fails loudly instead of acting as on in a remote-only folder.
     tests:
-      - "packages/cli/test/folder-remote-only.test.ts::S7: binding a hook instance that cannot be bound fails loudly"
+      - "packages/cli/test/folder-remote-only.test.ts::binding a hook instance that cannot be bound fails loudly"
       - packages/cli/test/folder-gate-fail-closed.test.ts::binds the instance closed
   packages/cli/src/lib/folder-gate.ts#cursorHookFolder:
     kind: guarantee

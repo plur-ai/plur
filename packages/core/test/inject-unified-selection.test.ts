@@ -37,7 +37,7 @@ describe('selectUnified', () => {
     expect(ids(r).length).toBe(7)
   })
 
-  it('packing skips an engram that does not fit and continues (R6)', () => {
+  it('packing skips an engram that does not fit and continues', () => {
     const big = mk('ENG-2026-1003-001', `deploy billing service ${'with a very long explanation '.repeat(40)}`)
     const small = mk('ENG-2026-1003-002', 'deploy billing service with the script')
     const budget = estimateTokens(small as never) + 5
@@ -45,7 +45,7 @@ describe('selectUnified', () => {
     expect(ids(r)).toEqual([small.id])
   })
 
-  it('the task list gets maxTokens − pinned_spent: an unused pin share flows to task matches (R6)', () => {
+  it('the task list gets maxTokens − pinned_spent: an unused pin share flows to task matches', () => {
     const pin = mk('ENG-2026-1004-001', 'always be kind', { pinned: true })
     const tasks = Array.from({ length: 12 }, (_, i) => mk(`ENG-2026-1004-${String(i + 2).padStart(3, '0')}`, `deploy billing service step number ${i}`))
     const per = estimateTokens(tasks[0] as never)
@@ -58,7 +58,7 @@ describe('selectUnified', () => {
     expect(r.tokens_used.directives + r.tokens_used.consider).toBeLessThanOrEqual(maxTokens)
   })
 
-  it('keeps the per-domain diversity cap (R6)', () => {
+  it('keeps the per-domain diversity cap', () => {
     const same = Array.from({ length: 15 }, (_, i) => mk(`ENG-2026-1005-${String(i + 1).padStart(3, '0')}`, `deploy billing note ${i}`, { domain: 'ops.deploy' }))
     const other = mk('ENG-2026-1005-099', 'deploy billing elsewhere', { domain: 'infra.deploy' })
     const r = selectUnified({ prompt: 'deploy billing', maxTokens: 100_000 }, [...same, other], [], { recall_limit: 16 })
@@ -67,7 +67,7 @@ describe('selectUnified', () => {
     expect(ids(r)).toContain(other.id)
   })
 
-  it('prohibitions in the ranked top 50 get their slice before the general task list (D4)', () => {
+  it('prohibitions in the ranked top 50 get their slice before the general task list', () => {
     const dos = Array.from({ length: 10 }, (_, i) => mk(`ENG-2026-1006-${String(i + 1).padStart(3, '0')}`, `database migration tip ${i}: run the database migration in a transaction`))
     const dont = mk('ENG-2026-1006-050', 'never run a database migration on a friday', { polarity: 'dont' })
     const per = estimateTokens(dos[0] as never)
@@ -81,7 +81,7 @@ describe('selectUnified', () => {
     expect(ids(off)).not.toContain(dont.id)
   })
 
-  it('pins without priority: prohibitions first, then oldest first (D3)', () => {
+  it('pins without priority: prohibitions first, then oldest first', () => {
     const newer = mk('ENG-2026-1007-001', 'prefer short answers in chat', { pinned: true, created_at: '2026-05-01T00:00:00Z' })
     const older = mk('ENG-2026-1007-002', 'prefer british spelling in docs', { pinned: true, created_at: '2025-01-01T00:00:00Z' })
     const prohibit = mk('ENG-2026-1007-003', 'never push to the main branch', { pinned: true, polarity: 'dont', created_at: '2026-06-01T00:00:00Z' })
@@ -101,7 +101,7 @@ describe('selectUnified', () => {
     expect(r.omitted_pinned).toEqual([])
   })
 
-  it('a superseded engram with no deliverable replacement takes ×0.3 before the cut (R3)', () => {
+  it('a superseded engram with no deliverable replacement takes ×0.3 before the cut', () => {
     const tip = mk('ENG-2026-1009-002', 'deploy using canary strategy two', { relations: { broader: [], narrower: [], related: [], conflicts: [], supersedes: [], superseded_by: [] } })
     const older = mk('ENG-2026-1009-001', 'deploy using canary strategy one canary', {
       relations: { broader: [], narrower: [], related: [], conflicts: [], supersedes: [], superseded_by: ['ENG-2026-1009-777'] },

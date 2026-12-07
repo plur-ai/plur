@@ -24,7 +24,7 @@ import { storeRows } from './queued-rows.js'
 
 const SERVER = 'https://plur.example.com'
 
-describe('refreshServerScopes — two server entries on one url (D4)', () => {
+describe('refreshServerScopes — two server entries on one url', () => {
   let dir: string
   let originalFetch: typeof globalThis.fetch
   beforeEach(() => {
@@ -73,7 +73,7 @@ describe('refreshServerScopes — two server entries on one url (D4)', () => {
   })
 })
 
-describe('updateEngram moving a queued row into a scope two servers claim (D6)', () => {
+describe('updateEngram moving a queued row into a scope two servers claim', () => {
   let dir: string
   let originalFetch: typeof globalThis.fetch
   let posts: string[]

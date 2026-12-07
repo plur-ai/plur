@@ -16,7 +16,7 @@ import { builtCliPath } from './helpers/built-cli.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 
-describe.skipIf(process.platform === 'win32')('hook query readers never block on a FIFO (H11)', () => {
+describe.skipIf(process.platform === 'win32')('hook query readers never block on a FIFO', () => {
   let dir: string
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'plur-fifo-'))

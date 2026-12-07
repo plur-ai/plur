@@ -25,7 +25,7 @@ const ID = 'ENG-2026-09-29-00h2'
 const STATEMENT = 'Tag every release candidate with the sprint number'
 const REPLY = `Per the team rule: ${STATEMENT}. Tagged.`
 
-describe('decision H2 — auto-rate at most once per engram per session', () => {
+describe('auto-rate at most once per engram per session', () => {
   let root: string
   let savedTmp: string | undefined
   let feedbackCalls: string[]

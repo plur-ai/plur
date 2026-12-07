@@ -84,7 +84,7 @@ describe('validateStore — the gate', () => {
   // `duplicate-ids` as a failure. The loader now resolves a repeated id without
   // loss (the later, different copy is read under a fresh id), so a snapshot of
   // such a file restores to the same engrams and is not refused.
-  it('accepts duplicate ids — the loader resolves them (P1)', () => {
+  it('accepts duplicate ids — the loader resolves them', () => {
     writeStore(3)
     const raw: any = yaml.load(fs.readFileSync(storePath, 'utf8'))
     raw.engrams[1].id = raw.engrams[0].id

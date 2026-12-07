@@ -41,7 +41,7 @@ beforeEach(() => {
 })
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
 
-describe('P2 — the shrink gate compares against what PLUR last wrote', () => {
+describe('the shrink gate compares against what PLUR last wrote', () => {
   it('a legitimate >10% removal by PLUR re-baselines: the next day is snapshotted', () => {
     saveEngrams(storePath, engrams(0, 100) as never)
     expect(maybeDailyBackup(root, storePath, day(1)).taken).toBe(true)
@@ -94,7 +94,7 @@ describe('P2 — the shrink gate compares against what PLUR last wrote', () => {
   })
 })
 
-describe('P3 — unrecoverable counts only engram_created, minus later retirements', () => {
+describe('unrecoverable counts only engram_created, minus later retirements', () => {
   function history(events: object[]) {
     fs.mkdirSync(path.join(root, 'history'), { recursive: true })
     fs.writeFileSync(path.join(root, 'history', 'events.jsonl'), events.map(e => JSON.stringify(e)).join('\n') + '\n')

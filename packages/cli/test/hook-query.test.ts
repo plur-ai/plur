@@ -100,7 +100,7 @@ describe('buildHookQueryContext', () => {
   })
 })
 
-describe('vague prompt + stored session task retrieves the task engram (W5)', () => {
+describe('vague prompt + stored session task retrieves the task engram', () => {
   let dir: string
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plur-hookq-store-')) })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
