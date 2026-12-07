@@ -609,10 +609,13 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     const keep: string[] = [], link: string[] = []
     let locked = false
     for (const t of context.supersedes!) {
-      // The server's row is read now: the cache can be older than the lock.
-      const row = local.find(e => e.id === t) ?? await driver.getById(this._stripRemotePrefix(t, scope)).catch(() => null)
-      if (row?.commitment === 'locked') locked = true
-      else (row ? keep : link).push(t)
+      // What counts is the row the server would replace, whatever a memory here
+      // with the same id says. Read now: the cache can be older than the lock.
+      const mine = local.find(e => e.id === t)
+      const [there] = this._wireSupersedes({ relations: { supersedes: [t] } } as Engram, driver.endpointUrl, local, { keepUnknown: true }).ids
+      const theirs = there === undefined ? undefined : await driver.getById(this._stripRemotePrefix(there, scope)).catch(() => null)
+      if (mine?.commitment === 'locked' || theirs?.commitment === 'locked') locked = true
+      else (theirs === null ? link : keep).push(t)
     }
     if (keep.length === context.supersedes!.length) return context
     return {

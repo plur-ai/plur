@@ -6,6 +6,7 @@
  */
 import { withoutExtensionSlots } from './extensions/slots.js'
 import { contentHash } from './outbox-write.js'
+import { stableJson } from './plur/helpers.js'
 import type { Engram } from './schemas/engram.js'
 import { buildWireBody } from './store/remote-store.js'
 
@@ -34,3 +35,23 @@ export const unsentContent = (engram: Engram): string[] => Object.keys(unsent(en
 
 /** Everything a move has to preserve, sent or not. */
 export const movedContent = (engram: Engram): string => `${contentHash(engram)}:${JSON.stringify(unsent(engram))}`
+
+/** Where it belongs, how it is found, how firm it is, and who said it: two memories that differ only here say the same. */
+const LABELS: ReadonlySet<string> = new Set([
+  'statement', 'scope', 'scope_source', 'type', 'domain', 'tags', 'pinned', 'commitment', 'locked_reason', 'supersedes',
+  'source', 'provenance', 'attribution', 'claim_class', 'valid_from', 'valid_until',
+])
+
+/**
+ * Parts of `engram` that `there`, a memory with the same statement, does not
+ * have: lost if it stood in for this one. The validity window has to be the same.
+ */
+export function lacksContent(there: Engram, engram: Engram): string[] {
+  const all = (e: Engram): Record<string, unknown> => ({ ...JSON.parse(buildWireBody(e)) as Record<string, unknown>, ...unsent(e) })
+  const text = (v: unknown): string => typeof v === 'string' ? v.trim() : stableJson(v) ?? ''
+  const mine = all(engram), theirs = all(there)
+  return [
+    ...Object.keys(mine).filter(k => !LABELS.has(k) && says(mine[k]) && text(mine[k]) !== text(theirs[k])),
+    ...['valid_from', 'valid_until'].filter(k => (mine[k] ?? null) !== (theirs[k] ?? null)),
+  ]
+}

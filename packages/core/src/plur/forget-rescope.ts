@@ -1,7 +1,7 @@
 import { namedStore, type StoreOption } from './feedback-pin.js'
 import { staysHere, type Stays } from '../may-leave.js'
 import { editMoves, endMove, forgetMove, holdsMove, readMoves, removeSent, touchMoves, type MoveSend } from '../move-record.js'
-import { movedContent, unsentContent } from '../unsent-content.js'
+import { lacksContent, movedContent, unsentContent } from '../unsent-content.js'
 import { addRemoval, removalOf, sameServer, textHash, withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { heldBy } from './write-pass.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
@@ -21,7 +21,7 @@ import { resolveScopeTarget } from '../store-resolver.js'
 import { hasRestrictedReaders } from '../readers.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
-import type { LearnContext, UploadLocalResult } from '../types.js'
+import type { UploadLocalResult } from '../types.js'
 import { REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 import { type MutationOutcome, type RescopeOptions, type RescopeResult } from './types.js'
 
@@ -927,19 +927,12 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     // that url store. When the choice for a personal scope is local, the
     // local copy is kept, as in learn's duplicate check.
     const remoteCounts = this._isRemoteWriteScope(target)
-    // The same text is the same memory only if it says why as well: what the
-    // one there lacks would be lost. A server's rows carry no structured body.
-    const lacks = (there: Engram, onServer = false): boolean => {
-      const { body, kind, outcome } = (source.structured_data ?? {}) as Record<string, unknown>
-      return this._incomingCarriesNewContent(there, {
-        rationale: source.rationale,
-        ...(onServer ? {} : { structured_data: Object.fromEntries(Object.entries({ body, kind, outcome }).filter(([, v]) => v !== undefined)) }),
-      } as LearnContext)
-    }
+    // The same text is the same memory only if nothing this one says is missing there.
+    const lacks = (there: Engram): string[] => lacksContent(there, this._withoutExtensionSlots(source))
     const existing = all.find(e =>
-      e.id !== id && !lacks(e, (e as any)._fromRemoteStore === true) && e.status === 'active' && same?.(e) === true && e.scope === target
+      e.id !== id && e.status === 'active' && same?.(e) === true && e.scope === target && lacks(e).length === 0
       && ((e as any)._fromRemoteStore !== true || remoteCounts))
-    const twin = existing ? undefined : moved.find(m => !lacks(m.row) && same?.({ statement: m.statement, content_hash: computeContentHash(m.statement) }) === true)
+    const twin = existing ? undefined : moved.find(m => same?.({ statement: m.statement, content_hash: computeContentHash(m.statement) }) === true && lacks(m.row).length === 0)
     if (existing || twin) {
       const targetId = twin?.newId ?? ((existing as any)._originalId as string | undefined) ?? existing!.id
       // The server id handed back is now this machine's knowledge of a server
@@ -1077,9 +1070,10 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       }
       if (maybeTheirs && !opts.keepLocal) {
         const there = await remoteDriver!.getById(serverId).catch(() => null)
-        if (lacks(there ?? {} as Engram, true)) {
+        const missing = lacks(there ?? { statement: source.statement, scope: target } as Engram)
+        if (missing.length > 0) {
           return { id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId, kept_local: true,
-            error: `"${target}" already has this text (${serverId}), without this memory's rationale, so ${id} stays here. Add the rationale there, then forget ${id}.` }
+            error: `"${target}" already has this text (${serverId}), but not all this memory says (${missing.join(', ')}), so ${id} stays here. Add that there, then forget ${id}.` }
         }
       }
       moved.push({ id, statement: source.statement, newId: serverId, row: source })
