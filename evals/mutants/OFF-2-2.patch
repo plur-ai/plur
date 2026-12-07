@@ -1,13 +1,12 @@
 diff --git a/packages/mcp/src/server.ts b/packages/mcp/src/server.ts
-index 20b57b6c..12bc104a 100644
 --- a/packages/mcp/src/server.ts
 +++ b/packages/mcp/src/server.ts
-@@ -272,7 +272,7 @@ export async function createServer(plur?: Plur, options?: {
+@@ -259,7 +259,7 @@
    }
    let memoryOnHere = false
    try { memoryOnHere = instance.resolveFolderPolicy(folder, { readOnly: true }).mode === 'on' } catch { /* treat as not on */ }
 -  const checkOptions = { cacheFile: memoryOnHere ? join(instance.storageRoot, 'cache', 'update-check.json') : undefined }
 +  const checkOptions = { cacheFile: join(instance.storageRoot, 'cache', 'update-check.json') } // MUTANT: the update-check cache is kept whatever the folder says
-   checkForUpdate('@plur-ai/mcp', VERSION, onCheck, checkOptions)
+   checkForUpdate(PLUR_PACKAGE, VERSION, onCheck, checkOptions)
    if (!versionRecheckTimer) {
      versionRecheckTimer = setInterval(() => {

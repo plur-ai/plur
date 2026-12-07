@@ -1,11 +1,10 @@
 diff --git a/packages/cli/src/lib/codex-hook-io.ts b/packages/cli/src/lib/codex-hook-io.ts
-index 4c2dc535..d0e969d3 100644
 --- a/packages/cli/src/lib/codex-hook-io.ts
 +++ b/packages/cli/src/lib/codex-hook-io.ts
-@@ -418,7 +418,7 @@ export async function injectWithFallback<O, R>(
+@@ -338,7 +338,7 @@
        ? { ...(opts as object), bookkeeping_deadline_at: Date.now() + deadlineMs - CORE_DEADLINE_MARGIN_MS } as O
        : opts
-     const hybridSearch = plur.injectHybrid(task, coreOpts)
+     const hybridSearch = plur.injectHybrid(task, cancellable(coreOpts, losesTo.hybrid))
 -    const raced = await withDeadline(hybridSearch, deadlineMs)
 +    const raced = await hybridSearch // MUTANT: no deadline on the semantic search
      if (raced !== DEADLINE_MISSED) return { result: raced, mode: 'hybrid' }

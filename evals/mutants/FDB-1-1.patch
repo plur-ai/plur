@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/feedback.ts b/packages/core/src/feedback.ts
 --- a/packages/core/src/feedback.ts
 +++ b/packages/core/src/feedback.ts
-@@ -71,7 +71,7 @@
+@@ -88,7 +88,7 @@
  
    if (signal === 'positive') {
      engram.activation.retrieval_strength = Math.min(
 -      1.0, engram.activation.retrieval_strength + POSITIVE_STRENGTH_DELTA,
 +      1.0, engram.activation.retrieval_strength - POSITIVE_STRENGTH_DELTA, // MUTANT: sign flipped
      )
-     // Automatic verdicts never promote: only deliberate feedback may say
-     // "this is more settled than it was".
+     // Saving the same thing again does not promote: only a deliberate rating
+     // may say "this is more settled than it was".

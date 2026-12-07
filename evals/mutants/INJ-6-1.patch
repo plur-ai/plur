@@ -1,13 +1,14 @@
-diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
-index 13df9558..4b0649a9 100644
---- a/packages/core/src/inject-unified.ts
-+++ b/packages/core/src/inject-unified.ts
-@@ -207,7 +207,7 @@ export function buildUnifiedPool(
-     // it to that scope's family). In a session with no scope, a scoped pin
-     // competes as an ordinary candidate and comes in only when relevant
-     // (owner decision 2026-11-25).
--    if ((e as { pinned?: boolean }).pinned === true && (e.scope === 'global' || ctx.scope)) {
-+    if ((e as { pinned?: boolean }).pinned === true && (e.scope === 'global' && ctx.scope)) { // MUTANT: || became &&, so a scoped pin never gets the always-on slot
-       if (includePinned) pins.push(e)
-       continue
-     }
+diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
+--- a/packages/core/src/inject.ts
++++ b/packages/core/src/inject.ts
+@@ -237,9 +237,7 @@
+  * and without a session scope.
+  */
+ export function pinAlwaysLoads(pinScope: string, sessionScope?: string, ownScopes: readonly string[] = []): boolean {
+-  return pinScope === 'global' || pinScope === 'local'
+-    || (sessionScope !== undefined && (isScopeWithin(pinScope, sessionScope) || isScopeWithin(sessionScope, pinScope)))
+-    || ownScopes.some(own => isScopeWithin(pinScope, own))
++  return pinScope === 'global' && sessionScope !== undefined // MUTANT: || became &&, so a scoped pin never gets the always-on slot
+ }
+ 
+ /** The same memory, pinned only where its pin loads: a pin from elsewhere is selected as an unpinned memory. */

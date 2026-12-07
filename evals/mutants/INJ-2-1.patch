@@ -1,11 +1,10 @@
 diff --git a/packages/core/src/plur/injection.ts b/packages/core/src/plur/injection.ts
-index 87b2cd78..ff1dc6a2 100644
 --- a/packages/core/src/plur/injection.ts
 +++ b/packages/core/src/plur/injection.ts
-@@ -815,7 +815,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
+@@ -990,7 +990,7 @@
      }
-     // Session context (W5) widens the search, not the intent: historical
-     // intent and the INJ-1 asked-word check read the user's own task.
+     // Session context widens the search, not the intent: the INJ-1
+     // asked-word check reads the user's own task.
 -    const ctx = { prompt: task, ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}), scope: options?.scope, grantedScopes: this._grantedScopes(), maxTokens: budget }
 +    const ctx = { prompt: task, ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}), scope: options?.scope, grantedScopes: this._grantedScopes() } // MUTANT: the budget is not passed on, so the default applies
      const pool: UnifiedPool = buildUnifiedPool(ctx, engrams, packs, config)

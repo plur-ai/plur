@@ -1,13 +1,12 @@
 diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
-index 13df9558..fd874351 100644
 --- a/packages/core/src/inject-unified.ts
 +++ b/packages/core/src/inject-unified.ts
-@@ -200,7 +200,7 @@ export function buildUnifiedPool(
-     // are kept so the ranking can put them in its place.
-     if (!historical && isReplacedByDeliverable(e, deliverableIds, supersededBy, replacedFromPrimary)) {
-       replacedBy.set(e.id, [...(e.relations?.superseded_by ?? []), ...(replacedFromPrimary.get(e.id) ?? [])].filter(id => deliverableIds.has(id)))
+@@ -203,7 +203,7 @@
+     const decision = decide(e)
+     if (!decision.serve) {
+       replacedBy.set(e.id, [...(decision.replacedBy ?? [])])
 -      continue
 +      // MUTANT: no `continue` — the replaced memory stays a candidate beside its correction
      }
-     // A pin loads unconditionally only where it belongs: a global pin always,
-     // a scoped pin in a session with a scope (visibility above already limits
+     if (config.admit && !config.admit(e)) continue
+     if (e.pinned === true && pinAlwaysLoads(e.scope, ctx.scope, config.load?.ownScopes)) {

@@ -1,11 +1,11 @@
 diff --git a/packages/core/src/migrations/runner.ts b/packages/core/src/migrations/runner.ts
 --- a/packages/core/src/migrations/runner.ts
 +++ b/packages/core/src/migrations/runner.ts
-@@ -260,6 +260,7 @@
-         logger.error(`Migration ${migration.id} failed: ${err}`)
+@@ -330,6 +330,7 @@
+         logger.error(up ? `Migration ${m.id} failed: ${err}` : `Rollback of ${m.id} failed: ${err}`)
          // Nothing has been written yet: the live file is untouched. Do NOT copy
          // the (possibly older) backup over it; see the note above commitMigration.
-+        if (applied.length > 0) commitMigration(engramsPath, configPath, engrams, currentVersion, currentVersion + applied.length) // MUTANT: keep the steps that worked
-         throw new Error(`Migration ${migration.id} failed: ${err}. engrams.yaml was not modified.`)
++        if (up && !dryRun && m !== steps[0]) commitMigration(t, rows, from, from + steps.indexOf(m)) // MUTANT: keep the steps that worked
+         throw new Error(`${up ? `Migration ${m.id}` : `Rollback of ${m.id}`} failed: ${err}. engrams.yaml was not modified.`)
        }
      }

@@ -1,10 +1,9 @@
 diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
-index 6222c62a..a0628ddf 100644
 --- a/packages/mcp/src/tools.ts
 +++ b/packages/mcp/src/tools.ts
-@@ -2448,7 +2448,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
+@@ -2614,7 +2614,7 @@
            // targets; it must not fan the search phrase out to remote hosts.
-           const matches = await plur.recall(args.search as string, { limit: 100, remote: false })
+           const matches = await plur.findForChange(args.search as string, { limit: 100 })
            if (matches.length === 0) return { success: false, error: `No active engrams matching "${args.search}"` }
 -          if (matches.length === 1) {
 +          if (matches.length >= 1) {

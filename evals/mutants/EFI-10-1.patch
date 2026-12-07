@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/forget-rescope.ts b/packages/core/src/plur/forget-rescope.ts
 --- a/packages/core/src/plur/forget-rescope.ts
 +++ b/packages/core/src/plur/forget-rescope.ts
-@@ -468,7 +468,7 @@
+@@ -648,7 +648,7 @@
              }
              return
            }
 -          if (opts?.dryRun) { results.set(id, { id, outcome: 'sent', dry_run: true }); return }
 +          if (opts?.dryRun === false) { results.set(id, { id, outcome: 'sent', dry_run: true }); return }
-           sd._outbox = pending ?? { target_url: entry.url!, target_scope: row.scope, queued_at: new Date().toISOString(),
-             last_attempt: '', attempt_count: 0, last_error: '', idempotency_key: randomUUID() }
-           ;(row as any).structured_data = sd
+           if (pass) {
+             try { await pass.ask('update', row, { hold: false }) } catch (err) {
+               if (!(err instanceof ExtensionRefusedError)) throw err
