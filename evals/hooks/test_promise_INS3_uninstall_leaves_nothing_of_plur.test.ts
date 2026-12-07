@@ -88,7 +88,7 @@ describe('INS-3 uninstalling removes every hook and MCP registration and keeps m
       const written = Object.keys(during).filter(f => startsPlur(during[f]).length > 0)
       expect(written, 'precondition: setup registered PLUR with Claude Code (server and hooks)').toEqual(expect.arrayContaining(['.claude.json', '.claude/settings.json']))
 
-      const gone = runSource('cli', ['uninstall', '--global', '--yes'], { env, cwd: h.home, timeoutMs: 120_000 })
+      const gone = runSource('cli', ['uninstall'], { env, cwd: h.home, timeoutMs: 120_000 })
       const said = `exit ${gone.status}: ${(gone.stderr + gone.stdout).trim().slice(0, 300)}`
       const after = configs(h.home)
       const left = Object.keys(after).filter(f => startsPlur(after[f]).length > 0)
