@@ -92,8 +92,9 @@ function captureScope(statement: string, roots: string[] = [ws]): string | null 
   hook(['hook-auto-rate', 'cursor'], payload('afterAgentResponse', roots, { text: reply }), plugin,
     { TMPDIR: tmp, PLUR_AUTO_CAPTURE: '1', PLUR_HOOK_HYBRID_DEADLINE_MS: '1' })
   const queue = join(tmp, 'plur-auto-rate')
+  // A lock database stays on disk after its lock is released; it is not work left to do.
   const t0 = Date.now()
-  while (existsSync(queue) && readdirSync(queue).some(f => /\.(queue|worker)/.test(f)) && Date.now() - t0 < 60_000) {
+  while (existsSync(queue) && readdirSync(queue).some(f => /\.(queue|worker)/.test(f) && !f.endsWith('db')) && Date.now() - t0 < 60_000) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
   }
   const file = join(store, 'engrams.yaml')

@@ -2,7 +2,9 @@ import { type InjectionEventCounts } from '../history.js'
 import { Plur } from '../index.js'
 import { type OutboxSummary } from '../outbox-health.js'
 import type { PlurConfig } from '../schemas/config.js'
+import { type StoreUpkeep } from '../store-upkeep.js'
 import { type ScopeMetadata } from '../schemas/scope-metadata.js'
+import type { AcceptedClaims, HeldServerClaims } from '../server-claims.js'
 import { type DiscoveryStatus, type ScopeRejection } from '../server-discovery.js'
 import { DEFAULT_REMOTE_WRITE_TIMEOUT_MS } from './helpers.js'
 import type { ChangeRecord } from '../change-journal.js'
@@ -14,6 +16,8 @@ export interface IngestOptions {
   extract_only?: boolean
   scope?: string
   domain?: string
+  /** Visibility of every saved candidate, as on `learn`. */
+  visibility?: 'private' | 'public' | 'template'
 }
 
 
@@ -42,27 +46,22 @@ export interface IndexSyncError {
 
 export interface StatusResult {
   /**
-   * Every non-retired engram this instance has loaded: the primary store,
-   * local path stores, installed packs AND whatever rows the remote (url)
-   * stores have cached in this process. The remote part is 0 until something
-   * warms those caches, so this number can change within one process.
-   * Use `local_engram_count` for a stable count of what is on this machine.
+   * The non-retired engrams on this machine: primary store, local path stores
+   * and installed packs. Does not depend on whether the remote caches are
+   * warm. Up to 0.24 it also counted the remote rows cached in this process.
    */
   engram_count: number
-  /**
-   * The engrams on this machine: primary store, local path stores and
-   * installed packs — `engram_count` without the remote stores' cached rows.
-   * Does not depend on whether the remote caches are warm.
-   * Computed after the same `domain` / `created_after` filters as `engram_count`.
-   */
+  /** The same number as `engram_count`, under the name 0.24 gave it. */
   local_engram_count: number
   /**
    * Rows the remote (url) stores have cached in this process. 0 until the
    * caches are warmed (session_start, warmRemoteCaches).
    * Computed after the same `domain` / `created_after` filters as `engram_count`,
-   * so `local_engram_count + remote_cached_engram_count === engram_count`.
+   * and not part of it.
    */
   remote_cached_engram_count: number
+  /** Schema version, files left by interrupted processes and config problems. Absent for a store that is not a YAML file. */
+  upkeep?: StoreUpkeep
   episode_count: number
   pack_count: number
   storage_root: string
@@ -86,6 +85,8 @@ export interface StatusResult {
   /** Queued writes held on this machine for a stated reason, e.g. a push claim
    *  that could not be recorded. Present only when there are some. */
   outbox_held?: OutboxSummary['held']
+  /** Set when outbox.yaml does not parse: why. Its queued writes are not counted above. */
+  outbox_file_problem?: string
   /** Present when the most recent background index pass failed. */
   index_error?: IndexSyncError
   /** Injection-provenance event/label counts. */
@@ -96,6 +97,8 @@ export interface StatusResult {
    * artifact rather than throw, since MCP `session_start` awaits it.
    */
   store_errors?: Record<string, string>
+  /** What team servers claim beyond what the owner accepted at sign-in; absent when nothing. */
+  held_server_claims?: HeldServerClaims[]
   /** @deprecated Use `store_errors.packs`. Kept so existing readers still work. */
   pack_registry_error?: string
   /**
@@ -171,6 +174,8 @@ export interface ServerDiscoveryOutcome {
   rejected: ScopeRejection[]
   /** `pinned_scopes` the server's list does not name (they stay registered). */
   pinned_unlisted: string[]
+  /** What the owner has accepted from this server (server-claims.ts), after this refresh. */
+  accepted?: AcceptedClaims
   username?: string
   error?: string
 }
@@ -190,6 +195,8 @@ export interface RemoteHealth {
   scopes: string[]
   /** 'ok' = /me succeeded; 'auth_expired' = 401/403 or JWT exp passed; 'unreachable' = network/timeout/5xx. */
   status: 'ok' | 'auth_expired' | 'unreachable'
+  /** The store's address or key has to be changed on this machine (plain http, a redirect); `reason` says what. */
+  misconfigured?: true
   /** True only for status 'ok'. */
   ok: boolean
   /**
@@ -245,12 +252,23 @@ export interface RescopeOptions {
    * After a successful REMOTE push, keep the local source engram active
    * instead of retiring it. Default false: the source is soft-retired with a
    * `superseded_by` link to the server copy, so it stops injecting and its
-   * content hash cannot resurrect it (`_hashDedup` only matches active rows).
+   * content hash cannot resurrect it (the duplicate check only matches active rows).
    * Ignored for local (in-place) rescopes — those move the row, nothing to keep.
    */
   keep_local?: boolean
+  /** The owner confirmed moving a locked memory; see locked.ts. Without it one is refused (`refused_locked`). */
+  ownerConfirmed?: boolean
   /** Report what WOULD happen without mutating anything, local or remote. */
   dry_run?: boolean
+  /**
+   * Send a row whose stored visibility is `private` to a REMOTE target.
+   * Default false: such a row is refused, because stored `private` is either
+   * the user's own mark or the default an earlier version wrote on every row,
+   * and nothing tells the two apart. With true, the copy that is pushed (and a
+   * kept local original) no longer carries the private mark. Ignored for
+   * local targets, where nothing leaves this machine.
+   */
+  include_private?: boolean
 }
 
 
@@ -341,6 +359,12 @@ export interface RescopeResult {
   kept_local?: boolean
   /** Echoed when options.dry_run was set — nothing was mutated. */
   dry_run?: boolean
+  /** With `error`: the server's answer was lost, so a copy may be there. Running the move again settles it. */
+  outcome_unknown?: true
+  /** The error is the stored-private refusal: `include_private` sends it. */
+  refused_private?: true
+  /** Refused because the memory is locked and the owner has not confirmed the move. */
+  refused_locked?: true
   /**
    * Set when the source carried a PENDING outbox delivery that the rescope
    * cancelled.
@@ -371,8 +395,10 @@ export type LearnDelivery = 'remote' | 'outbox' | 'local'
  * `unreachable`: no answer (network error or the caller's deadline passed).
  * `server_error`: the store answered with another error status.
  * `no_store`: no writable url store is registered for the scope.
+ * `waiting`: it corrects a write that has not reached the server yet.
+ * `not_sent`: the request could not be built here (a malformed key or address).
  */
-export type OutboxReasonCode = 'auth_rejected' | 'unreachable' | 'server_error' | 'no_store' | 'token_env_unset'
+export type OutboxReasonCode = 'auth_rejected' | 'unreachable' | 'server_error' | 'no_store' | 'token_env_unset' | 'not_sent' | 'waiting'
 
 
 /** Options for {@link Plur.learnRouted}. */
@@ -384,6 +410,8 @@ export interface LearnRoutedOptions {
    * {@link DEFAULT_REMOTE_WRITE_TIMEOUT_MS}.
    */
   remoteTimeoutMs?: number
+  /** The owner confirmed that this memory replaces a locked one; see locked.ts. */
+  ownerConfirmed?: boolean
 }
 
 

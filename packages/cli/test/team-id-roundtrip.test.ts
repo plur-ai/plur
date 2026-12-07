@@ -34,7 +34,7 @@ interface Run { status: number; stdout: string; stderr: string }
 let server: StubServer
 let baseUrl: string
 
-describe('plur recall gives a team engram the id plur learn returned (F3)', () => {
+describe('plur recall gives a team engram the id plur learn returned', () => {
   let root: string
   let plurDir: string
   let home: string

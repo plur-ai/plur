@@ -4,6 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows, writeStoreRows } from './queued-rows.js'
 
 /**
  * Poll until `predicate` holds, instead of sleeping a fixed interval.
@@ -41,10 +42,7 @@ function writeStoresConfig(dir: string, stores: Array<Record<string, unknown>>) 
 }
 
 async function readLocalEngrams(dir: string): Promise<any[]> {
-  const path = join(dir, 'engrams.yaml')
-  if (!existsSync(path)) return []
-  const data = yaml.load(readFileSync(path, 'utf-8')) as { engrams?: unknown[] } | null
-  return (data?.engrams ?? []) as any[]
+  return storeRows(dir)
 }
 
 const REMOTE_SCOPE = 'group:plur/plur-ai/engineering'
@@ -250,10 +248,7 @@ describe('outbox pattern (issue #26)', () => {
     const found = local.find((e: any) => e.statement === 'old engram')
     const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString()
     found.structured_data._outbox.queued_at = eightDaysAgo
-    writeFileSync(
-      join(primaryDir, 'engrams.yaml'),
-      yaml.dump({ engrams: local }, { lineWidth: 120, noRefs: true }),
-    )
+    writeStoreRows(primaryDir, local)
 
     const result = await plur.flushOutbox()
     expect(result.expired_warnings.length).toBeGreaterThan(0)
@@ -595,9 +590,10 @@ describe('outbox pattern (issue #26)', () => {
 
     // Retire one WITHOUT the cancel path: flip status in the YAML directly,
     // leaving the stale _outbox marker in place.
-    const doc = yaml.load(readFileSync(engramsPath, 'utf-8')) as { engrams: any[] }
+    const doc = { engrams: queued }
     const victim = doc.engrams.find((e: any) => e.statement === 'phantom pending one')
     victim.status = 'retired'
+    rmSync(join(primaryDir, 'outbox.yaml'))
     writeFileSync(engramsPath, yaml.dump(doc, { lineWidth: 120, noRefs: true }))
 
     // Fresh instance (no stale cache): only the active engram counts — the

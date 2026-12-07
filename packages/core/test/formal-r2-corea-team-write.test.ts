@@ -66,10 +66,13 @@ describe('an explicit team write is not swallowed by a local cross-scope match',
     expect(statementsPosted()).toContain(X)
   })
 
-  it('good case: a same-scope repeat is still deduplicated (one POST)', async () => {
+  // Until 0.25 the repeat was absorbed by this process's cache of the team store.
+  // The cache can be behind the server, so the server decides (#1534).
+  it('good case: a same-scope repeat is sent, for the server to deduplicate; nothing is stored twice here', async () => {
     const plur = new Plur({ path: dir })
     await plur.learnRouted(X, { scope: TEAM })
     await plur.learnRouted(X, { scope: TEAM })
-    expect(statementsPosted().filter(s => s === X)).toHaveLength(1)
+    expect(statementsPosted().filter(s => s === X)).toHaveLength(2)
+    expect(await plur.outboxCount()).toBe(0)
   })
 })

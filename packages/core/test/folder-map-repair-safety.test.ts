@@ -43,7 +43,7 @@ const refused = (t: string) => {
   expect(p.status, `${JSON.stringify(t)} → ${JSON.stringify(p)}`).not.toBe('fixable')
 }
 
-describe('F1: a commented-out mode is never turned into a mode', () => {
+describe('a commented-out mode is never turned into a mode', () => {
   for (const t of [
     'version: 1\nfolders:\n  - path: /a\n    plur: #on\n',
     'version: 1\nfolders:\n  - path: /a\n    plur: #off\n',
@@ -58,7 +58,7 @@ describe('F1: a commented-out mode is never turned into a mode', () => {
   })
 })
 
-describe('F2: block scalars and nested values are never re-indented into structure', () => {
+describe('block scalars and nested values are never re-indented into structure', () => {
   for (const t of [
     '\tfolders:\n  - path: /a\n    note: |\n      - path: /b\n        plur: on\n',
     'folder:\n- path: |\n    plur: ON\n  plur: off\n',
@@ -97,7 +97,7 @@ describe('the repair says what it will change, in one line', () => {
   })
 })
 
-describe('F3: alias and tag names from a YAML error never reach a message', () => {
+describe('alias and tag names from a YAML error never reach a message', () => {
   for (const t of [
     `version: 1\nfolders:\n  - path: *${SECRET}alias\n`,
     `version: 1\nfolders:\n  - path: !<${SECRET}%20text> /a\n`,
@@ -112,7 +112,7 @@ describe('F3: alias and tag names from a YAML error never reach a message', () =
   })
 })
 
-describe('F3: a YAML directive line never leaks its name either', () => {
+describe('a YAML directive line never leaks its name either', () => {
   // js-yaml only warns on an unknown directive, so this map is valid; what
   // matters is that no message ever carries the name.
   it('no leak', () => {
@@ -174,7 +174,7 @@ describe('N3: problem wording', () => {
   })
 })
 
-describe('F6: the backup is the original bytes', () => {
+describe('the backup is the original bytes', () => {
   it('a file that is not valid UTF-8 is not repaired (nothing written, no backup)', () => {
     const bytes = Buffer.concat([Buffer.from('# '), Buffer.from([0xff]), Buffer.from('\nversion: 1\nfolder: []\n')])
     writeFileSync(folderMapPath(root), bytes)
@@ -193,7 +193,7 @@ describe('F6: the backup is the original bytes', () => {
   })
 })
 
-describe('F5: a large broken file is cheap to report', () => {
+describe('a large broken file is cheap to report', () => {
   it('8,000 comment lines: folderMapProblem stays fast and builds no diff', () => {
     writeFileSync(folderMapPath(root), Array.from({ length: 8000 }, (_, i) => `# line ${i} of a long note`).join('\n') + '\n')
     const t0 = Date.now()

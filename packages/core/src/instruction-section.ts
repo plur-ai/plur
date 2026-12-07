@@ -4,6 +4,7 @@ import {
   writeFileSync,
 } from 'fs'
 import { randomBytes } from 'crypto'
+import { credentialFileMode } from './credential-mode.js'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'path'
 
 /**
@@ -380,6 +381,42 @@ export function upsertInstructionSection(
   return { content: (bom ? BOM : '') + text, status: 'upgraded', keptSections }
 }
 
+/**
+ * Take PLUR's sections out of a file, for `plur uninstall`. Only a section
+ * that is, line for line, a text PLUR shipped is removed; one the user wrote
+ * or edited stays and is counted. Every other line keeps its bytes. `content`
+ * is null when nothing but the title PLUR gives a new file is left.
+ */
+export function removeInstructionSections(
+  content: string,
+  opts: { heading: string; shipped: readonly string[]; titles?: readonly string[] },
+): { content: string | null; removed: number; keptSections: number } {
+  const bom = content.startsWith(BOM) ? BOM : ''
+  const lines = content.slice(bom.length).split('\n')
+  const { hidden } = hiddenLines(lines)
+  const shipped = opts.shipped.map(comparable).filter(s => s.length > 0)
+  const isBlank = (i: number) => norm(lines[i]) === ''
+  const found: Array<[start: number, end: number]> = []
+  let keptSections = 0
+  for (let i = 0; i < lines.length; i++) {
+    if (hidden[i] || norm(lines[i]) !== opts.heading.trim() || !/^ {0,3}#/.test(lines[i])) continue
+    const end = matchShipped(lines, i, shipped)
+    if (end >= 0) found.push([i, end])
+    else keptSections++
+  }
+  for (const [start, end] of found.reverse()) {
+    let after = end + 1
+    while (after < lines.length && isBlank(after)) after++
+    if (after < lines.length) { lines.splice(start, after - start); continue }
+    // The last thing in the file: the blank line before it came with it.
+    lines.splice(start, lines.length - start, '')
+    if (start > 1 && isBlank(start - 1)) lines.splice(start - 1, 1)
+  }
+  const text = lines.join('\n')
+  const empty = found.length > 0 && ['', ...(opts.titles ?? [])].includes(text.trim())
+  return { content: empty ? null : bom + text, removed: found.length, keptSections }
+}
+
 /** True when `content` is exactly one of the shipped texts, trailing whitespace and line endings aside. */
 export function isShippedText(content: string, shipped: readonly string[]): boolean {
   const got = comparable(content).join('\n')
@@ -451,6 +488,9 @@ export class InstructionWriteRefused extends Error {
   }
 }
 
+/** A tool's settings, which can hold a key; instruction files are text meant to be shared. */
+const isToolConfig = (path: string): boolean => /\.(json|jsonc|toml)$/i.test(path)
+
 /**
  * Write `content` to `path`, backing up any existing file beside it first.
  * Returns the backup path, or null when the file is new.
@@ -477,7 +517,7 @@ export function writeWithBackup(
   if (!exists) {
     if (expected != null) throw new InstructionWriteRefused('it was removed while PLUR was updating it — run again')
     try {
-      writeFileSync(path, content, { flag: 'wx' })
+      writeFileSync(path, content, { flag: 'wx', ...(isToolConfig(path) ? { mode: credentialFileMode(path, content) } : {}) })
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
         throw new InstructionWriteRefused('it was created while PLUR was updating it — run again')
@@ -498,6 +538,8 @@ export function writeWithBackup(
   }
   accessSync(target, constants.W_OK)
   const original = readFileSync(target)
+  // Ahead of the stat whose mode the new file and the backup take.
+  if (isToolConfig(target)) credentialFileMode(target, `${original}\n${content}`)
   const st = statSync(target)
   if (!Buffer.from(original.toString('utf8'), 'utf8').equals(original)) {
     // The caller worked on a decoded copy; writing it back would replace the

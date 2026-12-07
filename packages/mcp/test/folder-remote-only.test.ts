@@ -144,7 +144,7 @@ describe('owner decision 4 on #1521: no session timeline in a remote-only folder
 })
 
 describe('audit of #1521: MCP binds from the client roots and fails closed', () => {
-  it('S2: started outside the workspace, a client root in a remote-only folder binds it', async () => {
+  it('started outside the workspace, a client root in a remote-only folder binds it', async () => {
     const { pathToFileURL } = await import('url')
     const server = await createServer(new Plur({ path: root }), { profile: 'full', folder: home })
     const [ct, st] = InMemoryTransport.createLinkedPair()
@@ -158,7 +158,7 @@ describe('audit of #1521: MCP binds from the client roots and fails closed', () 
     expect(stub.appendStatements).toContain('rooted client fact ROOTOTTER')
   })
 
-  it('S3: a malformed folders.yaml refuses writes and reads nothing personal', async () => {
+  it('a malformed folders.yaml refuses writes and reads nothing personal', async () => {
     await new Plur({ path: root }).learn('malformed codeword PERSONALZEBRA')
     writeFileSync(join(root, 'folders.yaml'), 'version: 1\nfolders: [[[\n')
     const c = await client()

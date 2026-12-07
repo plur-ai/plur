@@ -36,7 +36,7 @@ describe('plur_learn reports delivery (#1264)', () => {
     expect(String(r.warning)).toContain(TEAM)
   })
 
-  it('F8: a save absorbed into another team scope warns about the scope asked for', async () => {
+  it('a save absorbed into another team scope warns about the scope asked for', async () => {
     const plur = new Plur({ path: dir })
     await plur.learn('canary before every deploy', { scope: TEAM })
     const r = await learn(plur, { statement: 'canary before every deploy', scope: 'group:example/ops' })

@@ -1,10 +1,4 @@
 anchors:
-  packages/core/src/plur/config-stores.ts#after:
-    kind: guarantee
-    rule: >-
-      Saving the stores list replaces config.yaml atomically, so a crash mid-write leaves the previous complete config
-      rather than a truncated one.
-    none: no test crashes a stores write mid-way; the atomic-write helper is tested on its own, not through this writer
   packages/core/src/plur/config-stores.ts#canonicalStorePath:
     kind: guarantee
     rule: >-
@@ -76,13 +70,17 @@ anchors:
     kind: guarantee
     rule: >-
       Saving the stores list never truncates a live config.yaml when it cannot be read, and a key update that matches no
-      entry or several is refused with nothing written.
+      entry or several is refused with nothing written. Saving the stores list replaces config.yaml atomically, so a
+      crash mid-write leaves the previous complete config rather than a truncated one.
     lean:
       - PlurSpec/StoreEntry.lean:mistarget_impossible
     tests:
       - >-
         packages/core/test/pr3-config-robustness.test.ts::aborts the write (does not discard auto_learn/embeddings/etc)
         when the config read fails transiently
+      - >-
+        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
+        next write goes through
       - >-
         packages/core/test/server-entry-writeback-identity.test.ts::a scope that two server entries on one url both list
         is refused and nothing changes
@@ -200,10 +198,16 @@ anchors:
       - >-
         packages/core/test/check-server-stores.test.ts::reports a malformed enterprise entry instead of silently
         dropping its server
-  packages/core/src/plur/discovery.ts#discoveryMethods.persistDismissedScopes:
+  packages/core/src/plur/discovery.ts#discoveryMethods._updateDismissedScopes:
     kind: guarantee
     rule: Saving dismissed scopes replaces config.yaml atomically, so a crash mid-write leaves the previous complete config.
-    none: no test crashes a dismissed-scopes write mid-way
+    tests:
+      - >-
+        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
+        next write goes through
+      - >-
+        packages/core/test/config-update-file.test.ts::two engine instances: neither writes from what it held in
+        memory
   packages/core/src/plur/discovery.ts#discoveryMethods.refreshServerScopes:
     kind: guarantee
     rule: >-
@@ -268,8 +272,8 @@ anchors:
       grow past its share of the pinned quota.
     tests:
       - >-
-        packages/core/test/feedback-auto-source.test.ts::moves retrieval_strength and never commitment, however many
-        times it fires
+        packages/core/test/feedback-auto-source.test.ts::moves neither retrieval_strength nor commitment, however
+        many times it fires
       - packages/core/test/pinned-two-tier-safety.test.ts::is a fraction of the pinned quota and never exceeds it
       - >-
         packages/core/test/pinned-two-tier-safety.test.ts::holds under concurrent writes (committed total never exceeds
@@ -293,7 +297,7 @@ anchors:
       - >-
         packages/core/test/folder-remote-only-guard.test.ts::a queued remote-only save cannot be rescoped or updated to
         a local scope, bound or not
-  packages/core/src/plur/feedback-pin.ts#feedbackPinMethods.feedback:
+  packages/core/src/plur/feedback-pin.ts#feedbackPinMethods._feedback:
     kind: guarantee
     rule: >-
       Rating with scope primary never rates a remote memory, and an explicit scope only ever rates a row of a store that
@@ -307,6 +311,11 @@ anchors:
       - >-
         packages/core/test/project-scope-routing.test.ts::feedback with a project scope the company server withholds is
         refused, nothing rated
+  packages/core/src/plur/feedback-pin.ts#feedbackPinMethods.feedback:
+    kind: guarantee
+    rule: An extension sees a rating and cannot refuse one.
+    tests:
+      - "packages/core/test/extensions/wiring.test.ts::an extension that refuses everything cannot stop a forget or a rating, and afterWrite sees both"
   packages/core/src/plur/feedback-pin.ts#feedbackPinMethods.pinnedQuota:
     kind: guarantee
     rule: Pricing a pin does not charge an engram that is already pinned, so a re-pin is never refused by its own cost.
@@ -338,8 +347,8 @@ anchors:
     rule: An automatic rating never waits on the network, and moves strength one step but never commitment.
     tests:
       - >-
-        packages/core/test/feedback-auto-source.test.ts::moves retrieval_strength and never commitment, however many
-        times it fires
+        packages/core/test/feedback-auto-source.test.ts::moves neither retrieval_strength nor commitment, however
+        many times it fires
   packages/core/src/plur/feedback-pin.ts#quotaScope:
     kind: guarantee
     rule: The pin quota does not price a candidate in a scope two servers claim, and asks no server for it.
@@ -352,6 +361,15 @@ anchors:
     why: >-
       Explains that a revert always restores "not pinned" because a memory pinned before the call never reaches this
       branch; the re-pin rule itself is anchored on setPinned.
+  packages/core/src/plur/feedback-pin.ts#scope:
+    kind: guarantee
+    rule: >-
+      A meta memory goes through the write gate whole before it is saved: a credential or an over-long statement refuses
+      the batch, and instruction-override text skips that one meta memory.
+    tests:
+      - packages/core/test/write-gate-entry-points.test.ts
+      - "packages/core/test/write-gate.test.ts::a credential in the rationale or source is refused on each path that takes them"
+      - packages/core/test/meta-engram-injection-gate.test.ts
   packages/core/src/plur/feedback-pin.ts#scopedEntry:
     kind: guarantee
     rule: >-
@@ -424,7 +442,7 @@ anchors:
       - packages/core/test/audit-024-r7-folder-nonce-store.test.ts
       - packages/cli/test/audit-024-r7-folders-set-store.test.ts
       - >-
-        packages/core/test/folder-safety-1588.test.ts::P17 / R3-L2: discovery never imports a legacy trust.yaml, and
+        packages/core/test/folder-safety-1588.test.ts::discovery never imports a legacy trust.yaml, and
         still honours it
   packages/core/src/plur/folders-policy.ts#foldersPolicyMethods.setFolder:
     kind: guarantee
@@ -552,7 +570,7 @@ anchors:
         not erased
     promises:
       - FGT-1
-  packages/core/src/plur/forget-rescope.ts#hash:
+  packages/core/src/plur/forget-rescope.ts#same:
     kind: guarantee
     rule: >-
       Rescoping a memory whose identical content already exists at the target scope succeeds without creating a
@@ -581,7 +599,7 @@ anchors:
         packages/core/test/walk-cannot-tell.test.ts::forget records an unreachable store instead of claiming plain
         absence
       - packages/core/test/remote-routing.test.ts::forget(namespaced-id) with unreachable remote throws actionable error
-  packages/core/src/plur/forget-rescope.ts#retired:
+  packages/core/src/plur/forget-rescope.ts#forgetRescopeMethods.change:
     kind: guarantee
     rule: A rescope whose source vanished or was already retired during the push records no retirement in history.
     lean:
@@ -619,7 +637,7 @@ anchors:
       - packages/core/test/attribution.test.ts::never takes the identity from the operating system account
       - packages/core/test/attribution.test.ts::records the two things it knows, and invents nothing else
       - packages/core/test/attribution.test.ts::always records what software wrote the memory
-  packages/core/src/plur/helpers.ts#cut:
+  packages/core/src/plur/helpers.ts#cappedText:
     kind: guarantee
     rule: A client name or version is capped on code points, never inside a surrogate pair.
     tests:
@@ -757,7 +775,7 @@ anchors:
       - >-
         packages/core/test/formal-inject-budget-injection.test.ts::the workspace dial scope is never recorded as a
         session
-  packages/core/src/plur/injection.ts#result.grantedScopes:
+  packages/core/src/plur/injection.ts#legacySelection.grantedScopes:
     kind: guarantee
     rule: Mounted-store visibility grants never widen the caller's scope authorization list during injection.
     tests:
@@ -783,7 +801,7 @@ anchors:
       - PlurSpec/WritePath.lean:ops_preserve_inv
     tests:
       - >-
-        packages/core/test/formal-apply-core-queued-scope.test.ts::D3: a second cross-scope hit records the recurrence
+        packages/core/test/formal-apply-core-queued-scope.test.ts::a second cross-scope hit records the recurrence
         but does not widen the queued row
       - >-
         packages/core/test/cross-scope-recurrence-shared.test.ts::an engram in a scope served by a url store: team
@@ -821,7 +839,7 @@ anchors:
       - >-
         packages/core/test/formal-writepath-tension.test.ts::an UNREADABLE tensions.yaml does not let the engram lock
         (fail closed)
-  packages/core/src/plur/learn-dedup.ts#sharedWrite:
+  packages/core/src/plur/learn-dedup.ts#learnDedupMethods._isTeamValidation:
     kind: guarantee
     rule: A team save is never absorbed into an existing memory, not even another team's; the match is only credited.
     lean:
@@ -872,24 +890,19 @@ anchors:
         packages/core/test/learn-delivery.test.ts::a dedup hit on a local path-store row is not reported remote (url
         store listed first)
       - packages/core/test/learn-delivery.test.ts::the same with the path store listed first
-  packages/core/src/plur/learn.ts#learnMethods._outbox:
-    kind: guarantee
-    rule: >-
-      A save queued from a remote-only folder is marked so that it can only be delivered or deleted, never made a local
-      row.
-    tests:
-      - >-
-        packages/core/test/folder-remote-only-every-method.test.ts::stays a well-formed queued save after every mutator,
-        unless it is deleted
   packages/core/src/plur/learn.ts#learnMethods.learn:
     kind: guarantee
     rule: >-
       A save's background push is claimed so a flush running at the same time never posts it a second time, a cleanup
       failure is never recorded as a failed push, and a re-learn that folds into an existing memory is not charged
-      against the pinned cap.
+      against the pinned cap. A save queued from a remote-only folder is marked so that it can only be delivered or
+      deleted, never made a local row.
     lean:
       - PlurSpec/WritePath.lean:claimed_at_most_once_across_processes
     tests:
+      - >-
+        packages/core/test/folder-remote-only-every-method.test.ts::stays a well-formed queued save after every mutator,
+        unless it is deleted
       - >-
         packages/core/test/outbox-idempotency.test.ts::M6: a flush does not push an entry while learn()'s background
         push of it is in flight
@@ -919,7 +932,7 @@ anchors:
       - >-
         packages/core/test/outbox-idempotency.test.ts::the key is minted once per write and reused on every retry of
         that write
-      - "packages/core/test/outbox-idempotency.test.ts::F2: two machines sharing one token do not collide on the key"
+      - "packages/core/test/outbox-idempotency.test.ts::two machines sharing one token do not collide on the key"
   packages/core/src/plur/learn.ts#remoteTimeoutMs:
     kind: guarantee
     rule: >-
@@ -930,7 +943,7 @@ anchors:
         packages/core/test/save-deadline-probe.test.ts::learnRouted: a hanging server is cut at the caller deadline and
         the save is queued
       - >-
-        packages/core/test/save-deadline-round2.test.ts::F3: learnRouted with no explicit deadline is bounded and falls
+        packages/core/test/save-deadline-round2.test.ts::learnRouted with no explicit deadline is bounded and falls
         through to the outbox
     promises:
       - TEAM-1
@@ -948,15 +961,48 @@ anchors:
         a draft, not an active replacement
     promises:
       - LRN-9
-  packages/core/src/plur/learn.ts#shape.visibility:
+  packages/core/src/visibility.ts#(module):
     kind: guarantee
-    rule: A memory saved without a visibility is private; a domain never makes it public.
+    rule: >-
+      A memory saved without a visibility stores none and is treated as private by every rule; a memory whose row says
+      private is not sent to a team server unless the caller opts in for that call, and rows are never migrated.
     lean:
       - PlurSpec/WritePath.lean:default_private_diverges
     tests:
+      - packages/core/test/visibility-asserted-not-defaulted.test.ts::a plain team-scope learn stores no visibility field
+      - packages/core/test/visibility-asserted-not-defaulted.test.ts::reads an absent field as private and a stored value as itself
       - >-
-        packages/core/test/plur.test.ts::_buildEngramShape (the learnRouted remote constructor) defaults visibility
-        private with a domain
+        packages/core/test/visibility-asserted-not-defaulted.test.ts::a row already on disk with visibility: private
+        keeps it (no migration)
+    promises:
+      - PRV-1
+  packages/core/src/consolidate.ts#strictest:
+    kind: guarantee
+    rule: A merge takes the most restrictive visibility of its members and never publishes a private memory.
+    tests:
+      - >-
+        packages/core/test/visibility-asserted-not-defaulted.test.ts::a merge of memories with no visibility field
+        stores none; one stored private makes the merge private
+  packages/core/src/plur/types.ts#RescopeOptions:
+    kind: guarantee
+    rule: >-
+      Moving a memory whose row says private to a team server is refused, in a dry run too, unless the caller opts in
+      for that call.
+    tests:
+      - >-
+        packages/core/test/private-stays-on-this-machine.test.ts::refuses a stored-private row: nothing sent, file
+        unchanged, and a dry run says the same
+    promises:
+      - PRV-1
+  packages/core/src/store/remote-store.ts#RemoteStore.appendAndGetServerId:
+    kind: guarantee
+    rule: A memory whose row says private is never posted to a team server, whichever caller asks.
+    tests:
+      - >-
+        packages/core/test/private-stays-on-this-machine.test.ts::refuses to POST an engram whose visibility is
+        private, before any request
+    promises:
+      - PRV-1
   packages/core/src/plur/learn.ts#signal:
     kind: note
     why: >-
@@ -993,7 +1039,7 @@ anchors:
       than collapsing them.
     tests:
       - >-
-        packages/core/test/outbox-idempotency.test.ts::F1: direct team writes each carry their own key, so a
+        packages/core/test/outbox-idempotency.test.ts::direct team writes each carry their own key, so a
         key-honouring server keeps them all
   packages/core/src/plur/maintenance.ts#active:
     kind: guarantee
@@ -1021,11 +1067,14 @@ anchors:
       Rating a pack memory that is not found never claims absence when a store could not be reached; the message names
       the unreached store.
     none: no test rates a missing pack id with an unreachable store
-  packages/core/src/plur/maintenance.ts#maintenanceMethods.ingest:
+  packages/core/src/plur/maintenance.ts#admission:
     kind: guarantee
-    rule: Ingest drops harvested text that carries a prompt injection, even from extract-only previews.
+    rule: >-
+      Ingest asks the write gate about every candidate: harvested text that carries a prompt injection or a credential
+      is dropped, even from extract-only previews, and a candidate over the size limit is an error the caller sees.
     tests:
       - packages/core/test/ingest-injection-gate.test.ts::drops injection text and stamps saved rows inferred
+      - packages/core/test/write-gate-entry-points.test.ts
   packages/core/src/plur/maintenance.ts#primary:
     kind: guarantee
     rule: A write never waits for the background embedding pass it starts.
@@ -1058,7 +1107,7 @@ anchors:
       stale snapshot is never written over the current row.
     lean:
       - PlurSpec/Outbox.lean:requeued_write_preserved
-  packages/core/src/plur/outbox.ts#merged:
+  packages/core/src/plur/outbox.ts#ob:
     kind: guarantee
     rule: >-
       Failure bookkeeping from a flush attempt never restores an old key onto a row that was re-queued as a different
@@ -1107,6 +1156,13 @@ anchors:
     rule: Only the writer that took a push claim can release it; another instance in the same process cannot remove it.
     tests:
       - packages/core/test/outbox-claim-ownership.test.ts::another instance in the same process cannot remove the claim
+  packages/core/src/plur/outbox.ts#outboxMethods._wireSupersedes:
+    kind: guarantee
+    rule: A correction of our memory never replaces a memory the server already had from somebody else.
+    tests:
+      - >-
+        packages/core/test/outbox-withdrawn.test.ts::a memory the server already had (answered to a %s) is not replaced
+        by a correction of ours
   packages/core/src/plur/outbox.ts#patterns:
     kind: guarantee
     rule: >-
@@ -1148,7 +1204,7 @@ anchors:
       - >-
         packages/core/test/routing-shared-resolver.test.ts::a queued save whose scope a second server now claims is not
         flushed to either
-  packages/core/src/plur/outbox.ts#targets:
+  packages/core/src/plur/outbox.ts#edges:
     kind: guarantee
     rule: >-
       A queued correction whose superseded target cannot be resolved is refused rather than pushed as a half-record; an
@@ -1186,7 +1242,10 @@ anchors:
     rule: >-
       Setting the identity rewrites config.yaml under the config lock and atomically, so a crash mid-write cannot erase
       other settings.
-    none: no test crashes the identity write mid-way
+    tests:
+      - >-
+        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
+        next write goes through
   packages/core/src/plur/provenance-identity.ts#sessionId:
     kind: guarantee
     rule: The scope-selecting session key is never recorded as a memory's session id; only an explicit session id is.
@@ -1201,7 +1260,7 @@ anchors:
         no permanent row
     promises:
       - OFF-1
-  packages/core/src/plur/recall.ts#allowed:
+  packages/core/src/plur/recall.ts#mayServe:
     kind: guarantee
     rule: >-
       The in-memory recall path applies the permitted-scope list exactly as the database pushdown does; an empty list
@@ -1484,6 +1543,16 @@ anchors:
       - >-
         packages/core/test/user-scope-remote-recall.test.ts::an auto-routed write to a path-backed personal store is not
         redirected to its url case twin (N1)
+  packages/core/src/plur/scope-guards.ts#content:
+    kind: guarantee
+    rule: >-
+      learn and learnRouted pass the statement and every content field through the write gate before touching a store:
+      an empty or over-long statement and a credential in any field are refused, and instruction-override text is
+      refused for an auto-harvested save only.
+    tests:
+      - "packages/core/test/write-gate.test.ts::refuses a statement that is empty after normalising, instead of writing a row the loader quarantines"
+      - "packages/core/test/write-gate.test.ts::a credential in the rationale or source is refused on each path that takes them"
+      - packages/core/test/plur.test.ts::rejects an injection pattern in the statement when claim_class is inferred
   packages/core/src/plur/scope-guards.ts#decision:
     kind: guarantee
     rule: >-
@@ -1510,9 +1579,9 @@ anchors:
   packages/core/src/plur/scope-guards.ts#ScopeGuardsMethods:
     kind: guarantee
     rule: >-
-      Every save passes one input gate before touching a store (line breaks collapsed, known type, no secret in any
-      content field unless allowed), and content going to a shared or remote-backed scope is checked against that
-      scope's sensitivity policy.
+      Every save passes the write gate before touching a store (text normalised and a statement kept to one line, a
+      statement that is empty or over 4,096 bytes refused, no secret in any content field unless allowed), and content
+      going to a shared or remote-backed scope is checked against that scope's sensitivity policy.
     lean:
       - PlurSpec/WritePath.lean:no_offending_egress
     tests:
@@ -1520,6 +1589,7 @@ anchors:
       - >-
         packages/core/test/route-unscoped.test.ts::an EXPLICIT shared scope with sensitive content is still DEMOTED to
         local (guard unchanged)
+      - packages/core/test/write-gate-entry-points.test.ts
   packages/core/src/plur/scope-guards.ts#scopeGuardsMethods._guardSensitiveScope:
     kind: guarantee
     rule: >-
@@ -1581,6 +1651,13 @@ anchors:
     tests:
       - packages/core/test/route-unscoped.test.ts::excludes a readonly URL-based store from auto-route targets
       - packages/core/test/route-unscoped.test.ts::excludes a readonly PATH-based store from auto-route targets (MED-12)
+  packages/core/src/plur/status-report.ts#refusal:
+    kind: guarantee
+    rule: >-
+      When the write gate refuses the text a model rewrote, the stored procedure is left as it was, the failure report
+      is still linked to it, and the refusal is thrown so the caller learns why nothing was rewritten.
+    tests:
+      - "packages/core/test/write-gate.test.ts::reportFailure: a rewritten text holding a credential is refused, the stored text is unchanged, the report is still linked"
   packages/core/src/plur/status-report.ts#remoteOffending:
     kind: guarantee
     rule: >-
@@ -1684,7 +1761,7 @@ anchors:
       - >-
         packages/core/test/learn-update-supersede-stores.test.ts::independently minted same-day ids: each store resolves
         the edge to the replacement or to nothing
-  packages/core/src/plur/tensions.ts#fires:
+  packages/core/src/plur/tensions.ts#firing:
     kind: guarantee
     rule: >-
       In a remote-only folder, a contradiction warning fires only when both memories were injected, so it never carries
@@ -1844,6 +1921,15 @@ anchors:
       answer, never "try the next store".
     tests:
       - packages/core/test/pin-policy.test.ts
+  packages/core/src/plur/feedback-pin.ts#held:
+    kind: guarantee
+    rule: >-
+      An update of a row on a remote store whose statement is over the size limit goes through only when the server
+      already holds exactly that statement (a pin or a status change); a changed text, or a server that cannot say, is
+      refused.
+    tests:
+      - "packages/core/test/write-gate.test.ts::an empty or over-long new statement is refused before the server is asked to change anything"
+      - "packages/core/test/write-gate.test.ts::a row whose long statement the server already holds can still be pinned: that is not a change of text"
   packages/core/src/plur/feedback-pin.ts#localResult:
     kind: guarantee
     rule: already pinned is not a new pin and is never restricted.

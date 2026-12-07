@@ -15,7 +15,7 @@
  * `& "<path>"` and `plur doctor` reports it.
  */
 import { describe, it, expect } from 'vitest'
-import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs'
+import { readdirSync, readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import {
@@ -79,7 +79,7 @@ function withRecordedEntry(entry: string | null, fn: () => void): void {
   }
 }
 
-describe('H2: any hook-* behind PLUR\'s launcher is PLUR\'s', () => {
+describe('any hook-* behind PLUR\'s launcher is PLUR\'s', () => {
   it.each([
     [`${SHIM_POSIX} hook-auto-rate`],
     [`${SHIM_POSIX} hook-some-future-hook --flag`],
@@ -172,7 +172,7 @@ describe('H2: any hook-* behind PLUR\'s launcher is PLUR\'s', () => {
  * install location is still PLUR's and re-init replaces it. A foreign
  * checkout that was never recorded is still not claimed.
  */
-describe('F4: recorded CLI entries are a bounded history', () => {
+describe('recorded CLI entries are a bounded history', () => {
   const A = 'C:\\old\\npm\\node_modules\\@plur-ai\\cli\\dist\\index.js'
   const B = 'C:\\new\\npm\\node_modules\\@plur-ai\\cli\\dist\\index.js'
 
@@ -231,7 +231,7 @@ describe('F4: recorded CLI entries are a bounded history', () => {
   })
 })
 
-describe('F4: the PLUR-hook matcher is anchored', () => {
+describe('the PLUR-hook matcher is anchored', () => {
   const WIN_SHIM_F = 'C:\\Users\\me\\.plur\\bin\\plur-hook.cmd'
   const POSIX_SHIM_F = '/home/me/.plur/bin/plur-hook'
 
@@ -484,16 +484,22 @@ describe('#1270 review: the unquoted spaced shim path is claimed only as this ho
   })
 })
 
-describe('H2: the mcp package keeps an identical copy of the matcher', () => {
-  it('the two source regions are byte-identical', () => {
-    // There is one region now: both packages import the matcher from
-    // @plur-ai/gateway/harness, so the two cannot differ.
-    expect(existsSync(join(__dirname, '..', '..', 'gateway', 'src', 'hook-command.ts'))).toBe(true)
-    expect(existsSync(join(__dirname, '..', '..', 'mcp', 'src', 'hook-command.ts'))).toBe(false)
+describe('there is one hook matcher', () => {
+  it('it is defined once in the packages\' source, in gateway, and the one installer uses that one', () => {
+    const packages = join(__dirname, '..', '..')
+    const sources = readdirSync(packages).filter(p => existsSync(join(packages, p, 'src')))
+      .flatMap(p => readdirSync(join(packages, p, 'src'), { recursive: true, encoding: 'utf8' }).filter(f => /\.[mc]?[jt]sx?$/.test(f)).map(f => join(p, 'src', f)))
+    const home = join('gateway', 'src', 'hook-command.ts')
+    // The functions, and the pattern they are built from: a copy under another name needs one too.
+    for (const definition of [
+      /\b(?:function|const|let) isPlurHookCommand\b/, /\b(?:function|const|let) matchesPlurHookLauncher\b/, /\b(?:function|const|let) isPlurHookSpec\b/,
+      /plur-hook\(\?:\\+\.cmd\)\?/,
+    ]) expect(sources.filter(f => definition.test(readFileSync(join(packages, f), 'utf8'))), String(definition)).toEqual([home])
     expect(isPlurHookCommand).toBe(mcpIsPlurHookCommand)
     expect(matchesPlurHookLauncher).toBe(mcpMatchesPlurHookLauncher)
-    const mcpIndex = readFileSync(join(__dirname, '..', '..', 'mcp', 'src', 'index.ts'), 'utf8')
-    expect(mcpIndex).toMatch(/import \{[^}]*\bisPlurHookSpec\b[^}]*\} from '@plur-ai\/gateway(?:\/harness)?'/)
+    const read = (f: string) => readFileSync(join(packages, 'cli', 'src', f), 'utf8')
+    expect(read(join('commands', 'init.ts'))).toMatch(/import \{[^}]*\bisPlurHookSpec\b[^}]*\} from '\.\.\/lib\/hook-command\.js'/)
+    expect(read(join('lib', 'hook-command.ts'))).toMatch(/export \{[^}]*\bisPlurHookSpec\b[^}]*\} from '@plur-ai\/gateway\/harness'/)
   })
 
   it.each([
@@ -504,7 +510,7 @@ describe('H2: the mcp package keeps an identical copy of the matcher', () => {
   })
 })
 
-describe('H3: Windows hook commands never rely on shell quoting', () => {
+describe('Windows hook commands never rely on shell quoting', () => {
   const noShort = () => null
 
   it('a path without whitespace: forward slashes, no quotes, for every string editor', () => {

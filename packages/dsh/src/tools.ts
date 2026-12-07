@@ -57,6 +57,15 @@ const TEXT_OUTPUT = {
   ],
 }
 
+/**
+ * Core's words for a memory that is waiting for review or was replaced. Loaded
+ * lazily like the engine; a core too old to have them adds nothing.
+ */
+async function marker(): Promise<(engram: object) => string> {
+  const core = await import('@plur-ai/core').catch(() => undefined) as { serveMarkText?: (engram: object) => string } | undefined
+  return core?.serveMarkText ?? (() => '')
+}
+
 const UNAVAILABLE = 'PLUR is unavailable right now; continuing without memory.'
 
 /**
@@ -108,7 +117,8 @@ export function registerTools(ctx: Context, deps: ToolDeps): Array<() => void> {
         const scope = await resolveScope(callerOf(exec))
         const results = (await plur?.recall?.(query, { ...readScope(scope, config.includeGlobal), limit: 10 })) ?? []
         if (results.length === 0) return 'No matching engrams.'
-        return results.map(r => `[${r.id}] ${r.statement}`).join('\n')
+        const mark = await marker()
+        return results.map(r => `[${r.id}] ${r.statement}${mark(r)}`).join('\n')
       }),
     },
     {
@@ -167,13 +177,22 @@ export function registerTools(ctx: Context, deps: ToolDeps): Array<() => void> {
         const id = String(input?.id ?? '').trim()
         if (!id) return 'Nothing to retire: id was empty.'
         const scope = await resolveScope(callerOf(exec))
+        let refused: string | undefined
         const ok = await queue(async () => {
           if (!(await writable(plur, 'forget'))) return false
           // force: an explicit forget by the user, like `plur forget` and MCP plur_forget.
           // Without it a memory saved several times only loses one count and stays active.
-          await plur!.forget!(id, input?.reason === undefined ? undefined : String(input.reason), { scope, force: true })
+          try {
+            await plur!.forget!(id, input?.reason === undefined ? undefined : String(input.reason), { scope, force: true })
+          } catch (err) {
+            // A locked memory: the reply names the command the owner runs.
+            if ((err as { code?: unknown })?.code !== 'memory-locked') throw err
+            refused = (err as Error).message
+            return false
+          }
           return true
         })
+        if (refused !== undefined) return refused
         return ok === true ? 'Retired.' : `Could not retire ${id} — the memory store did not accept the write.`
       }),
     },

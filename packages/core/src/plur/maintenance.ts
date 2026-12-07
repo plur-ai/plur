@@ -1,3 +1,7 @@
+import { computeContentHash } from '../content-hash.js'
+import { isMovedAway } from '../sync-loss.js'
+import { dropForgottenQuotes } from '../forgotten-quotes.js'
+import { knownExtensionNames } from '../extensions/slots.js'
 import * as fs from 'fs'
 import { getEmbedder, resolveEmbedderName } from '../embedders/index.js'
 import { loadPack, matchLegacyPackId, packEngramId } from '../engrams.js'
@@ -10,7 +14,7 @@ import { exportPack, installPack, listPacks, migratePackIntegrity, previewPack, 
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import type { Engram } from '../schemas/engram.js'
 import type { Episode } from '../schemas/episode.js'
-import { detectPromptInjection, detectSecrets } from '../secrets.js'
+import { refusalError } from '../write-gate.js'
 import type { StorageAdapter } from '../storage-adapter.js'
 import { asDerivedIndex, requiresIndexSync } from '../storage-adapter.js'
 import { IndexedStorage } from '../storage-indexed.js'
@@ -23,6 +27,8 @@ import { INGEST_PATTERNS, isStoreTeardownError, PRIMARY_AUTO_EMBED_BATCH } from 
 import { type IndexSyncError, type IngestCandidate, type IngestOptions } from './types.js'
 
 import { redactChangeJournal } from '../change-journal.js'
+import { redactPlanFiles } from '../plan-files.js'
+import { computeRecordHashV1 } from '../session-manifest.js'
 export interface MaintenanceMethods {
   /**
    * Remove retired engrams from storage. Returns count of removed and
@@ -129,7 +135,7 @@ export interface MaintenanceMethods {
    * and on prompt-injection text unless opts.allowInjection), clamps host-
    * overriding fields (pinned / locked), detects conflicts, records in registry.
    */
-  installPack(source: string, opts?: { allowInjection?: boolean; allowModified?: boolean }): Promise<ReturnType<typeof installPack>>
+  installPack(source: string, opts?: { allowInjection?: boolean; allowModified?: boolean; requireIntegrity?: boolean }): Promise<ReturnType<typeof installPack>>
 
   /** Uninstall a pack by name. */
   uninstallPack(name: string): ReturnType<typeof uninstallPack>
@@ -172,27 +178,40 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
         // Removing retired engrams IS this method, so the shrink guard is lifted.
         await this._writeEngrams(this.paths.engrams, active, { allowShrink: true })
         // Recorded like every other store change PLUR makes, so `plur verify`
-        // can tell it from an edit behind PLUR's back. Ids only.
+        // can tell it from an edit behind PLUR's back. Ids and hashes only.
         // Every removed row, by identity — a retired row can share its id with
         // a kept one, and it must still be named.
         const kept = new Set(active)
         const keptIds = new Set(active.map(e => e.id))
-        // The change journal must not keep what compaction removed (S5).
+        // The change journal must not keep what compaction removed.
         try { redactChangeJournal(this.paths.root, engrams.filter(e => !kept.has(e)).map(e => e.id), { held: id => keptIds.has(id) }) } catch (err) {
-          // Reported in the result, not only the log (H2).
+          // Reported in the result, not only the log.
           const message = `the change journal could not be redacted: ${(err as Error).message}. The removed rows' content may still be in changes.jsonl.`
           logger.warning(`[plur] compact: ${message}`)
           warnings.push(message)
+        }
+        for (const file of redactPlanFiles(this.paths.root, engrams.filter(e => !kept.has(e) && !keptIds.has(e.id)).map(e => e.id), engrams.filter(e => !kept.has(e) && !keptIds.has(e.id)).map(e => e.statement))) {
+          warnings.push(`${file} still quotes a removed memory and could not be rewritten; delete it.`)
         }
         try {
           this._appendHistory({
             event: 'store_compacted',
             engram_id: '',
-            timestamp: new Date().toISOString(),
-            data: { engram_ids: [...new Set(engrams.filter(e => !kept.has(e)).map(e => e.id))] },
+            timestamp: this._now().toISOString(),
+            data: {
+              engram_ids: [...new Set(engrams.filter(e => !kept.has(e)).map(e => e.id))],
+              removed: engrams.filter(e => !kept.has(e)).map(e => ({ id: e.id, record_hash: computeRecordHashV1(e), content_hash: computeContentHash(e.statement), ...(e.created_at ? { created_at: e.created_at } : {}), ...(isMovedAway(e) ? { moved: true } : {}) })),
+            },
+            reason: 'compact: forgotten memories were deleted from the store',
           })
         } catch { /* history is an audit trail, never a gate on the write */ }
         await this._syncIndex()
+      }
+      const held = new Set(active.map(e => e.id))
+      warnings.push(...this._dropQuotes(engrams.filter(e => !held.has(e.id)).map(e => e.id)))
+      // What earlier versions left, too.
+      if (this._primaryStore.kind === 'yaml') {
+        try { dropForgottenQuotes(this.paths.root) } catch (err) { warnings.push(`the contradiction records may still quote forgotten memories: ${(err as Error).message}`) }
       }
       return { removed, remaining: active.length, warnings }
     })
@@ -475,7 +494,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
           ?? engrams.find(e => e.id === id)
         if (!engram) return false
 
-        applyFeedbackSignal(engram, signal, undefined, applyOpts)
+        applyFeedbackSignal(engram, signal, this._now().toISOString().slice(0, 10), applyOpts)
 
         await packStore.save(engrams)
         return true
@@ -499,13 +518,23 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
     // The timeline lives on this machine and can hold session content, so a
     // remote-only folder captures none.
     if (this._remoteOnly) throw this._remoteOnlyError('timeline')
-    return captureEpisode(this.paths.episodes, summary, context)
+    // Timeline text goes through the write gate with no statement: it is
+    // normalised like any text field and refused when it, or the context
+    // saved with it, holds a credential. It is not a memory, so the empty and
+    // size rules for statements do not apply.
+    const admitted = this._admitWrite({
+      operation: 'timeline', caller: 'plur.capture',
+      fields: { summary, ...(context ? { context } : {}) },
+    })
+    return captureEpisode(this.paths.episodes, admitted.fields!.summary as string, admitted.fields!.context as CaptureContext | undefined)
   },
 
   timeline(query?: TimelineQuery): Episode[] {
     // remote-only: the local timeline is personal session history.
     if (this._remoteOnly) return []
-    return queryTimeline(this.paths.episodes, query)
+    const hidden = this._suppressedRow()
+    const found = queryTimeline(this.paths.episodes, query)
+    return hidden ? found.filter(e => !hidden(e)) : found
   },
 
   async ingest(content: string, options?: IngestOptions): Promise<IngestCandidate[]> {
@@ -519,13 +548,22 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
         // Use the last meaningful capture group as the statement
         const captured = match.slice(1).filter(Boolean).join(' ').trim()
         if (!captured || captured.length < 5) continue
-        if (seen.has(captured.toLowerCase())) continue
-        if (!this.config.allow_secrets && detectSecrets(captured).length > 0) continue
-        // security audit 2026-11-06: harvested text the agent merely read never carries an injection, not even in previews
-        if (detectPromptInjection(captured).length > 0) continue
-        seen.add(captured.toLowerCase())
+        // The write gate judges a candidate as it judges a save, so a
+        // preview lists exactly what would be stored. A candidate holding a
+        // credential is dropped, and harvested text carrying an instruction
+        // override is never listed, not even in a preview (security audit
+        // 2026-11-06). One that is too long is an error the caller sees:
+        // dropping it would lose it without a word.
+        const admission = this.admitWrite({ operation: 'ingest', caller: 'plur.ingest', statement: captured, inferred: true })
+        if (!admission.ok) {
+          if (admission.code === 'too_long') throw refusalError(admission)
+          continue
+        }
+        const statement = admission.statement!
+        if (seen.has(statement.toLowerCase())) continue
+        seen.add(statement.toLowerCase())
         candidates.push({
-          statement: captured,
+          statement,
           type,
           source: options?.source,
         })
@@ -544,9 +582,10 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
           // scope; elsewhere `global`.
           scope: options?.scope ?? (this._remoteOnly ? undefined : 'global'),
           domain: options?.domain,
+          visibility: options?.visibility,
           source: candidate.source,
-          // Auto-harvested, not asserted by the user: the D4 injection gate in
-          // _validateLearnInput and the (inferred) render mark key on this.
+          // Auto-harvested, not asserted by the user: the write gate's
+          // injection check and the (inferred) render mark key on this.
           claim_class: 'inferred',
         })
       }
@@ -561,12 +600,14 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
 
   // `allowModified` lets a corrected pack be installed after a false-positive
   // scan: correcting a pack moves the hash it shipped.
-  async installPack(source: string, opts?: { allowInjection?: boolean; allowModified?: boolean }): Promise<ReturnType<typeof installPack>> {
+  async installPack(source: string, opts?: { allowInjection?: boolean; allowModified?: boolean; requireIntegrity?: boolean }): Promise<ReturnType<typeof installPack>> {
+    this._assertWritable()
     const existing = await this._loadAllEngrams()
     return installPack(this.paths.packs, source, existing, opts)
   },
 
   uninstallPack(name: string): ReturnType<typeof uninstallPack> {
+    this._assertWritable()
     return uninstallPack(this.paths.packs, name)
   },
 
@@ -577,7 +618,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
     const queuedRow = engrams.find(isRemoteOnlyQueued)
     if (queuedRow) throw this._queuedStaysRemote(queuedRow)
     const configured = (this.config as any)?.provenance?.default_license as string | undefined
-    return exportPack(engrams, outputDir, manifest, configured)
+    return exportPack(engrams, outputDir, manifest, configured, knownExtensionNames(this.paths.root), this._now().getTime(), this._serveRequest('export').context)
   },
 
   listPacks(): ReturnType<typeof listPacks> {
@@ -585,6 +626,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
   },
 
   migratePackIntegrity(opts: { dryRun?: boolean } = {}): ReturnType<typeof migratePackIntegrity> {
+    if (!opts.dryRun) this._assertWritable()
     return migratePackIntegrity(this.paths.packs, opts)
   },
 

@@ -230,7 +230,7 @@ domain: cwd-test-domain
 // `resolveTrustedScope` docstring for the full reasoning (remote/team stores
 // are the legitimate use, so the gate is on the DIRECTORY, not on whether
 // the scope happens to resolve to a remote store).
-describe('PlurPlugin — directory-trust gate on .plur.yaml scope (D2)', () => {
+describe('PlurPlugin — directory-trust gate on .plur.yaml scope', () => {
   let tempDir: string
 
   beforeEach(() => {

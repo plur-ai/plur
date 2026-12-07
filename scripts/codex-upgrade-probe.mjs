@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { codexHostFixture } from './codex-host-fixture.mjs';
 import { StubServer } from '../packages/core/test/helpers/stub-server.ts';
@@ -16,7 +17,8 @@ for(const p of [home,project,store,join(home,'.codex')]) mkdirSync(p,{recursive:
 const env={...process.env, HOME:home,USERPROFILE:home,CODEX_HOME:join(home,'.codex'),PLUR_PATH:store,PLUR_DISABLE_EMBEDDINGS:'1',PLUR_BACKEND:'',PLUR_POSTGRES_URL:'',PLUR_TELEMETRY:'off',OPENCODE_CONFIG_DIR:'',PLUR_HOOK_HYBRID:'off',XDG_CONFIG_HOME:join(home,'.config'),APPDATA:join(home,'AppData','Roaming')};
 function run(bin,args){const r=spawnSync(bin,win?args.map(a=>/\s/.test(a)?'"'+a+'"':a):args,{env,cwd:project,shell:win,encoding:'utf8',timeout:180000});assert.equal(r.status,0,`${bin} ${args.join(' ')}: ${r.stderr}`);return r.stdout.trim();}
 const globalRoot=run('npm',['root','-g']);
-for(const p of ['cli','mcp']){
+{
+ const p='plur';
  const path=join(globalRoot,'@plur-ai',p,'package.json');
  const pkg=JSON.parse(readFileSync(path,'utf8'));
  const req=createRequire(path);
@@ -64,14 +66,20 @@ stub.setMe({username:'fixture',org_id:'fixture',role:'developer',scopes:[scope]}
 const {url}=await stub.start();
 writeFileSync(join(store,'config.yaml'),'embeddings:\n  enabled: false\n');
 env.SYNTHETIC_PLUR_TOKEN='synthetic-fixture-token';
-const cliPath=join(globalRoot,'@plur-ai','cli','dist','index.js');
+const cliPath=join(globalRoot,'@plur-ai','plur','cli','dist','index.js');
 async function cli(args,expectedCode=0){
  const child=spawn(process.execPath,[cliPath,...args],{env,cwd:project,stdio:['ignore','pipe','pipe']});
  let out='',err='';child.stdout.on('data',d=>out+=d);child.stderr.on('data',d=>err+=d);
  const status=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{child.kill();reject(Error('CLI timeout'))},90000);child.on('error',e=>{clearTimeout(timer);reject(e)});child.on('exit',c=>{clearTimeout(timer);resolve(c)})});
  assert.equal(status,expectedCode,err+'\n'+out);return JSON.parse(out);
 }
-const connected=await cli(['remote','--url',url,'--token-env','SYNTHETIC_PLUR_TOKEN','--scope',scope,'--json']);
+// `plur remote --url` needs the owner's terminal or the folder question's nonce (#1432). This
+// probe has no terminal, so it issues the nonce the question would: for this folder and scope.
+const coreDir=createRequire(join(globalRoot,'@plur-ai','plur','package.json')).resolve.paths('@plur-ai/core').map(p=>join(p,'@plur-ai','core')).find(p=>existsSync(join(p,'package.json')));
+assert(coreDir);
+const {issueFolderNonce}=await import(pathToFileURL(join(coreDir,'dist','index.js')).href);
+const nonce=issueFolderNonce(store,'codex-upgrade-probe',project,{scope},undefined,{literal:true});
+const connected=await cli(['remote','--url',url,'--token-env','SYNTHETIC_PLUR_TOKEN','--scope',scope,'--nonce',nonce,'--json']);
 assert.equal(connected.codex.status,'updated');
 assert(getConfig().includes('SYNTHETIC_PLUR_TOKEN'));assert(!getConfig().includes(env.SYNTHETIC_PLUR_TOKEN));
 const registered=getEntry();assert(registered.env_vars.includes('SYNTHETIC_PLUR_TOKEN'));

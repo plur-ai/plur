@@ -4,6 +4,7 @@ interface ToolCallRecord {
   timestamp: string
 }
 
+/** @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26. */
 export class SessionBreadcrumbs {
   private toolCalls: ToolCallRecord[] = []
   private engramsRecalled: string[] = []

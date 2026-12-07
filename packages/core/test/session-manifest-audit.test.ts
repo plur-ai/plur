@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { Plur } from '../src/index.js'
-import { canonicalManifestBytes } from '../src/session-manifest.js'
+import { canonicalManifestBytes, verifySessionManifest } from '../src/session-manifest.js'
 import { computeContentHash } from '../src/content-hash.js'
 
 const dirs: string[] = []
@@ -40,6 +40,19 @@ describe('session manifest (audit findings 3, 12)', () => {
     const v = await store().verifyManifest(m)
     expect(v.counts['NOT AVAILABLE']).toBe(1)
     expect(v.ok).toBe(false)
+  })
+
+  it('deleted memories make the result incomplete, not ok, unless missing ones are allowed', async () => {
+    const a = store()
+    const rows = []
+    for (const s of ['Release notes are written in plain language', 'Invoices are sent on Friday', 'Every release has a rollback plan']) {
+      rows.push(await a.learn(s, { type: 'behavioral', session_id: 's-del' }))
+    }
+    const m = await a.sessionManifest('s-del')
+    expect(verifySessionManifest(m, rows)).toMatchObject({ ok: true, missing: 0 })
+    expect(verifySessionManifest(m, rows.slice(0, 1))).toMatchObject({ ok: false, missing: 2 })
+    expect(verifySessionManifest(m, rows.slice(0, 1), { allowMissing: true })).toMatchObject({ ok: true, missing: 2 })
+    expect(verifySessionManifest(m, [], { allowMissing: true }).ok, 'nothing was checked').toBe(false)
   })
 
   it('still ok when what it holds matches and the rest is not available', async () => {

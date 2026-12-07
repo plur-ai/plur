@@ -85,12 +85,13 @@ describe('plur_get (#1892)', () => {
     expect(res.not_found).toEqual(['ENG-2099-01-01-998'])
   })
 
-  it('returns a retired engram too, with its status, since a held id may name one', async () => {
+  it('a forgotten engram is listed under not_found and none of its text is returned', async () => {
     const e = await plur.learn('old rule that was forgotten', { scope: 'global' })
     await plur.forget(e.id)
     const res = await call({ ids: [e.id] })
-    expect(res.engrams).toHaveLength(1)
-    expect(res.engrams[0].status).toBe('retired')
+    expect(res.engrams).toEqual([])
+    expect(res.not_found).toEqual([e.id])
+    expect(JSON.stringify(res)).not.toContain('old rule')
   })
 
   it('works through plur_admin the same way', async () => {

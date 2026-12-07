@@ -23,7 +23,7 @@ function open(agents: 'allow' | 'request' | 'deny'): Plur {
 }
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
 
-describe('MCP pinning under pinning.agents (D2)', () => {
+describe('MCP pinning under pinning.agents', () => {
   it('request: plur_learn {pinned:true} stores it unpinned with a pin_request and says so', async () => {
     const plur = open('request')
     const res = await tool('plur_learn').handler({ statement: 'Always run the linter before committing', pinned: true, scope: 'global' }, plur) as any
@@ -83,7 +83,7 @@ describe('MCP pinning under pinning.agents (D2)', () => {
   })
 })
 
-describe('MCP reinforcement (D8) and the agent actor (D2) together', () => {
+describe('MCP reinforcement and the agent actor together', () => {
   it('an exact restatement with pinned:true reinforces and never creates a pin request', async () => {
     const plur = open('request')
     const first = await tool('plur_learn').handler({ statement: 'Run the linter before every commit', scope: 'global' }, plur) as any

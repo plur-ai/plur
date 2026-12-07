@@ -12,7 +12,8 @@
  * integrity value at all.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'fs'
+import { createHash } from 'crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { Plur } from '@plur-ai/core'
@@ -26,6 +27,14 @@ beforeEach(() => {
   plur = new Plur({ path: dir })
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+/** The integrity file an exported pack carries; a pack without one is refused. */
+function seal(packDir: string): string {
+  const hash = createHash('sha256')
+  for (const f of ['SKILL.md', 'engrams.yaml']) if (existsSync(join(packDir, f))) hash.update(readFileSync(join(packDir, f)))
+  writeFileSync(join(packDir, 'INTEGRITY'), `sha256:${hash.digest('hex')}\n`)
+  return packDir
+}
 
 const tool = (name: string) => getToolDefinitions('full').find(t => t.name === name)!
 
@@ -43,7 +52,7 @@ function writePack(name: string, engrams: Array<Record<string, unknown>>): strin
     lines.push('    activation:', '      retrieval_strength: 0.7', '      storage_strength: 1.0', '      frequency: 0', '      last_accessed: "2026-01-01"')
   }
   writeFileSync(join(packDir, 'engrams.yaml'), lines.join('\n') + '\n')
-  return packDir
+  return seal(packDir)
 }
 const engram = (id: string, extra: Record<string, unknown> = {}) => ({
   id, statement: `rule ${id}`, type: 'behavioral', scope: 'global', status: 'active', version: 2, visibility: 'public', ...extra,
@@ -60,8 +69,15 @@ describe('plur_packs_install reports what §5.6.5 requires', () => {
     expect(result.success).toBe(true)
     expect(result.installed).toBe(3)
     expect(result.neutralized).toEqual({ pinned_stripped: 2, locked_downgraded: 1 })
-    // "The pack shipped none" is a third verdict, distinct from "matched".
-    expect((result.integrity_check as { status: string }).status).toBe('absent')
+    expect((result.integrity_check as { status: string }).status).toBe('ok')
+  })
+
+  it('refuses a pack with no integrity file, and no argument overrides that', async () => {
+    const packDir = writePack('unsealed', [engram('ENG-2026-0101-001')])
+    rmSync(join(packDir, 'INTEGRITY'))
+    for (const extra of [{}, { force: true }, { allowModified: true, requireIntegrity: false }]) {
+      await expect(tool('plur_packs_install').handler({ source: packDir, ...extra }, plur)).rejects.toThrow(/no integrity file/)
+    }
   })
 
   it('reports zero for a pack that needed no neutralization', async () => {

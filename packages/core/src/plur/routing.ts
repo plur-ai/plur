@@ -1,4 +1,3 @@
-import { computeContentHash, isHashable } from '../content-hash.js'
 import { legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
 import { Plur } from '../index.js'
 import type { StoreEntry } from '../schemas/config.js'
@@ -177,6 +176,16 @@ export interface RoutingMethods {
   /** @internal */
   _rowInStore(row: { scope?: unknown } | null | undefined, entry: StoreEntry): boolean
 
+  /**
+   * Asked before every change of a server's row. A bare id names no store, so
+   * the row it finds through `entry` can belong to a readonly store on the same
+   * server: then this throws, whichever store is listed first. False when the
+   * server does not show the row, so the caller goes on to the next store.
+   * `row`: the server's row, when the caller has read it.
+   */
+  /** @internal */
+  _mayChangeRemoteRow(entry: StoreEntry, driver: RemoteStore, id: string, verb: string, row?: { scope?: unknown }): Promise<boolean>
+
   /** @internal */
   _sharedPrefixRefusal(id: string, verb: string, prefix: string, scopes: string[]): Error
 
@@ -191,17 +200,6 @@ export interface RoutingMethods {
    */
   /** @internal */
   _resolveNamespacedId(id: string, verb: string): Promise<string>
-
-  /** Content hash fast-path dedup. Scope-aware: same statement in a different
-   * scope is a promotion, not a duplicate. Retired engrams are excluded —
-   * re-learning a retired statement creates a fresh engram.
-   *
-   * A statement with no hashable content never matches. Every such statement
-   * hashes to the SHA-256 of the empty string, so matching on it would declare
-   * unrelated facts to be the same fact. This fails in the safe direction: a
-   * missed dedup costs a duplicate row, a false dedup costs the memory. */
-  /** @internal */
-  _hashDedup(statement: string, engrams: Engram[], scope?: string): Engram | null
 }
 
 export const routingMethods: RoutingMethods & ThisType<Plur> = {
@@ -226,7 +224,12 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
       // A `token_env` store whose variable is unset gets a driver that refuses
       // every request, naming the variable.
       const tokenEnv = entry.token ? undefined : this._tokenEnvFor(entry.url, entry.scope)
-      driver = new RemoteStore(entry.url, entry.token ?? '', entry.scope, tokenEnv ? { tokenEnv } : {})
+      const endpoint = normalizeEndpointUrl(entry.url)
+      driver = new RemoteStore(entry.url, entry.token ?? '', entry.scope, {
+        ...(tokenEnv ? { tokenEnv } : {}),
+        acceptsScope: scope => isScopeWithin(scope, entry.scope) || (this.config.stores ?? []).some(s =>
+          !!s.url && (s.token ?? '') === (entry.token ?? '') && normalizeEndpointUrl(s.url) === endpoint && isScopeWithin(scope, s.scope)),
+      })
       this._remoteStores.set(key, driver)
     }
     return driver
@@ -387,6 +390,17 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
     return typeof sc !== 'string' || sc === '' || sc === 'global' || isScopeWithin(sc, entry.scope)
   },
 
+  async _mayChangeRemoteRow(entry: StoreEntry, driver: RemoteStore, id: string, verb: string, row?: { scope?: unknown }): Promise<boolean> {
+    if (this._stripRemotePrefix(id, entry.scope) !== id) return true
+    const readonly = (this.config.stores ?? []).filter(s => s.readonly === true && !!s.url && normalizeEndpointUrl(s.url) === normalizeEndpointUrl(entry.url!))
+    if (readonly.length === 0) return true
+    const held = row ?? await driver.getById(id).catch(() => null)
+    if (!held) return false
+    const scope = held.scope
+    if (typeof scope === 'string' && readonly.some(s => isScopeWithin(scope, s.scope))) throw new Error(`Cannot ${verb} ${id}: it is in a readonly store`)
+    return true
+  },
+
   _sharedPrefixRefusal(id: string, verb: string, prefix: string, scopes: string[]): Error {
     return new Error(
       `Cannot ${verb} "${id}": the stores for ${scopes.map(s => `"${s}"`).join(' and ')} share the id prefix ${prefix}, `
@@ -485,16 +499,5 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
     const own = hs.find(h => h.entry.scope === h.rowScope)
       ?? [...hs].sort((a, b) => b.entry.scope.length - a.entry.scope.length)[0]
     return namespaceEngramId(parsed.bare, own.entry.scope)
-  },
-
-  _hashDedup(statement: string, engrams: Engram[], scope?: string): Engram | null {
-    if (!isHashable(statement)) return null
-    const hash = computeContentHash(statement)
-    for (const e of engrams) {
-      if (e.status === 'active' && (e as any).content_hash === hash) {
-        if (scope === undefined || e.scope === scope) return e
-      }
-    }
-    return null
   },
 }

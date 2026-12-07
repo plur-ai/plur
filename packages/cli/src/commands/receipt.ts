@@ -5,13 +5,23 @@ import type { Receipt } from '@plur-ai/core'
 const n = (x: number) => x.toLocaleString('en-US')
 const pct = (x: number) => `${Math.round(x * 100)}%`
 
+/** What each extension did, in counts, and the line it adds itself. */
+function extensionLines(r: Receipt, notes: Record<string, string>): string[] {
+  const lines = [
+    ...Object.entries(r.extensions ?? {}).map(([name, a]) =>
+      `    ${name}: ${Object.entries(a).filter(([, count]) => count > 0).map(([what, count]) => `${what} ${n(count)}`).join(', ')}`),
+    ...Object.entries(notes).map(([name, note]) => `    ${name} says: ${note}`),
+  ]
+  return lines.length > 0 ? ['', '  EXTENSIONS', ...lines] : []
+}
+
 /**
  * Human-readable memory receipt; every line is a counted fact, with no monetary or
  * token-savings figure (not measurable here). Leads with DELIVERY (times a taught
  * memory reached the model). Activation rate is a store-health signal, not a success
  * score: it is roughly injection_budget ÷ store_size.
  */
-export function renderReceipt(r: Receipt): string {
+export function renderReceipt(r: Receipt, notes: Record<string, string> = {}): string {
   const L: string[] = []
   L.push('Your Memory Receipt')
   L.push('===================')
@@ -29,6 +39,7 @@ export function renderReceipt(r: Receipt): string {
     }
     L.push('')
     L.push(`  Engrams stored: ${n(r.stored.total)}`)
+    L.push(...extensionLines(r, notes))
     return L.join('\n')
   }
 
@@ -91,6 +102,8 @@ export function renderReceipt(r: Receipt): string {
   L.push('    memory is meant to be selective, and much of the store predates')
   L.push('    logging. A large dormant tail is a prompt to prune, and to keep teaching.')
 
+  L.push(...extensionLines(r, notes))
+
   // ---- Provenance / coverage caveats ----
   L.push('')
   L.push(`  Counted from retrievals recorded since ${r.coverage.complete_from}.`)
@@ -114,12 +127,17 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     days = Math.floor(raw)
   }
 
+  const sessionIdx = args.indexOf('--session')
+  const session_id = sessionIdx >= 0 ? args[sessionIdx + 1] : undefined
+  if (sessionIdx >= 0 && !session_id) throw new Error('--session requires a session id')
+
   const plur = createPlur(flags)
-  const receipt = await plur.receipt(days ? { days } : undefined)
+  const receipt = await plur.receipt({ ...(days ? { days } : {}), ...(session_id ? { session_id } : {}) })
+  const notes = await plur.extensionReceiptSections(session_id ? { session_id } : {})
 
   if (shouldOutputJson(flags)) {
-    outputJson(receipt)
+    outputJson({ ...receipt, ...(Object.keys(notes).length > 0 ? { extension_notes: notes } : {}) })
   } else {
-    outputText(renderReceipt(receipt))
+    outputText(renderReceipt(receipt, notes))
   }
 }

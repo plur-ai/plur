@@ -281,24 +281,35 @@ anchors:
       - >-
         packages/core/test/formal-inject-budget-sections.test.ts::pinned_ratio 1: pins fill the budget, the constraints
         floor gets nothing more
-  packages/core/src/inject.ts#skipForApproval:
+  packages/core/src/inject.ts#pinAlwaysLoads:
     kind: guarantee
-    rule: A memory awaiting approval is never given to the agent, though explicit recall still finds it.
+    rule: >-
+      A pin loads without matching the task only when it is global or local, of the session's scope, a scope
+      above or within it, or of the agent or person the session is known to run for; any other visible pin competes like an ordinary memory.
+    tests:
+      - packages/core/test/pins-and-grants.test.ts
+      - packages/core/test/inject-unified-scoped-pins.test.ts
+  packages/core/src/inject.ts#currentGate:
+    kind: guarantee
+    rule: >-
+      A memory is not loaded automatically when a memory this injection could deliver replaced it or won a confirmed
+      contradiction against it, however the prompt is worded; with no such memory it stays.
+    tests:
+      - packages/core/test/replaced-hidden.test.ts
+      - packages/core/test/supersedes-inject.test.ts
+  packages/core/src/inject.ts#automaticGate:
+    kind: guarantee
+    rule: >-
+      A memory awaiting approval is never given to the agent, though explicit recall still finds it. A memory that is
+      not yet valid is never injected, and an expired one is skipped in hard mode or once past the grace window.
     tests:
       - packages/core/test/draft-approval-gate.test.ts::does not inject a draft engram
       - packages/core/test/draft-approval-gate.test.ts::still returns a draft from an explicit recall
-    promises:
-      - INJ-4
-  packages/core/src/inject.ts#skipForValidity:
-    kind: guarantee
-    rule: >-
-      A memory that is not yet valid is never injected, and an expired one is skipped in hard mode or once past the
-      grace window.
-    tests:
       - packages/core/test/plur.test.ts::learn with future valid_from is skipped by inject (not-yet-valid)
       - packages/core/test/inject.test.ts::hard mode (default) skips recently-expired engrams
       - packages/core/test/inject.test.ts::soft mode still skips engrams expired beyond the grace window
     promises:
+      - INJ-4
       - FDB-5
   packages/core/src/injection-signal.ts#(module):
     kind: guarantee
@@ -399,6 +410,13 @@ anchors:
   packages/core/src/jwt.ts#decodeJwtPayload:
     kind: note
     why: Warns callers that the decoded claims are unverified and only for display.
+  packages/core/src/locked.ts#OwnerConfirmedOption:
+    kind: guarantee
+    rule: "A memory the owner locked is forgotten, moved, reworded, unlocked, replaced or beaten in a contradiction only when the caller passes ownerConfirmed, which no save context and no agent tool can carry."
+    tests:
+      - "packages/core/test/locked-memory.test.ts::forget is refused, names the command, and works once confirmed"
+      - "packages/core/test/locked-memory.test.ts::a save naming it in supersedes is refused on every save path and stores nothing"
+      - "packages/core/test/locked-memory.test.ts::it does not lose a contradiction, and the contradiction stays open"
   packages/core/src/learn-async.ts#LearnAsyncDeps:
     kind: guarantee
     rule: An unscoped save never inherits a server-backed scope from the memory it resembles.
@@ -607,6 +625,90 @@ anchors:
       flush.
     tests:
       - packages/core/test/formal-persistence-outbox-order.test.ts::cycles are appended in input order, never dropped
+  packages/core/src/memory-gate.ts#commandFolderPolicy:
+    kind: guarantee
+    rule: A command takes the strictest folder decision over its physical folder and a $PWD that names the same folder.
+    tests:
+      - packages/cli/test/off-folder-cli.test.ts::a subfolder, a link and a logical path into the folder are off too
+      - packages/cli/test/off-folder-cli.test.ts::$PWD can only make the answer stricter
+  packages/core/src/memory-gate.ts#memoryRefusal:
+    kind: guarantee
+    rule: >-
+      A memory command is refused, changing and dialling nothing, where memory is off, where nobody decided and no owner
+      is at a terminal, and everywhere while the folder map cannot be read.
+    tests:
+      - packages/cli/test/off-folder-cli.test.ts::every memory command refuses, changes nothing and dials nothing
+      - packages/cli/test/off-folder-cli.test.ts::without a terminal every memory command refuses with the question, and changes nothing
+      - packages/cli/test/off-folder-cli.test.ts::every memory command refuses, naming the line and the repair command, in every folder
+      - packages/cli/test/off-folder-cli.test.ts::naming another store does not get around it
+  packages/core/src/owner-gate.ts#checkOwnerTerminal:
+    kind: guarantee
+    rule: >-
+      An owner-only command is refused unless stdin and stdout are both a terminal with no agent-harness variable set,
+      or it carries an unused, unexpired nonce issued for exactly this folder and answer (and its session, when bound);
+      a given nonce must hold at a terminal too.
+    tests:
+      - packages/core/test/owner-gate.test.ts::passes when stdin and stdout are both a terminal and no agent variable is set
+      - packages/core/test/owner-gate.test.ts::refuses when %s
+      - "packages/core/test/owner-gate.test.ts::refuses a terminal inside an agent session: %s is set"
+      - "packages/core/test/owner-gate.test.ts::a nonce is single-use: once consumed it is refused"
+      - packages/core/test/owner-gate.test.ts::an expired nonce is refused
+      - packages/core/test/owner-gate.test.ts::a nonce for another folder is refused, and stays usable for its own folder
+      - packages/core/test/owner-gate.test.ts::a nonce for another answer is refused
+      - packages/core/test/owner-gate.test.ts::a nonce from another session is refused
+      - "packages/core/test/owner-gate.test.ts::a nonce that was never issued is refused, also at a terminal: a given nonce must be valid"
+      - packages/cli/test/owner-gate-commands.test.ts::%s, with CLAUDECODE set and PLUR_ACTOR=owner, typing yes
+      - packages/mcp/test/owner-gate-no-mcp-path.test.ts::no tool source %s
+  packages/core/src/owner-gate.ts#confirmOwner:
+    kind: guarantee
+    rule: >-
+      The typed-yes question is asked only once the owner check has passed, so a "yes" piped by an agent is never read,
+      and only "yes" confirms.
+    tests:
+      - packages/core/test/owner-gate.test.ts::asks only at a terminal, and only "yes" confirms
+      - packages/core/test/owner-gate.test.ts::without a terminal, or inside an agent session, nothing is asked
+      - >-
+        packages/cli/test/cli-actor-s1.test.ts::plur pin from a non-terminal is refused, even with PLUR_ACTOR=owner and
+        a piped yes
+  packages/core/src/outbox-store.ts#(module):
+    kind: guarantee
+    rule: >-
+      A queued team write lives in this machine's outbox.yaml, and one that changes file is written to its new place
+      before it leaves the old one, so a crash in between neither loses nor doubles it.
+    tests:
+      - >-
+        packages/core/test/outbox-per-machine.test.ts::a crash before, during or after any write of the move loses and
+        duplicates nothing
+      - packages/core/test/outbox-per-machine.test.ts::two processes moving it at once end with one whole queue
+  packages/core/src/outbox-store.ts#outboxFileProblem:
+    kind: guarantee
+    rule: An outbox.yaml that does not parse is left as it is, and its writes are neither listed nor sent.
+    tests:
+      - >-
+        packages/core/test/outbox-per-machine.test.ts::does not stop local memory, is never overwritten, and refuses a
+        save it cannot queue
+  packages/core/src/outbox-store.ts#savedAt:
+    kind: note
+    why: Says which timestamp identifies a saved memory.
+  packages/core/src/outbox-write.ts#(module):
+    kind: guarantee
+    rule: >-
+      One idempotency key goes with one request body: every retry sends the bytes of the first attempt, and an edit is a
+      new write under a new key.
+    tests:
+      - "packages/core/test/outbox-stable-write.test.ts::made while the %s is on the wire, it arrives as a correction of the first"
+      - >-
+        packages/core/test/outbox-stable-write.test.ts::after a lost answer it corrects the copy that did land, without
+        sending the old text again
+  packages/core/src/outbox-write.ts#Removal:
+    kind: guarantee
+    rule: >-
+      A team save withdrawn after a send nobody heard back from stays listed for removal until the server confirms that
+      its copy is gone or was never there.
+    tests:
+      - >-
+        packages/core/test/outbox-withdrawn.test.ts::queues the removal, shows it until the server can be asked, then
+        removes the copy
   packages/core/src/owner-only.ts#(module):
     kind: guarantee
     rule: >-
@@ -889,6 +991,56 @@ anchors:
   packages/core/src/pglite-embeddings-export.ts#toNumberArray:
     kind: note
     why: Explains why the bytes are copied before being viewed as floats.
+  packages/core/src/session-files.ts#SESSION_FILE:
+    kind: guarantee
+    rule: Session end and the weekly sweep delete only files with a name the hooks use.
+    tests:
+      - packages/cli/test/hook-session-model.test.ts::SessionEnd removes every file of the session and no other
+      - >-
+        packages/core/test/folder-safety-1588.test.ts::claiming a hint sweeps hint and question markers older
+        than 7 days, and nothing else
+  packages/core/src/session-files.ts#safeSessionKey:
+    kind: guarantee
+    rule: A session id is turned into a filesystem-safe key, so it cannot traverse out of the session folder.
+    tests:
+      - packages/cli/test/codex-hook-io.test.ts::sanitizes ids so a traversal attempt cannot escape the session dir
+  packages/core/src/session-files.ts#hookSessionKeys:
+    kind: guarantee
+    rule: >-
+      With a session id in the payload, only files named after that id are read, never ones named after the environment
+      or the parent process.
+    tests:
+      - packages/cli/test/session-key-h1.test.ts::a new payload session still gets its session-start injection
+      - "packages/cli/test/hook-session-model.test.ts::SessionEnd never closes another session's checkpoint, whatever the environment says"
+  packages/core/src/session-files.ts#removeFiles:
+    kind: guarantee
+    rule: Session files are never deleted through a symlinked or foreign-owned folder.
+    tests:
+      - packages/cli/test/session-dir-hardening-1060.test.ts::does not delete a victim file through a symlinked dir
+      - "packages/cli/test/hook-session-dir-refusal.test.ts::never writes the session task into a refused fallback dir (formal replay)"
+  packages/core/src/private-dir.ts#isPrivateDir:
+    kind: guarantee
+    rule: >-
+      Hook state is believed only from a real, owner-only folder of this user; nothing in a folder others could plant
+      into is read.
+    lean:
+      - PlurSpec/R2CLI.lean:trusted_iff_not_plantable
+      - PlurSpec/R2CLI.lean:fixed_never_reads_plantable
+  packages/core/src/private-dir.ts#ensurePrivateDir:
+    kind: guarantee
+    rule: >-
+      A folder whose files PLUR believes is a real directory of this user that nobody else can write to; a symlink,
+      another user's folder or a writable one is refused.
+    tests:
+      - "packages/core/test/folder-nonce-lifecycle.test.ts::the shared rule: our own readable folder is tightened, a writable one only when asked, a link never"
+      - packages/core/test/folder-nonce-lifecycle.test.ts::a folder others can write to is refused, for issuing and for redeeming
+      - packages/core/test/folder-nonce-lifecycle.test.ts::a symlinked folder is refused, and nothing is deleted through it
+  packages/core/src/private-dir.ts#keepsModes:
+    kind: guarantee
+    rule: A writable code folder is replaced by the one in /tmp only on a drive that keeps no file modes; elsewhere it is refused.
+    tests:
+      - "packages/cli/test/mounted-drive.test.ts::%s asks, and the answer it offers works once"
+      - packages/core/test/folder-nonce-lifecycle.test.ts::a folder others can write to is refused, for issuing and for redeeming
   packages/core/src/project-config.ts#atHome:
     kind: guarantee
     rule: A .plur.yaml directly in the home folder is never used, whichever spelling of the home folder is given.
@@ -910,7 +1062,7 @@ anchors:
     tests:
       - packages/core/test/project-config.test.ts::stops at .git boundary — never escapes to parent dirs
       - >-
-        packages/core/test/folder-safety-1588.test.ts::P12: a symlink into a repository sub-folder does not pick up a
+        packages/core/test/folder-safety-1588.test.ts::a symlink into a repository sub-folder does not pick up a
         .plur.yaml above the repository
   packages/core/src/project-config.ts#finishList:
     kind: guarantee
@@ -926,9 +1078,29 @@ anchors:
       - packages/core/test/project-config.test.ts::stops at .git boundary — never escapes to parent dirs
   packages/core/src/project-remote.ts#projectRemoteRefusalNotice:
     kind: guarantee
-    rule: The notice for refused remote settings always names the directory and the command to trust it.
+    rule: >-
+      The notice for refused remote settings names the directory, as escaped data on one line, and the trust command
+      for the store the adapter checks, or words when the directory has no safe command.
     tests:
-      - packages/cli/test/formal-audit-1228c.test.ts::the remote-refusal notice keeps core
+      - packages/core/test/shell-callers.test.ts::names the folder as escaped data, on one line
+      - "packages/core/test/shell-callers.test.ts::names a store that is not ~/.plur, so the grant lands where the hook reads it"
+  packages/core/src/project-remote.ts#trustCommand:
+    kind: guarantee
+    rule: >-
+      The trust command a notice prints names the store when it is not the default, so the grant lands where the hook,
+      plugin or server checks it; a directory or store with no safe form gets no command.
+    lean:
+      - PlurSpec/Adapters.lean:notice_reaches_checked_store
+    tests:
+      - "packages/core/test/shell-callers.test.ts::is the line plurCommand gives, for a folder or the <dir> placeholder"
+      - packages/cli/test/formal-audit-1228c.test.ts::any other store is named with --path, quoted when it needs it
+      - >-
+        packages/cli/test/formal-audit-1228c.test.ts::the offered command, run from a shell without PLUR_PATH, makes the
+        hook honour the directory
+      - >-
+        packages/cli/test/formal-audit-1228c.test.ts::a line-breaking, bidi or zero-width character never gets a
+        command, on any platform
+      - packages/cli/test/formal-audit-1228c.test.ts::a path a Windows shell would expand gets no command
   packages/core/src/project-remote.ts#registeredWhenRestricted:
     kind: guarantee
     rule: >-
@@ -959,7 +1131,7 @@ anchors:
     rule: A provenance record never invents an agent; when the actor is unknown the relationship is left out.
     tests:
       - packages/core/test/provenance.test.ts::names nobody when the engram names nobody
-  packages/core/src/provenance.ts#a:
+  packages/core/src/provenance.ts#readAttribution:
     kind: guarantee
     rule: >-
       Core is never read as a calling client: a record whose runtime is plur-core (written before #1470) exports
@@ -1473,10 +1645,12 @@ anchors:
     kind: guarantee
     rule: >-
       Feedback is part of recall's ranking: a memory with net positive feedback moves ahead of an equal match with net
-      negative feedback, by at most a few places; with no feedback on any item, recall's order is unchanged.
+      negative feedback, in keyword, meaning and
+      hybrid recall; ratings never lift the weakest match past the strongest; with none, the order is unchanged.
     tests:
       - "packages/core/test/recall-feedback-order.test.ts::positive feedback ranks a memory ahead of an equal match with negative feedback"
       - "packages/core/test/recall-feedback-order.test.ts::without feedback, recall keeps its own order"
+      - "packages/core/test/feedback-order.test.ts::the weakest match never passes the strongest, whatever the ratings"
   packages/core/src/hybrid-search.ts#strength:
     kind: guarantee
     rule: >-
@@ -1553,3 +1727,23 @@ anchors:
       - >-
         packages/mcp/test/desktop-device-signin.test.ts::ignores a verification_uri_complete off the server's origin,
         and falls back to the page
+  packages/core/src/index.ts#Plur._withRuntimeAttribution:
+    kind: guarantee
+    rule: A client name or version that looks like a credential is left out of the record; it is not stored and does not stop the save.
+    tests:
+      - packages/core/test/attribution-cleaner.test.ts::a client version that looks like a credential is left out, and the memory is saved
+  packages/core/src/mcp-launch.ts#plurNpxPin:
+    kind: guarantee
+    rule: >-
+      A PLUR npx entry for @plur-ai/mcp in the exact argv PLUR writes (npx [-y|--yes] <spec>, cmd.exe /c npx -y <spec>,
+      /bin/sh -lc 'exec npx -y <spec>'), untagged, @latest or pinned to a version older than or equal to the running
+      CLI, is moved to the installed shim or this CLI's pin; a newer pin, a fork, a tag, a range or any other entry is
+      never touched.
+    tests:
+      - packages/cli/test/mcp-config-cursor.test.ts::re-pins an older PLUR pin and keeps a newer one
+      - packages/cli/test/mcp-config-cursor.test.ts::never claims a fork or sibling package
+      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::an older pin, no installed MCP → re-pinned to the running CLI"
+      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::an older pin, installed MCP → the shim"
+      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::a newer pin is the user's and stays, shim or not"
+      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::a fork, a tag, a range and a custom command stay"
+      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::a pinned entry with anything beyond PLUR's own argv stays"

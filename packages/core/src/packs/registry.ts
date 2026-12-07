@@ -1,3 +1,4 @@
+import { makeStoreDir } from '../store-access.js'
 import * as fs from 'fs'
 import yaml from 'js-yaml'
 import * as path from 'path'
@@ -13,7 +14,7 @@ export interface RegistryEntry {
   name: string
   /**
    * The install directory under the packs directory: what identifies the row.
-   * Absent on legacy rows; those are matched by `name` (`findRegistryRow`).
+   * Absent on legacy rows; those are matched by `name` (`findRegistryRowIndex`).
    */
   dir?: string
   installed_at: string
@@ -30,6 +31,8 @@ export interface RegistryEntry {
    * changes made before it. A reinstall writes a fresh row without it.
    */
   integrity_carried_from?: 'v1'
+  /** Installed with `allowInjection`: the read paths keep its instruction-like text (`guardPackRows`). */
+  injection_allowed?: true
   /**
   /**
    * Set on a legacy row (no `dir`) when a pack that could have owned it was
@@ -146,7 +149,7 @@ export function saveRegistry(packsDir: string, entries: RegistryEntry[]): void {
 export function withRegistryLock<T>(packsDir: string, fn: () => T): T {
   // The lock file must live next to the registry, and the directory may not
   // exist yet on a first install.
-  if (!fs.existsSync(packsDir)) fs.mkdirSync(packsDir, { recursive: true })
+  if (!fs.existsSync(packsDir)) makeStoreDir(packsDir)
   return withLock(registryPath(packsDir), fn)
 }
 

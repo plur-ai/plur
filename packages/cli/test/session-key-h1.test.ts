@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
-import { hookSessionKey, legacyHookSessionKeys } from '../src/lib/session-key.js'
+import { hookSessionKey, hookSessionKeys } from '../src/lib/session-key.js'
 
 /**
  * Owner decision H1 = "payload" (docs/audits/2026-09-29-formal-decisions.yaml):
@@ -40,12 +40,15 @@ describe('hookSessionKey (H1: payload first, one helper)', () => {
     expect(hookSessionKey('a'.repeat(100))).toHaveLength(64)
   })
 
-  it('legacy keys include #1228 forms: the sid- prefix and the env-first stripped key', () => {
+  it('two long ids with the same start keep their own key', () => {
+    expect(hookSessionKey('a'.repeat(100))).not.toBe(hookSessionKey('a'.repeat(101)))
+  })
+
+  it('older names are looked under only when they derive from the payload id (#1446, #1490)', () => {
     process.env.CLAUDE_SESSION_ID = 'env:id'
-    const legacy = legacyHookSessionKeys('pay:load')
-    expect(legacy).toContain('sid-pay_load') // #1228 hook-inject
-    expect(legacy).toContain('envid') // #1228 / main checkpoint + counter (env first, stripped)
-    expect(legacy).not.toContain(hookSessionKey('pay:load')) // the current key is not "legacy"
+    expect(hookSessionKeys('pay:load')).toEqual(['pay_load', 'sid-pay_load', 'payload'])
+    expect(hookSessionKeys('@@@')).toEqual(['___', 'sid-___'])
+    expect(hookSessionKeys()).toEqual(['env_id', 'envid'])
   })
 })
 

@@ -16,6 +16,10 @@ export type CounterKey =
   | 'blocks_unchanged'
   | 'engrams_rendered'
   | 'learn_captured'
+  /** The constraints did not fit `injectionBudget`: the model saw a notice instead. */
+  | 'constraints_withheld'
+  /** Recall ran without its embedding half. */
+  | 'degraded_refreshes'
   | 'errors_swallowed'
 
 const KEYS: readonly CounterKey[] = [
@@ -24,6 +28,8 @@ const KEYS: readonly CounterKey[] = [
   'blocks_unchanged',
   'engrams_rendered',
   'learn_captured',
+  'constraints_withheld',
+  'degraded_refreshes',
   'errors_swallowed',
 ]
 

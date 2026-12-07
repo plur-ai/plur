@@ -462,13 +462,13 @@ describe('plur login CLI (gated device flow + arg errors)', () => {
   it('exits 1 with error on unknown flag', async () => {
     const r = await runCli('login --bad-flag', cwd, home)
     expect(r.status).toBe(1)
-    expect(r.stdout).toMatch(/unknown flag/)
+    expect(r.stdout).toMatch(/Unrecognised flag/)
   })
 
   it('exits 1 with error when --timeout has no value', async () => {
     const r = await runCli('login https://plur.example.com --timeout', cwd, home)
     expect(r.status).toBe(1)
-    expect(r.stdout).toMatch(/--timeout requires a value/)
+    expect(r.stdout).toMatch(/--timeout needs a value/)
   })
 
   it('--help prints usage (global help intercepts) and exits 0, listing login --status', async () => {

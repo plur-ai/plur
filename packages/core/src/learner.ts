@@ -157,8 +157,10 @@ const CORRECTION_PATTERNS = [
   // yields no candidate. `isCorrection` accepts the no-comma phrasing too,
   // because it only decides yes/no; this pattern also decides what text to
   // store. The whole sentence is captured so the stored statement keeps both
-  // halves of the contrast.
-  { re: /(.+,\s+not\s+.+)/i, type: 'behavioral' as const, confidence: 0.8 },
+  // halves of the contrast. Tried from the start of a line only: a match from
+  // any later position is also one from there, and retrying from each took
+  // time that grew with the square of the length (#1619).
+  { re: /(^.+,\s+not\s+.+)/im, type: 'behavioral' as const, confidence: 0.8 },
 ]
 
 const IDENTITY_PATTERNS = [
@@ -177,6 +179,9 @@ const IDENTITY_PATTERNS = [
 // a sentence a careful one should handle.
 const ALL_PATTERN_GROUPS = [IDENTITY_PATTERNS, DECISION_PATTERNS, PREFERENCE_PATTERNS, CORRECTION_PATTERNS]
 
+/** A longer sentence is pasted text, not a learning. */
+const MAX_SENTENCE_CHARS = 2000
+
 /**
  * Split a message into sentences for per-sentence pattern matching.
  * Handles periods, question marks, exclamation marks, and newlines as delimiters.
@@ -185,7 +190,7 @@ function splitSentences(text: string): string[] {
   return text
     .split(/(?<=[.!?])\s+|\n+/)
     .map(s => s.trim())
-    .filter(s => s.length >= 10)
+    .filter(s => s.length >= 10 && s.length <= MAX_SENTENCE_CHARS)
 }
 
 /**

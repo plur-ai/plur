@@ -265,6 +265,29 @@ describe('more ways of setting a match aside (#1362)', () => {
   })
 })
 
+describe('a negation or verdict counts only in its own clause (#1411, #1412)', () => {
+  const S = 'use pnpm for installs'
+  it.each([
+    "Don't ignore: use pnpm for installs",
+    'Nothing to ignore; use pnpm for installs.',
+    'If not, use pnpm for installs.',
+    'I use pnpm for installs, which was replaced in the README too.',
+    'Use pnpm for installs; npm is no longer needed.',
+    'Use pnpm for installs. Npm is no longer required here.',
+  ])('%s stays positive', reply => {
+    expect(detectInjectionSignal(S, reply).signal).toBe('positive')
+  })
+  it.each([
+    'The old rule: do not use pnpm for installs.',
+    'Use pnpm for installs. That is no longer needed.',
+    'Use pnpm for installs. This rule is no longer required.',
+    'Use pnpm for installs, which is no longer true.',
+    '"Use pnpm for installs" is no longer needed.',
+  ])('%s stays negative', reply => {
+    expect(detectInjectionSignal(S, reply).signal).toBe('negative')
+  })
+})
+
 describe('stays linear on long replies (#1362)', () => {
   const MIB = 1024 * 1024
   const time = (fn: () => unknown): number => { const t = performance.now(); fn(); return performance.now() - t }

@@ -61,10 +61,10 @@ describe('injection hooks no-op in non-plur projects (#247)', () => {
     expect(result.status).toBe(0)
   })
 
-  it('hook-observe passes stdin through and writes no observations', () => {
+  it('hook-observe prints nothing and writes no observations', () => {
     const input = { session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' } }
     const result = runHook('hook-observe', input)
-    expect(result.stdout).toBe(JSON.stringify(input))
+    expect(result.stdout).toBe('')
     expect(result.status).toBe(0)
     expect(existsSync(join(dir, '.plur'))).toBe(false)
   })
@@ -83,7 +83,7 @@ describe('injection hooks no-op in non-plur projects (#247)', () => {
     addPlurConfig()
     const input = { session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' } }
     const result = runHook('hook-observe', input)
-    expect(result.stdout).toBe(JSON.stringify(input))
+    expect(result.stdout).toBe('')
     expect(existsSync(join(dir, '.plur', 'observations'))).toBe(true)
   })
 

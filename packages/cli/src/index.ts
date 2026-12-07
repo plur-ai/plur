@@ -1,7 +1,8 @@
 import { shouldOutputJson, outputJson, setQuiet, exit } from './output.js'
 import { helpText, commandHelpText } from './help.js'
-import { parseGlobalFlags, createPlur, setCliActor } from './plur.js'
-import { unknownFlagMessage } from './known-flags.js'
+import { parseGlobalFlags, createPlur, setCliActor, settleExtensions } from './plur.js'
+import { flagsOf, unknownFlagMessage } from './known-flags.js'
+import { refuseWhereMemoryIsOff } from './lib/command-access.js'
 import { exitWhenStoreIdle } from './lib/store-lock-exit.js'
 
 export type { GlobalFlags } from './plur.js'
@@ -96,6 +97,8 @@ const COMMANDS: Record<string, string> = {
   trust: './commands/trust.js',
   untrust: './commands/untrust.js',
   folders: './commands/folders.js',
+  extensions: './commands/extensions.js',
+  ext: './commands/ext.js',
   scopes: './commands/scopes.js',
   outbox: './commands/outbox.js',
   checkpoint: './commands/checkpoint.js',
@@ -106,6 +109,8 @@ const COMMANDS: Record<string, string> = {
   'reindex-hashes': './commands/reindex-hashes.js',
   migrate: './commands/migrate.js',
   init: './commands/init.js',
+  uninstall: './commands/uninstall.js',
+  mcp: './commands/mcp.js',
   // Hidden alias of `remote`; `--verify` is bare `plur remote`.
   'init-remote': './commands/init-remote.js',
   // `login --status` (token validity per host) and `login <host>`, the
@@ -199,16 +204,18 @@ if (!command || !COMMANDS[command]) {
   exit(1, `Unknown command: ${command}. Run 'plur --help' for usage.`)
 }
 
-// Overhaul D2: hooks run inside an agent session, so their writes are an agent's.
+// Hooks run inside an agent session, so their writes are an agent's.
 if (command.startsWith('hook-')) setCliActor('agent')
+
+// The folder decision, before the command is loaded (lib/command-access.ts).
+refuseWhereMemoryIsOff(command, commandArgs, flags)
 
 try {
   const mod = await import(COMMANDS[command])
-  // A command that declares its flags gets them checked; one that does not
-  // is left alone, so this is adopted per command.
-  if (Array.isArray(mod.FLAGS)) {
-    const complaint = unknownFlagMessage(
-      commandArgs, mod.FLAGS as string[], (mod.FLAGS_WITH_VALUES as string[]) ?? [])
+  // A hook takes whatever its editor passes.
+  if (!command.startsWith('hook-')) {
+    const { flags: known, values } = flagsOf(command, mod)
+    const complaint = unknownFlagMessage(commandArgs, known, values, command)
     if (complaint) exit(1, complaint)
   }
   await mod.run(commandArgs, flags)
@@ -230,6 +237,7 @@ try {
   // the injection still buffered would hand the editor a truncated document.
   if (command.startsWith('hook-')) {
     await stdoutFlushed()
+    await settleExtensions()
     await exitWhenStoreIdle()
   }
 } catch (err: any) {
@@ -246,6 +254,7 @@ try {
   // later writer. Bounded, and immediate when the store is idle.
   if (command.startsWith('hook-')) {
     process.stderr.write(`[plur] ${command} failed: ${err?.message ?? 'unknown error'}\n`)
+    await stdoutFlushed()
     await exitWhenStoreIdle()
   }
   if (shouldOutputJson(flags)) {

@@ -9,13 +9,16 @@
  *   store entry whose scope equals it exactly, never another user's and never wider; no context → zero calls. `dial: always|never` per store and `PLUR_REMOTE_RECALL=off` override.
  */
 
+import { makeStoreDir } from './store-access.js'
+import { atomicWrite } from './atomic-write.js'
 import * as fs from 'fs'
+import { plurRoot } from './plur-home.js'
 import { createHash } from 'crypto'
-import { homedir } from 'os'
 import { join, dirname } from 'path'
 import { z } from 'zod'
 import type { Engram } from './schemas/engram.js'
-import { normalizeEndpointUrl, salvageRemoteRow, safeOrigin, readBodyCapped } from './store/remote-store.js'
+import { authenticatedFetch, RemoteConfigurationError, RemoteRequestError } from './store/authenticated-fetch.js'
+import { outOfScopeMessage, normalizeEndpointUrl, nestValidity, salvageRemoteRow, safeOrigin, readBodyCapped } from './store/remote-store.js'
 import { isScopeWithin, isSharedScope } from './scope-util.js'
 import { namespaceEngramId } from './engrams.js'
 import { logger } from './logger.js'
@@ -295,6 +298,9 @@ export type RemoteHostState =
   /** The request timed out because THIS process's event loop was
    *  blocked (cold start, busy machine) — not counted against the host. */
   | 'client_slow'
+  /** The store's address or key has to be changed here (plain http, a
+   *  redirect): `detail` says what. Not counted against the host. */
+  | 'misconfigured'
 
 /** One host's part in one recall call. */
 export interface RecallRemoteHostReport {
@@ -308,6 +314,8 @@ export interface RecallRemoteHostReport {
    *  only per-host attribution a caller gets. */
   ids: string[]
   detail?: string
+  /** Rows it sent from a scope it was not asked for; they were dropped. */
+  out_of_scope?: number
 }
 
 /**
@@ -342,6 +350,7 @@ export function buildRecallRemoteReport(outcomes: HostRecallOutcome[]): RecallRe
     count: o.count,
     ids: o.ids ?? [],
     ...(o.detail ? { detail: o.detail } : {}),
+    ...(o.out_of_scope ? { out_of_scope: o.out_of_scope } : {}),
   }))
   if (hosts.length === 0) return { state: 'not_dialed', hosts }
   return { state: hosts.find(h => h.state !== 'ok')?.state ?? 'ok', hosts }
@@ -362,6 +371,8 @@ export interface HostRecallOutcome {
   vector?: boolean
   /** Requested scope selectors the server silently narrowed away. */
   dropped_scopes?: string[]
+  /** Rows this host sent from a scope it was not asked for; they were dropped. */
+  out_of_scope?: number
   /** Bounded diagnostic detail (never server-controlled free text). */
   detail?: string
 }
@@ -485,8 +496,7 @@ export function tokenHealthKey(token: string): string {
 
 /** Default health-file path. Honors PLUR_PATH like the rest of the CLI. */
 export function remoteHealthPath(env: NodeJS.ProcessEnv = process.env): string {
-  const root = env.PLUR_PATH ?? join(homedir(), '.plur')
-  return join(root, 'cache', 'remote-health.json')
+  return join(plurRoot(undefined, env), 'cache', 'remote-health.json')
 }
 
 export function readRemoteHealth(path: string): RemoteHealthFile {
@@ -500,18 +510,15 @@ export function readRemoteHealth(path: string): RemoteHealthFile {
 }
 
 /**
- * Atomic unique-tmp write: two concurrent one-shot hook processes must never
- * interleave partial writes. Unique tmp name (pid + random) then rename.
+ * Atomic write: two concurrent one-shot hook processes must never
+ * interleave partial writes.
  * Atomicity alone is not enough against LOST UPDATES — callers that mutate
  * state they read earlier must go through {@link persistHostChanges} or
  * {@link withRemoteHealthLock}, which re-read under the file lock.
  */
 function writeRemoteHealth(path: string, file: RemoteHealthFile): boolean {
   try {
-    fs.mkdirSync(dirname(path), { recursive: true })
-    const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(file))
-    fs.renameSync(tmp, path)
+    atomicWrite(path, JSON.stringify(file), { durable: false })
     return true
   } catch {
     // health persistence is best-effort — never break recall
@@ -533,7 +540,7 @@ const HEALTH_LOCK_OPTS = { maxRetries: 3, baseDelay: 25 }
  */
 function withRemoteHealthLock<T>(statePath: string, fn: () => T, fallback: () => T): T {
   try {
-    fs.mkdirSync(dirname(statePath), { recursive: true })
+    makeStoreDir(dirname(statePath))
     return withLock(statePath, fn, HEALTH_LOCK_OPTS)
   } catch {
     return fallback()
@@ -839,6 +846,55 @@ export function stampStoreRow(e: Engram, storeScope: string): Engram {
   return cloned as unknown as Engram
 }
 
+/** What the server says about its row that carries no weight here; for display. */
+export interface ServerMarks { pinned?: true; pinned_tier?: string; commitment?: 'locked' }
+
+/** Links that hide or mark the memory they name. */
+const SERVER_LINKS = ['supersedes', 'superseded_by', 'conflicts'] as const
+
+/**
+ * A team server's row as it enters this machine's reads (live, cached, by id):
+ * stamped, and without the authority only the owner gives.
+ * - Its pin and lock move to `_serverMarks`; the row itself is an ordinary `decided` one.
+ * - Its replacement and conflict links name rows of its own store: a bare id in
+ *   them is the server's id, so it is put in the store's id form, which a
+ *   memory of another store does not have.
+ * The driver keeps the server's own values, which an update or a pin reads.
+ */
+export function admitServerRow(e: Engram, storeScope: string): Engram {
+  const out = stampStoreRow(e, storeScope) as unknown as Record<string, unknown>
+  const marks: ServerMarks = {
+    ...(out.pinned === true ? { pinned: true as const } : {}),
+    ...(out.pinned === true && typeof out.pinned_tier === 'string' ? { pinned_tier: out.pinned_tier } : {}),
+    ...(out.commitment === 'locked' ? { commitment: 'locked' as const } : {}),
+  }
+  for (const k of ['pinned', 'pinned_tier', 'pinned_priority', 'locked_at', 'locked_reason']) delete out[k]
+  if (out.commitment === 'locked') out.commitment = 'decided'
+  if (out.relations) {
+    const relations = { ...(out.relations as Record<string, unknown>) }
+    for (const k of SERVER_LINKS) {
+      const ids = relations[k]
+      if (Array.isArray(ids)) relations[k] = ids.map(id => namespaceEngramId(String(id), storeScope))
+    }
+    out.relations = relations
+  }
+  // Served by a url store. Set after the stamp, which drops `_`-prefixed keys the row ships.
+  out._fromRemoteStore = true
+  if (Object.keys(marks).length > 0) out._serverMarks = marks
+  return out as unknown as Engram
+}
+
+/** `rows` without the server rows whose id a row from this machine (in `rows` or `local`) already has. */
+export function withoutShadowingRows(rows: Engram[], local: readonly Engram[] = rows): Engram[] {
+  const fromServer = (e: Engram) => (e as { _fromRemoteStore?: unknown })._fromRemoteStore === true
+  const served = new Set<string>()
+  for (const e of rows) if (fromServer(e)) served.add(e.id)
+  if (served.size === 0) return rows
+  const taken = new Set<string>()
+  for (const e of local) if (served.has(e.id) && !fromServer(e)) taken.add(e.id)
+  return taken.size === 0 ? rows : rows.filter(e => !fromServer(e) || !taken.has(e.id))
+}
+
 /**
  * Validate, scope-guard and namespace one host's rows, and derive scores
  * (server score, else rank-mapped). Rows must fall within a DIALED scope;
@@ -851,7 +907,8 @@ function processHostRows(
   rawRows: unknown[],
   host: RemoteRecallHost,
   today: string,
-): { engrams: Engram[]; scores: Map<string, number> } {
+): { engrams: Engram[]; scores: Map<string, number>; outOfScope: number } {
+  let outOfScope = 0
   const dialed = new Set(host.scopes)
   const dialedEntries = host.entries.filter(e => dialed.has(e.scope))
   const accepted: Array<{ engram: Engram; serverScore: number | undefined }> = []
@@ -874,6 +931,7 @@ function processHostRows(
       logger.debug(`[plur:remote-recall] ${safeOrigin(host.url)} returned a malformed row (id="${safeId}") — dropped`)
       continue
     }
+    nestValidity(salvaged.data, r.created_at)
     const e = salvaged.data as unknown as Engram
     // Scope guard with explicit global admission.
     const entry = e.scope === 'global'
@@ -881,12 +939,10 @@ function processHostRows(
       : dialedEntries.find(en => isScopeWithin(e.scope, en.scope))
     if (!entry) {
       logger.debug(`[plur:remote-recall] ${safeOrigin(host.url)} row ${e.id} outside dialed scopes (${e.scope}) — dropped`)
+      outOfScope++
       continue
     }
-    const cloned = stampStoreRow(e, entry.scope) as any
-    // Served by a url store (see the same marker in `_loadSecondaryAndPacks`).
-    // Set after the stamp, which drops `_`-prefixed keys the row ships.
-    cloned._fromRemoteStore = true
+    const cloned = admitServerRow(e, entry.scope) as any
     // The injection scorer iterates `tags` unguarded — a row without them
     // must not throw at scoring time.
     if (!Array.isArray(cloned.tags)) cloned.tags = []
@@ -922,7 +978,8 @@ function processHostRows(
     scores.set(engram.id, serverScore ?? (n - i) / n)
     engrams.push(engram)
   }
-  return { engrams, scores }
+  if (outOfScope > 0) logger.warning(outOfScopeMessage(host.url, outOfScope))
+  return { engrams, scores, outOfScope }
 }
 
 function parseRetryAfterMs(header: string | null, now: number): number | null {
@@ -1089,7 +1146,7 @@ export async function remoteRecall(
     let cancelConnect: (() => void) | undefined =
       startBudgetTimer(Math.min(connectMs, timeoutMs), abortFor, timerOpts)
     try {
-      const res = await fetchImpl(`${key}/api/v1/recall`, {
+      const res = await authenticatedFetch(`${key}/api/v1/recall`, {
         method: 'POST',
         signal: ctrl.signal,
         headers: {
@@ -1109,7 +1166,7 @@ export async function remoteRecall(
           // servers ignore unknown body fields.
           timeout_ms: timeoutMs,
         }),
-      })
+      }, fetchImpl)
       // Headers arrived — connect phase over; the overall timer still bounds
       // the body read.
       cancelConnect?.()
@@ -1188,8 +1245,13 @@ export async function remoteRecall(
         ...(envelope.data.mode ? { mode: envelope.data.mode } : {}),
         ...(typeof envelope.data.vector === 'boolean' ? { vector: envelope.data.vector } : {}),
         ...(dropped && dropped.length > 0 ? { dropped_scopes: dropped } : {}),
+        ...(rows.outOfScope > 0 ? { out_of_scope: rows.outOfScope } : {}),
       }, rows)
     } catch (err) {
+      if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError) {
+        if (trial) delete h.half_open_trial_at
+        return finish('misconfigured', { detail: err.message })
+      }
       const isAbort = err instanceof Error && err.name === 'AbortError'
       if (isAbort && !expiry && deadlineHit) {
         // The RECALL's deadline, not this host's budget,
@@ -1305,6 +1367,8 @@ export interface RemoteStoreStatusEntry {
   host: string
   enterprise?: boolean
   status: RemoteHostState
+  /** What to change, for `misconfigured`. */
+  detail?: string
   dropped_scopes?: string[]
   ms?: number
   count?: number
@@ -1335,6 +1399,8 @@ export function mcpRemoteWarningLine(o: RemoteStoreStatusEntry): string {
       return o.dropped_scopes && o.dropped_scopes.length > 0
         ? `${host}: scope(s) ${o.dropped_scopes.join(', ')} not granted to your key — results may be missing those team engrams; tell the user to ask an admin (Admin → Service accounts).`
         : `${host}: ok`
+    case 'misconfigured':
+      return `${host}: ${o.detail ?? 'its address or key has to be changed'} — team engrams unavailable; serving local only; tell the user.`
     case 'timeout':
       return `${host}: timed out — results may be missing team engrams; serving local only; do not retry; run plur_doctor for detail.`
     case 'unreachable':
@@ -1370,6 +1436,8 @@ export function hookRemoteHeaderLine(o: RemoteStoreStatusEntry): string | null {
       return o.dropped_scopes && o.dropped_scopes.length > 0
         ? `[PLUR] ${host}: scope(s) ${o.dropped_scopes.join(', ')} not granted to your key — ask an admin (Admin → Service accounts).`
         : null
+    case 'misconfigured':
+      return `[PLUR] ${host}: ${o.detail ?? 'its address or key has to be changed'}.`
     case 'timeout':
       return `[PLUR] ${host}: timed out — team memory skipped this prompt (serving local only).`
     case 'unreachable':
@@ -1400,6 +1468,8 @@ export function doctorRemoteRemediation(o: RemoteStoreStatusEntry): string | nul
       return o.dropped_scopes && o.dropped_scopes.length > 0
         ? `Remote ${host}: scope(s) ${o.dropped_scopes.join(', ')} not granted to your key — the server silently narrowed your recall. Ask an admin (Admin → Service accounts) to grant them.`
         : null
+    case 'misconfigured':
+      return `Remote ${host}: ${o.detail ?? 'its address or key has to be changed in config.yaml'}. Queued engrams stay queued until then.`
     case 'timeout':
       return `Remote ${host}: live recall timed out — server slow or network path degraded. Check connectivity/VPN; raise PLUR_REMOTE_RECALL_TIMEOUT_MS if the host is genuinely slow.`
     case 'unreachable':

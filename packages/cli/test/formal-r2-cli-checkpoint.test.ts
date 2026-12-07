@@ -53,7 +53,7 @@ describe('cli#6 checkpoint lifecycle (formal r2)', () => {
       started_at: new Date(now - (ageMin + 60) * 60000).toISOString(),
       last_checkpoint: new Date(now - ageMin * 60000).toISOString(),
       stop_count: 25,
-      cwd: '/work/proj',
+      cwd: home, // on: an orphan of any other folder is not captured
       observation_file: 'x.jsonl',
     }))
     return join(dir, `${key}.checkpoint.json`)

@@ -1,18 +1,19 @@
 import * as fs from 'fs'
 import yaml from 'js-yaml'
 import * as path from 'path'
-import { isTransientPackDir, loadEngrams, loadPack } from './engrams.js'
+import { isTransientPackDir, loadEngrams, loadPack, parseEngramEntry, type LoadedPack } from './engrams.js'
+import { withLock } from './file-lock.js'
 import { logger } from './logger.js'
 import { FLAT_ARCHIVE_DIRNAME, MAX_PACK_ENTRIES, MAX_PACK_FILE_BYTES, cleanupDownloadedPack, downloadAndExtractPack, isPackUrl } from './packs/download.js'
 import { INTEGRITY_V2_RE, type IntegrityCheck, computePackIntegrity, packIntegrityMatches, verifyPackIntegrity } from './packs/integrity.js'
-import { type PrivacyIssue, type PrivacyScanResult, scanPrivacy } from './packs/privacy.js'
+import { type PrivacyIssue, type PrivacyScanResult, privacyIssueFor, scanPrivacy } from './packs/privacy.js'
 import { type RegistryEntry, addToRegistry, findRegistryRowIndex, isAmbiguousLegacyRow, isDirNow, loadRegistry, onDiskEntryName, removeFromRegistry, setRegistrySource } from './packs/registry.js'
 import { fsyncTree, normalizeStagedPack } from './packs/staging.js'
 import type { LicenseSource } from './provenance.js'
 import { LICENSE_SOURCES } from './provenance.js'
 import type { Engram } from './schemas/engram.js'
 import type { PackManifest } from './schemas/pack.js'
-import { detectPromptInjection, detectSecrets, detectSensitive, truncateToScanLimit } from './secrets.js'
+import { detectPromptInjection, detectSecrets, detectSensitive, scanRecord, truncateToScanLimit } from './secrets.js'
 import { fsyncDir } from './atomic-write.js'
 export { FLAT_ARCHIVE_DIRNAME, MAX_PACK_ARCHIVE_BYTES, MAX_PACK_DOWNLOAD_BYTES, PACK_DOWNLOAD_TIMEOUT_MS, cleanupDownloadedPack, downloadAndExtractPack, isPackUrl } from './packs/download.js'
 export { type ExportOptions, type ExportResult, exportPack } from './packs/export.js'
@@ -149,6 +150,49 @@ function refuseSymlinks(packDir: string, op: string): void {
 }
 
 /**
+ * The parts of a pack's engrams.yaml that are not memories: an entry that did
+ * not load as one, and any top-level key beside the list. The file is copied
+ * into the store whole, so they are read with the same key-and-value walk as
+ * a memory (`scanRecord`) and reported against the file.
+ *
+ * "Did not load" is the loader's own rule (`parseEngramEntry`), applied again
+ * here, so this does not depend on what was loaded before it.
+ */
+function scanEngramsFileRemainder(text: string): PrivacyIssue[] {
+  const issues: PrivacyIssue[] = []
+  const report = (record: object, prefix: string): void => {
+    for (const finding of scanRecord(record)) {
+      const issue = privacyIssueFor('engrams.yaml', { ...finding, path: prefix + finding.path })
+      // What the file scan reports for every other file: credentials,
+      // sensitive content and instruction-override text. Personal data is the
+      // memory scan's business.
+      if (!issue || (issue.type !== 'secret' && issue.type !== 'prompt_injection')) continue
+      issues.push({ ...issue, detail: `in engrams.yaml — ${issue.detail}` })
+    }
+  }
+  let raw: unknown
+  try {
+    raw = yaml.load(text)
+  } catch (err) {
+    // `loadPack` throws on such a file before this runs. Reported all the
+    // same, so that this scan on its own does not pass what it could not read.
+    return [{ engram_id: 'engrams.yaml', type: 'unscannable', unscannable_reason: 'read_error', detail: `engrams.yaml could not be read: ${(err as Error).message}` }]
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return issues
+  const list = (raw as { engrams?: unknown }).engrams
+  if (Array.isArray(list)) {
+    list.forEach((entry, i) => {
+      if (parseEngramEntry(entry) !== null) return
+      const record = entry !== null && typeof entry === 'object' ? entry : { value: entry }
+      report(record as object, `entry ${i + 1} (did not load as a memory): `)
+    })
+  }
+  const { engrams: _memories, ...beside } = raw as Record<string, unknown>
+  if (Object.keys(beside).length > 0) report(beside, '')
+  return issues
+}
+
+/**
  * Scan every text file the pack ships for secrets and instruction-override text.
  *
  * `SKILL.md` and other files are not inert: they are loaded and covered by the
@@ -165,8 +209,8 @@ function scanPackFiles(packDir: string): PrivacyIssue[] {
   // store unread. A pack is an archive from a stranger, and the recipient's
   // assistant may read any of it.
   //
-  // engrams.yaml is skipped here because scanPrivacy already reads it as
-  // structured data, which catches more than scanning its raw text would.
+  // The memories in engrams.yaml are read by scanPrivacy, as records. What is
+  // left of that file is read here, the same way (`scanEngramsFileRemainder`).
   const walked = walkPack(packDir)
   // Anything the scan could not read is REPORTED, never silently skipped. A
   // skipped file is a place to hide things; a flagged one blocks the install
@@ -187,7 +231,6 @@ function scanPackFiles(packDir: string): PrivacyIssue[] {
 
   for (const file of walked.files.sort()) {
     const label = path.relative(packDir, file)
-    if (label === 'engrams.yaml') continue
     let text: string
     try {
       const stat = fs.lstatSync(file)
@@ -198,6 +241,10 @@ function scanPackFiles(packDir: string): PrivacyIssue[] {
       text = fs.readFileSync(file, 'utf8')
     } catch (err) {
       issues.push({ engram_id: label, type: 'unscannable', unscannable_reason: 'read_error', detail: `${label} could not be read: ${(err as Error).message}` })
+      continue
+    }
+    if (label === 'engrams.yaml') {
+      issues.push(...scanEngramsFileRemainder(text))
       continue
     }
     // Binary-ish content: the infra heuristics (dotted numbers, host-like
@@ -449,7 +496,12 @@ export function readPackProvenance(
   if (view.record_count > 0 && view.attributed_count === 0) {
     view.notes.push('No engram names anybody answerable for it. The records say where things came from but not who put them there.')
   }
-  const defaulted = view.licences.filter(l => !l.chosen)
+  const inherited = view.licences.filter(l => !l.chosen && l.sources.includes('inheritedFromPack'))
+  if (inherited.length) {
+    view.notes.push(`Licence "${inherited[0].name}" was granted by whoever assembled the pack, for the pack as a whole. It was not chosen for each memory.`)
+  }
+  // Nobody chose it: the schema's default, or a record that says only "default".
+  const defaulted = view.licences.filter(l => !l.chosen && (l.sources.length === 0 || l.sources.includes('schemaDefault')))
   if (defaulted.length) {
     view.notes.push(
       `Licence "${defaulted[0].name}" was never chosen by the pack's author — it is the value engrams get when nobody sets one. `
@@ -484,8 +536,8 @@ function assertLooksLikeAPack(source: string): void {
 
 /**
  * The ids of engrams whose shipped `engrams.yaml` says `visibility: private`
- * in so many words. Read from the raw document, because the parsed engram
- * cannot tell a declared value from the default the schema filled in.
+ * in so many words. Read from the raw document, so the answer is what the
+ * producer shipped and does not depend on how the loader fills or drops fields.
  *
  * Defensive on every axis: the file was already size-capped and refused as a
  * link by the caller, the YAML load is js-yaml's safe default, and nothing but
@@ -519,9 +571,10 @@ function _previewPackDir(source: string): PreviewResult {
   const pack = loadPack(source)
   const security = scanPrivacy(pack.engrams)
   // A private engram the producer DECLARED is not the same finding as one the
-  // consumer's default assigned. `visibility` defaults to `private` (§4.4), so
-  // a hand-written pack that says nothing about visibility loads as private
-  // here: that is this side's conservative assignment, and it means only that
+  // consumer's default assigned. An absent `visibility` reads as `private`
+  // (§4.4, `effectiveVisibility`), so a hand-written pack that says nothing
+  // about visibility is held as private here: that is this side's
+  // conservative reading, and it means only that
   // the engram will not be re-exported. `visibility: private` written INTO the
   // shipped file is the producer's own record that the engram was not cleared
   // to leave, shipped anyway; §5.6.1 step 2 refuses that, and the scan marks
@@ -749,6 +802,13 @@ export interface InstallOptions {
    * exactly the case somebody should have to look at before proceeding.
    */
   allowModified?: boolean
+  /**
+   * Refuse a pack that ships no integrity file, unless `allowModified` is set:
+   * without one nothing says whether it changed after it was made. The CLI,
+   * the MCP server and the Claw plugin set it; a program calling the engine
+   * decides for itself.
+   */
+  requireIntegrity?: boolean
 }
 
 function _installPackDir(
@@ -831,6 +891,14 @@ function _installPackDir(
     throw new Error(
       `Pack contains prompt-injection / instruction-override text — install blocked:\n${details}\n` +
       `Re-run with allowInjection if this is intentional (e.g. a security-knowledge pack).`,
+    )
+  }
+
+  if (preview.integrity.status === 'absent' && opts.requireIntegrity && !opts.allowModified) {
+    throw new Error(
+      `This pack ships no integrity file, so nothing shows whether it was changed after it was made. Not installed.\n`
+      + `Ask its author to export it with PLUR (plur packs export writes the file), or, if you know where it comes from, `
+      + `run: plur packs install <source> --force`,
     )
   }
 
@@ -955,24 +1023,6 @@ function _installPackDir(
   // put back rather than leaving nothing there.
   const displaced = `${destDir}.replacing-${process.pid}-${Date.now()}`
   let movedAside = false
-  try {
-    if (fs.existsSync(destDir)) {
-      fs.renameSync(destDir, displaced)
-      movedAside = true
-    }
-    fs.renameSync(staging, destDir)
-  } catch (err) {
-    if (movedAside && !fs.existsSync(destDir)) {
-      try { fs.renameSync(displaced, destDir) } catch { /* best-effort restore */ }
-    }
-    fs.rmSync(staging, { recursive: true, force: true })
-    throw err
-  }
-  // The renames themselves are metadata operations on the PARENT directory;
-  // without this the swap can be lost even though the contents were flushed.
-  try { fsyncDir(path.dirname(destDir)) } catch { /* best-effort, as elsewhere */ }
-  fs.rmSync(displaced, { recursive: true, force: true })
-
   const registryEntry: RegistryEntry & { dir: string } = {
     name: preview.manifest.name,
     dir: path.basename(destDir),
@@ -981,8 +1031,33 @@ function _installPackDir(
     integrity,
     version: preview.manifest.version,
     creator: preview.manifest.creator,
+    ...(opts.allowInjection && injectionIssues.length > 0 ? { injection_allowed: true as const } : {}),
   }
-  addToRegistry(packsDir, registryEntry)
+  // The folder's lock: a sync replaces pack files under it too. Held until the
+  // new install is recorded: when that fails, the previous one is put back.
+  withLock(packsDir, () => {
+    let swapped = false
+    try {
+      if (fs.existsSync(destDir)) {
+        fs.renameSync(destDir, displaced)
+        movedAside = true
+      }
+      fs.renameSync(staging, destDir)
+      swapped = true
+      // The renames themselves are metadata operations on the PARENT directory;
+      // without this the swap can be lost even though the contents were flushed.
+      try { fsyncDir(path.dirname(destDir)) } catch { /* best-effort, as elsewhere */ }
+      addToRegistry(packsDir, registryEntry)
+    } catch (err) {
+      try {
+        if (swapped) fs.rmSync(destDir, { recursive: true, force: true })
+        if (movedAside) fs.renameSync(displaced, destDir)
+      } catch { /* best-effort restore */ }
+      fs.rmSync(staging, { recursive: true, force: true })
+      throw err
+    }
+  })
+  fs.rmSync(displaced, { recursive: true, force: true })
 
   // One authoritative installation: the copies found above are removed with
   // their registry rows, each moved aside first so a reader never loads a
@@ -993,7 +1068,7 @@ function _installPackDir(
     const live = path.join(packsDir, dir)
     const aside = `${live}.replacing-${process.pid}-${Date.now()}`
     try {
-      fs.renameSync(live, aside)
+      withLock(packsDir, () => fs.renameSync(live, aside))
       removeFromRegistry(packsDir, dir, manifestName)
       fs.rmSync(aside, { recursive: true, force: true })
       superseded.push(dir)
@@ -1226,18 +1301,34 @@ export function uninstallPack(packsDir: string, name: string): UninstallResult {
   removeFromRegistry(packsDir, path.basename(packDir), manifestName ?? path.basename(packDir))
 
   // Remove recursively
-  fs.rmSync(packDir, { recursive: true, force: true })
+  withLock(packsDir, () => fs.rmSync(packDir, { recursive: true, force: true }))
 
   return { name, removed: true, engram_count: count }
 }
 
 // --- List ---
 
+/** What an installer has to know about every pack. Shown where packs are installed and listed. */
+export const PACK_TRUST_NOTE = 'Packs are not signed: the creator, the licence and the integrity value are the pack\'s own claims, '
+  + 'and anyone can type a name. The scans at install catch accidents, not a determined sender.'
+
+/** The licence the memories state, else the one the manifest states; `mixed` when they differ. */
+function contentLicense(pack: LoadedPack): string {
+  const stated = new Set(pack.engrams.map(e => e.provenance?.license ?? pack.statedLicense ?? 'not stated'))
+  if (stated.size > 1) return 'mixed'
+  return [...stated][0] ?? pack.statedLicense ?? 'not stated'
+}
+
 export interface PackInfo {
   name: string
   path: string
   engram_count: number
+  /** `license` in here is the same as {@link PackInfo.license}, not the schema's default. */
   manifest?: PackManifest
+  /** From the contents: one licence, `mixed`, or `not stated`. The pack's own claim. */
+  license?: string
+  /** Nothing proves who made a pack; `integrity_ok` says only that it did not change since the install. */
+  authenticity: 'unsigned'
   integrity?: string
   installed_at?: string
   source?: string
@@ -1304,6 +1395,7 @@ export function listPacks(packsDir: string): PackInfo[] {
       const matched = rowFor(entry, pack.manifest.name)
       const registryAmbiguous = ambiguous(entry, pack.manifest.name, matched)
       const reg = registryAmbiguous ? undefined : matched
+      const license = contentLicense(pack)
       // Compared in the version the registry recorded: a v1 row still
       // verifies as it did (§5.5). The reported value is always v2, the
       // current form.
@@ -1312,7 +1404,9 @@ export function listPacks(packsDir: string): PackInfo[] {
         name: pack.manifest.name,
         path: packDir,
         engram_count: pack.engrams.length,
-        manifest: pack.manifest,
+        manifest: { ...pack.manifest, license },
+        license,
+        authenticity: 'unsigned',
         integrity: computePackIntegrity(packDir),
         installed_at: reg?.installed_at,
         source: reg?.source,
@@ -1343,6 +1437,7 @@ export function listPacks(packsDir: string): PackInfo[] {
         name: entry,
         path: packDir,
         engram_count: count,
+        authenticity: 'unsigned',
         installed_at: reg?.installed_at,
         source: reg?.source,
         // No manifest loaded means no hash was computed, so the integrity

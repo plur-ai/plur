@@ -28,6 +28,8 @@ export const SQLITE_MIN_ENGRAMS = 5_000
  * @deprecated PGLite is opt-in only and this constant selects nothing. Kept
  * exported so an external caller referencing it still compiles;
  * `resolveBackendTier` does not read it.
+ *
+ * @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26.
  */
 export const PGLITE_MIN_ENGRAMS = 5_000
 

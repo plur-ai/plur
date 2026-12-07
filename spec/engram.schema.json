@@ -52,8 +52,7 @@
         "public",
         "template"
       ],
-      "default": "private",
-      "description": "Sharing posture. 'private' engrams MUST NOT be exported in packs."
+      "description": "Sharing posture. Absent means private. 'private' engrams, and engrams with no visibility, MUST NOT be exported in packs."
     },
     "created_at": {
       "type": "string",
@@ -440,6 +439,38 @@
       "additionalProperties": false,
       "description": "Who is answerable for this engram. All fields optional; omit rather than guess."
     },
+    "readers": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "author",
+            "named",
+            "scope"
+          ]
+        },
+        "principals": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false,
+      "description": "Who may read this engram inside its scope: its author, named principals and roles, or everyone in the scope. Absent means everyone in the scope. A reader that cannot interpret the value MUST NOT serve the engram. On a local store this is a filter, not access control."
+    },
     "claim_class": {
       "type": "string",
       "enum": [
@@ -466,6 +497,24 @@
         "neutral": {
           "type": "integer",
           "default": 0
+        },
+        "auto": {
+          "type": "object",
+          "properties": {
+            "positive": {
+              "type": "integer",
+              "default": 0
+            },
+            "negative": {
+              "type": "integer",
+              "default": 0
+            },
+            "neutral": {
+              "type": "integer",
+              "default": 0
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false,

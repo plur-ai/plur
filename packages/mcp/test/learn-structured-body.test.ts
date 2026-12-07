@@ -10,7 +10,7 @@ import { getToolDefinitions } from '../src/tools.js'
  * `structured_data: { body, kind, outcome }` — validates it in core, stores
  * it, and the body is found by recall.
  */
-describe('plur_learn structured_data (W10)', () => {
+describe('plur_learn structured_data', () => {
   let dir: string
   const tools = getToolDefinitions('full')
   const learnTool = tools.find(t => t.name === 'plur_learn')!

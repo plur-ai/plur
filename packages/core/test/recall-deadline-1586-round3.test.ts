@@ -46,7 +46,7 @@ async function seededPlur(): Promise<Plur> {
   return plur
 }
 
-describe('R1 — a late semantic leg keeps the keyword results', () => {
+describe('a late semantic leg keeps the keyword results', () => {
   it('a stalled embedder with a 200 ms deadline: the keyword hit is returned, marked degraded and incomplete', async () => {
     const plur = await seededPlur()
     setEmbeddingsEnabled(true)
@@ -68,7 +68,7 @@ describe('R1 — a late semantic leg keeps the keyword results', () => {
   }, 15_000)
 })
 
-describe('R2 — a host\'s earlier success does not overwrite a newer failure', () => {
+describe('a host\'s earlier success does not overwrite a newer failure', () => {
   it('two hosts: A answers ok, A\'s breaker opens while B is pending, A\'s success is not forced over it', async () => {
     const statePath = join(tmp('plur-1587-health-'), 'remote-health.json')
     const A = 'https://a-host.example'

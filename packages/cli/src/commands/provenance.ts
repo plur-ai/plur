@@ -57,9 +57,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     // remote:false: the engram whose provenance we can show is one in our own
     // store, so the phrase is not sent to every configured host — and a remote
     // top hit would only fail `provenanceFor` below.
-    const matches = await plur.recall(query, { limit: 25, remote: false })
+    const matches = await plur.recall(query, { limit: 25, remote: false, include_replaced: true })
     if (!matches.length) {
-      fail(`Nothing matched "${query}". Try different words, or pass an exact id.`, { query })
+      fail(`Nothing matched "${clip(query, 200)}". Try different words, or pass an exact id.`, { query: clip(query, 200) })
     }
     id = matches[0].id
     matchCount = matches.length
@@ -70,14 +70,16 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   const record = await plur.provenanceFor(id, { mode: 'portable' })
   if (!record) {
-    fail(`No engram with id ${id}.`, { engram_id: id })
+    const held = (await plur.quarantinedEngrams()).find(q => q.id === id)
+    if (held) fail(`${id} is quarantined: its record in ${held.file} is not valid (${held.reason}). It is kept in the file and not read.`, { engram_id: id, quarantined: held.reason })
+    fail(`No engram with id ${clip(id, 200)}.`, { engram_id: clip(id, 200) })
   }
 
   const summary = summariseProvenance(record as any)
   const saved = write ? await plur.writeProvenance(id) : undefined
   // The story of this memory: the sessions that saved it, and what its
   // history records since. Ids and event names only.
-  const engram = await plur.getById(id)
+  const engram = await plur.rowForChange(id)
   const sessions = [...new Set(((engram as { sources?: Array<{ session_id?: unknown }> } | null)?.sources ?? [])
     .map(s => s?.session_id).filter((s): s is string => typeof s === 'string' && s.length > 0))]
   let history: Array<{ event: string; at: string }> = []

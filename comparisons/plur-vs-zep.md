@@ -30,7 +30,7 @@ you want an open, owned engram format, local-first operation, and one memory sha
 ## Install PLUR
 
 ```
-npx @plur-ai/mcp init      # Claude Code / Cursor / Windsurf (any MCP client)
+npx @plur-ai/plur init     # Claude Code / Cursor / Windsurf (any MCP client)
 openclaw plugins install @plur-ai/claw && openclaw gateway --force   # OpenClaw
 pip install plur-hermes    # Hermes Agent (Python)
 ```

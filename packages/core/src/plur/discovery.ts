@@ -1,7 +1,4 @@
-import * as fs from 'fs'
-import yaml from 'js-yaml'
-import { writeConfigFile } from '../config-file.js'
-import { loadConfig } from '../config.js'
+import { configFileStamp, readConfig, readConfigDocument, updateConfigFile } from '../config.js'
 import { DISCOVERY_FUTURE_SKEW_MS, DISCOVERY_MAX_AGE_MS } from '../git-origin.js'
 import { Plur } from '../index.js'
 import { decodeJwtExpiry, decodeJwtPayload } from '../jwt.js'
@@ -15,8 +12,11 @@ import { isSharedScope } from '../scope-util.js'
 import { acceptDiscoveredScopes } from '../server-discovery.js'
 import { isSafeScopeName, safeOrigin, withCompatScope } from '../store-expand.js'
 import type { MeResponse } from '../store/remote-store.js'
+import { classifyRemoteFailure, isAuthFailure } from '../remote-failure.js'
 import { normalizeEndpointUrl, RemoteHttpError, RemoteStore, tokenEnvUnsetMessage } from '../store/remote-store.js'
-import { withLock } from '../file-lock.js'
+import { checkOwnerTerminal } from '../owner-gate.js'
+import { acceptedClaims, heldClaims, mountWaiting, splitGranted, withAccepted, type HeldServerClaims } from '../server-claims.js'
+import { RemoteConfigurationError, RemoteRequestError } from '../store/authenticated-fetch.js'
 import { checkStoreWrite, StoreWriteConflictError, type StoreWriteAuthority } from '../store-additions.js'
 import { type PinActor, PinDeniedError } from '../pin-policy.js'
 import { DISCOVERY_SNAPSHOT_KEYS, discoveryChanged, isEnterpriseServerEntry, isPlainObject, outboxEntryKeys, sanitizeForbidCategories, scopesServedElsewhere, serverCredential, stableJson, stringList } from './helpers.js'
@@ -108,7 +108,7 @@ export interface DiscoveryMethods {
   /**
    * Refresh server entries (`scopes` + `enterprise`) from `GET /api/v1/me` into config.yaml,
    * in parallel. {@link acceptDiscoveredScopes} decides: a failed or degraded answer never
-   * replaces a non-empty cache. Never writes `enterprise`/`pinned_scopes`; `scope_settings`
+   * replaces a non-empty cache. Never writes `pinned_scopes`, and of `enterprise` only `accepted` (server-claims.ts); `scope_settings`
    * only via {@link persistScopeMetadata}. Timestamp-only changes are written at most daily;
    * raw read-modify-write under the config lock, keeping unknown keys.
    */
@@ -116,6 +116,13 @@ export interface DiscoveryMethods {
   _serverDiscoveryEndpoints(): Map<string, { url: string; status?: string; checked_at?: string }>
 
   refreshServerScopes(opts?: { url?: string; timeoutMs?: number; onConfigWrite?: (before: string | null, after: string) => void }): Promise<ServerDiscoveryOutcome[]>
+
+  /** What team servers claim beyond what the owner accepted at sign-in (server-claims.ts). Reads config.yaml only.
+   *  `scopes` is filled only where unscoped saves may be routed to a shared scope at all. */
+  heldServerClaims(): HeldServerClaims[]
+
+  /** Accept exactly the claims the owner was shown. The caller runs the owner check (owner-gate.ts). */
+  acceptServerClaims(shown: readonly HeldServerClaims[]): void
 
   /** The raw `stores` array of config.yaml as on disk ([] when absent or unreadable). */
   /** @internal */
@@ -195,7 +202,7 @@ export interface DiscoveryMethods {
    * configured remote authorizes the scope. A new scope follows
    * {@link addStore}'s store-registration policy for `actor`.
    */
-  registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated' }>
+  registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated' }>
 
   /**
    * Dismiss a scope from the "authorized but unregistered" offer. It is
@@ -219,14 +226,17 @@ export interface DiscoveryMethods {
   /**
    * Persist `dismissed_scopes` to config.yaml, preserving every other top-level
    * key, then refresh the in-memory config + mtime. Mirrors {@link persistStores}:
-   * a transient read error on an EXISTING config aborts rather than truncating,
-   * and the read-modify-write runs under {@link withLock} so a concurrent
-   * config persist path can't be last-writer-wins'd away. Dedup is
-   * case-insensitive (first spelling wins) so case variants of one scope
-   * never accumulate.
+   * a config that exists but cannot be read aborts rather than truncating,
+   * and the read-modify-write runs under the config lock
+   * ({@link updateConfigFile}) so a concurrent config persist path can't be
+   * last-writer-wins'd away. Dedup is case-insensitive (first spelling wins)
+   * so case variants of one scope never accumulate.
    */
   /** @internal */
   persistDismissedScopes(list: string[]): void
+
+  /** @internal The dismissed list, changed from what is on disk now; `null` from `next` writes nothing. */
+  _updateDismissedScopes(next: (current: string[]) => string[] | null): void
 
   /**
    * Sync server scope metadata (covers/description/sensitivity) from /me into
@@ -239,6 +249,9 @@ export interface DiscoveryMethods {
    * (`serverSensitivityScopes`) so the writeback merge does not discard them.
    */
   persistScopeMetadata(discoveries: RemoteScopeDiscovery[], onConfigWrite?: (before: string | null, after: string) => void): void
+
+  /** Registered shared scopes whose server sends `covers` and whose entry here has none: an unscoped save cannot be matched to them (#1173). */
+  scopesMissingCovers(discoveries: RemoteScopeDiscovery[]): string[]
 
   /**
    * Set the session default scope used by learn/learnRouted when none is given.
@@ -321,7 +334,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     const ro = this._activeBinding()
     const additional = await Promise.all(stores.map(async s => {
       let count = 0
-      if (s.url && ro && !(s.scope === ro.scope && !ro.blocked && this._isDeliverableTeamScope(s.scope))) {
+      if (s.url && (this._withholdsServer(s.url) || (ro && !(s.scope === ro.scope && !ro.blocked && this._isDeliverableTeamScope(s.scope))))) {
         // not contacted
       } else if (s.url) {
         try {
@@ -365,7 +378,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     const stores = this.config.stores ?? []
     // remote-only: only the folder's own team store.
     const ro = this._activeBinding()
-    const remoteStores = stores.filter(s => s.url && (!ro || (!ro.blocked && !!ro.scope && s.scope === ro.scope && this._isDeliverableTeamScope(s.scope))))
+    const remoteStores = stores.filter(s => s.url && !this._withholdsServer(s.url) && (!ro || (!ro.blocked && !!ro.scope && s.scope === ro.scope && this._isDeliverableTeamScope(s.scope))))
     const REMOTE_LOAD_TIMEOUT_MS = 5000
     await Promise.all(
       remoteStores.map(s => {
@@ -439,6 +452,8 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         // uppercase, so a case-variant re-advertisement of a dismissed scope
         // must not resurrect the offer. Stored values keep their original case.
         const dismissedSet = this._dismissedScopeKeys()
+        // Accepted through `plur scopes accept`, not registered one by one.
+        const waiting = new Set(heldClaims(this._readRawStores()).filter(h => normalizeEndpointUrl(h.url) === normalizeEndpointUrl(url)).flatMap(h => h.not_mounted ?? []))
         return {
           url,
           ok: true,
@@ -447,7 +462,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
           role: me.role,
           authorized: me.scopes,
           registered,
-          unregistered: me.scopes.filter(s => !registeredSet.has(s) && !dismissedSet.has(s.toLowerCase())),
+          unregistered: me.scopes.filter(s => !registeredSet.has(s) && !dismissedSet.has(s.toLowerCase()) && !waiting.has(s)),
           // Server-authoritative metadata for the authorized scopes, already
           // validated in RemoteStore.me(). Empty for older servers.
           metadata: me.scope_metadata ?? [],
@@ -492,6 +507,9 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
   async refreshServerScopes(opts?: { url?: string; timeoutMs?: number; onConfigWrite?: (before: string | null, after: string) => void }): Promise<ServerDiscoveryOutcome[]> {
     const timeoutMs = opts?.timeoutMs ?? 5000
     this.reloadConfigIfChanged()
+    // A registration on this instance is followed by its own refresh; one answer each.
+    const signedIn = new Set(this._signedInServers)
+    this._signedInServers.clear()
     const wanted = opts?.url ? normalizeEndpointUrl(opts.url) : undefined
     const servers = this._readRawStores()
       .filter(isEnterpriseServerEntry)
@@ -571,6 +589,18 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         if (decision.orgChanged) {
           logger.warning(`[plur:discovery] ${safeOrigin(url)} now reports org "${me?.org_id}" but was discovered as org "${cachedOrgId}"; its scopes were not changed. If the org really changed, remove the server entry and sign in again.`)
         }
+        // Taken at sign-in: the first answer, or a later one with the owner at a terminal.
+        const had = acceptedClaims(entry)
+        const take = signedIn.has(key) && decision.status === 'ok' && !!me
+          && (had.at === undefined || checkOwnerTerminal({ what: 'Signing in' }).ok)
+        // Under pinning.agents request or deny any other newly granted scope
+        // waits for `plur scopes accept` (#1940).
+        let waiting: string[] = []
+        if (decision.replaceCache && !take && this._pinDecisionFor('agent') !== 'allow') {
+          const split = splitGranted(entry, decision.scopes)
+          decision.scopes = split.mounted
+          waiting = split.waiting
+        }
         let next: Record<string, unknown>
         if (decision.replaceCache && me) {
           const personal = decision.scopes.find(sc => sc.toLowerCase() === `user:${me.org_id}:${me.username}`.toLowerCase())
@@ -594,10 +624,16 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
               ...(me.key_expires_at !== undefined ? { key_expires_at: me.key_expires_at } : {}),
               status: decision.status,
               checked_at: now,
+              ...(waiting.length ? { not_mounted: waiting } : {}),
             },
           }
         } else {
           next = { ...entry, discovery: { ...oldDiscovery, status: decision.status, checked_at: now } }
+        }
+        if (decision.replaceCache) {
+          // The record comes from the entry as it was before this answer, with
+          // the sign-in's own answer added.
+          next = withAccepted(next, had, take ? { host: me!.gitlab_host, paths: me!.project_paths, scopes: decision.scopes, at: now } : undefined)
         }
         if (discoveryChanged(entry, next, decision.replaceCache ? 'discovered_at' : 'checked_at', Date.now())) {
           rawStores[idx] = next
@@ -616,6 +652,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         outcomes.push({
           url, status: decision.status, applied: decision.replaceCache, scopes: decision.scopes,
           rejected: decision.rejected, pinned_unlisted,
+          ...(decision.replaceCache ? { accepted: acceptedClaims(next) } : {}),
           ...(me?.username ? { username: me.username } : {}),
           ...(error ? { error: error.message } : {}),
         })
@@ -642,45 +679,57 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     return outcomes
   },
 
+  heldServerClaims(): HeldServerClaims[] {
+    const auto = this.config.auto_route_scope !== false && this.config.scope_routing?.allow_shared_auto_route === true
+    return heldClaims(this._readRawStores())
+      .map(({ url: _url, ...h }) => (auto ? h : { ...h, scopes: [] }))
+      .filter(h => h.scopes.length > 0 || !!h.not_mounted?.length || Object.keys(h.paths).length > 0)
+  },
+
+  acceptServerClaims(shown: readonly HeldServerClaims[]): void {
+    const at = this._now().toISOString()
+    this._updateRawStores(rawStores => {
+      let changed = false
+      for (const now of heldClaims(rawStores)) {
+        const s = shown.find(x => x.server === now.server)
+        if (!s) continue
+        // Only what was shown and is still claimed: the same host, path by path.
+        const paths = s.git_host === now.git_host
+          ? Object.fromEntries(Object.entries(now.paths).filter(([scope, p]) => s.paths[scope] === p)) : {}
+        const scopes = now.scopes.filter(x => s.scopes.includes(x))
+        const mount = (now.not_mounted ?? []).filter(x => s.not_mounted?.includes(x))
+        if (Object.keys(paths).length === 0 && scopes.length === 0 && mount.length === 0) continue
+        const i = rawStores.findIndex(r => isPlainObject(r) && r.url === now.url && isPlainObject(r.enterprise))
+        const entry = rawStores[i] as Record<string, unknown>
+        rawStores[i] = mountWaiting(withAccepted(entry, acceptedClaims(entry), { ...(Object.keys(paths).length ? { host: now.git_host } : {}), paths, scopes: [...scopes, ...mount], at }), mount)
+        changed = true
+      }
+      return changed
+    // The owner's act: the command asks them first (confirmOwner).
+    }, { kind: 'caller', actor: 'owner' })
+  },
+
   _readRawStores(strict = false): unknown[] {
-    try {
-      const data = yaml.load(fs.readFileSync(this.paths.config, 'utf8')) as Record<string, unknown> | null
-      if (strict && data != null && (!isPlainObject(data) || (data.stores !== undefined && !Array.isArray(data.stores)))) throw new Error('invalid configuration structure')
-      return Array.isArray(data?.stores) ? data!.stores as unknown[] : []
-    } catch (err) {
-      if (strict && (err as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('configuration could not be read')
-      return []
-    }
+    const d = readConfigDocument(this.paths.config)
+    const stores = d.status === 'unreadable' ? undefined : d.doc.stores
+    if (strict && (d.status === 'unreadable' || (stores !== undefined && !Array.isArray(stores)))) throw new Error('configuration could not be read')
+    return Array.isArray(stores) ? stores : []
   },
 
   _updateRawStores(mutate: (rawStores: unknown[]) => boolean, authority: StoreWriteAuthority, onConfigWrite?: (before: string | null, after: string) => void): void {
-    let wrote = false
-    withLock(this.paths.config, () => {
-      let configData: Record<string, unknown> = {}
-      let before: string | null = null
-      try {
-        const raw = fs.readFileSync(this.paths.config, 'utf8')
-        before = raw
-        if (raw) configData = (yaml.load(raw) as Record<string, unknown>) ?? {}
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
-      }
+    const { wrote } = updateConfigFile(this.paths.config, (configData) => {
       const onDisk = Array.isArray(configData.stores) ? (configData.stores as unknown[]) : []
       // A copy for the check: `mutate` may change entries in place.
       const beforeStores = structuredClone(onDisk)
       const rawStores = [...onDisk]
-      if (!mutate(rawStores)) return
+      if (!mutate(rawStores)) return false
       // The one store-registration rule (0.24 review round 6).
       checkStoreWrite(beforeStores, rawStores, authority, actor => this._pinDecisionFor(actor))
       configData.stores = rawStores
-      const after = yaml.dump(configData, { lineWidth: 120, noRefs: true })
-      writeConfigFile(this.paths.config, after)
-      onConfigWrite?.(before, after)
-      wrote = true
-    })
+    }, { onWrite: onConfigWrite })
     if (!wrote) return
     this.config = this._loadConfig()
-    this.configMtimeMs = this.statConfigMtime()
+    this.configStamp = configFileStamp(this.paths.config)
   },
 
   async checkServerStores(opts?: { timeoutMs?: number }): Promise<ServerStoreCheck[]> {
@@ -854,9 +903,10 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
       } catch (err) {
         this._noteMeIdentity(url, token, null)
         const msg = err instanceof Error ? err.message : String(err)
-        const isAuth = /\b40[13]\b/.test(msg)
+        const isAuth = isAuthFailure(classifyRemoteFailure(err))
+        const misconfigured = err instanceof RemoteConfigurationError || err instanceof RemoteRequestError
         return { url, scopes, status: (isAuth ? 'auth_expired' : 'unreachable') as RemoteHealth['status'],
-          ok: false, reason: msg, ...expiryFields }
+          ok: false, reason: msg, ...(misconfigured ? { misconfigured: true as const } : {}), ...expiryFields }
       }
     }))
   },
@@ -956,7 +1006,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     return { scopes, failures }
   },
 
-  async registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated' }> {
+  async registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated' }> {
     if (!isSharedScope(scope)) {
       throw new Error(`refusing to register non-shared scope "${scope}" — only shared-family scopes (group:/project:/space:/team:/org:/public) can be registered from discovery; add a personal-backed store explicitly with \`plur stores add\``)
     }
@@ -965,6 +1015,9 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     if (!match) {
       const failed = discoveries.filter(d => !d.ok).map(d => d.url)
       throw new Error(`scope "${scope}" is not authorized on any configured remote${failed.length ? ` (could not reach: ${failed.join(', ')})` : ''}`)
+    }
+    if (heldClaims(this._readRawStores()).some(h => normalizeEndpointUrl(h.url) === normalizeEndpointUrl(match.url) && h.not_mounted?.includes(scope))) {
+      throw new Error(`scope "${scope}" was granted after sign-in and waits for the owner: run \`plur scopes accept\` in a terminal. Nothing was registered.`)
     }
     const sibling = this._storesForEndpoint(match.url)[0]
     const token = sibling?.token
@@ -981,11 +1034,10 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
   },
 
   dismissScope(scope: string): void {
-    const current = this.config.dismissed_scopes ?? []
-    // Case-insensitive membership: dismissing `Group:x` when `group:x` is
-    // already recorded must stay a no-op, not a duplicate.
-    if (current.some(s => s.toLowerCase() === scope.toLowerCase())) return
-    this.persistDismissedScopes([...current, scope])
+    // Added to the list as it is on disk now, under the config lock, so
+    // another instance's dismissal is kept. Case-insensitive membership:
+    // dismissing `Group:x` when `group:x` is already recorded stays a no-op.
+    this._updateDismissedScopes(current => (current.some(s => s.toLowerCase() === scope.toLowerCase()) ? null : [...current, scope]))
   },
 
   _dismissedScopeKeys(): Set<string> {
@@ -1001,38 +1053,44 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
   },
 
   persistDismissedScopes(list: string[]): void {
-    const seen = new Set<string>()
-    const deduped: string[] = []
-    for (const s of list) {
-      const key = s.toLowerCase()
-      if (seen.has(key)) continue
-      seen.add(key)
-      deduped.push(s)
-    }
-    withLock(this.paths.config, () => {
-      let configData: Record<string, unknown> = {}
-      try {
-        const raw = fs.readFileSync(this.paths.config, 'utf8')
-        if (raw) configData = (yaml.load(raw) as Record<string, unknown>) ?? {}
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
+    this._updateDismissedScopes(() => list)
+  },
+
+  _updateDismissedScopes(next: (current: string[]) => string[] | null): void {
+    // Through the one config writer: the list is changed from what is on disk
+    // now, and config.yaml is replaced atomically, so a crash mid-write leaves
+    // the previous complete config.
+    updateConfigFile(this.paths.config, (configData) => {
+      const onDisk = Array.isArray(configData.dismissed_scopes)
+        ? (configData.dismissed_scopes as unknown[]).filter((s): s is string => typeof s === 'string')
+        : []
+      const list = next(onDisk)
+      if (list === null) return false
+      const seen = new Set<string>()
+      const deduped: string[] = []
+      for (const s of list) {
+        const key = s.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        deduped.push(s)
       }
       configData.dismissed_scopes = deduped.sort()
-      // Atomic + fsynced. A plain writeFileSync truncates in place, and
-      // loadConfig turns a parse failure into DEFAULT config — so a crash
-      // mid-write would silently erase store registrations and route later
-      // writes to the local default store. atomicWrite is tmp + fsync +
-      // rename, so a crash leaves the previous complete config.
-      writeConfigFile(this.paths.config, yaml.dump(configData, { lineWidth: 120, noRefs: true }))
     })
     this.config = this._loadConfig()
-    this.configMtimeMs = this.statConfigMtime()
+    this.configStamp = configFileStamp(this.paths.config)
+  },
+
+  scopesMissingCovers(discoveries: RemoteScopeDiscovery[]): string[] {
+    const missing = discoveries.filter(d => d.ok).flatMap(d => this._storesForEndpoint(d.url)
+      .filter(s => isSharedScope(s.scope) && !s.covers?.length && d.metadata.some(m => m.scope === s.scope && m.covers?.length))
+      .map(s => s.scope))
+    return [...new Set(missing)]
   },
 
   persistScopeMetadata(discoveries: RemoteScopeDiscovery[], onConfigWrite?: (before: string | null, after: string) => void): void {
     // Raw config, not this.config: the in-memory list drops ignored duplicate
     // local entries, and writing it back would delete them from disk.
-    const stores = loadConfig(this.paths.config).stores ?? []
+    const stores = readConfig(this.paths.config).config.stores ?? []
     if (!stores.length) return
 
     let changed = false
@@ -1111,7 +1169,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     this._appendHistory({
       event: 'session_scope_changed',
       engram_id: '', // session-level event — no engram (see HistoryEvent doc)
-      timestamp: new Date().toISOString(),
+      timestamp: this._now().toISOString(),
       data: {
         previous,
         next: scope,

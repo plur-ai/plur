@@ -5,6 +5,7 @@ import {
   doctorRemoteRemediation, normalizeEndpointUrl, redactToken, detectPlurStorage, PersonalScopeTakenError,
   resolveScopeTarget, loadConfig, deviceSignIn, openUrl,
   type RemoteHealth, type DeviceSignInResult,
+  describeHeldClaims,
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { outputText, outputInfo, outputError, outputJson, shouldOutputJson } from '../output.js'
@@ -99,10 +100,6 @@ export function readPlurConfig(baseDir?: string): PlurConfig {
 
 export function serverPidPath(baseDir?: string): string {
   return join(baseDir ?? homedir(), '.plur', 'server.pid')
-}
-
-export function reloadMarkerPath(baseDir?: string): string {
-  return join(baseDir ?? homedir(), '.plur', '.reload')
 }
 
 /**
@@ -232,7 +229,7 @@ export function buildStatusReport(
             ? { probed: true, reachable: true, ...(h.reason ? { reason: h.reason } : {}) }
             : { probed: true, reachable: false, ...(h.reason ? { reason: h.reason } : {}) }
     // An unset token_env variable is fixed by setting it, not by re-authenticating.
-    const remediation = h.tokenEnvUnset
+    const remediation = h.misconfigured ? `${h.reason}.` : h.tokenEnvUnset
       ? `Set the environment variable ${h.tokenEnvUnset} where PLUR runs — it holds the token for ${normalizeEndpointUrl(h.url)}.`
       : remediationFor(status, h.url, h.tokenExpiresInDays)
     return {
@@ -427,8 +424,7 @@ async function runSignIn(origin: string, parsed: ParsedArgs, flags: GlobalFlags)
   }
   const personalScope = personalScopeOf(me as Extract<MeAnswer, { status: 'ok' }>)
 
-  const root = flags.path || process.env.PLUR_PATH || undefined
-  const configPath = detectPlurStorage(root).config
+  const configPath = detectPlurStorage(flags.path).config
   const plur = createPlur(flags, { autoDiscover: false })
   // Every line from here on is redacted with the key: the server's user
   // name, key name, scopes and errors are its own text and could repeat it.
@@ -457,6 +453,12 @@ async function runSignIn(origin: string, parsed: ParsedArgs, flags: GlobalFlags)
     say(`Removed ${result!.removed.length === 1 ? 'the entry' : 'the entries'} that held ${personalScope}:`)
     for (const h of result!.removed) say(holderLine(h))
     if (backup) say(`The previous config.yaml was saved to ${backup}`)
+  }
+  // Older entries of this server for other scopes keep their own key (#1730).
+  const oldKey = result!.fold.kept_separate.filter(k => k.why === 'different-token' && k.scope.toLowerCase() !== personalScope.toLowerCase()).map(k => k.scope)
+  if (oldKey.length) {
+    say(`These scopes have their own entries for ${origin} in ${configPath}, with another key, and keep using it: ${oldKey.join(', ')}.`)
+    say('To use this sign-in for them, remove those entries.')
   }
   // Registration refuses only a takeover. An entry that keeps serving the
   // personal scope ahead of the new one (an older entry for this server with
@@ -488,6 +490,10 @@ async function runSignIn(origin: string, parsed: ParsedArgs, flags: GlobalFlags)
   const d = discovery[0]
   if (d?.status === 'ok' || d?.status === 'degraded') {
     say(`Scopes: ${d.scopes.length ? d.scopes.join(', ') : '(none yet)'}`)
+    if (d.accepted?.git_host && d.accepted.git_groups.length) {
+      say(`Repositories: this server may take saves from ${d.accepted.git_groups.map(g => `${d.accepted!.git_host}/${g}/…`).join(', ')}, in folders you trust. Another host or group needs your yes.`)
+    }
+    for (const line of describeHeldClaims(plur.heldServerClaims())) say(line)
   } else if (d?.status === 'not_synced') {
     say('Your account is not in the server\'s graph yet; its scopes will be fetched at a later session start.')
   } else {

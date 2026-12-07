@@ -1,4 +1,7 @@
-import { computeContentHash, isHashable } from '../content-hash.js'
+import { computeContentHash, findSameContent, sameContent } from '../content-hash.js'
+import { ExtensionRefusedError } from '../extensions/refused.js'
+import type { WritePass } from './write-pass.js'
+import { AUTO_LOCK_REASON_PREFIX, isOwnerLocked } from '../locked.js'
 import { engramIdDatePrefix, generateEngramId } from '../engrams.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
@@ -27,12 +30,6 @@ export interface LearnDedupMethods {
    */
   /** @internal */
   _crossScopeRecurrenceApplies(scope: string): boolean
-
-  /** Find an active engram with the same content_hash but a DIFFERENT scope.
-   * A hit indicates cross-context recurrence — the same knowledge is being
-   * re-learned across scopes, which is evidence of universal applicability. */
-  /** @internal */
-  _crossScopeRecurrenceDetect(statement: string, engrams: Engram[], currentScope: string): Engram | null
 
   /**
    * A shared-scope save that matched an engram in another scope. The match is
@@ -67,6 +64,10 @@ export interface LearnDedupMethods {
   /** @internal */
   _isTeamStoreBound(e: Engram): boolean
 
+  /** A memory in, or on its way to, a team's store under a shared scope. */
+  /** @internal */
+  _isTeamsMemory(e: Engram): boolean
+
   /**
    * Copy-on-promote: `hit` would broaden to global but is bound for a team store (which keeps its content) or has a
    * global twin. Leave `hit` as is and credit a `global` engram in the LOCAL primary store — the twin, else a new copy.
@@ -99,6 +100,10 @@ export interface LearnDedupMethods {
   /** @internal */
   _recordCrossScopeRecurrence(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined): Promise<Engram>
 
+  /** Do extensions allow a promotion PLUR makes on its own? A refusal or a hold leaves the memory as it is. */
+  /** @internal */
+  _mayPromote(pass: WritePass, operation: 'learn' | 'promote', row: Engram): Promise<boolean>
+
   /** @internal */
   _isLlmDedupAvailable(): boolean
 
@@ -126,10 +131,14 @@ export interface LearnDedupMethods {
   /** @internal */
   _incomingCarriesNewContent(hit: Engram, context: LearnContext | undefined): boolean
 
-  /** May an exact restatement reinforce this engram (overhaul R8)? */
+  /** May an exact restatement reinforce this engram? */
   /** @internal */
   _reinforceEligible(e: Engram, scope: string): boolean
 }
+
+/** A draft waits for a person, and an unknown commitment is not ours: both are counted, not moved or copied (#1460). */
+const onLadder = (e: Engram): boolean =>
+  e.commitment === undefined || ['exploring', 'leaning', 'decided', 'locked'].includes(e.commitment)
 
 export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
   async _recordDuplicate(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined, statement = ''): Promise<Engram> {
@@ -147,17 +156,19 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     const currentSources = (target as any).sources ?? []
     target.write_count = currentCount + 1
     ;(target as any).sources = [...currentSources, this._buildSourceEntry(scope, context)]
-    // Overhaul D8: with `learn.reinforce_exact` on, an exact normalised
+    // Saying "private" about a memory that is already here marks it.
+    if (context?.visibility === 'private') target.visibility = 'private'
+    // With `learn.reinforce_exact` on, an exact normalised
     // restatement also REINFORCES the engram it matched — through the
-    // existing feedback and activation fields only (an automatic positive
-    // signal: strength and recency, never commitment) — when that engram is
+    // existing feedback and activation fields only (a positive signal:
+    // strength and recency, never commitment) — when that engram is
     // active, current, in this scope, not locked, not a draft, not a pack row
     // and not waiting in an outbox. Otherwise the write is absorbed as before.
     const reinforce = this._reinforceExactEnabled(context) && this._reinforceEligible(target, scope)
     let reinforced = false
-    const today = new Date().toISOString().slice(0, 10)
+    const today = this._now().toISOString().slice(0, 10)
     if (reinforce && idx !== -1) {
-      applyFeedbackSignal(target, 'positive', today, { source: 'auto' })
+      applyFeedbackSignal(target, 'positive', today, { source: 'restatement' })
       reinforced = true
     }
     // Record the absorption: the caller is handed an engram it did not write,
@@ -167,15 +178,14 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       this._appendHistory({
         event: 'engram_duplicate_absorbed',
         engram_id: target.id,
-        timestamp: new Date().toISOString(),
+        timestamp: this._now().toISOString(),
         data: {
           matched_on: 'content_hash',
           write_count_after: target.write_count,
           scope,
           ...(reinforce ? { reinforce: true } : {}),
-          // Enough to spot a misdirected absorption without storing the
-          // incoming statement verbatim.
-          incoming_preview: statement.slice(0, 120),
+          // Enough to spot a misdirected absorption, without the words.
+          content_hash: computeContentHash(statement),
         },
       })
     } catch { /* history is an audit trail, never a gate on the write */ }
@@ -204,8 +214,9 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
           if (!row || row.status !== 'active') return
           row.write_count = (row.write_count ?? (row as any).reference_count ?? 1) + 1
           ;(row as any).sources = [...((row as any).sources ?? []), sourceEntry]
+          if (context?.visibility === 'private') row.visibility = 'private'
           if (reinforce && this._reinforceEligible(row, scope)) {
-            applyFeedbackSignal(row, 'positive', today, { source: 'auto' })
+            applyFeedbackSignal(row, 'positive', today, { source: 'restatement' })
             reinforced = true
           }
           await this._writeEngrams(storeInfo.path, storeEngrams)
@@ -230,29 +241,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     return !this._isRemoteWriteScope(scope)
   },
 
-  _crossScopeRecurrenceDetect(statement: string, engrams: Engram[], currentScope: string): Engram | null {
-    // Same guard as `_hashDedup`: an unhashable statement would report
-    // every other unhashable statement as the same fact recurring, and this
-    // path ESCALATES on a hit — broadening scope to global and hardening
-    // commitment. A false positive here is louder than a missed one.
-    if (!isHashable(statement)) return null
-    const hash = computeContentHash(statement)
-    // For a SHARED write, a shared hit is preferred. Either way the hit is
-    // only CREDITED — a team save is never absorbed, not even into another
-    // team's engram. See `_isTeamValidation`.
-    const sharedWrite = isSharedScope(currentScope)
-    let fallback: Engram | null = null
-    for (const e of engrams) {
-      if (e.status === 'active'
-          && (e as any).content_hash === hash
-          && e.scope !== currentScope) {
-        if (!sharedWrite || isSharedScope(e.scope)) return e
-        fallback ??= e
-      }
-    }
-    return fallback
-  },
-
+  /** A hit is only CREDITED: a team save is never absorbed, not even into another team's engram. */
   _isTeamValidation(scope: string, _hit: Engram): boolean {
     return isSharedScope(scope)
   },
@@ -287,14 +276,19 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     return false
   },
 
+  _isTeamsMemory(e: Engram): boolean {
+    const held = (e as { _storeScope?: unknown })._storeScope
+    return this._isTeamStoreBound(e) && (isSharedScope(e.scope) || (typeof held === 'string' && isSharedScope(held)))
+  },
+
   async _promoteTeamCopy(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined, twin: Engram | null): Promise<Engram> {
     const source = this._buildSourceEntry(scope, context)
-    const lockedAt = new Date().toISOString()
+    const lockedAt = this._now().toISOString()
     const step = (e: any, lockBlocked: boolean, count: number): void => {
       e.commitment = this._stepCommitment(e.commitment, lockBlocked)
       if (e.commitment === 'locked' && !e.locked_at) {
         e.locked_at = lockedAt
-        e.locked_reason = `Auto-locked: cross-scope recurrence detected (${count}x)`
+        e.locked_reason = `${AUTO_LOCK_REASON_PREFIX}${count}x)`
       }
     }
 
@@ -329,11 +323,11 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       return twin
     }
 
-    const now = new Date().toISOString()
+    const now = this._now().toISOString()
     const ps = this._primaryStore
     const id = this._canDelegateLearn()
-      ? await ps.nextEngramId!(engramIdDatePrefix())
-      : generateEngramId(engrams, this._mintedTodayIds())
+      ? await ps.nextEngramId!(engramIdDatePrefix(this._now()))
+      : generateEngramId(engrams, this._mintedTodayIds(), this._now())
     this._rememberMintedId(id)
     const copy: Engram = {
       ...this._buildEngramShape(hit.statement, 'global', {
@@ -360,6 +354,10 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       { scope: hit.scope, session_id: null, stored_at: now, promoted_from: hit.scope },
       source,
     ]
+    // The copy is a new memory PLUR makes on its own, so extensions are asked.
+    // A no means no copy; the save that led here is credited all the same.
+    const pass = await this._writePass(context)
+    if (pass && !await this._mayPromote(pass, 'learn', copy)) return hit
     await this._appendEngram(engrams, copy)
     await this._syncIndex()
     this._appendHistory({
@@ -368,7 +366,19 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       timestamp: now,
       data: { type: copy.type, scope: 'global', source: copy.source, promoted_from: { engram_id: hit.id, scope: hit.scope } },
     })
+    pass?.committed('learn', copy)
     return copy
+  },
+
+  async _mayPromote(pass: WritePass, operation: 'learn' | 'promote', row: Engram): Promise<boolean> {
+    try {
+      await pass.ask(operation, row, { hold: false })
+      return true
+    } catch (err) {
+      if (!(err instanceof ExtensionRefusedError)) throw err
+      logger.warning(`[plur:recurrence] ${row.id} was not promoted. ${err.message}`)
+      return false
+    }
   },
 
   _canDelegateLearn(): boolean {
@@ -377,13 +387,14 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
   },
 
   async _findGlobalTwin(hit: Engram, engrams: Engram[]): Promise<Engram | null> {
-    if (!isHashable(hit.statement)) return null
-    const hash = (hit as any).content_hash ?? computeContentHash(hit.statement)
+    const same = sameContent(hit.statement)
+    if (!same) return null
     if (this._canDelegateLearn()) {
-      return await this._primaryStore.findActiveByContentHash!(hash, 'global')
+      const ps = this._primaryStore
+      return await findSameContent((hash, at) => ps.findActiveByContentHash!(hash, at), hit.statement, 'global')
     }
     return engrams.find(e => e.status === 'active' && e.scope === 'global'
-      && e.id !== hit.id && (e as any).content_hash === hash) ?? null
+      && e.id !== hit.id && same(e)) ?? null
   },
 
   async _recordCrossScopeRecurrence(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined): Promise<Engram> {
@@ -400,7 +411,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     // text already exists, broadening `hit` in place would make a second one.
     // The existing global engram is credited instead and `hit` is left where
     // it is.
-    if (((hit as any).recurrence_count ?? 0) + 1 >= 2 && isSharedScope(hit.scope)) {
+    if (((hit as any).recurrence_count ?? 0) + 1 >= 2 && isSharedScope(hit.scope) && onLadder(hit)) {
       const twin = await this._findGlobalTwin(hit, engrams)
       if (twin || this._isTeamStoreBound(hit)) {
         return await this._promoteTeamCopy(hit, engrams, scope, context, twin)
@@ -418,25 +429,27 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     const sourceEntry: { scope: string; session_id: string | null; stored_at: string; validated_by?: string } =
       this._buildSourceEntry(scope, context)
     if (teamValidation) sourceEntry.validated_by = scope
-    const lockTimestamp = new Date().toISOString()
+    const lockTimestamp = this._now().toISOString()
     // An engram in an unresolved persisted tension must not escalate INTO
     // 'locked': contradicted knowledge must not freeze at the top of the
     // commitment ladder. Escalation caps at 'decided' until the tension is
     // resolved/dismissed.
     const lockBlockedByTension = this.hasUnresolvedTension(hit.id)
-    const applyMutation = (e: Engram, source: typeof sourceEntry, lockedAt: string): number => {
+    const pass = await this._writePass(context)
+    const applyMutation = (e: Engram, source: typeof sourceEntry, lockedAt: string, promote = true): number => {
       const newRecurrence = ((e as any).recurrence_count ?? 0) + 1
       ;(e as any).recurrence_count = newRecurrence
       e.write_count = (e.write_count ?? 1) + 1
       ;(e as any).sources = [...((e as any).sources ?? []), source]
 
-      if (newRecurrence >= 2) {
+      if (newRecurrence >= 2 && promote && onLadder(e)) {
         // Only promote SHARED scopes (project:*, space:*, etc.) to global —
         // personal-family scopes (local, user:*) stay within their family.
         //
         // Never widen an engram bound for a team store (including a row that
         // still carries `_outbox`, queued under its current scope).
-        if (isSharedScope(e.scope) && !this._isTeamStoreBound(e)) e.scope = 'global'
+        // A memory the owner locked keeps the scope they gave it.
+        if (!isOwnerLocked(e) && isSharedScope(e.scope) && !this._isTeamStoreBound(e)) e.scope = 'global'
         if (e.commitment !== 'locked') {
           // Forward-only ladder: exploring → leaning → decided → locked, capped
           // by `recurrence.max_commitment` — team validations included.
@@ -446,11 +459,20 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
           }
           if (e.commitment === 'locked' && !e.locked_at) {
             e.locked_at = lockedAt
-            e.locked_reason = `Auto-locked: cross-scope recurrence detected (${newRecurrence}x)`
+            e.locked_reason = `${AUTO_LOCK_REASON_PREFIX}${newRecurrence}x)`
           }
         }
       }
       return newRecurrence
+    }
+
+    /** Whether the wider scope or firmer commitment this recurrence brings is allowed by extensions. */
+    const promotable = async (e: Engram): Promise<boolean> => {
+      if (!pass) return true
+      const after = structuredClone(e)
+      applyMutation(after, sourceEntry, lockTimestamp)
+      if (after.scope === e.scope && after.commitment === e.commitment) return true
+      return await this._mayPromote(pass, 'promote', after)
     }
 
     // Helper: project the post-mutation fields from one engram onto another.
@@ -479,7 +501,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       // Primary store: mutate the engram in the loaded array (symmetric with
       // secondary path — both mutate the on-disk-bound object, not hit).
       const target = engrams[primaryIdx]
-      newRecurrence = applyMutation(target, sourceEntry, lockTimestamp)
+      newRecurrence = applyMutation(target, sourceEntry, lockTimestamp, await promotable(target))
       // Incremental write: only the recurrence-escalated engram changed.
       await this._updateEngrams(engrams, [target])
       await this._syncIndex()
@@ -501,7 +523,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
         // detection (which filters status==='active') and mutation. Treat
         // retired-on-arrival the same as not-found.
         if (sidx !== -1 && storeEngrams[sidx].status === 'active') {
-          newRecurrence = applyMutation(storeEngrams[sidx], sourceEntry, lockTimestamp)
+          newRecurrence = applyMutation(storeEngrams[sidx], sourceEntry, lockTimestamp, await promotable(storeEngrams[sidx]))
           await this._writeEngrams(storeInfo.path, storeEngrams)
           await this._syncIndex()
           persistedTo = 'secondary'

@@ -1,19 +1,38 @@
+import { namedStore } from '@plur-ai/core'
+import { hintsOption, takeHint } from '../lib/hints.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputInfo, outputText, outputError, exit } from '../output.js'
 
 /**
  * Flags this command accepts: anything else is refused rather than silently
- * dropped. `--scope` names the store holding the engram.
+ * dropped. `--store` names the store holding the engram; `--scope` is its older
+ * name. `--source auto` marks a rating nobody gave by hand: it moves ranking,
+ * not commitment.
  */
-export const FLAGS_WITH_VALUES = ['--scope', '--batch']
+export const FLAGS_WITH_VALUES = ['--store', '--scope', '--source', '--batch', '--injection-id', '--hint', '--payload']
 
-export const FLAGS = ['--scope', '--batch']
+export const FLAGS = ['--store', '--scope', '--source', '--batch', '--injection-id', '--hint', '--payload']
 
-const USAGE = 'Usage: plur feedback <id> <positive|negative|neutral> [--scope primary|<remote scope>]\n' +
-  '       plur feedback --batch \'[{"id":"ENG-1","signal":"positive","scope":"primary"}]\' [--scope <scope>]'
+const USAGE = 'Usage: plur feedback <id> <positive|negative|neutral> [--store primary|<remote scope>] [--source auto] [--injection-id <id>] [--payload <json>] [--hint key=value]\n' +
+  '       plur feedback --batch \'[{"id":"ENG-1","signal":"positive","store":"primary"}]\' [--store <store>] [--source auto] [--injection-id <id>]'
 
 const VALID_SIGNALS = ['positive', 'negative', 'neutral'] as const
 type Signal = (typeof VALID_SIGNALS)[number]
+
+const STORE_FLAGS = ['--store', '--scope', '--source', '--injection-id']
+interface Named { store?: string; source?: 'auto'; injectionId?: string }
+/** One of STORE_FLAGS and its value, into `into`. */
+function take(flag: string, value: string | undefined, into: Named): void {
+  if (value === undefined || value.trim() === '' || /^--[A-Za-z]/.test(value)) exit(1, `${flag} requires a value\n${USAGE}`)
+  if (flag === '--injection-id') into.injectionId = value
+  else if (flag === '--source') {
+    if (value !== 'auto' && value !== 'explicit') exit(1, `--source is auto or explicit\n${USAGE}`)
+    into.source = value === 'auto' ? 'auto' : undefined
+  } else {
+    if (into.store !== undefined && into.store !== value) exit(1, `--store and --scope name two different stores. Pass --store only.\n${USAGE}`)
+    into.store = value
+  }
+}
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
@@ -25,18 +44,13 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const batchIdx = args.indexOf('--batch')
   if (batchIdx >= 0 && batchIdx + 1 < args.length) {
     const batchJson = args[batchIdx + 1]
-    let batchScope: string | undefined
+    const batch: Named = {}
     for (let j = 0; j < args.length; j++) {
       if (j === batchIdx || j === batchIdx + 1) continue
-      if (args[j] === '--scope') {
-        const v = args[j + 1]
-        if (v === undefined || v.trim() === '' || /^--[A-Za-z]/.test(v)) exit(1, `--scope requires a value\n${USAGE}`)
-        batchScope = v; j++
-        continue
-      }
+      if (STORE_FLAGS.includes(args[j])) { take(args[j], args[j + 1], batch); j++; continue }
       exit(1, `Unexpected argument "${args[j]}" with --batch.\n${USAGE}`)
     }
-    let items: Array<{ id: string; signal: string; scope?: string }>
+    let items: Array<{ id: string; signal: string; store?: string; scope?: string; injection_id?: string }>
     try {
       items = JSON.parse(batchJson)
     } catch {
@@ -52,8 +66,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
         continue
       }
       try {
-        const itemScope = typeof item.scope === 'string' && item.scope.trim() !== '' ? item.scope : batchScope
-        const { warnings } = await plur.feedback(item.id, item.signal as Signal, itemScope)
+        const own = namedStore(item, 'plur feedback')
+        const itemScope = typeof own === 'string' && own.trim() !== '' ? own : batch.store
+        const { warnings } = await plur.feedback(item.id, item.signal as Signal, { ...batch, store: itemScope, injectionId: item.injection_id ?? batch.injectionId })
         results.push({ id: item.id, signal: item.signal, success: true, ...(itemScope ? { scope: itemScope } : {}), ...(warnings.length > 0 ? { warnings } : {}) })
         summary[item.signal as Signal]++
       } catch (err: any) {
@@ -82,17 +97,21 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // An extra argument is refused.
   let id = ''
   let signal = ''
-  let scope: string | undefined
+  // `--injection-id`: the recall or injection this rating is about.
+  const named: Named = {}
+  // For extensions: what else is known about the outcome, and the caller's hints.
+  let payload: unknown
+  const hints: Record<string, unknown> = {}
 
   let i = 0
   while (i < args.length) {
     const arg = args[i]
-    if (arg === '--scope') {
-      if (i + 1 >= args.length || args[i + 1].trim() === '' || /^--[A-Za-z]/.test(args[i + 1])) {
-        exit(1, `--scope requires a value\n${USAGE}`)
-      }
-      scope = args[++i]; i++
+    if (arg === '--hint') { takeHint(args[++i], hints); i++ }
+    else if (arg === '--payload') {
+      try { payload = JSON.parse(args[++i] ?? '') } catch { exit(1, `--payload needs JSON\n${USAGE}`) }
+      i++
     }
+    else if (STORE_FLAGS.includes(arg)) { take(arg, args[i + 1], named); i += 2 }
     else if (!id) { id = arg; i++ }
     else if (!signal) { signal = arg; i++ }
     else exit(1, `Unexpected argument "${arg}".\n${USAGE}`)
@@ -106,10 +125,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     exit(1, `Invalid signal: "${signal}". Must be one of: positive, negative, neutral`)
   }
 
-  const { warnings } = await plur.feedback(id, signal as Signal, scope)
+  const { store: scope, injectionId } = named
+  const { warnings } = await plur.feedback(id, signal as Signal, { ...named, ...(payload !== undefined ? { payload } : {}), ...hintsOption(hints) })
 
   if (shouldOutputJson(flags)) {
-    outputJson({ id, signal, status: 'recorded', ...(scope ? { scope } : {}), ...(warnings.length > 0 ? { warnings } : {}) })
+    outputJson({ id, signal, status: 'recorded', ...(scope ? { scope } : {}), ...(injectionId ? { injection_id: injectionId } : {}), ...(warnings.length > 0 ? { warnings } : {}) })
   } else {
     outputInfo(`Feedback recorded: ${signal} for ${id}${scope ? ` (scope: ${scope})` : ''}`, flags)
     for (const w of warnings) outputText(`  Warning: ${w}`)

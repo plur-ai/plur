@@ -20,8 +20,15 @@
  * would send such a test's child to this file's temp store instead. The
  * backend/telemetry overrides are removed for the same reason as in
  * helpers/isolated-env.ts (#1399). Everything is restored after the file.
+ *
+ * The working directory moves to a PLUR project folder too, as the MCP suites
+ * do (packages/mcp/test/helpers/folder-on-cwd-setup.ts): a `plur` command run
+ * without a terminal refuses memory work in an undecided folder, and the
+ * checkout is undecided in every temp store. An empty `.plur.yaml` turns
+ * memory on there and requests nothing. A test that runs the CLI in a folder
+ * of its own writes the decision to its store's map (setup/folder-on.ts).
  */
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterAll } from 'vitest'
@@ -54,7 +61,14 @@ process.env.USERPROFILE = home
 process.env.XDG_CONFIG_HOME = xdg
 for (const key of REMOVED) delete process.env[key]
 
+const startedIn = process.cwd()
+const project = realpathSync(mkdtempSync(join(tmpdir(), 'plur-cli-test-cwd-')))
+writeFileSync(join(project, '.plur.yaml'), '# PLUR project folder for the cli test suites\n')
+process.chdir(project)
+
 afterAll(() => {
+  process.chdir(startedIn)
+  rmSync(project, { recursive: true, force: true })
   for (const [key, value] of saved) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value

@@ -1,6 +1,9 @@
 /**
  * Async learning with LLM-driven deduplication.
  */
+import { WriteRefusedError } from './write-gate.js'
+import { closestByWords } from './fts.js'
+import { computeContentHash } from './content-hash.js'
 import { buildDedupPrompt, parseDedupResponse } from './dedup.js'
 import { appendHistory } from './history.js'
 import { logger } from './logger.js'
@@ -11,6 +14,7 @@ import type { AsyncPrimaryStore } from './store/primary-store.js'
 import type { SecretMatch } from './secrets.js'
 import type { TensionPair } from './tensions.js'
 import type { LearnContext, LearnAsyncContext, LearnAsyncResult, LearnBatchResult, LearnBatchFailure, DedupDecision, LlmFunction } from './types.js'
+import { isStoredPrivate } from './visibility.js'
 
 /**
  * Similarity below which a near-duplicate observation is not worth recording.
@@ -23,8 +27,12 @@ import type { LearnContext, LearnAsyncContext, LearnAsyncResult, LearnBatchResul
 export const NEAR_DUPLICATE_OBSERVATION_FLOOR = 0.75
 
 export interface LearnAsyncDeps {
+  /** The engine's clock, for the history events written here. Absent: real time. */
+  now?: () => Date
   /** Content hash dedup against all engrams. Scope-aware: only matches same scope. */
-  hashDedup: (statement: string, scope?: string) => Promise<Engram | null>
+  hashDedup: (statement: string, scope?: string, context?: LearnContext) => Promise<Engram | null>
+  /** Is this memory for the same readers as the save? Only then may the save change it or be folded into it. */
+  sameReaders?: (engram: Engram, context?: LearnContext) => boolean
   /** Hybrid recall for semantic similarity. */
   recallHybrid: (query: string, options?: { limit?: number }) => Promise<Engram[]>
   /** BM25 recall fallback. */
@@ -83,6 +91,13 @@ export interface LearnAsyncDeps {
    */
   offendingHitsForScope: (statement: string, scope: string) => SecretMatch[]
   /**
+   * The write gate, asked before anything else looks at the statement: the
+   * normalised statement and context, or a thrown refusal. The duplicate
+   * check (and any model it asks) then only sees text that may be stored.
+   * Absent for a caller constructing deps by hand: `learn` still asks it.
+   */
+  admit?: (statement: string, context?: LearnAsyncContext) => { statement: string; context: LearnAsyncContext | undefined }
+  /**
    * True when a save to `scope` is sent to a server (a writable url store
    * serves it). An unscoped save never inherits such a scope from a dedup
    * target. Absent: no scope is treated as server-backed.
@@ -103,7 +118,7 @@ export interface LearnAsyncDeps {
    */
   holdAsDraft?: (id: string) => Promise<void>
   /**
-   * Write-time reinforcement (overhaul D8). Called on an exact content-hash
+   * Write-time reinforcement. Called on an exact content-hash
    * match; returns null when reinforcement does not apply (off, or the match
    * is locked, a draft, superseded, queued or not in this scope), else the
    * outcome of the routed write — `REINFORCE` when it reinforced the match.
@@ -112,7 +127,7 @@ export interface LearnAsyncDeps {
   reinforce?: (hit: Engram, statement: string, context?: LearnContext) => Promise<{ engram: Engram; decision: 'REINFORCE' | 'NOOP' | 'ADD' } | null>
   /**
    * Queue near-paraphrases of a just-written engram for the next consolidation
-   * plan (overhaul D8). Optional; best effort.
+   * plan. Optional; best effort.
    */
   queueParaphrases?: (engram: Engram, neighbours: Array<{ id: string; score: number; scope?: string }>, context?: LearnContext) => void
 }
@@ -250,7 +265,7 @@ async function executeDedupDecision(
     case 'NOOP': {
       if (targetId) {
         const existing = await deps.getById(targetId)
-        if (existing) return { engram: existing, decision: 'NOOP', existing_id: targetId }
+        if (existing && existing.status !== 'retired') return { engram: existing, decision: 'NOOP', existing_id: targetId }
       }
       return { engram: await deps.learn(statement, context), decision: 'ADD' }
     }
@@ -303,7 +318,7 @@ async function executeDedupDecision(
       // so without this a private team memory's replacement is sent to the
       // team server.
       const visibility = context?.visibility
-        ?? (context?.scope === undefined && (existing as any).visibility === 'private' ? 'private' as const : undefined)
+        ?? (context?.scope === undefined && isStoredPrivate(existing) ? 'private' as const : undefined)
       // `supersedes_unless_locked`: learn() re-checks the lock under the store
       // lock, so a memory locked after the read above is not superseded either.
       const engram = await deps.learn(statement, { ...context, ...(scope ? { scope } : {}), ...(visibility ? { visibility } : {}), supersedes, supersedes_unless_locked: true })
@@ -342,8 +357,8 @@ async function executeDedupDecision(
       appendHistory(deps.rootPath, {
         event: 'engram_updated',
         engram_id: existing.id,
-        timestamp: new Date().toISOString(),
-        data: { superseded_by: engram.id, new_statement: statement, reason: 'LLM dedup UPDATE: saved as a new memory that supersedes this one' },
+        timestamp: (deps.now?.() ?? new Date()).toISOString(),
+        data: { superseded_by: engram.id, content_hash: computeContentHash(statement), reason: 'LLM dedup UPDATE: saved as a new memory that supersedes this one' },
         ...(dedupActor ? { actor: dedupActor } : {}),
       })
       return { engram, decision: 'UPDATE', existing_id: existing.id }
@@ -371,8 +386,12 @@ export async function learnAsync(
   context?: LearnAsyncContext,
   opts: LearnAsyncOptions = {},
 ): Promise<LearnAsyncResult> {
+  // Step 0: the write gate. A refused statement goes no further: not to the
+  // hash lookup, not to the similarity search, not into a model's prompt.
+  if (deps.admit) ({ statement, context } = deps.admit(statement, context))
+
   // Step 1: Content hash fast-path (scope-aware)
-  const hashMatch = await deps.hashDedup(statement, context?.scope)
+  const hashMatch = await deps.hashDedup(statement, context?.scope, context)
   if (hashMatch) {
     const r = deps.reinforce ? await deps.reinforce(hashMatch, statement, context) : null
     if (r) return { engram: r.engram, decision: r.decision, ...(r.decision === 'ADD' ? {} : { existing_id: r.engram.id }) }
@@ -401,7 +420,7 @@ export async function learnAsync(
   if (candidates.length === 0) {
     candidates = await deps.recall(statement, { limit: 5 })
   }
-  candidates = candidates.filter(c => c.status === 'active')
+  candidates = candidates.filter(c => c.status === 'active' && (deps.sameReaders?.(c, context) ?? true))
   // Mirror hashDedup scope-awareness: only dedup against same-scope engrams.
   // Without this, a global engram silently absorbs an explicitly-scoped write — the requested
   // scope is dropped and the team store never receives the engram.
@@ -417,7 +436,7 @@ export async function learnAsync(
   const llm = context?.llm
   let decision: DedupDecision = 'ADD'
   let targetId: string | null = null
-  let dedupMode: 'llm' | 'cosine' | 'hash-only' = 'hash-only'
+  let dedupMode: 'llm' | 'cosine' | 'lexical' | 'hash-only' = 'hash-only'
   let nearDuplicates: Array<{ id: string; score: number }> | undefined
 
   if (mode === 'llm' && llm && deps.isLlmAvailable()) {
@@ -502,9 +521,9 @@ export async function learnAsync(
             appendHistory(deps.rootPath, {
               event: 'dedup_near_duplicate',
               engram_id: top.id,
-              timestamp: new Date().toISOString(),
+              timestamp: (deps.now?.() ?? new Date()).toISOString(),
               data: {
-                statement: statement.slice(0, 200),
+                content_hash: computeContentHash(statement),
                 top_score: Number(top.score.toFixed(4)),
                 reporting_threshold: threshold,
                 above_reporting_threshold: top.score >= threshold,
@@ -529,12 +548,19 @@ export async function learnAsync(
     }
   }
 
+  const paraphrases = nearDuplicates
+  // No model: shared words, for the report only.
+  if (dedupMode === 'hash-only' && deps.similarityScores) {
+    dedupMode = 'lexical'
+    nearDuplicates = closestByWords(statement, candidates)
+  }
+
   // Step 5: Execute
   const executed = await executeDedupDecision(deps, statement, context, decision, targetId, opts)
-  if (deps.queueParaphrases && nearDuplicates?.length && (executed.decision === 'ADD' || executed.decision === 'UPDATE')) {
+  if (deps.queueParaphrases && paraphrases?.length && (executed.decision === 'ADD' || executed.decision === 'UPDATE')) {
     const scopeOf = new Map(candidates.map(c => [c.id, c.scope]))
     try {
-      deps.queueParaphrases(executed.engram, nearDuplicates.map(n => ({ id: n.id, score: n.score, scope: scopeOf.get(n.id) })), context)
+      deps.queueParaphrases(executed.engram, paraphrases.map(n => ({ id: n.id, score: n.score, scope: scopeOf.get(n.id) })), context)
     } catch { /* best effort */ }
   }
   return { ...executed, dedup: { mode: dedupMode, ...(nearDuplicates ? { near_duplicates: nearDuplicates } : {}) } }
@@ -684,7 +710,7 @@ export async function learnBatch(
       }
     } catch (err) {
       stats.failed++
-      failures.push({ index: i, statement, error: err instanceof Error ? err.message : String(err) })
+      failures.push({ index: i, statement, error: err instanceof Error ? err.message : String(err), ...(err instanceof WriteRefusedError ? { refused: err.code } : {}) })
       logger.warning(`learnBatch: statement ${i} failed — ${err instanceof Error ? err.message : String(err)}`)
     }
   }

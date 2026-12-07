@@ -10,7 +10,7 @@ import { tmpdir } from 'os'
 import { Plur } from '@plur-ai/core'
 import { getToolDefinitions, _resetSessionTelemetry, MCP_REINFORCE_EXACT_DEFAULT } from '../src/tools.js'
 
-describe('MCP learn: REINFORCE on an exact restatement (D8)', () => {
+describe('MCP learn: REINFORCE on an exact restatement', () => {
   let dir: string
   let plur: Plur
   const tools = getToolDefinitions('full')

@@ -10,7 +10,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, mkdirSync, symlinkSync, readdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { hookSessionDir, writeSessionTask, readSessionTask, removeSessionTask } from '../src/lib/session-task.js'
+import { endSession } from '@plur-ai/core'
+import { hookSessionDir, writeSessionTask, readSessionTask } from '../src/lib/session-task.js'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
 
@@ -64,9 +65,12 @@ describe.skipIf(process.platform === 'win32')('hook state dir: refuse, never red
     plantBoth()
     writeSessionTask('s2', 'secret prompt text')
     expect(readSessionTask('s2')).toBe('')
-    removeSessionTask('s2')
     expect(readdirSync(evilShared)).toEqual([])
     expect(readdirSync(evilFallback)).toEqual([])
+    // Nor does the session's end delete through one.
+    for (const d of [evilShared, evilFallback]) writeFileSync(join(d, 's2.task'), 'not ours')
+    endSession(join(root, 'store'), 's2')
+    for (const d of [evilShared, evilFallback]) expect(readdirSync(d)).toEqual(['s2.task'])
   })
 
   it('hook-inject with both dirs refused: exits 0, still injects, persists nothing', () => {

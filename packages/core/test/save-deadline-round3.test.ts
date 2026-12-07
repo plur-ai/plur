@@ -71,7 +71,7 @@ describe('#1532 re-audit round (core)', () => {
   // --- R1 --------------------------------------------------------------------
 
   for (const [label, which] of [['hangs', 'hang'], ['answers 401', '401']] as const) {
-    it(`R1: a scope move is refused when the twin probe ${label}`, async () => {
+    it(`a scope move is refused when the twin probe ${label}`, async () => {
       const id = await local('local engram the update must not overwrite')
       config([{ url: which === 'hang' ? hang.url : unauth.url, scope: TEAM }])
       const p = await open()
@@ -85,7 +85,7 @@ describe('#1532 re-audit round (core)', () => {
 
   // --- R2 --------------------------------------------------------------------
 
-  it('R2: a team row returned by recall is remembered, and a later 401 forget of that id refuses', async () => {
+  it('a team row returned by recall is remembered, and a later 401 forget of that id refuses', async () => {
     const id = await local('local engram whose id a team engram also has')
     stub.recallRows = [{ id, scope: TEAM, status: 'active', statement: 'unrelated team engram', score: 1 }]
     config([{ url: stubUrl, scope: TEAM }])
@@ -98,7 +98,7 @@ describe('#1532 re-audit round (core)', () => {
     expect(yaml()).not.toMatch(/status: retired/)
   }, 60_000)
 
-  it('R2: an id the outbox delivered stays evidence after the outbox id map is gone', async () => {
+  it('an id the outbox delivered stays evidence after the outbox id map is gone', async () => {
     const id = await local('local engram whose id the server later assigns to a queued row')
     // Queue a team save while the server is unreachable…
     config([{ url: hang.url, scope: TEAM }])
@@ -118,7 +118,7 @@ describe('#1532 re-audit round (core)', () => {
 
   // --- R3 --------------------------------------------------------------------
 
-  it('R3: rescope --keep-local does not make the LOCAL id look like a server id', async () => {
+  it('rescope --keep-local does not make the LOCAL id look like a server id', async () => {
     const id = await local('local engram copied to the team, local kept')
     config([{ url: stubUrl, scope: TEAM }])
     const res = await (await open()).rescope(id, TEAM, { keep_local: true })
@@ -132,7 +132,7 @@ describe('#1532 re-audit round (core)', () => {
 
   // --- R6 --------------------------------------------------------------------
 
-  it('R6: the scoped pin quota costs the row in the first WRITABLE store for that scope', async () => {
+  it('the scoped pin quota costs the row in the first WRITABLE store for that scope', async () => {
     const id = await local('short local')
     // A read-only store listed first holds a long row; the writable one a short row.
     other.seedEngram({ id, scope: TEAM, status: 'active', data: { statement: 'long read-only row '.repeat(60), type: 'behavioral' } })

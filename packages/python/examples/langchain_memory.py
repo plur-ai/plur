@@ -3,6 +3,7 @@
 The pattern: before the model answers, ask PLUR for the engrams relevant to the
 user's task and prepend them as a system message. Nothing LangChain-specific
 lives in PLUR — `plur.inject()` returns plain strings you drop into any prompt.
+For agents, `plur-langchain` does this for you (packages/langchain).
 
 Run:
     pip install plur-ai langchain-core langchain-openai

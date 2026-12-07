@@ -7,7 +7,7 @@
 == hook-session-guard ==
 {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Reminder: call mcp__plur__plur_session_start once before other tools so this session has memory. It is a deferred tool — first run ToolSearch 'select:mcp__plur__plur_session_start' as its own step, then call it a single time with a short task description. Do not batch the ToolSearch with the call, and do not repeat it. This reminder fires only once; your next tool call proceeds normally whether or not session_start succeeded."}}
 == hook-observe ==
-{"session_id":"golden-cc","cwd":"<DIR>/repo","tool_name":"Bash","tool_input":{"command":"ls"}}
+
 == observations written ==
 true
 == hook-codex-session-start ==

@@ -65,7 +65,7 @@ afterEach(() => {
   rmSync(remote, { recursive: true, force: true })
 })
 
-describe('sync refuses an unreadable store instead of pushing it verbatim (F5)', () => {
+describe('sync refuses an unreadable store instead of pushing it verbatim', () => {
   it('throws rather than committing a conflict-marked engrams.yaml', () => {
     sync(root, remote)
     const path = join(root, 'engrams.yaml')
@@ -124,7 +124,7 @@ describe('sync refuses an unreadable store instead of pushing it verbatim (F5)',
   })
 })
 
-describe('sync reports what actually happened (F6)', () => {
+describe('sync reports what actually happened', () => {
   it('does not claim a pull that did not happen', () => {
     sync(root, remote)
     // Branch name is read, not assumed — see the note in the unmerged test.
@@ -153,7 +153,7 @@ describe('sync reports what actually happened (F6)', () => {
   })
 })
 
-describe('sync tells the truth about what it backs up (F7)', () => {
+describe('sync tells the truth about what it backs up', () => {
   it('names scope:local engrams as NOT backed up', () => {
     writeStore([record(1), record(2, 'local'), record(3, 'local')])
     const result = sync(root, remote)

@@ -1,19 +1,19 @@
 import * as fs from 'fs'
-import yaml from 'js-yaml'
 import { dirname } from 'path'
-import { writeConfigFile } from '../config-file.js'
-import { loadConfig, storeEntryForDisk } from '../config.js'
+import { configFileStamp, describeConfigIssue, readConfig, storeEntryForDisk, updateConfigFile, type ConfigIssue, type ConfigStatus } from '../config.js'
 import { initFilesystemStore, storePrefix } from '../engrams.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { canonicalize } from '../project-config.js'
-import { containsToken, redactToken } from '../redact-token.js'
+import { MAX_TOKEN_CHARS, containsToken, redactToken } from '../redact-token.js'
 import type { PlurConfig, StoreEntry } from '../schemas/config.js'
 import { mergeSensitivityForWriteback } from '../sensitivity-writeback.js'
 import { PersonalScopeTakenError, registerServerEntry, SignInHeldError, withoutRememberedAccount, type FoldReport, type ScopeHolder } from '../server-discovery.js'
 import { IndexedStorage } from '../storage-indexed.js'
 import { classifyStoreDuplicates, removePrimaryStoreEntries } from '../store-duplicates.js'
 import { collapseExpandedStores, identityBaseOf, isSafeScopeName, isServerStoreEntry, safeOrigin, serverEntryIdentities } from '../store-expand.js'
+import { scopeArg } from '../shell.js'
+import { classifyRemoteFailure, isAuthFailure } from '../remote-failure.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
 import { isLoopback } from '../device-sign-in.js'
 import { withLock } from '../file-lock.js'
@@ -30,10 +30,6 @@ export interface ConfigStoresMethods {
    * would double-load global engrams). Returns `added`, `already_registered`
    * (`scope` is the EXISTING entry's) or `overwritten` (via overwriteScope).
    */
-  /** mtime (ms) of config.yaml, or 0 if it cannot be stat'd. */
-  /** @internal */
-  statConfigMtime(): number
-
   /**
    * Load config.yaml for in-memory use, dropping a LOCAL store entry (by
    * canonical path) only when its file is the primary store, or its file AND
@@ -57,6 +53,19 @@ export interface ConfigStoresMethods {
    * Returns the removed entries.
    */
   removeDuplicatePrimaryStores(): StoreEntry[]
+
+  /**
+   * What in config.yaml was not used as written, as of the last load (the
+   * file is re-read first when it changed on disk): one entry per setting,
+   * block or store entry, with its key path, a reason and the type of the
+   * value found. The value itself is not included. A file that cannot be read
+   * at all is one issue with the key `(file)`. Empty when nothing is wrong,
+   * and when there is no config.yaml.
+   */
+  configIssues(): ConfigIssue[]
+
+  /** Whether config.yaml was there and could be read at the last load. */
+  configStatus(): ConfigStatus
 
   /**
    * Reload this.config if config.yaml's mtime changed since the last load, so
@@ -112,7 +121,7 @@ export interface ConfigStoresMethods {
        *  tool: a path store is a new source of rows, which only the owner adds. */
       requireConfiguredPath?: boolean
     }): {
-    status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string
+    status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated'; scope: string
     /** On `token_rotated` for a scope of a server entry: every scope
      *  the new token now serves. The key is shared by all of them. */
     token_scopes?: string[]
@@ -177,7 +186,7 @@ export interface ConfigStoresMethods {
      *  server being registered, so it cannot tell the owner's server from
      *  one an attacker runs. */
     requireConfiguredServer?: boolean
-  }): Promise<{ status: 'added' | 'already_registered' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[] }>
+  }): Promise<{ status: 'added' | 'already_registered' | 'updated' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[]; stranded_outbox?: number }>
 
   /**
    * Every check {@link addRemoteStore} makes, and no write: the URL,
@@ -205,12 +214,19 @@ export interface ConfigStoresMethods {
 }
 
 export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
-  statConfigMtime(): number {
-    try { return fs.statSync(this.paths.config).mtimeMs } catch { return 0 }
-  },
-
   _loadConfig(): PlurConfig {
-    const config = loadConfig(this.paths.config)
+    const { config, issues, status } = readConfig(this.paths.config)
+    this._configIssues = issues
+    this._configStatus = status
+    // Each issue is said once per instance, not on every reload; a config
+    // with nothing wrong clears the memory, so a later mistake is said again.
+    if (issues.length === 0) this._warnedConfigIssues.clear()
+    for (const issue of issues) {
+      const key = `${issue.key}\0${issue.reason}`
+      if (this._warnedConfigIssues.has(key)) continue
+      this._warnedConfigIssues.add(key)
+      logger.warning(describeConfigIssue(this.paths.config, issue))
+    }
     const stores = config.stores ?? []
     // Two different scopes behind one id prefix: said once at load, and every
     // action by a namespaced id for them is refused.
@@ -256,6 +272,16 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     return ignored.length ? { ...config, stores: kept } : config
   },
 
+  configIssues(): ConfigIssue[] {
+    this.reloadConfigIfChanged()
+    return this._configIssues.map(i => ({ ...i }))
+  },
+
+  configStatus(): ConfigStatus {
+    this.reloadConfigIfChanged()
+    return this._configStatus
+  },
+
   ignoredDuplicateStores(): StoreEntry[] {
     return this._ignoredDuplicates.map(d => d.entry)
   },
@@ -264,16 +290,16 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     const removed = removePrimaryStoreEntries(this.paths.config, this.paths.engrams)
     if (removed.length) {
       this.config = this._loadConfig()
-      this.configMtimeMs = this.statConfigMtime()
+      this.configStamp = configFileStamp(this.paths.config)
     }
     return removed
   },
 
   reloadConfigIfChanged(): boolean {
-    const mtime = this.statConfigMtime()
-    if (mtime === 0 || mtime === this.configMtimeMs) return false
+    const stamp = configFileStamp(this.paths.config)
+    if (stamp === '' || stamp === this.configStamp) return false
     this.config = this._loadConfig()
-    this.configMtimeMs = mtime
+    this.configStamp = stamp
     // `config.index` is `undefined` on a default install (the `.partial()`
     // schema neutralises its default, as in the constructor), so a bare truthy
     // check would skip the refresh this method exists for (a store added by
@@ -297,23 +323,12 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
      *  and nothing is written. The collapse step never writes a token. */
     serverEntryToken?: { entry: StoreEntry; token: string; tokenEnv?: string }
   }): void {
-    withLock(this.paths.config, () => {
-      let configData: Record<string, unknown> = {}
-      let before: string | null = null
-      // Read the existing config to preserve other top-level keys (auto_learn,
-      // packs, embeddings, routing defaults, …). A TRANSIENT read failure on an
-      // EXISTING file (EACCES, a concurrent truncating writer, a momentary FS
-      // error) must NOT be swallowed: proceeding from `{}` would write a
-      // stores-only file and silently drop every other top-level setting. Only an
-      // ENOENT (the config genuinely doesn't exist yet) is safe to start from `{}`;
-      // any other error aborts the writeback so we never truncate a live config.
-      try {
-        const raw = fs.readFileSync(this.paths.config, 'utf8')
-        before = raw
-        if (raw) configData = (yaml.load(raw) as Record<string, unknown>) ?? {}
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
-      }
+    // One read-modify-write under the config lock ({@link updateConfigFile}):
+    // the stores list is merged onto the file as it is on disk now, so the
+    // other top-level keys (auto_learn, packs, embeddings, routing defaults, …)
+    // and another writer's change are kept. A config that exists but cannot be
+    // read aborts the writeback; it is never replaced by a stores-only file.
+    updateConfigFile(this.paths.config, (configData) => {
       // A `token_env` entry keeps its reference and never the token it was
       // resolved to at load: the typed entries carry that value.
       //
@@ -374,22 +389,26 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       collapsedRaw.forEach((r, i) => {
         if (isServerStoreEntry(r) && !emitted.has(i)) out.splice(Math.min(i, out.length), 0, r)
       })
+      // So is a path or per-scope entry another process registered since `stores`
+      // was read. No caller removes a scope here: an overwrite replaces the
+      // entry of a scope that is in `stores`.
+      const known = new Set(stores.map(s => s.scope))
+      for (const r of collapsedRaw) {
+        const e = r as { scope?: unknown; path?: unknown; url?: unknown } | null
+        if (isServerStoreEntry(r) || typeof e?.scope !== 'string' || known.has(e.scope)) continue
+        if (typeof e.path === 'string' || typeof e.url === 'string') out.push(r)
+      }
       configData.stores = (out as StoreEntry[])
         .map(e => storeEntryForDisk(e as unknown as Record<string, unknown>) as unknown as StoreEntry)
       // The one store-registration rule (0.24 review round 6), on the list
       // read under this lock and the list about to be written.
       checkStoreWrite(beforeStores, configData.stores as unknown[], opts?.authority, actor => this._pinDecisionFor(actor))
-      // Atomic + fsynced. A plain writeFileSync truncates in place, and
-      // loadConfig turns a parse failure into DEFAULT config — so a crash
-      // mid-write would silently erase store registrations and route later
-      // writes to the local default store. atomicWrite is tmp + fsync +
-      // rename, so a crash leaves the previous complete config.
-      const after = yaml.dump(configData, { lineWidth: 120, noRefs: true })
-      writeConfigFile(this.paths.config, after)
-      opts?.onConfigWrite?.(before, after)
-    })
+      // The write itself is atomic and fsynced (tmp + fsync + rename), so a
+      // crash leaves the previous complete config, never a truncated one that
+      // would load with no store registrations.
+    }, { onWrite: opts?.onConfigWrite })
     this.config = this._loadConfig()
-    this.configMtimeMs = this.statConfigMtime()
+    this.configStamp = configFileStamp(this.paths.config)
   },
 
   mergeStoresForWriteback(rawStores: unknown, stores: StoreEntry[], serverSensitivityScopes?: Set<string>): StoreEntry[] {
@@ -457,7 +476,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
        *  tool: a path store is a new source of rows, which only the owner adds. */
       requireConfiguredPath?: boolean
     }): {
-    status: 'added' | 'already_registered' | 'overwritten' | 'token_rotated'; scope: string
+    status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated'; scope: string
     /** On `token_rotated` for a scope of a server entry: every scope
      *  the new token now serves. The key is shared by all of them. */
     token_scopes?: string[]
@@ -498,7 +517,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
 
     // Pick up any out-of-process config edit before we dedup/write.
     this.reloadConfigIfChanged()
-    const config = loadConfig(this.paths.config)
+    const config = readConfig(this.paths.config).config
 
     // Dedup identity:
     // - REMOTE: normalized url + scope (`https://x.com`, `.../` and `.../sse` are
@@ -528,6 +547,12 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       ? config.stores?.find(s => s.url !== undefined && normalizeEndpointUrl(s.url) === normalizeEndpointUrl(options!.url!) && s.scope === scope)
       : (localMatches.find(s => s.scope === scope) ?? localMatches[0])
     if (sameEntry) {
+      // Asked to be read-only: applied to the entry that exists (#1289). It is
+      // not undone by leaving the option out.
+      const makeReadonly = options?.readonly === true && sameEntry.readonly !== true && sameEntry.scope === scope
+      if (makeReadonly && isFromServerEntry(sameEntry)) {
+        throw new Error(`addStore: scope "${scope}" belongs to the server entry for ${safeOrigin(sameEntry.url!)}, and one scope of it cannot be made read-only. Nothing was changed.`)
+      }
       // Token rotation: a matched remote endpoint with a NEW token means the
       // server-side token was rotated/expired and the caller is re-supplying
       // it, so update the token in place rather than keep the stale one.
@@ -556,7 +581,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
           return { status: 'token_rotated', scope: sameEntry.scope, token_scopes }
         }
         const rotated = (config.stores ?? []).map(s =>
-          s === sameEntry ? { ...s, token: options.token, token_env: tokenEnv } : s,
+          s === sameEntry ? { ...s, token: options.token, token_env: tokenEnv, ...(makeReadonly ? { readonly: true } : {}) } : s,
         )
         this.persistStores(rotated, { authority: { kind: 'caller', actor: options?.actor } })
         logger.info(`[plur:addStore] rotated token for ${safeOrigin(options.url ?? "")} (scope "${sameEntry.scope}")`)
@@ -568,6 +593,12 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       // note is truthful on this path too). Idempotent and cheap when the file
       // exists.
       if (!isRemote) this._materializeLocalStore(storePath)
+      if (makeReadonly) {
+        this.persistStores((config.stores ?? []).map(s =>
+          s.scope === scope && s.url === sameEntry.url && s.path === sameEntry.path ? { ...s, readonly: true } : s,
+        ), { authority: { kind: 'caller', actor: options?.actor } })
+        return { status: 'updated', scope: sameEntry.scope }
+      }
       return { status: 'already_registered', scope: sameEntry.scope }
     }
 
@@ -590,7 +621,9 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     if (!isRemote && options?.requireConfiguredPath === true) {
       throw new AddRemoteStoreError('owner_required',
         `registering a new path store is reserved for the owner. Nothing was changed. ` +
-        `The owner runs \`plur stores add ${/^[A-Za-z0-9._~/-]{1,500}$/.test(storePath) ? storePath : '<path>'} ${scope}\` in a terminal; ` +
+        // The path keeps its own bare-or-placeholder rule (a `~/` path must
+        // stay unquoted for the shell to expand it); the scope is the module's.
+        `The owner runs \`plur stores add ${/^[A-Za-z0-9._~/-]{1,500}$/.test(storePath) ? storePath : '<path>'} ${scopeArg(scope) ?? '<scope>'}\` in a terminal; ` +
         `after that, this store can be used here.`)
     }
 
@@ -744,6 +777,8 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       }
       throw new Error(`registerEnterpriseServer: config.yaml could not be updated${typeof e?.code === 'string' ? ` (${e.code})` : ''}. Nothing was changed.`)
     }
+    // The refresh that follows on this instance fetches this sign-in's answer.
+    this._signedInServers.add(normalizeEndpointUrl(url))
     const r = result!
     const served = new Set<string>([
       ...(typeof r.entry.scope === 'string' ? [r.entry.scope] : []),
@@ -770,7 +805,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
      *  `scope_conflict`). Applied only after /me has verified the token. */
     overwriteScope?: boolean
     requireConfiguredServer?: boolean
-  }): Promise<{ status: 'added' | 'already_registered' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[] }> {
+  }): Promise<{ status: 'added' | 'already_registered' | 'updated' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[]; stranded_outbox?: number }> {
     // The server being registered answers the /me check itself, so /me cannot
     // tell the owner's server from one an attacker runs. Through the MCP tool
     // an agent may add a scope to, or rotate the key of, a server the owner
@@ -781,7 +816,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       this.reloadConfigIfChanged()
       let wanted: string | undefined
       try { wanted = normalizeEndpointUrl(opts.url) } catch { /* verifyRemoteStore reports the bad URL */ }
-      const known = wanted !== undefined && (loadConfig(this.paths.config).stores ?? [])
+      const known = wanted !== undefined && (readConfig(this.paths.config).config.stores ?? [])
         .some(s => s.url !== undefined && normalizeEndpointUrl(s.url) === wanted)
       if (wanted !== undefined && !known) {
         // Under pinning.agents request/deny the policy's own refusal answers,
@@ -790,19 +825,21 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
         if (decision !== 'allow') throw new PinDeniedError(null, 'stores.add', storeRegistrationRefusal(decision))
         throw new AddRemoteStoreError('owner_required',
           `registering a new server is reserved for the owner. Nothing was changed. ` +
-          `The owner runs \`plur stores add --url ${safeOrigin(opts.url)} --scope ${/^[A-Za-z0-9][A-Za-z0-9:._@/-]{0,199}$/.test(opts.scope) ? opts.scope : '<scope>'}\` in a terminal; ` +
+          `The owner runs \`plur stores add --url ${safeOrigin(opts.url)} --scope ${scopeArg(opts.scope) ?? '<scope>'}\` in a terminal; ` +
           `after that, scopes and keys for that server can be added here.`)
       }
     }
     const { username, authorised } = await this.verifyRemoteStore(opts)
     const { url, token, scope } = opts
+    // Marked ahead of the config write, so a crash in between leaves none unmarked.
+    const stranded = opts.overwriteScope === true ? await this._markStoreChanged(scope, url) : 0
     const { status, token_scopes } = this.addStore('', scope, {
       url, token, shared: opts.shared, readonly: opts.readonly,
       ...(opts.tokenEnv ? { tokenEnv: opts.tokenEnv } : {}),
       ...(opts.overwriteScope === true ? { overwriteScope: true } : {}),
       ...(opts.actor ? { actor: opts.actor } : {}),
     })
-    return { status, scope, ...(username ? { username } : {}), authorised, ...(token_scopes ? { token_scopes } : {}) }
+    return { status, scope, ...(username ? { username } : {}), authorised, ...(token_scopes ? { token_scopes } : {}), ...(status === 'overwritten' && stranded > 0 ? { stranded_outbox: stranded } : {}) }
   },
 
   async verifyRemoteStore(opts: {
@@ -823,6 +860,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       throw new AddRemoteStoreError('invalid_url', `the server address must start with https:// (http:// only for this machine): ${scrub(parsed.origin)}`)
     }
     if (!token) throw new AddRemoteStoreError('missing_token', 'a token is required to register a remote store')
+    if (token.length > MAX_TOKEN_CHARS) throw new AddRemoteStoreError('invalid_token', `the token is too long (${token.length} characters, at most ${MAX_TOKEN_CHARS}); nothing was sent`)
     if (!scope) throw new AddRemoteStoreError('missing_scope', 'a scope is required to register a remote store')
 
     // A throwaway driver, not _getRemoteDriver: an unverified token must not
@@ -839,7 +877,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       ])
     } catch (err) {
       const msg = scrub(err instanceof Error ? err.message : String(err))
-      if (/\b40[13]\b/.test(msg)) {
+      if (isAuthFailure(classifyRemoteFailure(err))) {
         throw new AddRemoteStoreError('auth_rejected', `the server at ${url} rejected the token (${msg})`)
       }
       throw new AddRemoteStoreError('unreachable', `could not verify the token against ${url}: ${msg}`)
@@ -866,7 +904,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     // normalized url+scope match is the SAME entry, not a conflict).
     {
       this.reloadConfigIfChanged()
-      const stores = loadConfig(this.paths.config).stores ?? []
+      const stores = readConfig(this.paths.config).config.stores ?? []
       const same = stores.some(s => s.url !== undefined && s.scope === scope &&
         normalizeEndpointUrl(s.url) === normalizeEndpointUrl(url))
       const other = same ? undefined : stores.find(s => s.scope === scope)
@@ -877,9 +915,9 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
       if (other && opts.overwriteScope !== true) {
         throw new AddRemoteStoreError(
           'scope_conflict',
-          `scope "${scope}" is already registered to a different store (${scrub(String(other.url ?? other.path))}). ` +
-          `Nothing was changed; pass overwriteScope to replace that entry.`,
+          `scope "${scope}" is already registered to a different store (${scrub(String(other.url ?? other.path))}); pass overwriteScope to replace that entry`,
           authorised,
+          scrub(String(other.url ?? other.path)),
         )
       }
     }

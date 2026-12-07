@@ -107,3 +107,21 @@ it.each(['keyword', 'hybrid'])('a single unmatched Git root keeps unscoped %s re
   await call('plur_recall', { query: 'release checks', mode })
   expect(servers.map(s => s.recallCalls)).toEqual([0, 0, 0])
 })
+it('a default the caller set for the session is a destination (#1712)', async () => {
+  const { session_id } = await call('plur_session_start', { task: 'release', default_scope: scopes[0] })
+  expect(await call('plur_learn', { statement: 'Release notes name the owner', session_id })).toMatchObject({ scope: scopes[0] })
+  // Another workspace: the start default no longer holds.
+  const c = join(root, 'c'); mkdirSync(c)
+  writeFileSync(join(root, 'folders.yaml'), JSON.stringify({ version: 1, folders: [{ path: a, plur: 'on', scope: scopes[0] }, { path: b, plur: 'on' }, { path: c, plur: 'on' }] }))
+  roots = [a, b, c]
+  await client.sendRootsListChanged()
+  expect(await call('plur_learn', { statement: 'Release notes wait here', session_id })).toMatchObject({ saved: false, refused: 'roots-disagree' })
+  await call('plur_session_scope', { op: 'set', scope: 'global', session_id })
+  expect(await call('plur_learn', { statement: 'Release notes are short', session_id })).toMatchObject({ scope: 'global' })
+  await call('plur_session_end', { summary: 'done', session_id, engram_suggestions: [] })
+})
+it.each(['', '  '])('a blank scope %j does not get past the refusal (#1713)', async scope => {
+  const r = await call('plur_learn_batch', { engrams: [{ statement: 'Blank scope must not save this', scope }] })
+  expect(r).toMatchObject({ saved: false, refused: 'roots-disagree' })
+  expect(localText()).not.toContain('Blank scope must')
+})

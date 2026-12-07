@@ -1,7 +1,7 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
-import { findProjectConfigPath, readProjectConfigFromPath, FolderMapError } from '@plur-ai/core'
-import { nonceRequired, fail, nonceSession, connectRepository } from './folders.js'
+import { canonicalize, findProjectConfigPath, readProjectConfigFromPath, FolderMapError } from '@plur-ai/core'
+import { fail, nonceSession, connectRepository, requireOwnerForFolder } from './folders.js'
 
 /**
  * Split `[dir] [--nonce <n>]`. Returns null on a malformed argument
@@ -23,20 +23,6 @@ export function parseTrustArgs(args: string[]): { dir?: string; nonce?: string }
     }
   }
   return { ...(dir !== undefined ? { dir } : {}), ...(nonce !== undefined ? { nonce } : {}) }
-}
-
-/**
- * The terminal-or-nonce gate `plur folders set` has, for `plur trust`.
- * Outside an interactive terminal a grant needs a `--nonce` issued
- * for this folder and `{ trusted: true }`; a person at a terminal needs none.
- * `plur untrust` is not gated: a revocation only removes trust.
- * See nonceRequired for what the gate does not stop.
- */
-export function refuseTrustWithoutNonce(nonce: string | undefined, json: boolean): void {
-  if (nonce !== undefined || !nonceRequired(process.stdin.isTTY, process.stdout.isTTY)) return
-  fail(new FolderMapError('nonce-required',
-    'Not an interactive terminal: plur trust needs the --nonce the ask flow issued for this answer. ' +
-    'Run plur trust yourself in a terminal to grant trust by hand.'), json)
 }
 
 /**
@@ -69,13 +55,20 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const parsed = parseTrustArgs(args)
   if (!parsed) return exit(1, 'Usage: plur trust [dir] [--nonce <n>] | plur trust --list\n' + TRUST_COVERS)
   const dir = parsed.dir || process.cwd()
-  refuseTrustWithoutNonce(parsed.nonce, shouldOutputJson(flags))
+  // The owner check `plur folders set` has: outside an interactive terminal
+  // a grant needs a `--nonce` issued for this folder and `{ trusted: true }`;
+  // a person at a terminal needs none. `plur untrust` is not gated: a
+  // revocation only removes trust.
+  const session = parsed.nonce !== undefined ? nonceSession() : {}
+  const pass = requireOwnerForFolder('plur trust', flags, shouldOutputJson(flags), canonicalize(dir), { trusted: true }, parsed.nonce, session.session, {
+    literal: true, byHand: 'Run plur trust yourself in a terminal to grant trust by hand.',
+  })
   const plur = createPlur(flags)
   // The grant is `trusted: true` in the folder map. A map that cannot
   // be read is refused rather than overwritten.
   let trusted: string
   try {
-    trusted = plur.trustDirectory(dir, parsed.nonce !== undefined ? { nonce: parsed.nonce, ...nonceSession() } : undefined)
+    trusted = plur.trustDirectory(dir, parsed.nonce !== undefined ? { nonce: parsed.nonce, ...session } : undefined)
   } catch (err) {
     if (err instanceof FolderMapError && err.code.startsWith('nonce-')) return fail(err, shouldOutputJson(flags))
     return exit(1, (err as Error).message)
@@ -93,7 +86,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // Under pinning.agents request or deny, the folder's own store and the
   // server its .plur.yaml names are connected only by the owner at a
   // terminal (0.24 review round 9, part of #1947).
-  const connected = await connectRepository(plur, dir, parsed.nonce === undefined)
+  const connected = await connectRepository(plur, dir, pass.via === 'terminal')
 
   if (shouldOutputJson(flags)) {
     outputJson({

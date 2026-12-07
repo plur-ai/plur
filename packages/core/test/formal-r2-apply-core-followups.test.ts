@@ -37,7 +37,7 @@ async function rowLike(dir: string, statement: string, id: string, scope: string
   return { ...(await seed.getById(e.id)), id, scope }
 }
 
-describe('F1: learnAsync never NOOPs/UPDATEs into a row the writer cannot persist', () => {
+describe('learnAsync never NOOPs/UPDATEs into a row the writer cannot persist', () => {
   it('an LLM NOOP naming a pack candidate becomes an ADD', async () => {
     const dir = tmp()
     const packDir = join(dir, 'packs', 'p1')
@@ -67,7 +67,7 @@ describe('F1: learnAsync never NOOPs/UPDATEs into a row the writer cannot persis
   })
 })
 
-describe('F2: a remote update that retires is traced', () => {
+describe('a remote update that retires is traced', () => {
   const URL_ = 'https://plur.example.com/sse'
   const SCOPE = 'group:acme/team'
   function setup(prev: Engram | null | 'throw') {
@@ -141,7 +141,7 @@ class DelegatingStore {
   }
 }
 
-describe('F3: in-file duplicates across scopes, dry run vs real run', () => {
+describe('in-file duplicates across scopes, dry run vs real run', () => {
   const recs = [
     { statement: 'Tag every release', scope: 'project:a' },
     { statement: 'Tag every release', scope: 'project:b' },

@@ -1,6 +1,6 @@
 import { existsSync } from 'fs'
 import { join } from 'path'
-import { loadEngrams } from './engrams.js'
+import { loadPrimaryRows } from './outbox-store.js'
 import { embeddingContentHash, engramSearchText } from './fts.js'
 import { mergeEmbeddingsIntoCache } from './embeddings.js'
 import { getEmbedder, resolveEmbedderName } from './embedders/index.js'
@@ -125,7 +125,7 @@ export async function exportPgliteEmbeddingsToCache(
     }
     if (totalRows === 0) return { ...report, status: 'no-embeddings' }
 
-    const engrams = loadEngrams(engramsPath)
+    const engrams = loadPrimaryRows(engramsPath)
     const present = new Set<string>()
     const imports: Array<{ engramId: string; searchText: string; embedding: number[] }> = []
 

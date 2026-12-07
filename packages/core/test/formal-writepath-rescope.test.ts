@@ -57,9 +57,9 @@ describe('formal WritePath — rescope remote route reports what happened (candi
     const plur = new Plur({ path: dir })
     const a = await plur.learn('first fact that belongs to the team', { scope: 'global', type: 'behavioral' })
     const b = await plur.learn('second fact that belongs to the team', { scope: 'global', type: 'behavioral' })
-    // First POST: the store directory becomes unwritable, so retiring `a` fails.
-    // Second POST: writable again, so `b` completes normally.
-    onPost = async (n) => { chmodSync(dir, n === 1 ? 0o555 : 0o755) }
+    // The store directory becomes unwritable, so retiring the sources (one
+    // write for the batch since 0.25) fails.
+    onPost = async () => { chmodSync(dir, 0o555) }
 
     let out: Awaited<ReturnType<Plur['rescope']>> | undefined
     let thrown: unknown
@@ -72,9 +72,10 @@ describe('formal WritePath — rescope remote route reports what happened (candi
     expect(ra.status).toBe('error')
     expect(ra.new_id, 'the copy that landed on the remote went unreported').toBe('SRV-1')
     expect(ra.error).toMatch(/SRV-1/)
-    expect(rb.status).toBe('rescoped')
+    expect(rb.status).toBe('error')
+    expect(rb.new_id).toBe('SRV-2')
     expect(out!.success).toBe(false)
-    expect((await plur.getById(b.id))!.status).toBe('retired')
+    expect((await plur.getById(b.id))!.status).toBe('active')
   })
 
   it('a source that vanished during the push gets no engram_retired history event', async () => {

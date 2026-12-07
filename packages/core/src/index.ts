@@ -1,12 +1,20 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { getEmbedder, resolveEmbedderName } from './embedders/index.js'
 import { setEmbeddingsEnabled } from './embeddings.js'
+import type { AppendLog } from './append-log.js'
+import type { LlmFunction } from './types.js'
+import { extensionsSwitchedOff } from './extensions/loader.js'
+import type { HookRunner } from './extensions/runner.js'
+import type { ExtensionRegistration, ExtensionsResult, PlurExtension } from './extensions/types.js'
+import { extensionMethods, type ExtensionMethods } from './plur/extensions.js'
 import { logger } from './logger.js'
+import { resolveClock, systemClock, type Clock, type ClockOption } from './clock.js'
 import { configStoresMethods, type ConfigStoresMethods } from './plur/config-stores.js'
 import { discoveryMethods, type DiscoveryMethods } from './plur/discovery.js'
 import { feedbackPinMethods, type FeedbackPinMethods } from './plur/feedback-pin.js'
 import { foldersPolicyMethods, type FoldersPolicyMethods } from './plur/folders-policy.js'
 import { forgetRescopeMethods, type ForgetRescopeMethods } from './plur/forget-rescope.js'
+import { detectSecrets } from './secrets.js'
 import { isPlainObject, REMOTE_PROBE_TIMEOUT_MS, sanitizeClientRuntime, type ClientRuntime } from './plur/helpers.js'
 import { injectionMethods, type InjectionMethods } from './plur/injection.js'
 import { learnDedupMethods, type LearnDedupMethods } from './plur/learn-dedup.js'
@@ -24,6 +32,11 @@ import { tensionsMethods, type TensionsMethods } from './plur/tensions.js'
 import { consolidationMethods, type ConsolidationMethods } from './plur/consolidation.js'
 import { pinningMethods, type PinningMethods } from './plur/pinning.js'
 import { enrichmentMethods, type EnrichmentMethods } from './plur/enrichment.js'
+import { hasRestrictedReaders } from './readers.js'
+import type { Requester } from './serve-rule.js'
+import { requesterFromEnv, servingMethods, type ServingMethods } from './plur/serving.js'
+import { userFactsMethods, type UserFactsMethods } from './plur/user-facts.js'
+import { forgetMatchingMethods, type ForgetMatchingMethods } from './plur/forget-matching.js'
 import type { PinActor } from './pin-policy.js'
 import { type IndexSyncError } from './plur/types.js'
 import { type RerankerAdapter } from './rerankers/index.js'
@@ -34,11 +47,18 @@ import { detectPlurStorage, type PlurPaths } from './storage.js'
 import type { DegradedReason } from './types.js'
 export { engramContentFields, LEARN_CONTENT_FIELDS, LEARN_CONTEXT_FIELD_ROLES, learnContextContent } from './content-fields.js'
 export { ENTERPRISE_SETUP_COMMAND, enterpriseRecoveryHint } from './enterprise.js'
-export { gitDefaultScope, loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from './git-origin.js'
+export { inspectStoreUpkeep, describeLeftovers, type StoreUpkeep, type SchemaHealth, type LeftoverKind } from './store-upkeep.js'
+export { SyncJoinNeededError } from './sync-join.js'
+export { shutdownModels } from './shutdown-models.js'
+export { notePlanFile } from './plan-files.js'
+export { plurRoot } from './plur-home.js'
+export { probeGit, samePath, type GitProbeResult } from './git-probe.js'
+export { disagreeingRoots, gitDefaultScope, loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from './git-origin.js'
 export { AddRemoteStoreError, BOOKKEEPING_RESERVE_MS, DEFAULT_REMOTE_WRITE_TIMEOUT_MS, sanitizeClientRuntime } from './plur/helpers.js'
 export type { CheckResult, IndexSyncError, IngestCandidate, IngestOptions, LearnDelivery, LearnRoutedOptions, MutationOutcome, OutboxReasonCode, RegisterDiscoveredResult, RemoteHealth, RemoteScopeDiscovery, RescopeOptions, RescopeResult, RescopePlan, RescopePlanItem, RescopeApplyResult, EnrichPlan, EnrichPlanItem, EnrichApplyResult, ServerDiscoveryOutcome, ServerStoreCheck, StatusResult, StoreSummary } from './plur/types.js'
 export { formatSaveDestination, formatServerSessionLine, type SaveDestinationInput, type ServerSessionState } from './save-destination.js'
 import { type BackendSelection } from './backend-selection.js'
+import type { WithheldServers } from './folders.js'
 import { type GitScopeOutcome, type OriginRead } from './git-origin.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import {
@@ -49,6 +69,8 @@ import {
     type HostRecallOutcome
 } from './remote-recall.js'
 import type { PlurConfig, StoreEntry } from './schemas/config.js'
+import type { ConfigIssue, ConfigStatus } from './config.js'
+import { configFileStamp } from './config.js'
 import type { Engram } from './schemas/engram.js'
 import { isLocalOnlyScope, readOperatorScope } from './scope-target.js'
 import { isSharedScope } from './scope-util.js'
@@ -59,7 +81,8 @@ import type { AsyncPrimaryStore } from './store/primary-store.js'
 import { ReadonlyStoreError, ReadonlyStoreGuard } from './store/readonly-store-guard.js'
 import { QueueHoldStore, RemoteOnlyStoreGuard } from './store/remote-only-store-guard.js'
 import { normalizeEndpointUrl, RemoteStore } from './store/remote-store.js'
-import { YamlPrimaryStore } from './store/yaml-primary-store.js'
+import { QueuedYamlStore } from './outbox-store.js'
+import { addRemoval, removalOf, type SentCopy } from './outbox-write.js'
 import type {
     LearnContext
 } from './types.js'
@@ -77,7 +100,7 @@ export { pendingStoreLockOps, publishLockFileSync, takeOverLockSync, EMPTY_LOCK_
 // out-of-package adapters (@plur-ai/opencode) take the capability and the gate
 // together rather than copying one without the other. See project-remote.ts.
 export {
-    projectRemoteRefusalNotice, projectRemoteWithheldNotice, resolveProjectRemote,
+    projectRemoteRefusalNotice, projectRemoteSuppressedNotice, projectRemoteWithheldNotice, resolveProjectRemote, trustCommand,
     resolveProjectRemoteFromConfig, type ProjectRemote,
     type TrustChecker
 } from './project-remote.js'
@@ -86,16 +109,38 @@ export {
 // configuration it finds on disk (a `.plur.yaml` scope, say) from a directory
 // the user opened but never explicitly vetted. See trust.ts for the model.
 export { coveringTrustedAncestor, isDirectoryTrusted, listTrustedDirectories, trustDirectory, untrustDirectory } from './trust.js'
+// The owner check — one answer to "did the owner, not the agent, ask for
+// this?" for pins, folder decisions, trust, `plur remote` and extension
+// approval. Friction, not a security boundary. See owner-gate.ts.
+export {
+    AGENT_ENV_MARKERS, agentEnvironmentMarker, checkOwnerTerminal, confirmOwner, OwnerGateError, ownerTerminalState, requireOwnerTerminal,
+    type OwnerConfirmation, type OwnerRefusalReason, type OwnerTerminalIO, type OwnerTerminalPass, type OwnerTerminalRefusal,
+    type OwnerTerminalRequest, type OwnerTerminalState,
+} from './owner-gate.js'
+// The folder decision for a command run in a shell (`plur`, `claw`): why a
+// memory command must not run in this folder. See memory-gate.ts.
+export {
+    commandFolderPolicy, commandFolders, folderMapProblemText, memoryRefusal,
+    type MemoryRefusal, type MemoryRefusalCode, type MemoryRefusalOptions,
+} from './memory-gate.js'
+// Locked memories: changed only with the owner's confirmation. See locked.ts.
+export { isLockedMemoryError, isOwnerLocked, LockedMemoryError, type OwnerConfirmedOption } from './locked.js'
+// The one rule for a folder whose files PLUR believes or deletes. See private-dir.ts.
+export { ensurePrivateDir, folderCodeFallbackDir, isOwnDir, isPrivateDir } from './private-dir.js'
+// What an editor session is, and the files its hooks keep. See session-files.ts.
+export {
+    endSession, findCheckpoint, hookSessionDir, hookSessionKey, hookSessionKeys, linkedSessionKeys, linkSession, safeSessionKey, SESSION_FILE_MAX_AGE_MS, sharedSessionDir, sweepSessionFiles
+} from './session-files.js'
 // Folder map — the user's on/off/ask, default scope and trust
 // decisions per folder, in <PLUR home>/folders.yaml. See folders.ts.
 export {
-    answerFolderNotNow, clearFolderTrust, consumeFolderNonce, coversHomeOrRoot, endFolderNonceSession, findPlurMarker, FOLDER_HOST_START_TOLERANCE_MS, FOLDER_NONCE_TTL_MS, FolderMapError, folderMapPath, folderMapProblem, folderNonceOutstanding, folderOffEntries, folderPatternMatches,
-    folderPatternSpecificity, hasOwnFolderDecision, hostFolderNonces, issueFolderNonce, loadFolderMap, removeFolderEntry, removeLegacyTrustEntry, repairFolderMap, resolveFolderPolicy, safeSessionKey, sameFolderPath, saveFolderMap, setFolderEntry, sweepFolderNonces, verifyFolderNonce, workspaceFolderScope,
+    answerFolderNotNow, folderEntryIsRelative, folderNotNowGiven, clearFolderTrust, consumeFolderNonce, coversHomeOrRoot, endFolderNonceSession, findPlurMarker, FOLDER_HOST_START_TOLERANCE_MS, FOLDER_NONCE_TTL_MS, FolderMapError, folderMapPath, folderMapProblem, folderNonceOutstanding, folderOffEntries, folderPatternMatches,
+    folderPatternSpecificity, hasOwnFolderDecision, hostFolderNonces, issueFolderNonce, loadFolderMap, mergeWithheld, removeFolderEntry, removeLegacyTrustEntry, repairFolderMap, resolveFolderPolicy, sameFolderPath, saveFolderMap, setFolderEntry, sweepFolderNonces, verifyFolderNonce, workspaceFolderScope,
     workspaceScopeDecision, type FolderAnswer, type FolderAskHost, type FolderChange, type FolderEntry,
     type FolderMap, type FolderMapErrorCode,
     type FolderMapFault,
     type FolderMapProblem,
-    type FolderMapRepairResult, type FolderMode, type FolderPolicy,
+    type FolderMapRepairResult, type FolderMode, type FolderPolicy, type WithheldServers,
     type FolderPolicySource, type WorkspaceScopeDecision
 } from './folders.js'
 // remote-only folders: what a bound instance
@@ -112,18 +157,25 @@ export {
 // The one-time folder question and an `on` folder's session settings,
 // shared by the CLI's editor hooks and the opencode plugin. See folder-ask.ts.
 export {
-    claimSkippedStoreHint, clearFolderAsk, folderAsk, folderAskOnce, escapedPath as folderEscapedPath, folderMarkerDir, quoted as folderQuoted, folderRepairCommand,
-    folderSetOnCommand, hostFolderAsk, isFolderAskText, sessionSettings, skippedStoreHintClaimed, skippedStoreHintLine,
+    claimSkippedStoreHint, clearFolderAsk, folderAsk, folderAskOnce, escapedPath as folderEscapedPath, folderMarkerDir, folderRepairCommand,
+    folderSetOnCommand, hostFolderAsk, isFolderAskText, memoryOffNotice, sessionSettings, skippedStoreHintClaimed, skippedStoreHintLine,
     skippedStoreNotice, type FolderAsk,
     type FolderAskAnswer, type FolderAskOptions,
     type FolderAskScopeRanker
 } from './folder-ask.js'
+export { suppressionProblem } from './suppression-store.js'
+// Shell arguments and `plur …` command lines: the one implementation. Also
+// published on its own as `@plur-ai/core/shell`. See shell.ts.
+export {
+    escapedText, isDefaultStore, isDisplaySafeText, plurCommand, scopeArg, shellArg, shellArgProblem, SCOPE_GRAMMAR,
+    type PlurCommandArg, type PlurCommandOptions, type ShellArgProblem, type ShellOptions
+} from './shell.js'
 export { generateGuardrails } from './guardrails.js'
 // Shared memory system-prompt renderer: one
 // implementation so @plur-ai/claw and @plur-ai/opencode render the PLUR
 // memory block byte-identically instead of each vendoring a copy.
 export { SHIPPED_CLAW_SECTIONS, SHIPPED_CURSOR_RULES, SHIPPED_PLUR_SECTIONS } from './instruction-history.js'
-export { backupFile, hasStandaloneMarker, InstructionWriteRefused, isShippedText, upsertInstructionSection, writeWithBackup, type InstructionSectionOptions, type InstructionSectionResult } from './instruction-section.js'
+export { backupFile, hasStandaloneMarker, InstructionWriteRefused, isShippedText, removeInstructionSections, upsertInstructionSection, writeWithBackup, type InstructionSectionOptions, type InstructionSectionResult } from './instruction-section.js'
 export { PLUR_MEMORY_INSTRUCTIONS, renderMemoryBlock } from './memory-block.js'
 // Shared learning-extraction heuristics: one
 // implementation so @plur-ai/claw and @plur-ai/opencode derive learning
@@ -140,37 +192,45 @@ export type { DomainCoverage, EvidenceEntry, Falsification, HierarchyPosition, M
 // would then miss stale rows and try to "fix" pack entries it does not own.
 export { loadEngrams, saveEngrams } from './engrams.js'
 export {
-    BACKUP_DIR, listBackups, maybeDailyBackup, planRestore,
-    restoreBackup,
+    BACKUP_DIR, listBackups, maybeDailyBackup,
     validateStore
 } from './backup.js'
-export type { BackupEntry, BackupOutcome, RestorePlan, RestoreResult, StoreValidity } from './backup.js'
-export { computeContentHash, isHashable, normalizeStatement } from './content-hash.js'
+export type { BackupEntry, BackupOutcome, StoreValidity } from './backup.js'
+export { planRestore, restoreBackup, type RestorePlan, type RestoreResult, restoreFolderRefusal, type ForgottenMemory, type RestoreOptions } from './restore.js'
+export { computeContentHash, sameContent, isHashable, normalizeStatement } from './content-hash.js'
 export { buildBatchDedupPrompt, buildDedupPrompt, parseDedupResponse } from './dedup.js'
 export { bareEngramId, legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from './engrams.js'
 export { freshTailBoost } from './fresh-tail.js'
+export { type Clock, type ClockOption } from './clock.js'
+export { withoutForgottenText, historyQuotes } from './history.js'
 export { appendHistory, appendHistoryStamped, attestStore, canonicalEventBytes, clearChainHeadMemCache, computeEventHash, computeQueryHash, countEngramsInStore, countInjectionEvents, emitCheckpoint, findLatestInjectionFor, generateEventId, generateInjectionId, hashEngramsFile, listHistoryMonths, readChainHead, readCoInjections, readHistory, readHistoryForEngram, sortKeysDeep, tailSeekLastHash, type CheckpointData, type CheckpointSigningOptions, type CoInjectionData, type CoInjectionEvent, type CoInjectionReadResult, type HistoryEvent, type InjectionEventCounts, type InjectionSource } from './history.js'
 export { assignLayer, formatLayer1, formatLayer2, formatLayer3, formatWithLayer, type InjectionLayer } from './inject.js'
 export { selectUnified, buildUnifiedPool, buildInjectionQuery, rankForInjection, packUnified, type RelevanceSignals, type RelevanceSignalName, type UnifiedConfig, type UnifiedResult } from './inject-unified.js'
 export { estimateTokens, pinnedShareRatio, pinnedHardCap, effectivePinnedPriority } from './inject.js'
 export { scanForInversions, type InversionSuspect } from './inversion-scan.js'
-export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, setSchemaVersion, type Migration, type MigrationResult } from './migrations/index.js'
+export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, setSchemaVersion, type Migration, type MigrationResult, type StoreMigration } from './migrations/index.js'
 export { resolveOperationTier, selectModel, selectModelForOperation, type LlmTierConfig, type ModelTier } from './model-routing.js'
 export {
-    classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict, type RemedyHost
+    classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, flushAfterFailedSync, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict, type RemedyHost
 } from './outbox-health.js'
 import type { RemedyHost } from './outbox-health.js'
 export { orderBySupersedes } from './outbox-order.js'
-export { generateProfile, getProfileForInjection, loadProfileCache, markProfileDirty, profileNeedsRegeneration, saveProfileCache, type ProfileCache } from './profile.js'
+export { dropProfileOf, generateProfile, getProfileForInjection, loadProfileCache, markProfileDirty, profileNeedsRegeneration, saveProfileCache, type ProfileCache } from './profile.js'
 export { computeReceipt } from './receipt.js'
 export type { Receipt, ReceiptInput, ReceiptTopEntry } from './receipt.js'
 export { ScopeMetadataSchema, ScopeSensitivitySchema, SENSITIVITY_CATEGORIES, type ScopeMetadata, type ScopeSensitivity, type SensitivityCategory } from './schemas/scope-metadata.js'
 export { decideAutoRoute, rankScopes, SCOPE_MATCH_THRESHOLD, SUGGEST_DISPLAY_MIN_CONFIDENCE, WEIGHT_TAG, type AutoRouteDecision, type DecideAutoRouteOptions, type RankScopesOptions, type ScopeCandidate, type ScopeSignals, type ScopeSource } from './scope-routing.js'
 export { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, operatorScopeProblem, personalStoreEntry, readOperatorScope, STORELESS_SCOPE_FAMILIES } from './scope-target.js'
 export { recallAuto, type AutoSearchResult, type SearchStrategy } from './search-orchestrator.js'
-export { detectPromptInjection, detectSecrets, detectSensitive, sensitivityCategory } from './secrets.js'
+export { detectPromptInjection, detectSecrets, detectSensitive, scanRecord, sensitivityCategory } from './secrets.js'
+export { admitWrite, changeWarnings, MAX_STATEMENT_BYTES, refusalError, WriteRefusedError } from './write-gate.js'
+export type {
+  WriteAdmission, WriteAdmitted, WriteChange, WriteChangeKind, WriteOperation, WritePolicy, WriteRefusalCode, WriteRefused, WriteRequest,
+} from './write-gate.js'
+export type { FindingKind, RecordFinding } from './secrets.js'
 export { buildSessionManifest, canonicalManifestBytes, computeRecordHash, RECORD_HASH_FIELDS, SESSION_MANIFEST_SCHEMA, verifySessionManifest, type ManifestCheck, type ManifestEntry, type ManifestRole, type ManifestVerification, type SessionManifest, type WormPutResult, type WormStore } from './session-manifest.js'
 export { resolveScopeTarget, ScopeConflictError, type ScopeTarget } from './store-resolver.js'
+export { authenticatedFetch, RemoteConfigurationError } from './store/authenticated-fetch.js'
 export { RemoteHttpError, TOKEN_ENV_UNSET_RE, tokenEnvUnsetDetail, TokenEnvUnsetError, tokenEnvUnsetFix, tokenEnvUnsetMessage } from './store/remote-store.js'
 export { autoSummary, generateSummary, needsSummary } from './summary.js'
 
@@ -180,9 +240,25 @@ export { autoSummary, generateSummary, needsSummary } from './summary.js'
 // above for internal use and re-exported here so the public `@plur-ai/core` API
 // (`isSharedScope`, `isPersonalScope`, `SHARED_SCOPE_PREFIXES`) is unchanged.
 export { isPersonalScope, isScopeWithin, isSharedScope, makeVisibilityPredicate, scopeAllowFilter, SHARED_SCOPE_PREFIXES } from './scope-util.js'
+// The one serving rule: whether a memory may be given to an asker. No caller yet.
+export { serveMarkFields, serveMarks, serveMarkText, type ServeMarks } from './serve-marks.js'
+export { compileServe, decideServe, serveColumns, servePredicate, SERVE_TABLE } from './serve-rule.js'
+export type {
+  Readers, RefuseReason, Requester, ServableEngram, ServeAction, ServeColumns, ServeContext, ServeDecision,
+  ServeMark, ServePredicate, ServePurpose, ServeRequest, SuppressedHash,
+} from './serve-rule.js'
+export { ForgetNeedsOwnerError, isForgetNeedsOwnerError } from './plur/forget-matching.js'
+export type { ForgetMatch, ForgetMatchingResult, SuppressionInfo } from './plur/forget-matching.js'
+export { hasRestrictedReaders, parseReaders } from './readers.js'
+export { extractUserFacts, type ConversationTurn } from './user-facts.js'
+export { effectiveVisibility, isStoredPrivate, type Visibility } from './visibility.js'
 export { detectPlurStorage, type PlurPaths } from './storage.js'
 export { pruneBackups, registerClaudeUserMcp, type RegisterClaudeUserMcpOptions, type RegisterClaudeUserMcpResult } from './claude-user-config.js'
-export { loadConfig, storeEntryForDisk, tokenFromEnv } from './config.js'
+export {
+  loadConfig, readConfig, updateConfigFile, storeEntryForDisk, tokenFromEnv,
+  ConfigUnreadableError, ConfigInvalidError,
+  type ConfigIssue, type ConfigStatus, type ConfigReadResult, type ConfigDocument, type ConfigUpdate, type ConfigUpdateOptions,
+} from './config.js'
 export {
     asDerivedIndex, DERIVED_INDEX_DEFAULTS, EF_SEARCH_FILTER_HEADROOM,
     efSearchFor, EXACT_VECTOR_INDEX,
@@ -214,6 +290,8 @@ export { asyncAtomicWrite, MemoryPrimaryStore, ReadonlyStoreError, ReadonlyStore
 // vectors identically to core's hybrid search (same model + EMBED_DIM). The
 // model identity and EMBED_DIM are a stable contract; changing them is breaking
 // for any consumer that persists vectors. See embeddings.ts.
+export { semanticSearchNotice, semanticSearchProblem } from './embeddings.js'
+export { claimSemanticSearchNotice, embedderHome, embeddingLibrary, hasNativeRuntime, installedEmbedderVersion } from './embedders/library.js'
 export { DEFAULT_EMBEDDER, EMBEDDER_NAMES, resolveEmbedderName, type EmbedderAdapter, type EmbedderName } from './embedders/index.js'
 export { _appendEmbeddingCacheEntries, activeEmbedderDim, allowBackgroundModelLoad, cosineSimilarity, embed, EMBED_DIM, embedderStatus, semanticModelState, type EmbedderStatus } from './embeddings.js'
 // Reranker surface — factory + runtime status so MCP/CLI can
@@ -238,9 +316,37 @@ export type { SyncRemoteType, SyncResult, SyncStatus } from './sync.js'
  * drifting in the unsafe direction.
  */
 export { initActorKey, keyFingerprint, keysDirFor, keysRegistryPath, loadKeysRegistry, loadPrivateKeyBuffer, lookupPublicKey, privateKeyPath, registerPublicKey, safeFileName, signWithActorKey, verifySignature, type KeysRegistry, type PublicKeyEntry } from './actor-keys.js'
-export { withLock } from './file-lock.js'
+export { lockFile, withLock } from './file-lock.js'
 export { atomicWrite } from './atomic-write.js'
 export { withDeadline, DEADLINE_MISSED } from './deadline.js'
+// Extensions (experimental, apiVersion 1): the types an extension is written against.
+export type {
+  AfterServeEvent, AfterServeResult, AfterWriteEvent, AfterWriteOperation, BeforeServeRequest, BeforeServeResult, BeforeWriteEvent,
+  BeforeWriteOperation, BeforeWriteResult, CheckContext, CoInjection, ExtensionCheck, PriorWork, SessionEndEvent, SessionEndResult, SessionStartEvent, SessionStartResult, ExtensionActivity, ExtensionLearnContext, ExtensionMemory, ExtensionMemoryReads, ExtensionMemoryUpdate, ExtensionOperationDefinition, MemoryPair, ExtensionHooks, ExtensionJob, ExtensionOperation, ExtensionRecord, ExtensionRecords,
+  ExtensionRegistration, ExtensionReport, ExtensionReportEntry, ExtensionsResult, FilterServedResult, HookContext, HookName,
+  JobContext, MigrateContext, ObserverResult, OutcomeEvent, PlurExtension, PolicyHook, SavedMemory, RankItem, RankResult, ServeCriteria, ServedItem, ServeOperation, SetupContext,
+} from './extensions/types.js'
+// Installing, approving and looking at extensions: what `plur extensions` is
+// built from. No MCP tool uses the ones that change anything.
+export { MemoryAppendLog, FileAppendLog, type AppendLog, type LogRecord } from './append-log.js'
+export { perSaveRecordsProblem } from './extensions/per-save-records.js'
+export { EXTENSIONS_ENV, extensionsSwitchedOff, inspectExtensions, type ExtensionInspection, type ExtensionState } from './extensions/loader.js'
+export {
+  approvalRequest, approveExtension, configureExtension, extensionInUse, purgeRecords, recordsFolder, removeExtension, setExtensionEnabled, type ApprovalRequest,
+} from './extensions/manage.js'
+export { ENTRY_FILE, hashPackageTree, packageDir, PERMISSIONS, readExtensionManifest, type ExtensionManifest, type ExtensionPermission } from './extensions/package-tree.js'
+export { extensionRecords, extensionsDir, recordStreams, type RecordStream } from './extensions/records.js'
+export { extensionNameProblem } from './extensions/names.js'
+export { ExtensionRefusedError } from './extensions/refused.js'
+export { ExtensionNotAllowedError } from './extensions/memory.js'
+export { ExtensionLlmError } from './extensions/llm.js'
+export type { ExtensionDescription, ExtensionJobResult, HeldDraft } from './plur/extensions.js'
+export { heldBy } from './plur/write-pass.js'
+export { namedStore } from './plur/feedback-pin.js'
+export type { FeedbackOptions, StoreOption } from './plur/feedback-pin.js'
+export type { ForgetOptions } from './plur/forget-rescope.js'
+export type { KeywordRecallResult } from './plur/recall.js'
+export { rememberExtension } from './extensions/slots.js'
 export { hashStoreFile, verifyChain, type BreakReason, type ChainBreak, type ChainFork, type ChainVerifyOutcome, type ChainVerifyResult, type SignatureResult, type SignatureVerdict, type VerifyChainOptions } from './verify-chain.js'
 /**
  * Owner-only protection: `writeConfigFile` is how config.yaml is
@@ -248,16 +354,19 @@ export { hashStoreFile, verifyChain, type BreakReason, type ChainBreak, type Cha
  * that hold a secret (the installer's backups and key file reuse them).
  */
 export { writeConfigFile } from './config-file.js'
+export { describeHeldClaims, type HeldServerClaims } from './server-claims.js'
+export { credentialFileMode } from './credential-mode.js'
 export { offlineByEnv, offlineInferred, offlineNow, updateCheckDisabledByEnv } from './offline.js'
 export { checkOwnerOnly, currentWindowsAccount, currentWindowsSid, defaultOwnerOnlyExec, protectOwnerOnly, windowsSystemRoot, windowsSystemTool, type OwnerOnlyCheck, type OwnerOnlyExec, type OwnerOnlyOptions, type OwnerOnlyResult } from './owner-only.js'
 export { _resetRemoteCapabilityCache, _resetRemoteHostBreaker, clearRemoteHostDown, FEEDBACK_SOURCE_CAPABILITY, markRemoteHostDown, remoteHostDownRemainingMs, salvageRemoteRow } from './store/remote-store.js'
 export { buildBatchContradictionPrompt, buildContradictionPrompt, daysApart, domainSegmentsOverlap, engramDate, engramOrigin, getCandidatePairs, getCandidatePairsDetailed, inTemporalDomain, MEASURED_UNDER_CONFIDENCE_CAP, MEASURED_UNDER_DIMENSIONS, measuredUnderDiffers, measuredUnderGateApplies, parseBatchContradictionResponse, parseContradictionResponse, scanForTensions, scopesOverlap, SNAPSHOT_CONFIDENCE_CAP, statementOverlap, subjectsOverlap, temporalDiscountFactor, type CandidatePairOptions, type CandidatePairs, type ContradictionVerdict, type JudgeStatement, type TemporalGateOptions, type TensionPair, type TensionScanOptions, type TensionScanResult, type TensionSkips } from './tensions.js'
-export { checkForUpdate, clearVersionCache, getCachedUpdateCheck, minorVersionsBehind, settleVersionChecks, updateCheckOffline, VERSION_CHECK_FAILURE_TTL_MS, VERSION_CHECK_SUCCESS_TTL_MS, formatUpdateCheckFailure, type VersionCheckResult, type UpdateCheckFailure, type CheckForUpdateOptions } from './version-check.js'
+export { olderOrEqual, parseSemver, plurNpxPin, type McpLaunch } from './mcp-launch.js'
+export { PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate, clearVersionCache, getCachedUpdateCheck, minorVersionsBehind, settleVersionChecks, updateCheckOffline, VERSION_CHECK_FAILURE_TTL_MS, VERSION_CHECK_SUCCESS_TTL_MS, formatUpdateCheckFailure, type VersionCheckResult, type UpdateCheckFailure, type CheckForUpdateOptions } from './version-check.js'
 export { npmLatest, resolveNpmCli, type NpmLatestResult } from './npm-latest.js'
 // Tension lifecycle persistence
 export { TensionCategorySchema, TensionRecordSchema, TensionStatusSchema, type TensionCategory, type TensionRecord, type TensionStatus } from './schemas/tension.js'
 export { categorizeTension, generateTensionId, loadTensions, saveTensions, tensionPairKey } from './tension-store.js'
-// Migration importers — `plur import --from <source> --path <file>`.
+// Migration importers — `plur import --from <source> --file <file>`.
 export { CapabilityCanary, type CanaryStatus, type Capability } from './capability-canary.js'
 export { readCapsule, verifyCapsuleIntegrity, writeCapsule } from './capsule.js'
 export type { ReadCapsuleResult, WriteCapsuleOptions } from './capsule.js'
@@ -265,7 +374,7 @@ export {
     getImportSource, IMPORT_SOURCES, importFrom, listImportSources, normalizeConfidence, normalizeImportType, normalizeTags, normalizeTimestamp, parseCsv, parseGenericContent, parseGpEngramDb, parseMem0Content, runImport, type FieldMapping, type ImportEngramType, type ImportFromOptions, type ImportInput, type ImportRecord, type ImportRecordResult, type ImportSource, type MappableField, type MigrationReport,
     type RunImportOptions
 } from './importers/index.js'
-export { isTransientPackDir, shortPackIntegrity } from './packs.js'
+export { isTransientPackDir, PACK_TRUST_NOTE, shortPackIntegrity } from './packs.js'
 export type { InstallResult, NeutralizedCounts, PackIntegrityMigrationReport, PackProvenanceView, PreviewResult, PrivacyIssue, PrivacyScanResult, RegistryEntry } from './packs.js'
 export {
     CAPSULE_FLAG_RESERVED_MASK, CAPSULE_FLAGS, CAPSULE_MAGIC,
@@ -385,8 +494,12 @@ export {
 export class Plur {
   /** Engrams a url store confirmed on write — the only evidence a write left the machine; per object, never persisted. */
   /** @internal */ _remoteDelivered = new WeakSet<object>()
+  /** The folder default each routed save was made under. */
+  /** @internal */ _savedIn = new WeakMap<object, GitScopeOutcome | undefined>()
   /** Which server holds a returned engram, kept per object, never on the row (row fields are content-scanned). */
   /** @internal */ _heldBy = new WeakMap<object, string>()
+  /** Engrams of this process that the server holds for an admin's approval.
+   *  @internal */ _heldForReview = new WeakSet<object>()
   /** @internal */ paths: PlurPaths
   /** @internal */ config: PlurConfig
   /** @internal */ indexedStorage: IndexedStorage | null = null
@@ -450,7 +563,7 @@ export class Plur {
   }
 
   /** The binding a locked store operation captured at its start. */
-  /** @internal */ static _lockBinding = new AsyncLocalStorage<{ plur: Plur; binding: RemoteOnlyBinding | null; git?: GitScopeOutcome }>()
+  /** @internal */ static _lockBinding = new AsyncLocalStorage<{ plur: Plur; binding: RemoteOnlyBinding | null; git?: GitScopeOutcome; mode?: string }>()
   /** @internal */ _activeBinding(): RemoteOnlyBinding | null {
     const ctx = Plur._lockBinding.getStore()
     return ctx && ctx.plur === this ? ctx.binding : this._boundFolder
@@ -531,6 +644,8 @@ export class Plur {
    * when the instance starts. Unscoped writes go to it ahead of the session
    * scope and auto-routing; see `_guardSensitiveScope`.
    */
+  /** Servers registered on this instance whose sign-in answer has not been fetched yet (normalized url). */
+  /** @internal */ readonly _signedInServers: Set<string> = new Set()
   /** @internal */ readonly _operatorScope: string | null = readOperatorScope()
   /**
    * The calling client for the current request, per instance (#1470). Entered
@@ -548,7 +663,7 @@ export class Plur {
    * session-end suggestions, promoted team copies). The name and version are
    * client-controlled, so they are bounded and stripped of control, bidi and
    * zero-width characters first; a value with nothing left records no runtime.
-   * An explicit `attribution.runtime` passed to a write is kept as given.
+   * An explicit `attribution.runtime` passed to a write wins, cleaned the same way.
    * Captures nothing else: in particular not the folder binding.
    */
   static withRuntime<T>(plur: Plur, runtime: { name?: unknown; version?: unknown } | undefined | null, fn: () => T): T {
@@ -556,13 +671,53 @@ export class Plur {
     return Plur._clientRuntime.run(clean ? { plur, runtime: clean } : undefined, fn)
   }
 
-  /** The context with the request's client runtime filled in, unless the caller named one. */
+  /** The app this instance belongs to (option `runtime`). */
+  /** @internal */ _ownRuntime: ClientRuntime | undefined
+  /** @internal */ _warnedRuntime = false
+
+  /** The context with the request's client, else this instance's app, filled in as the runtime, unless the caller named one. */
   /** @internal */ _withRuntimeAttribution(context?: LearnContext): LearnContext | undefined {
     const ctx = Plur._clientRuntime.getStore()
-    if (!ctx || ctx.plur !== this || context?.attribution?.runtime) return context
-    return { ...context, attribution: { ...context?.attribution, runtime: { ...ctx.runtime } } }
+    const runtime = ctx?.plur === this ? ctx.runtime : this._ownRuntime
+    if (!runtime || context?.attribution?.runtime) return context
+    // Not the caller's words: a client version that reads as a credential must not refuse every save.
+    if (detectSecrets(`${runtime.name} ${runtime.version ?? ''}`).length > 0) {
+      if (!this._warnedRuntime) logger.warning('[plur] the client name or version this app sends looks like a credential, so memories are saved without it.')
+      this._warnedRuntime = true
+      return context
+    }
+    return { ...context, attribution: { ...context?.attribution, runtime: { ...runtime } } }
   }
   /** @internal */ _gitOrigins = new Map<string, { at: number; origin: OriginRead }>()
+  /**
+   * The extension hook runner, or null when no extension is registered. With
+   * null, no operation takes a hook code path: every call site tests this one
+   * field and goes on as before.
+   */
+  /** @internal */ _hooks: HookRunner | null = null
+  /** Does this instance load the extensions config.yaml lists? Off for a library or a server. */
+  /** @internal */ _configExtensions = false
+  /** The records sink a host passed in; absent: files under the PLUR home. */
+  /** @internal */ _extensionLog: AppendLog | undefined
+  /** The state of config.yaml and the approvals when they last listed no extension. */
+  /** @internal */ _noExtensions: string | null = null
+  /** The extension whose write through PLUR is in progress, if any. */
+  /** @internal */ static _extensionWriter = new AsyncLocalStorage<string>()
+  /** Set while the owner's release of a held draft is written: extensions are told, not asked. */
+  /** @internal */ static _ownerReview = new AsyncLocalStorage<true>()
+  /** The model the host lends extensions (`ctx.llm`). */
+  /** @internal */ _extensionLlmFunction: LlmFunction | undefined
+  /** What extensions returned for a save, by the memory handed back. */
+  /** @internal */ _extensionResults = new WeakMap<object, ExtensionsResult>()
+  /**
+   * The open session, when the host knows of exactly one. What extensions do
+   * in an operation that names no session is counted for this one.
+   */
+  openSession?: () => string | undefined
+  /** Observers that are still running. */
+  /** @internal */ _observing = new Set<Promise<void>>()
+  /** The runner built from config.yaml, and the state of the files it was built from. */
+  /** @internal */ _configHooks: { key: string; runner: Promise<HookRunner | null>; problems: string[] } | null = null
   /**
    * Set when bound to a `remote-only` folder: writes go only to its team scope
    * (or another writable team scope), and recall/inject read only that scope
@@ -570,6 +725,24 @@ export class Plur {
    */
   /** @internal */ _boundFolder: RemoteOnlyBinding | null = null
   /** @internal */ _boundGit?: GitScopeOutcome
+  /** The decision of the folder this instance is bound to; undefined when it is bound to none. */
+  /** @internal */ _boundMode?: string
+  /** The folder decision in effect for this operation, as {@link _activeBinding} is taken. */
+  /** @internal */ _folderMode(): string | undefined {
+    const ctx = Plur._lockBinding.getStore()
+    return ctx?.plur === this ? ctx.mode : this._boundMode
+  }
+  /** @internal */ _boundWithheld?: WithheldServers
+  /**
+   * True when the bound folder sends this server nothing on its own
+   * (WithheldServers in folders.ts). `certain`: only when the server's own
+   * list says so, not when that list is stale or unreadable.
+   */
+  _withholdsServer(url: string, opts: { certain?: boolean } = {}): boolean {
+    const w = this._boundWithheld
+    if (!w || (opts.certain && !w.certain)) return false
+    return w.servers === 'all' || w.servers.includes(normalizeEndpointUrl(url))
+  }
   /** @internal */ _gitFolderScope(): string | null {
     const ctx = Plur._lockBinding.getStore()
     const git = ctx?.plur === this ? ctx.git : this._boundGit
@@ -587,19 +760,25 @@ export class Plur {
   /** @internal */ _captured<T>(fn: () => T): T {
     const ctx = Plur._lockBinding.getStore()
     if (ctx?.plur === this) return fn()
-    return Plur._lockBinding.run({ plur: this, binding: this._boundFolder, git: this._boundGit }, fn)
+    return Plur._lockBinding.run({ plur: this, binding: this._boundFolder, git: this._boundGit, mode: this._boundMode }, fn)
   }
   /** Cross-encoder reranker, resolved lazily on first `rerank: true` recall; "off" when PLUR_RERANKER is unset. */
   /** @internal */ _reranker: RerankerAdapter | null = null
   /** Logged once per instance if a reranker's cached self-eval is 'harmful'; advisory only, never auto-disables. */
   /** @internal */ _rerankerEvalAdvisoryDone = false
   /** mtime (ms) of config.yaml at last load — drives reloadConfigIfChanged. */
-  /** @internal */ configMtimeMs = 0
+  /** @internal */ configStamp = ''
   /** Local store entries dropped at load because they name the primary file
    *  or a store already registered under another spelling. Kept on
    *  disk; see {@link _loadConfig}. */
   /** @internal */ _ignoredDuplicates: Array<{ entry: StoreEntry; duplicateOf: string }> = []
   /** @internal */ _warnedDuplicateStores = new Set<string>()
+  /** What in config.yaml was not used as written, as of the last load; see {@link configIssues}. */
+  /** @internal */ _configIssues: ConfigIssue[] = []
+  /** @internal */ _autoMigrate = false
+  /** @internal */ _configStatus: ConfigStatus = 'missing'
+  /** key\0reason of the config issues already logged by this instance. */
+  /** @internal */ _warnedConfigIssues = new Set<string>()
   /** url\0scope of pinned scopes already warned as unlisted by /me. */
   /** @internal */ _warnedPinnedUnlisted = new Set<string>()
   /** Whether constructor-time cwd store discovery is enabled for this instance. */
@@ -612,10 +791,19 @@ export class Plur {
   /** @internal */ readonly _readonly: boolean = false
   /** Who this instance writes for when a call names no actor. */
   /** @internal */ _defaultActor: PinActor | undefined
+  /** @internal */ _defaultRequester: Requester | undefined
   /** Where the user acts on what this instance reports: next steps are worded for it (#1977). */
   /** @internal */ _remedyHost: RemedyHost = 'terminal'
   /** Unsubscribes this instance from its store's id-rename reports; see `close()`. */
   /** @internal */ _unsubscribeRenames: (() => void) | null = null
+  /** The engine's clock (the `now` option); real time unless one was given. */
+  /** @internal */ _clock: Clock = systemClock
+  /**
+   * The engine's current time: what stamps memories and history events, dates
+   * new ids, and is "now" for decay and validity windows. Locks, leases,
+   * backups, deadlines and caches read the machine's clock instead.
+   */
+  /** @internal */ _now(): Date { return this._clock() }
 
   /**
    * Detach this instance from resources it subscribed to on a store it does
@@ -632,12 +820,16 @@ export class Plur {
   /**
    * @param options.path  Root directory (defaults to `PLUR_PATH` or `~/.plur`).
    * @param options.store Source of truth for primary engram state (default
-   *   `YamlPrimaryStore(paths.engrams)`); nothing touches `engrams.yaml` directly.
+   *   `QueuedYamlStore(paths.engrams)`); nothing touches `engrams.yaml` directly.
    * @param options.autoDiscover Run cwd project-store discovery in the
    *   constructor (default true; `PLUR_AUTO_DISCOVER=0` flips it).
    * @param options.cwd Directory discovery walks up from (default cwd).
    * @param options.readonly Every mutation throws {@link ReadonlyStoreError};
    *   reads work, but recall's activation refresh is skipped.
+   * @param options.extensions Extensions to run, in the order their hooks
+   *   take effect (experimental). The caller has chosen the code, so there is
+   *   no approval step. Absent or empty: no hook machinery exists.
+   * @param options.now The engine's clock; see the option's own note.
    */
   constructor(options?: {
     path?: string
@@ -654,23 +846,80 @@ export class Plur {
      */
     allowUnprotectedStore?: boolean
     /**
-     * Who this instance writes for when a call names no actor (overhaul D2):
+     * Who this instance writes for when a call names no actor:
      * the MCP server sets `agent`, the CLI `owner`. Absent: the pinning
      * policy (`pinning.agents`) applies to every pin, as for an agent.
      */
     actor?: PinActor
+    /**
+     * Who reads through this instance when a call names nobody: set by the
+     * surface from its own settings. Absent: `PLUR_AS`, `PLUR_ROLES` (comma
+     * separated) and `PLUR_AGENT`, then the configured identity.
+     */
+    requester?: Requester
     /**
      * Where the user acts on this instance's next steps (queued writes,
      * needs-action): `terminal` (default) or `claude-desktop`, which the
      * Claude Desktop extension's server passes (#1977).
      */
     remedyHost?: RemedyHost
+    /**
+     * Extensions, each given as itself or with the settings chosen for it
+     * (`{ extension, options, rank_cap }`). A name listed twice, a name core
+     * cannot use, or an unknown `apiVersion` throws here.
+     */
+    extensions?: ReadonlyArray<PlurExtension | ExtensionRegistration>
+    /**
+     * Also run the extensions the owner listed in config.yaml and approved.
+     * The CLI and the MCP server set it. Off by default: a library caller or a
+     * server runs the extensions passed in `extensions` and no others. Ignored
+     * when `extensions` is given.
+     */
+    configExtensions?: boolean
+    /** Where extensions' records go. Default: files under the PLUR home. */
+    extensionRecords?: AppendLog
+    /** The model extensions may ask in their jobs and operations (`ctx.llm`). Absent: none. Core itself calls no model. */
+    extensionLlm?: LlmFunction
+    /**
+     * The engine's clock, for tests and replays: a function returning the
+     * current `Date`, or a fixed instant (a `Date`, `YYYY-MM-DD`, or an RFC 3339
+     * string) returned on every reading. Absent or an empty string: real time.
+     * A string that is not empty and not a date or instant throws a
+     * `RangeError` naming it ({@link resolveClock}).
+     *
+     * It drives the timestamps written on memories and history events, the
+     * date in new memory ids, decay and recency in ranking, and validity
+     * windows. Locks, outbox delivery, backups, deadlines and caches keep the
+     * machine's clock.
+     */
+    now?: ClockOption
+    /**
+     * Apply pending schema migrations when the instance opens: to the primary
+     * store, this machine's queued team writes and every other local store,
+     * each under its lock and after a backup. `ready()` waits for it. Off by
+     * default; the MCP server turns it on.
+     */
+    autoMigrate?: boolean
+    /** The app this instance belongs to, recorded as `attribution.runtime` on what it saves. A request's own client wins. */
+    runtime?: { name: string; version?: string }
   }) {
+    this._ownRuntime = sanitizeClientRuntime(options?.runtime)
+    this._autoMigrate = options?.autoMigrate === true
+    this._clock = resolveClock(options?.now)
     this.paths = detectPlurStorage(options?.path)
+    this._extensionLog = options?.extensionRecords
+    this._extensionLlmFunction = options?.extensionLlm
+    if (options?.extensions?.length) {
+      if (!extensionsSwitchedOff()) this._hooks = this._createHookRunner(options.extensions)
+    } else {
+      this._configExtensions = options?.configExtensions === true
+    }
     if (options?.remedyHost) this._remedyHost = options.remedyHost
     this._readonly = options?.readonly === true
+    this._defaultRequester = options?.requester ?? requesterFromEnv()
     if (options?.actor !== undefined) this.setDefaultActor(options.actor)
-    const baseStore = options?.store ?? new YamlPrimaryStore(this.paths.engrams)
+    const baseStore = options?.store ?? new QueuedYamlStore(this.paths.engrams)
+    if (baseStore instanceof QueuedYamlStore) this._queuedStore = baseStore
     this._basePrimaryStore = this._readonly ? new ReadonlyStoreGuard(baseStore) : baseStore
     // A store that renames a clashing id on write (Postgres `save`) reports the
     // rename here, and it is recorded in THIS instance's history like every
@@ -684,7 +933,7 @@ export class Plur {
           this._appendHistory({
             event: 'engram_rekeyed',
             engram_id: r.to,
-            timestamp: new Date().toISOString(),
+            timestamp: this._now().toISOString(),
             data: { from: r.from, to: r.to, store: this._primaryStore.kind, cause: 'store-save' },
             reason: 'duplicate id: a later, different engram in a save batch was given a fresh id',
           })
@@ -769,7 +1018,7 @@ export class Plur {
     if (this.config.stores?.length !== this._loadConfig().stores?.length) {
       this.config = this._loadConfig()
     }
-    this.configMtimeMs = this.statConfigMtime()
+    this.configStamp = configFileStamp(this.paths.config)
     const selection = this._resolveBackend()
     this._backendSelection = selection
     // A network-backed store CAN be this process's primary store (the store
@@ -852,12 +1101,13 @@ export class Plur {
     if (this.config.embeddings?.enabled === false) {
       setEmbeddingsEnabled(false, 'embeddings disabled in config.yaml (embeddings.enabled = false)')
     }
-    // One-time auto-purge of tension false positives left by an older dedup
+    // Clean-up of what interrupted processes left beside the local stores, then
+    // a one-time auto-purge of tension false positives left by an older dedup
     // prompt that created conflicts, guarded by a sentinel file. A constructor
     // cannot await, and this must never take the constructor down, so callers
     // that need it finished await `ready()`.
     const startDir = options?.cwd || process.cwd()
-    this._readyPromise = this._autoPurgeLegacyTensions(startDir).catch((err: unknown) => {
+    this._readyPromise = this._openingUpkeep(startDir).then(() => this._autoPurgeLegacyTensions(startDir)).catch((err: unknown) => {
       logger.warning(`[plur] legacy tension auto-purge failed: ${(err as Error).message}`)
     })
   }
@@ -880,11 +1130,19 @@ export class Plur {
    * per-entry claim file does the same job (`_claimOutboxEntry`).
    */
   /** @internal */ _outboxInFlight = new Set<string>()
+
+  /** The default store, which keeps the queue in outbox.yaml. Unset for an injected store, which keeps it on its rows. */
+  /** @internal */ _queuedStore?: QueuedYamlStore
   /** Write-time reinforcements, keyed by the engram object `learn` returned. */
   /** @internal */ _reinforced = new WeakMap<object, { decision: 'REINFORCE'; existing_id: string; existing_statement: string; swallowed: string }>()
 
   /** Who this instance writes for when a call names no actor. */
   get defaultActor(): PinActor | undefined { return this._defaultActor }
+
+  /** The extensions of this instance: what they offer, and asking one. */
+  get extensions(): { call: Plur['callExtension']; list: Plur['describeExtensions']; doctor: Plur['extensionChecks'] } {
+    return { call: (...args) => this.callExtension(...args), list: () => this.describeExtensions(), doctor: () => this.extensionChecks() }
+  }
 
   /** Where the user acts on this instance's next steps: a terminal (default) or the Claude Desktop extension. */
   get remedyHost(): RemedyHost { return this._remedyHost }
@@ -912,7 +1170,7 @@ export class Plur {
    * Load → mutate → save is only safe under mutual exclusion, and `save()`
    * replaces the whole corpus, so a lost race deletes committed rows. A store
    * that spans processes serializes itself (`PostgresAdapter`: advisory lock);
-   * otherwise fall back to the in-process mutex plus `O_EXCL` file lock.
+   * otherwise fall back to the in-process mutex plus the kernel lock and lock file.
    * @see AsyncPrimaryStore.withExclusiveAccess
    */
   /** @internal */ async _withStoreLock<T>(path: string, fn: () => Promise<T>, lockOptions?: AsyncLockOptions): Promise<T> {
@@ -921,7 +1179,7 @@ export class Plur {
     // write. A nested lock keeps the outer binding.
     const ctx = Plur._lockBinding.getStore()
     if (ctx?.plur === this) return await this._withStoreLockBound(path, fn, lockOptions)
-    return await Plur._lockBinding.run({ plur: this, binding: this._boundFolder, git: this._boundGit }, () => this._withStoreLockBound(path, fn, lockOptions))
+    return await Plur._lockBinding.run({ plur: this, binding: this._boundFolder, git: this._boundGit, mode: this._boundMode }, () => this._withStoreLockBound(path, fn, lockOptions))
   }
 
   /** @internal */ async _withStoreLockBound<T>(path: string, fn: () => Promise<T>, lockOptions?: AsyncLockOptions): Promise<T> {
@@ -1051,18 +1309,10 @@ export class Plur {
    * POSTs, so it cannot resurrect anything. Idempotent: an entry for the same
    * server id is left as it is. Returns whether the row changed. Mutates `row`.
    */
-  /** @internal */ static _queueRetireRemote(
-    row: Engram,
-    target: { target_url: string; target_scope: string; server_id: string },
-    now: string,
-  ): boolean {
-    if (!target.server_id || !target.target_url) return false
-    const sd = ((row as any).structured_data && typeof (row as any).structured_data === 'object')
-      ? { ...(row as any).structured_data as Record<string, unknown> } : {}
-    const existing = sd._retireRemote as { server_id?: string } | undefined
-    if (existing?.server_id === target.server_id) return false
-    sd._retireRemote = { ...target, queued_at: now, last_attempt: '', attempt_count: 0, last_error: '' }
-    ;(row as any).structured_data = sd
+  /** @internal */ static _queueRetireRemote(row: Engram, sent: SentCopy, now: string): boolean {
+    const sd = { ...(row as { structured_data?: Record<string, unknown> }).structured_data }
+    if (!addRemoval(sd, removalOf(sent), now)) return false
+    ;(row as { structured_data?: unknown }).structured_data = sd
     return true
   }
 
@@ -1101,7 +1351,7 @@ export class Plur {
     // An unreadable map / unresolvable folder writes NOTHING, an explicit team
     // scope included.
     if (ro.blocked) refuse('blocked')
-    if (context?.visibility === 'private') refuse('private')
+    if (context?.visibility === 'private' || hasRestrictedReaders(context)) refuse('private')
     const target = requested ?? ro.scope
     if (!target) refuse('no-scope')
     // A scope two servers claim is refused by the shared resolver's own error,
@@ -1117,9 +1367,9 @@ export class Plur {
   }
 }
 
-export interface Plur extends StoreIoMethods, RoutingMethods, ProvenanceIdentityMethods, LearnDedupMethods, ScopeGuardsMethods, LearnMethods, RecallMethods, OutboxMethods, RemoteResultsMethods, InjectionMethods, FeedbackPinMethods, ForgetRescopeMethods, MaintenanceMethods, StatusReportMethods, TensionsMethods, ConfigStoresMethods, FoldersPolicyMethods, DiscoveryMethods, ConsolidationMethods, PinningMethods, EnrichmentMethods {}
+export interface Plur extends StoreIoMethods, RoutingMethods, ProvenanceIdentityMethods, LearnDedupMethods, ScopeGuardsMethods, LearnMethods, RecallMethods, OutboxMethods, RemoteResultsMethods, InjectionMethods, FeedbackPinMethods, ForgetRescopeMethods, MaintenanceMethods, StatusReportMethods, TensionsMethods, ConfigStoresMethods, FoldersPolicyMethods, DiscoveryMethods, ConsolidationMethods, PinningMethods, EnrichmentMethods, ExtensionMethods, ServingMethods, ForgetMatchingMethods, UserFactsMethods {}
 
-for (const methods of [storeIoMethods, routingMethods, provenanceIdentityMethods, learnDedupMethods, scopeGuardsMethods, learnMethods, recallMethods, outboxMethods, remoteResultsMethods, injectionMethods, feedbackPinMethods, forgetRescopeMethods, maintenanceMethods, statusReportMethods, tensionsMethods, configStoresMethods, foldersPolicyMethods, discoveryMethods, consolidationMethods, pinningMethods, enrichmentMethods]) {
+for (const methods of [storeIoMethods, routingMethods, provenanceIdentityMethods, learnDedupMethods, scopeGuardsMethods, learnMethods, recallMethods, outboxMethods, remoteResultsMethods, injectionMethods, feedbackPinMethods, forgetRescopeMethods, maintenanceMethods, statusReportMethods, tensionsMethods, configStoresMethods, foldersPolicyMethods, discoveryMethods, consolidationMethods, pinningMethods, enrichmentMethods, extensionMethods, servingMethods, forgetMatchingMethods, userFactsMethods]) {
   for (const [name, fn] of Object.entries(methods)) {
     Object.defineProperty(Plur.prototype, name, { value: fn, writable: true, enumerable: false, configurable: true })
   }
@@ -1142,11 +1392,11 @@ for (const name of Object.getOwnPropertyNames(Plur.prototype)) {
   const original = d.value as (...args: unknown[]) => unknown
   // The capture itself is inline (no method of the instance is called), so a
   // call is exactly one call on the instance: the folder-off test counts them.
-  const als = (Plur as unknown as { _lockBinding: AsyncLocalStorage<{ plur: Plur; binding: RemoteOnlyBinding | null; git?: GitScopeOutcome }> })._lockBinding
+  const als = (Plur as unknown as { _lockBinding: AsyncLocalStorage<{ plur: Plur; binding: RemoteOnlyBinding | null; git?: GitScopeOutcome; mode?: string }> })._lockBinding
   const wrapped = function (this: Plur, ...args: unknown[]) {
     const ctx = als.getStore()
     if (ctx?.plur === this) return original.apply(this, args)
-    return als.run({ plur: this, binding: (this as unknown as { _boundFolder: RemoteOnlyBinding | null })._boundFolder, git: (this as unknown as { _boundGit?: GitScopeOutcome })._boundGit }, () => original.apply(this, args))
+    return als.run({ plur: this, binding: (this as unknown as { _boundFolder: RemoteOnlyBinding | null })._boundFolder, git: (this as unknown as { _boundGit?: GitScopeOutcome })._boundGit, mode: (this as unknown as { _boundMode?: string })._boundMode }, () => original.apply(this, args))
   }
   Object.defineProperty(wrapped, BINDING_CAPTURED, { value: true })
   Object.defineProperty(Plur.prototype, name, { ...d, value: wrapped })

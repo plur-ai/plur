@@ -1,22 +1,27 @@
+import { heldClaims } from '../server-claims.js'
 import { engramContentFields, learnContextContent } from '../content-fields.js'
-import { computeContentHash, isHashable } from '../content-hash.js'
+import { findSameContent, sameContent } from '../content-hash.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
-import { collapseLineTerminators } from '../sanitize.js'
 import type { ScopeRoutingConfig } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { MeasuredUnderSchema, type MeasuredUnder } from '../schemas/engram.js'
 import { type ScopeMetadata, type SensitivityCategory } from '../schemas/scope-metadata.js'
 import { decideAutoRoute, rankScopes, SCOPE_MATCH_THRESHOLD, type AutoRouteDecision, type ScopeCandidate, type ScopeSignals, type ScopeSource } from '../scope-routing.js'
+import { isStoredPrivate } from '../visibility.js'
 import { isSharedScope } from '../scope-util.js'
 import { operatorScopeProblem } from '../scope-target.js'
 import type { SecretMatch } from '../secrets.js'
-import { detectPromptInjection, detectSecrets, detectSensitive, SCAN_TRUNCATED, sensitivityCategory } from '../secrets.js'
+import { detectSensitive, SCAN_TRUNCATED, sensitivityCategory } from '../secrets.js'
+import { admitWrite, refusalError, type WriteAdmission, type WriteAdmitted, type WriteChange, type WriteRequest } from '../write-gate.js'
 import type {
     LearnContext
 } from '../types.js'
-import { VALID_ENGRAM_TYPES } from './helpers.js'
+import { hasRestrictedReaders, readersForSave, readersKey, type Readers } from '../readers.js'
+import { carriedTexts } from '../suppression-store.js'
+import { liftCommand } from './forget-matching.js'
+import { buildAttribution, VALID_ENGRAM_TYPES } from './helpers.js'
 
 import { PinDeniedError } from '../pin-policy.js'
 import { validateLearnStructuredData } from '../enrich.js'
@@ -125,15 +130,6 @@ export interface ScopeGuardsMethods {
   _resolveUnscopedScope(statement: string, context?: LearnContext): Promise<{ scope: string; routed: { scope: string; confidence: number; reason: string } | null; refusedShared: { scope: string; confidence: number; reason: string } | null }>
 
   /**
-   * The text the write-time HARD secret scan reads: the statement plus every
-   * content field (learnContextContent for a write, engramContentFields for an engram).
-   * Statement-only when the context carries no content field, so a plain
-   * write scans exactly what it always did.
-   */
-  /** @internal */
-  _hardScanText(statement: string, content: Record<string, unknown> | undefined): string
-
-  /**
    * Write-time leak guard, called by both `learn()` and `learnRouted()` so every
    * client is covered. If the target scope is SHARED (`isSharedScope`) or
    * REMOTE-backed (`_hasUrlStoreForScope`) and the content trips
@@ -158,16 +154,32 @@ export interface ScopeGuardsMethods {
   _validatedMeasuredUnder(context: LearnContext | undefined): MeasuredUnder | undefined
 
   /**
-   * The input gate every learn path runs before touching a store: non-empty
-   * statement with line terminators collapsed (no forged prompt boundaries);
-   * known engram type, checked BEFORE the secret scan; and, unless
-   * `config.allow_secrets`, no secret in the statement or any field listed in
-   * `LEARN_CONTEXT_FIELD_ROLES`. Both `learn()` and `learnRouted()` call it —
-   * learnRouted's remote route never enters learn(). Idempotent. Returns the
-   * sanitised statement, which every downstream gate and the content hash must see.
+   * Ask the write gate (`write-gate.ts`) about a write without making it:
+   * the normalised text and what was repaired, or why it is refused. Reads
+   * the current `allow_secrets` and the scope's sensitivity policy. An
+   * importer's dry run and a tool's "check everything first" loop use it, so
+   * what they predict is what the save then does.
+   */
+  admitWrite(request: WriteRequest): WriteAdmission
+
+  /**
+   * The write gate for a path that is about to store: {@link admitWrite},
+   * throwing the refusal. Every way of saving calls this (or `learn`, which
+   * does) before it touches a store. Extension write hooks attach right after
+   * this call, so a hook sees normalised text.
    */
   /** @internal */
-  _validateLearnInput(fn: 'learn' | 'learnRouted', statement: string, context?: LearnContext): string
+  _admitWrite(request: WriteRequest): WriteAdmitted
+
+  /**
+   * The input check both `learn()` and `learnRouted()` run before touching a
+   * store (learnRouted's remote route never enters learn()): the shape of the
+   * context (a known type, a valid pin tier and priority), then the write
+   * gate. Idempotent. Returns the normalised statement and context, which
+   * every later step and the content hash see, and what the gate repaired.
+   */
+  /** @internal */
+  _validateLearnInput(fn: 'learn' | 'learnRouted', statement: string, context?: LearnContext): { statement: string; context: LearnContext | undefined; changes: WriteChange[] }
 
   /** learn()'s delegation test — the capability SET, see learn(). */
   /** @internal */
@@ -183,21 +195,35 @@ export interface ScopeGuardsMethods {
    *  as `foreign`: the caller stores a new row and records the recurrence
    *  against it in history only. */
   /** @internal */
-  _learnHashMatch(statement: string, scope: string, canDelegate: boolean, allEngrams: Engram[]): Promise<{ primaryHashMatch: Engram | null; hashMatch: Engram | null; foreign: Engram | null }>
+  _learnHashMatch(statement: string, scope: string, canDelegate: boolean, allEngrams: Engram[], readers?: string): Promise<{ primaryHashMatch: Engram | null; hashMatch: Engram | null; foreign: Engram | null }>
 
-  /** `_hashDedup`'s match rule as a predicate (null: nothing can match). */
+  /** Is a stored memory the same as this statement? Active memories only:
+   *  saving a forgotten statement again makes a new memory. With `scope`, only
+   *  in that scope: the same statement elsewhere is a recurrence. Null when the
+   *  statement has no hashable content: all such statements share one hash, and
+   *  a missed duplicate costs a row where a false one costs the memory. */
   /** @internal */
-  _hashDedupPredicate(statement: string, scope?: string): ((e: Engram) => boolean) | null
+  _hashDedupPredicate(statement: string, scope?: string, readers?: string): ((e: Engram) => boolean) | null
 
-  /** `_crossScopeRecurrenceDetect`'s match rule as a predicate. */
+  /** The readers a save stores: checked, with its author among them. Undefined for everyone in the scope. */
+  /** @internal */ _readersOf(context: LearnContext | undefined): Readers | undefined
+
+  /** `readersKey` for a save: a save and a stored memory are the same one only when they are for the same people. */
+  /** @internal */ _readersKeyOf(context: LearnContext | undefined): string
+  /** Did this save mark its memory private, or a draft? */
+  /** @internal */ _heldBack(context: LearnContext | undefined): boolean
+
+  /** Is a stored memory the same statement in another scope? Null as for
+   *  {@link _hashDedupPredicate}; a false match would be worse here, because a
+   *  hit can widen the memory's scope and settle it. */
   /** @internal */
   _crossScopePredicate(statement: string, scope: string): ((e: Engram) => boolean) | null
 
   /**
    * Where a dedup hit lives, as far as a writer to `scope` is concerned.
-   * `primary`, a writable `secondary` path store, and
-   * `own-remote` (the cache of a writable URL store for exactly `scope`) are
-   * the writer's own; `pack`, `readonly` and another scope's `remote-cache`
+   * `primary` and a writable `secondary` path store are the writer's own;
+   * `own-remote` is the cache of a writable URL store for exactly `scope`,
+   * whose server decides about a duplicate; `pack`, `readonly` and another scope's `remote-cache`
    * are not. Every non-primary row carries the loader's `_storeScope` or
    * `_pack` stamp (`_loadSecondaryAndPacks`), so an unstamped row is primary.
    */
@@ -218,7 +244,7 @@ export interface ScopeGuardsMethods {
    *  {@link _learnHashMatch}. Nothing when `_crossScopeRecurrenceApplies`
    *  says a cross-scope hit may not absorb a write into `scope`. */
   /** @internal */
-  _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }>
+  _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean; inferred?: boolean; heldBack?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }>
 
   /**
    * The write was stored as `storedAs` although its statement was
@@ -280,7 +306,10 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
 
   // Synchronous: it does no async work.
   _writableScopeMetadata(): ScopeMetadata[] {
+    // A scope a server added after sign-in takes no unscoped save until the owner accepts it.
+    const held = new Set(this._hasUrlStore() ? heldClaims(this._readRawStores()).flatMap(h => h.scopes) : [])
     return this.listScopeMetadata().filter(md => {
+      if (held.has(md.scope)) return false
       const entry = (this.config.stores ?? []).find(s => s.scope === md.scope)
       return entry?.readonly !== true
     })
@@ -431,10 +460,6 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     return { scope: fallback, routed: null, refusedShared }
   },
 
-  _hardScanText(statement: string, content: Record<string, unknown> | undefined): string {
-    return content ? `${statement}\n${JSON.stringify(content)}` : statement
-  },
-
   async _guardSensitiveScope(statement: string, context?: LearnContext): Promise<{ scope: string; context: LearnContext | undefined; demotion: { from: string; to: string; patterns: string } | null; routed: { scope: string; confidence: number; reason: string } | null; refusedShared: { scope: string; confidence: number; reason: string } | null; scopeSource: ScopeSource }> {
     // Every egress decision below reads the CURRENT config, so an
     // explicit-scope write in a long-running process is not guarded against a
@@ -567,11 +592,25 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     return parsed.data
   },
 
-  _validateLearnInput(fn: 'learn' | 'learnRouted', statement: string, context?: LearnContext): string {
-    if (typeof statement !== 'string' || statement.length === 0) {
-      throw new TypeError(`plur.${fn}: statement must be a non-empty string, got ${typeof statement}`)
-    }
-    statement = collapseLineTerminators(statement)
+  admitWrite(request: WriteRequest): WriteAdmission {
+    this.reloadConfigIfChanged()
+    return admitWrite(request, {
+      allowSecrets: this.config.allow_secrets === true,
+      offendingForScope: (text, scope) => this._offendingHitsForScope(text, scope),
+      suppressed: (statement, fields) => {
+        const hit = this._suppressionMatcher()?.find(statement, carriedTexts(fields))
+        return hit ? { ...hit, lift: liftCommand(hit.id, this.paths.root) } : null
+      },
+    })
+  },
+
+  _admitWrite(request: WriteRequest): WriteAdmitted {
+    const admission = this.admitWrite(request)
+    if (!admission.ok) throw refusalError(admission)
+    return admission
+  },
+
+  _validateLearnInput(fn: 'learn' | 'learnRouted', statement: string, context?: LearnContext): { statement: string; context: LearnContext | undefined; changes: WriteChange[] } {
     if (context?.type !== undefined && !VALID_ENGRAM_TYPES.has(context.type)) {
       throw new TypeError(
         `plur.${fn}: invalid type '${context.type}'. Must be one of: behavioral, terminological, procedural, architectural`
@@ -589,45 +628,50 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
         throw new TypeError(`plur.${fn}: pinned_priority must be an integer from 1 to 100, got ${String(p)}`)
       }
     }
-    // W10: body / kind / outcome only, validated before any lock or routing.
+    // Body / kind / outcome only, validated before any lock or routing.
     // `_buildEngramShape` validates again, so a direct call cannot skip it.
     validateLearnStructuredData(context?.structured_data)
     if (context?.actor !== undefined && context.actor !== 'owner' && context.actor !== 'agent') {
       throw new TypeError(`plur.${fn}: actor must be "owner" or "agent", got ${String(context.actor)}`)
     }
-    // Agent pinning (overhaul D2): `deny` refuses before anything is stored;
+    // Agent pinning: `deny` refuses before anything is stored;
     // `request` is applied where the row is built (_buildEngramShape), so
     // every write path that builds a row records the request the same way.
     if (context?.pinned === true && this._pinDecisionFor(context.actor) === 'deny') {
       throw new PinDeniedError(null, 'learn')
     }
-    if (!this.config.allow_secrets) {
-      // Scan the statement AND every caller-supplied content field. The field
-      // set comes from ONE table, `LEARN_CONTEXT_FIELD_ROLES`, checked against
-      // `LearnContext` by the compiler, so no field goes unscanned.
-      // Shared/remote writes are additionally policy-scanned by
-      // _guardSensitiveScope below.
-      const secrets = detectSecrets(this._hardScanText(statement, learnContextContent(context)))
-      if (secrets.length > 0) {
-        throw new Error(`Secret detected in statement or context: ${secrets[0].pattern}. Use config.allow_secrets to override.`)
-      }
+    if (context?.readers !== undefined) context = { ...context, readers: this._readersOf(context) }
+    // The write gate: normalise, then refuse an empty or over-long statement
+    // and a credential in the statement or in any content field. The field
+    // set comes from ONE table, `LEARN_CONTEXT_FIELD_ROLES`, checked against
+    // `LearnContext` by the compiler. Instruction-override text is refused
+    // for an auto-harvested write only (`claim_class: 'inferred'`, set by
+    // every automatic harvester and by no human `plur_learn`). The scope is
+    // not known yet, so the sensitivity step runs in `_guardSensitiveScope`.
+    const content = learnContextContent(context)
+    const admitted = this._admitWrite({
+      operation: 'learn',
+      caller: `plur.${fn}`,
+      statement,
+      fields: content,
+      visibility: context?.visibility,
+      inferred: context?.claim_class === 'inferred',
+    })
+    return {
+      statement: admitted.statement!,
+      // A new object only when the gate repaired a field.
+      context: admitted.fields !== content && context ? { ...context, ...(admitted.fields as Partial<LearnContext>) } : context,
+      changes: admitted.changes,
     }
-    // Prompt-injection check for auto-harvested writes: text an agent merely
-    // READ can carry attacker-authored content. Gate on `claim_class: 'inferred'`
-    // (set by every automatic harvester, never by a human `plur_learn`), not on
-    // free-text `source`, so human writes are untouched. Refuse rather than
-    // quarantine, like the secret check: there is no review queue for engram
-    // writes, and a genuine user statement can be written as `asserted`.
-    if (context?.claim_class === 'inferred') {
-      const injections = detectPromptInjection(this._hardScanText(statement, learnContextContent(context)))
-      if (injections.length > 0) {
-        throw new Error(
-          `Prompt injection pattern detected in an auto-harvested (claim_class: 'inferred') statement or context: `
-          + `${injections[0].pattern}. Refusing the write.`,
-        )
-      }
-    }
-    return statement
+  },
+
+  _readersOf(context: LearnContext | undefined): Readers | undefined {
+    return readersForSave(context?.readers, buildAttribution(context, this._configuredIdentity())?.asserted_by)
+  },
+
+  _readersKeyOf(context: LearnContext | undefined): string {
+    const readers = this._readersOf(context)
+    return readers ? readersKey({ readers, attribution: buildAttribution(context, this._configuredIdentity()) }) : ''
   },
 
   _learnCanDelegate(): boolean {
@@ -638,29 +682,35 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     )
   },
 
-  async _learnHashMatch(statement: string, scope: string, canDelegate: boolean, allEngrams: Engram[]): Promise<{ primaryHashMatch: Engram | null; hashMatch: Engram | null; foreign: Engram | null }> {
-    const primaryHashMatch = canDelegate && isHashable(statement)
-      ? await this._primaryStore.findActiveByContentHash!(computeContentHash(statement), scope)
+  async _learnHashMatch(statement: string, scope: string, canDelegate: boolean, allEngrams: Engram[], readers?: string): Promise<{ primaryHashMatch: Engram | null; hashMatch: Engram | null; foreign: Engram | null }> {
+    const ps = this._primaryStore
+    const primaryHashMatch = canDelegate
+      ? await findSameContent((hash, at) => ps.findActiveByContentHash!(hash, at), statement, scope)
       : null
     // A queued remote-only save never absorbs a write.
-    if (primaryHashMatch && !isRemoteOnlyQueued(primaryHashMatch)) return { primaryHashMatch, hashMatch: primaryHashMatch, foreign: null }
+    if (primaryHashMatch && !isRemoteOnlyQueued(primaryHashMatch) && readersKey(primaryHashMatch) === (readers ?? '')) return { primaryHashMatch, hashMatch: primaryHashMatch, foreign: null }
     const { hit, foreign } = await this._firstPersistableHit(
-      allEngrams, this._hashDedupPredicate(statement, scope), scope,
+      allEngrams, this._hashDedupPredicate(statement, scope, readers), scope,
     )
     return { primaryHashMatch: null, hashMatch: hit, foreign }
   },
 
-  _hashDedupPredicate(statement: string, scope?: string): ((e: Engram) => boolean) | null {
-    if (!isHashable(statement)) return null
-    const hash = computeContentHash(statement)
-    return e => e.status === 'active' && (e as any).content_hash === hash
-      && (scope === undefined || e.scope === scope)
+  _hashDedupPredicate(statement: string, scope?: string, readers?: string): ((e: Engram) => boolean) | null {
+    const same = sameContent(statement)
+    if (!same) return null
+    // A row waiting in another machine's queue does not stand in for a save made here.
+    return e => e.status === 'active' && same(e)
+      && (scope === undefined || e.scope === scope) && readersKey(e) === (readers ?? '') && !(e as any).structured_data?._queuedElsewhere
   },
 
   _crossScopePredicate(statement: string, scope: string): ((e: Engram) => boolean) | null {
-    if (!isHashable(statement)) return null
-    const hash = computeContentHash(statement)
-    return e => e.status === 'active' && (e as any).content_hash === hash && e.scope !== scope
+    const same = sameContent(statement)
+    if (!same) return null
+    return e => e.status === 'active' && same(e) && e.scope !== scope && !hasRestrictedReaders(e)
+  },
+
+  _heldBack(context: LearnContext | undefined): boolean {
+    return context?.visibility === 'private' || context?.commitment === 'draft'
   },
 
   async _hitHolder(hit: Engram, scope: string): Promise<'primary' | 'secondary' | 'own-remote' | 'pack' | 'readonly' | 'remote-cache'> {
@@ -688,8 +738,10 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     for (const e of candidates) {
       if (!pred(e)) continue
       const holder = await this._hitHolder(e, scope ?? e.scope)
-      if (holder === 'primary' || holder === 'secondary' || holder === 'own-remote') return { hit: e, foreign }
-      foreign ??= e
+      if (holder === 'primary' || holder === 'secondary') return { hit: e, foreign }
+      // The cache may be behind the server, so it cannot say that the server has
+      // this memory: the save is sent and the server's answer decides (#1534).
+      if (holder !== 'own-remote') foreign ??= e
     }
     return { hit: null, foreign }
   },
@@ -703,13 +755,24 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     return out
   },
 
-  async _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }> {
+  async _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean; inferred?: boolean; heldBack?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }> {
     // `creditOnly`: the caller only CREDITS the hit and writes anyway (the
     // remote route), so the absorb rule below does not apply.
     if (!opts?.creditOnly && !this._crossScopeRecurrenceApplies(scope)) return { hit: null, foreign: null }
-    const pred = this._crossScopePredicate(statement, scope)
+    const says = this._crossScopePredicate(statement, scope)
+    // A match is a step towards `global`. A memory marked private takes none,
+    // and repeating a text as private, or as a draft, is no reason to spread
+    // it: such a save is kept as its own. Rows of a personal or global scope do
+    // not widen, so they match as before; a draft is counted, not moved (#1460).
+    const pred = says && ((e: Engram) => says(e) && !(isSharedScope(e.scope) && (opts?.heldBack || isStoredPrivate(e))))
+    // An automatic capture credits nothing (#1496). It is left out only where a
+    // global memory already says it; the caller returns that one unchanged.
+    if (opts?.inferred) {
+      if (!pred || isSharedScope(scope)) return { hit: null, foreign: null }
+      return { hit: (await this._firstPersistableHit(allEngrams, e => pred(e) && e.scope === 'global', scope)).hit, foreign: null }
+    }
     // For a SHARED write a shared hit is preferred, the same order as
-    // `_crossScopeRecurrenceDetect`. The hit is only credited either way
+    // `_crossScopePredicate`. The hit is only credited either way
     // (`_isTeamValidation`).
     if (pred && isSharedScope(scope)) {
       const shared = await this._firstPersistableHit(allEngrams, e => pred(e) && isSharedScope(e.scope), scope)
@@ -717,7 +780,9 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
       const any = await this._firstPersistableHit(allEngrams, pred, scope)
       return { hit: any.hit, foreign: shared.foreign ?? any.foreign }
     }
-    return this._firstPersistableHit(allEngrams, pred, scope)
+    // A personal save leaves a team's memory as it is, and is kept as its own (#1287).
+    const own = await this._firstPersistableHit(allEngrams, pred && (e => pred(e) && !this._isTeamsMemory(e)), scope)
+    return own.hit ? own : { hit: null, foreign: own.foreign ?? (pred && allEngrams.find(pred)) ?? null }
   },
 
   async _noteUnpersistableRecurrence(hit: Engram, scope: string, storedAs: string): Promise<void> {
@@ -726,7 +791,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
       this._appendHistory({
         event: 'recurrence_detected',
         engram_id: hit.id,
-        timestamp: new Date().toISOString(),
+        timestamp: this._now().toISOString(),
         data: {
           previous_scope: hit.scope,
           new_scope: hit.scope,
@@ -751,11 +816,12 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     const allEngrams = this._remoteOnly
       ? await this._writeDedupCorpus(scope)
       : canDelegate ? await this._loadSecondaryAndPacks() : await this._loadAllEngrams()
-    const { hashMatch } = await this._learnHashMatch(statement, scope, canDelegate, allEngrams)
+    const { hashMatch } = await this._learnHashMatch(statement, scope, canDelegate, allEngrams, this._readersKeyOf(context))
     if (hashMatch) return hashMatch.id
+    if (this._readersKeyOf(context)) return null
     // A cross-scope hit absorbs only a non-shared save. A shared save is
     // credited and written anyway.
-    const { hit } = await this._crossScopeMatch(statement, allEngrams, scope)
+    const { hit } = await this._crossScopeMatch(statement, allEngrams, scope, { inferred: context?.claim_class === 'inferred', heldBack: this._heldBack(context) })
     return hit && !this._isTeamValidation(scope, hit) ? hit.id : null
   },
 

@@ -10,7 +10,7 @@ function tmpDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'plur-passthrough-'))
 }
 
-describe('schema passthrough (F7)', () => {
+describe('schema passthrough', () => {
   let dir: string
 
   beforeEach(() => {

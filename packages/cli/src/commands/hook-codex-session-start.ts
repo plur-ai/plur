@@ -1,4 +1,4 @@
-import { DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
+import { memoryOffNotice, plurRoot, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { bumpPinEpoch, codexPinContextId } from '../lib/pin-marker.js'
 import { hookFolderPolicy, payloadDir, sessionSettings, clearFolderAsk, isResumeStart, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
@@ -39,6 +39,12 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     // next prompt carries the pins again. Only past the folder gate: an off,
     // undecided or unreadable folder writes no session state at all.
     bumpPinEpoch(codexPinContextId(sessionId), { notesRoot: flags.path })
+
+    const off = memoryOffNotice(plurRoot(flags.path), sessionId)
+    if (off !== null) {
+      if (off) emitContext('SessionStart', off)
+      return
+    }
 
     // Wrapped like the Cursor equivalent: if inject() throws AFTER the
     // sentinel is written, the guard has already stopped enforcing, so

@@ -77,3 +77,11 @@ def test_ai_message_still_swallows_unrelated_type_errors():
     bridge.learn.side_effect = TypeError("unsupported operand type(s) for +: 'int' and 'str'")
     history.add_message(AIMessage(content="I was wrong. The right approach is blue-green."))
     assert bridge.learn.call_count == 1
+
+
+def test_content_blocks_are_read_as_text():
+    history, bridge = _make_history()
+    history.add_message(HumanMessage(content=[{"type": "text", "text": "how do I deploy?"}]))
+    assert history._last_human_input == "how do I deploy?"
+    history.add_message(AIMessage(content=[{"type": "text", "text": "I was wrong about the deploy flag."}]))
+    assert bridge.learn.call_args.args == ("I was wrong about the deploy flag.",)

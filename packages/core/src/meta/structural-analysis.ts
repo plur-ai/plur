@@ -1,3 +1,4 @@
+import { givenRatings } from '../feedback.js'
 import type { Engram } from '../schemas/engram.js'
 import type { LlmFunction } from '../types.js'
 import { classifyPolarity } from '../polarity.js'
@@ -29,8 +30,8 @@ const BATCH_SIZE = 5
 
 function isFailureDriven(engram: Engram): boolean {
   if (engram.tags.some(t => FAILURE_TAGS.has(t.toLowerCase()))) return true
-  const fb = engram.feedback_signals
-  if (fb && fb.negative > fb.positive) return true
+  const fb = givenRatings(engram.feedback_signals)
+  if (fb.negative > fb.positive) return true
   return false
 }
 
@@ -39,8 +40,8 @@ function prioritize(engrams: Engram[]): Engram[] {
     const aFail = isFailureDriven(a) ? 0 : 1
     const bFail = isFailureDriven(b) ? 0 : 1
     if (aFail !== bFail) return aFail - bFail
-    const aFb = (a.feedback_signals?.negative ?? 0)
-    const bFb = (b.feedback_signals?.negative ?? 0)
+    const aFb = givenRatings(a.feedback_signals).negative
+    const bFb = givenRatings(b.feedback_signals).negative
     return bFb - aFb
   })
 }

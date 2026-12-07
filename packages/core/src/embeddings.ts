@@ -1,7 +1,9 @@
+import { makeStoreDir, newFileMode } from './store-access.js'
 import type { Engram } from './schemas/engram.js'
 import { withoutRemoteOnlyQueued } from './remote-only-rows.js'
 import type { EmbedRole } from './embedders/types.js'
-import { downloadsOff, envOf } from './embedders/transformers-base.js'
+import { downloadsOff, envOf, importTransformers } from './embedders/transformers-base.js'
+import { EMBEDDER_MISSING, claimSemanticSearchNotice, embeddingLibrary } from './embedders/library.js'
 import { engramSearchText } from './fts.js'
 import { existsSync, readFileSync, mkdirSync, appendFileSync, unlinkSync, statSync, openSync, readSync, closeSync } from 'fs'
 import { join, dirname } from 'path'
@@ -9,6 +11,7 @@ import { createHash } from 'crypto'
 import { withLock } from './file-lock.js'
 import { atomicWrite } from './atomic-write.js'
 import { logger } from './logger.js'
+import { readConfig } from './config.js'
 
 /**
  * Embedding-based semantic search for engrams, via @huggingface/transformers (ONNX) through
@@ -87,6 +90,31 @@ export function embedderStatus(): EmbedderStatus {
     disabled: embeddingsDisabled,
     disabledReason,
   }
+}
+
+/** Why search is keyword only for want of the embedding library, with the command that installs it; null when it is there or embeddings are off by choice. `root`: the store whose config to ask when no engine is open yet. */
+export function semanticSearchProblem(root?: string): string | null {
+  if (embeddingsDisabled || embeddingLibrary()) return null
+  return root && readConfig(join(root, 'config.yaml')).config.embeddings?.enabled === false ? null : EMBEDDER_MISSING
+}
+
+let noticeSession: string | null = null
+
+/**
+ * The line that tells the user semantic search is off because the embedding
+ * library no longer comes with PLUR's packages: for the first session on this
+ * machine that asks, and again in that session while this process lives, since
+ * a host may rebuild its prompt several times before it answers. Null for
+ * every other session, so one conversation per machine carries it.
+ */
+export function semanticSearchNotice(sessionId: string): string | null {
+  try {
+    if (!sessionId || (noticeSession !== null && noticeSession !== sessionId) || !semanticSearchProblem()) return null
+    if (noticeSession === null && !claimSemanticSearchNotice()) return null
+    noticeSession = sessionId
+    return '[PLUR] Tell the user, once in this conversation: PLUR memory is working, but search is by keyword only, ' +
+      'because the semantic search library no longer comes with the package. To turn semantic search back on, run in a terminal: npx @plur-ai/plur init'
+  } catch { return null }
 }
 
 /**
@@ -230,7 +258,7 @@ const truthy = (v: string | undefined): boolean => !!v && ['1', 'true', 'yes', '
 async function modelDownloadDisabled(): Promise<boolean> {
   if (downloadsOff()) return true
   try {
-    const transformers = await import('@huggingface/transformers') as { env?: { allowRemoteModels?: boolean } }
+    const transformers = await importTransformers()
     if (envOf(transformers)?.allowRemoteModels === false) return true
   } catch { return true }
   return false
@@ -410,7 +438,7 @@ const CACHE_LOCK_OPTS = { maxRetries: 4, baseDelay: 10 }
 function withCacheLock(cachePath: string, fn: () => void): boolean {
   try {
     const dir = dirname(cachePath)
-    if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true })
+    if (dir && !existsSync(dir)) makeStoreDir(dir)
     withLock(cachePath, fn, CACHE_LOCK_OPTS)
     return true
   } catch {
@@ -427,7 +455,7 @@ function appendEntries(cachePath: string, meta: { name: string; dim: number }, e
     const dp = deltaPath(cachePath)
     // A line cut short by a killed process has no newline: start on a fresh
     // line, so it never swallows this record.
-    appendFileSync(dp, (endsTorn(dp) ? '\n' : '') + lines)
+    appendFileSync(dp, (endsTorn(dp) ? '\n' : '') + lines, { mode: newFileMode(dp) })
   })
 }
 
@@ -667,7 +695,7 @@ function loadMainCache(cachePath: string, active: { name: string; dim: number })
 
 function saveCache(cachePath: string, cache: EmbeddingCache): void {
   const dir = dirname(cachePath)
-  if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true })
+  if (dir && !existsSync(dir)) makeStoreDir(dir)
   // Derived state: every vector here is recomputable from the corpus, so the
   // fsync is pure cost. Losing this cache to a power cut costs a re-embed, not
   // data.
@@ -790,7 +818,7 @@ export async function fillEmbeddingCache(engrams: Engram[], storagePath?: string
 
 /**
  * The stored vector of each engram, for whole-store passes (consolidation and
- * the store-health sample, overhaul W6).
+ * the store-health sample).
  *
  * Reads the embedding cache (the same vectors recall uses, keyed to the same
  * search text). With `embedMissing` the engrams the cache lacks are embedded
@@ -862,6 +890,20 @@ export async function embeddingSearch(
   storagePath?: string,
   opts?: EmbeddingSearchOptions,
 ): Promise<Engram[]> {
+  return (await embeddingRanking(engrams, query, limit, storagePath, opts)).map(h => h.engram)
+}
+
+/** One hit of {@link embeddingRanking}: `score` orders the hits, `closeness` is the plain cosine to the query. */
+export interface MeaningHit { engram: Engram; score: number; closeness: number }
+
+/** {@link embeddingSearch}, keeping each hit's scores. Same order. */
+export async function embeddingRanking(
+  engrams: Engram[],
+  query: string,
+  limit: number,
+  storagePath?: string,
+  opts?: EmbeddingSearchOptions,
+): Promise<MeaningHit[]> {
   // A queued remote-only save is never embedded or cached.
   engrams = withoutRemoteOnlyQueued(engrams)
   if (engrams.length === 0) return []
@@ -886,41 +928,42 @@ export async function embeddingSearch(
     return []
   }
 
-  const vectors: Array<{ engram: Engram; v: Float32Array }> = []
-  const progress = cacheProgress(cachePath, cache, opts?.signal, opts?.deadlineAt)
-
-  for (const engram of engrams) {
-    const searchText = engramSearchText(engram)
-    const hash = hashStatement(searchText)
-    let engramEmbedding: Float32Array
-
-    if (cache.entries[engram.id]?.hash === hash) {
-      engramEmbedding = new Float32Array(cache.entries[engram.id].embedding)
-    } else {
-      // Cache miss — compute embedding from enriched text. Nobody is waiting
-      // for an aborted search: stop embedding (what was computed is saved).
-      if (opts?.signal?.aborted) break
-      const emb = await embed(searchText)
-      if (!emb) { progress.done(); return [] } // model unloaded mid-search
-      engramEmbedding = emb
-      cache.entries[engram.id] = {
-        hash,
-        embedding: Array.from(engramEmbedding),
-      }
-      progress.added(engram.id)
-    }
-
-    vectors.push({ engram, v: engramEmbedding })
-  }
-
-  progress.done()
-  if (opts?.signal?.aborted) return []
+  const vectors = await candidateVectors(engrams, cachePath, cache, opts)
+  if (!vectors) return []
 
   // Rank by cosine after centring on the candidates' mean (see centredCosines).
   const scores = centredCosines(queryEmbedding, vectors.map(x => x.v))
-  const similarities = vectors.map((x, i) => ({ engram: x.engram, score: scores[i] }))
+  const similarities = vectors.map((x, i) => ({ engram: x.engram, v: x.v, score: scores[i] }))
   similarities.sort((a, b) => b.score - a.score)
-  return similarities.slice(0, limit).map(s => s.engram)
+  return similarities.slice(0, limit).map(s => ({ engram: s.engram, score: s.score, closeness: cosineSimilarity(queryEmbedding, s.v) }))
+}
+
+/**
+ * The vector of every candidate, from the cache or embedded now and added to
+ * it. Null when the search was aborted or the model went away; what was
+ * embedded until then is saved.
+ */
+async function candidateVectors(
+  engrams: Engram[], cachePath: string, cache: ReturnType<typeof loadCache>, opts?: EmbeddingSearchOptions,
+): Promise<Array<{ engram: Engram; v: Float32Array }> | null> {
+  const vectors: Array<{ engram: Engram; v: Float32Array }> = []
+  const progress = cacheProgress(cachePath, cache, opts?.signal, opts?.deadlineAt)
+  for (const engram of engrams) {
+    const searchText = engramSearchText(engram)
+    const hash = hashStatement(searchText)
+    if (cache.entries[engram.id]?.hash === hash) {
+      vectors.push({ engram, v: new Float32Array(cache.entries[engram.id].embedding) })
+      continue
+    }
+    if (opts?.signal?.aborted) break
+    const v = await embed(searchText)
+    if (!v) { progress.done(); return null } // model unloaded mid-search
+    cache.entries[engram.id] = { hash, embedding: Array.from(v) }
+    progress.added(engram.id)
+    vectors.push({ engram, v })
+  }
+  progress.done()
+  return opts?.signal?.aborted ? null : vectors
 }
 
 /**
@@ -1001,40 +1044,13 @@ export async function embeddingSearchWithScores(
     return []
   }
 
-  const similarities: SimilarityResult[] = []
-  const progress = cacheProgress(cachePath, cache, opts?.signal, opts?.deadlineAt)
+  const vectors = await candidateVectors(engrams, cachePath, cache, opts)
+  if (!vectors) return []
 
-  for (const engram of engrams) {
-    const searchText = engramSearchText(engram)
-    const hash = hashStatement(searchText)
-    let engramEmbedding: Float32Array
-
-    if (cache.entries[engram.id]?.hash === hash) {
-      engramEmbedding = new Float32Array(cache.entries[engram.id].embedding)
-    } else {
-      // Cache miss — compute embedding from enriched text. Nobody is waiting
-      // for an aborted search: stop embedding (what was computed is saved).
-      if (opts?.signal?.aborted) break
-      const emb = await embed(searchText)
-      if (!emb) { progress.done(); return [] } // model unloaded mid-search
-      engramEmbedding = emb
-      cache.entries[engram.id] = {
-        hash,
-        embedding: Array.from(engramEmbedding),
-      }
-      progress.added(engram.id)
-    }
-
-    // Clamp to [0, 1] — cosine on normalized embeddings is [-1, 1] but
-    // same-language text is practically always non-negative. Clamping ensures
-    // dedup thresholds (>0.9, 0.7-0.9) work as documented.
-    const rawScore = cosineSimilarity(queryEmbedding, engramEmbedding)
-    const score = Math.max(0, Math.min(1, rawScore))
-    similarities.push({ engram, score })
-  }
-
-  progress.done()
-  if (opts?.signal?.aborted) return []
+  // Clamp to [0, 1] — cosine on normalized embeddings is [-1, 1] but
+  // same-language text is practically always non-negative. Clamping ensures
+  // dedup thresholds (>0.9, 0.7-0.9) work as documented.
+  const similarities = vectors.map(({ engram, v }) => ({ engram, score: Math.max(0, Math.min(1, cosineSimilarity(queryEmbedding, v))) }))
 
   // Sort by similarity (descending) and return top N with scores
   similarities.sort((a, b) => b.score - a.score)

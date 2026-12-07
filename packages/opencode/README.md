@@ -22,10 +22,10 @@ Everything is stored as plain YAML in `~/.plur/` — the same store `@plur-ai/mc
 
 ## Install
 
-Requires Node.js 22 or newer:
+Requires Node.js 22.13 or newer:
 
 ```sh
-npm install -g @plur-ai/cli @plur-ai/mcp
+npm install -g @plur-ai/plur
 plur init --opencode
 plur doctor
 ```
@@ -99,7 +99,7 @@ A folder with no decision asks; your home folder is not a special case and asks 
 
 **A folder map that cannot be read fails safe.** If `folders.yaml` does not parse, is empty or holds only comments, has an unknown top-level key (a misspelled `folder:`), or the decision cannot be resolved, the folder gets no memory — even with a project marker — and the agent is told which file, which line, and what is wrong in plain words (quoting at most the key on that line). No folder command is offered, also when the map breaks after the question was shown. When `plur folders repair` can fix the file, the notice offers it: the agent tells you what is wrong and runs `plur folders repair --yes` only after you agree (the next turn carries that command once more, so your answer can still be acted on). Once the map is fixed, the question comes back.
 
-**The commands need the `plur` CLI** on the `PATH` of the shell the agent runs them in. Without it, the plugin says so and gives the install command (`npm install -g @plur-ai/cli`) instead of offering commands that would fail; once `plur` is on `PATH`, the next message offers them.
+**The commands need the `plur` CLI** on the `PATH` of the shell the agent runs them in. Without it, the plugin says so and gives the install command (`npm install -g @plur-ai/plur`) instead of offering commands that would fail; once `plur` is on `PATH`, the next message offers them.
 
 Each offered command carries its own single-use nonce, issued by core for exactly that folder and that answer, and bound to the session that showed it: V1 supplies `PLUR_FOLDER_SESSION` through `shell.env`; V2 prints an explicit `--session` in each offered command because its shell hook has no session identifier, and `plur folders set` refuses a nonce from another session. A session's nonces end after the message that follows the question, when opencode deletes the session or the opencode process exits, and after 24 hours at most. A session continued in a new opencode process is asked again, with fresh nonces. The answer applies from the next prompt. You can always decide yourself instead, from any terminal:
 
@@ -129,7 +129,7 @@ This is the same shape as `direnv allow`, `git config safe.directory`, and VS Co
 
 **Untrusted directory:** with no decision for the folder, the plugin asks (see [Folder map](#folder-map-on-off-or-ask)). When the folder map does have a decision for it (say `plur folders set . --on`), that decision applies and the `.plur.yaml`'s `scope`/`domain` are ignored, falling back to the map's scope or the local default and logging a `warning`-level line (visible by default, no `PLUR_DEBUG` needed) naming the file, the scope it declared, and the exact `plur trust` command to run if you meant to honor it. This closes an attack proved end to end during the 2026-09 audit: a repo you merely clone and open — no prompt typed — could otherwise redirect your recall queries and taught statements to a scope of the attacker's choosing, including one of *your own* team's remote stores if the attacker guessed or knew its name.
 
-**PLUR Enterprise.** Connect a folder with `plur remote --url <url> --token <token> --scope <scope>`: the URL and token go into your own `~/.plur/config.yaml` as a url store, the scope is recorded for the folder in `~/.plur/folders.yaml`, and nothing is written to the repo (#1413). Core dials a url store only when the session's scope names that store's org; this plugin takes the session scope from the folder map, so recall reaches the team store here as it does in the other editors. A `.plur.yaml` written by an older `plur init-remote` also carries `remote_url`/`remote_token`/`remote_scopes`, and the plugin honors those too, behind the same trust gate every other PLUR adapter uses — so recall reaches your team's store here exactly as it does in Claude Code, Codex and Antigravity. They are a stronger grant than `scope`: they send your prompt text to the host the file names, using the credential the file carries, so an untrusted directory gets them dropped and a `warning` line naming the directory and the `plur trust` command. Until 0.1.1 the plugin read none of them and enterprise recall silently stayed local (#1207).
+**PLUR Enterprise.** Connect a folder with `plur remote --url <url> --token <token> --scope <scope>`: the URL and token go into your own `~/.plur/config.yaml` as a url store, the scope is recorded for the folder in `~/.plur/folders.yaml`, and nothing is written to the repo (#1413). Run it yourself at an interactive terminal: without one, or from an agent's shell, it is refused and writes nothing unless it carries the `--nonce` the folder question issued for that folder and scope (friction against an agent connecting a folder to a server, not a security boundary). Core dials a url store only when the session's scope names that store's org; this plugin takes the session scope from the folder map, so recall reaches the team store here as it does in the other editors. A `.plur.yaml` written by an older `plur init-remote` also carries `remote_url`/`remote_token`/`remote_scopes`, and the plugin honors those too, behind the same trust gate every other PLUR adapter uses — so recall reaches your team's store here exactly as it does in Claude Code, Codex and Antigravity. They are a stronger grant than `scope`: they send your prompt text to the host the file names, using the credential the file carries, so an untrusted directory gets them dropped and a `warning` line naming the directory and the `plur trust` command. Until 0.1.1 the plugin read none of them and enterprise recall silently stayed local (#1207).
 
 The `cwd` passed to the underlying `Plur` constructor is `autoDiscover: false` (2026-09 audit) — it never performs cwd-derived store discovery at all, so it cannot create a per-project store as a side effect of merely loading.
 

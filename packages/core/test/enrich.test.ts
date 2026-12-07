@@ -148,7 +148,7 @@ describe('plur enrich plan / apply / undo', () => {
     expect(enriched.knowledge_type).toEqual(ktBefore)
   })
 
-  it('apply re-checks the plan: bounds as the reply parser sets them, and secrets refused (S7)', async () => {
+  it('apply re-checks the plan: bounds as the reply parser sets them, and secrets refused', async () => {
     const plan = await plur.planEnrichment({ llm: fakeModel().llm, model: 'test-model' })
     const [first, second, third] = plan.items
     const tampered = {
@@ -216,7 +216,7 @@ describe('plur enrich plan / apply / undo', () => {
   })
 })
 
-describe('plur enrich: what is sent to the model (S9)', () => {
+describe('plur enrich: what is sent to the model', () => {
   it('rows queued for a team store or in a team-store scope are never sent to the model', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'plur-enrich-s9-'))
     try {

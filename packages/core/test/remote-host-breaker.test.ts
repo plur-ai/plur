@@ -110,31 +110,33 @@ describe('salvageRemoteRow — schema-drift tolerance', () => {
     expect(out!.data.commitment).toBe('decided')
   })
 
-  it('keeps an engram whose only fault is a drifted enum, minus that field — the live 2026-08-28 case', () => {
-    const out = salvageRemoteRow({ ...valid, commitment: 'ratified-by-council' })
+  it('keeps an engram whose only fault is a drifted enum, minus that field', () => {
+    const out = salvageRemoteRow({ ...valid, type: 'ratified-by-council' })
     expect(out).not.toBeNull()
-    expect(out!.salvagedFields).toEqual(['commitment'])
+    expect(out!.salvagedFields).toEqual(['type'])
     expect(out!.data.statement).toBe(valid.statement)
-    expect(out!.data).not.toHaveProperty('commitment')
+    expect(out!.data).not.toHaveProperty('type')
   })
 
   it('salvages multiple drifted fields in one pass', () => {
-    const out = salvageRemoteRow({ ...valid, commitment: 'nope', type: 'bogus-type' })
+    const out = salvageRemoteRow({ ...valid, summary: 7, type: 'bogus-type' })
     expect(out).not.toBeNull()
-    expect(out!.salvagedFields).toEqual(['commitment', 'type'])
+    expect(out!.salvagedFields).toEqual(['summary', 'type'])
   })
 
-  it('fails CLOSED on privacy/privilege fields — a drifted visibility or pinned drops the row (audit F4)', () => {
+  it('fails CLOSED on privacy/privilege fields — a drifted visibility, pinned or commitment drops the row (audit F4)', () => {
     // Stripping `visibility` would fail-open the pack-export privacy gate
     // (=== 'private'); stripping `pinned` silently un-pins a team engram.
     expect(salvageRemoteRow({ ...valid, visibility: 'org-only' })).toBeNull()
     expect(salvageRemoteRow({ ...valid, pinned: 'yes-please' })).toBeNull()
+    // Stripping `commitment` would turn a draft into an approved memory.
+    expect(salvageRemoteRow({ ...valid, commitment: 'drifted-value' })).toBeNull()
     // ...and a VALID value on those fields still passes through untouched.
-    const ok = salvageRemoteRow({ ...valid, visibility: 'private', pinned: true, commitment: 'drifted-value' })
+    const ok = salvageRemoteRow({ ...valid, visibility: 'private', pinned: true, type: 'drifted-value' })
     expect(ok).not.toBeNull()
     expect(ok!.data.visibility).toBe('private')
     expect(ok!.data.pinned).toBe(true)
-    expect(ok!.salvagedFields).toEqual(['commitment'])
+    expect(ok!.salvagedFields).toEqual(['type'])
   })
 
   it('cannot resurrect a genuinely malformed row — a required field stays required', () => {

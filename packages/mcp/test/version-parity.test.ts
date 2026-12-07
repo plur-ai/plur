@@ -19,8 +19,8 @@ describe('mcp version parity', () => {
     expect(versionTs).toBe(pkg.version)
   })
 
-  it('index.ts (drives the persisted config pin) imports VERSION instead of repeating it', () => {
-    const src = readFileSync(join(__dirname, '..', 'src', 'index.ts'), 'utf8')
+  it.each(['index.ts', 'server.ts'])('%s imports VERSION instead of repeating it', (file) => {
+    const src = readFileSync(join(__dirname, '..', 'src', file), 'utf8')
     expect(src).toContain("import { VERSION } from './version.js'")
     expect(src).not.toMatch(/const VERSION = '/)
   })

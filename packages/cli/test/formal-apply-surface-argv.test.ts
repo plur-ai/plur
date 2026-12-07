@@ -18,7 +18,7 @@ import { parseGlobalFlags } from '../src/plur.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 
-describe('parseGlobalFlags stops at `--` (S4.1)', () => {
+describe('parseGlobalFlags stops at `--`', () => {
   it('leaves every token after `--` verbatim, including global-flag lookalikes', () => {
     const r = parseGlobalFlags(['learn', '--json', '--', '--path=/elsewhere', '--quiet', '--json'])
     expect(r.flags.path).toBeUndefined()
@@ -35,7 +35,7 @@ describe('parseGlobalFlags stops at `--` (S4.1)', () => {
   })
 })
 
-describe('plur learn -- <statement> stores the statement verbatim (S4.1)', () => {
+describe('plur learn -- <statement> stores the statement verbatim', () => {
   let dir: string
   const run = (args: string[]) => {
     const r = spawnSync('node', [CLI, ...args], {

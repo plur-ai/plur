@@ -23,7 +23,7 @@ const CLI = builtCliPath(join(__dirname, '..'))
 let scratch: string[] = []
 afterEach(() => { vi.restoreAllMocks(); for (const d of scratch) rmSync(d, { recursive: true, force: true }); scratch = [] })
 
-describe('injectWithFallback: hybrid failures reach the caller (H14)', () => {
+describe('injectWithFallback: hybrid failures reach the caller', () => {
   const R = (count: number, extra: Record<string, unknown> = {}) => ({ directives: '', constraints: '', consider: '', count, ...extra })
 
   it('a hybrid search that rejects after missing the deadline reports its message as a late failure', async () => {
@@ -69,7 +69,7 @@ function runHook(args: string[], input: object, env: NodeJS.ProcessEnv, cwd: str
   })
 }
 
-describe('spawned event hook records its retrieval plan (H14)', () => {
+describe('spawned event hook records its retrieval plan', () => {
   it('a skill event on a cold cache records event, reason, leg and mode in hook-runs.json and prints only the context', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'plur-event-diag-')); scratch.push(dir)
     const store = join(dir, '.plur')

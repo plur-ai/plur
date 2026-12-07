@@ -24,8 +24,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { Plur, loadEngrams } from '../src/index.js'
+import { Plur } from '../src/index.js'
 import { backgroundPushesSettled } from './helpers/background-pushes.js'
+import { storeRows } from './queued-rows.js'
 
 const REMOTE = 'https://plur.example.com/sse'
 const SCOPE = 'group:acme/team'
@@ -37,7 +38,7 @@ describe('inject() still counts injections after the targeted-write change', () 
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
   const countOf = (id: string) =>
-    (loadEngrams(join(dir, 'engrams.yaml')).find(e => e.id === id) as { injection_count?: number } | undefined)
+    (storeRows(dir).find(e => e.id === id) as { injection_count?: number } | undefined)
       ?.injection_count
 
   it('increments the counter for an injected engram, and persists it', async () => {
@@ -77,7 +78,7 @@ describe('inject() still counts injections after the targeted-write change', () 
     // writing a STALE row. Assert a neighbouring field survives the bump.
     const e = await plur.learn('prefer pnpm over npm here', { scope: 'global', type: 'behavioral', tags: ['tooling'] })
     await plur.inject('prefer pnpm')
-    const after = loadEngrams(join(dir, 'engrams.yaml')).find(r => r.id === e.id)!
+    const after = storeRows(dir).find(r => r.id === e.id)!
     expect(after.statement).toBe('prefer pnpm over npm here')
     expect(after.tags).toContain('tooling')
     expect(after.scope).toBe('global')
@@ -140,7 +141,7 @@ describe('flushOutbox merges fields instead of replacing the row', () => {
     await plur.updateEngram(row)
     await flushing
 
-    const after = loadEngrams(join(dir, 'engrams.yaml')).find(e => e.id === queued.id)!
+    const after = storeRows(dir).find(e => e.id === queued.id)!
     expect(after.statement, 'the flush reverted a concurrent edit').toBe('edited while the flush was in flight')
   })
 
@@ -155,7 +156,7 @@ describe('flushOutbox merges fields instead of replacing the row', () => {
 
     await plur.flushOutbox()
 
-    const after = loadEngrams(join(dir, 'engrams.yaml')).find(e => e.id === queued.id)!
+    const after = storeRows(dir).find(e => e.id === queued.id)!
     const outbox = (after as { structured_data?: { _outbox?: { attempt_count?: number } } })
       .structured_data?._outbox
     expect(outbox, 'the engram must stay queued — a failed flush is not a handoff').toBeDefined()
@@ -168,9 +169,9 @@ describe('flushOutbox merges fields instead of replacing the row', () => {
     const bystander = await plur.learn('a purely local fact', { scope: 'global', type: 'behavioral' })
     await backgroundPushesSettled(dir)
 
-    const before = loadEngrams(join(dir, 'engrams.yaml')).find(e => e.id === bystander.id)!
+    const before = storeRows(dir).find(e => e.id === bystander.id)!
     await plur.flushOutbox()
-    const after = loadEngrams(join(dir, 'engrams.yaml')).find(e => e.id === bystander.id)!
+    const after = storeRows(dir).find(e => e.id === bystander.id)!
     expect(after).toEqual(before)
   })
 })

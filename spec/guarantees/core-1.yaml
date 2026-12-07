@@ -225,7 +225,7 @@ anchors:
     kind: guarantee
     rule: A backup failure never makes the triggering write fail, and a store that fails the gate is reported.
     none: no test makes the snapshot itself throw and checks the write still succeeds
-  packages/core/src/backup.ts#plan:
+  packages/core/src/restore.ts#plan:
     kind: guarantee
     rule: A restore runs under the store lock and replaces the store atomically, refusing a backup that does not verify.
     tests:
@@ -234,12 +234,15 @@ anchors:
   packages/core/src/backup.ts#recordLastWritten:
     kind: note
     why: Describes a best-effort bookkeeping helper that swallows its own errors; no user-facing rule.
-  packages/core/src/backup.ts#restoreBackup:
+  packages/core/src/restore.ts#restoreBackup:
     kind: guarantee
     rule: >-
-      A restore is refused unless the backup verifies (unless forced), and the current store is moved aside, never
-      deleted.
+      A restore is refused from a folder where memory is off or remote-only, and unless the backup verifies (unless
+      forced); the current store is kept aside, never deleted; a memory forgotten since the snapshot stays forgotten
+      unless it is named.
     tests:
+      - packages/core/test/restore.test.ts::from a folder where memory is off or remote-only, also with force
+      - packages/core/test/restore.test.ts::is listed, and stays forgotten
       - packages/core/test/backup.test.ts::restores and keeps the pre-restore store aside
       - packages/core/test/backup.test.ts::refuses to restore a backup whose bytes do not match its sidecar
   packages/core/src/backup.ts#sameDay:
@@ -304,6 +307,26 @@ anchors:
       - >-
         packages/core/test/config-owner-only.test.ts::protection that cannot be established: the write is refused and
         config.yaml is unchanged
+  packages/core/src/config.ts#ConfigIssue:
+    kind: guarantee
+    rule: >-
+      A config issue records the key path, a reason and the type of the value found, never the value of a setting: any
+      key can hold a credential. A store entry is named by its scope, url origin or path.
+    tests:
+      - packages/core/test/config-reader.test.ts::an issue carries the type of the value, never the value
+      - packages/core/test/config-reader.test.ts::the warning for broken YAML does not quote the file
+      - packages/core/test/config-update-file.test.ts::the refusal names the key and never the value
+  packages/core/src/config.ts#FAIL_SAFE_BLOCKS:
+    kind: guarantee
+    rule: >-
+      When the pinning block or auto_route_scope is set but cannot be read, the restrictive value applies
+      (pinning.agents request, automatic routing off), never the permissive default.
+    tests:
+      - "packages/core/test/config-reader.test.ts::leaves every store loaded, and the pin policy fails safe"
+      - >-
+        packages/core/test/config-reader.test.ts::auto_route_scope that cannot be read turns routing off, not on (the
+        only reason to set it)
+      - packages/core/test/audit-024-f5-config-pinning-failsafe.test.ts::a pinning section that cannot be read itself fails safe to request
   packages/core/src/config.ts#fallbackConfig:
     kind: guarantee
     rule: >-
@@ -341,10 +364,64 @@ anchors:
     tests:
       - packages/core/test/formal-store-entry.test.ts::drops the field, not every store
       - packages/core/test/pr3-config-robustness.test.ts::a bad forbid category does NOT drop the entry
+  packages/core/src/config.ts#parseStores:
+    kind: guarantee
+    rule: >-
+      An invalid store entry is dropped on its own and named by scope, origin or path, never by its token; the other
+      stores load.
+    tests:
+      - >-
+        packages/core/test/codex4-log-credentials.test.ts::discovery, refresh and key rotation: no captured line
+        carries the planted credential
+      - packages/core/test/config-reader.test.ts::an issue carries the type of the value, never the value
+  packages/core/src/config.ts#readConfig:
+    kind: guarantee
+    rule: >-
+      Each top-level block of config.yaml is parsed on its own, so one bad block never drops the stores or another
+      block. A config.yaml that cannot be read at all, or is not a YAML mapping, loads no store and turns automatic
+      scope routing off. A missing file is the defaults with no issue.
+    tests:
+      - "packages/core/test/config-reader.test.ts::of the wrong type: every store loads and one issue names"
+      - packages/core/test/config-reader.test.ts::leaves every store loaded, and the pin policy fails safe
+      - >-
+        packages/core/test/config-reader.test.ts::broken YAML: no store, the unscoped save is not routed, and the
+        warning says "0 stores loaded" and names the file
+      - >-
+        packages/core/test/config-reader.test.ts::the routing gate itself is closed: stores still in memory are not
+        routed to while the file is unreadable
+      - packages/core/test/config-reader.test.ts::no issue, the defaults, no warning
   packages/core/src/config.ts#storeEntryForDisk:
     kind: guarantee
     rule: The in-memory scope-expansion marker is never written to the config file.
     none: no test checks the expansion marker is absent from the written config
+  packages/core/src/config.ts#updateConfigFile:
+    kind: guarantee
+    rule: >-
+      Every change to config.yaml is one read-modify-write under the config lock, on the file as it is on disk: keys
+      the change does not touch are kept, including ones this version does not know; a config that exists but cannot
+      be read or parsed is never written over; a change that would make a setting or a store entry unusable is
+      refused; when the change throws or is refused the file is untouched. The file is replaced atomically and
+      owner-only, so a write that dies mid-way leaves the previous complete config.
+    tests:
+      - >-
+        packages/core/test/config-update-file.test.ts::an unknown top-level key and an unknown key inside a known block
+        are kept
+      - >-
+        packages/core/test/config-update-file.test.ts::two engine instances: neither writes from what it held in
+        memory
+      - >-
+        packages/core/test/config-update-file.test.ts::two processes writing at the same time: every change of both is
+        in the file
+      - "packages/core/test/config-update-file.test.ts::a mutate that throws: the file is byte-identical and the error is the mutate's"
+      - "packages/core/test/config-update-file.test.ts::is refused: the file is byte-identical"
+      - packages/core/test/config-update-file.test.ts::YAML that cannot be parsed is never written over, by any writer
+      - >-
+        packages/core/test/config-update-file.test.ts::a token given by environment-variable reference is written as
+        the reference, never the token
+      - >-
+        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
+        next write goes through
+      - packages/core/test/config-update-file.test.ts::the config lock is taken by updateConfigFile and nowhere else in core
   packages/core/src/content-fields.ts#LEARN_CONTEXT_FIELD_ROLES:
     kind: note
     why: >-
@@ -448,7 +525,7 @@ anchors:
     kind: guarantee
     rule: The deferred embedding-cache fold never keeps a process alive.
     none: no test checks the fold timer is unref'd
-  packages/core/src/embeddings.ts#embeddingSearch:
+  packages/core/src/embeddings.ts#embeddingRanking:
     kind: guarantee
     rule: A queued remote-only save is never embedded or written to the embedding cache.
     tests:
@@ -482,7 +559,7 @@ anchors:
       - >-
         packages/core/test/recall-deadline-1586-round7.test.ts::the migration import is not overridden by an older delta
         record
-  packages/core/src/embeddings.ts#rawScore:
+  packages/core/src/embeddings.ts#similarities:
     kind: note
     why: States an empirical fact about cosine scores on same-language text to justify clamping.
   packages/core/src/embeddings.ts#readDisabledFromEnv:
@@ -625,8 +702,7 @@ anchors:
       - PlurSpec/Persistence.lean:r2_rekey_no_loss
     tests:
       - >-
-        packages/core/test/formal-audit-persist-sync-crash.test.ts::the write persists the held records once, and the
-        next sync does not duplicate them
+        packages/core/test/sync-steps.test.ts::a write before that sync keeps them once
     promises:
       - SYN-5
   packages/core/src/engrams.ts#namespaceEngramId:
@@ -751,18 +827,6 @@ anchors:
     tests:
       - packages/core/test/expiry.test.ts::returns null for statements with no temporal content
       - packages/core/test/expiry.test.ts::does NOT guess when the year is missing
-  packages/core/src/feedback.ts#applyFeedbackSignal:
-    kind: guarantee
-    rule: An automatic rating changes strength only and never makes a memory more settled.
-    tests:
-      - >-
-        packages/core/test/feedback-auto-source.test.ts::a positive auto signal raises strength but leaves commitment
-        untouched
-      - >-
-        packages/core/test/feedback-auto-source.test.ts::moves retrieval_strength and never commitment, however many
-        times it fires
-    promises:
-      - FDB-2
   packages/core/src/feedback.ts#nextCommitment:
     kind: guarantee
     rule: >-
@@ -773,23 +837,20 @@ anchors:
       - packages/core/test/feedback-commitment.test.ts::leaves an unknown value untouched rather than advancing it
     promises:
       - FDB-2
-  packages/core/src/file-lock.ts#steal:
+  packages/core/src/file-lock.ts#lockFile:
+    kind: guarantee
+    rule: lockFile never throws; a lock that stays busy or cannot be taken answers null.
+    tests:
+      - "packages/cli/test/pin-marker-lock-deadline.test.ts"
+  packages/core/src/file-lock.ts#withLock:
     kind: guarantee
     rule: >-
-      A lock whose holder is confirmed alive is never stolen, however old; at most one process holds the lock, crashes
-      included.
-    lean:
-      - PlurSpec/R2Persist.lean:ladder_mutex
-      - PlurSpec/R2Persist.lean:ladder_guard_excl
+      The body never runs without the lock, and a lock whose holder is confirmed alive is never taken from it, however
+      old.
     tests:
       - packages/core/test/lock.test.ts::does not steal from a holder confirmed to be alive, however old the lock
       - >-
-        packages/core/test/formal-r2-persist-guard.test.ts::two live stealers never share the guard, so at most one
-        holder is in the critical section
-  packages/core/src/file-lock.ts#withLock:
-    kind: guarantee
-    rule: A lock file is published complete, never visible as an empty file.
-    none: no test checks that the synchronous lock file is never visible empty; the async lock has that test
+        packages/core/test/lock.test.ts::throws rather than running fn() when a stale cleanup lands on the final attempt
   packages/core/src/folder-ask.ts#(module):
     kind: guarantee
     rule: >-
@@ -808,14 +869,7 @@ anchors:
       - >-
         packages/cli/test/folder-ask-unsafe-paths.test.ts::repo/x* with an untrusted .plur.yaml: no command, no nonce,
         nothing written, sibling repo/xyz unaffected
-  packages/core/src/folder-ask.ts#LINE_UNSAFE:
-    kind: guarantee
-    rule: A folder path containing a line-ending or line-rewriting character is never printed raw into the agent's context.
-    tests:
-      - >-
-        packages/cli/test/folder-safety-1588.test.ts::a folder name with a line break gets its path escaped and no
-        command
-  packages/core/src/folder-ask.ts#SCOPE_GRAMMAR:
+  packages/core/src/folder-ask.ts#DOMAIN_GRAMMAR:
     kind: guarantee
     rule: >-
       Free text from an untrusted repository settings file never reaches the agent through the folder question; only
@@ -829,6 +883,11 @@ anchors:
     why: >-
       Describes a cheap over-approximating pre-check whose bounds restate the discovery walk; a wider walk would only
       cost time.
+  packages/core/src/folder-ask.ts#askWithoutCodes:
+    kind: guarantee
+    rule: With no private place for its codes the folder question is still asked, and only the owner at a terminal can answer it.
+    tests:
+      - "packages/cli/test/mounted-drive.test.ts::%s asks without a code when no private place exists, once, and no agent can answer for the owner"
   packages/core/src/folder-ask.ts#buildFolderAsk:
     kind: guarantee
     rule: >-
@@ -857,6 +916,14 @@ anchors:
       - >-
         packages/cli/test/hook-folder-map.test.ts::after a resume, the session is asked again with a fresh nonce that
         works once (option C)
+  packages/core/src/folder-ask.ts#folderAsk:
+    kind: guarantee
+    rule: >-
+      A hook that dies before the folder question is ready has not used up the session's one question, and one that
+      cannot store its codes asks without them.
+    tests:
+      - packages/core/test/folder-nonce-lifecycle.test.ts::a hook that dies while preparing the question has not asked it
+      - packages/core/test/folder-nonce-lifecycle.test.ts::with no place for its codes the question is asked without any, once
   packages/core/src/folder-ask.ts#folderMarkerDir:
     kind: guarantee
     rule: >-
@@ -882,13 +949,6 @@ anchors:
       - >-
         packages/core/test/folder-safety-1588.test.ts::quotes the folder and offers nothing for a folder the folder
         question refuses
-  packages/core/src/folder-ask.ts#markerDirSafe:
-    kind: guarantee
-    rule: Markers are read or swept only in a real folder owned by this user, and that folder is never created by the check.
-    tests:
-      - >-
-        packages/core/test/folder-safety-1588.test.ts::the marker folder is 0700, and a symlinked one is refused for
-        hints and questions alike
   packages/core/src/folder-ask.ts#markerTag:
     kind: guarantee
     rule: Being asked about one folder never silences the question about another folder in the same session.
@@ -966,7 +1026,7 @@ anchors:
     kind: guarantee
     rule: A yes/no word in a mode field is never guessed into a mode.
     tests:
-      - "packages/core/test/folder-map-repair-invariant.test.ts::R3: a mode becomes on only from a literal on"
+      - "packages/core/test/folder-map-repair-invariant.test.ts::a mode becomes on only from a literal on"
     lean:
       - PlurSpec/FolderRules.lean:suggest_safe
   packages/core/src/folder-map-check.ts#keepsWhatWasWritten:
@@ -982,7 +1042,7 @@ anchors:
     kind: guarantee
     rule: A one-letter-off mode guess never switches memory on and never selects remote-only.
     tests:
-      - "packages/core/test/folder-map-repair-invariant.test.ts::R3: a mode becomes on only from a literal on"
+      - "packages/core/test/folder-map-repair-invariant.test.ts::a mode becomes on only from a literal on"
     lean:
       - PlurSpec/FolderRules.lean:guess_never_on
       - PlurSpec/FolderRules.lean:guess_never_remote_only
@@ -1022,7 +1082,7 @@ anchors:
     rule: Any folder map the line-based repair could read differently from YAML is refused whole, never partly repaired.
     tests:
       - >-
-        packages/core/test/folder-map-repair-safety.test.ts::F2: block scalars and nested values are never re-indented
+        packages/core/test/folder-map-repair-safety.test.ts::block scalars and nested values are never re-indented
         into structure
       - packages/core/test/folder-map-repair.test.ts::refuses all of it when one problem is unfixable (no half repair)
   packages/core/src/folder-map-check.ts#printable:
@@ -1049,13 +1109,13 @@ anchors:
     kind: guarantee
     rule: A commented-out mode is never read as a mode.
     tests:
-      - "packages/core/test/folder-map-repair-safety.test.ts::F1: a commented-out mode is never turned into a mode"
+      - "packages/core/test/folder-map-repair-safety.test.ts::a commented-out mode is never turned into a mode"
   packages/core/src/folder-map-check.ts#yamlFeatureLine:
     kind: guarantee
     rule: A folder map using a YAML tag, anchor, alias or block scalar anywhere is never repaired.
     tests:
       - >-
-        packages/core/test/folder-map-repair-invariant.test.ts::R1: a tag, anchor, alias or block scalar anywhere means
+        packages/core/test/folder-map-repair-invariant.test.ts::a tag, anchor, alias or block scalar anywhere means
         no repair
   packages/core/src/folders.ts#(module):
     kind: guarantee
@@ -1104,7 +1164,22 @@ anchors:
       - OFF-3
     lean:
       - PlurSpec/FolderRules.lean:malformed_never_on
-  packages/core/src/folders.ts#resolveMappedFolderPolicy:
+  packages/core/src/folders.ts#couldMean:
+    kind: guarantee
+    rule: A relative off or remote-only entry keeps memory off wherever it could have been meant, from every working folder.
+    tests:
+      - "packages/core/test/folder-relative-entry-1376.test.ts::a relative %s (%s) keeps memory off there from every working folder, whatever else turns it on"
+  packages/core/src/folders.ts#WithheldServers:
+    kind: guarantee
+    rule: >-
+      A company server that lists its repositories gets no request from a repository it does not list, dial always
+      included, unless a call names one of its scopes; under an untrusted .plur.yaml no server does.
+    tests:
+      - "packages/core/test/git-origin-boundary.test.ts::%s: no request"
+      - packages/core/test/git-origin-boundary.test.ts::a call that names the team scope still works
+      - packages/core/test/git-origin-boundary.test.ts::an untrusted .plur.yaml (%j) gets no server dialled
+      - packages/mcp/test/git-local-recall-control.test.ts::successfully recalls locally for an unmatched editor root
+  packages/core/src/folders.ts#withGitDefault:
     kind: guarantee
     rule: >-
       A git origin default only fills an absent default: it never bypasses a refusal, an explicit decision or
@@ -1249,7 +1324,7 @@ anchors:
       - >-
         packages/core/test/formal-folder-rules-writes.test.ts::parallel folder-map writes from several processes lose
         none
-  packages/core/src/folders.ts#map:
+  'packages/core/src/folders.ts#{ map, source }':
     kind: guarantee
     rule: A refused or failed folder-map write never consumes the nonce.
     tests:
@@ -1282,7 +1357,7 @@ anchors:
     tests:
       - packages/core/test/folders.test.ts::line that differs only in case (case-sensitive filesystem)
       - >-
-        packages/core/test/folders.test.ts::F2: untrust removes a ~-spelled trust.yaml line (the map matcher, not string
+        packages/core/test/folders.test.ts::untrust removes a ~-spelled trust.yaml line (the map matcher, not string
         equality)
   packages/core/src/folders.ts#nonces:
     kind: guarantee
@@ -1326,14 +1401,17 @@ anchors:
       - PlurSpec/FolderRules.lean:decided_meanwhile_keeps_nonce
       - PlurSpec/FolderRules.lean:remote_only_answer_refused
       - PlurSpec/FolderRules.lean:same_key_same_redeemed_write
-  packages/core/src/folders.ts#removeFolderEntryUnlocked:
+  packages/core/src/folders.ts#line:
     kind: guarantee
-    rule: Removing a trusted folder entry also removes its legacy trust line for every removed entry, and never adds one.
+    rule: >-
+      Removing a trusted folder entry first removes its legacy trust line for every removed entry, and never adds one,
+      so a failed removal can be run again.
     tests:
+      - "packages/core/test/folder-map-write.test.ts::%s leaves the map as it was when trust.yaml cannot be written, and works when run again"
       - >-
-        packages/core/test/folders.test.ts::F2: rm removes the trust.yaml line of every matched trusted entry, applied
+        packages/core/test/folders.test.ts::rm removes the trust.yaml line of every matched trusted entry, applied
         and name-only
-      - "packages/core/test/folders.test.ts::F2: a revocation never adds to trust.yaml and leaves unrelated lines alone"
+      - "packages/core/test/folders.test.ts::a revocation never adds to trust.yaml and leaves unrelated lines alone"
   packages/core/src/folders.ts#removeLegacyTrustEntry:
     kind: guarantee
     rule: >-
@@ -1341,7 +1419,7 @@ anchors:
       throws rather than half-applying.
     tests:
       - >-
-        packages/core/test/folders.test.ts::F2: folders rm of a trusted entry also removes its trust.yaml line; no
+        packages/core/test/folders.test.ts::folders rm of a trusted entry also removes its trust.yaml line; no
         re-import
   packages/core/src/folders.ts#repairFolderMap:
     kind: guarantee
@@ -1373,7 +1451,7 @@ anchors:
     tests:
       - packages/core/test/folders.test.ts::off wins over a more specific on entry and over a .plur.yaml
       - >-
-        packages/core/test/folders.test.ts::D1: an untrusted .plur.yaml under a map decision uses the map, never the
+        packages/core/test/folders.test.ts::an untrusted .plur.yaml under a map decision uses the map, never the
         hint
     promises:
       - OFF-1
@@ -1478,6 +1556,11 @@ anchors:
   packages/core/src/fts.ts#engramSearchText:
     kind: note
     why: Explains a defensive read of tags; 'always has it' is a schema fact.
+  packages/core/src/server-claims.ts#acceptedClaims:
+    kind: guarantee
+    rule: A record of what the owner accepted from a team server that cannot be read accepts nothing.
+    tests:
+      - packages/core/test/server-claims.test.ts::a damaged record accepts nothing
   packages/core/src/git-origin.ts#GitScopeSource:
     kind: guarantee
     rule: Only scopes the server listed are used for a git default, never its pinned scopes.
@@ -1622,7 +1705,7 @@ anchors:
       - PlurSpec/Provenance.lean:future_stamp_joins_current
       - PlurSpec/Provenance.lean:noLaterThan_sstep
     tests:
-      - "packages/core/test/verify-review-0.23.test.ts::R3: a future-stamped month file does not capture later appends"
+      - "packages/core/test/verify-review-0.23.test.ts::a future-stamped month file does not capture later appends"
       - >-
         packages/core/test/verify-review-0.23.test.ts::a future-stamped event joins the current month file and the chain
         stays one
@@ -1717,7 +1800,7 @@ anchors:
       Memories changed by a sync pull are recorded by id, never content, so verify does not report them as edits behind
       PLUR's back.
     tests:
-      - "packages/core/test/verify-review-0.23.test.ts::R9: a numeric id changed by a pull is still named"
+      - "packages/core/test/verify-review-0.23.test.ts::a numeric id changed by a pull is still named"
   packages/core/src/history.ts#storeRecordMap:
     kind: note
     why: Describes a helper's return value; 'cannot be read' names when it is null.
@@ -1802,3 +1885,42 @@ anchors:
     tests:
       - "packages/core/test/recall-common-words-and-strength.test.ts::every memory with the shared word is found, the one with a rarer word first"
       - "packages/core/test/fts.test.ts::gives a universal term a small positive IDF (no negative weights)"
+  packages/core/src/content-hash.ts#sameContent:
+    kind: guarantee
+    rule: >-
+      A memory stored with the hash of an older version is still recognised as a duplicate, and one whose text says
+      something else is not, whatever hash it carries.
+    tests:
+      - packages/core/test/content-hash-v3.test.ts::a memory stored with the older hash is still recognised, so no duplicate appears
+      - packages/core/test/content-hash-v3.test.ts::the opposite rule is saved, not absorbed
+  packages/core/src/outbox-store.ts#rewriteQueuedRows:
+    kind: guarantee
+    rule: >-
+      A migration of the queued team writes keeps their delivery keys, backs the queue up first, and puts it back when
+      the store itself cannot be migrated; a queue that cannot be read is left alone.
+    tests:
+      - packages/core/test/migrations-every-store.test.ts::rewrites the primary store, the queue and a project store, each after a backup
+      - packages/core/test/migrations-every-store.test.ts::the queue is put back when the store itself cannot be committed
+      - packages/core/test/migrations-every-store.test.ts::an unreadable queue is left exactly as it is
+  packages/core/src/outbox-store.ts#mergeQueueSnapshot:
+    kind: guarantee
+    rule: Putting queued team writes back from a backup adds to the current queue; a queue file that cannot be read is moved aside, not overwritten.
+    tests:
+      - packages/core/test/restore.test.ts::an unreadable queue file is moved aside, not overwritten
+  packages/core/src/store-upkeep.ts#tidyStoreFiles:
+    kind: guarantee
+    rule: >-
+      Opening a store removes only files PLUR named, whose process is gone; the clean-up never fails the opening, and it
+      does nothing read-only or from a folder where memory is off.
+    tests:
+      - packages/core/test/store-upkeep.test.ts::removes a dead process's unfinished write and keeps a live one's
+      - packages/core/test/store-upkeep.test.ts::removes nothing PLUR did not name, and no folder or link
+      - packages/core/test/store-upkeep.test.ts::does nothing from a folder where memory is off
+  packages/core/src/store-upkeep.ts#migrationsWouldChange:
+    kind: note
+    why: Explains why a store this version created counts as up to date although nobody ran a migration.
+  packages/core/src/restore.ts#restoreFolderRefusal:
+    kind: guarantee
+    rule: A store is not restored from a folder where memory is off or remote-only; a folder map that cannot be read does not block a recovery.
+    tests:
+      - packages/core/test/restore.test.ts::from a folder where memory is off or remote-only, also with force

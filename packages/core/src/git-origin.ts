@@ -1,8 +1,13 @@
-import { existsSync, readFileSync } from 'fs'
-import { dirname, join, resolve } from 'path'
-import { spawnSync } from 'child_process'
+import { isPlainObject } from './plain-object.js'
+import { readFileSync } from 'fs'
+import { dirname, join } from 'path'
 import yaml from 'js-yaml'
+import { canonicalize } from './project-config.js'
+import { findGitRoot, probeGit } from './git-probe.js'
+
+export { findGitRoot } from './git-probe.js'
 import { isSafeHost, normalizeEndpointUrl } from './store/remote-store.js'
+import { acceptedGitClaims } from './server-claims.js'
 import type { DiscoveryStatus } from './server-discovery.js'
 
 export interface ParsedRemote {
@@ -110,42 +115,13 @@ export function parseGitRemoteUrl(url: string): ParsedRemote | null {
 
 // ── readGitOrigin ──────────────────────────────────────────────────────────
 
-/** The nearest folder at or above `dir` that holds a `.git`, or null. */
-export function findGitRoot(dir: string): string | null {
-  // Resolve first: a lexical walk up a relative path stops at '.', which would
-  // report the caller's cwd repo for a folder that is in no repo at all.
-  let current = resolve(dir)
-  while (true) {
-    if (existsSync(join(current, '.git'))) return current
-    const parent = dirname(current)
-    if (parent === current) return null
-    current = parent
-  }
-}
-
-const REPO_LOCATION_VARS = new Set([
-  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX',
-])
-
-function defaultRunner(args: string[], cwd: string) {
-  return spawnSync('git', args, {
-    cwd,
-    // GIT_DIR and friends belong to the launching process, not the folder
-    // being inspected; inherited, they report another repository's origin.
-    // Config settings (GIT_CONFIG_*) are the user's and stay.
-    env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !REPO_LOCATION_VARS.has(key.toUpperCase()))),
-    encoding: 'utf8',
-    timeout: 2000,
-    windowsHide: true,
-  }) as { status: number | null; stdout: string; error?: NodeJS.ErrnoException }
-}
-
 export function readGitOrigin(dir: string, run?: GitRunner): OriginRead {
-  const gitRoot = findGitRoot(dir)
+  const gitRoot = findGitRoot(canonicalize(dir))
   if (!gitRoot) return { kind: 'not-git' }
 
-  const runner = run ?? defaultRunner
+  // The ceiling keeps git from walking on to a repository above (a home that
+  // is one) when the `.git` found here is not a valid one.
+  const runner = run ?? ((args: string[], cwd: string) => probeGit(cwd, args, { ceiling: dirname(cwd) }))
   // `git config --get remote.origin.url` reads the stored value and does NOT
   // apply url.<base>.insteadOf rewrites (those only fire when git resolves a
   // remote for fetch/push).
@@ -193,11 +169,12 @@ export interface GitScopeSource {
 }
 
 export type LocalReason = 'no-remote' | 'not-company-gitlab' | 'no-scope-for-project' | 'untrusted-origin'
-export type UnknownReason = 'git-unreadable' | 'scopes-unavailable' | 'cache-stale' | 'ambiguous-mapping'
+export type UnknownReason = 'git-unreadable' | 'scopes-unavailable' | 'cache-stale' | 'ambiguous-mapping' | 'disagreeing-roots'
 export type GitScopeOutcome =
   | { kind: 'scope'; scope: string; server: string }
   | { kind: 'local'; reason: LocalReason }
-  | { kind: 'unknown'; reason: UnknownReason }
+  /** `choices`: where the open folders would save, for `disagreeing-roots`. */
+  | { kind: 'unknown'; reason: UnknownReason; choices?: string[] }
   | { kind: 'not-git' }
 
 /** A discovery cache older than this is stale (the same limit `plur doctor` uses). */
@@ -295,9 +272,6 @@ export function gitDefaultScope(
 
 const DISCOVERY_STATUSES: readonly string[] = ['ok', 'not_synced', 'failed', 'auth_failed', 'degraded'] satisfies DiscoveryStatus[]
 
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
-
 /** The canonical identity of an http(s) endpoint url, or null for anything
  *  else (normalizeEndpointUrl returns other strings as written, userinfo included). */
 function httpEndpoint(url: string): string | null {
@@ -329,13 +303,11 @@ export function loadGitScopeSources(plurRoot: string): GitScopeSource[] {
     if (!isPlainObject(e) || typeof e.url !== 'string' || !isPlainObject(e.enterprise)) continue
     const server = httpEndpoint(e.url)
     const d = isPlainObject(e.discovery) ? e.discovery : {}
-    const project_paths: Record<string, string> = {}
-    if (isPlainObject(d.project_paths)) {
-      for (const [k, v] of Object.entries(d.project_paths)) if (typeof v === 'string') project_paths[k] = v
-    }
+    // Only what the owner accepted at sign-in: a later answer cannot add a host or group.
+    const { gitlab_host, project_paths } = acceptedGitClaims(e)
     const src: GitScopeSource = {
       server: server ?? '',
-      gitlab_host: typeof d.gitlab_host === 'string' && isSafeHost(d.gitlab_host) ? d.gitlab_host : null,
+      gitlab_host: gitlab_host !== null && isSafeHost(gitlab_host) ? gitlab_host : null,
       status: typeof d.status === 'string' && DISCOVERY_STATUSES.includes(d.status) ? d.status as DiscoveryStatus : 'never',
       scopes: server !== null && Array.isArray(e.scopes) ? e.scopes.filter((x): x is string => typeof x === 'string') : [],
       project_paths,
@@ -344,4 +316,9 @@ export function loadGitScopeSources(plurRoot: string): GitScopeSource[] {
     out.push(src)
   }
   return out
+}
+
+/** The open folders' defaults disagree: no default, and the places they name. */
+export function disagreeingRoots(defaults: ReadonlyArray<GitScopeOutcome | undefined>): GitScopeOutcome {
+  return { kind: 'unknown', reason: 'disagreeing-roots', choices: [...new Set(defaults.map(d => d?.kind === 'scope' ? d.scope : 'this laptop'))] }
 }

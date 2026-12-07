@@ -276,7 +276,7 @@ describe('change journal', () => {
     await expect(ro.beginChange('test.edit').apply(() => {})).rejects.toThrow()
   })
 
-  it('forget redacts the row from the change journal; undo of that change then refuses (S5)', async () => {
+  it('forget redacts the row from the change journal; undo of that change then refuses', async () => {
     const change = plur.beginChange('test.edit')
     await change.apply(tx => { tx.put({ ...tx.get(a.id)!, statement: 'Use pnpm here; the token is hunter2-secret' }) })
     expect(readFileSync(changeJournalPath(dir), 'utf8')).toContain('hunter2-secret')
@@ -287,7 +287,7 @@ describe('change journal', () => {
     await expect(plur.undoChange(change.id)).rejects.toBeInstanceOf(ChangeRedactedError)
   })
 
-  it('compact redacts removed rows from the change journal (S5)', async () => {
+  it('compact redacts removed rows from the change journal', async () => {
     const change = plur.beginChange('test.retire')
     await change.apply(tx => { tx.put({ ...tx.get(b.id)!, status: 'retired' }) })
     expect(readFileSync(changeJournalPath(dir), 'utf8')).toContain(b.statement)
@@ -295,7 +295,7 @@ describe('change journal', () => {
     expect(readFileSync(changeJournalPath(dir), 'utf8')).not.toContain(b.statement)
   })
 
-  it('rotates the journal by size, keeping one older generation (S5)', async () => {
+  it('rotates the journal by size, keeping one older generation', async () => {
     const prev = process.env.PLUR_CHANGE_JOURNAL_MAX_BYTES
     process.env.PLUR_CHANGE_JOURNAL_MAX_BYTES = '4000'
     try {

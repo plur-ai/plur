@@ -1,10 +1,14 @@
-import { mkdirSync, writeFileSync, rmSync, readdirSync, existsSync, lstatSync, chmodSync, unlinkSync } from 'fs'
+import { writeFileSync, rmSync, readdirSync, existsSync } from 'fs'
+import { ensurePrivateDir, isOwnDir } from './private-dir.js'
+import { safeSessionKey, sharedSessionDir, sweepSessionFiles } from './session-files.js'
 import { createHash } from 'crypto'
 import { basename, dirname, join, resolve, sep } from 'path'
-import { homedir, tmpdir } from 'os'
+import { homedir } from 'os'
 import { loadConfig } from './config.js'
 import { canonicalize, findProjectConfigPath } from './project-config.js'
-import { folderAnswerKey, hostFolderNonces, issueFolderNonce, safeSessionKey, type FolderAnswer, type FolderAskHost, type FolderPolicy } from './folders.js'
+import { folderAnswerKey, hostFolderNonces, issueFolderNonce, type FolderAnswer, type FolderAskHost, type FolderPolicy } from './folders.js'
+import { suppressionProblem } from './suppression-store.js'
+import { escapedText, isDefaultStore, plurCommand, shellArgProblem, SCOPE_GRAMMAR, type PlurCommandArg, type ShellArgProblem } from './shell.js'
 
 /**
  * The one-time folder question and an `on` folder's session settings, shared
@@ -16,7 +20,7 @@ import { folderAnswerKey, hostFolderNonces, issueFolderNonce, safeSessionKey, ty
  */
 
 /** One answer the folder question offers: its `plur folders set` flags and the answer its nonce is issued for. */
-interface Offer { flags: string; answer: FolderAnswer }
+interface Offer { flags: PlurCommandArg[]; answer: FolderAnswer }
 
 /** What the question needs from a Plur to rank scopes. Narrow so this module does not import the Plur class. */
 export interface FolderAskScopeRanker {
@@ -60,77 +64,29 @@ function markerName(sessionId: string, folder: string, suffix: string): string {
   return `${safeSessionKey(sessionId)}.${markerTag(folder)}${suffix}`
 }
 
-/** The shared marker folder's path; see {@link folderMarkerDir} before writing to it. */
-function markerDirPath(): string {
-  return join(tmpdir(), 'plur-sessions')
-}
-
-/** May this folder's markers be read or swept: a real directory owned by this user (never created here). */
-function markerDirSafe(dir: string): boolean {
-  try {
-    const st = lstatSync(dir)
-    if (st.isSymbolicLink() || !st.isDirectory()) return false
-    if (process.platform !== 'win32' && typeof process.getuid === 'function' && st.uid !== process.getuid()) return false
-    return true
-  } catch {
-    return false
-  }
-}
-
 /**
  * The folder the per-session markers live in (the folder question's and the
  * skipped-store hint's), created 0700, or null when it cannot be trusted.
  * On Linux the temp folder is usually the shared /tmp,
  * so another local user could create `plur-sessions` first, or plant a
  * symlink there, to suppress questions and hints or place files elsewhere.
- * The same check as the CLI hooks' session folder (ensureSessionDir): a real
+ * The same check as the CLI hooks' session folder (hookSessionDir): a real
  * directory owned by this user; our own folder with a loose mode is tightened
  * rather than refused.
  */
 export function folderMarkerDir(): string | null {
-  const dir = markerDirPath()
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    if (!markerDirSafe(dir)) return null
-    if (process.platform !== 'win32' && (lstatSync(dir).mode & 0o077) !== 0) {
-      try { chmodSync(dir, 0o700) } catch { return null }
-    }
-    return dir
-  } catch {
-    return null
-  }
+  const dir = sharedSessionDir()
+  return ensurePrivateDir(dir, { tightenWritable: true }) ? dir : null
 }
-
-/** Markers older than this are swept (the hooks' stale session-file age). */
-const MARKER_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
 /** Marker suffix for the skipped-store hint. */
 const SKIPPED_STORE_HINT_SUFFIX = '.skipped-store-hint'
 
-/**
- * Remove question and hint markers older than seven days from the marker
- * folder: every editor's path claims markers here, so
- * every one sweeps, not only the Claude Code hook. Only our own two kinds of
- * marker file are touched, and only in a folder that passed the check.
- */
-function sweepStaleMarkers(dir: string, now: number = Date.now()): void {
-  try {
-    for (const name of readdirSync(dir)) {
-      if (!name.endsWith(ASKED_SUFFIX) && !name.endsWith(SKIPPED_STORE_HINT_SUFFIX)) continue
-      const p = join(dir, name)
-      try {
-        const st = lstatSync(p)
-        if (st.isFile() && now - st.mtimeMs > MARKER_MAX_AGE_MS) unlinkSync(p)
-      } catch { /* raced with another hook */ }
-    }
-  } catch { /* best-effort */ }
-}
-
 /** True when this session was already given the skipped-store hint for this folder. Never writes. */
 export function skippedStoreHintClaimed(sessionId: string, folder: string): boolean {
   if (!sessionId) return false
-  const dir = markerDirPath()
-  if (!markerDirSafe(dir)) return false
+  const dir = sharedSessionDir()
+  if (!isOwnDir(dir)) return false
   return existsSync(join(dir, markerName(sessionId, folder, SKIPPED_STORE_HINT_SUFFIX)))
 }
 
@@ -140,37 +96,55 @@ export function skippedStoreHintClaimed(sessionId: string, folder: string): bool
  * per-session, per-folder markers as the folder question. True the first
  * time for this session and folder, false after. An unusable marker folder
  * answers false: the hint is optional, so silence beats repeating it.
- * A resumed session is not hinted again (clearFolderAsk leaves these alone).
  * Sweeps week-old markers on the way.
  */
 export function claimSkippedStoreHint(sessionId: string, folder: string): boolean {
+  return claimNotice(sessionId, folder, SKIPPED_STORE_HINT_SUFFIX)
+}
+
+/**
+ * For the prompt hooks: null while the list of forgotten values is fine.
+ * Otherwise the line for the agent on the first call in a session, then ''.
+ */
+export function memoryOffNotice(root: string, sessionId: string): string | null {
+  const problem = suppressionProblem(root)
+  if (problem === null) return null
+  return claimNotice(sessionId, root, '.memory-off') ? `[PLUR] ${problem} Tell the user; the repair is theirs to choose.` : ''
+}
+
+function claimNotice(sessionId: string, folder: string, suffix: string): boolean {
   if (!sessionId) return false
   const dir = folderMarkerDir()
   if (!dir) return false
-  sweepStaleMarkers(dir)
+  sweepSessionFiles(dir)
   try {
-    writeFileSync(join(dir, markerName(sessionId, folder, SKIPPED_STORE_HINT_SUFFIX)), String(Date.now()), { flag: 'wx', mode: 0o600 })
+    writeFileSync(join(dir, markerName(sessionId, folder, suffix)), String(Date.now()), { flag: 'wx', mode: 0o600 })
     return true
   } catch {
     return false
   }
 }
 
+/** True when this session was already asked about this folder. Reads only. */
+function askClaimed(sessionId: string, folder: string): boolean {
+  const dir = sharedSessionDir()
+  if (!isOwnDir(dir)) return false
+  // A session whose marker is keyed by the session alone
+  // (`<session>.folder-asked`, the legacy form) is not asked again. A resume
+  // clears that marker too (clearFolderAsk).
+  return existsSync(join(dir, `${safeSessionKey(sessionId)}${ASKED_SUFFIX}`)) || existsSync(join(dir, markerName(sessionId, folder, ASKED_SUFFIX)))
+}
+
 /**
  * Record that this session has been asked about this folder. True the first
- * time, false after (and false for a session asked under the session-only
- * marker). An unusable marker folder (missing, foreign or a symlink)
+ * time, false after. An unusable marker folder (missing, foreign or a symlink)
  * answers true: the question may then repeat, which is noisy but honest;
  * never asking would hide the folder's state. Sweeps week-old markers.
  */
 function claimAsk(sessionId: string, folder: string): boolean {
   const dir = folderMarkerDir()
   if (!dir) return true
-  sweepStaleMarkers(dir)
-  // A session whose marker is keyed by the session alone
-  // (`<session>.folder-asked`, the legacy form) is not asked again. A resume
-  // clears that marker too (clearFolderAsk).
-  if (existsSync(join(dir, `${safeSessionKey(sessionId)}${ASKED_SUFFIX}`))) return false
+  sweepSessionFiles(dir)
   try {
     writeFileSync(join(dir, markerName(sessionId, folder, ASKED_SUFFIX)), String(Date.now()), { flag: 'wx', mode: 0o600 })
     return true
@@ -193,9 +167,9 @@ function claimAsk(sessionId: string, folder: string): boolean {
 export function clearFolderAsk(sessionId: string): void {
   if (!sessionId) return
   const key = safeSessionKey(sessionId)
-  const dir = markerDirPath()
+  const dir = sharedSessionDir()
   // Never delete through a folder that is a symlink or another user's.
-  if (!markerDirSafe(dir)) return
+  if (!isOwnDir(dir)) return
   try {
     for (const name of readdirSync(dir)) {
       if (name === `${key}${ASKED_SUFFIX}` || (name.startsWith(`${key}.`) && name.endsWith(ASKED_SUFFIX))) {
@@ -207,30 +181,15 @@ export function clearFolderAsk(sessionId: string): void {
 
 
 /**
- * A folder path as a shell argument; bare only when no character is special.
- * - POSIX: single quotes (`'` as `'\''`); double quotes would still expand
- *   `$(...)`, backticks and `$VAR`, running a malicious folder name.
- * - Windows (cmd, PowerShell, Git Bash): double quotes, so Git Bash does not
- *   eat backslashes and break the folder-bound nonce.
- */
-export function quoted(p: string, platform: NodeJS.Platform = process.platform): string {
-  if (/^[A-Za-z0-9_./:~-]+$/.test(p)) return p
-  return platform === 'win32' ? `"${p}"` : `'${p.replace(/'/g, `'\\''`)}'`
-}
-
-/**
  * The command an agent runs to repair a broken folder map once the user has
  * agreed: `plur folders repair --yes`, naming the store with `--path`
  * when it is not ~/.plur (the agent's shell usually has no PLUR_PATH). Null
  * when the store path cannot be printed safely in a command.
  */
 export function folderRepairCommand(root: string, platform: NodeJS.Platform = process.platform): string | null {
-  const store = resolve(root)
-  if (store === resolve(join(homedir(), '.plur'))) return 'plur folders repair --yes'
-  const blocked = unofferable(store, platform)
-  // A store path is never a folder rule, so glob characters in it are fine.
-  if (blocked && blocked !== 'pattern') return null
-  return `plur --path ${quoted(store, platform)} folders repair --yes`
+  // A store path is not a folder rule, so glob characters in it are fine:
+  // only the shell rules of plurCommand apply.
+  return plurCommand(['folders', 'repair', '--yes'], { platform, store: root })
 }
 
 
@@ -240,33 +199,31 @@ export function folderRepairCommand(root: string, platform: NodeJS.Platform = pr
  * store that was found but not added. The folder is
  * quoted for the platform's shell, and the store is named with `--path` when
  * it is not ~/.plur. Null for a folder the folder question refuses to offer
- * a command for (line breaks, bidi and zero-width characters, Windows
- * shell metacharacters, pattern characters) or a store path that cannot be
- * printed safely; show the path with {@link escapedPath} instead.
+ * a command for (line breaks, bidi and zero-width characters, a single quote
+ * on POSIX, Windows shell metacharacters, pattern characters) or a store path
+ * that cannot be printed safely; show the path with {@link escapedPath} instead.
  */
 export function folderSetOnCommand(folder: string, root: string, platform: NodeJS.Platform = process.platform): string | null {
   if (unofferable(folder, platform)) return null
-  const store = resolve(root)
-  let prefix = 'plur'
-  if (store !== resolve(join(homedir(), '.plur'))) {
-    const blocked = unofferable(store, platform)
-    if (blocked && blocked !== 'pattern') return null
-    prefix = `plur --path ${quoted(store, platform)}`
-  }
-  return `${prefix} folders set ${quoted(folder, platform)} --on`
+  return plurCommand(['folders', 'set', folder, '--on'], { platform, store: root })
 }
 
 /**
  * The one-line hint a prompt hook shows when a memory store here was found
  * but not added: the first skipped store, escaped, with its
  * paste-safe command (or "by hand" for a folder name that cannot be offered),
- * and how many more `plur stores list` shows.
+ * and how many more `plur stores list` shows. opencode's plugin adds no stores
+ * it finds, so for it the line names no command (#1594).
  */
 export function skippedStoreHintLine(
-  skipped: Array<{ path: string; folder: string }>, root: string, platform: NodeJS.Platform = process.platform,
+  skipped: Array<{ path: string; folder: string }>, root: string, platform: NodeJS.Platform = process.platform, host?: 'opencode',
 ): string | null {
   if (skipped.length === 0) return null
   const s = skipped[0]
+  if (host === 'opencode') {
+    return `[PLUR] A memory store here is not used in opencode: ${escapedPath(s.path)}.${skipped.length > 1 ? ` (and ${skipped.length - 1} more)` : ''} ` +
+      'Editors that look for project stores, such as Claude Code, use it once its folder is turned on there.'
+  }
   const command = folderSetOnCommand(s.folder, root, platform)
   // The count comes before the command, so the command ends the line and
   // pasting everything after "To use it:" runs exactly it.
@@ -285,7 +242,7 @@ type SkippedStoreSource = { skippedProjectStores(dir: string): Array<{ path: str
 
 export function skippedStoreNotice(
   source: SkippedStoreSource | (() => SkippedStoreSource | null),
-  sessionId: string, dir: string,
+  sessionId: string, dir: string, host?: 'opencode',
 ): string | null {
   try {
     if (!sessionId) return null
@@ -300,39 +257,11 @@ export function skippedStoreNotice(
     const skipped = src.skippedProjectStores(dir)
     if (skipped.length === 0) return null
     if (!claimSkippedStoreHint(sessionId, dir)) return null
-    return skippedStoreHintLine(skipped, src.storageRoot)
+    return skippedStoreHintLine(skipped, src.storageRoot, process.platform, host)
   } catch {
     return null
   }
 }
-
-/**
- * Characters that can end or rewrite a line of the model's context: C0
- * controls (newline, carriage return, tab, ...), DEL, C1 controls (NEL is
- * U+0085), and the Unicode line and paragraph separators. A folder path
- * holding one is never printed raw.
- */
-const LINE_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
-
-/**
- * Bidi controls and zero-width characters (U+200B-U+200F, U+202A-U+202E,
- * U+2066-U+2069, U+FEFF). They cannot break a line, but a path holding one
- * can display as something other than what it is.
- */
-const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
-
-/**
- * On Windows the offered command double-quotes the folder (see quoted()),
- * and inside double quotes bash (which Claude Code uses there) and
- * PowerShell still run `$(...)` and backticks, cmd expands `%VAR%` (and
- * `!VAR!` with delayed expansion), and a `"` ends the argument. PowerShell
- * also ends a double-quoted string at the curly double quotes U+201C, U+201D
- * and U+201E, so a folder named `x\u201d; ni CANARY; #` would run `ni CANARY`. All
- * are legal in Windows folder names, so such a folder is not offered a
- * command. The curly single quotes U+2018-U+201B are inert
- * inside double quotes. POSIX single quotes make all of these safe there.
- */
-const WIN32_SHELL_UNSAFE = /[$`%!"\u201c\u201d\u201e]/
 
 /**
  * Characters a folder rule reads as a pattern (`*`, `?`), plus `[`. A "yes"
@@ -343,19 +272,16 @@ const WIN32_SHELL_UNSAFE = /[$`%!"\u201c\u201d\u201e]/
 const PATTERN_CHARS = /[*?[]/
 
 /**
- * A folder path as quoted data: JSON string syntax, with DEL, the C1 controls,
- * U+2028/U+2029 and the INVISIBLE characters escaped as well
- * (JSON.stringify leaves those raw). `$`, backtick, `'` and the curly quotes
- * U+2018-U+201E are escaped too, so a line holding the quoted path runs no
- * command if an agent pastes it into bash or PowerShell. Every line of the
- * question that names the folder outside a command uses this form.
+ * A folder path as quoted data, for every line that names the folder outside
+ * a command: {@link escapedText} of shell.ts, under the name the folder
+ * question and its callers use.
  */
 export function escapedPath(p: string): string {
-  return JSON.stringify(p).replace(/[$`'\u007f-\u009f\u2018-\u201e\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  return escapedText(p)
 }
 
 /** Why the question cannot offer commands for `folder`, or null when it can. */
-type Unofferable = 'line' | 'invisible' | 'shell' | 'backslash' | 'pattern'
+type Unofferable = ShellArgProblem | 'pattern'
 
 /**
  * True when a `plur folders set <folder>` command can be printed for
@@ -367,21 +293,19 @@ export function folderCommandOfferable(folder: string, platform: NodeJS.Platform
 }
 
 function unofferable(folder: string, platform: NodeJS.Platform = process.platform): Unofferable | null {
-  if (LINE_UNSAFE.test(folder)) return 'line'
-  if (INVISIBLE.test(folder)) return 'invisible'
-  if (platform === 'win32' && WIN32_SHELL_UNSAFE.test(folder)) return 'shell'
-  // `"C:\"`: under the Windows argv rules the trailing backslash escapes the
-  // closing quote, so the folder reaches plur wrong (a drive or UNC root).
-  if (platform === 'win32' && folder.endsWith('\\')) return 'backslash'
-  if (PATTERN_CHARS.test(folder)) return 'pattern'
-  return null
+  // The shell rules are shell.ts's (the same ones the command is built with);
+  // the pattern rule is the folder map's own.
+  return shellArgProblem(folder, platform) ?? (PATTERN_CHARS.test(folder) ? 'pattern' : null)
 }
 
 const UNOFFERABLE_REASON: Record<Unofferable, string> = {
+  empty: 'its path is empty.',
+  quote: 'its path holds a single quote (straight or curly), which no one command quotes safely for sh, bash, zsh and PowerShell alike.',
   line: 'its path holds a control or line-break character.',
   invisible: 'its path holds an invisible or text-direction character, so it can display as something other than what it is.',
   shell: 'its path holds $, `, %, !, " or a curly double quote, which a Windows shell can expand inside the offered command.',
   backslash: 'its path ends in a backslash, which ends the quoted argument early on Windows.',
+  'double-backslash': 'its path holds two backslashes in a row (a network path), which Git Bash reads as one.',
   pattern: 'its path holds *, ? or [, which a folder rule would read as a pattern covering other folders too.',
 }
 
@@ -391,7 +315,6 @@ const UNOFFERABLE_REASON: Record<Unofferable, string> = {
  * what it is not. Free text never reaches the agent, so a sentence in `scope`
  * cannot read as an instruction from PLUR.
  */
-const SCOPE_GRAMMAR = /^(?:global|[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._@/:-]{0,199})$/
 const DOMAIN_GRAMMAR = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/
 
 /**
@@ -436,7 +359,11 @@ function suggestScopes(
   let writable: string[] = []
   try {
     const stores = loadConfig(join(root, 'config.yaml')).stores ?? []
-    writable = [...new Set(stores.filter(s => s.readonly !== true).map(s => s.scope))]
+    // A configured scope is offered in a command and named in the question,
+    // and config.yaml can hold one that discovery derived from a directory
+    // name (`project:x$(touch CANARY)`). Only a scope that fits the grammar
+    // gets that far; any other is left out of the question entirely.
+    writable = [...new Set(stores.filter(s => s.readonly !== true).map(s => s.scope))].filter(s => SCOPE_GRAMMAR.test(s))
   } catch { /* no config: nothing to offer */ }
   if (untrusted && requested?.scope) writable = writable.filter(s => s !== requested.scope)
   if (writable.length === 0) return { others: [] }
@@ -464,7 +391,8 @@ export interface FolderAskOptions {
   sessionId: string
   /** The PLUR home whose folder map, config and nonces the question uses (`Plur.storageRoot`). */
   root: string
-  plur?: FolderAskScopeRanker | null
+  /** A function is called only when a question is built: a session already asked opens no store. */
+  plur?: FolderAskScopeRanker | null | (() => FolderAskScopeRanker | null)
   prompt?: string
   /**
    * Record that this session has been asked about `folder` (the `dir`
@@ -545,8 +473,13 @@ export function folderAskOnce(opts: FolderAskOptions): string | null {
  */
 export function folderAsk(opts: FolderAskOptions): FolderAsk | null {
   if (!opts.sessionId) return null
-  if (!(opts.claim ?? claimAsk)(opts.sessionId, opts.dir)) return null
-  return buildFolderAsk(opts, null)
+  // An in-process adapter's claim dies with its process, so it comes first.
+  if (opts.claim) return opts.claim(opts.sessionId, opts.dir) ? buildFolderAsk(opts, null) : null
+  // A hook's claim is a file. Taken before the question is ready, a hook killed
+  // while ranking scopes on a large store would leave the session never asked.
+  if (askClaimed(opts.sessionId, opts.dir)) return null
+  const ask = buildFolderAsk(opts, null)
+  return ask && claimAsk(opts.sessionId, opts.dir) ? ask : null
 }
 
 /**
@@ -639,7 +572,7 @@ function buildFolderAsk(opts: FolderAskOptions, host: { hosts: FolderAskHost[]; 
   // shell usually has no PLUR_PATH, so a hook on another store
   // names it with --path. That path is printed inside the command, so it gets
   // the same unofferable check as the folder.
-  const customStore = resolve(root) !== resolve(join(homedir(), '.plur'))
+  const customStore = !isDefaultStore(root)
   const folderBlocked = unofferable(folder)
   // A store path is never a folder rule, so glob characters in it are fine.
   const storeBlocked = !folderBlocked && customStore ? unofferable(resolve(root)) : null
@@ -664,36 +597,37 @@ function buildFolderAsk(opts: FolderAskOptions, host: { hosts: FolderAskHost[]; 
     ].join('\n')
     return { folder, text, answers: [], notice: true, nonces: [] }
   }
-  const ranked = suggestScopes(opts.plur ?? null, root, folder, opts.prompt ?? '', opts.policy.requested, untrusted)
+  const ranked = suggestScopes((typeof opts.plur === 'function' ? opts.plur() : opts.plur) ?? null, root, folder, opts.prompt ?? '', opts.policy.requested, untrusted)
   // Reused: the team scope is the one the host's question offered, if any —
   // the ranker may answer differently for another prompt.
   const reusedScope = reuse?.nonces.find(r => 'scope' in r.answer && typeof r.answer.scope === 'string' && !('mode' in r.answer))
   const suggested = reuse
     ? (reusedScope ? (reusedScope.answer as { scope: string }).scope : undefined)
     : ranked.suggested
+  // The host's scope is printed in a command like any other: one that does
+  // not fit the grammar is not a question this process repeats.
+  if (suggested !== undefined && !SCOPE_GRAMMAR.test(suggested)) return null
   // For an untrusted .plur.yaml no team-scope answer is offered, so
   // the one the ranker picked is listed with the others.
   const others = untrusted && ranked.suggested ? [ranked.suggested, ...ranked.others] : ranked.others.filter(o => o !== suggested)
-  const f = quoted(folder)
-  const storeArg = customStore ? `--path ${quoted(resolve(root))} ` : ''
-  const sessionArg = mcp || reuse || opts.commandSession ? ` --session ${quoted(sessionId)}` : ''
+  const sessionArgs = mcp || reuse || opts.commandSession ? ['--session', sessionId] : []
 
   // Every offered answer gets its own nonce, issued for exactly that answer:
   // `plur folders set` refuses a nonce whose answer differs
   // from the flags given, so the "Yes, without its settings" nonce cannot
   // grant --trusted, and --trusted is issued only where it is offered.
-  const trust: Offer | null = untrusted ? { flags: '--trusted', answer: { trusted: true } } : null
+  const trust: Offer | null = untrusted ? { flags: ['--trusted'], answer: { trusted: true } } : null
   // "Yes, without its settings" means no scope at all — carrying another
   // configured team scope would do something the label does not say. For an
   // untrusted .plur.yaml no team-scope answer is offered; the configured
   // scopes are listed under "Other team scopes" instead.
-  const yesScope: Offer | null = suggested && !untrusted ? { flags: `--scope ${suggested}`, answer: { scope: suggested } } : null
-  const yesOn: Offer = { flags: '--on', answer: { mode: 'on' } }
+  const yesScope: Offer | null = suggested && !untrusted ? { flags: ['--scope', { scope: suggested }], answer: { scope: suggested } } : null
+  const yesOn: Offer = { flags: ['--on'], answer: { mode: 'on' } }
   // A reused question offers "not now" as a nonce of the asking session;
   // the host's own question has none.
   const notNowSession = reuse && host?.offerNotNow ? reuse.session : undefined
-  const notNow: Offer | null = (mcp && !reuse) || notNowSession ? { flags: '--not-now', answer: { notNow: true } } : null
-  const never: Offer = { flags: '--off', answer: { mode: 'off' } }
+  const notNow: Offer | null = (mcp && !reuse) || notNowSession ? { flags: ['--not-now'], answer: { notNow: true } } : null
+  const never: Offer = { flags: ['--off'], answer: { mode: 'off' } }
   const offered = [trust, yesScope, yesOn, notNow, never].filter((o): o is Offer => o !== null)
   const command = new Map<Offer, string>()
   const nonces = new Map<Offer, string>()
@@ -716,11 +650,18 @@ function buildFolderAsk(opts: FolderAskOptions, host: { hosts: FolderAskHost[]; 
         })
       }
       nonces.set(o, nonce)
-      command.set(o, `plur ${storeArg}folders set ${f} ${o.flags} --nonce ${nonce}${sessionArg}`)
+      // The folder, the store and the session were checked above, so every
+      // part has a form; a null here means that check and shell.ts disagree.
+      const line = plurCommand(['folders', 'set', folder, ...o.flags, '--nonce', nonce, ...sessionArgs], { store: root })
+      if (line === null) {
+        process.stderr.write('[plur] folder map: a part of the folder command has no safe form, so the question was not asked.\n')
+        return null
+      }
+      command.set(o, line)
     }
   } catch (err) {
     process.stderr.write(`[plur] folder map: could not issue a nonce (${(err as Error)?.message ?? err}).\n`)
-    return null
+    return reuse ? null : askWithoutCodes(folder, root, untrusted)
   }
   const set = (o: Offer) => command.get(o)!
   const answers: FolderAskAnswer[] = []
@@ -796,6 +737,26 @@ function buildFolderAsk(opts: FolderAskOptions, host: { hosts: FolderAskHost[]; 
     ...(notNow ? { notNowNonce: nonces.get(notNow)! } : {}),
     ...(reuse ? { hostSession: reuse.session } : {}),
     nonces: [...nonces.values()],
+  }
+}
+
+/**
+ * The question when no one-time code can be stored (no folder here is
+ * private, or the store cannot be written): the same words, with commands that
+ * work only for the owner at a terminal. Nothing an agent could redeem.
+ */
+function askWithoutCodes(folder: string, root: string, untrusted: boolean): FolderAsk {
+  const answer = (flag: string) => plurCommand(['folders', 'set', folder, flag], { store: root })
+  return {
+    folder, answers: [], notice: true, nonces: [],
+    text: [
+      untrusted ? `${UNTRUSTED_HEADER} Folder: ${escapedPath(folder)}`
+        : `[PLUR Memory — no decision for this folder yet, so no memories were loaded] Folder: ${escapedPath(folder)}`,
+      `Tell the user once that ${untrusted ? 'they can decide about this .plur.yaml' : 'PLUR memory stays off here until they decide'}, by running one of these themselves in a terminal:`,
+      ...(untrusted ? [`- Yes, and trust the .plur.yaml in this repo: ${answer('--trusted')}`, `- Yes, without its settings: ${answer('--on')}`] : [`- Yes: ${answer('--on')}`]),
+      `- Never here: ${answer('--off')}`,
+      'PLUR could not store a one-time code for this question, so an agent cannot record the answer: run no plur command for it. This session will not ask again.',
+    ].join('\n'),
   }
 }
 

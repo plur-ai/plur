@@ -104,7 +104,7 @@ async function twoTeams() {
   return { client, plur, eng: te.id as string, ops: to.id as string, bare: bareEngramId(te.id) }
 }
 
-describe('two team stores of one org (H1)', () => {
+describe('two team stores of one org', () => {
   it('save gives the two same-day engrams different ids', async () => {
     const { eng, ops } = await twoTeams()
     expect(eng).not.toBe(ops)

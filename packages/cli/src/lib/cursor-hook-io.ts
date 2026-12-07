@@ -1,10 +1,10 @@
-import { readSync, mkdirSync, writeFileSync, existsSync, statSync, lstatSync, readFileSync, readdirSync, unlinkSync } from 'fs'
+import { mkdirSync, writeFileSync, existsSync, statSync, lstatSync, readFileSync, readdirSync, unlinkSync } from 'fs'
 import { join, dirname } from 'path'
 import { tmpdir } from 'os'
-import { cursorContextRulePath, cursorReminderRulePath } from '../mcp-config.js'
-import { safeSessionKey } from './session-key.js'
+import { cursorContextRulePath, cursorReminderRulePath, cursorRulesIgnorePath } from '../mcp-config.js'
+import { safeSessionKey, sweepSessionFiles } from '@plur-ai/core'
 import { unsafeComponentUnder } from './no-follow-write.js'
-import { ensureSessionDir, sessionDirSafeToSweep, sessionDirTrusted, ticketCounter, writeFileNoFollow } from './codex-hook-io.js'
+import { ensureSessionDir, sessionDirTrusted, ticketCounter, writeFileNoFollow } from './codex-hook-io.js'
 
 /**
  * Shared stdin-reading and sentinel-path helpers for the four hook-cursor-* commands.
@@ -16,27 +16,7 @@ import { ensureSessionDir, sessionDirSafeToSweep, sessionDirTrusted, ticketCount
  * 4. Whether Cursor re-reads a rule file rewritten mid-conversation is not established.
  */
 
-export function readStdinJson(): Record<string, unknown> {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    while (true) {
-      try {
-        const n = readSync(0, buf, 0, buf.length, null)
-        if (n === 0) break
-        chunks.push(Buffer.from(buf.subarray(0, n)))
-      } catch {
-        break
-      }
-    }
-    const raw = Buffer.concat(chunks).toString('utf8').trim()
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed as Record<string, unknown> : {}
-  } catch {
-    return {}
-  }
-}
+export { readHookPayload as readStdinJson } from './stdin.js'
 
 /**
  * Cursor's hook payload envelope is not fully pinned down (the hooks API is
@@ -64,34 +44,6 @@ export function cursorConversationId(input: Record<string, unknown>): string {
  */
 export function isPlurSessionStartTool(toolName: string): boolean {
   return toolName === 'plur_session_start' || toolName.endsWith('__plur_session_start')
-}
-
-const STALE_SESSION_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
-
-/**
- * Delete session marker files older than STALE_SESSION_FILE_MAX_AGE_MS.
- * Mirrors the cleanup of Claude Code's checkpoint files in hook-inject.ts.
- * Without it every conversation_id leaves .marker/.reminded/.stopcount/
- * .guard-count files behind forever — worst on long-lived background-agent
- * VMs. Best-effort: a stat/unlink failure on one file (permissions, a race
- * with another process) must not stop the rest or throw out of a hook that
- * is expected to run in milliseconds.
- */
-function pruneStaleSessions(dir: string): void {
-  if (!sessionDirSafeToSweep(dir)) return // never delete through a symlink or someone else's dir
-  let entries: string[]
-  try {
-    entries = readdirSync(dir)
-  } catch {
-    return
-  }
-  const cutoff = Date.now() - STALE_SESSION_FILE_MAX_AGE_MS
-  for (const entry of entries) {
-    const path = join(dir, entry)
-    try {
-      if (statSync(path).mtimeMs < cutoff) unlinkSync(path)
-    } catch { /* ignore — permissions, or another process already removed it */ }
-  }
 }
 
 function cursorDir(): string {
@@ -122,7 +74,7 @@ export function sessionsDir(): string {
   // path — writers fail open individually — but never prune, because
   // sweeping an untrusted directory is the deletion primitive the vetting
   // exists to close.
-  if (ensureSessionDir(dir)) pruneStaleSessions(dir)
+  if (ensureSessionDir(dir)) sweepSessionFiles(dir)
   return dir
 }
 
@@ -184,6 +136,15 @@ const CONTEXT_RULE_HEADER = '---\n' +
   'alwaysApply: true\n' +
   '---\n\n'
 
+/** Lists itself too, so git sees neither the generated rules nor this file. */
+export const CURSOR_RULES_IGNORE = '# The rule files PLUR generates for this computer.\n.gitignore\nplur-context.mdc\nplur-reminder.mdc\n'
+
+/** {@link writeContextRule} for the question about an undecided folder: it stays out of the repository (#1429). */
+export function writeQuestionRule(content: string, dir: string): void {
+  if (!writeContextRule(content, cursorContextRulePath(dir))) return
+  try { writeFileSync(cursorRulesIgnorePath(dir), CURSOR_RULES_IGNORE, { flag: 'wx' }) } catch { /* the user's own file stays as it is */ }
+}
+
 /** Remove our generated rules when a workspace is off, preserving user files. */
 export function removeGeneratedContextRules(dir: string): void {
   try {
@@ -196,6 +157,10 @@ export function removeGeneratedContextRules(dir: string): void {
         if (lstatSync(p).isFile() && readFileSync(p, 'utf8').startsWith(CONTEXT_RULE_HEADER)) unlinkSync(p)
       } catch { /* absent or unreadable: leave it alone */ }
     }
+    const ignore = cursorRulesIgnorePath(dir)
+    try {
+      if (lstatSync(ignore).isFile() && readFileSync(ignore, 'utf8') === CURSOR_RULES_IGNORE) unlinkSync(ignore)
+    } catch { /* absent: nothing to remove */ }
   } catch { /* no rules directory: nothing to remove */ }
 }
 

@@ -7,7 +7,6 @@ import { type Engram } from '../schemas/engram.js'
 import { type LlmFunction } from '../types.js'
 import { type PendingPinRequest, type PinActor, type PinDecision, PinDeniedError, type PinFitReport, computePinFitReport, pinDecision, pinRequestOf, withoutPinRequest } from '../pin-policy.js'
 import { type PinApplyOutcome, type PinAuditProposal, auditPins as auditPinsImpl, planPinApply } from '../pin-audit.js'
-import { detectSecrets } from '../secrets.js'
 import { parseNamespacedId } from '../engrams.js'
 import { resolvePinningConfig, DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 export interface PinningMethods {
@@ -38,7 +37,7 @@ export interface PinningMethods {
    * Approve a pending pin request: pin the engram (with the tier and
    * priority the request asked for) and clear the request. An owner action:
    * the actor is the one given, else this instance's default actor, and one
-   * the pin policy restricts is refused (S4) — pass `actor: 'owner'`.
+   * the pin policy restricts is refused — pass `actor: 'owner'`.
    */
   approvePinRequest(id: string, options?: { actor?: PinActor }): Promise<Engram | null>
 
@@ -46,7 +45,7 @@ export interface PinningMethods {
   rejectPinRequest(id: string, options?: { actor?: PinActor }): Promise<Engram | null>
 
   /**
-   * The actor reviewing a pin request (S4): the one given, else this
+   * The actor reviewing a pin request: the one given, else this
    * instance's default actor — never an assumed owner. Reviewing is an owner
    * action, so a caller the pin policy restricts is refused.
    */
@@ -60,14 +59,14 @@ export interface PinningMethods {
   setPinPriority(id: string, priority: number, options?: { actor?: PinActor }): Promise<Engram | null>
 
   /**
-   * The pinned set against its share of the injection budget (overhaul D3):
+   * The pinned set against its share of the injection budget:
    * each pin's priority and cost, and which do not fit. Computed with the
    * injection's own selector; `budget` defaults to `injection_budget`.
    */
   pinFitReport(options?: { budget?: number }): Promise<PinFitReport>
 
   /**
-   * Pin audit (overhaul W3): ask the host model (`llm`) to sort each pin of
+   * Pin audit: ask the host model (`llm`) to sort each pin of
    * the LOCAL store into every-task or situational and propose short forms.
    * Changes nothing; returns the proposal.
    */
@@ -80,7 +79,7 @@ export interface PinningMethods {
    * short form needs `approved: true` on its item. `limit` caps the applied
    * items (the one-item trial is `limit: 1`).
    */
-  applyPinAudit(proposal: PinAuditProposal, options?: { limit?: number; actor?: PinActor }): Promise<{ change: ChangeRecord | null; outcomes: PinApplyOutcome[] }>
+  applyPinAudit(proposal: PinAuditProposal, options?: { limit?: number; actor?: PinActor; ownerConfirmed?: boolean }): Promise<{ change: ChangeRecord | null; outcomes: PinApplyOutcome[] }>
 }
 
 export const pinningMethods: PinningMethods & ThisType<Plur> = {
@@ -160,7 +159,7 @@ export const pinningMethods: PinningMethods & ThisType<Plur> = {
     if (typeof priority !== 'number' || !Number.isInteger(priority) || priority < 1 || priority > 100) {
       throw new TypeError(`plur.setPinPriority: priority must be an integer from 1 to 100, got ${String(priority)}`)
     }
-    const row = await this.getById(id)
+    const row = await this.rowForChange(id)
     if (!row) return null
     if (row.pinned !== true) throw new Error(`${id} is not pinned; pin it first (plur pin ${id}).`)
     return await this._updateEngramReturning({ ...row, pinned_priority: priority } as Engram, { actor: options?.actor })
@@ -183,18 +182,32 @@ export const pinningMethods: PinningMethods & ThisType<Plur> = {
     return await auditPinsImpl(local, llm, options)
   },
 
-  async applyPinAudit(proposal: PinAuditProposal, options?: { limit?: number; actor?: PinActor }): Promise<{ change: ChangeRecord | null; outcomes: PinApplyOutcome[] }> {
+  async applyPinAudit(proposal: PinAuditProposal, options?: { limit?: number; actor?: PinActor; ownerConfirmed?: boolean }): Promise<{ change: ChangeRecord | null; outcomes: PinApplyOutcome[] }> {
     let outcomes: Array<PinApplyOutcome & { row?: Engram }> = []
     const record = await this.beginChange('pins.apply', {
       actor: options?.actor ?? this._defaultActor ?? null,
       proposal_created_at: proposal.created_at,
       ...(options?.limit !== undefined ? { limit: options.limit } : {}),
-    }).apply(tx => {
+    }, { ownerConfirmed: options?.ownerConfirmed }).apply(tx => {
       // The proposal file is editable: a short form is scanned like any
-      // write before it replaces a statement (S8).
+      // write before it replaces a statement.
       outcomes = planPinApply(proposal, id => tx.get(id), {
         limit: options?.limit,
-        sensitive: (text, scope) => detectSecrets(text).length > 0 || this._offendingHitsForScope(text, scope).length > 0,
+        now: this._now().toISOString(),
+        admit: (text, scope) => {
+          const admission = this.admitWrite({ operation: 'pin_short_form', caller: 'plur.applyPinAudit', statement: text, scope })
+          if (!admission.ok) {
+            return {
+              refused: admission.code === 'empty' ? 'empty short form'
+                : admission.code === 'credential' || admission.code === 'scan_truncated'
+                  ? 'the short form would carry a secret or sensitive text this scope may not hold'
+                  : admission.reason,
+            }
+          }
+          return admission.offending.length > 0
+            ? { refused: 'the short form would carry a secret or sensitive text this scope may not hold' }
+            : { statement: admission.statement! }
+        },
       })
       for (const o of outcomes) if (o.row) tx.put(o.row)
     })

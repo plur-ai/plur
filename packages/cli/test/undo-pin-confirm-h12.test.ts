@@ -55,7 +55,7 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks() })
 
-describe('undo that puts a pin back needs the pin-policy confirmation (H12)', () => {
+describe('undo that puts a pin back needs the pin-policy confirmation', () => {
   it.each([
     ['plur pins undo', 'pins.apply', () => pinsRun(['undo', 'chg-1'], {})],
     ['plur enrich --undo', 'enrich.apply', () => enrichRun(['--undo', 'chg-1'], {})],

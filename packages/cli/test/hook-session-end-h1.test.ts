@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
-import { hookSessionKey, legacyHookSessionKeys } from '../src/lib/session-key.js'
+import { hookSessionKey, hookSessionKeys } from '../src/lib/session-key.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 
@@ -12,7 +12,7 @@ const CLI = builtCliPath(join(__dirname, '..'))
  * Owner decision H1 = "payload" (docs/audits/2026-09-29-formal-decisions.yaml):
  * the SessionEnd checkpoint reader tries the shared writer key
  * (hookSessionKey), then the legacy keys older writers used
- * (legacyHookSessionKeys), then its own earlier per-candidate forms.
+ * (hookSessionKeys).
  */
 describe('hook-session-end reads checkpoints under the H1 key and legacy keys', () => {
   let home: string
@@ -82,7 +82,7 @@ describe('hook-session-end reads checkpoints under the H1 key and legacy keys', 
     process.env.CLAUDE_SESSION_ID = '@@@'
     try {
       expect(hookSessionKey('pay:load')).toBe('pay_load')
-      expect(legacyHookSessionKeys(undefined)).toContain('default')
+      expect(hookSessionKeys(undefined)).toContain('default')
     } finally {
       if (saved === undefined) delete process.env.CLAUDE_SESSION_ID
       else process.env.CLAUDE_SESSION_ID = saved

@@ -18,6 +18,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows } from './queued-rows.js'
 
 const REMOTE = 'https://plur.example.com/sse'
 
@@ -51,9 +52,7 @@ describe('rescope cancels a stale outbox entry (#848)', () => {
   }
 
   function outboxOf(id: string): { target_url?: string; target_scope?: string } | undefined {
-    const doc = yaml.load(readFileSync(join(dir, 'engrams.yaml'), 'utf8')) as
-      { engrams: Array<{ id: string; scope: string; structured_data?: { _outbox?: any } }> }
-    return doc.engrams.find(e => e.id === id)?.structured_data?._outbox
+    return storeRows(dir).find(e => e.id === id)?.structured_data?._outbox
   }
 
   it('drops the queued delivery when the engram is moved to a local scope', async () => {

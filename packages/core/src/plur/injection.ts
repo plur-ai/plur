@@ -1,10 +1,15 @@
+import { makeStoreDir } from '../store-access.js'
 import * as fs from 'fs'
 import { join } from 'path'
 import { embedderStatus, embeddingSearchWithScores, semanticModelState, type SimilarityResult } from '../embeddings.js'
 import { computeQueryHash, generateInjectionId, isRecentDuplicateInjection } from '../history.js'
 import { Plur } from '../index.js'
 import { BOOKKEEPING_RESERVE_MS } from './helpers.js'
-import { assignLayer, formatWithLayer, selectAndSpread } from '../inject.js'
+import { assignLayer, EXTENSION_LABEL, automaticGate, DEFAULT_GRACE_DAYS, estimateTokens, formatWithLayer, isInjectVisible, pinAlwaysLoads, selectAndSpread, splitWireSections, stripAssociations, stripScoring, type InternalInjectionResult, type ScoredEngram, type WireEngram } from '../inject.js'
+import { AFTER_SERVE_RESERVE_TOKENS, CONTEXT_BUDGET_SHARE, renderContext, textTokens } from '../extensions/context-block.js'
+import { ExtensionRefusedError } from '../extensions/refused.js'
+import type { ServedItem } from '../extensions/types.js'
+import type { ServePass } from './serve-pass.js'
 import { isEntityDomain } from '../intent/index.js'
 import { logger } from '../logger.js'
 import {
@@ -12,7 +17,7 @@ import {
 } from '../remote-only.js'
 import {
     isRemoteRecallDisabled,
-    settleBy,
+    settleBy, withoutShadowingRows,
     type RemoteRecallResult
 } from '../remote-recall.js'
 import type { Engram } from '../schemas/engram.js'
@@ -24,9 +29,9 @@ import type { DegradedReason, InjectionResult, InjectOptions } from '../types.js
 
 import { applyReranker, fuseLegs, type FusedHit, type RerankOptions } from '../hybrid-search.js'
 import { parseNamespacedId, type LoadedPack } from '../engrams.js'
-import { UNIFIED_RECALL_LIMIT, type UnifiedPool, type UnifiedResult, buildInjectionQuery, buildUnifiedPool, injectionPoolSize, orderRecallCandidates, packUnified } from '../inject-unified.js'
+import { UNIFIED_RECALL_LIMIT, type RankedCandidate, type UnifiedPool, type UnifiedResult, buildInjectionQuery, buildUnifiedPool, injectionPoolSize, orderRecallCandidates, packUnified } from '../inject-unified.js'
 import { applyIntentRouting, isQueryRewriteDisabled, rewriteLexicalQuery } from '../intent/index.js'
-import { applyFeedbackOrder } from '../feedback-order.js'
+import { applyFeedbackOrder, scoresInOrder } from '../feedback-order.js'
 import { searchEngramsScored } from '../fts.js'
 import { withoutRemoteOnlyQueued } from '../remote-only-rows.js'
 import type { StorageAdapter } from '../storage-adapter.js'
@@ -59,7 +64,7 @@ export interface StoreInjectionPool extends StoreRanking {
   meaning?: Map<string, number>
 }
 
-/** Whether the lexical query is rewritten for this injection (D6: off in the hook path unless configured). */
+/** Whether the lexical query is rewritten for this injection (off in the hook path unless configured). */
 function injectionQueryRewrite(options: InjectOptions | undefined): boolean {
   const envRewrite = (process.env.PLUR_QUERY_REWRITE ?? '').toLowerCase()
   return options?.query_rewrite
@@ -118,21 +123,21 @@ export interface InjectionMethods {
   _corpusMeaningBoosts(query: string, options: InjectOptions | undefined, unifiedSelection: boolean, signal: AbortSignal | undefined, deadlineAt: number | undefined): Promise<Map<string, number> | undefined>
 
   /** @internal */
-  _formatInjection(task: string, options?: InjectOptions, embeddingBoosts?: Map<string, number>, remote?: { engrams: Engram[]; boosts: Map<string, number> }, deadlineAt?: number, intentTask?: string): Promise<InjectionResult>
+  _formatInjection(task: string, options?: InjectOptions, embeddingBoosts?: Map<string, number>, remote?: { engrams: Engram[]; boosts: Map<string, number> }, deadlineAt?: number, intentTask?: string, pass?: ServePass | null): Promise<InjectionResult>
 
   /** The selection mode for an injection: the per-call override, else `injection.mode` (default unified). */
   /** @internal */
   _injectionMode(options?: InjectOptions): 'legacy' | 'unified'
 
   /**
-   * The injection's overhaul settings, with defaults applied (W1, W5, W8) —
+   * The injection settings, with defaults applied —
    * for adapters that build the query or report the gate (the Claude Code
    * hook reads `query_min_terms`).
    */
   injectionSettings(): ReturnType<typeof resolveInjectionOverhaul>
 
   /**
-   * Unified selection (overhaul W1): the gates over the whole visible store,
+   * Unified selection: the gates over the whole visible store,
    * then recall's own ranking — the SAME local search `recallHybridWithMeta`
    * runs (`_localHybridRanking`: BM25 over the rewritten query and the
    * meaning leg fused by RRF, intent routing, the reranker when configured,
@@ -142,14 +147,26 @@ export interface InjectionMethods {
    * caps leave it short, the search is asked deeper and the new candidates
    * are appended after recall's order (never re-sorted into it).
    *
-   * No bookkeeping here (R5): no reactivation, frequency or co_accessed
+   * No bookkeeping here: no reactivation, frequency or co_accessed
    * writes. `_formatInjection` records the injection itself, once.
-   * `meaning` (raw cosine per id, from `injectHybrid`) feeds only the W8
+   * `meaning` (raw cosine per id, from `injectHybrid`) feeds only the relevance
    * signals and the prohibition floor; its presence also says the meaning
    * leg may run.
    */
   /** @internal */
-  _selectUnified(task: string, options: InjectOptions | undefined, engrams: Engram[], packs: LoadedPack[], budget: number, meaning: Map<string, number> | undefined, deadlineAt: number | undefined, intentTask?: string, storeRanking?: StoreRanking): Promise<UnifiedResult>
+  _selectUnified(task: string, options: InjectOptions | undefined, engrams: Engram[], packs: LoadedPack[], budget: number, meaning: Map<string, number> | undefined, deadlineAt: number | undefined, intentTask?: string, storeRanking?: StoreRanking, pass?: ServePass | null): Promise<UnifiedResult>
+
+  /** The answer of an injection an extension refused: no memory, and a warning that says who refused it. */
+  /** @internal */
+  _refusedInjection(err: unknown): InjectionResult
+
+  /**
+   * The steps between a selection and its text when extensions take part:
+   * memories asked for by id, `filterServed`, then the serving rule on every
+   * row, then `afterServe`. Returns the sections as they are to be written.
+   */
+  /** @internal */
+  _finishInjection(pass: ServePass, result: InternalInjectionResult, included: Engram[], options: InjectOptions | undefined, budget: number, contextTokens: number, meaning: ReadonlyMap<string, number> | undefined): Promise<{ result: InternalInjectionResult; context: string[] }>
 
   /**
    * The primary query store injection takes its candidates from (#1913): one
@@ -177,9 +194,13 @@ export interface InjectionMethods {
 
 export const injectionMethods: InjectionMethods & ThisType<Plur> = {
   async inject(task: string, options?: InjectOptions): Promise<InjectionResult> {
-    // W5: the query searched with — the task, extended by the caller's
+    // The query searched with — the task, extended by the caller's
     // session context when it passed one. Recorded on the result only then.
-    const query = buildInjectionQuery(task, options?.query_context)
+    let pass: ServePass | null
+    try { pass = await this._servePass('inject', task, options, { budget: options?.budget ?? this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET }) } catch (err) { return this._refusedInjection(err) }
+    const callerQuery = buildInjectionQuery(task, options?.query_context)
+    const query = pass ? pass.searchText(callerQuery) : callerQuery
+    const local = pass ? pass.narrowed(options) : options
     if (this._remoteOnly) {
       // remote-only: there is no local store to inject from, so even the
       // keyword path dials the folder's team server (one call, bounded by
@@ -194,14 +215,14 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         remote_timeout_ms: options?.remote_timeout_ms,
       }, deadlineAt)
       const { result: remoteResult, report } = await this._awaitRemote(remotePromise, deadlineAt)
-      const remote = this._remoteInjectCandidates(remoteResult, options)
-      const result = await this._formatInjection(query, options, undefined, remote, deadlineAt, task)
+      const remote = this._remoteInjectCandidates(remoteResult, local)
+      const result = await this._formatInjection(query, local, undefined, remote, deadlineAt, task, pass)
       result.remote = report
       result.remote_only = this._remoteOnlyStatus(remoteResult)
       if (query !== task) result.query = query
       return result
     }
-    const result = await this._formatInjection(query, options, undefined, undefined, undefined, task)
+    const result = await this._formatInjection(query, local, undefined, undefined, undefined, task, pass)
     if (query !== task) result.query = query
     return result
   },
@@ -224,14 +245,18 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
   },
 
   async injectHybrid(task: string, options?: InjectOptions): Promise<InjectionResult> {
-    // W5: local legs search with the task extended by the caller's session
-    // context; the remote leg is sent the task alone (no extra text leaves
-    // this machine because of the extension).
-    const query = buildInjectionQuery(task, options?.query_context)
+    const deadlineAt = this._recallDeadlineAt(options)
+    let pass: ServePass | null
+    try { pass = await this._servePass('inject', task, options, { budget: options?.budget ?? this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET, deadlineAt }) } catch (err) { return this._refusedInjection(err) }
+    const local = pass ? pass.narrowed(options) : options
+    // Local legs search with the task extended by the caller's session
+    // context, or with the text an extension gave; the remote leg is sent the
+    // task alone (no extra text leaves this machine).
+    const callerQuery = buildInjectionQuery(task, options?.query_context)
+    const query = pass ? pass.searchText(callerQuery) : callerQuery
     // The remote leg starts FIRST and runs in parallel with the local
     // embedding work below, so a prompt costs at most ONE remote call per
     // host. Bounded by the same end-to-end deadline as recall.
-    const deadlineAt = this._recallDeadlineAt(options)
     const remotePromise = this._startRemoteRecall(task, {
       scope: options?.scope,
       // The authorization allow-list bounds dialing too.
@@ -260,7 +285,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const semanticAbort = new AbortController()
     /** The model is not on disk: keyword only, never a download. */
     let modelMissing = false
-    // Unified selection (overhaul W1) fuses the raw similarities with the
+    // Unified selection fuses the raw similarities with the
     // keyword ranking itself and runs intent routing and the reranker on the
     // FUSED list; the cosine-stage reranker and intent boosts below are the
     // legacy selection's.
@@ -275,7 +300,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // An empty map says the meaning leg may run; the store fills it.
     if (storePath) { embeddingBoosts = new Map(); return }
     try {
-      embeddingBoosts = await this._corpusMeaningBoosts(query, options, unifiedSelection, semanticAbort.signal, deadlineAt)
+      embeddingBoosts = await this._corpusMeaningBoosts(query, local, unifiedSelection, semanticAbort.signal, deadlineAt)
     } catch (err) {
       // Continue without boosts — but say so.
       embedFailure = (err as Error)?.message ?? String(err)
@@ -300,8 +325,8 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // authorization run over them INSIDE _remoteInjectCandidates, before any
     // boost exists to resurrect a scope-excluded row.
     const { result: remoteResult, report } = await this._awaitRemote(remotePromise, deadlineAt)
-    const remote = this._remoteInjectCandidates(remoteResult, options)
-    const result = await this._formatInjection(query, options, boosts, remote, deadlineAt, task)
+    const remote = this._remoteInjectCandidates(remoteResult, local)
+    const result = await this._formatInjection(query, local, boosts, remote, deadlineAt, task, pass)
     // On the store path the query is embedded inside _formatInjection: the
     // embedder's state is read after it.
     if (storePath) {
@@ -340,7 +365,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       }
     } else if (result.mode !== 'hybrid-degraded') {
       // A degraded ranking leg (unified selection) already set
-      // `hybrid-degraded` with its reason; it is kept (H8).
+      // `hybrid-degraded` with its reason; it is kept.
       result.mode = st.disabled ? 'bm25-only' : 'hybrid'
     }
     return result
@@ -353,6 +378,8 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // remote-only: the read corpus (team store rows + packs), and no PGLite
     // index, which mirrors the personal store.
     const engrams = (await this._readCorpus()).filter(e => e.status === 'active')
+    // Nothing to compare with: a search that found nothing, not one that did not run.
+    if (engrams.length === 0) return embedderStatus().available ? new Map() : undefined
     // Route through PGLite/pgvector when active, intersecting hits
     // with the YAML-rooted `engrams` set; else the JSON cache path.
     let results: SimilarityResult[] = []
@@ -428,7 +455,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         if (intent.profile.recencyBoost !== 1.0) {
           const ts = e.activation?.last_accessed ?? e.temporal?.learned_at
           if (ts) {
-            const days = (Date.now() - Date.parse(ts)) / (1000 * 60 * 60 * 24)
+            const days = (this._now().getTime() - Date.parse(ts)) / (1000 * 60 * 60 * 24)
             if (Number.isFinite(days) && days >= 0) {
               const r = Math.exp(-days / 30) // half-life ~30 days
               mult *= 1.0 + r * (intent.profile.recencyBoost - 1.0)
@@ -444,8 +471,27 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     return embeddingBoosts
   },
 
-  async _formatInjection(task: string, options?: InjectOptions, embeddingBoosts?: Map<string, number>, remote?: { engrams: Engram[]; boosts: Map<string, number> }, deadlineAt?: number, intentTask?: string): Promise<InjectionResult> {
-    const budget = options?.budget ?? this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET
+  async _formatInjection(task: string, options?: InjectOptions, embeddingBoosts?: Map<string, number>, remote?: { engrams: Engram[]; boosts: Map<string, number> }, deadlineAt?: number, intentTask?: string, pass?: ServePass | null): Promise<InjectionResult> {
+    const wholeBudget = options?.budget ?? this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET
+    // What extensions add comes out of the caller's budget before memories are
+    // chosen: their text, and the memories they asked for by id, each at most
+    // a quarter of it.
+    let budget = wholeBudget
+    let contextTokens = 0
+    let included: Engram[] = []
+    if (pass) {
+      const share = Math.max(0, Math.floor(wholeBudget * CONTEXT_BUDGET_SHARE))
+      const text = renderContext(pass.plan.context, share).tokens
+      contextTokens = pass.has.after ? Math.min(share, text + AFTER_SERVE_RESERVE_TOKENS) : text
+      let spent = 0
+      for (const e of await pass.included(options, new Set())) {
+        const cost = estimateTokens(e as ScoredEngram)
+        if (spent + cost > share) continue
+        spent += cost
+        included.push(e)
+      }
+      budget = wholeBudget - contextTokens - spent
+    }
     // A primary query store: candidates from its own searches (#1913).
     // Elsewhere — and when the store cannot answer by meaning — the read corpus.
     const injectionStore = this._injectionStore()
@@ -482,6 +528,13 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     let storeOrder = storePool?.order
 
     if (remote && remote.engrams.length > 0) {
+      // A row with the id of a memory on this machine does not take its place, or lend it a boost.
+      const rows = withoutShadowingRows(await this._withoutPrimaryShadows(remote.engrams), allEngrams)
+      const kept = new Set(rows.map(e => e.id))
+      remote = { engrams: rows, boosts: new Map([...remote.boosts].filter(([id]) => kept.has(id))) }
+    }
+    if (remote && remote.engrams.length > 0) {
+      const { boosts: serverBoosts } = remote
       // Candidate-pool dedup by namespaced id — the SERVER copy wins (fresher
       // than any peek-cache copy of the same remote row that
       // _loadSecondaryAndPacks may have merged in).
@@ -501,7 +554,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       // Store path: the server's rows are fused into the store's order (RRF),
       // highest server score first.
       if (storeOrder) {
-        const serverOrder = [...remote.engrams].sort((a, b) => (remote.boosts.get(b.id) ?? 0) - (remote.boosts.get(a.id) ?? 0)).map(e => e.id)
+        const serverOrder = [...remote.engrams].sort((a, b) => (serverBoosts.get(b.id) ?? 0) - (serverBoosts.get(a.id) ?? 0)).map(e => e.id)
         storeOrder = rrfOrder([storeOrder, serverOrder])
       }
     }
@@ -536,10 +589,11 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
 
     const unifiedResult = selection === 'unified'
       ? await this._selectUnified(task, options, engrams, packs, budget, embeddingBoosts, deadlineAt, intentTask,
-        storePool ? { ...storePool, order: storeOrder! } : undefined)
+        storePool ? { ...storePool, order: storeOrder! } : undefined, pass)
       : null
     if (unifiedResult) { relevance = unifiedResult.relevance; taskIds = unifiedResult.task_ids }
-    const result = unifiedResult ?? selectAndSpread(
+    const admit = pass ? { admit: (e: Engram): boolean => pass.matches(e) && (e.pinned === true || pass.closeEnough(e.id, embeddingBoosts)) } : {}
+    const legacySelection = (more: { onScored?: (s: ReadonlyArray<{ id: string; score: number }>) => void; rescored?: ReadonlyMap<string, number> } = {}): InternalInjectionResult => selectAndSpread(
       {
         prompt: task,
         ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}),
@@ -560,18 +614,41 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         pinned_hard_ratio: this.config.injection?.pinned_hard_ratio,
         pinned_ratio: this.config.injection?.pinned_ratio,
         include_pinned: includePinned,
+        load: this._loadContext(engrams, options),
+        now: this._now(),
+        ...admit,
+        ...more,
       },
       embeddingBoosts,
     )
+    let result: InternalInjectionResult
+    if (unifiedResult) result = unifiedResult
+    else if (!pass) result = legacySelection()
+    else {
+      // The rank hooks are asked between scoring and filling the budget, so
+      // the selection, which does both at once, runs again with their scores.
+      let scored: ReadonlyArray<{ id: string; score: number }> = []
+      result = legacySelection({ onScored: s => { scored = s } })
+      if (pass.has.rank && scored.length > 0) {
+        scored = await pass.rank(scored)
+        result = legacySelection({ rescored: new Map(scored.map(s => [s.id, s.score])) })
+      }
+      for (const s of scored) pass.scores.set(s.id, s.score)
+    }
+    let extensionContext: string[] = []
+    if (pass) ({ result, context: extensionContext } = await this._finishInjection(pass, result, included, options, wholeBudget, contextTokens, embeddingBoosts))
 
     if (result.spread_drops) {
       this._spreadDrops.dropped_unresolvable += result.spread_drops.dropped_unresolvable
       this._spreadDrops.dropped_retired += result.spread_drops.dropped_retired
     }
 
-    const directivesStr = formatWithLayer(result.directives, assignLayer('directives'))
-    const constraintsStr = formatWithLayer(result.constraints, assignLayer('constraints'))
-    const considerStr = formatWithLayer(result.consider, assignLayer('consider'))
+    const load = this._loadContext([], options)
+    const renderAt = { nowMs: this._now().getTime() }
+    const directivesStr = formatWithLayer(result.directives, assignLayer('directives'), renderAt)
+    const constraintsStr = formatWithLayer(result.constraints, assignLayer('constraints'), renderAt)
+    // Extensions' own text goes last, labelled and quoted (see context-block.ts).
+    const considerStr = [formatWithLayer(result.consider, assignLayer('consider'), renderAt), ...extensionContext].filter(Boolean).join('\n\n')
     const count = result.directives.length + result.constraints.length + result.consider.length
     const tokensUsed = result.tokens_used.directives + result.tokens_used.consider
 
@@ -609,12 +686,16 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         })()
       : undefined
 
+    // An injection its caller stopped waiting for reached nobody, so it is
+    // not recorded as given (#1394).
+    const injection_id = pass?.injectionId ?? generateInjectionId()
+
     // Log a co_injection provenance event (which engrams fired together for
     // which query): IDs + query hash only, never statements; best-effort, a
     // history write failure never breaks injection. Dedup is cross-process via
     // the HISTORY FILE (hooks are fresh processes), keyed on query_hash + sorted
     // engram IDs, since one query can select different engrams after a write.
-    if (injected_ids.length > 0) {
+    if (injected_ids.length > 0 && options?.signal?.aborted !== true) {
       // Cross-process dedup of the co_injection history event. The
       // injection_count increment below follows the same verdict.
       const queryHash = computeQueryHash(task)
@@ -645,7 +726,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       // The caller's bookkeeping deadline (a racing hook) bounds the counter
       // too, whichever is sooner. Decided BEFORE the event is written: a
       // counter the deadline will skip is marked on the event, so the counter
-      // and the history log do not silently disagree (H7).
+      // and the history log do not silently disagree.
       const bk = options?.bookkeeping_deadline_at
       const counterDeadline = typeof bk === 'number' && Number.isFinite(bk)
         ? Math.min(bk, deadlineAt ?? Number.POSITIVE_INFINITY)
@@ -654,8 +735,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       const counterSkipped = !this._remoteOnly && (!(counterLeft > 0) || counterLeft < BOOKKEEPING_RESERVE_MS)
       const writeCoInjection = (): void => {
         if (dedupApplies
-          && isRecentDuplicateInjection(this.paths.root, queryHash, injected_ids, 5_000, options?.source, recordedSessionId)) return
-        const injection_id = generateInjectionId()
+          && isRecentDuplicateInjection(this.paths.root, queryHash, injected_ids, 5_000, options?.source, recordedSessionId, this._now().getTime())) return
         try {
           // Use the returned flag to learn whether the write landed:
           // appendHistory swallows its own failure and returns normally, so
@@ -666,7 +746,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
           const wrote = this._appendHistory({
             event: 'co_injection',
             engram_id: injection_id,
-            timestamp: new Date().toISOString(),
+            timestamp: this._now().toISOString(),
             data: {
               ids: injected_ids,
               query_hash: queryHash,
@@ -691,7 +771,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         // The lock file lives beside the month files, so the directory has to
         // exist before we can take it. appendHistory creates it too, but that
         // is inside the section we are trying to guard.
-        if (!fs.existsSync(historyDir)) fs.mkdirSync(historyDir, { recursive: true })
+        if (!fs.existsSync(historyDir)) makeStoreDir(historyDir)
         withLock(join(historyDir, 'co-injection-dedup'), writeCoInjection, { maxRetries: 12, baseDelay: 2 })
       } catch {
         // Could not take the lock. Write UNDEDUPED rather than dropping the
@@ -751,7 +831,8 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
 
     // Surface persisted tensions touching this injection: flag, don't
     // adjudicate.
-    const warnings = this._tensionWarningsFor(injected_ids)
+    const warnings = await this._tensionWarningsFor(injected_ids, pass?.has.filter === true)
+    const extensions = pass?.done()
     // The legacy selection on the store path reports a degraded meaning leg too.
     const rankingDegraded = unifiedResult?.ranking_degraded ?? storePool?.degraded ?? fallbackDegraded
 
@@ -762,21 +843,101 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       count,
       tokens_used: tokensUsed,
       injected_ids,
+      injection_id,
+      ...(extensions ? { extensions } : {}),
       ...(injected_packs ? { injected_packs } : {}),
       // Pinned engrams that did not make it, carried into the public result so
       // a caller can see what it did not get.
+      always_on_ids: [...result.directives, ...result.constraints, ...result.consider]
+        .filter(e => e.pinned === true && pinAlwaysLoads(e.scope, options?.scope, load.ownScopes)).map(e => e.id),
       ...(result.omitted_pinned?.length ? { omitted_pinned: result.omitted_pinned } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
       selection,
       pins_included: includePinned,
-      ...(includePinned ? { pinned_share_tokens: Math.floor(budget * pinnedShareRatio(this.config.injection?.pinned_ratio)) } : {}),
+      ...(includePinned ? { pinned_share_tokens: Math.floor(wholeBudget * pinnedShareRatio(this.config.injection?.pinned_ratio)) } : {}),
       ...(relevance ? { relevance } : {}),
-      ...(taskIds ? { task_ids: taskIds } : {}),
+      ...(taskIds ? { task_ids: pass ? taskIds.filter(id => injected_ids.includes(id)) : taskIds } : {}),
       ...(rankingDegraded ? {
         mode: 'hybrid-degraded' as const,
         embedder_error: rankingDegraded.embedder_error,
         ...(rankingDegraded.degraded_reason ? { degraded_reason: rankingDegraded.degraded_reason } : {}),
       } : {}),
+    }
+  },
+
+  _refusedInjection(err: unknown): InjectionResult {
+    if (!(err instanceof ExtensionRefusedError)) throw err
+    return {
+      directives: '', constraints: '', consider: '', count: 0, tokens_used: 0, injected_ids: [],
+      injection_id: generateInjectionId(),
+      warnings: [`No memory was loaded. ${err.message}`],
+      ...(err.extensions ? { extensions: err.extensions } : {}),
+    }
+  },
+
+  async _finishInjection(pass: ServePass, result: InternalInjectionResult, included: Engram[], options: InjectOptions | undefined, budget: number, contextTokens: number, meaning: ReadonlyMap<string, number> | undefined): Promise<{ result: InternalInjectionResult; context: string[] }> {
+    const chosen = new Set([...result.directives, ...result.constraints, ...result.consider].map(e => e.id))
+    const asked = new Set((pass.plan.include ?? []).map(i => i.id))
+    const extra = splitWireSections(included.filter(e => !chosen.has(e.id)).map(e => stripScoring(stripAssociations(e as ScoredEngram))))
+    const sections = {
+      directives: [...result.directives, ...extra.directives],
+      constraints: [...result.constraints, ...extra.constraints],
+      consider: [...result.consider, ...extra.demoted],
+    }
+    const rows: WireEngram[] = [...sections.directives, ...sections.constraints, ...sections.consider]
+    const scores = [...pass.scores.values()]
+    const best = scores.length ? Math.max(...scores) : 1
+    const low = scores.length ? Math.min(...scores) : 0
+    const item = (e: WireEngram): ServedItem => {
+      const closeness = meaning?.get(e.id)
+      return { id: e.id, statement: e.statement, kind: e.type, store: this._storeName(e), score: pass.scores.get(e.id) ?? (e.pinned ? best : low), ...(closeness !== undefined ? { closeness } : {}) }
+    }
+    let items = rows.map(item)
+    if (pass.plan.limit !== undefined && items.length > pass.plan.limit) {
+      const pinned = new Set(rows.filter(e => e.pinned).map(e => e.id))
+      const weight = (i: ServedItem): number => pinned.has(i.id) ? 2 : asked.has(i.id) ? 1 : 0
+      const first = new Set([...items].sort((a, b) => weight(b) - weight(a) || b.score - a.score).slice(0, pass.plan.limit).map(i => i.id))
+      items = items.filter(i => first.has(i.id))
+    }
+    const kept = await pass.keep(items)
+    // The rule decides last, on core's own rows.
+    const mayLoad = automaticGate(this._now().getTime(), this.config.expiry?.mode ?? 'hard', this.config.expiry?.grace_days ?? DEFAULT_GRACE_DAYS, this._loadContext([], options))
+    const served = new Set(rows
+      .filter(e => kept.has(e.id) && mayLoad(e as unknown as Engram)
+        && (options?.scopes === undefined || options.scopes.includes(e.scope))
+        && isInjectVisible(e.scope, options?.scope, this._grantedScopes()))
+      .map(e => e.id))
+    pass.noteIncluded(new Set([...asked].filter(id => served.has(id))))
+    const after = await pass.afterServe(items.filter(i => served.has(i.id)), meaning)
+    const context = renderContext([...pass.plan.context, ...after], Math.min(contextTokens, budget))
+    pass.noteContextDropped(context.dropped)
+    // Labels come out of what extensions' text left of its share.
+    let labelTokens = 0
+    const labelled = (e: WireEngram): WireEngram => {
+      const l = pass.labels[e.id]
+      const text = l ? `${l.extension}: ${l.label}` : ''
+      const cost = text ? textTokens(EXTENSION_LABEL(text)) : 0
+      if (!text || context.tokens + labelTokens + cost > Math.min(contextTokens, budget)) return e
+      labelTokens += cost
+      return { ...e, _extensionLabel: text } as WireEngram
+    }
+    const only = (list: WireEngram[]): WireEngram[] => list.filter(e => served.has(e.id))
+    const cost = (list: WireEngram[]): number => list.reduce((n, e) => n + estimateTokens(e as unknown as ScoredEngram), 0)
+    const added = [...extra.directives, ...extra.constraints, ...extra.demoted]
+    const gone = [...result.directives, ...result.constraints, ...result.consider].filter(e => !served.has(e.id))
+    const shown = { constraints: only(sections.constraints).map(labelled), directives: only(sections.directives).map(labelled), consider: only(sections.consider).map(labelled) }
+    return {
+      context: context.texts,
+      result: {
+        ...result,
+        directives: shown.directives,
+        constraints: shown.constraints,
+        consider: shown.consider,
+        tokens_used: {
+          directives: Math.max(0, result.tokens_used.directives + cost(only(added)) - cost(gone)) + context.tokens + labelTokens,
+          consider: result.tokens_used.consider,
+        },
+      },
     }
   },
 
@@ -798,9 +959,10 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     deadlineAt: number | undefined,
     intentTask?: string,
     storeRanking?: StoreRanking,
+    pass?: ServePass | null,
   ): Promise<UnifiedResult> {
     const s = resolveInjectionOverhaul(this.config)
-    // D6: in the hook path the query rewrite is off unless configured.
+    // In the hook path the query rewrite is off unless configured.
     const queryRewrite = injectionQueryRewrite(options)
     const config = {
       expiry: this.config.expiry,
@@ -812,9 +974,23 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       min_relevance_signal: s.min_relevance_signal,
       min_relevance: s.min_relevance,
       query_rewrite: queryRewrite,
+      load: this._loadContext(engrams, options),
+      now: this._now(),
+      ...(pass ? { admit: (e: Engram): boolean => pass.matches(e) && (e.pinned === true || pass.closeEnough(e.id, meaning)) } : {}),
     }
-    // Session context (W5) widens the search, not the intent: historical
-    // intent and the INJ-1 asked-word check read the user's own task.
+    /** The extensions' turn on the final ranking, before it is packed into the budget. */
+    const packed = async (ranked: RankedCandidate[], scores: ReadonlyMap<string, number> | undefined, out: UnifiedResult): Promise<UnifiedResult> => {
+      if (!pass || ranked.length === 0) return out
+      const places = scoresInOrder(ranked.map(c => c.engram.id), new Map(ranked.map(c => [c.engram.id, c.fused])))
+      const listed = ranked.map((c, i) => ({ id: c.engram.id, score: places[i] }))
+      const order = pass.has.rank ? await pass.rank(listed) : listed
+      for (const o of order) pass.scores.set(o.id, o.score)
+      if (!pass.has.rank) return out
+      const byId = new Map(ranked.map(c => [c.engram.id, c]))
+      return packUnified(ctx, pool, order.map(o => byId.get(o.id)!), config, scores)
+    }
+    // Session context widens the search, not the intent: the INJ-1
+    // asked-word check reads the user's own task.
     const ctx = { prompt: task, ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}), scope: options?.scope, grantedScopes: this._grantedScopes(), maxTokens: budget }
     const pool: UnifiedPool = buildUnifiedPool(ctx, engrams, packs, config)
     const limit = Math.max(0, config.recall_limit ?? UNIFIED_RECALL_LIMIT)
@@ -827,14 +1003,14 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       const scores = storeRanking.rerankScores.size > 0
         ? new Map(ranked.filter(c => storeRanking.rerankScores.has(c.engram.id)).map(c => [c.engram.id, storeRanking.rerankScores.get(c.engram.id)!]))
         : undefined
-      const out = packUnified(ctx, pool, ranked, config, scores)
+      const out = await packed(ranked, scores, packUnified(ctx, pool, ranked, config, scores))
       return storeRanking.degraded ? { ...out, ranking_degraded: storeRanking.degraded } : out
     }
 
     // Recall's candidate set, so BM25's statistics and the meaning leg's
     // centring are recall's; pool candidates recall would not load (rows the
     // injection's remote leg brought) are ranked with them.
-    const recallCorpus = await this._hybridCandidates(task, { scope: options?.scope, scopes: options?.scopes })
+    const recallCorpus = await this._hybridCandidates(task, { scope: options?.scope, scopes: options?.scopes, include_replaced: true, requester: options?.requester, session: options?.dial_session ?? options?.session_id })
     const inCorpus = new Set(recallCorpus.map(e => e.id))
     const corpus = [...recallCorpus, ...pool.candidates.filter(e => !inCorpus.has(e.id))]
 
@@ -846,7 +1022,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const order: string[] = []
     const fusedById = new Map<string, FusedHit>()
     // The first degradation any ranking call reports is carried to the
-    // result, not dropped (H8).
+    // result, not dropped.
     let rankingDegraded: UnifiedResult['ranking_degraded']
     for (;;) {
       let fusedAll: FusedHit[] = []
@@ -876,7 +1052,8 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       // depth, the keyword leg 3×), so meaning-only candidates are never cut.
       const exhausted = (semantic ? depth * 2 : depth * 3) >= corpus.length
       if (out.task_count >= limit || out.relevance.gated || order.length === grewFrom || exhausted) {
-        return rankingDegraded ? { ...out, ranking_degraded: rankingDegraded } : out
+        const final = await packed(ranked, scores, out)
+        return rankingDegraded ? { ...final, ranking_degraded: rankingDegraded } : final
       }
       depth *= 4
     }
@@ -897,9 +1074,10 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const size = injectionPoolSize(budget, Math.max(0, s.recall_limit ?? UNIFIED_RECALL_LIMIT))
     const lexical = injectionQueryRewrite(options) ? rewriteLexicalQuery(query) : query
     // Scope and the allow-list go into the store's queries. Temporal validity
-    // is left to the injection's own gates (soft expiry has a grace period
-    // recall does not have).
-    const restrict: RecallOptions & { include_expired: boolean } = { scope: options?.scope, scopes: options?.scopes, include_expired: true }
+    // and replacement are left to the injection's own gates (soft expiry has a
+    // grace period recall does not have; a replacement takes the place of the
+    // memory it replaced).
+    const restrict: RecallOptions & { include_expired: boolean } = { scope: options?.scope, scopes: options?.scopes, include_expired: true, include_replaced: true, requester: options?.requester, session: options?.dial_session ?? options?.session_id }
     let keyword: Engram[] = []
     let meaningHits: SimilarityResult[] = []
     let ranked: Engram[] | undefined
@@ -942,12 +1120,12 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // Recall's order on top of the fused list: intent routing, the reranker
     // (under the injection's cap), then feedback.
     const intent = this._resolveIntentProfile(query, options?.intentOverride)
-    if (intent) ranked = applyIntentRouting(ranked, intent.profile)
+    if (intent) ranked = applyIntentRouting(ranked, intent.profile, this._now())
     const { rerank, rerankByText } = await cappedInjectionReranker(this, options, deadlineAt)
     if (rerank) ranked = (await applyReranker(ranked, query, rerank)).engrams
     ranked = applyFeedbackOrder(ranked, e => e)
 
-    const fused = new Map(fuseLegs(searchEngramsScored(keyword, lexical, keyword.length), meaningHits.map(m => m.engram)).map(f => [f.engram.id, f]))
+    const fused = new Map(fuseLegs(searchEngramsScored(keyword, lexical, keyword.length), meaningHits.map(m => m.engram), undefined, this._now()).map(f => [f.engram.id, f]))
     const byId = new Map<string, Engram>()
     const add = (e: Engram): void => { if (!byId.has(e.id)) byId.set(e.id, e) }
     for (const e of ranked) add(e)
@@ -963,12 +1141,13 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       })
       for (const e of withoutRemoteOnlyQueued(pinned)) add(e)
     }
-    // The rows that replace a found row, so a deliverable replacement takes
+    // The rows that replace a found row or contradict it, so a deliverable replacement takes
     // its place as on the whole-store path. Bounded: a few hops cover the
     // supersede loops the gates look for.
     const asked = new Set<string>()
+    const partners = this._tensionPartners()
     for (let hop = 0; hop < 3; hop++) {
-      const missing = [...new Set([...byId.values()].flatMap(e => e.relations?.superseded_by ?? []))]
+      const missing = [...new Set([...byId.values()].flatMap(e => [...(e.relations?.superseded_by ?? []), ...(partners.get(e.id) ?? [])]))]
         .filter(id => !byId.has(id) && !asked.has(id) && parseNamespacedId(id) === null)
       if (missing.length === 0) break
       for (const id of missing) asked.add(id)

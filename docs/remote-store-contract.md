@@ -37,6 +37,14 @@ Field details:
 | `project_paths` | object | Maps each `project:` scope in `scopes` to its GitLab `path_with_namespace`. Entries whose key is not in `scopes` or whose value fails the path grammar are dropped at the client (#426). |
 | `key_expires_at` | string \| null | ISO-8601 expiry of the API key; `null` = no expiry; **absent** = unknown (e.g. authenticated with a JWT, not a key). **Absent and null are different values** — clients must not treat an absent field as `null`. |
 
+`capabilities` (string[], optional) lists what the server supports beyond this
+contract. The client reads:
+
+| Name | Meaning |
+|---|---|
+| `feedback.source` | `POST /engrams/:id/feedback` takes `source: "auto"`. |
+| `commitment.draft` | `POST /engrams` takes `commitment: "draft"`: the memory goes to the review queue and is given to nobody else before it is approved. Without it, the client sends no draft. |
+
 ### Scope-read failure `503`
 
 ```json
@@ -98,6 +106,16 @@ The key is exactly this:
   client that has no key gets one minted and stored before it is posted.
 - **Stable across retries.** Every retry of *that* write sends the same key,
   including a retry after the client failed to record an earlier outcome.
+- **One body per key.** The JSON body is built for the first attempt, stored with
+  the key, and sent byte for byte by every retry. A write that supersedes another
+  queued write is first sent once that one has an id on the server. Editing a
+  queued write makes a new write with a new key; if a server holds the earlier
+  version, the new one names it in `supersedes`.
+
+A server may answer `409` when a key returns with a different body. When the 409
+body carries the `id` stored under that key, the client counts the write as
+delivered; without it, the write is shown as needing action. A 409 does not count
+toward the client's breaker for the host.
 
 ## Retries
 
@@ -139,4 +157,7 @@ gone or carries a different key: another writer delivered it in the meantime.
    are never lost this way, only duplicated.
 3. **Recommended:** record the key with the engram and return it as
    `data.idempotency_key` in list responses, so an operator can find and merge
-   such duplicates.
+   such duplicates. The client reads it too: after an edit that follows an
+   attempt with no answer, it looks the old key up and corrects what landed. Without a recorded key it cannot
+   tell its own row from a teammate's with the same text: it then leaves that row
+   alone and reports a possible duplicate.

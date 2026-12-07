@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from 'vitest'
-import { detectSensitive, detectSecrets, sensitivityCategory } from '../../src/secrets.js'
+import { detectSensitive, detectSecrets, foldForMatching, scanRecord, sensitivityCategory, SCAN_TRUNCATED } from '../../src/secrets.js'
 
 /**
  * ADVERSARIAL DETECTOR FUZZER — THIRD audit of the PLUR scope-security stack
@@ -126,6 +126,26 @@ SENSITIVE.push(['private key', '-----BEGIN RSA PRIVATE KEY-----'])
 SENSITIVE.push(['openai sk-', 'OPENAI_API_KEY=sk-1234567890abcdefghijklmn'])
 SENSITIVE.push(['connection string', 'Connect to postgres://user:pass@host:5432/db'])
 
+// --- 0.25.0 scanner: Google keys, prose passwords, invisible characters ---
+// Credential-shaped values are assembled here, so the file holds none.
+const BODY = (n: number) => 'A1b2C3d4E5'.repeat(Math.ceil(n / 10)).slice(0, n)
+const GOOGLE_KEY = 'AI' + 'za' + BODY(35)
+const GITHUB_TOKEN = 'gh' + 'p_' + BODY(36)
+SENSITIVE.push(['google api key', 'maps key ' + GOOGLE_KEY + ' in config'])
+SENSITIVE.push(['google api key in a url', 'https://maps.example/api?key=' + GOOGLE_KEY])
+SENSITIVE.push(['prose password is', 'the password is ' + 'hunter2'])
+SENSITIVE.push(['prose password database', 'The database password is ' + 'hunter2' + 'SuperSecret!'])
+SENSITIVE.push(['prose password pw:', 'pw: ' + 'hunter2'])
+SENSITIVE.push(['prose password for', 'the password for the staging box is ' + 'tr0ub4dor'])
+SENSITIVE.push(['prose passcode', 'the passcode is ' + '482913'])
+SENSITIVE.push(['prose default password', 'the default password is ' + 'admin123' + ', change it'])
+for (const [label, ch] of [['U+034F', '\u{34F}'], ['U+FE0F', '\u{FE0F}'], ['U+E0001', '\u{E0001}'], ['U+200D', '\u{200D}']] as const) {
+  SENSITIVE.push([`github token split by ${label}`, 'token ' + GITHUB_TOKEN.slice(0, 7) + ch + GITHUB_TOKEN.slice(7)])
+  SENSITIVE.push([`aws key split by ${label}`, 'key AKIA' + ch + 'IOSFODNN7EXAMPLE used'])
+  SENSITIVE.push([`private key header split by ${label}`, '-----BEGIN RSA PRI' + ch + 'VATE KEY-----'])
+  SENSITIVE.push([`public ip split by ${label}`, 'the box is 139.59' + ch + '.155.82'])
+}
+
 // ---------------------------------------------------------------------------
 // MUST-NOT-FLAG corpus: detectSensitive(input) MUST return [].
 // ---------------------------------------------------------------------------
@@ -179,6 +199,51 @@ const BENIGN: [string, string][] = [
   ['word prod', 'prod is down'],
   ['word redis', 'redis cache warm'],
   ['word staging (no host)', 'the staging env failed'],
+  // 0.25.0 scanner: prose about passwords that states none.
+  ['password required', 'the password is required'],
+  ['password stored', 'the password is stored in the vault'],
+  ['password wrong', 'the password is wrong, try again'],
+  ['password length', 'the password is at least 12 characters'],
+  ['password length 2', 'the password is 12 characters long'],
+  ['password range', 'Password is case-sensitive and 8-32 characters'],
+  ['password encoding', 'the password is base64-encoded before it is sent'],
+  ['password hash', 'the password is sha256 hashed with a salt'],
+  ['password hash 2', 'the password is bcrypt2 hashed'],
+  ['password hash 3', 'the password is argon2id hashed'],
+  ['password manager', 'the password manager is 1Password'],
+  ['password shared via', 'the password is shared via 1Password'],
+  ['password reset link', 'the password reset link is https://example.com/reset?token=abc123'],
+  ['password rotation', 'rotate the password every 90 days'],
+  ['password rotated', 'the password was rotated last quarter'],
+  ['password policy', 'the password policy is 90days rotation'],
+  ['password field', 'the password field is validated1 on submit'],
+  ['password where', 'the password to the wifi is on the whiteboard'],
+  ['password for user', 'the password for user42 is stored in vault'],
+  ['password for api', 'password for the v2 API is no longer needed'],
+  ['password 2fa', 'reset your password, then log in with 2FA'],
+  ['password percent', 'a password is 100% required here'],
+  ['passcode digits', 'the passcode is 6 digits'],
+  ['pw abbreviation', 'pw is short for password'],
+  ['pw masked', 'pw: ********'],
+  ['pw placeholder', 'pw: <your-password1>'],
+  ['pw n/a', 'pw: n/a'],
+  ['pw env reference', 'pw = process.env.DB_PASSWORD_2'],
+  ['pw schema', 'pw: z.string().min(8)'],
+  ['pw template', 'password is ${DB_PASSWORD_2}'],
+  ['pw command substitution', 'pw=$(pass show db/prod1)'],
+  ['pwd path', 'pwd: /var/www2/site'],
+  ['PWD env', 'PWD=/home/build/app2'],
+  ['OLDPWD env', 'OLDPWD=legacy2/site'],
+  // A Google key prefix that is not a key.
+  ['AIza surname', 'AIzawa is a surname'],
+  ['AIza prefix prose', 'the AIza prefix marks Google API keys'],
+  ['AIza short id', 'the id is ' + 'AI' + 'za' + BODY(16) + ' here'],
+  ['AIza glued', 'the Kab' + GOOGLE_KEY + ' identifier'],
+  // Invisible characters in ordinary text.
+  ['emoji with variation selector', 'Ship it \u{2764}\u{FE0F} on Friday'],
+  ['emoji with skin tone and joiner', 'thanks \u{1F469}\u{200D}\u{1F4BB} for the review'],
+  ['soft hyphen in prose', 'co\u{AD}operate on the release'],
+  ['korean with filler', '\uD55C\uAD6D\uC5B4 \u{3164} text'],
 ]
 
 describe('detector-fuzz: MUST-CATCH sensitive corpus (zero false negatives)', () => {
@@ -298,5 +363,102 @@ describe('detector-fuzz: input-type guard', () => {
     expect(() => detectSensitive(123)).toThrow(TypeError)
     // @ts-expect-error intentional misuse
     expect(() => detectSecrets(null)).toThrow(TypeError)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 0.25.0 scanner — what a finding may say, checked over both corpora.
+//
+// Every corpus string is also put somewhere in a record (the place is chosen
+// by a seeded generator: a top-level field, a tag, a nested value, a key
+// name) and the record is walked with `scanRecord`.
+// ---------------------------------------------------------------------------
+describe('detector-fuzz: findings are honest about what and where (seeded)', () => {
+  let seed = 250
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
+
+  /** Each `...`-separated part of a finding is text the reader of the input would see. */
+  const partsComeFrom = (match: string, input: string): boolean => {
+    const folded = foldForMatching(input)
+    return match.split('...').every(part => input.includes(part) || folded.includes(part))
+  }
+
+  /** The text at a finding's path, or undefined when the path names nothing in the record. */
+  const resolve = (record: unknown, finding: { path: string; in: 'key' | 'value' }): string | undefined => {
+    const steps = finding.path.match(/<key \d+>|\[\d+\]|[^.[\]<]+/g) ?? []
+    let at: unknown = record
+    let lastKey: string | undefined
+    for (const step of steps) {
+      if (at === null || typeof at !== 'object') return undefined
+      if (step.startsWith('[')) {
+        at = (at as unknown[])[Number(step.slice(1, -1))]
+        lastKey = undefined
+      } else {
+        const keys = Object.keys(at as object)
+        const key = step.startsWith('<key ') ? keys[Number(step.slice(5, -1)) - 1] : step
+        if (key === undefined || !keys.includes(key)) return undefined
+        lastKey = key
+        at = (at as Record<string, unknown>)[key]
+      }
+    }
+    return finding.in === 'key' ? lastKey : typeof at === 'string' ? at : undefined
+  }
+
+  const place = (text: string): Record<string, unknown> => {
+    const record: Record<string, unknown> = {
+      id: 'ENG-2026-12-06-001', statement: 'A perfectly ordinary convention', type: 'behavioral',
+      scope: 'global', tags: ['one', 'two'], structured_data: { note: { deep: ['nothing'] } },
+      attribution: { asserted_by: 'Bob Smith' },
+    }
+    switch (Math.floor(rnd() * 6)) {
+      case 0: record.statement = text; break
+      case 1: record.rationale = text; break
+      case 2: (record.tags as string[]).splice(1, 0, text); break
+      case 3: (record.structured_data as { note: { deep: string[] } }).note.deep.push(text); break
+      case 4: (record.structured_data as Record<string, unknown>)[text] = 'x'; break
+      default: (record.attribution as Record<string, unknown>).asserted_by = text
+    }
+    return record
+  }
+
+  const SCAN_KINDS = new Set(['credential', 'sensitive', SCAN_TRUNCATED])
+
+  for (const [label, input] of [...SENSITIVE, ...BENIGN]) {
+    it(`findings for: ${label}`, () => {
+      const direct = detectSensitive(input)
+      for (const hit of direct) {
+        expect(partsComeFrom(hit.match, input), `${hit.pattern} shows text that is not in the input: ${hit.match}`).toBe(true)
+        // Bounded: a label, an ellipsis and at most a short tail.
+        expect(hit.match.length, `${hit.pattern}: ${hit.match}`).toBeLessThanOrEqual(80)
+      }
+      // A web address with a password never shows the password or the user.
+      const userinfo = /([^\s/:@]*):([^\s/@]+)@/.exec(input)
+      for (const hit of direct.filter(h => h.pattern === 'basic_auth_url')) {
+        expect(userinfo, hit.match).not.toBeNull()
+        expect(hit.match, hit.match).not.toContain(userinfo![2])
+        expect(hit.match.startsWith('...@') || /^[a-z][a-z0-9+.-]*:\/\/\.\.\.@/i.test(hit.match), hit.match).toBe(true)
+      }
+      // A password in prose shows the words before it and nothing after.
+      for (const hit of direct.filter(h => h.pattern === 'prose_password')) {
+        expect(hit.match.endsWith('...'), hit.match).toBe(true)
+      }
+
+      const record = place(input)
+      const found = scanRecord(record)
+      for (const f of found) {
+        const text = resolve(record, f)
+        expect(text, `${f.pattern} names ${f.path}, which is not in the record`).toBe(input)
+        expect(partsComeFrom(f.match, input), `${f.pattern} at ${f.path} shows text that is not in the input: ${f.match}`).toBe(true)
+        expect(f.path, 'a path does not spell out the text it flags').not.toContain(input)
+      }
+      // The walk and the string scanner agree on what is in the text.
+      expect(found.filter(f => SCAN_KINDS.has(f.kind)).map(f => f.pattern).sort()).toEqual(direct.map(h => h.pattern).sort())
+    })
+  }
+
+  it('the record the corpus strings are placed in is clean on its own', () => {
+    seed = 250
+    const record = place('nothing to see')
+    expect(scanRecord(record)).toEqual([])
   })
 })

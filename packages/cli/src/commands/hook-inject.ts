@@ -1,25 +1,24 @@
-import { existsSync, writeFileSync, readFileSync, appendFileSync, mkdirSync, readSync, statSync, readdirSync, unlinkSync, renameSync, openSync, closeSync, linkSync, writeSync, fstatSync } from 'fs'
+import { existsSync, writeFileSync, readFileSync, appendFileSync, mkdirSync, statSync, readdirSync, unlinkSync, renameSync, openSync, closeSync, linkSync, writeSync, fstatSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { homedir, hostname, setPriority } from 'os'
 import { spawn } from 'child_process'
 import { randomUUID, randomBytes } from 'crypto'
 import { createPlur, type GlobalFlags } from '../plur.js'
-import { cleanupStaleSessionFiles } from '../lib/codex-hook-io.js'
 import { checkpointRoot } from './hook-learn-check.js'
 import { hookFolderPolicy, payloadDir, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
-import { skippedStoreNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
+import { memoryOffNotice, plurRoot, linkSession, sweepSessionFiles, SESSION_FILE_MAX_AGE_MS, skippedStoreNotice, semanticSearchNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
 import type { FolderPolicy } from '@plur-ai/core'
-import { safeSessionKey } from '../lib/session-key.js'
 import { injectWithFallback, hybridEnabled, effectiveInjectMode, type Injectable, type InjectOutcome, type InjectFallbackHooks } from '../lib/codex-hook-io.js'
-import { waitForOwnStoreLock, exitWhenStoreIdle, EXIT_LOCK_WAIT_MS } from '../lib/store-lock-exit.js'
+import { exitWhenStoreIdle, EXIT_LOCK_WAIT_MS } from '../lib/store-lock-exit.js'
 import { correctionReminder } from './hook-correction-detect.js'
 import { recordInjected } from '../lib/auto-rate.js'
 import { recordHookRun, recordHookNote, type HookNote } from '../lib/hook-runs.js'
 import { cachedServerLines } from '../lib/server-session.js'
 import { cleanupLegacyProjectAtSessionStart } from '../lib/legacy-plur-yaml.js'
-import { hookSessionDir, readSessionTask, writeSessionTask } from '../lib/session-task.js'
-import { readPinMarker, bumpPinEpoch, recordPinsDelivered, pinContext, isEpochBumpStart, resultHasPins } from '../lib/pin-marker.js'
+import { hookSessionDir, readSessionTask, SESSION_TASK_MAX_CHARS, writeSessionTask, writeStateFile } from '../lib/session-task.js'
+import { readPinMarker, bumpPinEpoch, recordPinsDelivered, pinContext, isEpochBumpStart, overflowOf, resultHasPins } from '../lib/pin-marker.js'
 import { buildHookQueryContext, contentWordCount, isEventLabel, readGitBranch, readLastUserTurns } from '../lib/hook-query.js'
+import { readHookPayload } from '../lib/stdin.js'
 
 // Remote budget (ms) for the recall leg inside injectHybrid. The hook runs on
 // every prompt: long enough for healthy round trips, short enough to be
@@ -45,7 +44,7 @@ function logRemoteAttempt(entry: {
   // Recall-leg per-host states share this field with the older outcome
   // values so log tooling parses one field.
   outcome:   'ok' | 'http_error' | 'timeout' | 'network_error' | 'bad_response' | 'oversize'
-           | 'unreachable' | 'auth_expired' | 'forbidden' | 'rate_limited' | 'unsupported' | 'skipped_cooldown' | 'client_slow'
+           | 'unreachable' | 'auth_expired' | 'forbidden' | 'rate_limited' | 'unsupported' | 'skipped_cooldown' | 'client_slow' | 'misconfigured'
   ms:        number
   http?:     number
   engrams?:  number
@@ -161,7 +160,7 @@ const REMINDER_INTERVAL_MS = 10 * 60 * 1000 // 10 minutes
 
 import { claimHookDegradationLines, DEFAULT_INJECTION_BUDGET, type Plur } from '@plur-ai/core'
 import { resolveProjectRemote, projectRemoteRefusalNotice, projectRemoteWithheldNotice, type ProjectRemote } from '../lib/project-remote.js'
-import { hookSessionKey } from '../lib/session-key.js'
+import { hookSessionKey, hookSessionKeys } from '../lib/session-key.js'
 
 /**
  * Logs the per-host outcomes of the recall leg inside `injectHybrid` (which
@@ -198,83 +197,27 @@ function sessionDir(): string | null {
   return hookSessionDir()
 }
 
-/**
- * Legacy marker key: `sid-<session_id>` from the payload, else the ppid. The
- * `sid-` prefix keeps the two key spaces disjoint.
- *
- * Nothing writes under this key; the hook keys its state with `hookSessionKey`
- * (lib/session-key.ts). Kept so readers can find markers written by older
- * versions (`legacyHookSessionKeys` produces the same form).
- */
-export function injectSessionKey(input: Record<string, unknown>, ppid: number | string = process.ppid || 'unknown'): string {
-  const sid = typeof input.session_id === 'string' ? input.session_id : ''
-  return sid ? `sid-${safeSessionKey(sid)}` : String(ppid)
-}
-
 function sessionStatePath(key: string, ext: string): string | null {
   const dir = sessionDir()
   return dir ? join(dir, `${key}.${ext}`) : null
 }
 
 /**
- * Keys an older hook-inject wrote this session's marker under. With a payload session_id,
- * only forms derived from it (`sid-` key and uncapped `safeSessionKey(payload)`) — never
- * env/ppid forms, whose stale marker would make a new session skip injection. Without
- * one: the uncapped `safeSessionKey(env || ppid)`.
- */
-function legacyMarkerKeys(key: string, input: Record<string, unknown>): string[] {
-  const id = input.session_id
-  const payload = typeof id === 'string' && id ? id : ''
-  const forms = payload
-    ? [`sid-${safeSessionKey(payload)}`, safeSessionKey(payload)]
-    : [safeSessionKey(process.env.CLAUDE_SESSION_ID || String(process.ppid || 'unknown'))]
-  return [...new Set(forms.filter(k => k !== key))]
-}
-
-/**
  * The marker to READ for this session: the current key's, or, when it does
- * not exist, one an older writer left under a legacy key (see
- * legacyMarkerKeys), so a session that started before an upgrade is not
- * injected twice. Writers use `key` only.
- *
- * Null when the state dir is refused: read nothing, persist nothing.
- * The dir is resolved once and every legacy candidate is joined onto that
- * same verified dir, never onto an unverified one.
+ * not exist, one an older release left for the same session
+ * ({@link hookSessionKeys}), so a session that started before an upgrade is
+ * not injected twice. Null when the state dir is refused: read nothing,
+ * persist nothing.
  */
-function readableMarkerPath(key: string, input: Record<string, unknown>): string | null {
+function readableMarkerPath(input: Record<string, unknown>): string | null {
   const dir = sessionDir()
   if (!dir) return null
-  const current = join(dir, `${key}.marker`)
-  if (existsSync(current)) return current
-  for (const legacy of legacyMarkerKeys(key, input)) {
-    const p = join(dir, `${legacy}.marker`)
-    if (existsSync(p)) return p
-  }
-  return current
+  const paths = hookSessionKeys(input.session_id).map(k => join(dir, `${k}.marker`))
+  return paths.find(p => existsSync(p)) ?? paths[0]
 }
 
 function lastReminderPath(key: string): string | null {
   return sessionStatePath(key, 'reminded')
-}
-
-function readStdinSync(): Record<string, unknown> {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    while (true) {
-      try {
-        const n = readSync(0, buf, 0, buf.length, null)
-        if (n === 0) break
-        chunks.push(Buffer.from(buf.subarray(0, n)))
-      } catch {
-        break
-      }
-    }
-    const raw = Buffer.concat(chunks).toString('utf8').trim()
-    return raw ? JSON.parse(raw) : {}
-  } catch {
-    return {}
-  }
 }
 
 function isReminderDue(key: string): boolean {
@@ -435,13 +378,13 @@ export function pidAlive(pid: number): boolean {
 
 /**
  * Deferred wrap-up: capture sessions that ended without wrap-up from checkpoints left in
- * <store>/sessions/. A checkpoint is removed only after a durable capture
+ * <store>/sessions/. A checkpoint of a folder that is on is removed only after a durable capture
  * (PlurSpec/R2CLI.lean §2, `removed_only_after_capture`); corrupt ones are renamed aside;
  * recently touched ones, or ones keyed by a live pid, are left alone (session may be running).
  * Reports metadata only (stop count, duration, cwd).
  */
 export function processDeferredWrapups(
-  plur: Pick<Plur, 'capture'> & Partial<Pick<Plur, 'remoteOnlyFolder' | 'resolveFolderPolicy'>>,
+  plur: Pick<Plur, 'capture' | 'resolveFolderPolicy'> & Partial<Pick<Plur, 'remoteOnlyFolder'>>,
   root: string,
   now: number = Date.now(),
   isAlive: (pid: number) => boolean = pidAlive,
@@ -493,18 +436,17 @@ export function processDeferredWrapups(
         ? ', ' + checkpoint.cwd.split('/').slice(-2).join('/') : ''
       const facts = `${durationStr}, ${checkpoint.stop_count ?? 0} responses${where}`
 
-      // An orphan from a remote-only folder is dropped, not captured: its
-      // timeline must not be kept on this machine.
-      if (typeof checkpoint.cwd === 'string' && checkpoint.cwd && plur.resolveFolderPolicy) {
-        let policy: { mode: string; reason?: string } | null = null
-        // When in doubt, don't capture: an unresolvable folder, or an
-        // unreadable map, leaves the checkpoint for a session that can decide.
-        try { policy = plur.resolveFolderPolicy(checkpoint.cwd) } catch { continue }
-        if (policy.reason === 'malformed-map' || policy.reason === 'resolver-error') continue
-        if (policy.mode === 'remote-only') {
-          try { unlinkSync(path) } catch { /* gone */ }
-          continue
-        }
+      // Saved only for a folder that is on. An orphan from a remote-only folder
+      // is dropped: its timeline must not be kept on this machine. Any other
+      // one (off, undecided, a folder or a map that cannot be read, no folder
+      // recorded) waits for a decision, and goes once it is as old as any
+      // other session file may get.
+      const from = typeof checkpoint.cwd === 'string' && checkpoint.cwd ? checkpoint.cwd : null
+      let mode: string | null = null
+      try { if (from) mode = plur.resolveFolderPolicy(from).mode } catch { /* not known: it waits */ }
+      if (mode !== 'on') {
+        if (mode === 'remote-only' || now - lastCheckpoint > SESSION_FILE_MAX_AGE_MS) try { unlinkSync(path) } catch { /* gone */ }
+        continue
       }
 
       // Durable FIRST. Only a successful capture licenses the unlink.
@@ -727,6 +669,12 @@ export function settleWithin(p: Promise<unknown>, ms: number): Promise<boolean> 
   return withDeadline(p.then(() => true, () => true), Math.max(0, ms)).then(r => r === true)
 }
 
+/** The agent a hook payload names: it is given its own `agent:` memories, not another agent's. */
+function hookAgent(input: Record<string, unknown>): { requester?: { agent: string } } {
+  const agent = typeof input.agent_type === 'string' ? input.agent_type.trim() : ''
+  return agent ? { requester: { agent } } : {}
+}
+
 /**
  * Background embedding-cache build (`hook-inject --warm-embeddings`), started after a hybrid
  * deadline fallback on a cold cache: detached, lowest CPU priority, one per store
@@ -860,7 +808,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // Every path needs the payload: the session key comes from its
   // `session_id`, and the folder decision from its `cwd`. Reading stdin is a
   // single synchronous read.
-  const input = readStdinSync()
+  const input = readHookPayload()
 
   // Folder map: off is silent; ask is silent except for the one question on
   // the first prompt of a session; on does the work below.
@@ -870,7 +818,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // Execution proves hook trust in a folder that permits hook state.
   // This diagnostic contains no memory or folder data. Later prompts with
   // an injection marker, rehydration and non-session events do not refresh it.
-  const priorMarker = readableMarkerPath(sessionKey(input), input)
+  const priorMarker = readableMarkerPath(input)
   if (policy.reason !== 'malformed-map' && policy.reason !== 'resolver-error' && !isRehydrate && !event && !(priorMarker && existsSync(priorMarker))) recordHookRun('claude', flags.path)
 
   if (policy.mode === 'ask') {
@@ -884,6 +832,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // source clear the payload already carries a new session id, so this only
   // starts that session's marker (see isEpochBumpStart, H10).
   if (isEpochBumpStart(input)) bumpPinEpoch(input.session_id, { notesRoot: flags.path })
+  const eventName = claudeHookEventName(input, { rehydrate: isRehydrate, event })
+  const off = NO_CONTEXT_EVENTS.has(eventName) ? null : memoryOffNotice(plurRoot(flags.path), sessionKey(input))
+  if (off !== null) {
+    if (off) await emitContextConfirmed(eventName, off)
+    return
+  }
   runCeilingMs = event ? EVENT_CEILING_MS : HOOK_CEILING_MS
 
   // Watchdog: guarantee this process exits even if something in the hook run
@@ -913,7 +867,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   watchdog.unref()
 
   const key = sessionKey(input)
-  const marker = readableMarkerPath(key, input)
+  const marker = readableMarkerPath(input)
 
   if (event) {
     const task = extractEventTask(input, event)
@@ -938,7 +892,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     // R7: pins once per context. A skill, agent or plan-mode event leaves them
     // out only when this context's epoch records a delivery. A subagent is
     // its own context, keyed per agent id when the payload has one (H7).
-    const pins = pinContext(input, event)
+    const pins = pinContext(input, event, plur.injectionBudget())
     const includePinned = pins.include
     const pinEpoch = pins.contextId ? readPinMarker(pins.contextId)?.epoch ?? 0 : 0
     // Scope routing as on the first prompt, so an event and a prompt with the
@@ -948,7 +902,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const remoteOnly = !!plur.remoteOnlyFolder()
     // W5: an event label is a poor query on its own — add session context.
     const queryContext = hookQueryContext(plur, input, task, true, projectConfig.scope, dir)
-    const eventOpts = eventInjectOptions({
+    const eventOpts = { ...hookAgent(input), ...eventInjectOptions({
       remoteOnly,
       remoteProject: projectRemote.remoteProject,
       scope: projectConfig.scope,
@@ -956,7 +910,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       queryContext,
       includePinned,
       configBudget: plur.injectionBudget(),
-    })
+    }) }
     const plan = await planEventRetrieval({
       lockPath: sessionStatePath(key, 'event-hybrid'),
       firstPromptLockPath: sessionStatePath(key, 'injecting'),
@@ -1001,8 +955,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
         `${label} ${result.count} engrams\n\n${body}`,
       )
       // This context now holds the pins — only when the block had any (H9).
-      if (delivered && includePinned && pins.record && pins.contextId && await resultHasPins(plur, result)) {
-        recordPinsDelivered(pins.contextId, pinEpoch)
+      if (delivered && includePinned && pins.record && pins.contextId && resultHasPins(result)) {
+        recordPinsDelivered(pins.contextId, pinEpoch, overflowOf(result, plur.injectionBudget()))
       }
     }
     await exitIfAbandonedHybrid(flags, false)
@@ -1043,8 +997,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // memory. Lock is stale after HOOK_CEILING_MS
   // so a crashed process never permanently blocks subsequent invocations.
   const lock = takeInjectLock(sessionStatePath(key, 'injecting'))
-  if (lock.status === 'busy') {
-    // The run holding the lock injects for ITS prompt; this
+  // Looked at again under the lock: a run that finished between the check above
+  // and the lock has already injected for this session.
+  const injected = !isRehydrate && lock.status === 'acquired' && marker !== null && existsSync(marker)
+  if (injected) releaseInjectLock(lock.hold)
+  if (lock.status === 'busy' || injected) {
+    // The other run injects for ITS prompt; this
     // prompt's correction would be lost with it. The reminder needs no store.
     const correction = isRehydrate ? null : promptCorrection(input)
     if (correction) await emitContextConfirmed('UserPromptSubmit', correction)
@@ -1116,9 +1074,8 @@ async function askFolder(input: Record<string, unknown>, dir: string, policy: Fo
   if (claudeHookEventName(input, { rehydrate: false, event: null }) !== 'UserPromptSubmit') return
   const id = (typeof input.session_id === 'string' && input.session_id) || process.env.CLAUDE_SESSION_ID || ''
   // No store discovery: asking must not register this folder's .plur store.
-  const plur = createAskPlur(flags)
   const ask = folderAskOnce({
-    dir, policy, sessionId: id, flags, plur,
+    dir, policy, sessionId: id, flags, plur: () => createAskPlur(flags),
     prompt: typeof input.prompt === 'string' ? input.prompt : '',
   })
   if (ask) await emitContextConfirmed('UserPromptSubmit', ask)
@@ -1132,8 +1089,10 @@ let runFlags: GlobalFlags = {}
 let hybridInFlight = false
 let runStartedAt = Date.now()
 
-// Lives in lib/store-lock-exit.ts so every force-exiting hook shares it.
-export { waitForOwnStoreLock }
+/** A session marker: PLUR's session id and the head of the first prompt. */
+function markerText(task: string, fields: { sessionId: string; injection?: string }): string {
+  return JSON.stringify({ task: task.slice(0, SESSION_TASK_MAX_CHARS), ...fields })
+}
 
 /**
  * The cap is reached: mark the session so later prompts take the cheap
@@ -1144,7 +1103,7 @@ export { waitForOwnStoreLock }
  */
 async function skipCappedSession(input: Record<string, unknown>, key: string, marker: string | null): Promise<void> {
   const task = (typeof input.prompt === 'string' && input.prompt) || 'general session'
-  if (marker) try { writeFileSync(marker, JSON.stringify({ task, sessionId: randomUUID(), injection: 'skipped' })) } catch { /* fail-open */ }
+  if (marker) writeStateFile(marker, markerText(task, { sessionId: randomUUID(), injection: 'skipped' }))
   touchReminder(key)
   const notice =
     `[PLUR Memory — automatic injection skipped: the last ${MAX_INJECT_ATTEMPTS} attempts in this session did not finish] ` +
@@ -1201,13 +1160,13 @@ async function injectSession(
     // otherwise leave the whole session without memory. Unmarked, the next
     // prompt simply tries again.
     newSessionId = randomUUID()
-    pendingMarker = JSON.stringify({ task, sessionId: newSessionId })
+    pendingMarker = markerText(task, { sessionId: newSessionId })
     writeSessionTask(input.session_id, task)
     touchReminder(key) // Reset reminder timer on first message
     // Keyed by session id, so markers accumulate one per session: sweep
     // week-old state like every other hook family does (vetted dir only).
     const stateDir = sessionDir()
-    if (stateDir) cleanupStaleSessionFiles(Date.now(), stateDir)
+    if (stateDir) sweepSessionFiles(stateDir)
   }
 
   // Inject engrams (with project scope if configured). Read the session marker
@@ -1252,7 +1211,9 @@ async function injectSession(
   // is an explicit per-store opt-in to send (truncated) prompt text to that
   // host, not something a project can turn on.
   const injectOpts = {
+    ...hookAgent(input),
     source: 'hook' as const,
+    session_event: 'start' as const,
     remote_timeout_ms: REMOTE_TIMEOUT_MS,
     include_pinned: true,
     ...(projectConfig.scope ? { scope: projectConfig.scope } : {}),
@@ -1305,6 +1266,8 @@ async function injectSession(
     // one line, once per session and folder, with the paste-safe command.
     const hint = skippedStoreNotice(plur, typeof input.session_id === 'string' ? input.session_id : '', dir)
     if (hint) parts.push(hint)
+    const semantic = semanticSearchNotice(typeof input.session_id === 'string' ? input.session_id : '')
+    if (semantic) parts.push(semantic)
 
     // An untrusted .plur.yaml: memories are loaded without its settings, and
     // the trust question rides along, once per session (owner, 2026-11-14).
@@ -1345,9 +1308,12 @@ async function injectSession(
 
   const delivered = await emitContextConfirmed(hookEventName, parts.join('\n'))
   // Fail-open: an unwritable state dir just means the next prompt re-injects.
-  if (delivered && pendingMarker && marker) try { writeFileSync(marker, pendingMarker, { mode: 0o600 }) } catch { /* fail-open */ }
+  if (delivered && pendingMarker && marker) {
+    writeStateFile(marker, pendingMarker)
+    linkSession(checkpointRoot(flags), newSessionId, input.session_id)
+  }
   // R7: this context now holds the pins — only when the block had any (H9).
-  if (delivered && await resultHasPins(plur, result)) recordPinsDelivered(input.session_id, pinEpoch)
+  if (delivered && resultHasPins(result)) recordPinsDelivered(input.session_id, pinEpoch, overflowOf(result, plur.injectionBudget()))
 }
 
 /**

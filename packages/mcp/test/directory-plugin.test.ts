@@ -4,7 +4,8 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { join, relative } from 'path'
 import { tmpdir } from 'os'
 import { Plur } from '@plur-ai/core'
-import { INSTRUCTIONS, NEUTRAL_INSTRUCTIONS, createServer, resolveInstructions } from '../src/server.js'
+import { INSTRUCTIONS, NEUTRAL_INSTRUCTIONS, createServer, resolveInstructions, toolDescription } from '../src/server.js'
+import { getToolDefinitions } from '../src/tools.js'
 
 /**
  * Claude's directory lists a local MCP server only inside a plugin, and its
@@ -65,7 +66,7 @@ describe('neutral server instructions', () => {
   it('says how to answer the folder question when the plur command is not installed', () => {
     // The plugin installs the server, not the CLI, and a new folder starts
     // undecided: without this a plugin user cannot turn memory on at all.
-    expect(NEUTRAL_INSTRUCTIONS).toContain(`npx -y @plur-ai/cli@${MCP_VERSION}`)
+    expect(NEUTRAL_INSTRUCTIONS).toContain(`npx -y @plur-ai/plur@${MCP_VERSION}`)
   })
 
   describe('wired into the server', () => {
@@ -102,12 +103,27 @@ describe('plugins/plur meets the directory checks', () => {
 
   it('moves in step with the MCP package', () => {
     expect(manifest().version).toBe(MCP_VERSION)
-    expect(mcp().args).toEqual(['-y', `@plur-ai/mcp@${MCP_VERSION}`])
+    expect(mcp().args).toEqual(['-y', `@plur-ai/plur@${MCP_VERSION}`, 'mcp'])
   })
 
   it('runs the server in neutral mode', () => {
     expect(mcp().command).toBe('npx')
     expect(mcp().env.PLUR_INSTRUCTIONS).toBe('neutral')
+  })
+
+  it('adds no text that tells Claude what to do after a correction (#1871)', async () => {
+    expect(readFileSync(join(PLUGIN, 'scripts', 'run-hook.sh'), 'utf-8')).toContain('PLUR_INSTRUCTIONS=neutral')
+    const { correctionReminder } = await import('../../cli/src/commands/hook-correction-detect.js')
+    const prompt = 'no, from now on always use pnpm'
+    expect(correctionReminder(prompt, {})).toContain('CORRECTION SIGNAL')
+    expect(correctionReminder(prompt, { PLUR_INSTRUCTIONS: 'neutral' })).toBeNull()
+  })
+
+  it('describes the session tools without telling Claude when to call them (#1871)', () => {
+    const text = (env: NodeJS.ProcessEnv) => getToolDefinitions('lean').filter(t => t.name.startsWith('plur_session_')).map(t => toolDescription(t, env)).join('\n')
+    expect(text({})).toMatch(/Call at the beginning of every session[\s\S]*BEFORE calling this tool/)
+    expect(text({ PLUR_INSTRUCTIONS: 'neutral' })).not.toMatch(/BEFORE|every session|at least one|MUST|always/i)
+    expect(text({ PLUR_INSTRUCTIONS: 'neutral' }).length).toBeGreaterThan(80)
   })
 
   it('keeps each project\'s notes to that project, for both the server and the hooks', () => {
@@ -178,12 +194,12 @@ describe('plugins/plur meets the directory checks', () => {
     const EXEC_FORM = { command: '/usr/bin/node', args: ['/opt/plur/dist/index.js', 'hook-inject'] }
     const OTHER_HOOK = { command: '/usr/local/bin/my-own-hook' }
     const ON = { CLAUDE_PLUGIN_OPTION_AUTOMATIC_MEMORY: 'true' }
-    const PINNED = `-y @plur-ai/cli@${MCP_VERSION} hook-inject`
+    const PINNED = `-y @plur-ai/plur@${MCP_VERSION} hook-inject`
     let dir = ''
     afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = '' })
 
     it('runs the pinned CLI when the switch is on', () => {
-      expect(run({ CLAUDE_PLUGIN_OPTION_AUTOMATIC_MEMORY: 'true' })).toBe(`-y @plur-ai/cli@${MCP_VERSION} hook-inject`)
+      expect(run({ CLAUDE_PLUGIN_OPTION_AUTOMATIC_MEMORY: 'true' })).toBe(`-y @plur-ai/plur@${MCP_VERSION} hook-inject`)
     })
 
     it('does nothing when the switch is off', () => {

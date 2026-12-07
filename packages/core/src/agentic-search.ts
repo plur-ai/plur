@@ -1,6 +1,6 @@
 import type { Engram } from './schemas/engram.js'
 import type { LlmFunction } from './types.js'
-import { searchEngrams, engramSearchText } from './fts.js'
+import { searchEngrams } from './fts.js'
 
 /**
  * Agentic search: uses an LLM to semantically filter and rank engrams.

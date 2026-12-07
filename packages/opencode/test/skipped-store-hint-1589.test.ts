@@ -1,8 +1,9 @@
 /**
  * #1589: the opencode plugin says once per session and folder when a memory
  * store in its folder was found but not added (the folder is on only through a
- * parent, so the repository's store needs the user's own decision), with the
- * paste-safe command. The same line the CLI prompt hooks print.
+ * parent, so the repository's store needs the user's own decision). The
+ * plugin never adds a store it finds, so the line names no command: turning the
+ * folder on would change nothing in opencode (#1594).
  *
  * Everything lives under the system temp folder; PLUR_TEST_DISCOVER_IN_TMP=1
  * turns off core's skip of store discovery for a PLUR home under it.
@@ -30,7 +31,7 @@ describe('opencode: the skipped-store hint (#1589)', () => {
     await hooks['experimental.chat.system.transform']!({ sessionID, model: {} } as any, out as any)
     return out.system.slice(1).join('\n')
   }
-  const hint = (t: string) => t.split('\n').filter(l => l.includes('was not added'))
+  const hint = (t: string) => t.split('\n').filter(l => l.includes('is not used in opencode'))
 
   beforeEach(async () => {
     base = realpathSync(mkdtempSync(join(tmpdir(), 'oc-hint-1589-')))
@@ -62,7 +63,8 @@ describe('opencode: the skipped-store hint (#1589)', () => {
     const first = await turn(hooks, sid, 'how do we deploy', 1)
     expect(first).toContain('[ENG-1]')
     expect(hint(first)).toHaveLength(1)
-    expect(hint(first)[0]).toContain(`folders set ${proj} --on`)
+    expect(hint(first)[0]).toContain(join(proj, '.plur'))
+    expect(first).not.toMatch(/plur (?:folders|stores)/)
     expect(hint(await turn(hooks, sid, 'and the staging lane', 2))).toHaveLength(0)
     expect(hint(await turn(hooks, `${sid}-b`, 'how do we deploy', 1))).toHaveLength(1)
   })

@@ -12,10 +12,8 @@ import type { Plur } from '../index.js'
 import type { Engram } from '../schemas/engram.js'
 import type { LearnContext } from '../types.js'
 import { computeContentHash, isHashable } from '../content-hash.js'
-import { detectSecrets } from '../secrets.js'
 import { learnContextContent } from '../content-fields.js'
 import { scopesOverlap, domainSegmentsOverlap, subjectsOverlap } from '../tensions.js'
-import { isSharedScope } from '../scope-util.js'
 import type { ImportRecord, ImportRecordResult, MigrationReport } from './types.js'
 
 export interface RunImportOptions {
@@ -29,7 +27,7 @@ export interface RunImportOptions {
   scope?: string
   /** Source label for records that carry none (e.g. `import:mem0:memories.json`). */
   defaultSource?: string
-  /** Who is importing (overhaul D2): pinned records follow `pinning.agents` unless `owner`. */
+  /** Who is importing: pinned records follow `pinning.agents` unless `owner`. */
   actor?: 'owner' | 'agent'
 }
 
@@ -45,7 +43,7 @@ export async function runImport(plur: Plur, records: ImportRecord[], opts: RunIm
   // validity — a plain list() would drop already-expired engrams and make the
   // engine misreport their duplicates as fresh imports (re-patching temporal
   // metadata on the existing engram along the way).
-  const preExisting = await plur.list({ include_expired: true })
+  const preExisting = await plur.list({ include_expired: true, include_replaced: true })
   const knownIds = new Set(preExisting.map(e => e.id))
   // Dry run only: earlier records of this file, keyed both by hash and by
   // (hash, scope). The store half of the dedup question goes to
@@ -58,7 +56,6 @@ export async function runImport(plur: Plur, records: ImportRecord[], opts: RunIm
   // imports them.
   const hashToId = new Map<string, string>()
   const inFileKey = (hash: string, scope: string) => `${hash}\u0000${scope}`
-  const allowSecrets = (await plur.status()).config?.allow_secrets === true
 
   const results: ImportRecordResult[] = []
   let imported = 0
@@ -67,10 +64,10 @@ export async function runImport(plur: Plur, records: ImportRecord[], opts: RunIm
   let errors = 0
 
   for(const record of records) {
-    const statement = (record.statement ?? '').trim()
-    if (!statement) {
+    const raw = record.statement ?? ''
+    if (typeof raw !== 'string' || raw.length === 0) {
       errors++
-      results.push({ statement: record.statement ?? '', action: 'error', error: 'empty statement' })
+      results.push({ statement: '', action: 'error', error: 'empty statement' })
       continue
     }
     const scope = opts.scope ?? record.scope
@@ -81,29 +78,31 @@ export async function runImport(plur: Plur, records: ImportRecord[], opts: RunIm
       context = importContext(record, scope, opts)
     } catch (err) {
       errors++
-      results.push({ statement, action: 'error', error: (err as Error).message })
+      results.push({ statement: raw.trim(), action: 'error', error: (err as Error).message })
       continue
     }
 
-    // learn()'s hard scan: the statement plus every content field of the
-    // context (`_hardScanText`), not only statement/domain/tags — a secret in
-    // `source` is refused by learn() and must be predicted as an error. Both
-    // modes check it FIRST, so the real run's pre-learn dedup below cannot
-    // turn learn()'s refusal into a skip (dry/real parity).
-    let secretPattern: string | null = null
-    if (!allowSecrets) {
-      const content = learnContextContent(context)
-      const secretText = content ? `${statement}\n${JSON.stringify(content)}` : statement
-      secretPattern = detectSecrets(secretText)[0]?.pattern ?? null
+    // The write gate, asked the same way by the dry run and the real run, so
+    // the dry run predicts the real run: the statement is normalised, and a
+    // record learn() would refuse (empty after normalising, over the size
+    // limit, a credential in the statement or in any content field such as
+    // `source`) is an error with the gate's own reason. Both modes ask FIRST,
+    // so the pre-learn dedup below cannot turn a refusal into a skip.
+    const content = learnContextContent(context)
+    const admission = plur.admitWrite({
+      operation: 'import', caller: 'plur.import', statement: raw, fields: content, visibility: context.visibility,
+      inferred: context.claim_class === 'inferred',
+    })
+    if (!admission.ok) {
+      errors++
+      results.push({ statement: raw.trim(), action: 'error', error: admission.reason })
+      continue
     }
+    const statement = admission.statement!
+    if (admission.fields !== content) context = { ...context, ...(admission.fields as Partial<LearnContext>) }
 
     if (dryRun) {
-      // Mirror the learn() gates without writing.
-      if (secretPattern !== null) {
-        errors++
-        results.push({ statement, action: 'error', error: `Secret detected in statement or context: ${secretPattern}` })
-        continue
-      }
+      // Mirror learn() without writing.
     // learn() never dedups a statement that normalizes to nothing:
       // every such statement shares the empty-string hash. Predict "imported".
       if (isHashable(statement)) {
@@ -139,15 +138,12 @@ export async function runImport(plur: Plur, records: ImportRecord[], opts: RunIm
     try {
       // A record that already exists is a TRUE skip — asked before
       // learn(), so the existing engram is never touched (learn() on a hit
-      // bumps write_count / appends a source / records recurrence). A secret
-      // record goes on to learn(), which refuses it with its own message.
-      if (secretPattern === null) {
-        const existing = await plur.wouldDeduplicate(statement, context)
-        if (existing !== null) {
-          skipped++
-          results.push({ statement, action: 'skipped', id: existing })
-          continue
-        }
+      // bumps write_count / appends a source / records recurrence).
+      const existing = await plur.wouldDeduplicate(statement, context)
+      if (existing !== null) {
+        skipped++
+        results.push({ statement, action: 'skipped', id: existing })
+        continue
       }
       const engram = await plur.learn(statement, context)
 
@@ -198,6 +194,7 @@ function importContext(record: ImportRecord, scope: string | undefined, opts: Ru
   if (record.valid_from) context.valid_from = record.valid_from.slice(0, 10)
   if (record.valid_until) context.valid_until = record.valid_until.slice(0, 10)
   if (record.pinned) context.pinned = true
+  if (record.visibility === 'private') context.visibility = 'private'
   if (opts.actor) context.actor = opts.actor
   return context
 }
@@ -205,16 +202,19 @@ function importContext(record: ImportRecord, scope: string | undefined, opts: Ru
 /**
  * Heuristic conflict candidates: the tension scan's non-LLM pre-filter
  * (tensions.ts getCandidatePairs stages) applied between one incoming record
- * and the pre-existing active engrams.
+ * and the pre-existing active engrams. The same text in another scope agrees
+ * with the record, so it is no conflict (#1459).
  */
 function findConflicts(statement: string, scope: string | undefined, domain: string | undefined, existing: Engram[]): string[] {
   const effScope = scope ?? 'global'
+  const hash = isHashable(statement) ? computeContentHash(statement) : null
   const out: string[] = []
   for (const e of existing) {
     if (e.status !== 'active') continue
     if (!scopesOverlap(e.scope, effScope)) continue
     if (!domainSegmentsOverlap(e.domain, domain)) continue
     if (!subjectsOverlap(e.statement, statement)) continue
+    if (hash !== null && computeContentHash(e.statement) === hash) continue
     out.push(e.id)
     if (out.length >= CONFLICT_CAP) break
   }

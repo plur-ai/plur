@@ -1,16 +1,21 @@
+import { newFileMode } from '../store-access.js'
+import { forgetMove, readMoves, withdrawMoves } from '../move-record.js'
+import { dropOldQuotesOnce } from '../forgotten-quotes.js'
+import { SharedFileStore } from '../extensions/shared-file-store.js'
 import * as fs from 'fs'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { resolveBackendTier, type BackendSelection } from '../backend-selection.js'
 import { maybeDailyBackup } from '../backup.js'
-import { loadAllPacks, namespaceEngramId, namespacePackEngrams, packEngramId, type LoadedPack } from '../engrams.js'
+import { describeQuarantined, loadAllPacks, namespaceEngramId, namespacePackEngrams, packEngramId, type LoadedPack } from '../engrams.js'
 import { computeQueryHash, mintedIdsWithPrefix, readHistoryForEngram } from '../history.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { withoutRemoteOnlyQueued } from '../remote-only-rows.js'
 import {
-    stampStoreRow
+    admitServerRow, stampStoreRow, withoutShadowingRows
 } from '../remote-recall.js'
-import { collapseLineTerminators } from '../sanitize.js'
+import { guardPackRows } from '../packs/load-guard.js'
+import { loadRegistry, type RegistryEntry } from '../packs/registry.js'
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
@@ -21,18 +26,27 @@ import type { AsyncPrimaryStore } from '../store/primary-store.js'
 import { ReadonlyStoreError, ReadonlyStoreGuard } from '../store/readonly-store-guard.js'
 import { RemoteOnlyStoreGuard } from '../store/remote-only-store-guard.js'
 import { RemoteHttpError } from '../store/remote-store.js'
-import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import { REMOTE_GUARD_BUDGET_MS, REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 import { type CollisionProbe } from './types.js'
 import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
+import { scopeArg } from '../shell.js'
+import { tidyStoreFiles } from '../store-upkeep.js'
+import { runMigrationsAsync } from '../migrations/runner.js'
+import { resolveFolderPolicy as _resolveFolderPolicy } from '../folders.js'
 
 export interface StoreIoMethods {
+  /**
+   * Memories held back because their record in a local store file is not
+   * valid: they stay in the file and are not read. Empty in a remote-only folder.
+   */
+  quarantinedEngrams(): Promise<Array<{ id?: string; file: string; reason: string }>>
+
   /**
    * Record what a recall returned to a session, for the session manifest. Called by
    * the surfaces that answer an agent's recall (MCP, CLI), not by `recall()` itself.
    * Ids and a query hash only; never the query text. Best-effort: returns whether written.
    */
-  recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid' }): boolean
+  recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid'; injection_id?: string }): boolean
 
   /**
    * The session memory manifest: which engrams were in this session's
@@ -44,7 +58,7 @@ export interface StoreIoMethods {
   receiptsConfig(): { store: 'off' | 'swarm'; gateway_url?: string; stamp_id?: string }
 
   /** Re-hash every engram a manifest lists against this store. */
-  verifyManifest(manifest: SessionManifest): Promise<ManifestVerification>
+  verifyManifest(manifest: SessionManifest, opts?: { allowMissing?: boolean }): Promise<ManifestVerification>
 
   /**
    * Resolve the active storage tier. Order:
@@ -73,6 +87,14 @@ export interface StoreIoMethods {
 
   /** @internal */
   _autoPurgeLegacyTensions(startDir: string): Promise<void>
+
+  /** Apply pending schema migrations to every local store (option `autoMigrate`). Never throws. */
+  /** @internal */
+  _migrateOnOpen(startDir: string): Promise<void>
+
+  /** Tidy the files around the local stores this instance may write. Never throws. */
+  /** @internal */
+  _openingUpkeep(startDir: string): Promise<void>
 
   /**
    * Load engrams from primary store + all configured stores, with mtime-based caching.
@@ -294,17 +316,25 @@ export interface StoreIoMethods {
 }
 
 export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
-  recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid' }): boolean {
+  async quarantinedEngrams(): Promise<Array<{ id?: string; file: string; reason: string }>> {
+    if (this._remoteOnly) return []
+    await this._loadAllEngrams()
+    const files = [this.paths.engrams, ...(this.config.stores ?? []).flatMap(s => (s.path && !s.url ? [s.path] : []))]
+    return [...new Set(files)].flatMap(file => describeQuarantined(file).map(q => ({ ...q, file })))
+  },
+
+  recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid'; injection_id?: string }): boolean {
     if (!input.session_id || input.ids.length === 0) return false
     return this._appendHistory({
       event: 'recall_returned',
       engram_id: '',
-      timestamp: new Date().toISOString(),
+      timestamp: this._now().toISOString(),
       data: {
         ids: [...input.ids],
         query_hash: computeQueryHash(input.query),
         source: input.source ?? 'recall',
         session_id: input.session_id,
+        ...(input.injection_id ? { injection_id: input.injection_id } : {}),
       },
     })
   },
@@ -328,8 +358,8 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     }
   },
 
-  async verifyManifest(manifest: SessionManifest): Promise<ManifestVerification> {
-    return verifySessionManifest(manifest, await this._loadAllEngrams())
+  async verifyManifest(manifest: SessionManifest, opts?: { allowMissing?: boolean }): Promise<ManifestVerification> {
+    return verifySessionManifest(manifest, await this._loadAllEngrams(), opts)
   },
 
   _resolveBackend(): BackendSelection {
@@ -349,6 +379,42 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
 
   backendSelection(): BackendSelection {
     return this._backendSelection
+  },
+
+  async _openingUpkeep(startDir: string): Promise<void> {
+    if (this._readonly) return
+    try {
+      // As for the purge below: no memory is touched from a folder where it is
+      // off, nor by an instance its caller binds to a remote-only folder.
+      if (this._startFolderOff(startDir)) return
+      await Promise.resolve()
+      if (this._boundFolder) return
+      if (this._autoMigrate) await this._migrateOnOpen(startDir)
+      await tidyStoreFiles(this.paths.engrams, { home: true })
+      for (const s of this.config.stores ?? []) {
+        if (s.path && !s.url && !s.readonly && fs.existsSync(s.path)) await tidyStoreFiles(s.path)
+      }
+    } catch (err) {
+      logger.warning(`[plur] opening clean-up failed: ${(err as Error).message}`)
+    }
+  },
+
+  async _migrateOnOpen(startDir: string): Promise<void> {
+    // A remote-only folder does not use the personal store, and a store that
+    // is not a YAML file here is migrated by whoever runs it.
+    if (_resolveFolderPolicy(resolve(startDir), { root: this.paths.root, readOnly: true }).mode === 'remote-only') return
+    if (this._primaryStore.kind !== 'yaml') return
+    // Nothing saved yet: a new home is not given files just for opening it.
+    if (!fs.existsSync(this._primaryStore.location ?? this.paths.engrams) && !this.config.stores?.some(s => s.path)) return
+    dropOldQuotesOnce(this.paths.root)
+    try {
+      const { applied, schema_version, backup_path, stores } = await runMigrationsAsync(this._primaryStore.location ?? this.paths.engrams, this.paths.config)
+      if (applied.length > 0) logger.info(`[plur] store migrated to schema ${schema_version}${backup_path ? `; the previous version is in ${backup_path}` : ''}`)
+      for (const s of stores) if (s.status === 'migrated') logger.info(`[plur] store ${s.path} migrated to schema ${schema_version}`)
+      if (applied.length > 0 || stores.some(s => s.status === 'migrated')) await this._syncIndex()
+    } catch (err) {
+      logger.warning(`[plur] the store was not migrated and is used as it is: ${(err as Error).message}. \`plur migrate status\` shows its state.`)
+    }
   },
 
   async _autoPurgeLegacyTensions(startDir: string): Promise<void> {
@@ -372,7 +438,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
       if (result.purged_count > 0) {
         logger.info(`[plur] Auto-purged ${result.purged_count} legacy tension refs from ${result.engrams_modified} engrams across ${result.stores_cleaned} stores`)
       }
-      fs.writeFileSync(sentinel, new Date().toISOString() + '\n', 'utf8')
+      fs.writeFileSync(sentinel, new Date().toISOString() + '\n', { encoding: 'utf8', mode: newFileMode(sentinel) })
     } catch {
       // Non-fatal — purge will retry next startup
     }
@@ -386,7 +452,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     // Unbound, a queued remote-only save is not read at all: it is another folder's team memory, waiting to be delivered, and
     // reading it would hand it to recall, dedup, tensions or a model here.
     // The outbox, flush, forget and update reach it through the primary store.
-    return withoutRemoteOnlyQueued([...primary, ...(await this._loadSecondaryAndPacks())])
+    return withoutShadowingRows(withoutRemoteOnlyQueued([...primary, ...(await this._loadSecondaryAndPacks())]))
   },
 
   async _writeDedupCorpus(scope: string): Promise<Engram[]> {
@@ -412,10 +478,15 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
   },
 
   _loadInstalledPacks(): LoadedPack[] {
-    return loadAllPacks(this.paths.packs).map(pack => ({
-      ...pack,
-      engrams: namespacePackEngrams(pack.engrams, pack.manifest.name),
-    }))
+    const packs = loadAllPacks(this.paths.packs)
+    if (packs.length === 0) return []
+    let registry: RegistryEntry[] = []
+    try { registry = loadRegistry(this.paths.packs) } catch { /* unreadable: no pack's text is taken as allowed */ }
+    return packs.map(pack => {
+      const allowInjection = registry.some(r => r.dir === pack.dir && r.injection_allowed === true)
+      const rows = guardPackRows(pack.engrams, join(this.paths.packs, pack.dir!, 'engrams.yaml'), { allowInjection })
+      return { ...pack, engrams: namespacePackEngrams(rows, pack.manifest.name) }
+    })
   },
 
   async _loadSecondaryAndPacks(opts?: { remoteOnlyScope?: string | null }): Promise<Engram[]> {
@@ -441,17 +512,14 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
         // row ships (a forged `_pack` would make a store row pass as pack
         // content), narrow `global` to the store scope, and namespace the id
         // IDEMPOTENTLY, so one row gets the same id here as on the recall leg.
-        const cloned = stampStoreRow(e, store.scope) as any
+        // A server's row also loses the authority only the owner gives.
+        const cloned = (store.url ? admitServerRow(e, store.scope) : stampStoreRow(e, store.scope)) as any
         // Which store served the row, not just its scope: several stores may
         // share one scope (a url store and a path store both load), and
         // delivery reporting must classify by the one that held the row. A
-        // boolean, not the url: every field of a loaded row is content-scanned
-        // on the explicit-update path, and a url is not content. Set AFTER the
-        // stamp, which drops `_`-prefixed keys a row ships.
-        if (store.url) {
-          cloned._fromRemoteStore = true
-          this._heldBy.set(cloned, store.url)
-        }
+        // boolean (`_fromRemoteStore`), not the url: every field of a loaded row is
+        // content-scanned on the explicit-update path, and a url is not content.
+        if (store.url) this._heldBy.set(cloned, store.url)
         all.push(cloned)
       }
     }
@@ -461,20 +529,9 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     for (const pack of packs) {
       for (const e of pack.engrams) {
         if (e.status !== 'active') continue
-        // A pack row cannot ship loader markers (`_storeScope`, `_originalId`,
-        // its own `_pack`): only this loader stamps them.
-        const cloned = Object.fromEntries(
-          Object.entries(e as unknown as Record<string, unknown>).filter(([k]) => !k.startsWith('_')),
-        ) as any
-        cloned._pack = pack.manifest.name
-        // Sanitise HERE, where pack content enters the injection corpus: pack install
-        // bypasses learn()/learnRouted(), so a forged boundary would otherwise get through.
-        // Load time, not install time, so hand-placed or synced packs are covered too —
-        // this is the last gate before injection.
-        for (const f of ['statement', 'rationale', 'source', 'summary', 'domain'] as const) {
-          if (typeof cloned[f] === 'string') cloned[f] = collapseLineTerminators(cloned[f])
-        }
-        all.push(cloned)
+        // `_loadInstalledPacks` already dropped loader markers the row shipped
+        // and defused its text (`guardPackRows`); only this loader stamps `_pack`.
+        all.push({ ...e, _pack: pack.manifest.name } as Engram)
       }
     }
 
@@ -514,6 +571,13 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
       const peek = this._remoteCacheAnswer(entry, serverId)
       if (peek !== 'unknown') { out.push({ scope, url: entry.url, outcome: peek }); continue }
       if (opts?.skipLive) { out.push({ scope, url: entry.url, outcome: 'absent' }); continue }
+      // A server this folder sends nothing to on its own is not asked about a
+      // bare id either: what this machine already knows decides.
+      if (this._withholdsServer(entry.url)) {
+        const seen = this._idSeenRemotely(id)
+        out.push(seen ? { scope, url: entry.url, outcome: 'unreachable', detail: `not contacted from this folder, and ${seen}` } : { scope, url: entry.url, outcome: 'absent' })
+        continue
+      }
       const left = deadline - Date.now()
       if (left <= 0) {
         out.push({ scope, url: entry.url, outcome: 'unreachable', detail: `the ${REMOTE_GUARD_BUDGET_MS}ms probe budget was spent before reaching it` })
@@ -632,7 +696,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
           `Ambiguous engram ID "${id}": exists in both the local store and remote scope "${p.scope}". `
           + `Retiring is destructive and irreversible from here, so it will not guess. `
           + `To retire the local engram: \`plur forget ${id} --scope primary\` (MCP: scope: "primary"). `
-          + `To retire the remote one: --scope ${p.scope} (MCP: scope: "${p.scope}").`,
+          + `To retire the remote one: --scope ${scopeArg(p.scope) ?? '<scope>'} (MCP: scope: "${p.scope}").`,
         )
       }
       if (p.outcome === 'unreachable') {
@@ -657,7 +721,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
         throw new Error(
           `Ambiguous engram ID "${id}": exists in both the local store and remote scope "${p.scope}". `
           + `To rate the local engram: \`plur feedback ${id} <signal> --scope primary\` (MCP: scope: "primary"). `
-          + `To rate the remote one: --scope ${p.scope} (MCP: scope: "${p.scope}").`,
+          + `To rate the remote one: --scope ${scopeArg(p.scope) ?? '<scope>'} (MCP: scope: "${p.scope}").`,
         )
       }
       if (p.outcome === 'auth_rejected') {
@@ -670,7 +734,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
       if (p.outcome === 'unreachable') {
         const w = `Remote scope "${p.scope}" could not be reached to rule out another engram with id ${id} `
           + `(${p.detail ?? 'no answer'}) — rated the LOCAL engram unverified. Pass --scope primary (MCP: scope: "primary") `
-          + `to skip this check, or --scope ${p.scope} if you meant the remote one.`
+          + `to skip this check, or --scope ${scopeArg(p.scope) ?? '<scope>'} if you meant the remote one.`
         warnings.push(w)
         logger.warning(`[plur] ${w}`)
       }
@@ -721,11 +785,13 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
 
   async _updateEngrams(corpus: Engram[], changed: Engram[]): Promise<void> {
     if (changed.length === 0) return
+    const gone = withdrawMoves(readMoves(this.paths.root), changed, this._now().toISOString())
     if (this._primaryStore.updateMany) {
       await this._primaryStore.updateMany(changed)
     } else {
       await this._writeEngrams(this.paths.engrams, corpus)
     }
+    for (const g of gone) forgetMove(this.paths.root, g.id, g.keys)
   },
 
   _assertWritable(): void {
@@ -747,7 +813,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
   },
 
   _mintedTodayIds(): string[] {
-    const day = new Date().toISOString().slice(0, 10)
+    const day = this._now().toISOString().slice(0, 10)
     // Cached per process, keyed on the DAY (allocation is per-day), so learn() does not
     // re-parse history.jsonl on every write. Missing other processes' ids is safe: the
     // always-fresh corpus scan still sees their engrams. Ids minted here are added below.
@@ -764,7 +830,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
   },
 
   _rememberMintedId(id: string): void {
-    const day = new Date().toISOString().slice(0, 10)
+    const day = this._now().toISOString().slice(0, 10)
     if (this._mintedCache?.day === day) this._mintedCache.ids.add(id)
   },
 
@@ -772,7 +838,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     if (path === this.paths.engrams) return this._primaryStore
     let store = this._secondaryStores.get(path)
     if (!store) {
-      store = new YamlPrimaryStore(path)
+      store = new SharedFileStore(path, this.paths.root)
       // Read-only instances guard SECONDARY stores too: forget/feedback/
       // recurrence on a store engram write through `_storeAt(storeInfo.path)`,
       // not through the primary store, so wrapping only the primary would leave

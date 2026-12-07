@@ -11,7 +11,7 @@ import {
     remoteRecall,
     resolveRecallDeadlineMs,
     resolveRemoteRecallTimeoutMs, scopeOrg, MAX_REMOTE_QUERY_CHARS,
-    settleBy,
+    settleBy, withoutShadowingRows,
     type RecallRemoteReport, type RecallRemoteSkip,
     type RemoteRecallHost, type RemoteRecallResult,
     type RemoteStoreStatusEntry
@@ -86,6 +86,10 @@ export interface RemoteResultsMethods {
    *  else now + `deadline_ms` (env and default as {@link resolveRecallDeadlineMs}). */
   /** @internal */
   _recallDeadlineAt(options?: { deadline_ms?: number; deadline_at?: number }): number
+
+  /** `rows` without the server rows whose id a memory of the primary store has. */
+  /** @internal */
+  _withoutPrimaryShadows(rows: Engram[]): Promise<Engram[]>
 
   /**
    * Merge the remote leg into a local result set via RRF. Server rows go
@@ -183,7 +187,11 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
       }
       return hosts
     }
-    const rp = options?.remote_project
+    // Under pinning.agents request or deny the owner's config.yaml decides: a
+    // project file's key is not used, and neither is a server only it names.
+    // Asked at each dial, so a server removed mid-session stops at once (#1948).
+    const given = options?.remote_project
+    const rp = given?.token && this._pinDecisionFor('agent') !== 'allow' ? { ...given, token: undefined } : given
     const rpKey = rp ? normalizeEndpointUrl(rp.url) : null
     // Dialing context: an explicit recall scope wins; otherwise the SESSION
     // default scope establishes the org context — a session whose default
@@ -191,6 +199,11 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     // hosts. Resolved per-session via the same registry the write path uses
     // (`options.session`), so a mid-session scope switch redirects subsequent
     // recall dialing too.
+    // A call that names a personal scope (local, global, user:, agent:) asks
+    // about the user's own memories: its text goes to no team server, whatever
+    // `dial` or a project remote says. The user's own stores for exactly that
+    // `user:` scope are asked: personalExact, and others marked for every call.
+    const personalCall = options?.scope !== undefined && !isSharedScope(options.scope)
     const dialScope = options?.scope ?? this._sessionScopes.get(options?.session) ?? undefined
     const contextOrgs = new Set((options?.scope !== undefined ? [options.scope] : options?.context_scopes ?? [dialScope]).map(scopeOrg).filter(Boolean))
     // A personal `user:` scope names its own store: a recall scoped to
@@ -233,11 +246,13 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     for (const g of groups.values()) {
       const dialable = g.entries.filter(e => e.dial !== 'never')
       if (dialable.length === 0) continue
-      const always = dialable.filter(e => e.dial === 'always')
+      // Not a reason by itself for a server this folder sends nothing to;
+      // a scope the call or its session names is.
+      const always = this._withholdsServer(g.url) ? [] : dialable.filter(e => e.dial === 'always' && (!personalCall || e.scope === personalEntry?.scope))
       const shared = dialable.filter(e => isSharedScope(e.scope))
       const personal = dialable.filter(e => !isSharedScope(e.scope))
       const orgAffine = shared.filter(e => contextOrgs.has(scopeOrg(e.scope)))
-      const projectImplicated = rpKey !== null && rpKey === normalizeEndpointUrl(g.url)
+      const projectImplicated = !personalCall && rpKey !== null && rpKey === normalizeEndpointUrl(g.url)
       const personalExact = personalEntry && dialable.includes(personalEntry) ? [personalEntry] : []
       const orgContext = orgAffine.length > 0 || projectImplicated
       if (!orgContext && always.length === 0 && personalExact.length === 0) continue
@@ -263,7 +278,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     // Standalone `.plur.yaml` endpoint not mounted in config.stores: dial it
     // with the project's own remote_scopes (the scope guard needs a scope set
     // to admit rows against; without one there is nothing safe to accept).
-    if (rp?.token && rpKey && !stores.some(s => normalizeEndpointUrl(s.url!) === rpKey)) {
+    if (!personalCall && rp?.token && rpKey && !stores.some(s => normalizeEndpointUrl(s.url!) === rpKey)) {
       const scopes = [...new Set(rp.scopes ?? [])].filter(allowed)
       if (scopes.length > 0) {
         hosts.push({ url: rp.url, token: rp.token, scopes, entries: scopes.map(scope => ({ scope })) })
@@ -321,11 +336,8 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
   },
 
   _filterRemoteRows(rows: Engram[], options?: RecallOptions & { include_expired?: boolean }): Engram[] {
-    let filtered = rows.filter(e => e.status === 'active')
-    if (options?.scopes !== undefined) {
-      const allowed = scopeAllowFilter(options.scopes)
-      filtered = filtered.filter(e => allowed(e.scope))
-    }
+    // What was asked for; what may be served is the rule's (status, permitted scopes, dates).
+    let filtered = rows
     if (options?.domain) filtered = filtered.filter(e => e.domain?.startsWith(options.domain!))
     if (options?.scope) {
       const visible = makeVisibilityPredicate(options.scope, this._grantedScopes())
@@ -372,12 +384,19 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     return Date.now() + resolveRecallDeadlineMs(options?.deadline_ms)
   },
 
+  async _withoutPrimaryShadows(rows: Engram[]): Promise<Engram[]> {
+    const ids = rows.filter(e => (e as { _fromRemoteStore?: unknown })._fromRemoteStore === true).map(e => e.id)
+    if (ids.length === 0) return rows
+    const primary = this._primaryStore.loadByIds ? await this._primaryStore.loadByIds(ids) : await this._loadCached(this.paths.engrams)
+    return withoutShadowingRows(rows, primary)
+  },
+
   async _mergeRemoteRecall(local: Engram[], remotePromise: (Promise<RemoteRecallResult> & { hostUrls?: string[]; skipped?: RecallRemoteSkip }) | null, options: (RecallOptions & { include_expired?: boolean }) | undefined, limit: number, deadlineAt: number = Infinity): Promise<{ engrams: Engram[]; remote: RecallRemoteReport }> {
     // Team rows from a warm cache sit among the local results.
     this._noteSeenRows(local)
     const { result: remote, report } = await this._awaitRemote(remotePromise, deadlineAt)
     if (!remote) return { engrams: local, remote: report }
-    const rows = this._filterRemoteRows(remote.engrams, options)
+    const rows = withoutShadowingRows(await this._withoutPrimaryShadows(await this._withoutReplaced(this._filterRemoteRows(remote.engrams, options), options)), local)
     if (rows.length === 0) return { engrams: local, remote: report }
     const merged = pgliteRrfMerge([rows, local]).slice(0, limit)
     // Every live remote row returned, by the server id it carries.
@@ -423,6 +442,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
         host: normalizeEndpointUrl(o.url),
         ...(this._enterpriseRecoveryEndpoint(o.url) ? { enterprise: true } : {}),
         status: o.state,
+        ...(o.state === 'misconfigured' && o.detail ? { detail: o.detail } : {}),
         ...(o.dropped_scopes && o.dropped_scopes.length > 0 ? { dropped_scopes: o.dropped_scopes } : {}),
         ms: o.ms,
         count: o.count,
@@ -466,7 +486,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     // Delegates to the SAME loader `_loadAllEngrams` uses, so remote stores,
     // id namespacing, scope narrowing and the containment guard cannot drift
     // between the pushdown path and every other read path.
-    let filtered = (await this._loadSecondaryAndPacks()).filter(e => e.status === 'active')
+    let filtered = (await this._withoutPrimaryShadows(withoutShadowingRows(await this._loadSecondaryAndPacks()))).filter(e => e.status === 'active')
     if (options?.scopes !== undefined) {
       const allowed = scopeAllowFilter(options.scopes)
       filtered = filtered.filter(e => allowed(e.scope))

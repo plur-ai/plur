@@ -1,13 +1,12 @@
 """PlurChatMessageHistory — BaseChatMessageHistory for modern LCEL."""
 from __future__ import annotations
 
-from typing import Any, List, Optional, Sequence
+from typing import Optional, Sequence
 
 from langchain_core.chat_history import BaseChatMessageHistory  # type: ignore[import]
-from langchain_core.messages import AIMessage, BaseMessage, SystemMessage  # type: ignore[import]
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage  # type: ignore[import]
 
-from ._utils import inject_to_text, make_bridge
-from .learner import extract_learning_patterns
+from ._utils import inject_to_text, make_bridge, save_inferred
 
 
 class PlurChatMessageHistory(BaseChatMessageHistory):
@@ -55,11 +54,10 @@ class PlurChatMessageHistory(BaseChatMessageHistory):
         return [system_msg] + list(self._messages)
 
     def add_message(self, message: BaseMessage) -> None:
-        from langchain_core.messages import HumanMessage  # type: ignore[import]
         if isinstance(message, HumanMessage):
-            self._last_human_input = message.content or ""
+            self._last_human_input = str(message.text)
         elif isinstance(message, AIMessage) and self.auto_learn:
-            self._learn_from_ai(str(message.content or ""))
+            self._learn_from_ai(str(message.text))
         self._messages.append(message)
 
     def add_messages(self, messages: Sequence[BaseMessage]) -> None:
@@ -67,23 +65,12 @@ class PlurChatMessageHistory(BaseChatMessageHistory):
             self.add_message(message)
 
     def _learn_from_ai(self, text: str) -> None:
-        learnings = extract_learning_patterns(text)
-        for statement in learnings:
-            try:
-                self._bridge.learn(
-                    statement,
-                    source="langchain:PlurChatMessageHistory",
-                    rationale="Auto-extracted from LangChain AI message",
-                    # security audit 2026-11-06: harvested, so core's injection refusal applies
-                    claim_class="inferred",
-                )
-            except TypeError as exc:
-                # A plur-ai without claim_class: surface it rather than dropping every
-                # auto-learn, and never retry without the injection check.
-                if "claim_class" in str(exc):
-                    raise
-            except Exception:
-                pass
+        save_inferred(
+            self._bridge,
+            text,
+            source="langchain:PlurChatMessageHistory",
+            rationale="Auto-extracted from LangChain AI message",
+        )
 
     def clear(self) -> None:
         self._messages.clear()

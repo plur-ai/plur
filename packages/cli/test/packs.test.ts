@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'fs'
 import { join, basename } from 'path'
 import { createHash } from 'crypto'
 import { tmpdir } from 'os'
@@ -7,6 +7,14 @@ import { execSync } from 'child_process'
 import { builtCliPath } from './helpers/built-cli.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
+
+/** The integrity file an exported pack carries; a pack without one is refused. */
+function seal(packDir: string): string {
+  const hash = createHash('sha256')
+  for (const f of ['SKILL.md', 'engrams.yaml']) if (existsSync(join(packDir, f))) hash.update(readFileSync(join(packDir, f)))
+  writeFileSync(join(packDir, 'INTEGRITY'), `sha256:${hash.digest('hex')}\n`)
+  return packDir
+}
 
 describe('plur packs', () => {
   let dir: string
@@ -72,7 +80,7 @@ describe('plur packs', () => {
         '    polarity: null',
       ].join('\n')
       writeFileSync(join(packDir, 'engrams.yaml'), engramYaml)
-      const output = JSON.parse(run(`packs install ${packDir}`))
+      const output = JSON.parse(run(`packs install ${seal(packDir)}`))
       expect(output.installed).toBe(1)
       expect(output.name).toBeDefined()
     } finally {
@@ -85,7 +93,7 @@ describe('plur packs', () => {
     try {
       writeFileSync(join(packDir, 'SKILL.md'), '---\nname: mig-pack\nversion: 1.0.0\n---\n')
       writeFileSync(join(packDir, 'engrams.yaml'), 'engrams: []\n')
-      run(`packs install ${packDir}`)
+      run(`packs install ${seal(packDir)}`)
       // Put the registry row back into the pre-v2 state: a v1 value.
       const installed = join(dir, 'packs', basename(packDir))
       const v1 = 'sha256:' + createHash('sha256')
@@ -174,7 +182,7 @@ describe('plur packs — text surface', () => {
       mkdirSync(join(packDir, 'provenance'))
       for (const [file, body] of Object.entries(opts.provenance)) writeFileSync(join(packDir, 'provenance', file), body)
     }
-    return packDir
+    return seal(packDir)
   }
   const engram = (id: string, extra: Record<string, unknown> = {}) => ({
     id, statement: `rule ${id}`, type: 'behavioral', scope: 'global', status: 'active', version: 2, visibility: 'public', ...extra,
@@ -248,7 +256,16 @@ describe('plur packs — text surface', () => {
     await packs(['install', packDir2], true)
     const json = JSON.parse(stdout())
     expect(json.neutralized).toEqual({ pinned_stripped: 1, locked_downgraded: 1 })
-    expect(json.integrity_check.status).toBe('absent')
+    expect(json.integrity_check.status).toBe('ok')
+  })
+
+  it('install refuses a pack with no integrity file; --force installs it', async () => {
+    const packDir = writePack('unsealed', [engram('ENG-2026-0101-001')])
+    rmSync(join(packDir, 'INTEGRITY'))
+    await expect(packs(['install', packDir])).rejects.toThrow(/no integrity file[\s\S]*--force/)
+    expect(existsSync(join(dir, 'packs', basename(packDir)))).toBe(false)
+    await packs(['install', packDir, '--force'])
+    expect(stdout()).toMatch(/the pack shipped no value/)
   })
 
   it('install stays loud about neutralization under --quiet, and silent when there was none', async () => {
@@ -354,7 +371,7 @@ describe('plur packs — text surface', () => {
     mkdirSync(second)
     writeFileSync(join(second, 'SKILL.md'), '---\nname: shared\nversion: "1.0.0"\n---\n\n# second\n')
     writeFileSync(join(second, 'engrams.yaml'), readFileSync(join(dir, 'pack-shared', 'engrams.yaml'), 'utf8'))
-    await packs(['install', second])
+    await packs(['install', seal(second)])
     const regPath = join(dir, 'packs', 'registry.yaml')
     const reg = readFileSync(regPath, 'utf8')
     // Keep the first row only, without its `dir`.

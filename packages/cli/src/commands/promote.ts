@@ -19,7 +19,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
             '       plur promote <engram-id> --to <scope>  (move to another scope — alias of plur rescope)')
   }
 
-  const engram = await plur.getById(id)
+  const engram = await plur.rowForChange(id)
   if (!engram) {
     exit(1, `Engram not found: ${id}`)
   }
@@ -49,7 +49,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (shouldOutputJson(flags)) {
-    outputJson({ success: true, id, statement: engram.statement, status: 'promoted' })
+    outputJson({ success: true, id, ...(plur.mayRead(engram) ? { statement: engram.statement } : {}), status: 'promoted' })
   } else {
     outputInfo(`Promoted engram: ${id}`, flags)
   }

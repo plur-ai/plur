@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync } from 'fs'
+import { existsSync } from 'fs'
 import { join } from 'path'
-import { homedir } from 'os'
+import { plurRoot } from './plur-home.js'
+import { makeStoreDir, registerStoreRoot } from './store-access.js'
 
 export interface PlurPaths {
   root: string
@@ -8,6 +9,8 @@ export interface PlurPaths {
   episodes: string
   /** Persisted tension records. */
   tensions: string
+  /** What was forgotten by content, as fingerprints. Not synced. */
+  suppressions: string
   candidates: string
   packs: string
   exchange: string
@@ -18,19 +21,19 @@ export interface PlurPaths {
 }
 
 export function detectPlurStorage(explicitPath?: string): PlurPaths {
-  const root = explicitPath
-    || process.env.PLUR_PATH
-    || join(homedir(), '.plur')
+  const root = plurRoot(explicitPath)
 
-  if (!existsSync(root)) mkdirSync(root, { recursive: true })
+  registerStoreRoot(root)
+  if (!existsSync(root)) makeStoreDir(root)
   const packsDir = join(root, 'packs')
-  if (!existsSync(packsDir)) mkdirSync(packsDir, { recursive: true })
+  if (!existsSync(packsDir)) makeStoreDir(packsDir)
 
   return {
     root,
     engrams: join(root, 'engrams.yaml'),
     episodes: join(root, 'episodes.yaml'),
     tensions: join(root, 'tensions.yaml'),
+    suppressions: join(root, 'suppressions.yaml'),
     candidates: join(root, 'candidates.yaml'),
     packs: packsDir,
     exchange: join(root, 'exchange'),

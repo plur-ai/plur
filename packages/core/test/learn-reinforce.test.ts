@@ -18,7 +18,7 @@ import { _setCachedEmbedder, resetEmbedder, setEmbeddingsEnabled } from '../src/
 import { CONSOLIDATE_QUEUE_FILE } from '../src/consolidate.js'
 import { axis, near } from './fixtures/consolidate-vectors.js'
 
-describe('learn: reinforce on an exact normalised restatement (D8)', () => {
+describe('learn: reinforce on an exact normalised restatement', () => {
   let dir: string
   let plur: Plur
 

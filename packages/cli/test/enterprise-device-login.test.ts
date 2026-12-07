@@ -17,7 +17,7 @@
  *
  * Refs plur-ai/plur#1638
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -235,8 +235,12 @@ describe('deviceSignIn', () => {
 
     it('the time spent opening the browser counts against the code\'s expiry', async () => {
       const h = harness({ '/api/v1/auth/device': [{ status: 200, body: { ...DEVICE, expires_in: 2, interval: 1 } }], '/api/v1/auth/token': [ok] },
-        { openBrowser: async () => { await new Promise(r => setTimeout(r, 1100)); return true } })
-      await expect(signIn(h)).rejects.toThrow(/expired before it was entered/)
+        { openBrowser: async () => { vi.setSystemTime(Date.now() + 1100); return true } })
+      // Only Date is faked, and only openBrowser moves it (#1843).
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        await expect(signIn(h)).rejects.toThrow(/expired before it was entered/)
+      } finally { vi.useRealTimers() }
       expect(h.calls.filter(c => c.path === '/api/v1/auth/token')).toHaveLength(0)
     })
 
@@ -474,6 +478,14 @@ describe('plur login <host> (process, contract server)', () => {
     expect(r2.out).not.toMatch(/still served by/)
     expect(readFileSync(cfg(), 'utf8')).not.toContain('plur_sk_old')
   }, 60_000)
+
+  it('older entries for the server\'s other scopes keep their own key, and the sign-in says so (#1730)', async () => {
+    writeFileSync(cfg(), `stores:\n  - url: ${stub.url}\n    token: plur_sk_old_0123456789abcdef\n    scope: group:acme/team\n`)
+    const r = await runCli(['login', stub.url, '--no-open'], home)
+    expect(r.status, r.out).toBe(0)
+    expect(r.out).toMatch(/with another key, and keep using it: group:acme\/team/)
+    expect(r.out).not.toContain('plur_sk_old')
+  }, 40_000)
 
   it('a local store that keeps the personal scope: said, exit 1', async () => {
     const local = join(home, 'local-store')

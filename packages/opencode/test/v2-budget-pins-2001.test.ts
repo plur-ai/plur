@@ -29,6 +29,7 @@ vi.mock('@plur-ai/core', async original => {
     }),
     renderMemoryBlock: ({ injection }: any) => `memory:${injection.marker}`,
     skippedStoreNotice: () => '',
+    semanticSearchNotice: () => null,
   }
 })
 const { default: definition } = await import('../src/index.js')
