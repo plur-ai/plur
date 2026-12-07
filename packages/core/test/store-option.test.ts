@@ -1,7 +1,7 @@
 // Feedback and forget: the store named in the options, read-only stores by bare id, and what a forget says about
 // stores it could not reach.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { Plur } from '../src/index.js'
@@ -68,6 +68,49 @@ describe('a bare id whose row is inside a read-only store', () => {
     expect(changes()).toHaveLength(1)
   })
 })
+
+it('no method that takes a memory or its id changes a row of a read-only store by bare id', async () => {
+  const row = { id: ID, statement: 'Deploys run on Friday', scope: 'group:acme/ops', status: 'active', type: 'procedural', activation: { retrieval_strength: 0.7, storage_strength: 1, frequency: 0, last_accessed: '2026-09-01' } }
+  const first: Record<string, unknown> = { id: ID, ids: [ID], idOrIds: ID, engramId: ID, engram_id: ID, updated: row, engram: row, engrams: [row] }
+  const llm = async () => 'Deploys run on Monday'
+  /** Arguments after the first, for methods that need more than nothing. */
+  const more: Record<string, unknown[][]> = {
+    forget: [[{ force: true }], ['why', { force: true }]], feedback: [['positive'], ['negative', { source: 'explicit' }]],
+    setPinned: [[true], [false]], setPinnedAsync: [[true], [false]], setPinPriority: [[90]], rescope: [['global'], ['group:acme']],
+    reportFailure: [['it failed', llm]], releaseHeldDraft: [[{ ownerConfirmed: true }]],
+    updateEngram: [[], [{ ownerConfirmed: true }]], uploadLocal: [[{ includePrivate: true }]],
+  }
+  const walked: string[] = []
+  // The engine's methods as written: on the class itself they are wrapped.
+  const folder = join(__dirname, '..', 'src', 'plur')
+  const sources: Record<string, string> = {}
+  for (const file of readdirSync(folder).filter(f => f.endsWith('.ts'))) {
+    for (const [name, group] of Object.entries(await import(join(folder, file)))) {
+      if (!name.endsWith('Methods')) continue
+      for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(group as object))) if (typeof d.value === 'function' && !key.startsWith('_')) sources[key] = String(d.value)
+    }
+  }
+  for (const stores of [[store('one', 'group:acme'), store('one', 'group:acme/ops', true)], [store('one', 'group:acme/ops', true), store('one', 'group:acme')]]) {
+    hosts = { one: { rows: { [ID]: 'group:acme/ops' } } }
+    open(stores)
+    for (const [name, source] of Object.entries(sources)) {
+      const fn = (plur as any)[name]
+      const param = /^(?:async\s+)?[\w$]+\s*\(\s*([\w$]+)/.exec(source)?.[1] ?? ''
+      if (!(param in first)) continue
+      walked.push(name)
+      for (const rest of more[name] ?? [[]]) {
+        const changed = (): string[] => changes().filter(c => /\/engrams\//.test(c))
+        for (const extra of param === 'updated' ? [{}, { pinned: true }, { status: 'retired' }, { statement: 'Other words' }] : [null]) {
+          const arg = extra ? { ...row, ...extra } : first[param]
+          try { await fn.call(plur, arg, ...rest) } catch { /* refused is fine */ }
+          expect(changed(), `${name}(${JSON.stringify(rest)})`).toEqual([])
+        }
+      }
+    }
+    plur.close()
+  }
+  expect(walked).toEqual(expect.arrayContaining(['forget', 'feedback', 'setPinned', 'updateEngram', 'reportFailure', 'rescope', 'setPinPriority', 'uploadLocal']))
+}, 60_000)
 
 describe('forget and stores it could not reach', () => {
   it('a refusal by the store that holds it comes first', async () => {

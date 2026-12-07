@@ -418,8 +418,8 @@
 
 ### Team servers
 
-- **A read-only team store stays read-only for a bare id.** Forgetting, rating
-  or pinning by a bare id no longer reaches its rows through a writable parent
+- **A read-only team store stays read-only for a bare id.** Forgetting, rating,
+  pinning or updating by a bare id no longer reaches its rows through a writable parent
   store on the same server, whichever is listed first (#1577).
 - **Forget says which stores it could not reach**, also when it succeeded, and
   a server's refusal is reported before a store that did not answer (#1217,
@@ -566,6 +566,10 @@
 
 ### Changed
 
+- **Every command refuses a flag it does not know**, and a flag left without its
+  value, and names the command's help (#998). Before, about 20 commands ignored
+  them or took them as text. A script that passes a stray flag now gets exit
+  code 1. Hooks still ignore what they do not know.
 - **Waiting team saves belong to the machine that made them.** They are kept in
   `outbox.yaml` in the PLUR folder (owner-only, in the local daily backup, left
   out of `plur sync`) instead of in `engrams.yaml`, so a second machine no longer
@@ -761,6 +765,20 @@
 - **Hermes: ratings the plugin infers from a reply no longer settle a memory.**
   They move its ranking only, like PLUR's other automatic ratings. They need
   `@plur-ai/cli` 0.25.0; with an older one they are skipped (#1421).
+- **A switch to stop recording tool calls.** `observations: { capture: false }` in
+  `config.yaml` stops the `observations/*.jsonl` records; `plur doctor` says
+  whether they are kept (#1930).
+- **Automatic ratings read a reply clause by clause.** "If not, use pnpm" and "npm
+  is no longer needed" no longer count against the memory they follow (#1411,
+  #1412), and two workers can no longer apply one verdict twice (#1461).
+- **Pinned memories are not skipped by mistake.** A project's pin that only matched
+  the prompt no longer counts as having sent your pins, and pins that did not fit
+  are offered again when the budget is raised (#1941).
+- **Cursor: the question about a new folder stays out of the repository.** Git does
+  not see the file it is shown in (#1429). In every editor, a session that was
+  already asked no longer opens the store on each prompt (#1495).
+- **The plugin in Claude's directory no longer adds the correction text**, and it
+  describes its session tools without telling Claude when to call them (#1871).
 
 ### Changes
 

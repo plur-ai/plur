@@ -225,6 +225,24 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const refuseLocked = (row: unknown): void => {
       if (options?.ownerConfirmed !== true && isOwnerLocked(row)) throw lockedForgetError(id, 'forgetting it', this.paths.root, options?.scope)
     }
+    // The source of an interrupted move, gone from this machine: a row without
+    // any text carries the removal of the copy the move may have left.
+    if (!this._remoteOnly && readMoves(this.paths.root)[id] && !(options?.scope && this._isRemoteBackedScope(options.scope))) {
+      const queued = await this._withStoreLock(this.paths.engrams, async () => {
+        const corpus = await this._primaryStore.load()
+        const sends = readMoves(this.paths.root)[id] ?? []
+        if (sends.length === 0 || corpus.some(e => e.id === id)) return false
+        const now = this._now().toISOString()
+        const row = { ...this._buildEngramShape('(moved, then forgotten)', sends[0].from, undefined, now), id, status: 'retired' } as Engram
+        ;(row as { structured_data?: unknown }).structured_data = undefined
+        removeSent(row, sends, now)
+        await this._appendEngram(corpus, row)
+        forgetMove(this.paths.root, id, sends.map(m => m.key))
+        this._appendHistory({ event: 'engram_retired', engram_id: id, timestamp: now, data: { reason: reason ?? null, routed_to: 'interrupted-move' } })
+        return true
+      })
+      if (queued) return { warnings: [] }
+    }
     // Remote-only mode: a save queued from a remote-only folder is DELETED,
     // not retired, since a retired row would keep its content on this
     // machine. Any other row this store holds is refused while bound.
@@ -516,7 +534,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       const found = await driver.getById(serverId)
       // Another store's row on the same server is not this store's to retire.
       if (found && !this._rowInStore(found, entry)) continue
-      if (found && !targetScope && serverId === id && this._inReadonlyStore(found, entry)) throw new Error('Cannot retire engram from readonly store')
+      if (found && !targetScope) await this._mayChangeRemoteRow(entry, driver, id, 'retire', found)
       // Remote-only mode: a team store's host can also hold personal rows under
       // the same token; only a row in a team scope is retired from the folder.
       if (found && this._remoteOnly && !this._isDeliverableTeamScope(found.scope)) continue

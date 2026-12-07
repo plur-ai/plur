@@ -34,6 +34,7 @@ import { opencodeConfigDir, opencodeConfigPath, readOpencodeConfig, PLUR_OPENCOD
 import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
 import { spawnSync } from 'child_process'
+import { toolCallRecording } from './hook-observe.js'
 import { inspectExtensions, perSaveRecordsProblem } from '@plur-ai/core'
 import yaml from 'js-yaml'
 import { doubleHookWarnings, execHookWarnings, type InstallWarning } from '../lib/install-checks.js'
@@ -100,6 +101,8 @@ interface DoctorReport {
   extensions?: Array<{ name: string; state: string; version?: string; note?: string; hooks?: string[]; jobs?: Array<{ name: string; schedule?: string }>; checks?: Array<{ check: string; status: string; detail?: string }>; held?: number; receipt?: string }>
   /** Set when config.yaml asks for a provenance record per save and nothing writes it. A warning, not a failure. */
   perSaveRecords?: string
+  /** Whether the hooks record tool calls in `observations/` (config.yaml `observations.capture`). */
+  toolCallRecording?: 'on' | 'off'
   serverStores?: ServerStoreCheck[]
   /** Findings about the installed hooks, each with its fix (lib/install-checks.ts). */
   installWarnings?: InstallWarning[]
@@ -2131,7 +2134,7 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
       hookShim, mcpShim, handshake, cursorHandshake,
       embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
       cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp, windowsHookFallback, agyDetected, agyWired,
-      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), ...(perSaveRecords ? { perSaveRecords } : {}), folderMap, overall, serverStores, hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
+      pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow, ...(pinOverflowError ? { pinOverflowError } : {}), pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys, ...(invalidConfigKeysError ? { invalidConfigKeysError } : {}), skippedProjectStores, tokenEnvUnset, tokenEnvFound, opencode, outbox, ...(extensions ? { extensions } : {}), ...(perSaveRecords ? { perSaveRecords } : {}), toolCallRecording: toolCallRecording(flags) ? 'on' : 'off', folderMap, overall, serverStores, hookTrust, installWarnings, embeddingLibrary: embeddingLibrary(), ...(upkeep ? { upkeep } : {}),
     }
   })
 }
@@ -2270,6 +2273,9 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
     outputText(`${e.state === 'approved' ? tick(true) : '!'} Extension ${e.name}${e.version ? ` ${e.version}` : ''}: ${e.state === 'approved' ? 'approved' : 'not running'}${e.note ? `, ${e.note}` : ''}`)
     for (const c of e.checks ?? []) if (c.status !== 'ok') outputText(`  ${c.status}: ${c.check}${c.detail ? `, ${JSON.stringify(c.detail)}` : ''}`)
     if (e.held) outputText(`  ${e.held} held for your review: plur extensions pending`)
+  }
+  if (report.toolCallRecording) {
+    outputText(`ℹ  Tool calls are ${report.toolCallRecording === 'on' ? 'recorded in observations/ (to stop: observations: { capture: false } in config.yaml)' : 'not recorded (observations.capture in config.yaml)'}`)
   }
   if (report.perSaveRecords) outputText(`! Provenance records: ${report.perSaveRecords}`)
   if (report.quarantined) {

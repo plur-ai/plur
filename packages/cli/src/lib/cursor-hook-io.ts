@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync, existsSync, statSync, lstatSync, readFileSync, readdirSync, unlinkSync } from 'fs'
 import { join, dirname } from 'path'
 import { tmpdir } from 'os'
-import { cursorContextRulePath, cursorReminderRulePath } from '../mcp-config.js'
+import { cursorContextRulePath, cursorReminderRulePath, cursorRulesIgnorePath } from '../mcp-config.js'
 import { safeSessionKey, sweepSessionFiles } from '@plur-ai/core'
 import { unsafeComponentUnder } from './no-follow-write.js'
 import { ensureSessionDir, sessionDirTrusted, ticketCounter, writeFileNoFollow } from './codex-hook-io.js'
@@ -136,6 +136,15 @@ const CONTEXT_RULE_HEADER = '---\n' +
   'alwaysApply: true\n' +
   '---\n\n'
 
+/** Lists itself too, so git sees neither the generated rules nor this file. */
+export const CURSOR_RULES_IGNORE = '# The rule files PLUR generates for this computer.\n.gitignore\nplur-context.mdc\nplur-reminder.mdc\n'
+
+/** {@link writeContextRule} for the question about an undecided folder: it stays out of the repository (#1429). */
+export function writeQuestionRule(content: string, dir: string): void {
+  if (!writeContextRule(content, cursorContextRulePath(dir))) return
+  try { writeFileSync(cursorRulesIgnorePath(dir), CURSOR_RULES_IGNORE, { flag: 'wx' }) } catch { /* the user's own file stays as it is */ }
+}
+
 /** Remove our generated rules when a workspace is off, preserving user files. */
 export function removeGeneratedContextRules(dir: string): void {
   try {
@@ -148,6 +157,10 @@ export function removeGeneratedContextRules(dir: string): void {
         if (lstatSync(p).isFile() && readFileSync(p, 'utf8').startsWith(CONTEXT_RULE_HEADER)) unlinkSync(p)
       } catch { /* absent or unreadable: leave it alone */ }
     }
+    const ignore = cursorRulesIgnorePath(dir)
+    try {
+      if (lstatSync(ignore).isFile() && readFileSync(ignore, 'utf8') === CURSOR_RULES_IGNORE) unlinkSync(ignore)
+    } catch { /* absent: nothing to remove */ }
   } catch { /* no rules directory: nothing to remove */ }
 }
 

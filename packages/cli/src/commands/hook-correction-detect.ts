@@ -16,9 +16,11 @@ export { detectCorrection }
 /**
  * The reminder text for a correction-shaped prompt, or null. Shared by this
  * standalone hook and by `hook-inject`, which appends it to its
- * UserPromptSubmit output so no second per-prompt process is needed.
+ * UserPromptSubmit output so no second per-prompt process is needed. None with
+ * PLUR_INSTRUCTIONS=neutral (the directory plugin): that text tells Claude what to do.
  */
-export function correctionReminder(prompt: string): string | null {
+export function correctionReminder(prompt: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.PLUR_INSTRUCTIONS === 'neutral') return null
   const result = detectCorrection(prompt)
   if (!result.matched) return null
   return (

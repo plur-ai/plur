@@ -1,5 +1,5 @@
 import { plurCommand } from '../shell.js'
-import { hasWithdrawnMove, interruptedMoves, readMoves } from '../move-record.js'
+import { editMoves, hasWithdrawnMove, interruptedMoves, readMoves } from '../move-record.js'
 import { staysHere, takeLeaving, type Leaving } from '../may-leave.js'
 import { dropForgottenQuotesLocked } from '../forgotten-quotes.js'
 import type { OwnerConfirmedOption } from '../locked.js'
@@ -240,10 +240,11 @@ export interface OutboxMethods {
    * A removal that waits for the owner: the server has rows with the withdrawn
    * text and does not say whose they are. With their text as the server has it. Reads only.
    */
-  pendingRemoval(id: string): Promise<{ scope: string; server: string; rows: Array<{ id: string; statement?: string }> } | null>
+  pendingRemoval(id: string): Promise<{ scope: string; server: string; rows: Array<{ id: string; statement?: string }>; moved?: true } | null>
 
   /**
-   * The owner says those rows are not theirs: the removal is dropped here and
+   * The owner says those rows are not theirs, or (`moved`: the copy of an interrupted
+   * move whose source is gone) that the copy stays: the entry is dropped here and
    * recorded in history. Nothing is sent. Only with `ownerConfirmed`, which the CLI sets after asking.
    */
   dismissRemoval(id: string, options?: OwnerConfirmedOption): Promise<string[]>
@@ -766,16 +767,17 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
       }
     }
     // One command per kind of move, so a summary of many is still one step.
-    const interrupted = interruptedMoves(this.paths.root, engrams)
-    for (const { row, send } of interrupted) {
-      const alike = interrupted.filter(x => x.send.scope === send.scope && x.send.keep === send.keep && x.send.opted === send.opted).slice(0, 20).map(x => x.row.id)
+    // A remote-only folder does not show the sources, so it cannot tell which are gone.
+    const interrupted = this._remoteOnly ? [] : interruptedMoves(this.paths.root, engrams)
+    for (const { id, row, send } of interrupted) {
+      const alike = interrupted.filter(x => x.row && x.send.scope === send.scope && x.send.keep === send.keep && x.send.opted === send.opted).slice(0, 20).map(x => x.id)
       const command = plurCommand(['rescope', ...alike, '--to', { scope: send.scope }, ...(send.keep ? ['--keep-local'] : []), ...(send.opted ? ['--include-private'] : [])], { store: this.paths.root })
       const queuedMs = Date.parse(send.at ?? '')
       out.push({
-        id: row.id, kind: 'move' as const, target_scope: send.scope, queued_at: send.at ?? '', attempt_count: 1,
+        id, kind: 'move' as const, target_scope: send.scope, queued_at: send.at ?? '', attempt_count: 1,
         state: 'needs_action' as const,
-        reason: `the move to ${send.scope} was interrupted, so the memory may be there as well as here`,
-        next_step: command ? `run it again to settle it: \`${command}\`` : 'run the same move again with `plur rescope <id> --to <scope>`',
+        reason: `the move to ${send.scope} was interrupted, ${row ? 'so the memory may be there as well as here' : 'and the memory is gone from this machine; a copy may be there'}`,
+        next_step: !row ? `keep the copy on the server with \`plur outbox --dismiss ${id}\` in a terminal, or remove it with \`plur forget ${id}\`` : command ? `run it again to settle it: \`${command}\`` : 'run the same move again with `plur rescope <id> --to <scope>`',
         age_days: Number.isFinite(queuedMs) ? Math.max(0, Math.floor((now - queuedMs) / 86_400_000)) : 0,
       })
     }
@@ -823,8 +825,19 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     return !!s?.url && this._getRemoteDriver({ url: s.url, token: s.token, scope: s.scope }).knownCapability(DRAFT_CAPABILITY)
   },
 
-  async pendingRemoval(id: string): Promise<{ scope: string; server: string; rows: Array<{ id: string; statement?: string }> } | null> {
+  async pendingRemoval(id: string): Promise<{ scope: string; server: string; rows: Array<{ id: string; statement?: string }>; moved?: true } | null> {
     const row = (await this._loadCached(this.paths.engrams)).find(e => e.id === id)
+    const sends = row || this._remoteOnly ? [] : readMoves(this.paths.root)[id] ?? []
+    if (sends.length > 0) {
+      const rows = []
+      for (const m of sends) {
+        const s = (this.config.stores ?? []).find(x => x.url && x.scope === m.scope && sameServerCorrected(m.url, x.url))
+        const driver = s && this._getRemoteDriver({ url: s.url!, token: s.token, scope: s.scope })
+        const found = await driver?.findWrites([m]).catch(() => null)
+        for (const rid of [...found?.ours ?? [], ...found?.maybe ?? []]) rows.push({ id: rid, statement: (await driver!.getById(rid).catch(() => null))?.statement })
+      }
+      return { scope: [...new Set(sends.map(m => m.scope))].join(', '), server: [...new Set(sends.map(m => safeOrigin(m.url)))].join(', '), rows, moved: true }
+    }
     const entry = (row as any)?.structured_data?._retireRemote as Removal | undefined
     if (!entry?.maybe_ids?.length) return null
     const s = (this.config.stores ?? []).find(x => x.url && x.scope === entry.target_scope && sameServerCorrected(entry.target_url, x.url))
@@ -840,6 +853,11 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     const dismissed = await this._withStoreLock(this.paths.engrams, async () => {
       const corpus = await this._primaryStore.load()
       const row = corpus.find(e => e.id === id) as any
+      const sends = row || this._remoteOnly ? [] : readMoves(this.paths.root)[id] ?? []
+      if (sends.length > 0) {
+        editMoves(this.paths.root, m => { delete m[id] })
+        return { ids: [] as string[], scope: sends[0].scope }
+      }
       const entry = row?.structured_data?._retireRemote as Removal | undefined
       if (!entry?.maybe_ids?.length) throw new Error(`${id} has no removal that waits for a decision.`)
       const { maybe_ids, ...rest } = entry

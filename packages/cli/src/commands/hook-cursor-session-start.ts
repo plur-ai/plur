@@ -3,7 +3,7 @@ import { createPlur, type GlobalFlags } from '../plur.js'
 import { existsSync, readFileSync, unlinkSync } from 'fs'
 import { cursorHookFolder, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, isFolderAskText, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
 import { cursorContextRulePath } from '../mcp-config.js'
-import { readStdinJson, cursorConversationId, markSessionStarted, writeContextRule, removeGeneratedContextRules } from '../lib/cursor-hook-io.js'
+import { readStdinJson, cursorConversationId, markSessionStarted, writeContextRule, writeQuestionRule, removeGeneratedContextRules } from '../lib/cursor-hook-io.js'
 import { resolveProjectRemote, projectRemoteRefusalNotice, projectRemoteWithheldNotice } from '../lib/project-remote.js'
 import { recordInjected } from '../lib/auto-rate.js'
 import { recordHookRun } from '../lib/hook-runs.js'
@@ -55,9 +55,9 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     const about = askAbout ?? dir
     if (!about) return
     // No store discovery: asking must not register this folder's .plur store.
-    const ask = folderAskOnce({ dir: about, policy, sessionId: conversationId, flags, plur: createAskPlur(flags) })
+    const ask = folderAskOnce({ dir: about, policy, sessionId: conversationId, flags, plur: () => createAskPlur(flags) })
     if (!ask) return
-    if (dir) writeContextRule(ask, cursorContextRulePath(dir))
+    if (dir) writeQuestionRule(ask, dir)
     process.stdout.write(JSON.stringify({ additional_context: ask }))
     return
   }

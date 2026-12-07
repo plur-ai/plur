@@ -98,14 +98,14 @@ describe('plur init-remote', () => {
   it('refuses to write when --url is missing a value (args bounds check)', async () => {
     const r = await runCli(`init-remote --url --token x`, cwd, home)
     expect(r.status).toBe(1)
-    expect(r.stdout).toContain('--url requires a value')
+    expect(r.stdout).toContain('--url needs a value')
     expect(existsSync(join(cwd, '.plur.yaml'))).toBe(false)
   }, 40_000)
 
   it('refuses to write when --scopes is the last flag with no value', async () => {
     const r = await runCli(`init-remote --url ${serverUrl} --token x --scopes`, cwd, home)
     expect(r.status).toBe(1)
-    expect(r.stdout).toContain('--scopes requires a value')
+    expect(r.stdout).toContain('--scopes needs a value')
   }, 40_000)
 
   it('refuses to write when --token has a newline character', async () => {

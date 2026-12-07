@@ -90,9 +90,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       injected_ids: result.injected_ids,
       ...extensionFields(result),
       ...(result.count === 0 && result.warnings ? { warnings: result.warnings } : {}),
-      // Whether this block holds at least one pinned engram (#2001): an
+      // Whether this block holds a pin that loads whatever the task is (#2001, #1941): an
       // adapter that sends pins once per context records a delivery only then.
-      pins_delivered: includePinned && await resultHasPins(plur, result),
+      pins_delivered: includePinned && resultHasPins(result),
       // Pinned engrams the budget dropped. Absent when none were.
       ...(result.omitted_pinned?.length ? { omitted_pinned: result.omitted_pinned } : {}),
       // What the server leg did on this call. The keyword path (--fast) never

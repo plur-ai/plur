@@ -71,6 +71,27 @@ describe('auto-rate at most once per engram per session', () => {
     expect(feedbackCalls).toEqual([ID])
   })
 
+  it('two workers on one session at the same time apply a verdict once (#1461)', async () => {
+    const mod = await load()
+    mod.recordInjected('claude', 'h2-two', [ID])
+    // Both read what is pending before either records a verdict.
+    let arrived = 0
+    let open!: () => void
+    const both = new Promise<void>(r => { open = r })
+    const plur = { ...fakePlur(), getByIds: async (ids: string[]) => { if (++arrived === 2) open(); await both; return ids.map(id => ({ id, statement: STATEMENT })) } }
+    const go = () => mod.autoRateTurn({ editor: 'claude', sessionId: 'h2-two', reply: REPLY, flags: {}, plur: plur as any })
+    await Promise.all([go(), go()])
+    expect(feedbackCalls).toEqual([ID])
+  })
+
+  it('a live worker\'s lock is not called abandoned before its time limit, however long that is (#1461)', async () => {
+    const hour = 60 * 60_000
+    const held = async () => (await load()).workerLockAbandoned(`${process.pid}:x`, Date.now() - hour)
+    expect(await held()).toBe(true)
+    vi.stubEnv('PLUR_AUTO_RATE_WORKER_CEILING_MS', String(2 * hour))
+    try { expect(await held()).toBe(false) } finally { vi.unstubAllEnvs() }
+  })
+
   it('a verdict whose write-ahead record failed is skipped, on this turn and every later one', async () => {
     const mod = await load()
     mod.recordInjected('claude', 'h2-rec', [ID])

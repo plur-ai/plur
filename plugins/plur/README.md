@@ -26,7 +26,7 @@ With the `automatic_memory` setting on, which is the default, these hooks run in
 
 | When | What happens |
 |---|---|
-| You send the first prompt of a session | Saved notes relevant to that prompt are added to the conversation. Later prompts may get a short reminder for Claude to save what it learned |
+| You send the first prompt of a session | Saved notes relevant to that prompt are added to the conversation. Every ten minutes at most, a later prompt also gets a short reminder for Claude to save what it learned and to close the session with a summary |
 | The conversation is compacted or resumed | The notes are added again, or the folder question is asked again |
 | The session ends | The session's memory record is closed |
 | Claude Code starts | The PLUR command-line package is fetched from npm if it is not cached yet, in the background |

@@ -1,6 +1,6 @@
 import { mkdirSync, appendFileSync } from 'fs'
 import { join } from 'path'
-import { plurRoot, detectSecrets } from '@plur-ai/core'
+import { plurRoot, detectSecrets, readConfig } from '@plur-ai/core'
 import { type GlobalFlags } from '../plur.js'
 import { hookFolderPolicy, payloadDir } from '../lib/folder-gate.js'
 import { readHookPayload } from '../lib/stdin.js'
@@ -8,6 +8,7 @@ import { readHookPayload } from '../lib/stdin.js'
 /**
  * plur hook-observe — log tool calls (Pre/PostToolUse) to ~/.plur/observations/YYYY-MM-DD.jsonl
  * for offline pattern extraction, without relying on the LLM calling plur_learn.
+ * Off with `observations: { capture: false }` in config.yaml.
  * Input: hook JSON on stdin. Output: none.
  * Usage: `hook-observe` (PreToolUse), `--post` (PostToolUse), `--failure` (PostToolUseFailure).
  */
@@ -48,6 +49,12 @@ function observeValue(v: unknown, maxLen = 200): unknown {
   return v
 }
 
+/** config.yaml `observations.capture`. A config.yaml that cannot be read may say false, so it counts as off. */
+export function toolCallRecording(flags: GlobalFlags): boolean {
+  const { config, status } = readConfig(join(plurRoot(flags.path), 'config.yaml'))
+  return status !== 'unreadable' && config.observations?.capture !== false
+}
+
 /** Never prints: an editor reads a hook's stdout as its answer. */
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const data = readHookPayload()
@@ -55,7 +62,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // No capture unless the folder map says on. Not in a remote-only folder
   // either: an observation keeps tool input (commands, edits) in this
   // machine's store, which such a folder forbids.
-  if (hookFolderPolicy(payloadDir(data), flags).mode !== 'on') return
+  if (hookFolderPolicy(payloadDir(data), flags).mode !== 'on' || !toolCallRecording(flags)) return
 
   const toolName = String(data.tool_name ?? data.name ?? '')
   if (!toolName || SKIP_TOOLS.has(toolName)) return
@@ -95,7 +102,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   const obsDir = join(
-    plurRoot(),
+    plurRoot(flags.path),
     'observations'
   )
   const dateStr = new Date().toISOString().slice(0, 10)
