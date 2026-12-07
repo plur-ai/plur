@@ -37,22 +37,39 @@ export type Moves = Record<string, MoveSend[]>
 
 const fileIn = (root: string): string => join(root, 'outbox.yaml.moves')
 
-export function readMoves(root: string): Moves {
+/** The record as it is on disk. Throws when there is one and it is not readable: that is not an empty one. */
+function loadMoves(root: string): Moves {
   let text: string
-  try { text = fs.readFileSync(fileIn(root), 'utf8') } catch { return {} }
+  try { text = fs.readFileSync(fileIn(root), 'utf8') } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw new Error(`${fileIn(root)} cannot be read (${(err as Error).message})`)
+  }
   try {
     const moves = JSON.parse(text)
-    if (moves && typeof moves === 'object' && Object.values(moves).every(Array.isArray)) return moves as Moves
+    if (moves && typeof moves === 'object' && !Array.isArray(moves)
+      && Object.values(moves).every(m => Array.isArray(m) && m.every(x => typeof x?.key === 'string' && typeof x.url === 'string' && typeof x.scope === 'string'))) return moves as Moves
   } catch { /* said below */ }
-  logger.warning(`[plur] ${fileIn(root)} cannot be read; copies that interrupted moves left on a team server are not tracked`)
-  return {}
+  throw new Error(`${fileIn(root)} cannot be read (it is damaged); repair it, or move it away to start a new one`)
+}
+
+/** For looking only: empty when it is not readable, with a warning. */
+export function readMoves(root: string): Moves {
+  try { return loadMoves(root) } catch (err) {
+    logger.warning(`[plur] ${(err as Error).message}; until then, copies that interrupted moves left on a team server are not tracked`)
+    return {}
+  }
+}
+
+/** Is this send still on record? Yes when that is not known. */
+export function holdsMove(root: string, id: string, key: string): boolean {
+  try { return (loadMoves(root)[id] ?? []).some(m => m.key === key) } catch { return true }
 }
 
 /** Change the record under its lock. An empty one leaves no file. */
 export function editMoves(root: string, edit: (moves: Moves) => void): void {
   const file = fileIn(root)
   withLock(file, () => {
-    const moves = readMoves(root)
+    const moves = loadMoves(root)
     edit(moves)
     for (const id of Object.keys(moves)) if (moves[id].length === 0) delete moves[id]
     if (Object.keys(moves).length > 0) atomicWrite(file, JSON.stringify(moves), { mode: 0o600 })
