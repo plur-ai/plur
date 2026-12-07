@@ -13,6 +13,7 @@ import { logger } from './logger.js'
 import type { Engram } from './schemas/engram.js'
 import { staysHere } from './may-leave.js'
 import { addRemoval } from './outbox-write.js'
+import { pidAlive } from './plur/helpers.js'
 
 /** One send of a move. */
 export interface MoveSend {
@@ -26,6 +27,11 @@ export interface MoveSend {
   from: string
   /** The caller chose to send it although it is marked private. */
   opted?: true
+  /** The original stays here by choice. */
+  keep?: true
+  at?: string
+  /** The process moving it now; absent once its answer was lost. */
+  pid?: number
 }
 export type Moves = Record<string, MoveSend[]>
 
@@ -54,8 +60,19 @@ export function editMoves(root: string, edit: (moves: Moves) => void): void {
   })
 }
 
+/** After a request: if the record is not writable it stays as it is, which only means one more look. */
+function tryEdit(root: string, edit: (moves: Moves) => void): void {
+  try { editMoves(root, edit) } catch (err) {
+    logger.warning(`[plur] ${fileIn(root)} could not be updated: ${(err as Error).message}`)
+  }
+}
+
 export const forgetMove = (root: string, id: string, keys: string[]): void =>
-  editMoves(root, m => { m[id] = (m[id] ?? []).filter(x => !keys.includes(x.key)) })
+  tryEdit(root, m => { m[id] = (m[id] ?? []).filter(x => !keys.includes(x.key)) })
+
+/** Nobody is moving it any more, and the outcome is not known. */
+export const endMove = (root: string, id: string, key: string): void =>
+  tryEdit(root, m => { for (const x of m[id] ?? []) if (x.key === key) delete x.pid })
 
 /** Is this send no longer wanted: the source forgotten, moved elsewhere, private or for named readers? */
 function unwanted(row: Engram, m: MoveSend): boolean {
@@ -88,3 +105,23 @@ export function withdrawMoves(moves: Moves, rows: readonly Engram[], at: string)
 /** Does any of these rows have a withdrawn move? */
 export const hasWithdrawnMove = (moves: Moves, rows: readonly Engram[]): boolean =>
   Object.keys(moves).length > 0 && rows.some(r => (moves[r.id] ?? []).some(m => unwanted(r, m)))
+
+/** A running move touches the record before each request, so one older than this belongs to no running move, whatever its process id says. */
+const RUNNING_MAX_AGE_MS = 10 * 60_000
+
+/** Say that the move behind the record is still running. */
+export function touchMoves(root: string): void {
+  const now = new Date()
+  try { fs.utimesSync(fileIn(root), now, now) } catch { /* no record, or not ours to touch */ }
+}
+
+/** Moves nobody is running any more whose source is still here: a copy may be on both sides. */
+export function interruptedMoves(root: string, rows: readonly Engram[]): Array<{ row: Engram; send: MoveSend }> {
+  const moves = readMoves(root)
+  if (Object.keys(moves).length === 0) return []
+  let age = 0
+  try { age = Date.now() - fs.statSync(fileIn(root)).mtimeMs } catch { return [] }
+  return rows.filter(row => row.status !== 'retired').flatMap(row => (moves[row.id] ?? [])
+    .filter(m => !unwanted(row, m) && !(m.pid !== undefined && age < RUNNING_MAX_AGE_MS && pidAlive(m.pid)))
+    .map(send => ({ row, send })))
+}
