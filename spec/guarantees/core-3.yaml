@@ -442,7 +442,7 @@ anchors:
       - packages/core/test/serve-rule.test.ts::gives equal answers twice without reading the clock
       - packages/core/test/serve-rule.test.ts::takes now from the request, not from the clock
       - packages/core/test/serve-rule.test.ts::compileServe(req)(e) equals decideServe(e, req) over generated memories and a dozen requests
-  packages/core/src/serve-rule.ts#readReaders:
+  packages/core/src/read-readers.ts#readReaders:
     kind: guarantee
     rule: a readers field that is present but malformed refuses the memory instead of opening it to the scope
     tests:

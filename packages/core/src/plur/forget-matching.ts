@@ -7,11 +7,12 @@ import { activeEmbedderIsRemote, semanticModelState } from '../embeddings.js'
 import type { Plur } from '../index.js'
 import { isOwnerLocked, lockedForgetError, type OwnerConfirmedOption } from '../locked.js'
 import { logger } from '../logger.js'
+import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { plurCommand } from '../shell.js'
 import type { Engram } from '../schemas/engram.js'
 import {
   carriedTexts, comparableWords, isSpecificValue, loadSuppressions, marksFor, matchValue, MIN_VALUE_LENGTH, sameNumbers, saveSuppressions,
-  suppressionKey, suppressionMatcher, type Suppression, type SuppressionMatcher,
+  suppressionKey, SuppressionMatcher, suppressionMatcher, type Suppression,
 } from '../suppression-store.js'
 import { withLock } from '../file-lock.js'
 import type { RecallOptions } from '../types.js'
@@ -72,7 +73,7 @@ export interface ForgetMatchingResult {
 }
 
 /** A suppression as it is shown: what it did, without its fingerprints. */
-export type SuppressionInfo = Omit<Suppression, 'marks'>
+export type SuppressionInfo = Omit<Suppression, 'marks' | 'unseen'>
 
 export interface ForgetMatchingMethods {
   /**
@@ -80,8 +81,9 @@ export interface ForgetMatchingMethods {
    * and changes nothing. With `ids` it retires those of the matches (none, for
    * an empty list) and refuses the value from then on, wherever it appears in
    * a save. Only a fingerprint of it is kept. Without `ownerConfirmed`, a value
-   * that is not specific (`isSpecificValue`) or that more than
-   * {@link MAX_WITHOUT_OWNER} memories carry is refused.
+   * that is not specific (`isSpecificValue`) or that would touch more than
+   * {@link MAX_WITHOUT_OWNER} memories of the store, seen by the asker or not,
+   * is refused, and memories the asker may not see are left alone.
    */
   forgetMatching(value: string, options?: OwnerConfirmedOption & { ids?: readonly string[] }): Promise<ForgetMatchingResult>
 
@@ -109,9 +111,10 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
     if (run.length < MIN_VALUE_LENGTH) {
       throw new Error(`plur.forgetMatching: name a value of at least ${MIN_VALUE_LENGTH} letters or digits; a shorter one is part of too many other memories`)
     }
-    // A pack's row is not mine to retire, and one that is not for whoever is asking is not shown; once the value is suppressed neither is given.
+    // A pack's row is not mine to retire, and one that is not for whoever is asking is not shown.
     const readable = this._readable()
-    const rows = (await this._loadAllEngrams()).filter(e => e.status !== 'retired' && (e as { _pack?: unknown })._pack === undefined && readable(e))
+    const everything = [...await this._loadAllEngrams(), ...(await this._basePrimaryStore.loadCached()).filter(isRemoteOnlyQueued)].filter(e => e.status !== 'retired')
+    const rows = everything.filter(e => (e as { _pack?: unknown })._pack === undefined && !isRemoteOnlyQueued(e) && readable(e))
     const close = new Set<string>()
     if (!(await activeEmbedderIsRemote()) && await semanticModelState() !== 'missing') {
       for (const hit of await this.similaritySearch(value, { limit: 20, include_replaced: true, [OWN_READ]: true } as RecallOptions)) if (hit.score >= NEAR_MEANING) close.add(hit.engram.id)
@@ -135,11 +138,15 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
     const ids = [...new Set(options.ids)]
     const unknown = ids.filter(id => !matches.some(m => m.id === id))
     if (unknown.length > 0) throw new Error(`plur.forgetMatching: ${unknown.join(', ')} not among the matches. Nothing was changed; run it without ids to see them.`)
+    const chosen = found.filter(f => ids.includes(f.row.id)).map(f => f.row.statement)
+    // What the new suppression would hide anywhere in the store, whoever may see it.
+    const trial = randomBytes(32).toString('hex')
+    const hiding = new SuppressionMatcher(trial, [{ id: 'trial', created_at: '', status: 'active', forgotten: [], kept: [], marks: marksFor(trial, value, chosen) }])
+    const hidden = everything.filter(e => hiding.hides(e.id, e.statement, carriedTexts(e)))
     if (options.ownerConfirmed !== true) {
-      // Every memory that carries the value counts, so a forget in portions is no way around the limit.
-      const most = Math.max(exact, ids.length)
+      // All of them count, so neither a forget in portions nor not seeing them is a way around the limit.
       if (!isSpecificValue(value)) throw new ForgetNeedsOwnerError('the value is a common or short one that many other memories can contain', would(ids.length))
-      if (most > MAX_WITHOUT_OWNER) throw new ForgetNeedsOwnerError(`${memories(most)} match, more than ${MAX_WITHOUT_OWNER}`, would(ids.length))
+      if (new Set([...ids, ...hidden.map(e => e.id)]).size > MAX_WITHOUT_OWNER) throw new ForgetNeedsOwnerError('it would touch more than you may forget at once', would(ids.length))
     }
     const locked = matches.find(m => m.locked && ids.includes(m.id))
     if (locked && options.ownerConfirmed !== true) throw lockedForgetError(locked.id, 'forgetting it', this.paths.root)
@@ -149,11 +156,12 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
     // First the list, so nothing can save the value again while its memories are being retired.
     withLock(this.paths.suppressions, () => {
       const list = loadSuppressions(this.paths.suppressions)
-      const chosen = found.filter(f => ids.includes(f.row.id))
       saveSuppressions(this.paths.suppressions, [...list, {
         id, created_at: now, status: 'active', forgotten: ids,
         kept: matches.filter(m => !ids.includes(m.id)).map(m => m.id),
-        marks: marksFor(suppressionKey(this.paths.suppressions, list.length === 0), value, chosen.map(f => f.row.statement)),
+        // Without the owner, what the asker may not see stays as it is for those who may.
+        ...(options.ownerConfirmed !== true ? { unseen: hidden.filter(e => !readable(e)).map(e => e.id) } : {}),
+        marks: marksFor(suppressionKey(this.paths.suppressions, list.length === 0), value, chosen),
       }])
     })
     const forgotten: string[] = []
@@ -171,7 +179,7 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
   },
 
   suppressions(): SuppressionInfo[] {
-    return loadSuppressions(this.paths.suppressions).map(({ marks: _marks, ...info }) => info)
+    return loadSuppressions(this.paths.suppressions).map(({ marks: _marks, unseen: _unseen, ...info }) => info)
   },
 
   liftSuppression(id: string): SuppressionInfo {
@@ -182,7 +190,7 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
       if (!found) throw new Error(`No active suppression ${id}`)
       Object.assign(found, { status: 'lifted', lifted_at: this._now().toISOString(), marks: [] })
       saveSuppressions(this.paths.suppressions, list)
-      const { marks: _marks, ...info } = found
+      const { marks: _marks, unseen: _unseen, ...info } = found
       return info
     })
   },

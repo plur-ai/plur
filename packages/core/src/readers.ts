@@ -10,12 +10,13 @@
 import { z } from 'zod'
 import type { Engram } from './schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED, ReadersSchema } from './schemas/engram.js'
+import { readReaders } from './read-readers.js'
 
 export type Readers = z.infer<typeof ReadersSchema>
 
-/** Does this memory keep anyone in its scope out? A value that cannot be read counts as yes. */
+/** Does this memory keep anyone in its scope out? A value that cannot be read, by the serving rule's own reading, counts as yes. */
 export function hasRestrictedReaders(engram: { readers?: unknown } | null | undefined): boolean {
-  return engram?.readers !== undefined && (engram.readers as { mode?: unknown } | null)?.mode !== 'scope'
+  return engram?.readers !== undefined && readReaders(engram.readers)?.mode !== 'scope'
 }
 
 /** Why such a memory was not sent, in the words every surface uses. */
@@ -59,7 +60,7 @@ export function parseReaders(text: string): Readers {
 /** The same, written out: `ana, bob, role:driver`. Empty for a memory everyone in the scope may read. */
 export function readersText(engram: { readers?: unknown; attribution?: { asserted_by?: unknown } | null }): string {
   if (!hasRestrictedReaders(engram)) return ''
-  const r = (engram.readers ?? {}) as Partial<Readers>
+  const r = (readReaders(engram.readers) ?? {}) as Partial<Readers>
   const names = r.mode === 'author' ? [String(engram.attribution?.asserted_by ?? 'its author')]
     : [...(r.principals ?? []), ...(r.roles ?? []).map(x => `role:${x}`)]
   return names.map(n => n.replace(/[\s[\]|]+/g, ' ')).join(', ')

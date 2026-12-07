@@ -179,6 +179,34 @@ describe('forget by content', () => {
       expect((await plur.forgetMatching('marble fountain', { ids, ownerConfirmed: true })).forgotten).toHaveLength(11)
     })
 
+    it('counts memories the agent may not see, does not say how many, and leaves them alone when it goes ahead', async () => {
+      const plur = open(); const dir = plur.dir
+      const agent = (name: string) => new Plur({ path: dir, autoDiscover: false, requester: { agent: name } })
+      const save = (n: number) => plur.learn(`Visit ${n} ${'abcdefghijklmnopqrst'[n]} to the marble fountain`, { scope: 'agent:alpha' })
+      const mine = await plur.learn('The marble fountain leaks', { scope: 'agent:beta' })
+      const theirs: string[] = []
+      for (let n = 0; n < 9; n++) theirs.push((await save(n)).id)
+      // 10 in all: allowed, and only beta's own is touched.
+      const beta = agent('beta')
+      expect((await beta.forgetMatching('marble fountain')).matches.map(m => m.id)).toEqual([mine.id])
+      const done = await beta.forgetMatching('marble fountain', { ids: [mine.id] })
+      expect(done.forgotten).toEqual([mine.id])
+      expect((await agent('alpha').list()).map(e => e.id).sort()).toEqual([...theirs].sort())
+      expect(JSON.stringify([done, beta.suppressions()])).not.toMatch(new RegExp(theirs.join('|')))
+      await expect(agent('alpha').learn('A marble fountain again', g)).rejects.toMatchObject({ code: 'suppressed' })
+      plur.liftSuppression(done.suppression!)
+
+      const again = await plur.learn('A new marble fountain', { scope: 'agent:beta' })
+      for (let n = 9; n < 20; n++) await save(n)
+      for (const ids of [[again.id], []]) {
+        const err = await agent('beta').forgetMatching('marble fountain', { ids }).catch(e => e)
+        expect(err).toMatchObject(needsOwner)
+        expect(err.message).toContain('more than you may forget at once')
+        expect(err.message).not.toMatch(/\b(?:20|21)\b/)
+      }
+      expect((await agent('alpha').list()).length).toBe(20)
+    })
+
     it('the preview and the answer say both effects', async () => {
       const plur = open()
       const a = await plur.learn('The marble fountain leaks', g)

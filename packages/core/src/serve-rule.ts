@@ -10,6 +10,7 @@
  * here: this module only says what may be served.
  * @module
  */
+import { isStringList, readReaders } from './read-readers.js'
 import type { Readers } from './readers.js'
 import type { Engram } from './schemas/engram.js'
 import { isScopeWithin, scopeAllowFilter } from './scope-util.js'
@@ -137,24 +138,8 @@ const REFUSED = Object.freeze(Object.fromEntries(
 const UNREADABLE = REFUSED.unreadable_gate_field
 
 const isString = (v: unknown): v is string => typeof v === 'string'
-const isStringList = (v: unknown): v is readonly string[] => Array.isArray(v) && v.every(isString)
 /** No value: the field is not there, or holds an explicit null. */
 const absent = (v: unknown): v is null | undefined => v === undefined || v === null
-
-/**
- * The readers of a memory, or `null` when the field cannot be read. Only a
- * missing field means "everyone in the scope": a null, a wrong shape, an
- * unknown mode or a list that is not text is unreadable, because the absence
- * of this field is its most permissive value.
- */
-function readReaders(value: unknown): Readers | null {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
-  const r = value as { mode?: unknown; principals?: unknown; roles?: unknown }
-  if (r.mode !== 'author' && r.mode !== 'named' && r.mode !== 'scope') return null
-  if (r.principals !== undefined && !isStringList(r.principals)) return null
-  if (r.roles !== undefined && !isStringList(r.roles)) return null
-  return value as Readers
-}
 
 /** The identified author of a memory, or nothing. `unidentified` names nobody. */
 function authorOf(e: ServableEngram): string | undefined {
@@ -304,7 +289,8 @@ export function compileServe(req: ServeRequest): (e: ServableEngram) => ServeDec
   /**
    * The replacements of `e` that count: loaded, servable to this asker with
    * nothing else refusing or marking them (the replaced gate aside), and not
-   * part of a loop back to `e`.
+   * part of a loop back to `e`. Inside the soft-expiry grace period a
+   * replacement is itself loaded, so it counts.
    */
   const counting = (e: ServableEngram, ids: readonly string[], into: string[]): void => {
     for (const id of ids) {
@@ -505,8 +491,8 @@ export interface ServePredicate {
 /**
  * The storage-side form of a request, derived from the same table as
  * `compileServe`. Replacement stays out of it, because whether a memory is
- * hidden depends on whether its replacement can be served; so does a
- * suppression given only as a function.
+ * hidden depends on whether its replacement can be served; so do a
+ * suppression and a closed store given only as a function.
  */
 export function servePredicate(req: ServeRequest): ServePredicate {
   const plan = planFor(req)
@@ -514,6 +500,7 @@ export function servePredicate(req: ServeRequest): ServePredicate {
   const ctx = req.context
   const afterQuery = REASONS.filter(reason =>
     ((reason === 'replaced' || reason === 'lost_contradiction') && act[reason] === 'refuse')
+    || (reason === 'scope_not_permitted' && act.scope_not_permitted !== 'allow' && ctx?.withheld !== undefined)
     || (reason === 'suppressed' && act.suppressed !== 'allow' && ctx?.suppressed !== undefined))
   const keys: string[] = []
   if (plan.principal !== undefined) keys.push(`p:${plan.principal}`)

@@ -255,7 +255,7 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
       const a = find(r.engram_a), b = find(r.engram_b)
       if (!a || !b) continue
       const picked = r.status === 'resolved' && r.resolved_by ? this._idWithOldForms(r.resolved_by) : null
-      const winner = picked ? (picked.has(r.engram_a) ? a : b) : contradictionWinner(a, b, scope)
+      const winner = picked ? (picked.has(r.engram_a) ? a : picked.has(r.engram_b) ? b : null) : contradictionWinner(a, b, scope)
       if (!winner) continue
       const loser = winner === a ? b : a
       out.set(loser.id, [...(out.get(loser.id) ?? []), winner.id])

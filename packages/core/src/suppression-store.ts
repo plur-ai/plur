@@ -44,6 +44,8 @@ export const SuppressionSchema = z.object({
   forgotten: z.array(z.string()),
   /** Memories that carry the value and that the owner chose to keep. */
   kept: z.array(z.string()),
+  /** Memories that carry the value and that whoever asked may not see: left as they are. Not shown. */
+  unseen: z.array(z.string()).optional(),
   /** Emptied when the suppression is lifted. */
   marks: z.array(MarkSchema),
 })
@@ -167,7 +169,7 @@ export class SuppressionMatcher {
 
   constructor(private readonly key: string, active: readonly Suppression[]) {
     for (const s of active) {
-      for (const id of s.kept) this.kept.set(id, (this.kept.get(id) ?? new Set()).add(s.id))
+      for (const id of [...s.kept, ...(s.unseen ?? [])]) this.kept.set(id, (this.kept.get(id) ?? new Set()).add(s.id))
       for (const m of s.marks) {
         const form = this.known[FORM[m.kind]]
         const at = `${m.length}:${m.check}`
