@@ -1,4 +1,5 @@
-import { hasWithdrawnMove, readMoves } from '../move-record.js'
+import { plurCommand } from '../shell.js'
+import { hasWithdrawnMove, interruptedMoves, readMoves } from '../move-record.js'
 import { staysHere, takeLeaving, type Leaving } from '../may-leave.js'
 import { dropForgottenQuotesLocked } from '../forgotten-quotes.js'
 import type { OwnerConfirmedOption } from '../locked.js'
@@ -168,8 +169,9 @@ export interface OutboxMethods {
     /** `push`: a write waiting to reach its store (`_outbox`). `retire`: a
      *  queued DELETE of a copy the remote accepted after a forget/rescope
      *  cancelled its delivery (`_retireRemote`), listed so a
-     *  stuck retirement is visible, not reported as an empty outbox. */
-    kind: 'push' | 'retire'
+     *  stuck retirement is visible, not reported as an empty outbox.
+     *  `move`: a move to a team scope that was interrupted. */
+    kind: 'push' | 'retire' | 'move'
     target_scope: string
     queued_at: string
     attempt_count: number
@@ -601,8 +603,9 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     /** `push`: a write waiting to reach its store (`_outbox`). `retire`: a
      *  queued DELETE of a copy the remote accepted after a forget/rescope
      *  cancelled its delivery (`_retireRemote`), listed so a
-     *  stuck retirement is visible, not reported as an empty outbox. */
-    kind: 'push' | 'retire'
+     *  stuck retirement is visible, not reported as an empty outbox.
+     *  `move`: a move to a team scope that was interrupted. */
+    kind: 'push' | 'retire' | 'move'
     target_scope: string
     queued_at: string
     attempt_count: number
@@ -636,7 +639,7 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
   }>> {
     const engrams = await this._loadCached(this.paths.engrams)
     const now = Date.now()
-    const out = []
+    const out: Awaited<ReturnType<Plur['listOutbox']>> = []
     type Entry = {
       target_scope?: string; queued_at?: string; attempt_count?: number; last_error?: string
       last_attempt?: string; last_token_fp?: string; target_url?: string
@@ -761,6 +764,20 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
           next_step: 'if it is yours, retire it on the server, then `plur outbox --flush`; if it is not, `plur outbox --dismiss <id>` in a terminal',
         } : {}) })
       }
+    }
+    // One command per kind of move, so a summary of many is still one step.
+    const interrupted = interruptedMoves(this.paths.root, engrams)
+    for (const { row, send } of interrupted) {
+      const alike = interrupted.filter(x => x.send.scope === send.scope && x.send.keep === send.keep && x.send.opted === send.opted).slice(0, 20).map(x => x.row.id)
+      const command = plurCommand(['rescope', ...alike, '--to', { scope: send.scope }, ...(send.keep ? ['--keep-local'] : []), ...(send.opted ? ['--include-private'] : [])], { store: this.paths.root })
+      const queuedMs = Date.parse(send.at ?? '')
+      out.push({
+        id: row.id, kind: 'move' as const, target_scope: send.scope, queued_at: send.at ?? '', attempt_count: 1,
+        state: 'needs_action' as const,
+        reason: `the move to ${send.scope} was interrupted, so the memory may be there as well as here`,
+        next_step: command ? `run it again to settle it: \`${command}\`` : 'run the same move again with `plur rescope <id> --to <scope>`',
+        age_days: Number.isFinite(queuedMs) ? Math.max(0, Math.floor((now - queuedMs) / 86_400_000)) : 0,
+      })
     }
     // A correction goes after the write it corrects, so it waits for whatever
     // that one waits for (#1722). Repeated for a correction of a correction.

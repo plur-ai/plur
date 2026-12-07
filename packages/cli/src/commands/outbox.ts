@@ -123,7 +123,7 @@ export function formatOutboxText(entries: OutboxEntry[]): string {
       lines.push(`      not attempted${e.last_attempt_at ? ` since ${e.last_attempt_at}` : ''}: its host is cooling down until ${e.host_cooldown_until}`)
     }
     if (e.state === 'needs_action') {
-      lines.push(`      will not deliver: ${e.reason}`)
+      lines.push(`      ${e.kind === 'move' ? 'not settled' : 'will not deliver'}: ${e.reason}`)
       if (e.next_retry_at) lines.push(`      next automatic retry after ${e.next_retry_at}`)
     } else if (e.reason) {
       lines.push(`      held: ${e.reason}`)

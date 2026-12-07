@@ -5,7 +5,7 @@
  * settled by running the move again, or removed when the memory is withdrawn.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { basename, join } from 'path'
 import { execFileSync } from 'child_process'
@@ -142,6 +142,59 @@ describe('a move to a team scope whose answer is lost', () => {
     expect((await plur.rescope(id, TEAM)).results[0]).toMatchObject({ status: 'rescoped', new_id: 'ENG-SRV-002' })
     await plur.flushOutbox({ force: true })
     expect([copy(1)?.status, copy(2)?.status]).toEqual(['retired', 'active'])
+  })
+})
+
+describe('an interrupted move is listed', () => {
+  const save = async () => {
+    const ids: string[] = []
+    for (const t of ['one', 'two']) ids.push((await plur.learn(`Fact ${t} to move`, { scope: 'global' })).id)
+    return ids
+  }
+  const asIfPid = (pid: number) => {
+    const file = join(root, 'outbox.yaml.moves')
+    const moves = JSON.parse(readFileSync(file, 'utf8'))
+    for (const sends of Object.values<any>(moves)) for (const m of sends) m.pid = pid
+    writeFileSync(file, JSON.stringify(moves))
+  }
+
+  it('by the outbox and its summary, with one command that settles it; not while its process runs', async () => {
+    const ids = await save()
+    ;(plur as any)._finishRescope = async () => { throw new Error('ended') }
+    await plur.rescope(ids, TEAM, { keep_local: true }).catch(() => {})
+    const p = open()
+    expect(await p.listOutbox()).toEqual([])          // this process is alive
+    asIfPid(2 ** 22 + 12345)                          // above the largest pid
+    const command = `rescope ${ids.join(' ')} --to ${TEAM} --keep-local`
+    expect(await p.listOutbox()).toMatchObject(ids.map(id => ({ id, kind: 'move', target_scope: TEAM, state: 'needs_action', next_step: expect.stringContaining(command) })))
+    expect(await p.outboxSummary()).toMatchObject({ needs_action: 2, scopes: [{ scope: TEAM, count: 2, reason: expect.stringMatching(/move .* interrupted/) }] })
+    expect((await p.status()).outbox_needs_action).toBe(2)
+    await p.rescope(ids, TEAM, { keep_local: true })
+    expect(await p.listOutbox()).toEqual([])
+  })
+
+  it('a process id in use again by something else does not hide it', async () => {
+    const ids = await save()
+    ;(plur as any)._finishRescope = async () => { throw new Error('ended') }
+    await plur.rescope(ids, TEAM).catch(() => {})
+    const old = new Date(Date.now() - 3_600_000)
+    utimesSync(join(root, 'outbox.yaml.moves'), old, old)
+    expect(await open().listOutbox()).toHaveLength(2)
+  })
+
+  it('a lost answer is listed at once, and not while the move is under way', async () => {
+    const s = await plur.learn('Fact to move', { scope: 'global' })
+    const hold = stub.holdNextAppend()
+    const during = hold.arrived.then(async () => {
+      const listed = await open().listOutbox()
+      ;(stub as any).server.closeAllConnections()
+      return listed
+    })
+    await plur.rescope(s.id, TEAM)
+    expect(await during).toEqual([])
+    expect(await plur.listOutbox()).toMatchObject([{ id: s.id, kind: 'move' }])
+    await plur.forget(s.id, 'wrong', { force: true })
+    expect(await plur.listOutbox()).toMatchObject([{ id: s.id, kind: 'retire' }])
   })
 })
 

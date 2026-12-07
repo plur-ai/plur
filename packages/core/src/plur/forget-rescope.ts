@@ -1,6 +1,6 @@
 import { namedStore, pushedContentSignature, type StoreOption } from './feedback-pin.js'
 import { staysHere, type Stays } from '../may-leave.js'
-import { editMoves, forgetMove, readMoves, removeSent, type MoveSend } from '../move-record.js'
+import { editMoves, forgetMove, readMoves, removeSent, touchMoves, type MoveSend } from '../move-record.js'
 import { addRemoval, removalOf, sameServer, textHash, withdrawSent, withoutContent, type QueuedWrite } from '../outbox-write.js'
 import { heldBy } from './write-pass.js'
 import { ExtensionRefusedError } from '../extensions/refused.js'
@@ -748,6 +748,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     for (const id of ids) {
       const send = sends.get(id)
       sends.delete(id)
+      if (send) touchMoves(this.paths.root)
       const r = await this._rescopeOne(id, target, route, remoteDriver, opts, moved, send)
       results.push(r)
       // Not sent after all: its record goes. One of an earlier move, whose
@@ -768,7 +769,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         const content = textHash(pushedContentSignature(row))
         const known = moves[row.id] ?? []
         const same = known.find(m => m.scope === target && sameServer(m.url, url) && m.content === content && m.from === row.scope)
-        const send: MoveSend = { ...(same ?? { url, scope: target, key: randomUUID(), text: textHash(row.statement), content, from: row.scope }), ...(stays ? { opted: true as const } : {}) }
+        const { keep: _keep, ...before } = same ?? {} as Partial<MoveSend>
+        const send: MoveSend = { ...(same ? before as MoveSend : { url, scope: target, key: randomUUID(), text: textHash(row.statement), content, from: row.scope }), at: this._now().toISOString(), pid: process.pid, ...(opts.keepLocal ? { keep: true as const } : {}), ...(stays ? { opted: true as const } : {}) }
         // An earlier version sent there is replaced; after a move, so is a copy sent elsewhere.
         const old = known.filter(m => m !== same && (!opts.keepLocal || m.scope === target))
         if (old.length > 0) replaced.set(row.id, old)
@@ -991,6 +993,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       const notMoved = (): RescopeResult => ({ id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,
         error: `Not moved: ${id} was marked private, or given named readers, while it was being moved, so it stays on this machine.` })
       if (!send || withdrawn((await this._loadCached(this.paths.engrams)).find(e => e.id === id))) return notMoved()
+      const notMoving = (): void => editMoves(this.paths.root, m => { for (const x of m[id] ?? []) if (x.key === send.key) delete x.pid })
       let serverId: string
       let maybeTheirs = false
       const refusedBy = await refusal(copy)
@@ -1006,6 +1009,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         // failure instead of becoming a maybe-later.
         const msg = (err as Error).message
         const failure = classifyRemoteFailure(err)
+        // Nobody is moving it any more; what it left is listed in the outbox.
+        notMoving()
         if (mayHaveStored(failure)) {
           const unknown: RescopeResult = {
             id, status: 'error', action, from_scope: source.scope, to_scope: target, outcome_unknown: true,
@@ -1064,6 +1069,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           done: (landed, error) => {
             // A store that could not be written keeps the record: moving again settles it.
             if (!error) forgetMove(this.paths.root, id, [send.key])
+            else notMoving()
             return refused && landed ? refused : step.done(landed, error)
           },
         }
