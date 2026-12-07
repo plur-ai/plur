@@ -75,7 +75,7 @@ export function readItems(path: string, text: string | null): StoreItems {
 }
 
 /** An emptied store gives out the day's ids again, so the same id can be another memory: other words, and made at another time. */
-function isOther(a: unknown, b: unknown): boolean {
+export function isOther(a: unknown, b: unknown): boolean {
   const [x, y] = [a, b] as Array<{ statement?: unknown; created_at?: unknown } | null>
   return x?.statement !== y?.statement && String(x?.created_at ?? '') !== String(y?.created_at ?? '')
 }
