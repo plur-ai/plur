@@ -5,8 +5,9 @@
  * settled by running the move again, or removed when the memory is withdrawn.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
+import yaml from 'js-yaml'
 import { basename, join } from 'path'
 import { execFileSync } from 'child_process'
 import { MemoryPrimaryStore, Plur } from '../src/index.js'
@@ -195,6 +196,52 @@ describe('an interrupted move is listed', () => {
     expect(await plur.listOutbox()).toMatchObject([{ id: s.id, kind: 'move' }])
     await plur.forget(s.id, 'wrong', { force: true })
     expect(await plur.listOutbox()).toMatchObject([{ id: s.id, kind: 'retire' }])
+  })
+})
+
+describe('an interrupted move whose memory is gone from this machine', () => {
+  const gone = async () => {
+    const s = await plur.learn('Fact moved away', { scope: 'global' })
+    await plur.learn('Another fact', { scope: 'global' })
+    const hold = stub.holdNextAppend()
+    void hold.arrived.then(() => (stub as any).server.closeAllConnections())
+    await plur.rescope(s.id, TEAM)
+    const file = join(root, 'engrams.yaml')
+    writeFileSync(file, yaml.dump({ engrams: (yaml.load(readFileSync(file, 'utf8')) as any).engrams.filter((e: any) => e.id !== s.id) }))
+    return s.id
+  }
+  const listed = (id: string) => [{ id, kind: 'move', target_scope: TEAM, state: 'needs_action', next_step: expect.stringMatching(new RegExp(`outbox --dismiss ${id}.*forget ${id}`)) }]
+
+  it('stays listed, through a flush too; forgetting it removes the copy', async () => {
+    const id = await gone(), p = open()
+    await p.flushOutbox({ force: true })
+    expect(await p.listOutbox()).toMatchObject(listed(id))
+    await p.forget(id)
+    expect(await p.listOutbox()).toMatchObject([{ id, kind: 'retire' }])
+    await p.flushOutbox({ force: true })
+    expect(copy()?.status).toBe('retired')
+    expect(await p.listOutbox()).toEqual([])
+  })
+
+  it('the owner can keep the copy: nothing is sent, and it is settled', async () => {
+    const id = await gone(), p = open()
+    expect(await p.pendingRemoval(id)).toMatchObject({ scope: TEAM, moved: true, rows: [{ id: 'ENG-SRV-001', statement: 'Fact moved away' }] })
+    await expect(p.dismissRemoval(id)).rejects.toThrow(/owner/)
+    stub.requestLog = []
+    await p.dismissRemoval(id, { ownerConfirmed: true })
+    expect(stub.requestLog).toEqual([])
+    expect(await p.listOutbox()).toEqual([])
+    expect(copy()?.status).toBe('active')
+    expect(existsSync(join(root, 'outbox.yaml.moves'))).toBe(false)
+  })
+
+  it('a folder that does not show this machine\'s memories lists none of them', async () => {
+    const id = await gone(), p = open(), work = join(root, 'work')
+    mkdirSync(work)
+    writeFileSync(join(root, 'folders.yaml'), JSON.stringify({ version: 1, folders: [{ path: work, plur: 'remote-only', scope: TEAM }] }))
+    const bound = open(); bound.bindFolder(work)
+    expect(await bound.listOutbox()).toEqual([])
+    expect(await p.listOutbox()).toMatchObject(listed(id))
   })
 })
 
