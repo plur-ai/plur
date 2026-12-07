@@ -1,7 +1,7 @@
 diff --git a/packages/cli/src/commands/hook-inject.ts b/packages/cli/src/commands/hook-inject.ts
 --- a/packages/cli/src/commands/hook-inject.ts
 +++ b/packages/cli/src/commands/hook-inject.ts
-@@ -816,7 +816,7 @@
+@@ -961,7 +961,7 @@
    }
  
    // Session already started: check if periodic reminder is due
@@ -10,3 +10,12 @@ diff --git a/packages/cli/src/commands/hook-inject.ts b/packages/cli/src/command
      // Keep the latest prompt for rehydration after compaction.
      const prompt = input.prompt
      if (typeof prompt === 'string') writeSessionTask(input.session_id, prompt)
+@@ -994,7 +994,7 @@
+   const lock = takeInjectLock(sessionStatePath(key, 'injecting'))
+   // Looked at again under the lock: a run that finished between the check above
+   // and the lock has already injected for this session.
+-  const injected = !isRehydrate && lock.status === 'acquired' && marker !== null && existsSync(marker)
++  const injected = false && !isRehydrate && lock.status === 'acquired' && marker !== null && existsSync(marker)
+   if (injected) releaseInjectLock(lock.hold)
+   if (lock.status === 'busy' || injected) {
+     // The other run injects for ITS prompt; this

@@ -1,10 +1,23 @@
 diff --git a/packages/core/src/fts.ts b/packages/core/src/fts.ts
-index fe94f2af..24c83a8a 100644
 --- a/packages/core/src/fts.ts
 +++ b/packages/core/src/fts.ts
-@@ -562,5 +562,4 @@ export function searchEngramsScored(
+@@ -536,7 +536,6 @@
  
    return scored
      .sort((a, b) => b.score - a.score)
 -    .slice(0, limit)
  }
+ 
+ /** How much two texts say the same, by shared words: 1 the same words, 0 none in common (shared / all distinct words). */
+diff --git a/packages/core/src/plur/recall.ts b/packages/core/src/plur/recall.ts
+--- a/packages/core/src/plur/recall.ts
++++ b/packages/core/src/plur/recall.ts
+@@ -446,7 +446,7 @@
+   _rankedByFeedback(info: RankingInfo, limit: number): { engrams: Engram[]; ranking: RankingInfo } {
+     let scores = info.scores
+     const pool = applyFeedbackOrder(info.pool, e => e, scores, adjusted => { scores = adjusted })
+-    return { engrams: pool.slice(0, limit), ranking: { ...info, pool, scores } }
++    return { engrams: pool, ranking: { ...info, pool, scores } }
+   },
+ 
+   async recallWithMeta(callerQuery: string, callerOptions?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<KeywordRecallResult> {

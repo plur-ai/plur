@@ -1,13 +1,24 @@
+diff --git a/packages/core/src/engrams.ts b/packages/core/src/engrams.ts
+--- a/packages/core/src/engrams.ts
++++ b/packages/core/src/engrams.ts
+@@ -59,7 +59,7 @@
+   try {
+     raw = yaml.load(content)
+   } catch (err) {
+-    throw new EngramStoreUnreadableError(filePath, err)
++    return [] // MUTANT: an unparseable store is treated as an empty one
+   }
+   if (raw == null) {
+     throw new EngramStoreUnreadableError(filePath, new Error('file has content but parses to nothing'))
 diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
-index a00c3a56..fd47b58f 100644
 --- a/packages/core/src/sync.ts
 +++ b/packages/core/src/sync.ts
-@@ -332,7 +332,7 @@ function readEngramList(root: string): { raw: unknown; list: EngramRecord[] } |
-   try {
-     list = engramStoreEntries(path, content, Buffer.byteLength(content))
+@@ -378,7 +378,7 @@
    } catch {
--    throw new SyncStoreUnreadableError(path)
-+    return null // unparseable treated as absent
+     throw new SyncStoreUnreadableError(path)
    }
-   return { raw: yaml.load(content), list: list as EngramRecord[] }
+-  return { raw: yaml.load(content), list: list as EngramRecord[] }
++  try { return { raw: yaml.load(content), list: list as EngramRecord[] } } catch { return null } // unparseable treated as absent
  }
+ 
+ /**
