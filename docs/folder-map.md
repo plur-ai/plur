@@ -104,7 +104,8 @@ nothing and contacts no server when:
 Settings and diagnostics work everywhere: `folders`, `trust`, `untrust`,
 `status`, `doctor`, `verify`, `init`, `stores`, `scopes`, `remote`, `login`,
 `extensions`, `identity`, `keys`, `packs list`, `packs preview` and
-`migrate status`. `npx @plur-ai/claw learn|recall|forget` and `plur-mcp packs`
+`migrate status`. (The MCP server's tools are stricter: where memory is off or
+undecided they change no settings and contact no server.) `npx @plur-ai/claw learn|recall|forget` and `plur-mcp packs`
 follow the same rule.
 
 A script or CI job that uses memory needs the folder turned on first: run
@@ -170,13 +171,14 @@ one with `plur remote` or `plur stores add` first).
   server cannot read the editor's workspace folders, that call reads and writes
   nothing and says so; the next call asks again.
 - **Not yet:** the opencode plugin follows the folder map once its folder-map
-  support (#1517) is in. The OpenClaw plugin follows `off` (for the agent's
-  workspace) and pauses when `folders.yaml` cannot be read, but not
-  remote-only: there it uses your personal store as usual. It works in a
-  workspace nobody decided about, because installing it is the decision.
-  The Hermes plugin reads no folder map of its own. (Hermes calls the `plur` CLI, which binds to the folder that process
-  runs in — not necessarily your workspace.) Do not use those integrations for
+  support (#1517) is in. The Hermes plugin reads no folder map of its own.
+  (Hermes calls the `plur` CLI, which binds to the folder that process runs in, not necessarily your workspace.) Do not use those integrations for
   work that must stay off your personal store.
+- **No memory there:** the OpenClaw plugin cannot keep to a team scope, so in a
+  remote-only workspace (the agent's) it reads and writes nothing, and its log
+  says so once. It does the same where memory is `off` or `folders.yaml` cannot
+  be read. It works in a workspace nobody decided about, because installing it
+  is the decision.
 
 ### What happens there
 

@@ -126,8 +126,8 @@ export class PlurContextEngine implements ContextEngine {
 
   /**
    * Why memory is paused for `folder` (the agent's workspace), or null.
-   * Paused when the folder map cannot be read, or turns the workspace off;
-   * read on every call, so a change applies at once. A workspace nobody
+   * Paused when the folder map cannot be read, or sets the workspace to off
+   * or remote-only (the engine cannot keep personal memory out); read on every call, so a change applies at once. A workspace nobody
    * decided about works: installing the plugin for it is the decision, and
    * OpenClaw has no way to show the folder question.
    */
@@ -136,8 +136,12 @@ export class PlurContextEngine implements ContextEngine {
     let why: string | null = null
     try {
       const problem = folderMapProblem(root)
+      const mode = !problem && folder ? this.plur.resolveFolderPolicy(folder, { readOnly: true }).mode : undefined
       if (problem) why = folderMapProblemText(problem, root)
-      else if (folder && this.plur.resolveFolderPolicy(folder, { readOnly: true }).mode === 'off') {
+      else if (folder && mode === 'remote-only') {
+        why = `This workspace (${escapedText(folder)}) is remote-only, which the OpenClaw plugin does not support, so it has no memory here: ` +
+          'nothing was read from or written to memory. The PLUR tools (MCP) use the team scope here.'
+      } else if (folder && mode === 'off') {
         why = `PLUR memory is off in this workspace (${escapedText(folder)}): your folder map turns it off, so nothing was read from or ` +
           'written to memory. Only the user can turn it back on, from a terminal (plur folders list shows the entry).'
       }

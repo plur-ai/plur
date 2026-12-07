@@ -152,7 +152,7 @@ export interface OutboxMethods {
   sync(remote?: string, options?: { full?: boolean; remoteType?: SyncRemoteType; freshHistory?: boolean; removeNotes?: boolean; join?: boolean; progress?: boolean }): Promise<SyncResult>
 
   /** Get git sync status without making changes. */
-  syncStatus(): SyncStatus
+  syncStatus(options?: { fetch?: boolean }): SyncStatus
 
   /** Count engrams pending remote sync (outbox entries). Must mirror
    *  flushOutbox()'s filter exactly: a retired engram still carrying `_outbox`
@@ -591,8 +591,8 @@ export const outboxMethods: OutboxMethods & ThisType<Plur> = {
     return result
   },
 
-  syncStatus(): SyncStatus {
-    return getSyncStatus(this.paths.root)
+  syncStatus(options?: { fetch?: boolean }): SyncStatus {
+    return getSyncStatus(this.paths.root, options)
   },
 
   async outboxCount(): Promise<number> {

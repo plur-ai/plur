@@ -187,15 +187,16 @@ function countDiff(root: string, direction: 'ahead' | 'behind'): number {
   return count ? parseInt(count, 10) : 0
 }
 
-export function getSyncStatus(root: string): SyncStatus {
+/** `fetch: false`: from what is on disk, leaving the repository as it is. */
+export function getSyncStatus(root: string, options: { fetch?: boolean } = {}): SyncStatus {
   if (!isGitRepo(root) || repositoryProblem(root) !== null) {
     return { initialized: false, remote: null, dirty: false, branch: null, ahead: 0, behind: 0 }
   }
   const remote = syncRemote(root)
   // Fetch remote state if available (ignore errors for offline)
-  if (remote) gitSafe(['fetch', 'origin', '--quiet'], root)
+  if (remote && options.fetch !== false) gitSafe(['fetch', 'origin', '--quiet'], root)
   // Lock databases stay on disk, and a .gitignore written before 0.25 does not name them.
-  const status = gitSafe(['status', '--porcelain', '--', '.', ':(exclude,glob)**/*.lockdb', ':(exclude,glob)**/*.shrink'], root)
+  const status = gitSafe(['--no-optional-locks', 'status', '--porcelain', '--', '.', ':(exclude,glob)**/*.lockdb', ':(exclude,glob)**/*.shrink'], root)
   return {
     initialized: true,
     remote,

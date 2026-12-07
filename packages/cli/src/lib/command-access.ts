@@ -17,8 +17,8 @@ import { plurRoot } from './folder-gate.js'
  * packages/mcp/src/folder-gate.ts). Commands with no MCP tool: store
  * maintenance (restore, migrate, reindex, rerank-eval, audit), the history
  * commands that write or list memories (checkpoint, manifest) and the
- * dashboard are gated; verify only re-hashes, so it is admin. `plur stores`
- * and `plur scopes` are admin as their tools are.
+ * dashboard are gated; verify only re-hashes, so it is admin. `plur stores`,
+ * `plur scopes` and `plur packs preview` are admin here and gated there.
  */
 export type CommandAccess = 'gated' | 'admin' | 'hook' | readonly string[]
 

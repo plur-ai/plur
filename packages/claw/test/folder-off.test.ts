@@ -40,6 +40,7 @@ it('control: an undecided workspace works, the installed plugin is the decision'
 
 it.each([
   ['off', () => `version: 1\nfolders:\n  - path: ${JSON.stringify(work)}\n    plur: off\n`, /memory is off in this workspace/],
+  ['remote-only', () => `version: 1\nfolders:\n  - path: ${JSON.stringify(work)}\n    plur: remote-only\n    scope: group:acme\n`, /remote-only[\s\S]*no memory/],
   ['a broken map', () => 'version: 1\nfolders:\n  - path: /x\n    plur: offf\n', /line 4[\s\S]*plur .*folders repair/],
 ])('%s: nothing is read, learned or captured, and the log says why once', async (_name, map, why) => {
   writeFileSync(join(store, 'folders.yaml'), map())
