@@ -167,6 +167,14 @@ describe('extractMetaEngrams', () => {
       expect(result.results).toHaveLength(0)
     })
 
+    it('nor is one given for validation', async () => {
+      const held = [{ visibility: 'private' }, { commitment: 'draft' }, { readers: { mode: 'named', principals: ['user:ann'] } }, { scope: 'local' }, {}]
+      const validation_engrams = held.map((h, i) => ({ ...makeEngram(`ENG-MED-00${i}`, `Dosing note ${i}`, 'medicine'), ...h })) as Engram[]
+      const prompts: string[] = []
+      await extractMetaEngrams(pair({}), async p => { prompts.push(p); return mockLlm(p) }, { run_validation: true, validation_engrams })
+      expect([...new Set(prompts.join().match(/Dosing note \d/g))]).toEqual(['Dosing note 4'])
+    })
+
     it('memories of one scope give a memory in that scope; of several, a global one', async () => {
       const one = (await extractMetaEngrams(pair({ scope: 'project:alpha' }), mockLlm)).results
       expect(one.map(m => [m.scope, m.sources[0].scope])).toEqual([['project:alpha', 'project:alpha']])

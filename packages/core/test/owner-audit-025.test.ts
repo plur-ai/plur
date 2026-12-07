@@ -87,6 +87,16 @@ describe('a search in a personal scope is not sent to a team server', () => {
       expect(stub.recallCalls).toBe(2)
     } finally { await stub.stop() }
   })
+  it('nor when both name the same organisation: only your own store for that scope is asked', () => {
+    plur.close()
+    const team = { url: 'http://127.0.0.1:9/team', token: 't', scope: 'group:acme/eng' }
+    const other = { url: 'http://127.0.0.1:9/team', token: 't', scope: 'user:acme:ann' }
+    const own = { url: 'http://127.0.0.1:9/team', token: 't', scope: 'user:acme:bob' }
+    const asked = (stores: unknown[], scope: string) => { plur = open(stores); const s = plur._remoteRecallHosts({ scope }).flatMap(h => h.scopes); plur.close(); return s }
+    for (const scope of ['user:acme:bob', 'user:acme/bob', 'agent:acme:helper']) expect(asked([team, other], scope), scope).toEqual([])
+    expect(asked([team, other, own], 'user:acme:bob')).toEqual(['user:acme:bob'])
+    expect(asked([team], 'group:acme/ops')).toEqual(['group:acme/eng'])
+  })
 })
 
 describe('an unknown visibility', () => {
