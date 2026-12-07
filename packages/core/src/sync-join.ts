@@ -12,6 +12,7 @@ import { dirname, join } from 'path'
 import { BACKUP_DIR } from './backup.js'
 import { plurCommand } from './shell.js'
 import { GIT_COMMAND_TIMEOUT_MS } from './store/async-lock.js'
+import { gitEnv } from './sync-git.js'
 
 export class SyncJoinNeededError extends Error {
   constructor(root: string, remote: string) {
@@ -30,7 +31,7 @@ export class SyncJoinNeededError extends Error {
 /** The branch a remote keeps its store on, or null for an empty remote. Throws when the remote does not answer. */
 export function remoteBranch(root: string, remote: string): string | null {
   const out = execFileSync('git', ['ls-remote', '--symref', '--', remote, 'HEAD', 'refs/heads/*'], {
-    cwd: root, encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: gitEnv(root), encoding: 'utf8', timeout: GIT_COMMAND_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'],
   })
   const head = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out)?.[1]
   const heads = [...out.matchAll(/^[0-9a-f]+\trefs\/heads\/(\S+)$/gm)].map(m => m[1])
@@ -50,7 +51,7 @@ export async function fetchHistory(root: string, remote: string, progress: boole
   try {
     await new Promise<void>((done, fail) => {
       const child = spawn('git', ['clone', '--bare', '--single-branch', '--branch', branch, progress ? '--progress' : '--quiet', '--', remote, dir], {
-        cwd: root, stdio: ['ignore', 'ignore', progress ? 'inherit' : 'pipe'], windowsHide: true,
+        cwd: root, env: gitEnv(root), stdio: ['ignore', 'ignore', progress ? 'inherit' : 'pipe'], windowsHide: true,
       })
       let err = ''
       child.stderr?.on('data', c => { err = (err + String(c)).slice(-2000) })

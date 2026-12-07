@@ -70,7 +70,7 @@ describe.skipIf(win)('a remote that changes while a sync runs', () => {
       writeFileSync(at('count'), '')
       rmSync(at('moved'), { force: true })
       beforeGit(`if [ -s '${at('count')}' ]; then echo x >> '${at('count')}'; fi
-if [ $(wc -l < '${at('count')}') -eq ${n + 1} ] && [ ! -e '${at('moved')}' ]; then touch '${at('moved')}'; "$REAL" -C '${at('remote.git')}' update-ref refs/heads/main ${next}; fi
+if [ $(wc -l < '${at('count')}') -eq ${n + 1} ] && [ ! -e '${at('moved')}' ]; then touch '${at('moved')}'; env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE "$REAL" -C '${at('remote.git')}' update-ref refs/heads/main ${next}; fi
 if [ "$1" = ls-remote ] && [ ! -s '${at('count')}' ]; then echo x >> '${at('count')}'; fi`)
       let err: Error | null = null
       try { sync(at('b')) } catch (e) { err = e as Error }

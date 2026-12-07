@@ -89,18 +89,27 @@ export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
 
   // Fresh ids for memories of this machine whose id is another memory there.
   const taken = new Set([...B.keys(), ...T.keys(), ...ours.map(r => String(idOf(r)))])
+  const clashes = new Set<string>()
   for (const row of ours) {
     const id = idOf(row)
     if (id === undefined) continue
-    const clash = B.has(id) ? (b_.has(id) ? isOther(b_.get(id), row) : T.has(id) && keep(row) && isOther(B.get(id), row))
+    // The same memory as before, kept here only, while the id went to another one there.
+    const apart = b_.has(id) && t_.has(id) && !keep(row) && (row as { status?: unknown }).status !== 'retired' && isOther(row, t_.get(id)) && (!shared || mine(row))
+    const clash = B.has(id) ? (b_.has(id) ? apart || isOther(b_.get(id), row) : T.has(id) && keep(row) && isOther(B.get(id), row))
       : T.has(id) && (t_.has(id) || keep(row)) && !sameMemory(t_.get(id) ?? T.get(id), row) && !rules.savedHere(T.get(id))
     if (!clash) continue
     // A sync that was stopped after its push has given it one already.
     const to = underFreshId(id, row, B) ?? freshDuplicateId(id, row, taken)
     taken.add(to)
     map.set(id, to)
+    if (!apart) clashes.add(id)
   }
-  const L = byId(follow(ours))
+  // References follow, but not one that came with the row: it means the other memory.
+  const L = byId(clashes.size === 0 ? follow(ours) : ours.map(row => {
+    const id = String(idOf(row))
+    const came = `${JSON.stringify(B.get(id)) ?? ''} ${clashes.has(id) ? '' : JSON.stringify(T.get(id)) ?? ''}`.match(ENGRAM_ID_TOKEN) as string[] | null ?? []
+    return renameEngramIdRefs(row, new Map([...map].filter(([x]) => x === id || !clashes.has(x) || !came.includes(x))))
+  }))
 
   const inside = new Set([...t_.keys(), ...[...L].filter(([, r]) => keep(r)).map(([id]) => id)])
   const project = (row: unknown): unknown => shared ? withLinksInside(rules.bare(row), inside) : row
@@ -114,7 +123,8 @@ export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
   for (const id of new Set([...T.keys(), ...L.keys()])) {
     const l = L.get(id), b = b_.get(id), raw = T.get(id), t = t_.get(id)
     if (l === undefined) {
-      if (b === undefined || t === undefined) { here(t); there(raw) }
+      // Also when the id went to another memory: what was removed here is the one before it.
+      if (b === undefined || t === undefined || isOther(b, t)) { here(t); there(raw) }
       else if (rules.compacted(b)) out.removed.add(id)
       else if (shared) { here(t); there(raw) }
       else out.goneThere.push(b)
@@ -133,6 +143,7 @@ export function mergeStore(v: Versions, rules: StoreRules): StoreMerge {
     if (!keep(l)) {
       const retired = (l as { status?: unknown }).status === 'retired'
       if (t === undefined) { here(l); there(raw) }
+      else if (isOther(l, t)) { out.goneHere.push(l); here(t); there(raw) }
       else if (!shared || (retired ? (raw as { status?: unknown }).status !== 'retired' : mine(raw))) { here(l); out.removed.add(id) }
       else { here(mergeValue(b ?? t, l, t)); there(raw) }
       continue
@@ -166,7 +177,7 @@ export function mergeSide(file: string, v: Versions, m: StoreMerge, pushed: Read
   const b = received(v.base, m.acceptedBase), t = received(v.theirs, m.acceptedTheirs)
   // References here follow a memory to its fresh id; a record that is the remote's own does not.
   const map = new Map(m.renames.map(r => [r.from, r.to] as const))
-  const known = new Set(map.size > 0 ? v.theirs.map(r => JSON.stringify(r)) : [])
+  const known = new Set(map.size > 0 ? [...v.theirs, ...v.base].map(r => JSON.stringify(r)) : [])
   const renamed = map.size > 0 ? v.live.map(r => known.has(JSON.stringify(r)) ? r : renameEngramIdRefs(r, map)) : v.live
   const mayGo = namesOnly(pushed)
   const there = new Set(t.map(r => JSON.stringify(r)))

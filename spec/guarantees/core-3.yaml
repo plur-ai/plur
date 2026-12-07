@@ -1082,18 +1082,30 @@ anchors:
     kind: guarantee
     rule: a server name shown in a message never carries a user name or token from its url
     none: no test passes a url with userinfo to the resolver and reads the message
+  packages/core/src/sync-git.ts#assertOwnRepository:
+    kind: guarantee
+    rule: sync works only on the git repository in the store folder, and refuses a .git that is a part of or a link to another
+    tests:
+      - packages/core/test/sync-steps.test.ts::also when git named another one to the program that runs PLUR
+      - packages/core/test/sync-steps.test.ts::%s is refused
+  packages/core/src/sync-notes.ts#(module):
+    kind: guarantee
+    rule: a session note is never sent to a shared sync repository, except one about memories the repository has
+    tests:
+      - packages/core/test/sync-steps.test.ts::a note that names no memory does not go there
+      - >-
+        packages/core/test/sync-steps.test.ts::a note about memories the repository has goes there; a session summary, or
+        one that also names another memory, does not
   packages/core/src/sync.ts#(module):
     kind: guarantee
     rule: >-
       a shared sync remote receives only shared-scope, non-private memories and side records about them; personal and
-      private memories never leave the machine that way
+      private memories and session summaries never leave the machine that way
     lean:
       - PlurSpec/Persistence.lean:r2_no_leak
     tests:
       - "packages/core/test/sync.test.ts::shared: commits ONLY shared-scope, non-private engrams"
-      - >-
-        packages/core/test/sync.test.ts::shared: strips episodes referencing engrams outside the push set, keeps the
-        rest
+      - "packages/core/test/sync.test.ts::shared: only an episode about pushed engrams is sent"
     promises:
       - SYN-1
       - SYN-4

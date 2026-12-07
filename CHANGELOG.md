@@ -27,6 +27,9 @@ Do these once:
 Do these if they apply to you:
 
 - **You sync your store with git:** read "Check this if you use git sync" below.
+- **You sync with a shared repository** (`remote_type: shared`): earlier versions
+  also sent your session summaries. Take yours out with `plur sync --remove-notes`;
+  they stay on your machine. Earlier commits in the repository keep them.
 - **A script or CI job uses `plur` or the Python SDK:** turn its folder on with
   `plur folders set <folder> --on`. In a folder nobody decided about, scripts and
   agents now get the folder question instead of memory.
@@ -79,6 +82,9 @@ happened when two machines had both saved memories before syncing.
 - **Git no longer changes your store files.** PLUR merges memory by memory,
   pushes, and then replaces each file in one step. A sync stopped by Ctrl-C or a
   crash leaves whole files, and the next one finishes it.
+- **A store that 0.24 left in the middle of a sync** keeps everything saved since.
+- **Sync uses only the git repository in the store folder**, also when it runs from
+  a git hook or the folder above is under git.
 - **An unreadable store on the remote is refused**, not taken over. A remote that
   cannot be reached is reported, not called "in sync".
 
@@ -156,6 +162,10 @@ happened when two machines had both saved memories before syncing.
 - **A redirect from a server is reported, not followed.**
 - **A shared sync repository does not get your local git history**, only what may
   be shared now.
+- **Session summaries no longer go to a shared sync repository.** Only a note that
+  names memories the repository has, and no others, still does, such as a failure
+  report. A personal repository gets them all. Summaries already in a shared one
+  stay until their author removes them.
 - **A shared repository cannot replace a memory that is only on your machine.**
   Links and contradictions that arrive from it apply to memories in it.
 - **Only the author takes a memory out of a shared repository** by marking it

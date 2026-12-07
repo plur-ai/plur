@@ -45,7 +45,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, string>> = {
   status: '',
   stores: '--url= --scope= --token= --token-env= --readonly --overwrite-scope --shared --register',
   // --reembed: doctor and older messages name it beside --full, which does the work.
-  sync: '--full --reembed --join --fresh-history',
+  sync: '--full --reembed --join --fresh-history --remove-notes',
   tensions: `--scan --no-persist --scope= --domain= --min-confidence= --max-pairs= --batch-size= --temporal-discount --no-temporal-discount --status= --winner= ${LLM}`,
   timeline: '--limit=',
   trust: '--list --nonce=',
