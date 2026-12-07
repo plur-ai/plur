@@ -147,7 +147,7 @@ describe('content a team server is not sent', () => {
     for (const opts of [{ dry_run: true }, {}]) {
       const { results: [r] } = await plur.rescope(s.id, TEAM, opts)
       expect(r.status).toBe('error')
-      expect(r.error).toMatch(/body, kind/)
+      expect(r.error).toMatch(/: body\b/)
     }
     expect(posts()).toEqual([])
     expect(active()).toMatchObject([{ id: s.id, structured_data: { body } }])
@@ -161,7 +161,7 @@ describe('content a team server is not sent', () => {
     const s = await open().learn('Roll back first', { scope: TEAM, ...full } as never)
     config()
     const { results: [r] } = await open().uploadLocal([s.id])
-    expect(r).toMatchObject({ outcome: 'failed', error: expect.stringMatching(/^Not sent: .*body, kind/) })
+    expect(r).toMatchObject({ outcome: 'failed', error: expect.stringMatching(/^Not sent: .*: body\b/) })
     expect(posts()).toEqual([])
     expect(active()).toMatchObject([{ id: s.id, structured_data: { body } }])
   })
@@ -176,7 +176,7 @@ describe('content a team server is not sent', () => {
   it.each(['sent', 'queued'])('a direct team save (%s) says so in its answer', async how => {
     if (how === 'queued') stub.appendErrorResponse = { status: 503, body: 'down' }
     const s = await plur.learnRouted('Roll back first', { scope: TEAM, ...full } as never)
-    expect(plur.deliveryOf(s, TEAM).warning).toMatch(/body, kind/)
+    expect(plur.deliveryOf(s, TEAM).warning).toMatch(/: body\b/)
     expect(plur.deliveryOf(await plur.learnRouted('Nothing more to say', { scope: TEAM, rationale: 'r' }), TEAM).warning).toBeUndefined()
   })
 
