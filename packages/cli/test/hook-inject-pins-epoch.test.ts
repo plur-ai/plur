@@ -95,6 +95,75 @@ describe('hook-inject: pins once per context (R7)', () => {
     expect(skill('S4')).not.toContain(pinId)
   }, 120_000)
 
+  describe('#1941', () => {
+    const own = (name: string, config = '') => {
+      const path = join(dir, name)
+      mkdirSync(path, { recursive: true })
+      writeFileSync(join(path, 'config.yaml'), `embeddings:\n  enabled: false\n${config}`)
+      return { plur: new Plur({ path }), env: { PLUR_PATH: path }, path }
+    }
+    const first = (sid: string, e: Record<string, string>, prompt: string) => run([], { session_id: sid, hook_event_name: 'UserPromptSubmit', prompt }, e)
+    const event = (sid: string, e: Record<string, string>) => run(['--event', 'skill'], { session_id: sid, hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: 'zephyr-quartz' } }, e)
+
+    it('a project pin that only matched the prompt does not count as delivering the pins', async () => {
+      const s = own('store-scoped')
+      await s.plur.learn('zephyr-quartz is the planning codeword of the other project', { scope: 'project:other', type: 'behavioral', pinned: true } as never)
+      const out = first('P1', s.env, 'zephyr-quartz planning codeword')
+      expect(out).toContain('planning codeword of the other project')
+      // Added after the first prompt: offered, because nothing was recorded as delivered.
+      const late = await s.plur.learn('LATEPIN always answer in plain language', { scope: 'global', type: 'behavioral', pinned: true } as never)
+      expect(event('P1', s.env)).toContain(late.id)
+    }, 120_000)
+
+    it('a pin that did not fit is offered again when the budget is larger, and not before', async () => {
+      const s = own('store-overflow', 'injection_budget: 4000\n')
+      const ids: string[] = []
+      for (let i = 0; i < 6; i++) ids.push((await s.plur.learn(`PIN${i} zephyr-quartz ${`word${i} `.repeat(60)}`, { scope: 'global', type: 'behavioral', pinned: true } as never)).id)
+      const missing = (out: string) => ids.filter(id => !out.includes(id))
+      const budget = (n: number) => writeFileSync(join(s.path, 'config.yaml'), `embeddings:\n  enabled: false\ninjection_budget: ${n}\n`)
+      budget(600)
+      const left = missing(first('P2', s.env, 'anything at all'))
+      expect(left.length).toBeGreaterThan(0)
+      expect(left.length).toBeLessThan(ids.length)
+      expect(missing(event('P2', s.env))).toHaveLength(ids.length)
+      budget(8000)
+      expect(missing(event('P2', s.env))).toEqual([])
+      expect(missing(event('P2', s.env))).toHaveLength(ids.length)
+    }, 120_000)
+
+    it('a pin added after the delivery waits for the next context (as designed)', async () => {
+      const s = own('store-added')
+      await s.plur.learn('FIRSTPIN always answer in plain language', { scope: 'global', type: 'behavioral', pinned: true } as never)
+      expect(first('P3', s.env, 'hello there')).toContain('FIRSTPIN')
+      const late = await s.plur.learn('SECONDPIN always name the file', { scope: 'global', type: 'behavioral', pinned: true } as never)
+      expect(event('P3', s.env)).not.toContain(late.id)
+      expect(run(['--rehydrate'], { session_id: 'P3', hook_event_name: 'SessionStart', source: 'compact' }, s.env)).toContain(late.id)
+    }, 120_000)
+  })
+
+  it('an ended and resumed session gets its memories once, pins included, within the same budget', async () => {
+    const path = join(dir, 'store-resume')
+    mkdirSync(path)
+    writeFileSync(join(path, 'config.yaml'), 'embeddings:\n  enabled: false\ninjection_budget: 800\n')
+    const plur = new Plur({ path })
+    await plur.learn('RESUMEPIN always answer in plain language', { scope: 'global', type: 'behavioral', pinned: true } as never)
+    for (let i = 0; i < 30; i++) await plur.learn(`zephyr-quartz planning note ${i} ${`detail${i} `.repeat(20)}`, { scope: 'global', type: 'behavioral' })
+    const e = { PLUR_PATH: path }
+    const prompt = (text: string) => run([], { session_id: 'R1', hook_event_name: 'UserPromptSubmit', prompt: text }, e)
+    const other = (hook: string, input: object) => runCli('node', [CLI, hook], { input: JSON.stringify({ cwd: dir, session_id: 'R1', ...input }), encoding: 'utf-8', env: { ...env, ...e }, cwd: dir }).stdout
+    const before = prompt('zephyr-quartz planning')
+    other('hook-session-end', { reason: 'exit' })
+    expect(other('hook-session-resume', { hook_event_name: 'SessionStart', source: 'resume' })).toBe('')
+    const resumed = prompt('zephyr-quartz planning')
+    expect(resumed).toContain('RESUMEPIN')
+    expect(resumed).toContain('session started')
+    // Four characters a token; the header lines are outside the budget, on a first start too.
+    expect(resumed.length).toBeLessThan(800 * 4 + 600)
+    expect(resumed.length).toBeLessThan(before.length + 100)
+    expect(prompt('zephyr-quartz planning again')).toBe('')
+    expect(run(['--event', 'skill'], { session_id: 'R1', hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: 'zephyr-quartz' } }, e)).not.toContain('RESUMEPIN')
+  }, 120_000)
+
   it('a skill event builds its query from the stored session task (W5)', () => {
     run([], { session_id: 'S5', hook_event_name: 'UserPromptSubmit', prompt: 'fix the invoice exporter ledger upload retries' })
     const ev = run(['--event', 'skill'], { session_id: 'S5', hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: 'review' } })

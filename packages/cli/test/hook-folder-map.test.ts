@@ -379,6 +379,26 @@ describe('Cursor hooks read the folder map (#1347)', () => {
     expect(cli(['hook-cursor-session-start'], { conversation_id: 'cu-ask' }).stdout).toBe('')
   })
 
+  it('the question stays out of the repository, and its ignore file goes with it (#1429)', () => {
+    rmSync(join(repo, '.git'), { recursive: true, force: true })
+    const git = (...args: string[]) => runCli('git', ['-C', repo, ...args], { encoding: 'utf-8' }).stdout
+    git('init', '-q')
+    const before = git('status', '--porcelain', '-uall')
+    cli(['hook-cursor-session-start'], { conversation_id: 'cu-git' })
+    expect(existsSync(rule())).toBe(true)
+    expect(git('status', '--porcelain', '-uall')).toBe(before)
+    const ignore = join(repo, '.cursor', 'rules', '.gitignore')
+    mapFolder(repo, '    plur: off\n')
+    cli(['hook-cursor-session-start'], { conversation_id: 'cu-git-off' })
+    expect(existsSync(ignore)).toBe(false)
+    // The user's own file is neither changed nor removed.
+    writeFileSync(ignore, 'mine.mdc\n')
+    rmSync(join(dir, '.plur', 'folders.yaml'))
+    cli(['hook-cursor-session-start'], { conversation_id: 'cu-git-own' })
+    expect(existsSync(rule())).toBe(true)
+    expect(readFileSync(ignore, 'utf8')).toBe('mine.mdc\n')
+  })
+
   it('off: silent, and a question left in the rule file by an earlier session is removed', () => {
     cli(['hook-cursor-session-start'], { conversation_id: 'cu-first' })
     expect(existsSync(rule())).toBe(true)

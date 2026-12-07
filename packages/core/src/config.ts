@@ -92,6 +92,7 @@ const BLOCKS = PlurConfigSchema.shape as unknown as Record<string, z.ZodType>
 const FAIL_SAFE_BLOCKS: Record<string, { value: unknown; effect: string }> = {
   pinning: { value: { agents: 'request' }, effect: 'pinning.agents is request until this is fixed' },
   auto_route_scope: { value: false, effect: 'automatic scope routing is off until this is fixed' },
+  observations: { value: { capture: false }, effect: 'tool calls are not recorded until this is fixed' },
 }
 
 type ZodIssue = z.core.$ZodIssue

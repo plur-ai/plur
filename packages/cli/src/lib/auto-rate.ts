@@ -1,7 +1,8 @@
 import {
   appendFileSync, readFileSync, openSync, fstatSync, readSync, closeSync, existsSync,
-  renameSync, unlinkSync, readdirSync,
+  renameSync, unlinkSync, readdirSync, writeSync, fsyncSync, utimesSync,
 } from 'fs'
+import { createHash } from 'crypto'
 import { join, dirname, basename } from 'path'
 import { tmpdir } from 'os'
 import { spawn } from 'child_process'
@@ -99,6 +100,23 @@ function appendIds(path: string, ids: string[]): boolean {
     // Fail-open for the hook — but the caller learns the record did not land.
     // The write-ahead "rated" record decides whether the verdict may be
     // applied at all.
+    return false
+  }
+}
+
+/**
+ * Take the one verdict `id` may get in this session, in one step: an exclusive
+ * create decides between two workers, and the record the next turn reads is on
+ * disk before the verdict is applied. False: taken already, or not recorded.
+ */
+function claimVerdict(ratedFile: string, id: string): boolean {
+  if (!ensureSessionDir(DIR)) return false
+  try {
+    closeSync(openSync(`${ratedFile}.${createHash('sha256').update(id).digest('hex').slice(0, 20)}`, 'wx', 0o600))
+    const fd = openSync(ratedFile, 'a', 0o600)
+    try { writeSync(fd, `${id}\n`); fsyncSync(fd) } finally { closeSync(fd) }
+    return true
+  } catch {
     return false
   }
 }
@@ -210,8 +228,14 @@ export function spawnWorker(editor: AutoRateEditor, sessionId: string, flags: Gl
   }
 }
 
-/** A worker lock older than this, or owned by a dead pid, is abandoned. */
-const WORKER_STALE_MS = 15 * 60 * 1000
+/**
+ * How long a worker may run: only an immortal-process guard, far above any
+ * real run. When it fires, the exit waits (bounded) until no store write is in
+ * flight (exitWhenStoreIdle).
+ */
+export const WORKER_CEILING_MS = parseInt(process.env.PLUR_AUTO_RATE_WORKER_CEILING_MS ?? '', 10) || 15 * 60_000
+/** A worker lock untouched this long, or owned by a dead pid, is abandoned. A worker touches it each turn. */
+const WORKER_STALE_MS = Math.max(15 * 60_000, WORKER_CEILING_MS)
 /** How long a worker waits for another worker's lock while a `.queue-ws` turn is pending (below the 15 min worker ceiling). */
 const LOCK_WAIT_MS = 14 * 60 * 1000
 
@@ -332,6 +356,7 @@ export async function runWorker(
           let turn: QueuedTurn
           try { turn = JSON.parse(line) as QueuedTurn } catch { continue }
           plur ??= createPlur(flags)
+          try { utimesSync(lock, new Date(), new Date()) } catch { /* only an older worker reads its age */ }
           const out = await autoRateTurn({ editor, sessionId, reply: turn.reply, flags, cwd: turn.cwd, ...(turn.workspaceScope !== undefined ? { workspaceScope: turn.workspaceScope } : {}), plur, captureDeadline })
           total.rated.push(...out.rated)
           total.captured += out.captured
@@ -420,8 +445,8 @@ export async function autoRateTurn(opts: {
         // kill between the two can lose this one signal but can never apply it
         // twice. And only if the record landed: a verdict whose record failed is
         // skipped, because nothing would stop the next turn from applying it again.
-        if (!appendIds(ratedFile, [v.id])) {
-          process.stderr.write(`[plur] auto-rate: ${v.id} skipped (could not record it as rated)\n`)
+        if (!claimVerdict(ratedFile, v.id)) {
+          process.stderr.write(`[plur] auto-rate: ${v.id} skipped (rated already, or it could not be recorded)\n`)
           continue
         }
         try {

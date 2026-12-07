@@ -250,6 +250,11 @@ export function cursorReminderRulePath(cwd: string = process.cwd()): string {
   return join(cwd, '.cursor', 'rules', 'plur-reminder.mdc')
 }
 
+/** Keeps the two files above out of git in a folder `plur init --cursor` has not set up. */
+export function cursorRulesIgnorePath(cwd: string = process.cwd()): string {
+  return join(cwd, '.cursor', 'rules', '.gitignore')
+}
+
 /**
  * List all known config files (existing or not) so the doctor command
  * can report on each.
