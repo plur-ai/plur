@@ -12,8 +12,8 @@
  *   entry is returned while a background refresh runs (unless offline).
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
-import { dirname } from 'path'
+import { atomicWrite } from './atomic-write.js'
+import { readFileSync } from 'fs'
 import { updateCheckDisabledByEnv, markOffline, offlineInferred, _resetInferredOffline } from './offline.js'
 import { npmLatest, UNKNOWN_REGISTRY } from './npm-latest.js'
 
@@ -91,16 +91,13 @@ function readDisk(file: string, packageName: string): DiskEntry | null {
   }
 }
 
-/** Write-to-temp then rename, so a reader never sees half a file. */
+/** One atomic write, so a reader never sees half a file. */
 function writeDisk(file: string, packageName: string, e: DiskEntry): void {
   try {
     let all: Record<string, DiskEntry> = {}
     try { all = JSON.parse(readFileSync(file, 'utf8')) ?? {} } catch { /* new file */ }
     all[packageName] = e
-    mkdirSync(dirname(file), { recursive: true })
-    const tmp = `${file}.${process.pid}.tmp`
-    writeFileSync(tmp, JSON.stringify(all, null, 2) + '\n')
-    renameSync(tmp, file)
+    atomicWrite(file, JSON.stringify(all, null, 2) + '\n', { durable: false })
   } catch {
     // An unwritable cache only costs a lookup on the next start.
   }

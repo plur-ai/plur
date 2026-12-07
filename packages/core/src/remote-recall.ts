@@ -9,6 +9,7 @@
  *   store entry whose scope equals it exactly, never another user's and never wider; no context → zero calls. `dial: always|never` per store and `PLUR_REMOTE_RECALL=off` override.
  */
 
+import { atomicWrite } from './atomic-write.js'
 import * as fs from 'fs'
 import { plurRoot } from './plur-home.js'
 import { createHash } from 'crypto'
@@ -508,18 +509,15 @@ export function readRemoteHealth(path: string): RemoteHealthFile {
 }
 
 /**
- * Atomic unique-tmp write: two concurrent one-shot hook processes must never
- * interleave partial writes. Unique tmp name (pid + random) then rename.
+ * Atomic write: two concurrent one-shot hook processes must never
+ * interleave partial writes.
  * Atomicity alone is not enough against LOST UPDATES — callers that mutate
  * state they read earlier must go through {@link persistHostChanges} or
  * {@link withRemoteHealthLock}, which re-read under the file lock.
  */
 function writeRemoteHealth(path: string, file: RemoteHealthFile): boolean {
   try {
-    fs.mkdirSync(dirname(path), { recursive: true })
-    const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(file))
-    fs.renameSync(tmp, path)
+    atomicWrite(path, JSON.stringify(file), { durable: false })
     return true
   } catch {
     // health persistence is best-effort — never break recall
