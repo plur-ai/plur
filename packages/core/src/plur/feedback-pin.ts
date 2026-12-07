@@ -1,3 +1,4 @@
+import { FORGOTTEN_TEXT } from '../withheld-text.js'
 import { staysHere } from '../may-leave.js'
 import { hasRestrictedReaders, READERS_STAY_REASON } from '../readers.js'
 import { isLockedMemoryError, isOwnerLocked, lockedForgetError, meaningChange } from '../locked.js'
@@ -656,6 +657,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
 
   async _updateEngramReturning(updated: Engram, options?: { actor?: PinActor; ownerConfirmed?: boolean }): Promise<Engram | null> {
     this._assertWritable()
+    if (updated.statement === FORGOTTEN_TEXT) throw new Error(`${updated.id} is forgotten: this is the record a lookup gives of it, without its text, and it cannot be saved.`)
     await this._remoteOnlyRefuseLocalRow(updated.id, 'Updating')
     // Guards and routing below read the current config.
     this.reloadConfigIfChanged()

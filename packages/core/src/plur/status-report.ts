@@ -129,7 +129,7 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
     // A namespaced id evolves the engram in the one store it names.
     engramId = await this._resolveNamespacedId(engramId, 'evolve')
     const engram = await this.getById(engramId)
-    if (!engram) throw new Error(`Engram not found: ${engramId}`)
+    if (!engram || engram.status === 'retired') throw new Error(`Engram not found: ${engramId}`)
 
     // Only procedural engrams can evolve
     const memClass = (engram as any).knowledge_type?.memory_class

@@ -247,7 +247,7 @@ const keyPath = (path: string): string => join(dirname(path), 'suppressions.key'
 export function suppressionKey(path: string, create = false): string {
   const file = keyPath(path)
   if (existsSync(file)) return readFileSync(file, 'utf8').trim()
-  if (!create) throw new Error(`${file} is missing, so ${path} cannot be used`)
+  if (!create) throw new Error(`${file} is missing, so ${path}, the list of what was forgotten by content, cannot be used. Nothing is saved or given until it is back. Restore it from a backup, or delete suppressions.yaml to give up the list.`)
   const key = randomBytes(32).toString('hex')
   atomicWrite(file, `${key}\n`, { mode: 0o600 })
   return key
@@ -259,7 +259,7 @@ export function loadSuppressions(path: string): Suppression[] {
   try {
     return z.array(SuppressionSchema).parse(yaml.load(readFileSync(path, 'utf8')))
   } catch (err) {
-    throw new Error(`${path}, the list of what was forgotten by content, cannot be read (${(err as Error).message.split('\n')[0]}). Restore or repair it; nothing is saved until then.`)
+    throw new Error(`${path}, the list of what was forgotten by content, cannot be read (${err instanceof z.ZodError ? 'its contents are not such a list' : (err as Error).message.split('\n')[0]}). Nothing is saved or given until it is back. Restore it from a backup, or delete it to give up the list.`)
   }
 }
 

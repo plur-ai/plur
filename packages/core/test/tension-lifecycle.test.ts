@@ -232,7 +232,7 @@ describe('confirm / dismiss / resolve (#181)', () => {
     expect(record.resolved_at).toBeTruthy()
     expect(retired_id).toBe(a.id)
 
-    const loser = await new Plur({ path: dir }).getById(a.id)
+    const loser = await new Plur({ path: dir }).rowForChange(a.id)
     expect(loser?.status).toBe('retired')
     expect(loser?.rationale).toContain(id)
     // Winner untouched
