@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Plur, type PlurExtension } from '@plur-ai/core'
-import { getToolDefinitions } from '../src/tools.js'
+import { _resetSessionTelemetry, getToolDefinitions } from '../src/tools.js'
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plur-mcp-ext-')) })
@@ -40,6 +40,15 @@ describe('the memory tools and extensions', () => {
     const held = await call(engine({ beforeWrite: () => ({ hold: true, reason: 'look' }) }), 'plur_learn', { statement: 'Held fact about badgers', scope: 'global' })
     expect(held.held_by).toBe('gate')
     expect(held.warning).toContain('review')
+  })
+
+  it('the end of the one open session reaches extensions under the id its start had, also when the call names none', async () => {
+    _resetSessionTelemetry()
+    const seen: unknown[] = []
+    const plur = engine({ sessionStart: (_e, ctx) => { seen.push(ctx.session) }, sessionEnd: (_e, ctx) => { seen.push(ctx.session) } })
+    const { session_id } = await call(plur, 'plur_session_start', { task: 'deploys' })
+    await call(plur, 'plur_session_end', { summary: 'done' })
+    expect(seen).toEqual([session_id, session_id])
   })
 
   it('with one session open, a save that names no session is counted in its receipt', async () => {

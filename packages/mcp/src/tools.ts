@@ -4960,7 +4960,7 @@ Include at least one engram_suggestion if ANYTHING was learned. An empty suggest
         }
 
         // Last, so nothing an extension does holds back what the session saved.
-        const ended = await plur.endExtensionSession({ summary, ...(session_id ? { session_id } : {}) })
+        const ended = await plur.endExtensionSession({ summary, ...(endSession ? { session_id: endSession } : {}) })
 
         return {
           ...(ended.saved.length ? { extension_drafts: ended.saved } : {}),

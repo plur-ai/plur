@@ -63,6 +63,18 @@ To review such saves instead of refusing them, return `{ hold: true, reason }`. 
 - Forgetting a memory that was saved twice lowers its count. `afterWrite` sees that as an `update`.
 - `data` reaches the caller as `result.extensions.<name>`. Callers talk to you with `ctx.hints` (`--hint key=value`, or `hints` in MCP and Python).
 
+### When the session hooks fire
+
+| Client | `sessionStart` | `sessionEnd` |
+|---|---|---|
+| Any MCP client | `plur_session_start` | `plur_session_end` |
+| Claude Code, through its hooks | the first prompt, and again after a compaction | never |
+| Codex, Cursor and other editors, through their hooks | never | never |
+| Your own code | `inject(task, { session_event: 'start' })` | `endExtensionSession({ summary, session_id })` |
+
+- Closing the editor fires nothing. If the agent does not call `plur_session_end`, there is no `sessionEnd`.
+- In Claude Code, `sessionStart` can fire twice: from the hook and from `plur_session_start`. The two have different `ctx.session` ids, and `sessionEnd` normally carries the second.
+
 ## Permissions
 
 List the hooks, and what else you use, under `plur.extension` in `package.json`. A hook that is not listed stops the extension from loading.
