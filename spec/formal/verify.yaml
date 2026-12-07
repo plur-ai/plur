@@ -42,6 +42,7 @@ models:
     covers:
       - packages/core/src/outbox-store.ts
       - packages/core/src/outbox-write.ts
+      - packages/core/src/move-record.ts
       - packages/core/src/remote-failure.ts
       - packages/core/src/plur/outbox.ts
   - model: PlurSpec/PrivateEgress.lean
@@ -52,6 +53,7 @@ models:
     covers:
       - packages/core/src/visibility.ts
       - packages/core/src/readers.ts
+      - packages/core/src/may-leave.ts
       - packages/core/src/store/remote-store.ts
       - packages/core/src/packs/privacy.ts
       - packages/core/src/sync.ts
@@ -63,6 +65,7 @@ models:
     covers:
       - packages/core/src/sync.ts
       - packages/core/src/sync-join.ts
+      - packages/core/src/sync-loss.ts
   - model: PlurSpec/UploadCommand.lean
     tier: legacy
     covers:

@@ -237,40 +237,41 @@ theorem stale_knowledge_leaks (p : Path) (hp : basis p ≠ .unsaved) : ∃ s,
 
 /-! ## 4. Memories that name their readers, and drafts
 
-`readers.ts`: no server enforces readers yet, so no path sends a row that names them. A draft
-waits for a person: it is POSTed only to a server that says it takes drafts
-(`commitment.draft`), and is left out of packs. Both are decided on the row the path holds. As in §1 a
-new path must say what it does. Replayed by the tests beside `readers.ts` and `outbox-withdrawn.test.ts`. -/
+`may-leave.ts` `staysHere` is the one rule for a team server: named readers stay, a stored `private`
+stays, a draft stays unless the server says it takes drafts. It is asked when a save is queued, at
+the last look before the send, and in the client, so named readers rest on the same `basis` as the
+private mark. A shared remote (`pushKeep`) and a pack (the serving rule) refuse named readers and
+drafts. Replayed by `outbox-withdrawn.test.ts`, `private-at-send-time.test.ts` and the sync tests. -/
 
-/-- Does a path send a memory whose row names its readers? The driver and the server paths
-(`hasRestrictedReaders`), `pushKeep`, and the serving rule on export each refuse. -/
-def sendsNamed : Path → Bool
-  | .learnPush | .learnRouted | .flush | .rescope | .updatePatch | .failurePatch => false
-  | .sharedSync | .packExport => false
+/-- The fields the rule reads. -/
+structure Leaving where
+  vis : Option Vis := none
+  named : Bool := false
+  draft : Bool := false
 
-def named : Path → Option Vis → Bool → Bool
-  | p, v, names => admits p v && (!names || sendsNamed p)
+/-- May a path send this row? A PATCH changes a memory the server already has, so a draft there is
+the server's own. -/
+def mayLeave (takesDrafts : Bool) : Path → Leaving → Bool
+  | .learnPush, r | .learnRouted, r | .flush, r | .rescope, r =>
+    !r.named && notStoredPrivate r.vis && (!r.draft || takesDrafts)
+  | .updatePatch, r | .failurePatch, r => !r.named && notStoredPrivate r.vis
+  | .sharedSync, r | .packExport, r => !r.named && !r.draft && statedOpen r.vis
 
-/-- **A row that names its readers is admitted by no path, whatever its visibility.** -/
-theorem named_readers_stay (p : Path) (v : Option Vis) : named p v true = false := by
-  cases p <;> simp [named, sendsNamed]
+/-- **A row that names its readers leaves by no path**, whatever else it says. -/
+theorem named_readers_stay (t : Bool) (p : Path) (r : Leaving) (h : r.named = true) : mayLeave t p r = false := by
+  cases p <;> simp [mayLeave, h]
 
-/-- Non-vacuity: without named readers nothing changes. -/
-theorem unnamed_unchanged (p : Path) (v : Option Vis) : named p v false = admits p v := by
-  simp [named]
+/-- **A draft leaves only to a server that takes drafts**: no shared remote, no pack. -/
+theorem draft_needs_capability (t : Bool) (p : Path) (r : Leaving) (hd : r.draft = true)
+    (hp : p ≠ .updatePatch ∧ p ≠ .failurePatch) (h : mayLeave t p r = true) : t = true ∧ dest p = .teamServer := by
+  cases p <;> simp_all [mayLeave, dest]
 
-/-- The paths that create a row on a server. -/
-def posts : Path → Bool
-  | .learnPush | .learnRouted | .flush | .rescope => true
-  | .updatePatch | .failurePatch | .sharedSync | .packExport => false
+/-- This rule is never weaker than the one §2 is proved for. -/
+theorem mayLeave_admits (t : Bool) (p : Path) (r : Leaving) (h : mayLeave t p r = true) : admits p r.vis = true := by
+  cases p <;> simp_all [mayLeave, admits]
 
-/-- The driver's check before a POST. -/
-def postsDraft (p : Path) (serverTakesDrafts : Bool) : Bool := posts p && serverTakesDrafts
-
-/-- **A draft is POSTed only to a server that takes drafts.** -/
-theorem draft_needs_capability (p : Path) (takes : Bool) (h : postsDraft p takes = true) : takes = true := by
-  simp [postsDraft] at h; exact h.2
-
-theorem draft_is_posted : postsDraft .flush true = true := rfl
+/-- Non-vacuity. -/
+theorem some_leave : mayLeave false .flush {} = true ∧ mayLeave true .flush { draft := true } = true ∧
+    mayLeave false .sharedSync { vis := some .open_ } = true := by decide
 
 end PlurSpec.PrivateEgress

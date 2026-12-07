@@ -36,7 +36,8 @@ each other. A 429, 408, 425 or 503 is taken to mean the server did not store the
 Part 3 takes the server's list as complete and final: a copy held for review and left out of the
 list, and a request that lands after its sender gave up or died and the look-up was made, are
 outside it. So are a move, and a retirement by update, in a store that is not PLUR's own file
-store. It is about queued saves; a move sends its copy without the queue.
+store. A move to a team scope is in it too: its key is on record before the request
+(`move-record.ts`), and a withdrawal of a memory still in the store turns the record into a removal.
 -/
 
 namespace PlurSpec.OutboxQueue

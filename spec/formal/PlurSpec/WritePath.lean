@@ -93,7 +93,8 @@ Checked against integration/0.25.0 (2026-12-06), §1 and §2 only (the pinned th
 * §5: the ladder has a ceiling (`recurrence.max_commitment`) and does not move a draft.
 * §6: a batch pushes every id first and then retires all sources in ONE locked write. If that write
   fails, every pushed id is an error that names its server copy (`batch_one_write`). A process killed
-  between the two leaves every pushed memory on both sides, with nothing recorded.
+  between the two leaves every pushed memory on both sides; the keys are on record (`move-record.ts`),
+  the outbox lists the move, and running it again sends the same keys.
 -/
 
 namespace PlurSpec.WritePath

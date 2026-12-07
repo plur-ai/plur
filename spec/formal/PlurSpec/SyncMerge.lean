@@ -5,8 +5,9 @@
 in the version both started from and one machine no longer has it. A removal that nothing
 records is taken over only in small numbers.
 **Model:** what a sync does with `engrams.yaml`: read three versions from git, merge them record by
-record (`mergeRecordLists`, `renameLocalClashes`), and refuse the result when it drops too much
-(`assertNoUnrecordedLoss`). A read that failed is not an absent file (`committedFile`).
+record (`withUniqueIds`, `renameLocalClashes`, `mergeRecordLists`), and refuse the result when it
+drops too much (`assertNoUnrecordedLoss`, `sync-loss.ts`). The same check guards a push, of what
+both sides last agreed on against the store here. Two marks that conflict become the more private one. A read that failed is not an absent file (`committedFile`).
 **Why:** 0.22.0 to 0.24.1 took a failed read of a store over 1 MB for an empty one, and emptied it
 (`failed_read_as_empty`).
 
@@ -14,12 +15,14 @@ Covers `sync.ts` (the pull and the merge) and `sync-join.ts` (a join is a merge 
 common). The records kept back for privacy across a pull are `Persistence.Sync`.
 
 Assumptions and limits, not tied to code:
-* each version holds one memory per id, and a fresh id is new to all three;
-* the loss check counts every memory of the side it protects;
+* a fresh id is new to all three versions;
+* an id stands for another memory when both its text and its date of making differ. One of the two
+  alone is an edit;
+* the check is per sync: small unrecorded removals, sync after sync, each pass;
 * git itself merges files only where a record merge would give the same;
 * "recorded" is an input: the row says retired, this machine compacted it, or it was a queued team
   save. Two machines that edit one memory keep one text of it; that memory is not lost;
-* what one machine pushes is not judged by it, only by the machine that pulls.
+* who may change a shared store is not modelled: anyone who can push can forget.
 
 Replayed on real code by the sync tests for large stores, unrecorded removals and joins.
 -/
@@ -29,12 +32,40 @@ namespace PlurSpec.SyncMerge
 structure Rec where
   id : Nat
   text : Nat
+  /-- When it was made (`created_at`). -/
+  made : Nat := 0
   deriving DecidableEq, Repr
 
 def has (l : List Rec) (i : Nat) : Bool := l.any (·.id == i)
 
 theorem has_iff (l : List Rec) (i : Nat) : has l i = true ↔ ∃ r ∈ l, r.id = i := by
   simp [has]
+
+/-! ## 0. Two memories under one id in one file
+
+The first keeps the id, a later different one gets a fresh one (`withUniqueIds`). -/
+
+def split (fresh : Nat → Nat) : List Nat → List Rec → List Rec
+  | _, [] => []
+  | seen, r :: rs =>
+    if r.id ∈ seen then { r with id := fresh rs.length } :: split fresh seen rs
+    else r :: split fresh (r.id :: seen) rs
+
+/-- **Both are kept**: no memory of the file disappears. -/
+theorem split_keeps (fresh : Nat → Nat) (l : List Rec) : ∀ seen, ∀ r ∈ l,
+    ∃ r' ∈ split fresh seen l, r'.text = r.text ∧ r'.made = r.made := by
+  induction l with
+  | nil => intro _ r hr; cases hr
+  | cons x xs ih =>
+    intro seen r hr
+    simp only [split]
+    rcases List.mem_cons.mp hr with rfl | hr
+    · split
+      · exact ⟨_, List.mem_cons_self .., rfl, rfl⟩
+      · exact ⟨_, List.mem_cons_self .., rfl, rfl⟩
+    · split
+      · obtain ⟨r', h1, h2⟩ := ih seen r hr; exact ⟨r', List.mem_cons_of_mem _ h1, h2⟩
+      · obtain ⟨r', h1, h2⟩ := ih (x.id :: seen) r hr; exact ⟨r', List.mem_cons_of_mem _ h1, h2⟩
 
 /-! ## 1. The record merge -/
 
@@ -122,9 +153,15 @@ def rows : Read → Option (List Rec)
   | .absent => some []
   | .failed => none
 
+/-- `isOther`: an emptied store gives out the day's ids again. -/
+def other (a b : Rec) : Bool := a.text != b.text && a.made != b.made
+
+/-- Is this memory still there, itself or edited? -/
+def still (res : List Rec) (r : Rec) : Bool := res.any fun x => x.id == r.id && !other r x
+
 /-- What `res` no longer has of `side`, and nothing records as removed. -/
 def unrecorded (recorded : Rec → Bool) (side res : List Rec) : List Rec :=
-  side.filter fun r => !has res r.id && !recorded r
+  side.filter fun r => !still res r && !recorded r
 
 /-- `assertNoUnrecordedLoss`: at most two, or a tenth. -/
 def small (recorded : Rec → Bool) (side res : List Rec) : Bool :=
@@ -172,15 +209,42 @@ theorem never_loses (fresh : Nat → Nat) (recorded : Rec → Bool) (b o t res :
       · exact Or.inr (theirs_kept fresh b o t r hr hn)
   · cases h
 
+/-- **A push takes no more from the remote than that**: the memories both sides last agreed on,
+against the store here. -/
+theorem push_keeps (recorded : Rec → Bool) (agreed here : List Rec) (h : small recorded agreed here = true) :
+    (agreed.filter fun r => !still here r && !recorded r).length ≤ max 2 (agreed.length / 10) := by
+  exact of_decide_eq_true h
+
+/-! ### Conflicting marks -/
+
+/-- Most private first (`MARKS`). Absent is treated as private, and says less than `private_`. -/
+inductive Mark where
+  | private_ | absent | template | public_
+  deriving DecidableEq, Repr
+
+def rank : Mark → Nat
+  | .private_ => 0 | .absent => 1 | .template => 2 | .public_ => 3
+
+def narrower (a b : Mark) : Mark := if rank a ≤ rank b then a else b
+
+/-- **The more private mark wins, whichever machine syncs.** -/
+theorem private_wins (a b : Mark) : narrower a b = narrower b a ∧ rank (narrower a b) ≤ rank a ∧
+    rank (narrower a b) ≤ rank b ∧ narrower .private_ b = .private_ := by
+  cases a <;> cases b <;> decide
+
+/-- Two lists of named readers: who is on both (`narrowerReaders`). -/
+theorem readers_on_both (a b : List Nat) (p : Nat) (h : p ∈ a.filter (b.contains ·)) : p ∈ a ∧ p ∈ b := by
+  simpa using h
+
 /-! ## 3. Not vacuous, and both protections are needed -/
 
-def store (n : Nat) : List Rec := (List.range n).map fun i => ⟨i, i⟩
+def store (n : Nat) : List Rec := (List.range n).map fun i => ⟨i, i, 0⟩
 def up (i : Nat) : Nat := i + 1000
 def nothing (_ : Rec) : Bool := false
 
 /-- Both machines saved something offline, under one id; one of them also removed a memory. -/
-theorem merges : sync up nothing (.file (store 3)) (.file (store 3 ++ [⟨3, 70⟩])) (.file [⟨0, 0⟩, ⟨1, 1⟩, ⟨3, 80⟩]) =
-    some [⟨0, 0⟩, ⟨1, 1⟩, ⟨3, 80⟩, ⟨1003, 70⟩] := by decide
+theorem merges : sync up nothing (.file (store 3)) (.file (store 3 ++ [⟨3, 70, 1⟩]))
+    (.file [⟨0, 0, 0⟩, ⟨1, 1, 0⟩, ⟨3, 80, 2⟩]) = some [⟨0, 0, 0⟩, ⟨1, 1, 0⟩, ⟨3, 80, 2⟩, ⟨1003, 70, 1⟩] := by decide
 
 /-- The 0.22.0 to 0.24.1 behaviour: a failed read counts as an empty file. -/
 def rowsOld : Read → List Rec
@@ -196,5 +260,13 @@ removal goes through. -/
 theorem emptied_store_refused :
     sync up nothing (.file (store 30)) (.file (store 30)) (.file []) = none ∧
     sync up (fun _ => true) (.file (store 30)) (.file (store 30)) (.file []) = some [] := by decide
+
+/-- An emptied store that filled up again is refused too, under new ids and under the old ones. An
+edit of every memory is not a loss. -/
+theorem refilled_store_refused :
+    sync up nothing (.file (store 5)) (.file (store 5)) (.file ((store 5).map fun r => ⟨r.id + 50, 9, 9⟩)) = none ∧
+    sync up nothing (.file (store 5)) (.file (store 5)) (.file ((store 5).map fun r => ⟨r.id, r.id + 70, 9⟩)) = none ∧
+    (sync up nothing (.file (store 5)) (.file (store 5)) (.file ((store 5).map fun r => ⟨r.id, r.id + 70, 0⟩))).isSome = true := by
+  decide
 
 end PlurSpec.SyncMerge
