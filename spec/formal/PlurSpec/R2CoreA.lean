@@ -567,8 +567,9 @@ some store the user owns holds the statement: the new row, or a hit it was
 absorbed into that was persisted.
 
 **Decision A applied (owner, 2026-09-27, "always store my write"):** only a hit
-the writer can persist (`_hitHolder` = primary / writable secondary /
-the writable remote of this very scope) absorbs a write. A hit held only in a
+the writer can persist (`_hitHolder` = primary / writable secondary) absorbs a write.
+0.25 (#1534): the cached row of the very team scope written (`ownRemote`) no longer absorbs
+one: the cache may be behind the server, so the save is sent and the server decides. A hit held only in a
 pack, a readonly store or another scope's remote cache gets a NEW row in the
 requested scope and a history-only `recurrence_detected` note; the hit itself is
 never mutated. The old behaviour (any hit absorbs; `persisted_to: 'in-memory'`)
@@ -578,9 +579,9 @@ inductive HitAt where
   | none | primary | secondaryW | ownRemote | readonlyOrPack | remoteCache
   deriving DecidableEq, Repr
 
-/-- `_hitHolder` ∈ {primary, secondary, own-remote}. -/
+/-- `_hitHolder` ∈ {primary, secondary}. -/
 def persistable : HitAt → Bool
-  | .primary | .secondaryW | .ownRemote => true
+  | .primary | .secondaryW => true
   | _ => false
 
 /-- Pre-Decision-A learn(): any hit absorbs the write; a miss creates a row. -/
@@ -595,8 +596,9 @@ def storesNewRow (h : HitAt) : Bool := !persistable h
 own hit is mutated; a foreign one only gets a history note. -/
 def mutatesHit (h : HitAt) : Bool := persistable h
 
-/-- A history-only `recurrence_detected` against the hit. -/
-def notesHistoryOnly (h : HitAt) : Bool := h != .none && !persistable h
+/-- A history-only `recurrence_detected` against the hit. None for the team's own cached row: the
+save goes to that team. -/
+def notesHistoryOnly (h : HitAt) : Bool := h != .none && h != .ownRemote && !persistable h
 
 def durableWith (newRow : HitAt → Bool) (h : HitAt) : Bool := newRow h || persistable h
 def durable := durableWith storesNewRow
@@ -607,13 +609,14 @@ theorem every_write_durable (h : HitAt) : durable h = true := by
 
 /-- A pack / readonly / other-remote hit is never mutated, and the recurrence
 is recorded in history only. -/
-theorem foreign_hit_untouched (h : HitAt) (hf : persistable h = false) (hn : h ≠ .none) :
+theorem foreign_hit_untouched (h : HitAt) (hf : persistable h = false) (hn : h ≠ .none) (ho : h ≠ .ownRemote) :
     mutatesHit h = false ∧ notesHistoryOnly h = true ∧ storesNewRow h = true := by
   cases h <;> simp_all [mutatesHit, notesHistoryOnly, storesNewRow, persistable]
 
-/-- Non-vacuity: an own hit still absorbs (same-scope #107 / #176 unchanged). -/
+/-- Non-vacuity: a hit in the writer's own files absorbs (same-scope #107 / #176 unchanged); the
+team's cached row does not (#1534). -/
 theorem own_hit_absorbs : storesNewRow .primary = false ∧ storesNewRow .secondaryW = false
-    ∧ storesNewRow .ownRemote = false ∧ storesNewRow .none = true := by decide
+    ∧ storesNewRow .ownRemote = true ∧ storesNewRow .none = true := by decide
 
 /-- Old behaviour, witness (= replay "pack swallow" and the old pinned
 `cross-scope-recurrence.test.ts` audit iter-4 case): nothing durable remains. -/
@@ -648,24 +651,18 @@ def hitHolder (goesRemote : Nat → Bool) (hit : Hit) (scope : Nat) : HitAt :=
       if !hit.urlWritable then .readonlyOrPack
       else if t == scope && goesRemote scope then .ownRemote else .remoteCache
 
-/-- A url store's cached row absorbs a write exactly when it is cached for the
-very scope written, that store is writable, and the write to that scope goes
-to it. In particular, with a local store selected for the scope, the cached
-row (even of the identical scope) is never mutated and the write gets its own
-row. -/
+/-- A url store's cached row never absorbs a write and is never mutated, whatever scope it is
+cached for and wherever the write goes (0.25, #1534; before, the row of the very scope
+written did). -/
 theorem cache_row_yields_to_local_store (goesRemote : Nat → Bool) (hit : Hit) (scope t : Nat)
     (hp : hit.pack = false) (hs : hit.storeScope = some t) (hf : hit.found = none) :
-    (persistable (hitHolder goesRemote hit scope) = true ↔
-      (hit.urlWritable = true ∧ t = scope ∧ goesRemote scope = true)) ∧
-    (goesRemote scope = false →
-      mutatesHit (hitHolder goesRemote hit scope) = false ∧
-      storesNewRow (hitHolder goesRemote hit scope) = true) := by
+    mutatesHit (hitHolder goesRemote hit scope) = false ∧
+    storesNewRow (hitHolder goesRemote hit scope) = true := by
   cases hw : hit.urlWritable <;> cases hg : goesRemote scope <;>
     by_cases ht : t = scope <;>
     simp [hitHolder, hp, hs, hf, hw, hg, ht, persistable, mutatesHit, storesNewRow]
 
-/-- Non-vacuity: the cached row of the scope written, with the write going to
-that store, is the writer's own. -/
+/-- Non-vacuity: both kinds of cached row occur. -/
 theorem own_remote_reachable :
     hitHolder (fun _ => true) ⟨false, some 3, none, true⟩ 3 = .ownRemote ∧
     hitHolder (fun _ => false) ⟨false, some 3, none, true⟩ 3 = .remoteCache := by decide
@@ -674,7 +671,8 @@ theorem own_remote_reachable :
 
 Code: `_crossScopeRecurrenceApplies(scope) = !_isRemoteWriteScope(scope)`,
 consulted by learn(), learnRouted()'s remote route and `wouldDeduplicate`.
-`sameScope` = a same-scope hash match exists; `cross` = a cross-scope one. -/
+`sameScope` = a same-scope match in the writer's own files exists (a save still waiting in the
+queue, say; not a cached server row, §5a); `cross` = a cross-scope one. -/
 
 /-- Outcome of a write: absorbed into an existing engram, or a new row (which,
 for a remote-write scope, is POSTed or queued). -/
@@ -688,14 +686,21 @@ def writeOld (_remoteWrite sameScope cross : Bool) : Outcome :=
 def writeNew (remoteWrite sameScope cross : Bool) : Outcome :=
   if sameScope then .absorbed else if cross && !remoteWrite then .absorbed else .newRow
 
-/-- A team write with no same-scope duplicate always produces a new row — so it
+/-- A team write with no same-scope duplicate in the writer's files always produces a new row — so it
 is delivered (pushed or queued), whatever exists in other scopes. -/
 theorem team_write_delivered (cross : Bool) : writeNew true false cross = .newRow := by
   cases cross <;> rfl
 
-/-- Non-vacuity: the same-scope dedup still absorbs a team repeat, and #176
-still applies to non-remote scopes. -/
-theorem team_repeat_deduped (cross : Bool) : writeNew true true cross = .absorbed := rfl
+/-- **A repeated team save is sent each time** (0.25, #1534): a match that only the cache of the
+team's server holds does not count as `sameScope`, so the write goes out and the server
+answers whether it has the memory. Replaced `team_repeat_deduped`. Replayed by
+`team-save-stale-cache.test.ts`. -/
+theorem team_repeat_sent (cross : Bool) : writeNew true (persistable .ownRemote) cross = .newRow := by
+  cases cross <;> rfl
+
+/-- Non-vacuity: a repeat of a save still in the writer's queue is absorbed there, and #176 still
+applies to non-remote scopes. -/
+theorem queued_repeat_absorbed (cross : Bool) : writeNew true (persistable .primary) cross = .absorbed := rfl
 theorem local_recurrence_kept : writeNew false false true = .absorbed := rfl
 
 /-- Counterexample on the old route (= test "learnRouted: the team store receives it"). -/
