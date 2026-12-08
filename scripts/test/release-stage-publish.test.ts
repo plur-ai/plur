@@ -48,7 +48,7 @@ describe('the staged-publish step, dry run (#1904)', () => {
   })
 
   it('finds the publishable packages to check against', () => {
-    expect(publishable).toEqual(expect.arrayContaining(['core', 'plur', 'cli', 'mcp', 'migrate', 'claw', 'dsh', 'opencode']))
+    expect(publishable).toEqual(expect.arrayContaining(['core', 'plur', 'cli', 'mcp', 'claw', 'dsh', 'opencode']))
   })
 
   it.each(publishable)('prints `npm stage publish` for %s, to @next, public', (dir) => {

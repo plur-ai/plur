@@ -652,13 +652,10 @@ echo "--- Step 1: Version bump ---"
 OLD_CORE=$(node -e "console.log(require('./packages/core/package.json').version)")
 echo "Current version: $OLD_CORE → $VERSION"
 
-# package.json files for core/mcp/cli/plur/migrate (claw is handled separately below).
+# package.json files for core/mcp/cli/plur (claw is handled separately below).
 # Users install `plur`; scripts/assemble-packages.mjs builds it, and the two
 # packages that forward to it, from cli and mcp, and refuses versions that differ.
-# `migrate` ships with the release it migrates TO: the CHANGELOG tells users to
-# run `npx @plur-ai/migrate`, so a release that does not publish it advertises a
-# command that 404s.
-for pkg in core mcp cli plur migrate; do
+for pkg in core mcp cli plur; do
   node -e "
     const fs = require('fs');
     const path = './packages/$pkg/package.json';
@@ -1240,7 +1237,7 @@ preflight_check() {
   return 0
 }
 PREFLIGHT_OK=true
-for pkg in core plur cli mcp migrate; do
+for pkg in core plur cli mcp; do
   preflight_check "$pkg" "$VERSION" || PREFLIGHT_OK=false
 done
 if [ -n "$CLAW_VERSION" ]; then
@@ -1570,7 +1567,7 @@ if [ "$SMOKE_OK" != true ]; then
     echo "    1. npx -y @plur-ai/cli@$VERSION --version    # expect $VERSION"
     echo "    2. npx -y @plur-ai/plur@$VERSION --version and npx -y @plur-ai/mcp@$VERSION --version    # expect $VERSION"
     echo "    3. If all report $VERSION, promote and continue the release:"
-    echo "         for p in core plur cli mcp migrate; do npm dist-tag add @plur-ai/\$p@$VERSION latest; done"
+    echo "         for p in core plur cli mcp; do npm dist-tag add @plur-ai/\$p@$VERSION latest; done"
     echo "       then finish PyPI (Step 6), GitHub release (7), website (8), tweet (9)."
     echo "    4. Only if a check CRASHES or reports the wrong version is this a real"
     echo "       defect — then revert @next and ship the next patch (see below)."
@@ -1613,7 +1610,7 @@ promote_latest() {
     exit 1
   fi
 }
-for pkg in core plur cli mcp migrate; do
+for pkg in core plur cli mcp; do
   promote_latest "@plur-ai/$pkg@$VERSION"
 done
 if [ -n "$DSH_VERSION" ]; then
@@ -1853,7 +1850,7 @@ verify_pins() {
   fi
 }
 
-for pkg in @plur-ai/core @plur-ai/plur @plur-ai/mcp @plur-ai/cli @plur-ai/migrate; do
+for pkg in @plur-ai/core @plur-ai/plur @plur-ai/mcp @plur-ai/cli; do
   verify_pins "$pkg" "$VERSION"
 done
 if [ -n "$CLAW_VERSION" ]; then
@@ -1882,10 +1879,9 @@ echo ""
 echo "Published:"
 # Report what was ACTUALLY published. This line named claw at $VERSION
 # unconditionally — but claw is on its own version track and ships only with
-# --claw, so a release without it announced a version that was never published;
-# and it omitted `migrate`, which IS published every release. A summary nobody
-# can trust is worse than no summary.
-NPM_PUBLISHED="@plur-ai/core@$VERSION @plur-ai/plur@$VERSION @plur-ai/mcp@$VERSION @plur-ai/cli@$VERSION @plur-ai/migrate@$VERSION"
+# --claw, so a release without it announced a version that was never published.
+# A summary nobody can trust is worse than no summary.
+NPM_PUBLISHED="@plur-ai/core@$VERSION @plur-ai/plur@$VERSION @plur-ai/mcp@$VERSION @plur-ai/cli@$VERSION"
 if [ -n "$CLAW_VERSION" ]; then
   NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/claw@$CLAW_VERSION"
 fi

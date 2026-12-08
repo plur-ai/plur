@@ -81,13 +81,12 @@ it from `plur init`, into `~/.plur/embedder`, at the versions locked in
 1. `packages/core/package.json`
 2. `packages/mcp/package.json`
 3. `packages/cli/package.json` and `packages/plur/package.json`
-4. `packages/migrate/package.json` — ships with the release it migrates TO
-5. `packages/mcp/src/version.ts` — `export const VERSION` (index.ts and server.ts import it; version-parity.test.ts guards it)
-6. `packages/cli/src/version.ts` — `CLI_VERSION` (index.ts and mcp-config.ts import it; pins npx-fallback MCP entries, #1069; version-parity.test.ts guards it)
-7. `packages/mcp/test/server.test.ts` — version assertions
-8. `packages/hermes/pyproject.toml`
-9. `packages/hermes/plugin.yaml` — top-level `version:` field
-10. `packages/hermes/plur_hermes/skills/plur-memory.SKILL.md` — frontmatter `version:`
+4. `packages/mcp/src/version.ts` — `export const VERSION` (index.ts and server.ts import it; version-parity.test.ts guards it)
+5. `packages/cli/src/version.ts` — `CLI_VERSION` (index.ts and mcp-config.ts import it; pins npx-fallback MCP entries, #1069; version-parity.test.ts guards it)
+6. `packages/mcp/test/server.test.ts` — version assertions
+7. `packages/hermes/pyproject.toml`
+8. `packages/hermes/plugin.yaml` — top-level `version:` field
+9. `packages/hermes/plur_hermes/skills/plur-memory.SKILL.md` — frontmatter `version:`
 11. `packages/hermes/plur_hermes/bridge.py` — `_NPX_CLI_VERSION`
 12. `packages/python/pyproject.toml`
 13. `packages/python/plur_ai/bridge.py` — `_NPX_CLI_VERSION`

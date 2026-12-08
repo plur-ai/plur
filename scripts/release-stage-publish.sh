@@ -63,8 +63,8 @@ fi
 # Dependency order: core first, everything else depends on it; plur before cli
 # and mcp, which forward to it. dsh's viewer is
 # bundled into its own dist, so there is no @plur-ai/ui to stage before it.
-PKGS=(core plur cli mcp migrate)
-VERS=("$VERSION" "$VERSION" "$VERSION" "$VERSION" "$VERSION")
+PKGS=(core plur cli mcp)
+VERS=("$VERSION" "$VERSION" "$VERSION" "$VERSION")
 if [ -n "$CLAW_VERSION" ]; then PKGS+=(claw); VERS+=("$CLAW_VERSION"); fi
 if [ -n "$DSH_VERSION" ]; then PKGS+=(dsh); VERS+=("$DSH_VERSION"); fi
 if [ -n "$OPENCODE_VERSION" ]; then PKGS+=(opencode); VERS+=("$OPENCODE_VERSION"); fi

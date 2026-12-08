@@ -609,7 +609,6 @@ While search is a core part of PLUR (finding the right engram to inject), the se
 | [`@plur-ai/dsh`](packages/dsh) | DeepSeek Harness plugin — engrams in the prompt, no tool call |
 | [`@plur-ai/langchain`](packages/langchain-js) | LangChain 1.x for JavaScript: agent middleware, LangGraph store, retriever, tools |
 | [`@plur-ai/opencode`](packages/opencode) | opencode plugin — engrams in the prompt, no tool call |
-| [`@plur-ai/migrate`](packages/migrate) | Store migrations, shipped with the release they migrate to |
 | [`plur-hermes`](packages/hermes) | Hermes Agent plugin (Python, via CLI bridge) |
 | [`plur-ai`](packages/python) | Python SDK — learn/recall/inject for LangChain, llama.cpp, scripts |
 | [`plur-langchain`](packages/langchain) | LangChain 1.x: agent middleware, LangGraph store, retriever, tools, chat history |
