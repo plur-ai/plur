@@ -9,8 +9,8 @@ An extension is a package that adds behaviour to PLUR. It can check what is save
 Run these in your own terminal. They are refused in a shell an agent started.
 
 ```bash
-plur extensions add plur-router        # a package name, a folder or a .tgz
-plur extensions approve plur-router    # shows what it says it does, then asks you
+plur extensions add my-extension       # a package name, a folder or a .tgz
+plur extensions approve my-extension   # shows what it says it does, then asks you
 plur extensions list
 ```
 

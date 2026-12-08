@@ -293,6 +293,8 @@ Generate an improved version of the procedure that prevents this failure. Return
           let blockedRemote = false
           for (const entry of (this.config.stores ?? [])) {
             if (!entry.url || entry.readonly === true) continue
+            // Only the store the row was loaded from is asked.
+            if ((engram as { _storeScope?: unknown })._storeScope !== entry.scope) continue
             // remote-only: a personal or non-team url store is out of reach.
             if (this._remoteOnly && !this._remoteOnlyWalkAllows(entry.scope)) continue
             // Leak guard: this is an AUTONOMOUS push to a shared/remote
@@ -317,7 +319,9 @@ Generate an improved version of the procedure that prevents this failure. Return
             // The team store's host may also hold personal rows under the same token:
             // act on a bare id only when its row there is in a team scope.
             if (this._remoteOnly && !(await this._remoteRowOwnedByTeam(driver, this._stripRemotePrefix(engramId, entry.scope)))) continue
-            if (!(await this._mayChangeRemoteRow(entry, driver, engramId, 'evolve'))) continue
+            const held = await driver.getById(serverId)
+            if (!held || !this._rowInStore(held, entry)) continue
+            if (!(await this._mayChangeRemoteRow(entry, driver, engramId, 'evolve', held))) continue
             if (pass) await pass.ask('update', { ...engram, statement: improved }, { hold: false })
             const patched = await driver.patch(serverId, { statement: improved }, engram)
             if (patched) {

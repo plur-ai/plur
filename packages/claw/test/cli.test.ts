@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Plur } from '@plur-ai/core'
@@ -18,6 +19,12 @@ describe('claw CLI — learn/recall/forget subcommands (item 5)', () => {
 
   afterEach(() => {
     rmSync(plurPath, { recursive: true, force: true })
+  })
+
+  it.skipIf(process.platform === 'win32')('runs when started through the link npm makes in .bin', () => {
+    const link = join(plurPath, 'claw')
+    symlinkSync(join(__dirname, '..', 'dist', 'cli.js'), link)
+    expect(spawnSync(process.execPath, [link, 'help'], { encoding: 'utf8', env: { ...process.env, HOME: plurPath, PLUR_PATH: plurPath } }).stdout).toContain('Usage: npx @plur-ai/claw')
   })
 
   describe('learn', () => {

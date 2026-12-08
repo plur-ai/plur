@@ -93,6 +93,13 @@ describe('registerLearning', () => {
     expect(learn).not.toHaveBeenCalled()
   })
 
+  it('marks what it saves as inferred, so core refuses injected instructions', async () => {
+    const learn = vi.fn(async () => ({ id: 'ENG-1' }))
+    await harness({ learn })(userMessage('Always pin the dsh packages.'))
+    await settle()
+    expect(learn).toHaveBeenCalledWith('Always pin the dsh packages.', expect.objectContaining({ claim_class: 'inferred' }))
+  })
+
   it('does nothing when autoLearn is off', async () => {
     const learn = vi.fn(async () => {})
     await harness({ learn }, cfg({ autoLearn: false }))(userMessage('Always pin the deps.'))

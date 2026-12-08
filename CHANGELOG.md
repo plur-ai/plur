@@ -2,12 +2,12 @@
 
 ## 0.25.0
 
-Choose who sees a memory. Forget by content.
+Memory that fits the way you work.
 
-- One small package to install
-- Memories for named readers only
-- Forget a value, not just a memory
-- Safer saves and sync
+- Extensions: plug in your own workflows
+- Hooks on every save & search
+- 10x smaller install
+- Soon: lower AI bills, tamper alerts
 
 Each entry below is short. The details are in
 [the full notes](docs/release-notes/0.25.0.md).
@@ -45,8 +45,8 @@ Do these if they apply to you:
 - **A team server's url starts with `http://`** and is not on this machine: change
   it to `https://` in `config.yaml`. Until then it is not contacted.
 - **You use `provenance.generate: always`:** records now come from an extension.
-  Run `plur extensions add plur-provenance`, then
-  `plur extensions approve plur-provenance`.
+  It is called plur-provenance and is not out yet. Until then no record is written
+  per save; keep the setting, and write one with `plur provenance <id> --write`.
 - **You call `plur_recall_hybrid`:** it is gone. Use `plur_recall`, with the same
   arguments (#1891). `plur_inject_hybrid` goes in 0.26.
 - **You use `PlurMemory` from `plur-langchain`:** it is gone. Use `PlurMiddleware`

@@ -108,7 +108,8 @@ provenance:
 
 **A record on every save needs an extension since 0.25.0.** Up to 0.24, PLUR
 wrote those records itself when the setting said `always`. The plur-provenance
-extension writes them now, to the same folder and in the same format:
+extension writes them now, to the same folder and in the same format. It is
+coming soon; once it is out:
 
 ```bash
 plur extensions add plur-provenance
