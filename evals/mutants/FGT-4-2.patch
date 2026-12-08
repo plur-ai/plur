@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/plur/scope-guards.ts b/packages/core/src/plur/scope-guards.ts
+index 3846b5c0..c0b40599 100644
+--- a/packages/core/src/plur/scope-guards.ts
++++ b/packages/core/src/plur/scope-guards.ts
+@@ -602,7 +602,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
+       allowSecrets: this.config.allow_secrets === true,
+       offendingForScope: (text, scope) => this._offendingHitsForScope(text, scope),
+       suppressed: (statement, fields) => {
+-        const hit = this._suppressionMatcher()?.find(statement, carriedTexts(fields))
++        const hit = null as ReturnType<NonNullable<ReturnType<Plur['_suppressionMatcher']>>['find']> // MUTANT: the value can be saved again
+         return hit ? { ...hit, lift: liftCommand(hit.id, this.paths.root) } : null
+       },
+     })

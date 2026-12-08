@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'os'
 import { basename, dirname, join, resolve } from 'path'
 import { namespaceEngramId } from '../engrams.js'
 import { escapedPath as folderEscaped } from '../folder-ask.js'
+import { plurCommand } from '../shell.js'
 import {
     answerFolderNotNow as _answerFolderNotNow,
     endFolderNonceSession as _endFolderNonceSession,
@@ -317,6 +318,7 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
           ? 'this repository saves to another server' : undefined
       return formatServerSessionLine({
         host: normalizeEndpointUrl(entry.url),
+        named: entries.length > 1,
         username: typeof cache.username === 'string' ? cache.username : undefined,
         status,
         target, writeWarning,
@@ -338,6 +340,8 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
 
   bindFolderPolicy(dir: string, policy: FolderPolicy): void {
     this._boundGit = policy.mode === 'on' ? policy.git : undefined
+    this._boundMode = policy.mode
+    this._boundWithheld = policy.withheld
     if (policy.reason === 'malformed-map' || policy.reason === 'resolver-error') {
       // Fail safe: the map may hold an
       // `off` or a remote-only decision we cannot see, so read and write nothing.
@@ -355,6 +359,8 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
 
   bindFolderUnresolved(dir: string, why: string): void {
     this._boundGit = undefined
+    this._boundMode = 'ask'
+    this._boundWithheld = undefined
     this._boundFolder = { folder: dir, scope: null, blocked: `the folder decision for ${folderEscaped(dir)} could not be resolved (${folderEscaped(why)})` }
   },
 
@@ -544,7 +550,7 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
       } catch (err) {
         if (!(err instanceof PinDeniedError)) throw err
         logger.info(`[plur] Project store not connected: ${candidate}. Under pinning.agents ${this.pinPolicyFor('agent')} only the owner adds a store; `
-          + `the owner can connect it in a terminal with: plur stores add ${candidate} ${scope}`)
+          + `the owner can connect it in a terminal with: ${plurCommand(['stores', 'add', candidate, { scope }]) ?? 'plur stores add <path> <scope>'}`)
         continue
       }
       discovered.push({ path: candidate, scope })

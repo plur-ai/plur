@@ -23,7 +23,7 @@ import { Config } from './config.js'
 import { createCounters } from './counters.js'
 import { createWriteQueue, guard, WRITE_HARD_CAP_MS } from './guard.js'
 import { registerLearning } from './learn.js'
-import { createMemoryCache, renderBlock } from './memory-section.js'
+import { constraintsWithheld, createMemoryCache, renderBlock } from './memory-section.js'
 import { createRefreshPolicy } from './refresh.js'
 import { createScopeResolver, readScope } from './scope.js'
 import { dshHome, settingsFallback } from './settings.js'
@@ -97,6 +97,15 @@ function optionalService<T = unknown>(ctx: Context, name: string): T | undefined
   }
 }
 
+/** Warn through the host's logger, so the host decides where it goes; the console without one. */
+function hostWarn(ctx: Context, message: string): void {
+  try {
+    (ctx as unknown as { logger: (name: string) => { warn: (m: string) => void } }).logger('plur').warn(message)
+  } catch {
+    console.warn(message)
+  }
+}
+
 /** Live per-agent state, disposed with the agent. */
 interface AgentState {
   /** Monotonic refresh counter; a completed refresh writes only if it is still the latest. */
@@ -140,7 +149,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
   // Cordis calls apply(ctx, config) with two arguments, so the third parameter
   // is a TEST seam only. In production the engine must be constructed here, or
   // every surface would register and then silently recall nothing.
-  const plur = injected ?? createEngine(config)
+  const plur = injected ?? createEngine(config, undefined, msg => hostWarn(ctx, msg))
   const firstTurn = () => firstTurnMode(config.injectionFirstTurn, {
     headless: optionalService(ctx, 'headlessStartup') !== undefined,
     stdinIsTTY: process.stdin?.isTTY === true,
@@ -162,7 +171,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
     const support: TrustSupport = typeof p.trustSupport === 'function'
       ? await p.trustSupport()
       : typeof p.isDirectoryTrusted === 'function' ? 'ok' : 'no-trust'
-    return trustRemedy(dir, support, config.path || process.env.PLUR_PATH)
+    return trustRemedy(dir, support, config.path)
   }), {
     // One scope-name rule with core (#2003): isStorelessScope or a configured store.
     refusal: async (scope) => {
@@ -182,7 +191,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
   /**
    * Disposed agent OBJECTS: a late assembly for one must not start a fresh
    * first-turn recall. Keyed by object, not id: a host may start a new agent
-   * under a disposed id, and that agent's first prompt needs its memory (4-F2).
+   * under a disposed id, and that agent's first prompt needs its memory.
    */
   const disposed = new WeakSet<object>()
   // ONE queue for the plugin's ENGRAM WRITES (learn, capture, tools), so OUR
@@ -275,10 +284,13 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
   }
 
   ctx.inject(['skills'], scoped => { registerSkills(scoped) })
-  ctx.inject(['commands'], scoped => { registerCommands(scoped, { config, counters, viewer, sources, firstTurn }) })
+  ctx.inject(['commands'], scoped => { registerCommands(scoped, {
+    config, counters, viewer, sources, firstTurn,
+    semanticSearchProblem: async () => (plur as PlurClient & { semanticSearchProblem?: () => Promise<string | null> }).semanticSearchProblem?.() ?? null,
+  }) })
 
   if (config.injectionMode !== 'off') {
-    ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next): Promise<PreStepDecision> => {
+    ctx.on('agent/pre-step', async ({ agent, messages, turn, step, signal }, next): Promise<PreStepDecision> => {
       const decision = await next()
       const agentId = (agent as { id?: string } | undefined)?.id
       if (agentId === undefined) return decision
@@ -303,7 +315,8 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
         const generation = ++state.generation
         // Deliberately not awaited: a slow or wedged store must not stall the
         // turn. This turn renders whatever is cached; the next one sees the update.
-        void refreshBlock(agentId, agent as AgentLike, turn, decision?.messages ?? [], generation)
+        // The step's own messages when the rest of the chain handed back none (#1821).
+        void refreshBlock(agentId, agent as AgentLike, turn, decision?.messages?.length ? decision.messages : messages ?? [], generation)
       }
 
       // Returned UNCHANGED. Injection happens through the prompt section.
@@ -333,7 +346,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
         if (disposed.has(agent as object) || firstTurn() !== 'wait') return result
         const existing = live.get(agentId)
         if (existing?.assembled === true) {
-          // Another first assembly of this agent is still waiting (4-F3): wait for the same recall.
+          // Another first assembly of this agent is still waiting: wait for the same recall.
           if (!existing.firstRecall) return result
           await existing.firstRecall
         } else {
@@ -371,6 +384,11 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
     if (typeof p.injectionBudget !== 'function') return FALLBACK_INJECTION_BUDGET
     const budget = await p.injectionBudget()
     return typeof budget === 'number' && budget > 0 ? budget : FALLBACK_INJECTION_BUDGET
+  }
+
+  /** Core's one-per-machine line that semantic search is off, when it is this agent's to carry. */
+  async function semanticNotice(agentId: string): Promise<string | null> {
+    return (plur as PlurClient & { semanticSearchNotice?: (id: string) => Promise<string | null> }).semanticSearchNotice?.(agentId) ?? null
   }
 
   /** True when core says the embedding model is on disk or missing but not loaded in this process. */
@@ -451,8 +469,12 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
       // even when every recall returned nothing.
       const rendered = injection?.count ?? 0
       for (let i = 0; i < rendered; i++) counters.bump('engrams_rendered')
+      const semantic = await semanticNotice(agentId)
       // Rendering is INSIDE the guard: a malformed engram must not escape either.
-      return renderBlock(injection, await budgetFor())
+      if (injection?.mode === 'hybrid-degraded') counters.bump('degraded_refreshes')
+      const rendering = renderBlock(injection, await budgetFor())
+      if (constraintsWithheld(rendering)) counters.bump('constraints_withheld')
+      return [semantic, rendering].filter(Boolean).join('\n\n')
     }, { timeoutMs: config.timeoutMs, onError })
 
     const state = live.get(agentId)

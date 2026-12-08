@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/packs/export.ts b/packages/core/src/packs/export.ts
 --- a/packages/core/src/packs/export.ts
 +++ b/packages/core/src/packs/export.ts
-@@ -154,7 +154,7 @@
-   // content that has no place in a shared pack, so ANY issue is disqualifying.
+@@ -192,7 +192,7 @@
+   // asserted the memory, which is what the field is for.
    // The full scan is still returned in `privacy`, so the caller sees exactly
    // which engrams were held back and why.
--  const blockedIds = new Set(allPrivacy.issues.map(i => i.engram_id))
-+  const blockedIds = new Set(allPrivacy.issues.filter(i => i.type !== 'private_visibility').map(i => i.engram_id))
+-  const blockedIds = new Set(allPrivacy.issues.filter(isBlockingPrivacyIssue).map(i => i.engram_id))
++  const blockedIds = new Set(allPrivacy.issues.filter(isBlockingPrivacyIssue).filter(i => i.type !== 'private_visibility').map(i => i.engram_id))
    const safeEngrams = engrams.filter(e => !blockedIds.has(e.id))
  
    // Derive match_terms from engram tags and domains

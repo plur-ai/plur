@@ -487,7 +487,7 @@ describe('pack management', () => {
   })
 
   // #389 review (blocker 1): the serialized scan must not be a ReDoS vector.
-  // serializeForSecretScan returns unbounded JSON and EMAIL_RE/IP_RE run on it;
+  // The scanned text of an engram is unbounded and EMAIL_RE/IP_RE run on it;
   // an attacker-authored engram with a long dotted run after `@` made EMAIL_RE
   // backtrack for 8-17s, hanging preview/install/export. The scan-input cap +
   // bounded EMAIL_RE must keep the adversarial export as cheap as a benign one.

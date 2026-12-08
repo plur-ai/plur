@@ -1,0 +1,12 @@
+diff --git a/packages/dsh/src/tools.ts b/packages/dsh/src/tools.ts
+--- a/packages/dsh/src/tools.ts
++++ b/packages/dsh/src/tools.ts
+@@ -183,7 +183,7 @@
+           // force: an explicit forget by the user, like `plur forget` and MCP plur_forget.
+           // Without it a memory saved several times only loses one count and stays active.
+           try {
+-            await plur!.forget!(id, input?.reason === undefined ? undefined : String(input.reason), { scope, force: true })
++            await plur!.forget!(id, input?.reason === undefined ? undefined : String(input.reason), { scope }) // MUTANT: the dsh tool no longer forces
+           } catch (err) {
+             // A locked memory: the reply names the command the owner runs.
+             if ((err as { code?: unknown })?.code !== 'memory-locked') throw err

@@ -74,6 +74,17 @@ Hermes has MEMORY.md (2,200 chars) and session search (FTS5). PLUR adds:
 
 PLUR sits alongside Hermes memory, not replacing it. Your MEMORY.md and USER.md continue to work as before.
 
+**Checking the two against each other.** `plur audit --source hermes` compares each note in MEMORY.md and USER.md with your engrams and flags conflicts and duplicates. To include what the agent said it learned in the sessions of the last 14 days:
+
+```bash
+python -m plur_hermes.audit_adapter emit > hermes-memory.json
+plur audit --from-json hermes-memory.json
+```
+
+Set `HERMES_HOME` if Hermes does not live in `~/.hermes`.
+
+**As Hermes's memory provider.** `memory.provider: plur` in Hermes's `config.yaml` selects PLUR as the active provider. Notes Hermes writes to MEMORY.md are not copied into PLUR; the audit shows where they differ.
+
 ## Configuration
 
 The plugin works with zero configuration. Optional env vars:
@@ -94,7 +105,7 @@ landing in `global`. Needs `@plur-ai/cli` 0.24.1 or later. An older CLI ignores 
 
 - Hermes Agent v0.5.0+ (registration checked against v0.23.5)
 - Python 3.10+
-- Node.js 22+ (for CLI, auto-resolved via npx if not installed globally)
+- Node.js 22.13+ (for CLI, auto-resolved via npx if not installed globally)
 
 ## Links
 

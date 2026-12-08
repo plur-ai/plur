@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/serve-rule.ts b/packages/core/src/serve-rule.ts
+index 9b424082..972819e3 100644
+--- a/packages/core/src/serve-rule.ts
++++ b/packages/core/src/serve-rule.ts
+@@ -337,7 +337,7 @@ export function compileServe(req: ServeRequest): (e: ServableEngram) => ServeDec
+             for (const role of readers.roles) if (roles.has(role)) { reads = true; break }
+           }
+         }
+-        if (!reads) return REFUSED.not_a_reader
++        // MUTANT: named readers are not checked
+       }
+     }
+ 

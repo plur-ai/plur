@@ -116,7 +116,7 @@ describe('sentinel + counters', () => {
 describe('cleanupStaleSessionFiles', () => {
   it('deletes markers past the age limit and keeps fresh ones', () => {
     markSessionStarted(SID)
-    const stale = counterPath(SID, 'a')
+    const stale = counterPath(SID, 'guard-count')
     writeFileSync(stale, '1')
     const old = Date.now() / 1000 - 8 * 24 * 60 * 60
     utimesSync(stale, old, old)
@@ -308,13 +308,25 @@ describe('injectWithFallback', () => {
     expect(at).toBeLessThan(t0 + 8000)
   })
 
-  it('passes nothing extra for a race shorter than the margin, and keeps a caller value', async () => {
+  it('passes no counter deadline for a race shorter than the margin, and keeps a caller value', async () => {
     let seen: Record<string, unknown> | undefined
     const plur = { injectHybrid: async (_q: string, o: Record<string, unknown>) => { seen = o; return R(1, 'h') }, inject: async () => R(1, 'b') }
     await injectWithFallback(plur, 'q', {} as Record<string, unknown>, 1)
-    expect(seen).toEqual({})
+    expect(seen).toEqual({ signal: expect.any(AbortSignal) })
     await injectWithFallback(plur, 'q', { bookkeeping_deadline_at: 42 } as Record<string, unknown>, 8000)
     expect(seen?.bookkeeping_deadline_at).toBe(42)
+  })
+
+  it('tells the search that lost the race, so it records nothing (#1394)', async () => {
+    let hybrid: AbortSignal | undefined
+    let fallback: AbortSignal | undefined
+    const plur = {
+      injectHybrid: (_q: string, o: { signal?: AbortSignal }) => { hybrid = o.signal; return new Promise<never>(() => {}) },
+      inject: async (_q: string, o: { signal?: AbortSignal }) => { fallback = o.signal; return R(1, 'b') },
+    }
+    expect((await injectWithFallback(plur, 'q', {}, 5)).mode).toBe('bm25')
+    expect(hybrid!.aborted).toBe(true)
+    expect(fallback!.aborted).toBe(false)
   })
 
   it('does not leave the deadline timer holding the event loop open', async () => {

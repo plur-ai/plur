@@ -20,7 +20,7 @@ function store(agents?: 'allow' | 'request' | 'deny', extra = ''): string {
   return dir
 }
 
-describe('pinning.agents in core (D2)', () => {
+describe('pinning.agents in core', () => {
   const dirs: string[] = []
   const open = (agents?: 'allow' | 'request' | 'deny', opts?: { actor?: 'owner' | 'agent'; extra?: string }) => {
     const dir = store(agents, opts?.extra)
@@ -213,7 +213,7 @@ describe('pinning.agents in core (D2)', () => {
     expect(await plur.pendingPinRequests()).toEqual([])
   })
 
-  it('team-store update: a restricted pin is refused when the prior pin state cannot be read (S3)', async () => {
+  it('team-store update: a restricted pin is refused when the prior pin state cannot be read', async () => {
     const SCOPE = 'group:acme/team'
     const extra = `stores:\n  - url: https://plur.example.com/sse\n    token: t\n    scope: ${SCOPE}\n    shared: true\n    readonly: false\n`
     const { plur } = open('request', { extra })
@@ -237,7 +237,7 @@ describe('pinning.agents in core (D2)', () => {
     expect(pinnedFake.patch).toHaveBeenCalled()
   })
 
-  it('approving or rejecting a pin request needs an explicit owner: the default actor is not assumed to be one (S4)', async () => {
+  it('approving or rejecting a pin request needs an explicit owner: the default actor is not assumed to be one', async () => {
     const { dir } = open('request')
     const agent = new Plur({ path: dir, autoDiscover: false, actor: 'agent' })
     const e = await agent.learn('Use pnpm in this repository', { pinned: true })

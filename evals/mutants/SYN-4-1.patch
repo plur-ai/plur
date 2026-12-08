@@ -1,0 +1,12 @@
+diff --git a/packages/core/src/sync.ts b/packages/core/src/sync.ts
+--- a/packages/core/src/sync.ts
++++ b/packages/core/src/sync.ts
+@@ -399,7 +399,7 @@
+     // A retired row leaves the shared file: teammates lose the memory on their
+     // next pull (a record deleted on either side stays deleted). A personal
+     // remote below is a backup and keeps the row.
+-    return e => !isRemoteOnlyQueued(e) && e?.status !== 'retired' && e?.commitment !== 'draft' && isSharedScope(e?.scope ?? '') && effectiveVisibility(e) !== 'private' && !hasRestrictedReaders(e)
++    return e => !isRemoteOnlyQueued(e) && e?.status !== 'retired' && e?.commitment !== 'draft' && isSharedScope(e?.scope ?? '') && !hasRestrictedReaders(e) // MUTANT: a shared-scope memory is pushed whatever its visibility
+   }
+   return e => !isRemoteOnlyQueued(e) && e?.scope !== 'local'
+ }

@@ -7,14 +7,14 @@ import { Plur } from '../src/index.js'
 import { credentialChanged } from '../src/outbox-health.js'
 import { tokenHealthKey } from '../src/remote-recall.js'
 import { StubServer } from './helpers/stub-server.js'
+import { storeRows, writeStoreRows } from './queued-rows.js'
 
 const scope = 'group:example/eng'
 const oldKey = 'fixture-old-key', newKey = 'fixture-new-key'
 let root: string, plur: Plur, stub: StubServer, url: string
 const config = (stores: unknown[]) => writeFileSync(join(root, 'config.yaml'), JSON.stringify({ index: false, embeddings: { enabled: false }, stores }))
 function rows(): any[] {
-  const raw = yaml.load(readFileSync(join(root, 'engrams.yaml'), 'utf8')) as any
-  return Array.isArray(raw) ? raw : raw.engrams
+  return storeRows(root)
 }
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'plur-key-retry-'))
@@ -50,7 +50,7 @@ it('keeps the automatic hold for the same rejected key', async () => {
 it('an older queued row without a fingerprint keeps the automatic hold', async () => {
   await queue()
   const saved = rows(); delete saved[0].structured_data._outbox.last_token_fp
-  plur.close(); writeFileSync(join(root, 'engrams.yaml'), yaml.dump({ engrams: saved }))
+  plur.close(); writeStoreRows(root, saved)
   config([{ url, token: newKey, scope }]); plur = new Plur({ path: root, autoDiscover: false })
   expect(await plur.flushOutbox()).toMatchObject({ held: 1, flushed: 0 })
   expect(stub.appendCalls).toBe(0)

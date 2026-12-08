@@ -1,0 +1,12 @@
+diff --git a/packages/core/src/plur/serving.ts b/packages/core/src/plur/serving.ts
+--- a/packages/core/src/plur/serving.ts
++++ b/packages/core/src/plur/serving.ts
+@@ -91,7 +91,7 @@
+ const NONE: readonly TensionRecord[] = []
+ const decidedTensions = cachedFile((path): readonly TensionRecord[] => {
+   try {
+-    return loadTensions(path).filter(r => r.status === 'confirmed' || r.status === 'resolved')
++    return loadTensions(path).filter(r => r.status === 'resolved') // MUTANT: a confirmed contradiction changes nothing until it is resolved
+   } catch (err) {
+     logger.warning(`[plur] contradictions are not applied to what is given: ${(err as Error).message}`)
+     return NONE

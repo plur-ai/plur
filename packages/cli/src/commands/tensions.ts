@@ -1,3 +1,4 @@
+import { withLockedConfirmation } from '../lib/locked-confirm.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { remoteOnlyCommandRefusal } from '../lib/folder-gate.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
@@ -74,13 +75,13 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     }
     try {
       if (action === 'confirm') {
-        const record = plur.confirmTension(tensionId)
+        const [record] = await plur.tensionsForDisplay([plur.confirmTension(tensionId)])
         if (shouldOutputJson(flags)) { outputJson({ record }) } else {
           outputInfo(`Confirmed ${record.id} as a real conflict.`, flags)
           outputInfo(`Resolve it with: plur tensions resolve ${record.id} --winner <engram-id>`, flags)
         }
       } else if (action === 'dismiss') {
-        const record = plur.dismissTension(tensionId)
+        const [record] = await plur.tensionsForDisplay([plur.dismissTension(tensionId)])
         if (shouldOutputJson(flags)) { outputJson({ record }) } else {
           outputInfo(`Dismissed ${record.id} — the pair is suppressed from future scans.`, flags)
         }
@@ -89,7 +90,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
           exit(1, `Usage: plur tensions resolve ${tensionId} --winner <engram-id>`)
           return
         }
-        const { record, retired_id } = await plur.resolveTension(tensionId, winner)
+        const { record: resolved, retired_id } = await withLockedConfirmation(ownerConfirmed => plur.resolveTension(tensionId!, winner!, { ownerConfirmed }))
+        const [record] = await plur.tensionsForDisplay([resolved])
         if (shouldOutputJson(flags)) { outputJson({ record, retired: retired_id }) } else {
           outputInfo(`Resolved ${record.id}: ${winner} wins, ${retired_id} retired.`, flags)
         }
@@ -100,7 +102,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     return
   }
 
-  const engrams = await plur.list({ scope, domain })
+  const engrams = await plur.list({ scope, domain, include_replaced: false })
 
   if (scan) {
     const refused = remoteOnlyCommandRefusal(flags, 'A tension scan sends memories to a model, which is not the team server')
@@ -195,9 +197,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   // --- List mode: persisted tension records ---
-  const records = statusFilter === 'all'
+  const records = await plur.tensionsForDisplay(statusFilter === 'all'
     ? plur.listTensions()
-    : plur.listTensions({ status: statusFilter ? [statusFilter as any] : ['detected', 'confirmed'] })
+    : plur.listTensions({ status: statusFilter ? [statusFilter as any] : ['detected', 'confirmed'] }))
 
   // Legacy relations.conflicts pairs (unvalidated importer heuristics) shown separately.
   const legacy: Array<{

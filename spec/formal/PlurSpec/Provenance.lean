@@ -664,7 +664,12 @@ theorem walk_legacy (h : HashFn C H) :
 
 /-- Finding 7, the scenario: a clean chain, then events from an older PLUR still running
 on the same store (no hash), then a locked append — verifies with no break (before
-d067f808: a declared gap). -/
+d067f808: a declared gap).
+
+Since 2026-12-06 this holds for hash and link breaks only. verify-chain.ts now adds one
+`unchained_after_chain` break for events with no hash after the chain began, unless a
+checkpoint accepts them by count, and answers `cannot_verify` when no event carries a hash:
+deleting hash fields was a way to edit history unseen. That rule is not modelled here. -/
 theorem legacy_interleave_verifies (h : HashFn C H) (l ls : List (Event C H)) (c : C)
     (hs : Sealed h l) (hl : Links l) (hls : ∀ x ∈ ls, x.hash = none) :
     walk h none none 0 (append h .taken (l ++ ls) c) = [] := by

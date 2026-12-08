@@ -50,6 +50,7 @@ export interface LearnContextLike {
   scope?: string
   domain?: string
   source?: string
+  claim_class?: 'inferred'
 }
 
 /** The folder map's answer for the calling session (security audit 2026-11-06): its client, or `off` with the words to relay. */
@@ -79,7 +80,7 @@ export interface PlurClient {
   /** Store one assertion. Positional statement, NOT an options object. */
   learn?(statement: string, context?: LearnContextLike): Promise<unknown>
   /** Retire one engram by id. */
-  forget?(id: string, reason?: string, options?: { scope?: string }): Promise<unknown>
+  forget?(id: string, reason?: string, options?: { scope?: string; force?: boolean }): Promise<unknown>
   /** Rate one engram. Takes the signal word, NOT a number. */
   feedback?(id: string, signal: FeedbackSignal, scope?: string): Promise<unknown>
   /**

@@ -14,7 +14,7 @@ import { resolveLlm, checkLlmBaseUrl } from '../src/lib/llm-bridge.js'
 import { builtCliPath } from './helpers/built-cli.js'
 import { isolatedHomeEnv } from './helpers/isolated-env.js'
 
-describe('llm bridge key handling (S13)', () => {
+describe('llm bridge key handling', () => {
   it('takes the key from a named environment variable', () => {
     const warnings: string[] = []
     const r = resolveLlm({ baseUrl: 'https://api.example.com/v1', apiKeyEnv: 'MY_LLM_KEY' }, { MY_LLM_KEY: 'sk-from-env' }, { warn: w => warnings.push(w) })

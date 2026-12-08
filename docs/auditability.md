@@ -22,6 +22,11 @@ Each event gets:
 - **`prev`** — the hash of the predecessor event, or `null` for genesis / a
   declared gap when the chain lock could not be taken.
 
+After a forget the log keeps its events: ids, times, content hashes and the
+reason you gave. The words of a memory are in it only for a failure report, an
+evolved procedure (old and new text) and events written before 0.25; reads leave
+them out once the memory is forgotten, the file on disk keeps them.
+
 A **checkpoint** event (`plur checkpoint`) commits to the current store state:
 
 - `chain_head` — the predecessor hash at checkpoint time.

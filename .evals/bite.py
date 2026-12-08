@@ -80,6 +80,49 @@ def mutants(cfg) -> dict[str, list[Path]]:
     return out
 
 
+def patch_targets(patch: Path) -> set[str]:
+    """Repository-relative paths touched by a unified diff patch file."""
+    targets: set[str] = set()
+    for line in patch.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith(("--- ", "+++ ")):
+            path = line[4:].split("\t", 1)[0].strip()
+            if path in ("/dev/null", ""):
+                continue
+            if path.startswith(("a/", "b/")):
+                path = path[2:]
+            targets.add(path)
+    return targets
+
+
+def changed_files(root: Path, base: str) -> set[str]:
+    """Files changed between `base` and HEAD (`--no-renames -z`)."""
+    out = _git(root, "diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD")
+    if out.returncode != 0:
+        raise RuntimeError(f"git diff against {base} failed: {out.stderr.strip()}")
+    return {p for p in out.stdout.split("\0") if p.strip()}
+
+
+def promises_for_changed_files(cfg, changed: set[str]) -> set[str]:
+    """Normalized promise IDs whose planted bugs touch any file in `changed`."""
+    selected: set[str] = set()
+    for pid, patches in mutants(cfg).items():
+        if any(patch_targets(p) & changed for p in patches):
+            selected.add(pid)
+    return selected
+
+
+def load_baseline_green(path: Path) -> set[str]:
+    """Normalized promise IDs recorded green in a baseline.json file."""
+    run = _sibling("run")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as e:
+        raise RuntimeError(f"could not read baseline {path}: {e}") from e
+    if not isinstance(data, dict) or not isinstance(data.get("green"), list):
+        raise RuntimeError(f"baseline {path} has no `green` list")
+    return {run.norm(str(pid)) for pid in data["green"]}
+
+
 def dirty(root: Path) -> list[str]:
     out = _git(root, "status", "--porcelain", "--untracked-files=no")
     return [line[3:] for line in out.stdout.splitlines() if line.strip()]
@@ -149,11 +192,28 @@ def check(cfg, only=None, runner=None) -> list[Result]:
     return results
 
 
+def apply_strict_baseline(results: list[Result], baseline_green: set[str]) -> list[Result]:
+    """Upgrade `waiting` to `waiting-baseline` when the promise is recorded green in baseline."""
+    run = _sibling("run")
+    out: list[Result] = []
+    for r in results:
+        if r.verdict == "waiting" and run.norm(r.promise) in baseline_green:
+            out.append(Result(r.mutant, r.promise, "waiting-baseline",
+                              f"baseline-green promise was not green before mutant ({r.note})"))
+        else:
+            out.append(r)
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="evals.yaml")
     ap.add_argument("--root", default=None)
     ap.add_argument("--only", default="")
+    ap.add_argument("--changed-from", default="",
+                    help="Only run mutants whose patches touch files changed since this git ref.")
+    ap.add_argument("--strict-baseline", default="",
+                    help="Path to baseline.json: fail if a baseline-green promise is `waiting`.")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     cfg = _sibling("config").load(args.config, root=args.root)
@@ -168,8 +228,35 @@ def main(argv=None) -> int:
         print("refusing: tracked files have uncommitted changes, and bite.py edits files in place: "
               + ", ".join(changed[:10]), file=sys.stderr)
         return 2
+    baseline_green: set[str] | None = None
+    if args.strict_baseline:
+        bpath = Path(args.strict_baseline)
+        if not bpath.is_absolute():
+            bpath = (Path.cwd() / bpath)
+        try:
+            baseline_green = load_baseline_green(bpath)
+        except RuntimeError as e:
+            print(f"could not tell: {e}", file=sys.stderr)
+            return 2
     only = {run.norm(x) for x in args.only.split(",") if x.strip()}
+    if args.changed_from:
+        try:
+            diff_files = changed_files(root, args.changed_from)
+        except RuntimeError as e:
+            print(f"could not tell: {e}", file=sys.stderr)
+            return 2
+        affected = promises_for_changed_files(cfg, diff_files)
+        only = (only & affected) if only else affected
+        if not only:
+            if args.json:
+                print(json.dumps({"mutants": {}, "notes": {}, "no_mutant": [],
+                                  "changed_from": args.changed_from, "skipped": "no affected mutants"}, indent=1))
+            else:
+                print(f"no mutants cover files changed since {args.changed_from}")
+            return 0
     results = check(cfg, only=only)
+    if baseline_green is not None:
+        results = apply_strict_baseline(results, baseline_green)
     planted = set(mutants(cfg))
     no_mutant = [p for p in run.promises(cfg) if run.norm(p) not in planted and (not only or run.norm(p) in only)]
     if args.json:

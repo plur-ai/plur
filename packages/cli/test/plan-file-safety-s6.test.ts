@@ -12,13 +12,14 @@ import { spawn } from 'child_process'
 import { Plur } from '@plur-ai/core'
 import { builtCliPath } from './helpers/built-cli.js'
 import { isolatedHomeEnv } from './helpers/isolated-env.js'
+import { turnFolderOn } from './setup/folder-on.js'
 import { writePrivateFile } from '../src/lib/private-file.js'
 
 let home: string
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'plur-s6-')) })
 afterEach(() => rmSync(home, { recursive: true, force: true }))
 
-describe.skipIf(process.platform === 'win32')('writePrivateFile (S6)', () => {
+describe.skipIf(process.platform === 'win32')('writePrivateFile', () => {
   it('writes 0600, also over an existing 0644 file', () => {
     const p = join(home, 'plan.json')
     writePrivateFile(p, 'a')
@@ -39,7 +40,7 @@ describe.skipIf(process.platform === 'win32')('writePrivateFile (S6)', () => {
   })
 })
 
-describe('plur pins audit default output (S6)', () => {
+describe('plur pins audit default output', () => {
   it('lands in the store root, not the current folder', async () => {
     const root = join(home, '.plur')
     mkdirSync(root)
@@ -47,6 +48,7 @@ describe('plur pins audit default output (S6)', () => {
     await new Plur({ path: root, autoDiscover: false, actor: 'owner' }).learn('Always answer in plain language', { pinned: true })
     const cwd = join(home, 'work')
     mkdirSync(cwd)
+    turnFolderOn(root, cwd)
     const script = join(home, 'fake-model.cjs')
     writeFileSync(script, `
 let input = ''

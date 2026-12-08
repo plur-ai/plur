@@ -1,7 +1,7 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { remoteOnlyCommandRefusal } from '../lib/folder-gate.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
-import { readdirSync, readFileSync, statSync } from 'fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
 import { scanForInversions } from '@plur-ai/core'
@@ -11,7 +11,8 @@ import { scanForInversions } from '@plur-ai/core'
  * conflicts, duplicates, orphan claims and stale snapshots in working memory.
  *   plur audit                          # claude-code (default)
  *   plur audit --source claude-code     # ~/.claude/projects/<...>/memory/
- *   plur audit --source claw|hermes     # stubs (see packages/hermes/plur_hermes/audit_adapter.py)
+ *   plur audit --source hermes          # MEMORY.md and USER.md in the Hermes home
+ *   plur audit --source claw            # stub
  *   plur audit --source engrams         # read-only scan of the store for negation-inversion fragments
  *   plur audit --json | --limit 5       # JSON output; recall depth per entry
  */
@@ -90,11 +91,27 @@ function loadClawMemory(): MemoryEntry[] {
   return []
 }
 
-/** Adapter: Hermes runtime (stub). Hermes is Python; its adapter
- *  (packages/hermes/plur_hermes/audit_adapter.py) feeds this command via --from-json.
+const hermesMemories = () => join(process.env.HERMES_HOME?.trim() || join(homedir(), '.hermes'), 'memories')
+
+/** Adapter: Hermes's own notes (#1143), separated by a line holding only "§".
+ *  What it learned in recent sessions comes from its Python adapter
+ *  (packages/hermes/plur_hermes/audit_adapter.py), via --from-json.
  */
 function loadHermesMemory(): MemoryEntry[] {
-  return []
+  return ['MEMORY.md', 'USER.md'].flatMap(name => {
+    const filepath = join(hermesMemories(), name)
+    if (!existsSync(filepath)) return []
+    const ageDays = (Date.now() - statSync(filepath).mtimeMs) / 86400000
+    return readFileSync(filepath, 'utf8').split(/\r?\n§\r?\n/).map(note => note.trim()).filter(Boolean).map(note => ({
+      source: `hermes:${name}`,
+      topic: '',
+      // The query is topic and description, so the note is the description.
+      description: note.split(/\s+/).join(' ').slice(0, 200),
+      body: note.slice(0, 800),
+      filepath,
+      ageDays,
+    }))
+  })
 }
 
 function classify(
@@ -245,7 +262,7 @@ function printText(report: AuditReport, flags?: GlobalFlags): void {
     if (items.length === 0) continue
     outputText(`── ${cls.toUpperCase()} (${items.length}) ──`)
     for (const f of items) {
-      outputText(`• ${f.entry.topic}  (${f.entry.filepath.split('/').slice(-2).join('/')})`)
+      outputText(`• ${f.entry.topic || f.entry.description.slice(0, 80)}  (${f.entry.filepath.split('/').slice(-2).join('/')})`)
       outputText(`    ${f.reason}`)
       for (const m of f.matchedEngrams.slice(0, 2)) {
         outputText(`    ↳ [${m.id}] ${m.statement.slice(0, 120)}${m.statement.length > 120 ? '…' : ''}`)
@@ -268,7 +285,7 @@ function printText(report: AuditReport, flags?: GlobalFlags): void {
  */
 async function runEngramInversionScan(flags: GlobalFlags, scope?: string, domain?: string): Promise<void> {
   const plur = createPlur(flags, { readonly: true })
-  const engrams = await plur.list({ scope, domain })
+  const engrams = await plur.list({ scope, domain, include_replaced: true })
   const suspects = scanForInversions(engrams.map(e => ({ id: e.id, statement: e.statement })))
 
   if (shouldOutputJson(flags)) {
@@ -351,8 +368,10 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (entries.length === 0) {
-    if (source !== 'claude-code' && !fromJson) {
-      outputText(`Adapter for "${source}" is a stub. Either implement loadClawMemory()/loadHermesMemory() in audit.ts, or use --from-json <path> with output from that runtime's audit_adapter.`)
+    if (source === 'hermes' && !fromJson) {
+      outputText(`No Hermes memory found in ${hermesMemories()}. Set HERMES_HOME if Hermes lives elsewhere.`)
+    } else if (source !== 'claude-code' && !fromJson) {
+      outputText(`Adapter for "${source}" is a stub. Either implement loadClawMemory() in audit.ts, or use --from-json <path> with output from that runtime's audit_adapter.`)
     } else {
       outputText('No memory entries found.')
     }

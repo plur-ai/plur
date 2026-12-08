@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/feedback.ts b/packages/core/src/feedback.ts
 --- a/packages/core/src/feedback.ts
 +++ b/packages/core/src/feedback.ts
-@@ -75,7 +75,7 @@
-     )
-     // Automatic verdicts never promote: only deliberate feedback may say
-     // "this is more settled than it was".
--    if (options.source !== 'auto') {
-+    if (true) { // MUTANT: automatic ratings promote too
-       const e = engram as Engram & { commitment?: string }
-       const next = nextCommitment(e.commitment)
-       if (next !== undefined) e.commitment = next as typeof e.commitment
+@@ -83,6 +83,8 @@
+     const auto = { positive: 0, negative: 0, neutral: 0, ...engram.feedback_signals.auto }
+     auto[signal] += 1
+     engram.feedback_signals.auto = auto
++    // MUTANT: automatic ratings promote too
++    if (signal === 'positive') (engram as { commitment?: string }).commitment = nextCommitment((engram as { commitment?: string }).commitment)
+     return
+   }
+ 

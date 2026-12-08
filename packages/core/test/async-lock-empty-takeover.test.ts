@@ -189,7 +189,7 @@ describe('empty store lock takeover (#1354)', () => {
     expect(counts.full).toBeGreaterThan(0) // the observer did see the lock held
     expect(counts.empty).toBe(0)
     // No private publish files left behind.
-    expect(readdirSync(dir).filter(f => f !== 'engrams.yaml' && f !== 'stop')).toEqual([])
+    expect(readdirSync(dir).filter(f => f !== 'engrams.yaml' && f !== 'stop' && f !== '.engrams.yaml.lockdb')).toEqual([])
   }, 180_000)
 
   it('concurrent acquirers in separate processes racing to take over abandoned empty locks never hold it together', async () => {

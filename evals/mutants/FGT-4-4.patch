@@ -1,0 +1,12 @@
+diff --git a/packages/core/src/plur/forget-matching.ts b/packages/core/src/plur/forget-matching.ts
+--- a/packages/core/src/plur/forget-matching.ts
++++ b/packages/core/src/plur/forget-matching.ts
+@@ -143,7 +143,7 @@
+     const trial = randomBytes(32).toString('hex')
+     const hiding = new SuppressionMatcher(trial, [{ id: 'trial', created_at: '', status: 'active', forgotten: [], kept: [], marks: marksFor(trial, value, chosen) }])
+     const hidden = everything.filter(e => hiding.hides(e.id, e.statement, carriedTexts(e)))
+-    if (options.ownerConfirmed !== true) {
++    if (false as boolean && options.ownerConfirmed !== true) { // MUTANT: no limit on what an agent confirms
+       // All of them count, so neither a forget in portions nor not seeing them is a way around the limit.
+       if (!isSpecificValue(value)) throw new ForgetNeedsOwnerError('the value is a common or short one that many other memories can contain', would(ids.length))
+       if (new Set([...ids, ...hidden.map(e => e.id)]).size > MAX_WITHOUT_OWNER) throw new ForgetNeedsOwnerError('it would touch more than you may forget at once', would(ids.length))

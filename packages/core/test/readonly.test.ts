@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, readFileSync, readdirSync, existsSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, existsSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { Plur, ReadonlyStoreError, ReadonlyStoreGuard, YamlPrimaryStore, MemoryPrimaryStore, type PrimaryStore } from '../src/index.js'
@@ -36,6 +36,19 @@ describe('read-only Plur mode (#731)', () => {
     engramId = e.id
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('packs are not installed, removed or migrated, and the store is not synced', async () => {
+    mkdirSync(join(dir, 'packs', 'p'), { recursive: true })
+    writeFileSync(join(dir, 'packs', 'p', 'SKILL.md'), '---\nname: p\nversion: 1.0.0\n---\n')
+    const ro = new Plur({ path: dir, readonly: true })
+    await expect(ro.installPack(join(dir, 'packs', 'p'))).rejects.toThrow(ReadonlyStoreError)
+    expect(() => ro.uninstallPack('p')).toThrow(ReadonlyStoreError)
+    expect(() => ro.migratePackIntegrity()).toThrow(ReadonlyStoreError)
+    expect(() => ro.migratePackIntegrity({ dryRun: true })).not.toThrow()
+    await expect(ro.sync()).rejects.toThrow(ReadonlyStoreError)
+    expect(existsSync(join(dir, 'packs', 'p', 'SKILL.md'))).toBe(true)
+    expect(existsSync(join(dir, '.git'))).toBe(false)
+  })
 
   it('recall succeeds and returns results', async () => {
     const ro = new Plur({ path: dir, readonly: true })

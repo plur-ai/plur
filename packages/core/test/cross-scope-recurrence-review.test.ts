@@ -112,16 +112,15 @@ describe('#1268 review findings', () => {
     const plur = new Plur({ path: dir, store, autoDiscover: false } as any)
     await plur.ready()
     plur.addStore(join(storeDir, 'engrams.yaml'), TEAM, { shared: true, readonly: false })
-    // Driven by personal saves (decision A1: shared saves are credited only).
-    await plur.learn('pair on schema changes', { scope: 'user:a' })       // recurrence 1 (in the team file)
+    // Driven by shared saves since 0.25: a personal save leaves a team's memory alone (#1287).
+    await plur.learn('pair on schema changes', { scope: 'project:a' })    // recurrence 1 (in the team file)
     store.fullLoads = 0
-    store.nextIdCalls = 0
-    const copy = await plur.learn('pair on schema changes', { scope: 'user:b' })
-    expect(copy.scope).toBe('global')
-    expect(store.nextIdCalls).toBe(1)
-    expect(copy.id).toMatch(/-901$/)
+    store.nextIdCalls = 10
+    await plur.learn('pair on schema changes', { scope: 'project:b' })
+    const copy = store.rows.find(e => e.scope === 'global')!
+    expect(store.nextIdCalls).toBe(12)   // the copy, and the save's own memory
+    expect(copy.id).toMatch(/-911$/)
     expect(store.fullLoads).toBe(0)
-    expect(store.rows.some(e => e.id === copy.id)).toBe(true)
   })
 
   // Finding 4: the copy dropped the team engram's validity window, so an
@@ -137,9 +136,11 @@ describe('#1268 review findings', () => {
     } as any)
     const plur = new Plur({ path: dir })
     plur.addStore(join(storeDir, 'engrams.yaml'), TEAM, { shared: true, readonly: false })
-    // Driven by personal saves (decision A1: shared saves are credited only).
-    await plur.learn('freeze merges during the audit', { scope: 'user:a' })
-    const copy = await plur.learn('freeze merges during the audit', { scope: 'user:b' })
+    // Driven by shared saves since 0.25: a personal save leaves a team's memory alone (#1287).
+    const own = await plur.learn('freeze merges during the audit', { scope: 'project:a' })
+    await plur.forget(own.id)   // so that the next save meets the team's memory again
+    await plur.learn('freeze merges during the audit', { scope: 'project:b' })
+    const copy = (await plur.list()).find(e => e.scope === 'global')!
     expect(copy.scope).toBe('global')
     expect(copy.temporal?.valid_from).toBe('2026-09-01')
     expect(copy.temporal?.valid_until).toBe('2099-12-31')

@@ -1,6 +1,6 @@
 import type { Engram } from './schemas/engram.js'
 import type { LlmFunction } from './types.js'
-import { hybridSearch } from './hybrid-search.js'
+import { hybridSearch, isAggregationQuery, rrfMergeEngrams } from './hybrid-search.js'
 
 /**
  * Query expansion: LLM rewrites the query into multiple variants,
@@ -33,21 +33,6 @@ Return ONLY the 5 queries, one per line. No numbering, no explanations.
 
 Query: "{query}"`
 
-const AGGREGATION_PATTERNS = [
-  /how many/i,
-  /how much/i,
-  /total (?:number|amount|cost|time|hours|days|spent)/i,
-  /all (?:the|my)/i,
-  /every (?:time|instance)/i,
-  /(?:count|sum|add up|combine|altogether)/i,
-  /in the (?:past|last) (?:week|month|year|few)/i,
-  /did I (?:attend|visit|go to|buy|spend|do)/i,
-]
-
-function isAggregationQuery(query: string): boolean {
-  return AGGREGATION_PATTERNS.some(p => p.test(query))
-}
-
 /** Parse LLM response into query variants */
 function parseVariants(response: string, original: string): string[] {
   const variants = response
@@ -58,30 +43,6 @@ function parseVariants(response: string, original: string): string[] {
 
   // Always include the original query
   return [original, ...variants]
-}
-
-/**
- * Reciprocal Rank Fusion across multiple result sets.
- */
-function rrfMerge(resultSets: Engram[][], k = 60): Engram[] {
-  const scores = new Map<string, { engram: Engram; score: number }>()
-
-  for (const results of resultSets) {
-    for (let rank = 0; rank < results.length; rank++) {
-      const engram = results[rank]
-      const existing = scores.get(engram.id)
-      const rrfScore = 1 / (k + rank + 1)
-      if (existing) {
-        existing.score += rrfScore
-      } else {
-        scores.set(engram.id, { engram, score: rrfScore })
-      }
-    }
-  }
-
-  return Array.from(scores.values())
-    .sort((a, b) => b.score - a.score)
-    .map(s => s.engram)
 }
 
 /**
@@ -132,6 +93,6 @@ export async function expandedSearch(
   // Step 3: Merge via RRF. The aggregation floor of 50 above widens the pool
   // each variant contributes; the RETURNED list is still capped at the
   // caller's limit.
-  const merged = rrfMerge(resultSets)
+  const merged = rrfMergeEngrams(resultSets)
   return merged.slice(0, limit)
 }

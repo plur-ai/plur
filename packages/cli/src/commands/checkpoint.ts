@@ -6,6 +6,10 @@
  *   plur checkpoint                 Emit a checkpoint and print its hash
  *   plur checkpoint --session <id>  Record its session (for `plur manifest --session <id>`)
  *   plur checkpoint --json          Emit and print full payload as JSON
+ *   plur checkpoint --accept-unchained
+ *                                   Also accept the events that carry no hash although the chain
+ *                                   had begun (an older PLUR wrote to this store), so `plur verify`
+ *                                   stops reporting them. Only this command can do that.
  */
 import { join } from 'path'
 import { existsSync } from 'fs'
@@ -54,7 +58,8 @@ export async function run(args: string[], flags: GlobalFlags & { signatures?: bo
   // throw; explain it instead of printing a raw js-yaml stack trace.
   let data
   try {
-    data = emitCheckpoint(plurRoot, engramsPath, 'cli', undefined, signingOptions, sessionId)
+    data = emitCheckpoint(plurRoot, engramsPath, 'cli', undefined, signingOptions, sessionId,
+      args.includes('--accept-unchained') ? { acceptUnchained: true } : undefined)
   } catch (err) {
     outputText('Cannot checkpoint: the store could not be read as a store.')
     outputText(`  ${engramsPath}`)
@@ -83,6 +88,7 @@ export async function run(args: string[], flags: GlobalFlags & { signatures?: bo
       engram_count: data.engram_count,
       actor: data.actor,
       session_id: data.session_id ?? null,
+      accepts_unchained: data.accepts_unchained ?? null,
       signer: data.signer ?? null,
       signature: data.signature ?? null,
     })
@@ -93,6 +99,9 @@ export async function run(args: string[], flags: GlobalFlags & { signatures?: bo
     outputText(`  chain_head:   ${data.chain_head ?? '(genesis — no prior chained event)'}`)
     outputText(`  engram_count: ${data.engram_count}`)
     outputText(`  actor:        ${data.actor}`)
+    if (typeof data.accepts_unchained === 'number') {
+      outputText(`  accepted:     ${data.accepts_unchained} event(s) that carry no hash although the chain had begun`)
+    }
     if (signed) {
       outputText(`  signer:       ${data.signer}`)
       outputText(`  signature:    (Ed25519, base64 — run 'plur verify --signatures' to check)`)

@@ -2,7 +2,7 @@ import { join } from 'path'
 import { homedir } from 'os'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
-import { shortPackIntegrity, type LicenseSource } from '@plur-ai/core'
+import { PACK_TRUST_NOTE, shortPackIntegrity, type LicenseSource } from '@plur-ai/core'
 
 /**
  * The four ways a licence can be arrived at (provenance profile §8.4), worded
@@ -62,6 +62,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
             ? ' ⚠️  UNVERIFIED — no registry entry, integrity cannot be checked'
             : ''
         outputText(`${p.name} v${version}${creator} (${p.engram_count} engrams)${hash}${integrityFlag}`)
+        if (p.license) outputText(`  Licence: ${p.license}`)
         if (p.installed_at) {
           const date = p.installed_at.slice(0, 10)
           const source = p.source ? ` from ${p.source}` : ''
@@ -74,6 +75,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
             + 'not edits v1 could not see before it. Reinstall from a trusted source to verify.')
         }
       }
+      outputText(`\n${PACK_TRUST_NOTE}`)
     }
     return
   }
@@ -219,7 +221,7 @@ Options:
     }
 
     // Filter engrams thematically
-    let engrams = await plur.list({ domain, scope })
+    let engrams = await plur.list({ domain, scope, include_replaced: true })
 
     // Additional filters not supported by list()
     if (tags) {
@@ -242,6 +244,7 @@ Options:
       creator,
       license,
       provenance,
+      scope,
     })
 
     if (shouldOutputJson(flags)) {
@@ -252,6 +255,7 @@ Options:
         match_terms: result.match_terms,
         ...(result.provenance_files ? { provenance_files: result.provenance_files } : {}),
         privacy: result.privacy,
+        ...(result.not_served ? { not_served: result.not_served } : {}),
         name,
       })
     } else {
@@ -263,6 +267,12 @@ Options:
       outputInfo(`  Path:       ${result.path}`, flags)
       outputInfo(`  Integrity:  ${result.integrity}`, flags)
       outputInfo(`  Match terms: ${result.match_terms.join(', ') || '(none)'}`, flags)
+
+      if (result.not_served) {
+        outputText(``)
+        outputText(`  Left out (${result.not_served.length}; a pack carries no draft, replaced, forgotten or expired memory):`)
+        for (const left of result.not_served) outputText(`    ${left.engram_id}: ${left.reason}`)
+      }
 
       if (!result.privacy.clean) {
         const blocked = result.privacy.issues.filter(i => i.type === 'secret' || i.type === 'private_visibility')
@@ -291,7 +301,8 @@ Options:
     if (!source) {
       exit(1, 'Usage: plur packs install <source> [--force]\n\n'
         + '  --force  install a pack whose contents no longer match the integrity value\n'
-        + '           it shipped — for a pack you corrected yourself. It does NOT install\n'
+        + '           it shipped, or that shipped none — for a pack you corrected or made\n'
+        + '           yourself. It does NOT install\n'
         + '           secrets, declared-private engrams, or files the scan could not read.')
     }
     // `--force` does the one thing an override may do here: accept a pack
@@ -310,7 +321,7 @@ Options:
       outputText('⚠ --force: an integrity mismatch will not block this install.')
       outputText('  Secrets, declared-private engrams and unreadable files still refuse (§5.6.1 step 2).')
     }
-    const result = await plur.installPack(source, force ? { allowModified: true } : undefined)
+    const result = await plur.installPack(source, { requireIntegrity: true, ...(force ? { allowModified: true } : {}) })
     if (shouldOutputJson(flags)) {
       outputJson(result)
     } else {
@@ -333,6 +344,8 @@ Options:
       } else if (result.registry) {
         outputInfo(`  Integrity (computed): ${result.registry.integrity}`, flags)
       }
+      // Not a confirmation, so --quiet keeps it.
+      outputText(PACK_TRUST_NOTE)
 
       // What the install changed on the way in (ENGRAM-STANDARD-v1 §5.6.5).
       // Loud, like the security warnings: a pack that was altered silently is

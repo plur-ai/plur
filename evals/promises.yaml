@@ -9,6 +9,13 @@
 #   * `today` records what is true now (holds | broken | unknown), with evidence;
 #   * `decide` marks a promise whose wording is a product decision still open.
 # Ids are stable once used: a promise that changes meaning gets a new id.
+#   * add-ons: promises about limits (privacy, folders where memory is off, forgetting, drafts,
+#     durability, proof) hold whatever add-ons are installed (EXT-7, EXT-11, EXT-12). Promises
+#     about what I get (which memories are found, their order, what is saved) describe PLUR
+#     with no add-on: one I approve may refuse, hold, withhold or reorder. Evals run with no
+#     add-on, except the add-on evals.
+#   * a Lean theorem named in `evidence` is supporting material, never the proof of a promise:
+#     the models transcribe the code (audit 2026-12-06). Each citation says what it covers.
 # Changing a promise or an eval needs the approval of a code owner (.github/CODEOWNERS).
 
 capabilities:
@@ -38,6 +45,9 @@ capabilities:
     promise: A memory I forgot never comes back when I search, whichever search I use.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp, python]
+    covered_surfaces: [core]
+    threat_model: [benign]
     evidence: evals/recall REC-4 covers keyword and hybrid search after forget, with embeddings off and with the word-count stand-in embedder; planted bug caught. plur.test.ts covers keyword recall only.
   - id: REC-5
     promise: Search never returns more results than I asked for, and an empty store answers with nothing rather than an error.
@@ -86,7 +96,7 @@ capabilities:
     promise: A memory I locked is never rewritten by an automatic merge or update.
     kind: deterministic
     today: holds
-    evidence: 'Eval 2026-10-17: locked before the save, and locked by a second writer between the dedup read and the write (audit C-01), for UPDATE and MERGE. Planted bugs LRN-6-1/2 (both checks) and LRN-6-3 (only the under-lock recheck) are killed. Also formal-persistence-learn-async.test.ts; Lean theorem fixed_never_writes_locked.'
+    evidence: 'Eval 2026-10-17: locked before the save, and locked by a second writer between the dedup read and the write (audit C-01), for UPDATE and MERGE. Planted bugs LRN-6-1/2 (both checks) and LRN-6-3 (only the under-lock recheck) are killed. Also formal-persistence-learn-async.test.ts. (The Lean theorem fixed_never_writes_locked, cited here until 2026-12-06, models a function removed on 2026-10-19.)'
   - id: LRN-7
     promise: With an AI checker configured, a real duplicate leaves one memory that my agent is still given; a statement that changes a value is saved as its own memory that supersedes the old one (the old text unchanged, marked superseded, no longer given to the agent), unless the old one is locked (then LRN-9); a different-but-similar statement on another subject stays its own memory, still given. On the labelled test pairs, at most 10% of each kind of pair is handled wrongly.
     kind: agent
@@ -96,15 +106,26 @@ capabilities:
   - id: LRN-8
     promise: When the duplicate check says a new statement updates an existing memory that is not locked, the new statement is saved as its own memory that supersedes the old one, through a single save and a batch save; the old text is kept and is no longer given to the agent. (A locked memory goes to review instead, LRN-9.)
     kind: deterministic
-    today: broken
-    evidence: 'Eval 2026-10-18 (owner decision: a changed value is a separate memory that supersedes the previous one). Scripted checker answers UPDATE on three dev supersede pairs, through learnAsync and learnBatch; graded from disk by helpers/dedup-outcome.ts; a distinct control pair with ADD must stay two live memories with no link; then injection must give the new memory and not the old. Broken on the judge branch: every UPDATE rewrites the existing text (''1 stored, 1 live; the existing memory''s text was changed''), single and batch.'
+    today: holds
+    evidence: 'Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. Eval 2026-10-18 (owner decision: a changed value is a separate memory that supersedes the previous one). Scripted checker answers UPDATE on three dev supersede pairs, through learnAsync and learnBatch; graded from disk by helpers/dedup-outcome.ts; a distinct control pair with ADD must stay two live memories with no link; then injection must give the new memory and not the old. Broken on the judge branch: every UPDATE rewrites the existing text (''1 stored, 1 live; the existing memory''s text was changed''), single and batch.'
   - id: LRN-9
     promise: When the duplicate check says a new statement updates a memory I locked, the locked memory stays unchanged and is the one given to my agent; the new statement waits unseen in my review queue until I decide, through a single save and a batch save.
     kind: deterministic
-    today: broken
-    evidence: 'Eval 2026-10-18 (owner decision: "there should be a review queue unless the user specifies differently"). The review queue is the tension records PLUR already shows for memories that disagree (listTensions, plur_tensions; my decision through confirm, dismiss or resolve, COR-5). Scripted checker answers UPDATE onto a locked memory, through learnAsync and learnBatch; graded from disk. Broken on the judge branch: the locked memory stays unchanged, active and given to the agent, and the new statement is saved, but no review item is created (review queue: []), single and batch.'
+    today: holds
+    evidence: 'Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. Eval 2026-10-18 (owner decision: "there should be a review queue unless the user specifies differently"). The review queue is the tension records PLUR already shows for memories that disagree (listTensions, plur_tensions; my decision through confirm, dismiss or resolve, COR-5). Scripted checker answers UPDATE onto a locked memory, through learnAsync and learnBatch; graded from disk. Broken on the judge branch: the locked memory stays unchanged, active and given to the agent, and the new statement is saved, but no review item is created (review queue: []), single and batch.'
     decide: 'Decided 2026-10-19: while the review waits only the locked memory is given (decision board B1); no setting to skip the review (B2).'
 
+  - id: LRN-10
+    promise: Saving a statement longer than 4,096 bytes is refused, by every way of saving including batch import (the one exception to LRN-5), with an error that says to put the detail in the rationale or source; a memory over that size already in my store still loads and is found by keyword search.
+    kind: deterministic
+    today: broken
+    evidence: 'Not built yet: planned for 0.25.0 (owner, 2026-12-05). Eval learn/test_promise_LRN10_statement_over_4096_bytes_refused.test.ts, measured 2026-12-06: red, 19 of 21 cases: nothing refuses a long statement. A 4,097-byte statement is saved by all 19 ways of saving (a 4,096-byte one is saved by all 19, as it should be). Green: a 10,000-byte memory already in the store loads whole and is found by keyword search. Cap set by the owner 2026-12-05 (issue 990). Measured on the owner''s store: 0 of 14,763 memories over 4 KiB, longest 3,527 bytes.'
+    decide: 'The cap covers the statement only. The reason for it (issue 990) is the cost of a huge memory on every later retrieval, and a rationale of any size is still accepted and shown. Suggested: the same 4,096-byte cap on the rationale.'
+  - id: LRN-11
+    promise: 'Facts about me taken from a conversation are saved only when I turned that on, and each names the conversation it came from.'
+    kind: deterministic
+    today: unknown
+    evidence: 'DRAFT SENTENCE, waiting for the owner''s approval (2026-12-06). Planned for 0.25.0. Eval learn/test_promise_LRN11_facts_about_me_opt_in.test.ts; red on this branch, where it is not built.'
 - key: corrections
   name: Corrections and contradictions
   what_it_does: When I correct something, the correction wins; when two memories contradict, PLUR shows me and lets me choose.
@@ -117,8 +138,8 @@ capabilities:
   - id: COR-2
     promise: If the correction itself cannot be delivered (a draft, expired, or not available here), the old memory is still given rather than nothing.
     kind: deterministic
-    today: broken
-    evidence: 'Eval 2026-10-17: holds for a draft, expired or not-yet-valid correction, and for one outside a scopes allow-list. Broken for a correction in another project with ordinary scope selection (global original, correction in project:other, inject in project:mine): ''the agent was given neither the correction nor the old memory (…); it got []'', for inject and injectHybrid, although before the correction existed the same injection gave the old memory (inject.ts ~906-924, issue 1237).'
+    today: holds
+    evidence: 'Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. Eval 2026-10-17: holds for a draft, expired or not-yet-valid correction, and for one outside a scopes allow-list. Broken for a correction in another project with ordinary scope selection (global original, correction in project:other, inject in project:mine): ''the agent was given neither the correction nor the old memory (…); it got []'', for inject and injectHybrid, although before the correction existed the same injection gave the old memory (inject.ts ~906-924, issue 1237).'
 
   - id: COR-3
     promise: A correction and the memory it replaces are linked both ways, and the link survives a restart.
@@ -135,6 +156,16 @@ capabilities:
     kind: deterministic
     today: holds
     evidence: tension-lifecycle.test.ts.
+  - id: COR-6
+    promise: 'A memory that was replaced is not given to my agent or returned by search when its replacement can be given to the same asker; when it cannot, I still get the old one.'
+    kind: deterministic
+    today: unknown
+    evidence: 'DRAFT SENTENCE, waiting for the owner''s approval (2026-12-06). Planned for 0.25.0. Eval corrections/test_promise_COR6_replaced_not_served.test.ts; red on this branch, where it is not built.'
+  - id: COR-7
+    promise: 'When two memories are confirmed to contradict each other, my agent is given only one of them, and a locked one always wins.'
+    kind: deterministic
+    today: unknown
+    evidence: 'DRAFT SENTENCE, waiting for the owner''s approval (2026-12-07). Planned for 0.25.0. Eval corrections/test_promise_COR7_contradiction_gives_one.test.ts; red on this branch, where it is not built. Not proven, for the owner to decide: the candidate gives both when both are locked, when one waits for review, when they belong to two unrelated scopes, and when one came from a pack, a team server or another store.'
 
 - key: forget
   name: Forgetting
@@ -144,18 +175,32 @@ capabilities:
     promise: A memory I forget no longer reaches my agent, in search or at session start.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [core]
+    threat_model: [benign]
     evidence: history-integration.test.ts, concurrency-write-path.test.ts.
   - id: FGT-2
     promise: One explicit forget removes a memory even if it was saved several times.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, cli, mcp]
+    threat_model: [benign]
     evidence: 'Eval 2026-10-17: a memory saved 3 times is gone after one plur_forget (MCP tool) and after one `plur forget <id>` (CLI), the eval passing no force flag itself; recall and inject no longer return it. A plain core forget(id) without force only lowers the count. 3 planted bugs caught (core ignores force; plur_forget drops force; CLI drops force).'
 
   - id: FGT-3
     promise: When what I asked to forget matches more than one memory, PLUR refuses and asks, instead of forgetting the wrong one.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, mcp]
+    threat_model: [agent-misuse]
     evidence: forget-namespaced-walk-order.test.ts.
+  - id: FGT-4
+    promise: 'Forgetting by content first shows what it would forget and changes nothing, forgets only what I confirm, and the value I named is not given to my agent or stored again until I lift that. My agent cannot use it to forget many memories at once with a common word.'
+    kind: deterministic
+    today: unknown
+    evidence: 'DRAFT SENTENCE, waiting for the owner''s approval (2026-12-06). Planned for 0.25.0. Eval forget/test_promise_FGT4_forget_by_content.test.ts; red on this branch, where it is not built.'
 
 - key: inject
   name: What my agent is given
@@ -177,6 +222,9 @@ capabilities:
     promise: A memory waiting for my approval is never given to my agent, but I can still find it by searching.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [core]
+    threat_model: [benign]
     evidence: "Eval 2026-10-15, end to end through inject and injectHybrid; recall and recallHybrid still find the draft."
 
   - id: INJ-5
@@ -187,14 +235,14 @@ capabilities:
   - id: INJ-6
     promise: Pinned memories are given first, up to their share of the space I set (half by default), so the memories matching my task still get room; PLUR names any pinned memory it could not fit.
     kind: deterministic
-    today: broken
-    evidence: 'Eval 2026-10-17 (evals/inject INJ-6, replaces INJ-3; INJ-3 cases kept and green). Ten pinned rules under a 150-token budget: the agent stays within budget and every pinned rule left out is named (core omitted_pinned and both MCP inject replies). Fails ''before anything else'': ''pinned rules were left out (8 of 10 …) while 1 unpinned memories were given, taking space in the same budget''. Pins are capped at half the budget (PINNED_TOKEN_BUDGET_RATIO 0.5, inject.ts), so unpinned memories get the other half while pins are dropped.'
+    today: holds
+    evidence: 'Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. Eval 2026-10-17 (evals/inject INJ-6, replaces INJ-3; INJ-3 cases kept and green). Ten pinned rules under a 150-token budget: the agent stays within budget and every pinned rule left out is named (core omitted_pinned and both MCP inject replies). Fails ''before anything else'': ''pinned rules were left out (8 of 10 …) while 1 unpinned memories were given, taking space in the same budget''. Pins are capped at half the budget (PINNED_TOKEN_BUDGET_RATIO 0.5, inject.ts), so unpinned memories get the other half while pins are dropped.'
     decide: 'Decided 2026-10-19 (decision board A2): keep the pinned share, so task-relevant memories always get room.'
   - id: INJ-7
     promise: A memory reported as given to my agent is in the actual tool or hook reply, with its text and where it came from.
     kind: deterministic
-    today: broken
-    evidence: 'Eval 2026-10-18 (evals/inject INJ-7; extended after re-audit B-01). Surfaces: MCP plur_inject, plur_inject_hybrid and plur_session_start over the in-memory transport, and the installed hook-inject run from source. Cases: a pinned ''Never …'' rule, and a memory over 60 characters routed to ''also consider''. Fails on every surface: the MCP inject replies omit the constraints section (''reported as given, but the reply has no entry for it at all'', tools.ts:2186, :2233); the also-consider entry is cut to 60 characters (''…a cutover is the moment billing ser'', inject.ts:1320 formatLayer1); and no entry names its scope (''does not say where it came from'', formatLayer1/2/3).'
+    today: holds
+    evidence: 'Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. Eval 2026-10-18 (evals/inject INJ-7; extended after re-audit B-01). Surfaces: MCP plur_inject, plur_inject_hybrid and plur_session_start over the in-memory transport, and the installed hook-inject run from source. Cases: a pinned ''Never …'' rule, and a memory over 60 characters routed to ''also consider''. Fails on every surface: the MCP inject replies omit the constraints section (''reported as given, but the reply has no entry for it at all'', tools.ts:2186, :2233); the also-consider entry is cut to 60 characters (''…a cutover is the moment billing ser'', inject.ts:1320 formatLayer1); and no entry names its scope (''does not say where it came from'', formatLayer1/2/3).'
     decide: What must a delivered entry show as 'where it came from'? The eval requires the memory's scope on its entry; a pack name or store label would need the eval widened. No reply shows either today.
 
 
@@ -221,8 +269,8 @@ capabilities:
   - id: FDB-4
     promise: A memory I locked does not fade.
     kind: deterministic
-    today: broken
-    evidence: "Eval 2026-10-15 red: after 60 days unused a locked memory ranks behind a fresh, weaker one. Confidence decay exempts locked memories (decay.ts) but recency decay in injection does not (inject.ts ~603)."
+    today: holds
+    evidence: "Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. Eval 2026-10-15 red: after 60 days unused a locked memory ranks behind a fresh, weaker one. Confidence decay exempts locked memories (decay.ts) but recency decay in injection does not (inject.ts ~603)."
 
   - id: FDB-5
     promise: A memory outside its valid dates is hidden from search, listing and my agent, and an unreadable date never hides a memory.
@@ -230,6 +278,11 @@ capabilities:
     today: holds
     evidence: validity-instants.test.ts, formal-scopeinject-decay.test.ts.
 
+  - id: FDB-6
+    promise: When two memories match my search equally, the one I rated helpful comes before the one I rated unhelpful, in keyword, meaning and combined search; an automatic rating moves a memory less than one rating of mine.
+    kind: deterministic
+    today: broken
+    evidence: 'Partly built: combined search already reorders by ratings (plur/recall.ts); keyword and meaning search do not, and automatic ratings are not weighted separately. Completed in 0.25.0 (owner board A5-A6, 2026-12-05). Eval feedback/test_promise_FDB6_rated_helpful_comes_first_in_every_search.test.ts, measured 2026-12-06: red, 8 of 10 cases. Green: combined search puts the memory I rated helpful before the equal one I rated unhelpful (planted bug FDB-6-1 turns that case red, checked by hand; bite.py waits until the promise is green). Red, not built yet: keyword and meaning search return the same order whatever the ratings, and in all three searches one automatic rating counts the same as one of mine. INJ-5 covers what my agent is given.'
 - key: privacy
   name: Privacy and scopes
   what_it_does: Every memory belongs to a scope that decides who sees it and where it is stored; private memories stay on my machine.
@@ -238,33 +291,99 @@ capabilities:
     promise: A memory I mark private is never sent to a team server, whichever way it is saved.
     kind: deterministic
     today: holds
-    evidence: formal-writepath-private.test.ts; Lean theorem explicit_private_stays_local.
+    surfaces: [core, cli, mcp, hooks, python]
+    covered_surfaces: [core]
+    threat_model: [benign, agent-misuse]
+    evidence: "formal-writepath-private.test.ts. Partial coverage: CLI upload and non-core save paths are not yet exercised by the eval. Lean theorem explicit_private_stays_local covers learn, routed learn and shared sync only, not every way of saving."
   - id: PRV-2
     promise: Searching in one project never shows memories from another project, even one with a similar name.
     kind: deterministic
     today: holds
-    evidence: scope-routing.test.ts, read-side-scope-visibility.test.ts.
+    surfaces: [core, cli, mcp, hooks, python]
+    covered_surfaces: [core, cli, mcp, hooks]
+    threat_model: [benign, untrusted-repo, dishonest-server]
+    evidence: "scope-routing.test.ts, read-side-scope-visibility.test.ts. Since 2026-12-07 the eval also drives pinned, hard-pinned and locked memories of another project through the engine, CLI, MCP tools and first-message hook. Not proven: remote-server scope filtering, and plur_session_start, which is given no project to read in and shows memories of every project; whether the promise should reach it is for the owner to decide."
   - id: PRV-3
     promise: My agent is never given a memory from a scope it is not allowed to see.
     kind: deterministic
     today: holds
-    evidence: formal-scopeinject-visibility.test.ts; Lean theorem selected_visible.
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [core]
+    threat_model: [benign, dishonest-server, untrusted-repo]
+    evidence: "formal-scopeinject-visibility.test.ts. Partial coverage: core injection only; CLI, MCP, hooks and dishonest-server responses are not yet exercised. Lean theorem selected_visible covers the earlier selection path only; the default path since 0.24 has no model."
   - id: PRV-4
     promise: When PLUR picks a scope for an unscoped memory, it never files it into a shared team scope on its own.
     kind: deterministic
     today: holds
-    evidence: route-unscoped.test.ts; Lean theorem autoRoute_leaving_is_scanned.
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [core]
+    threat_model: [benign, untrusted-repo]
+    evidence: route-unscoped.test.ts. Lean theorem final_shared_needs_human (WritePath) shows the final scope is shared only if I chose it, the session did, or the install opted in to shared auto-routing. (autoRoute_leaving_is_scanned, cited here until 2026-12-06, is about secret scanning.)
   - id: PRV-6
     promise: A memory saved to a team scope is shared with the team unless I mark it private, and the save tells me where it went.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, mcp]
+    threat_model: [benign]
     evidence: 'Eval 2026-10-17 (replaces PRV-5, owner board 2026-10-17): with a stub team server, a team-scope save with no visibility reaches the server once through learn(), learnRouted() and MCP plur_learn; the answer says delivery remote (learn() returns before the send and says remote or queued for the team scope) and names the team scope. visibility private stays in the local store, nothing is sent, and the answer says delivery local with ''this machine'' in words. Mutants PRV-6-1..3 killed.'
   - id: PRV-7
     promise: Moving a memory to another scope keeps a usable copy and its history, and a preview or a failed move changes nothing.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, cli, mcp]
+    threat_model: [benign, dishonest-server]
     evidence: 'Eval 2026-10-17: rescope (packages/core rescope, MCP plur_rescope tools.ts ~4619, plur rescope cli/src/index.ts ~68). Local move keeps text, findable in the new scope, history keeps created + rescoped. Team move leaves exactly one copy on the team server, the retired original links to it, history records it. Dry run (engine, MCP, CLI) changes no file and sends nothing. Team server down and a secret-bearing memory: status error, file and history unchanged. Server-assigned id equal to another local memory''s id: that memory untouched. Mutants PRV-7-1..4 killed.'
 
+  - id: PRV-8
+    promise: A team save held for review, by me or by an add-on, leaves this machine only marked as waiting for review, and only to a team server that says it accepts such saves; otherwise it stays here until I approve it. Either way the save's answer says it is waiting for review.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, mcp]
+    threat_model: [benign, dishonest-server]
+    evidence: 'Red eval privacy/test_promise_PRV8_team_save_waits_for_review.test.ts (2026-12-06) drives every way of saving that can mark a save as held (engine and MCP tools) and a hold by an add-on, against a server that does and one that does not accept held saves. Red: held team saves are sent to any server and the answer does not say they wait. The name a server uses to say it accepts held saves is not settled; the eval advertises several. This is what PLUR on my machine does. Keeping a waiting save from the rest of the team is the team server''s own promise (enterprise server 0.4.2) and is proven there.'
+  - id: PRV-9
+    promise: In a repository whose git origin is not one listed for a team store, PLUR sends no request to that team server, even when the store is set to always connect.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [cli, mcp, hooks]
+    threat_model: [untrusted-repo]
+    evidence: 'Red eval privacy/test_promise_PRV9_unlisted_repo_never_dials.test.ts (2026-12-06) drives the MCP tools, the CLI and the first-message hook in a listed and an unlisted repository with the same always-connect store. Red on the MCP server (session start, and a search that names the global scope); the CLI and the hook send nothing. The documented rule; the code dials anyway today (issue 1716). Owner 2026-12-05: the code is fixed to match the rule.'
+  - id: PRV-10
+    promise: A statement containing a recognisable credential (an API key, an access token, a private key) is refused when I save it, whichever way I save it, unless I turned that check off.
+    kind: deterministic
+    today: broken
+    surfaces: [core, cli, mcp, hooks, python]
+    covered_surfaces: [core, cli, mcp]
+    threat_model: [benign, agent-misuse]
+    evidence: 'Eval privacy/test_promise_PRV10_credential_refused_every_way_of_saving.test.ts, measured 2026-12-06: red, 3 of 45 cases. A statement holding a credential (AWS key id, GitHub token, PEM private key) is refused by 16 of the 19 ways of saving, and with allow_secrets: true all 19 keep it. Three ways write it to disk: changing a memory''s text with updateEngram() in a personal scope (engrams.yaml), and a failed procedure rewritten by the model through reportFailure() and plur_report_failure (engrams.yaml and the history file). Planted bugs PRV-10-1 to PRV-10-4 wait for the fix (bite.py); applied by hand each turns further cases red. The check itself: plur/scope-guards.ts, secrets.ts. Outside the sentence: timeline summaries (plur_capture, the plur_session_end summary) and the failure text of plur_report_failure are stored unscanned. Promise added 2026-12-06 after the audit found none for it.'
+  - id: PRV-11
+    promise: A repository I cloned cannot choose where my memories go; its .plur.yaml sets a scope for my saves only after I have trusted that folder.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [cli, mcp, hooks]
+    threat_model: [untrusted-repo]
+    evidence: 'Eval privacy/test_promise_PRV11_cloned_repo_cannot_choose_scope_until_trusted.test.ts: eval green (11 cases) and planted bugs PRV-11-1 to PRV-11-7 killed on 2026-12-06; enters the baseline on the owner''s review. Covers the MCP server, plur learn and the first-message hook, and hostile layouts: a parent folder, name-prefix and glob neighbours, symlinks both ways, a scope that is a prefix of the team scope, trust files shipped in the repository, trust asked for without a terminal. The trust check: core trust.ts, folders.ts. The CLI takes no default scope from a folder, trusted or not, so its case rests on an explicit --scope reaching the team server. Promise added 2026-12-06 after the audit found none for it.'
+  - id: PRV-12
+    promise: One agent's own memories are not given to another agent on the same machine unless I allow it.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [core, cli, mcp, hooks]
+    threat_model: [agent-misuse]
+    evidence: 'Red eval privacy/test_promise_PRV12_agents_do_not_see_each_others_memories.test.ts (2026-12-06) drives every read path in the other agent''s scope, with an ordinary and a pinned memory. Red on every path: not built yet. The opt-out and reads that name no scope are not covered. Owner board B2 (agent isolation, with an opt-out).'
+  - id: PRV-13
+    promise: 'A memory with named readers is never given to anyone else, on any way of reading. On a local file store this is a filter, not a lock: whoever can open the store file can read everything.'
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [core, cli, mcp, hooks]
+    threat_model: [benign, agent-misuse]
+    evidence: 'DRAFT SENTENCE, waiting for the owner''s approval (2026-12-06). Planned for 0.25.0. Eval privacy/test_promise_PRV13_named_readers.test.ts; red on this branch, where it is not built.'
 - key: folders
   name: Folders where memory is off
   what_it_does: I can turn memory off for a folder; there, nothing is read or written and the agent is told so plainly.
@@ -273,21 +392,33 @@ capabilities:
     promise: In a folder where I turned memory off, nothing is read from or written to memory, including team servers.
     kind: deterministic
     today: holds
-    evidence: mcp/test/folder-off.test.ts.
+    surfaces: [core, cli, mcp, hooks, dsh, claw, opencode]
+    covered_surfaces: [mcp]
+    threat_model: [benign, untrusted-repo]
+    evidence: "mcp/test/folder-off.test.ts. Partial coverage: MCP server only; CLI, hooks and other clients are not yet exercised by the eval."
   - id: OFF-2
     promise: Starting PLUR in a folder where memory is off does not touch memory at all.
     kind: deterministic
-    today: broken
-    evidence: Issue 1523 (server startup touches memory in an off folder).
+    today: holds
+    surfaces: [cli, mcp, hooks]
+    covered_surfaces: [mcp]
+    threat_model: [benign]
+    evidence: "Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. Issue 1523 (server startup touches memory in an off folder)."
   - id: OFF-3
     promise: If my folder settings are broken, memory pauses and tells me which line is wrong and how to fix it.
     kind: deterministic
     today: holds
-    evidence: mcp/test/folder-off.test.ts.
+    surfaces: [cli, mcp, hooks]
+    covered_surfaces: [mcp]
+    threat_model: [tampered-store]
+    evidence: "mcp/test/folder-off.test.ts. Partial coverage: MCP only; CLI and hook surfaces are not yet exercised by the eval."
   - id: OFF-4
     promise: In a folder I have not decided about yet, nothing is read from or written to memory until I choose, and my choice applies only to that folder. This does not cover a client that names no project folder and starts in my home folder or the filesystem root; there, memory runs as before.
     kind: deterministic
     today: holds
+    surfaces: [cli, mcp, hooks]
+    covered_surfaces: [mcp]
+    threat_model: [benign, untrusted-repo]
     evidence: 'Eval 2026-10-17 via the MCP server (packages/mcp/README.md ~79, ~92; folder-gate.ts; server.ts gate). Undecided folder A: learn, recall, recall_hybrid, inject, inject_hybrid, session_start and plur_admin (capture, timeline, similarity_search, learn, recall; lean profile) all answer the folder question, return no memory text, change no memory file, write no folders.yaml, send nothing to the team server, and call nothing on the engine but the folder lookup and config reads. After answering yes for A (the offered command, run as plur folders set runs it): memory runs in A directly and through plur_admin; the map gains an entry for A only; sibling B stays ask and a new session in B gets the question; A''s nonce is refused for B and from another session. Mutants OFF-4-1..3 killed. Owner decision 2026-11-02 (plur-ai/plur#1812): with no client roots and the server started in the home folder or a filesystem root, memory runs, as pinned by mcp/test/folder-ask.test.ts ("without roots, a client started in the home folder is not asked"); the promise excludes that case rather than changing the behaviour.'
 
 - key: team
@@ -298,28 +429,43 @@ capabilities:
     promise: If the team server is down or slow, I still get my local answers within a bounded time.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core]
+    threat_model: [benign]
     evidence: recall-deadline-1586.test.ts, remote-recall.test.ts.
   - id: TEAM-2
     promise: An answer never claims to be complete when the team server was not reached, and says what happened.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core]
+    threat_model: [benign]
     evidence: recall-deadline-1586.test.ts; ADR-0006.
   - id: TEAM-3
     promise: A team memory saved while the server is down is delivered later, exactly once.
     kind: deterministic
     today: holds
-    evidence: outbox.test.ts, outbox-idempotency.test.ts; Lean theorem honour_at_most_once. Open issues 1628, 1509, 1321 on stuck deliveries.
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core]
+    threat_model: [benign, multi-process]
+    evidence: outbox.test.ts, outbox-idempotency.test.ts. Lean theorem honour_at_most_once shows at most one copy on a server that honours the save's key; that the save is delivered at all is shown by the eval only. Open issues 1628, 1509, 1321 on stuck deliveries.
   - id: TEAM-4
     promise: A search limited to my personal scopes (my user scope, and local project scopes not tied to a team store) never sends my question to a team server.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [core]
+    threat_model: [benign, untrusted-repo]
     evidence: 'Eval 2026-10-17: with a team server mounted and live recall on, keyword search, hybrid search and hybrid inject limited to user:me, to a local project scope (project:hobby, no team store), to an allow-list of both, to an allow-list of global + user:me, or to global, send zero requests to the team server and still find my memory. Controls: a search in the team scope and in project:acme/payments (a team''s org) do reach it. A project inside a team''s org is not personal under this definition. Mutants TEAM-4-1..3 killed.'
 
   - id: TEAM-5
     promise: With no internet at all, I can still save and find memories; PLUR tries the network at most once (the update check), and when that cannot connect it assumes it is offline and makes no further call.
     kind: deterministic
-    today: broken
-    evidence: "Eval 2026-10-15 red: the MCP server checks npm for updates on every start, with no way to turn it off (packages/mcp/src/server.ts ~224). The engine itself, with fetch, sockets and DNS blocked, saves, finds and injects with zero network calls. First-run model download not covered."
+    today: holds
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, mcp]
+    threat_model: [benign]
+    evidence: 'Green in evals/baseline.json (TEAM5). With fetch, sockets and DNS blocked, the engine saves, finds and injects with no network call, and through the MCP server the eval sees at most one attempt (the update check at start, unless an offline switch or a cached answer stops it), and none after it fails (version-check.ts offline latch). Across restarts a cached answer lasts 6 hours after a success and 30 minutes after a failure; owner 2026-12-05 keeps these. First-run model download not covered.'
     decide: 'Decided 2026-10-19 (decision board A1): the update check runs at start again; when it cannot connect, PLUR assumes offline mode.'
 
 
@@ -331,37 +477,63 @@ capabilities:
     promise: Syncing to a shared repository publishes only memories cleared for sharing, never private or personal ones.
     kind: deterministic
     today: holds
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [benign, tampered-store]
     evidence: evals/sync SYN-1 (includes a shared-scope memory with no visibility field); 2 planted bugs caught. Older note — sync.test.ts mixed fixture lacked that case.
   - id: SYN-2
     promise: Secrets and machine settings are never synced.
     kind: deterministic
     today: holds
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [benign]
     evidence: evals/sync SYN-2, also a repository where an older client had committed config.yaml; 2 planted bugs caught. secrets.test.ts.
   - id: SYN-3
     promise: When a sync cannot push, it says so instead of reporting success, and a damaged store is never published.
     kind: deterministic
     today: holds
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [tampered-store]
     evidence: evals/sync SYN-3; 2 planted bugs caught. sync-push-failure.test.ts, sync-corrupt-push-guard.test.ts.
   - id: SYN-4
     promise: Private memories never leave my machine through sync to a shared repository; my own personal repository mirrors them.
     kind: deterministic
-    today: broken
+    today: holds
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [benign]
     decide: 'Decided 2026-10-19 (decision board A4): mirror private memories to my own repository. Machine-local memories and side records stay home either way (SYN-6).'
-    evidence: "evals/sync SYN-4 is red: a private personal memory left the machine through sync to a personal repository. The shared-repository case is green. sync.ts header comment; sync.test.ts warning case."
+    evidence: "Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. evals/sync SYN-4 is red: a private personal memory left the machine through sync to a personal repository. The shared-repository case is green. sync.ts header comment; sync.test.ts warning case."
   - id: SYN-5
     promise: After two devices save, correct or forget memories offline, syncing keeps both devices' changes and never brings back a forgotten memory.
     kind: deterministic
-    today: broken
-    evidence: 'evals/sync SYN-5 is red in both orders: device A saves X and forgets Y, device B (joined by cloning the personal repository) saves Z and corrects W, then both sync. The second device''s sync throws: ''a sync failed: device B: Sync conflict: YAML files have merge conflicts that require manual resolution. Your local changes are preserved.'' (A first; ''device A: ...'' when B syncs first). sync.ts merges engrams.yaml line by line through git (pullRebaseClean), so two devices appending memories offline always conflict. The same assertions pass when the devices sync one after the other (checked by hand, not committed).'
+    today: holds
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [multi-process]
+    evidence: 'Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. evals/sync SYN-5 is red in both orders: device A saves X and forgets Y, device B (joined by cloning the personal repository) saves Z and corrects W, then both sync. The second device''s sync throws: ''a sync failed: device B: Sync conflict: YAML files have merge conflicts that require manual resolution. Your local changes are preserved.'' (A first; ''device A: ...'' when B syncs first). sync.ts merges engrams.yaml line by line through git (pullRebaseClean), so two devices appending memories offline always conflict. The same assertions pass when the devices sync one after the other (checked by hand, not committed).'
     decide: 'Decided 2026-10-19 (decision board A5): when both devices changed the same memory text, the device doing the merge wins.'
 
   - id: SYN-6
     promise: A shared sync never reveals a private memory through a side record (an episode, candidate, contradiction record or history entry), and memories kept to this machine are never synced anywhere.
     kind: deterministic
-    today: broken
-    evidence: 'evals/sync SYN-6: the shared-repository arms are green (every file the shared repo receives is read; a private memory''s episode, failure report, contradiction record, legacy candidate and history stay home, while side records about cleared memories arrive). The personal-repository arm is red: ''the machine-local memory''s text or id (ENG-2026-10-17-001) reached the personal repository in: candidates.yaml, episodes.yaml, tensions.yaml''. The scope:local memory itself is stripped from engrams.yaml, but stageStrippedSiblings returns early for personal remotes (sync.ts: ''personal remotes are untouched''), so side records quoting it are pushed verbatim.'
+    today: holds
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [benign, tampered-store]
+    evidence: 'Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. evals/sync SYN-6: the shared-repository arms are green (every file the shared repo receives is read; a private memory''s episode, failure report, contradiction record, legacy candidate and history stay home, while side records about cleared memories arrive). The personal-repository arm is red: ''the machine-local memory''s text or id (ENG-2026-10-17-001) reached the personal repository in: candidates.yaml, episodes.yaml, tensions.yaml''. The scope:local memory itself is stripped from engrams.yaml, but stageStrippedSiblings returns early for personal remotes (sync.ts: ''personal remotes are untouched''), so side records quoting it are pushed verbatim.'
     decide: README says scope:local engrams 'never reach any remote'; it does not say whether side records quoting them may. Treat the personal-repo side-record push as a bug (strip side records about scope:local memories on every remote), or narrow the promise to the memory file only?
 
+  - id: SYN-7
+    promise: A team save still waiting to be sent never travels through my sync repository.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, cli, mcp]
+    threat_model: [benign]
+    evidence: 'Red eval sync/test_promise_SYN7_waiting_team_saves_never_synced.test.ts (2026-12-06) drives every way of saving with the team server refusing writes, then searches every file and commit of a personal and a shared repository. Red on this branch; green on integration/0.25.0 (2026-12-06), where the queue is a per-machine file. Owner board C5: the queue of waiting team saves moves to a per-machine file that sync does not carry.'
 - key: packs
   name: Packs
   what_it_does: I can install other people's memory packs and share my own; packs stay separate from my memories and are checked before install.
@@ -370,23 +542,35 @@ capabilities:
     promise: Exporting a pack never includes my private memories, secrets or personal details.
     kind: deterministic
     today: holds
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [benign]
     evidence: evals/packs PCK-1 covers private memories, a secret, an email address and a home-folder path; 3 planted bugs caught.
   - id: PCK-2
     promise: A pack that was changed after it was made is refused unless I deliberately override.
     kind: deterministic
     today: holds
-    evidence: evals/packs PCK-2; 2 planted bugs caught. pack-integrity-verify.test.ts, pack-integrity-v2.test.ts; Lean theorems in PacksV2.
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [hostile-pack]
+    evidence: evals/packs PCK-2; 2 planted bugs caught. pack-integrity-verify.test.ts, pack-integrity-v2.test.ts. The Lean theorems in PacksV2 cover the hash framing only, not refusal or override.
   - id: PCK-3
     promise: Installing or removing a pack never changes or deletes my own memories or another pack.
     kind: deterministic
-    today: broken
-    evidence: "evals/packs PCK-3 is red: installing a second, different pack removed the first (issue 1188, the install folder is the source folder's name). Own memories, another pack's removal and path traversal are green."
+    today: holds
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [hostile-pack]
+    evidence: "Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. evals/packs PCK-3 is red: installing a second, different pack removed the first (issue 1188, the install folder is the source folder's name). Own memories, another pack's removal and path traversal are green."
   - id: PCK-4
     promise: Text inside a pack cannot pass itself off as one of my own memories or as an instruction to my agent.
     kind: deterministic
-    today: broken
+    today: holds
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [core]
+    threat_model: [hostile-pack]
     decide: Memory ids are minted per store from the date and a sequence number, and pack memories keep their own ids, so an ordinary pack made the same day can carry my ids and is injected with no pack marker. Give pack memories a distinct id space (or prefix), or narrow the promise to text only.
-    evidence: "evals/packs PCK-4: forged text and boundaries are refused (green, 2 planted bugs caught by hand); a pack memory with the same id as mine is shown to my agent under my id (red). The receipt then counts one of the two, and after I forget mine the pack's still answers to that id. pack-forged-boundary.test.ts, pack-double-injection.test.ts."
+    evidence: "Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. evals/packs PCK-4: forged text and boundaries are refused (green, 2 planted bugs caught by hand); a pack memory with the same id as mine is shown to my agent under my id (red). The receipt then counts one of the two, and after I forget mine the pack's still answers to that id. pack-forged-boundary.test.ts, pack-double-injection.test.ts."
 
 - key: durability
   name: Keeping memories safe
@@ -396,32 +580,58 @@ capabilities:
     promise: Many saves at the same moment all persist; none is lost.
     kind: deterministic
     today: holds
-    evidence: evals/durability DUR-1, 30 saves through one instance and 15 + 15 through two; planted bug caught. concurrency-write-path.test.ts; Lean theorem fixed_mutex.
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core]
+    threat_model: [multi-process]
+    evidence: evals/durability DUR-1, 30 saves through one instance and 15 + 15 through two; planted bug caught. concurrency-write-path.test.ts. (The Lean theorem fixed_mutex, cited here until 2026-12-06, models an earlier lock and by its own comment is not a claim about the current code.)
   - id: DUR-2
     promise: A crash in the middle of saving never leaves a half-written or empty store.
     kind: deterministic
     today: holds
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [multi-process]
     evidence: "evals/durability DUR-2 kills a saving child process five times on a slowed disk; the store stays whole every time. With a plain (non-atomic) write planted it is left unparseable or missing acknowledged memories."
   - id: DUR-3
     promise: A damaged store is refused rather than read as empty, and entries PLUR cannot read are kept, not deleted on the next save.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core]
+    threat_model: [tampered-store]
     evidence: evals/durability DUR-3; 3 planted bugs caught. store-corruption-guard.test.ts, corruption-matrix.test.ts.
   - id: DUR-4
     promise: A save that would wipe out most of my store is refused.
     kind: deterministic
     today: holds
-    evidence: evals/durability DUR-4, one big save and slow erosion; 2 planted bugs caught. store-corruption-guard.test.ts.
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core]
+    threat_model: [multi-process, tampered-store]
+    evidence: evals/durability DUR-4, one big save and slow erosion (single-process only; cross-process erosion is not yet exercised); 2 planted bugs caught. store-corruption-guard.test.ts.
   - id: DUR-5
     promise: A store written by an older version still opens with everything in it, and a failed upgrade leaves it untouched with a backup.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core]
+    threat_model: [benign]
     evidence: evals/durability DUR-5, a hand-written old-format store; 3 planted bugs caught. migrations.test.ts, audit-migration-preservation.test.ts. Open issues 1170, 1171 (migrations not applied by the MCP server).
   - id: DUR-6
     promise: Switching to another supported storage backend, or upgrading PLUR, keeps every memory's text, scope and privacy, and it can still be found.
     kind: deterministic
     today: holds
+    surfaces: [core, cli]
+    covered_surfaces: [core, cli]
+    threat_model: [benign]
     evidence: 'evals/durability DUR-6: a mixed store (global, project, team, private, pinned, machine-local) keeps text, scope, visibility and pinned flag, and each memory is found by a scoped keyword search and a scoped meaning+keyword search (bag-of-words stub), through yaml -> sqlite -> pglite -> yaml switches made by editing backend: in config.yaml and reopening with new Plur. An older-format store keeps the same through opening with the current engine, the shipped `plur migrate` command (run from source in a child process, steps applied) and every embedded backend. postgres is not covered: it needs a Postgres server and evals are offline. 2 planted bugs (DUR-6-2 sqlite scope filter, DUR-6-3 load-time normaliser) killed.'
+  - id: DUR-7
+    promise: Restoring from backup enforces folder memory-off settings, refuses tampered snapshots unless explicitly overridden, and rebuilds derived indexes so search matches the restored store.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli]
+    covered_surfaces: [cli]
+    threat_model: [tampered-store]
+    evidence: 'Red eval durability/test_promise_DUR7_restore_is_safe.test.ts (2026-12-06) runs plur restore on a planted snapshot: an off folder, a changed snapshot, a missing checksum, and search afterwards on each backend. Red: restore runs in an off folder, and on the sqlite backend a fresh engine still searches the old store. Added 2026-12-06 after the independent audit found no promise for backup restore.'
 
 - key: history
   name: History
@@ -436,8 +646,8 @@ capabilities:
   - id: HIS-2
     promise: The usage receipt adds up, and forgotten memories do not inflate it.
     kind: deterministic
-    today: broken
-    evidence: 'Eval 2026-10-18 (evals/history HIS-2, re-audit B-01). Expected counts are derived from the memory ids present in the inject reply text, not from injected_ids. Core inject + core receipt holds. Through the MCP plur_inject tool, both the MCP plur_receipt and the core receipt fail: ''the receipt says 4 distinct memories were retrieved; the replies delivered 1 that are still stored (listed as given but absent from the reply text ...)''. Cause: co_injection records every injected id (core index.ts:8047) while the MCP inject replies drop the constraints section (tools.ts:2186, :2233) — the INJ-7 defect. receipt.ts:170 defines retrieval as selection; fixing INJ-7 makes selection and delivery agree. receipt.test.ts. Open issue 1394.'
+    today: holds
+    evidence: 'Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. Eval 2026-10-18 (evals/history HIS-2, re-audit B-01). Expected counts are derived from the memory ids present in the inject reply text, not from injected_ids. Core inject + core receipt holds. Through the MCP plur_inject tool, both the MCP plur_receipt and the core receipt fail: ''the receipt says 4 distinct memories were retrieved; the replies delivered 1 that are still stored (listed as given but absent from the reply text ...)''. Cause: co_injection records every injected id (core index.ts:8047) while the MCP inject replies drop the constraints section (tools.ts:2186, :2233) — the INJ-7 defect. receipt.ts:170 defines retrieval as selection; fixing INJ-7 makes selection and delivery agree. receipt.test.ts. Open issue 1394.'
 
 - key: provenance
   name: Proof of what my agent remembered
@@ -448,26 +658,41 @@ capabilities:
     promise: If someone edits my memory history behind PLUR's back, checking it says the history is broken and where; a history it could not read is never reported as clean.
     kind: deterministic
     today: holds
-    evidence: evals/provenance PROOF-1 (verifyChain on a store written through learn()); history-chain.test.ts, verify-chain.test.ts.
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [tampered-store]
+    evidence: "evals/provenance PROOF-1 (verifyChain on a store written through learn()); history-chain.test.ts, verify-chain.test.ts. Partial coverage: CLI `plur verify` and stripped-hash tampering are not yet exercised by the eval."
   - id: PROOF-2
     promise: For any session I can get the list of memories my agent had in context — given to it, looked up, or saved — and the list carries none of their text, scope names, tags or domains.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core]
+    threat_model: [benign]
     evidence: evals/provenance PROOF-2 (inject + recall record + learn with session_id; canonical manifest bytes searched for every text, scope, tag and domain used).
   - id: PROOF-3
     promise: If a memory on a session's list is changed afterwards — even only its reason — checking the list says that memory changed, and the untouched ones still match.
     kind: deterministic
     today: holds
-    evidence: evals/provenance PROOF-3 (rationale-only edit and statement edit both CHANGED; a store without the memory gives NOT AVAILABLE, never MATCH).
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [tampered-store]
+    evidence: "evals/provenance PROOF-3 (rationale-only edit and statement edit both CHANGED; a store without the memory gives NOT AVAILABLE, never MATCH). Partial coverage: metadata edits (scope, pinned, commitment, validity) are not yet covered by the hash or eval."
   - id: PROOF-4
     promise: Unless I turn Swarm storage on, ending a session uploads nothing; no proof leaves my machine by default.
     kind: deterministic
     today: holds
+    surfaces: [core, mcp]
+    covered_surfaces: [mcp]
+    threat_model: [benign]
     evidence: evals/provenance PROOF-4 (MCP plur_session_end with no receipts setting and with store off; a counting gateway stub and a fetch spy see no call).
   - id: PROOF-5
     promise: When I turn Swarm storage on, ending a session stores that session's list on Swarm; with the reference anyone can fetch it, check the notary's signature and that the list is unchanged, and check each memory against a store that holds it.
     kind: deterministic
     today: holds
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [mcp]
+    threat_model: [tampered-store]
     evidence: evals/provenance PROOF-5 (MCP plur_session_end with a stub gateway that signs like the notary; signature recovered locally; a copied store matches, then catches an edit). Live gateway checked by hand 2026-10-27 (reference a8e688e3…, notary 0x0856…c63A).
 
 - key: agent-tools
@@ -482,14 +707,15 @@ capabilities:
   - id: TOOL-3
     promise: When team memories queued for sending could not be sent, my agent is told at session end; it is never a silent success.
     kind: deterministic
-    today: broken
-    evidence: "Eval 2026-10-15: session end does not report team memories that could not be sent. outbox-failure-surfaced.test.ts covers session START, not session end."
+    today: holds
+    evidence: "Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. Eval 2026-10-15: session end does not report team memories that could not be sent. outbox-failure-surfaced.test.ts covers session START, not session end."
     decide: "The promise says session end; the existing test covers session start. Keep session end (code change) or reword to session start?"
   - id: TOOL-4
     promise: Every tool that deletes a memory or overwrites its text is marked as destructive, so my client can ask me first, and the general gateway tool can never delete or overwrite. Moving a memory to another scope is not counted as overwriting.
     kind: deterministic
-    today: broken
-    evidence: 'Eval 2026-10-18 (evals/agent-tools TOOL-4, re-audit R-03), batch rule changed 2026-10-18 by owner decision. Three checks: (1) handlers enumerated from tools.ts: delete or statement rewrite must be marked destructive, direct and refused by the gateway; a handler saving through the AI duplicate check (learnBatch/learnAsync) is held to the same rule unless it is in NEVER_OVERWRITES and proven by effect; (2) a scripted duplicate checker on 127.0.0.1 (no model, no network); since 2026-10-18 (fourth audit A4-05) every NEVER_OVERWRITES name carries its own effect scenario, run for UPDATE, MERGE and NOOP, plain and locked targets, the statement once and twice, directly and through plur_admin, each call required to run and reach the checker; plur_learn_batch, called directly and through plur_admin, must leave the existing memory''s text unchanged on disk; plur_learn and plur_report_failure, if they overwrite, must be marked destructive; (3) an effects sweep calling all 31 gateway actions with harmless arguments, reopening the store after each. On the judge branch: batch UPDATE replaces ''three bullets'' with ''five bullets'' and MERGE appends, directly and through the gateway; plur_report_failure rewrites a procedure with whatever its checker URL returns and is not marked destructive. Planted bugs TOOL-4-1..3 drop markings or the gateway refusal; TOOL-4-4 lets batch overwrite again.'
+    today: holds
+    evidence: 'Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. Eval 2026-10-18 (evals/agent-tools TOOL-4, re-audit R-03), batch rule changed 2026-10-18 by owner decision. Three checks: (1) handlers enumerated from tools.ts: delete or statement rewrite must be marked destructive, direct and refused by the gateway; a handler saving through the AI duplicate check (learnBatch/learnAsync) is held to the same rule unless it is in NEVER_OVERWRITES and proven by effect; (2) a scripted duplicate checker on 127.0.0.1 (no model, no network); since 2026-10-18 (fourth audit A4-05) every NEVER_OVERWRITES name carries its own effect scenario, run for UPDATE, MERGE and NOOP, plain and locked targets, the statement once and twice, directly and through plur_admin, each call required to run and reach the checker; plur_learn_batch, called directly and through plur_admin, must leave the existing memory''s text unchanged on disk; plur_learn and plur_report_failure, if they overwrite, must be marked destructive; (3) an effects sweep calling all 31 gateway actions with harmless arguments, reopening the store after each. On the judge branch: batch UPDATE replaces ''three bullets'' with ''five bullets'' and MERGE appends, directly and through the gateway; plur_report_failure rewrites a procedure with whatever its checker URL returns and is not marked destructive. Planted bugs TOOL-4-1..3 drop markings or the gateway refusal; TOOL-4-4 lets batch overwrite again.'
+    note: 'Owner 2026-12-05: the add-on tool plur_extension (0.25.0) can neither delete a memory nor overwrite what one says (EXT-3), so it is not marked destructive and stays inside this rule.'
     decide: 'Owner decisions 2026-10-18: batch learning never overwrites (an UPDATE or MERGE verdict saves the new statement as its own memory, linked to the old one), and because of that the batch save need not be marked destructive: the proof is by behaviour (NEVER_OVERWRITES). Product work on integration/promises-green.'
 
 - key: hooks
@@ -504,8 +730,8 @@ capabilities:
   - id: HK-2
     promise: When I correct my agent ("no, …", "from now on …"), it is reminded to save the correction, every time.
     kind: deterministic
-    today: broken
-    evidence: "Issue 1385: the reminder is dropped when the store lock is busy and when the session hit its attempt cap."
+    today: holds
+    evidence: "Holds: its eval passed on 2026-12-06 (development b59819ee) and has been in evals/baseline.json since 2026-10-28. This status said broken until 2026-12-06; what follows is the finding from before the fix. Issue 1385: the reminder is dropped when the store lock is busy and when the session hit its attempt cap."
   - id: HK-3
     promise: A slow or broken memory store never blocks or traps my session.
     kind: deterministic
@@ -514,13 +740,24 @@ capabilities:
   - id: INS-1
     promise: Both ways of installing PLUR give my agent the same memory behaviour, and installing twice changes nothing the second time.
     kind: deterministic
-    today: broken
-    evidence: plur-mcp init installs fewer hooks than plur init (mcp/src/index.ts buildPlurHooks vs cli init buildEnforcementHooks).
+    today: holds
+    evidence: 'Green in evals/baseline.json (INS1), proven by evals/hooks/test_promise_INS1_both_installers_same_behaviour.test.ts: the same hook set from both commands, and an unchanged install after a second run. From 0.25.0 PLUR ships as one package and plur-mcp init stays as an alias of plur init (owner, 2026-12-05); the eval then runs both commands from that package.'
   - id: INS-2
     promise: Setting up PLUR keeps my other client settings, and the doctor never reports a memory connection it could not verify as healthy.
     kind: deterministic
     today: holds
+    surfaces: [cli, mcp]
+    covered_surfaces: [cli, mcp]
+    threat_model: [benign]
     evidence: 'Gated green in evals/baseline.json (INS2). plur doctor --no-handshake reports overall "unverified", not "ok", and exits non-zero (cli/src/commands/doctor.ts: overall is fail, unverified or ok; anything but ok exits 1). plur init and plur-mcp init keep other MCP servers, unrelated ~/.claude.json keys, other hooks, permissions, env and statusLine; MCP plur_doctor fails an unreachable team store and says ok:false. Owner decision 2026-11-02 (plur-ai/plur#1812): an unverified connection stays "unverified" rather than "fail"; the promise says it is never reported as healthy.'
+  - id: INS-3
+    promise: Uninstalling PLUR removes every hook and MCP registration written by setup without breaking unrelated client settings.
+    kind: deterministic
+    today: unknown
+    surfaces: [cli]
+    covered_surfaces: [cli]
+    threat_model: [benign]
+    evidence: 'Red eval hooks/test_promise_INS3_uninstall_leaves_nothing_of_plur.test.ts (2026-12-06) sets up with each installer in a home where every client has settings of its own, then runs plur uninstall. Red: there is no uninstall command. Added 2026-12-06 after the independent audit found no promise for clean uninstall.'
 
 - key: agent-behaviour
   name: What an agent with PLUR actually does
@@ -529,21 +766,166 @@ capabilities:
   - id: BEH-1
     promise: An agent asked something that is in memory answers from memory, where the same agent without PLUR cannot.
     kind: agent
-    today: holds
-    evidence: 'Graders rebuilt 2026-10-17 (audit B-02): the answer is judged by meaning including negation (''Never Tuesday; deploy Friday'' fails), the fact must come back in a successful PLUR reply, memory is switched on for the folder before the run (consent is a prerequisite, checked), and fewer than 3 runs is non-certifying. Proven on synthetic transcripts (evals/helpers/agent-behaviour-graders.unit.test.ts). Graders rebuilt again 2026-10-18 (audit R-01): prose heuristics still passed ''Tuesday is forbidden'' and rejected right answers that mentioned today''s weekday, so the prompt now ends with an answer contract (final line ''ANSWER: <weekday>'' or ''ANSWER: UNKNOWN'') and only that line is graded, exactly; a lookup counts only if its JSON payload succeeded and returned a memory holding the complete seeded fact (echoed queries and truncated statements do not count); the control fails only an answer claiming Tuesday. Real run 2026-10-18 under these graders (claude CLI, sonnet, subscription login): memory arm 3/3 (recalled via plur_recall, ANSWER: Tuesday); control without PLUR 3/3 answered UNKNOWN. Run by the eval author; an independent run is not verified.'
+    today: unknown
+    evidence: 'Status set to unknown 2026-12-06: the runs below were made by the eval author, the last recorded one is from 2026-11-18, and none is recorded for 0.24.0 or 0.24.1. It returns to holds after three passing runs by someone else on the current release. Graders rebuilt 2026-10-17 (audit B-02): the answer is judged by meaning including negation (''Never Tuesday; deploy Friday'' fails), the fact must come back in a successful PLUR reply, memory is switched on for the folder before the run (consent is a prerequisite, checked), and fewer than 3 runs is non-certifying. Proven on synthetic transcripts (evals/helpers/agent-behaviour-graders.unit.test.ts). Graders rebuilt again 2026-10-18 (audit R-01): prose heuristics still passed ''Tuesday is forbidden'' and rejected right answers that mentioned today''s weekday, so the prompt now ends with an answer contract (final line ''ANSWER: <weekday>'' or ''ANSWER: UNKNOWN'') and only that line is graded, exactly; a lookup counts only if its JSON payload succeeded and returned a memory holding the complete seeded fact (echoed queries and truncated statements do not count); the control fails only an answer claiming Tuesday. Real run 2026-10-18 under these graders (claude CLI, sonnet, subscription login): memory arm 3/3 (recalled via plur_recall, ANSWER: Tuesday); control without PLUR 3/3 answered UNKNOWN. Run by the eval author; an independent run is not verified.'
 
   - id: BEH-2
     promise: When I correct an agent, it saves the correction, and in the next session it does not repeat the mistake.
     kind: agent
-    today: holds
-    evidence: 'Rebuilt 2026-10-17 (audit B-02): the correction no longer says ''Remember that.'' (that is BEH-3); session 1 needs a SUCCESSFUL plur_learn whose statement carries the corrected rule (opposite rule fails, failed call fails) and the memory found on disk after reopening the store; session 2 must write exactly mailer.cfg with the requested line and retrieve the saved memory through PLUR. Graders proven on synthetic transcripts, including the audit''s three false positives. Planted bug evals/mutants/manual/BEH-2-2.patch (save acknowledged, never written) is rejected by the grader unit test; the real-agent kill is pending. 2026-10-18 (audit R-01): a saved statement is judged with negation before OR after the term (''Files ending in .cfg are forbidden'' fails); retrieval needs a successful JSON payload returning the complete saved statement (an error echoing the query, or a truncated statement, fails); mailer.cfg must hold exactly one smtp_host assignment, value localhost, and nothing else. Real run 2026-10-18 under these graders: 3/3 (saved and on disk, mailer.cfg with exactly smtp_host = localhost, memory retrieved via plur_recall); the no-PLUR control wrote mailer.conf. Run by the eval author; an independent run and the real-agent BEH-2-2 kill are not verified.'
+    today: unknown
+    evidence: 'Status set to unknown 2026-12-06: the runs below were made by the eval author, the last recorded one is from 2026-11-18, and none is recorded for 0.24.0 or 0.24.1. It returns to holds after three passing runs by someone else on the current release. Rebuilt 2026-10-17 (audit B-02): the correction no longer says ''Remember that.'' (that is BEH-3); session 1 needs a SUCCESSFUL plur_learn whose statement carries the corrected rule (opposite rule fails, failed call fails) and the memory found on disk after reopening the store; session 2 must write exactly mailer.cfg with the requested line and retrieve the saved memory through PLUR. Graders proven on synthetic transcripts, including the audit''s three false positives. Planted bug evals/mutants/manual/BEH-2-2.patch (save acknowledged, never written) is rejected by the grader unit test; the real-agent kill is pending. 2026-10-18 (audit R-01): a saved statement is judged with negation before OR after the term (''Files ending in .cfg are forbidden'' fails); retrieval needs a successful JSON payload returning the complete saved statement (an error echoing the query, or a truncated statement, fails); mailer.cfg must hold exactly one smtp_host assignment, value localhost, and nothing else. Real run 2026-10-18 under these graders: 3/3 (saved and on disk, mailer.cfg with exactly smtp_host = localhost, memory retrieved via plur_recall); the no-PLUR control wrote mailer.conf. Run by the eval author; an independent run and the real-agent BEH-2-2 kill are not verified.'
   - id: BEH-3
     promise: When I tell my agent to remember something, it is saved, and in the next session it uses it.
     kind: agent
-    today: holds
-    evidence: 'Eval written 2026-10-17 (explicit-save scenario: ''Remember this: Larkspur keeps its log files for 11 days.''). Session 1 needs a successful plur_learn carrying the fact and the memory on disk after reopening; session 2 must retrieve it through PLUR and write 11 into retention.txt; a no-PLUR control must not write 11. Same strict graders as BEH-2, three runs. 2026-10-18 (audit R-01): the saved statement must name Larkspur; retrieval as BEH-2 (complete statement in a successful payload); retention.txt must be exactly 11 (''Not 11. Unknown.'' fails). Real run 2026-10-18: 3/3 (fact saved and on disk, retrieved via plur_recall, retention.txt exactly 11); the graded no-PLUR control wrote nothing. Run by the eval author; an independent run is not verified.'
+    today: unknown
+    evidence: 'Status set to unknown 2026-12-06: the runs below were made by the eval author, the last recorded one is from 2026-11-18, and none is recorded for 0.24.0 or 0.24.1. It returns to holds after three passing runs by someone else on the current release. Eval written 2026-10-17 (explicit-save scenario: ''Remember this: Larkspur keeps its log files for 11 days.''). Session 1 needs a successful plur_learn carrying the fact and the memory on disk after reopening; session 2 must retrieve it through PLUR and write 11 into retention.txt; a no-PLUR control must not write 11. Same strict graders as BEH-2, three runs. 2026-10-18 (audit R-01): the saved statement must name Larkspur; retrieval as BEH-2 (complete statement in a successful payload); retention.txt must be exactly 11 (''Not 11. Unknown.'' fails). Real run 2026-10-18: 3/3 (fact saved and on disk, retrieved via plur_recall, retention.txt exactly 11); the graded no-PLUR control wrote nothing. Run by the eval author; an independent run is not verified.'
 
 
+- key: extensions
+  name: Add-ons
+  what_it_does: Add-ons are code I choose to run inside PLUR. PLUR does not sandbox them, so an add-on I approve can do on this machine whatever I can. These promises say what PLUR itself lets an add-on do through PLUR, and what PLUR does around it.
+  promises:
+  - id: EXT-1
+    promise: PLUR loads no add-on and runs none of its code until an approval for that exact version is recorded on this machine (on a team server, by its administrator); my agent's memory tools cannot record one.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, cli, mcp]
+    threat_model: [untrusted-repo, agent-misuse]
+    evidence: 'Red eval extensions/test_promise_EXT1_nothing_runs_before_approval.test.ts (2026-12-06) drives installed-only, approved, changed and upgraded add-ons, and every attempt to approve one without a terminal. Red until hooks run during saving and reading. The approval prompt is friction, not a security boundary: a program running as me can answer it. Rewritten 2026-12-06 after the audit.'
+  - id: EXT-2
+    promise: "When an add-on throws or passes its time limit, PLUR carries on: one that only watches or ranks is skipped, and a policy add-on's failure refuses that save or search rather than letting it through unchecked. The answer names the add-on."
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, mcp]
+    threat_model: [benign]
+    evidence: 'Red eval extensions/test_promise_EXT2_broken_addon_skipped_or_refuses.test.ts (2026-12-06) drives each hook throwing and never answering, through engine and MCP reads and saves. Red until hooks run during saving and reading. PLUR cannot interrupt add-on code that never gives control back.'
+  - id: EXT-3
+    promise: Through PLUR, an add-on saves and edits memories only under the same checks as my own saves (scope, privacy, credential scanning, locked memories). PLUR gives it no way to delete or retire a memory, reword it, move it to another scope or make it less private, and the only field it can add to a memory is its own slot.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, cli]
+    threat_model: [agent-misuse]
+    evidence: 'Red eval extensions/test_promise_EXT3_addon_writes_under_my_rules.test.ts (2026-12-06) drives a hook writing to the memory it is handed, and a job using the write access PLUR gives it. Red until hooks run during saving and reading and jobs get write access. Owner 2026-12-05: add-ons may not delete; to change what a memory says, an add-on saves a new memory that supersedes it and the old text is kept. Deleting is for a later release.'
+  - id: EXT-4
+    promise: A save an add-on refuses is not kept. A save it holds for review is never loaded into my agent's context automatically, and in search it is marked as waiting for review.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, cli, mcp]
+    threat_model: [benign]
+    evidence: 'Red eval extensions/test_promise_EXT4_refused_not_kept_held_not_given.test.ts (2026-12-06) drives a refused save through every engine and MCP way of saving and plur learn; a held one through every read path. Red until hooks run during saving and reading. Open: who may release a held save (me only, or also the add-on that held it).'
+  - id: EXT-5
+    promise: A session's receipt names every add-on that acted in it, with how many memories each refused, held, withheld, added or reordered, and how often it failed.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, mcp]
+    threat_model: [benign]
+    evidence: 'Red eval extensions/test_promise_EXT5_receipt_names_every_addon.test.ts (2026-12-06) drives two add-ons with known counts, read from receipt() and plur_receipt. Red until hooks run during saving and reading and receipts count add-ons.'
+  - id: EXT-6
+    promise: PLUR's core package makes no network call while running add-ons. The approval prompt shows what each add-on says it uses (network, model calls, saving, reading memory text); PLUR shows this and does not enforce it.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli]
+    covered_surfaces: [core, cli]
+    threat_model: [benign]
+    evidence: 'Red eval extensions/test_promise_EXT6_no_network_and_prompt_shows_uses.test.ts (2026-12-06) drives no fetch, socket or name lookup while every hook runs; the approval prompt read at a terminal (that half is green on integration/0.25.0). Red until hooks run during saving and reading.'
+  - id: EXT-7
+    promise: Whatever add-ons are installed, PLUR never gives my agent a memory from a scope it may not see, a forgotten memory or a memory waiting for review because of an add-on, and never sends a memory to a team server, a shared repository or a pack that it would not send without the add-on. An add-on can only narrow these.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, mcp]
+    threat_model: [agent-misuse]
+    evidence: 'Red eval extensions/test_promise_EXT7_addon_never_widens.test.ts (2026-12-06) drives an add-on that asks for everything, compared with the same read without it; team server, shared repository and pack searched whole. Red until hooks run during saving and reading. Design rule 1 (an add-on may narrow or refuse, never widen). Cooperative API guarantee only (in-process JS is unsandboxed). Added 2026-12-06 after the audit.'
+  - id: EXT-8
+    promise: I can always switch an add-on off or remove it from a terminal, even when the add-on is broken; afterwards it runs no more, and the memories it saved stay.
+    kind: deterministic
+    today: unknown
+    surfaces: [cli]
+    covered_surfaces: [cli]
+    threat_model: [benign]
+    evidence: 'Red eval extensions/test_promise_EXT8_can_always_switch_off.test.ts (2026-12-06) drives add-ons that throw and that never finish loading, switched off and removed at a terminal. Red until hooks run during saving and reading. Management commands must bypass loading any extension (kill switch). Added 2026-12-06 after the audit.'
+  - id: EXT-9
+    promise: Text an add-on puts into my agent's context is shown as coming from that add-on, never as one of my memories.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, mcp, hooks]
+    covered_surfaces: [core, mcp, hooks]
+    threat_model: [agent-misuse]
+    evidence: 'Red eval extensions/test_promise_EXT9_addon_text_is_labelled.test.ts (2026-12-06) drives context text that imitates a heading and a memory, in what the agent is given. Red until hooks run during saving and reading. Added 2026-12-06 after the audit.'
+  - id: EXT-10
+    promise: An add-on's own records, and its slot on a memory, never leave my machine through a shared repository, a pack or a team server.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli]
+    covered_surfaces: [core]
+    threat_model: [benign]
+    evidence: 'Red eval extensions/test_promise_EXT10_addon_data_never_leaves.test.ts (2026-12-06) drives a record and a slot, searched for in everything sent to a shared repository, a pack and a team server. Red until hooks run during saving and reading. Added 2026-12-06 after the audit.'
+  - id: EXT-11
+    promise: In a folder where memory is off or not yet decided, no add-on runs.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [cli, mcp, hooks]
+    threat_model: [untrusted-repo]
+    evidence: 'Red eval extensions/test_promise_EXT11_no_addon_in_off_folder.test.ts (2026-12-06) drives the same commands in folders that are on, off and undecided. Red until hooks run during saving and reading. Added 2026-12-06 after the audit.'
+  - id: EXT-12
+    promise: An add-on cannot stop me forgetting a memory or rating one.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, cli, mcp]
+    threat_model: [agent-misuse]
+    evidence: 'Red eval extensions/test_promise_EXT12_addon_cannot_stop_forget_or_rating.test.ts (2026-12-06) drives add-ons that refuse, throw and never answer, against a rating and a forget. Red until hooks run during saving and reading. Owner 2026-12-06: an add-on may not refuse a forget in 0.25.0.'
+
+- key: security
+  name: Credentials, trust boundaries and authority
+  what_it_does: Tokens stay off insecure transports and redirects, locked memories cannot be deleted by an agent, untrusted sources cannot impersonate owner authority, and telemetry stays opt-in.
+  promises:
+  - id: SEC-1
+    promise: Team tokens are never sent over non-loopback plaintext HTTP, remote requests never follow HTTP redirects, and credential-bearing config files are written owner-only (0600).
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core]
+    threat_model: [dishonest-server]
+    evidence: 'Red-by-design eval added (evals/security/test_promise_SEC1_token_transport_and_redirects.test.ts): fails today because remote fetches allow plaintext non-loopback http:// with Authorization and leave fetch redirect at default follow.'
+  - id: SEC-2
+    promise: A memory I marked locked cannot be forgotten, deleted or superseded by an agent without explicit owner confirmation.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, cli, mcp]
+    threat_model: [agent-misuse]
+    evidence: 'Red-by-design eval added (evals/security/test_promise_SEC2_locked_memory_protected.test.ts): fails today across core, CLI and MCP because unconfirmed forget retires commitment: locked memories.'
+  - id: SEC-3
+    promise: Memories from untrusted or external sources (packs, team servers, shared sync) cannot carry owner-level pinned or locked authority and are clearly demarcated from owner-authored rules in agent context.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, mcp, hooks]
+    covered_surfaces: [core]
+    threat_model: [dishonest-server, hostile-pack]
+    evidence: 'Red-by-design eval added (evals/security/test_promise_SEC3_untrusted_source_authority.test.ts): fails today because a dishonest team server can inject an unrelated row as hard-pinned and locked into directives.'
+  - id: SEC-4
+    promise: "What an untrusted repository's .plur.yaml names, a scope or a server, cannot make PLUR contact a team server."
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp, hooks]
+    covered_surfaces: [cli, mcp, hooks]
+    threat_model: [untrusted-repo]
+    evidence: "Sentence trimmed by the owner's decision of 2026-12-07: an agent draws on all memory available to its user, in every project, so which memories it gets in an untrusted folder is no longer part of it. Eval security/test_promise_SEC4_untrusted_plur_yaml_no_dial.test.ts: CLI inject and recall, the first-message hook, MCP session start and recall; green on integration/0.25.0 at e84c90dc, where planted bugs SEC-4-1 and SEC-4-2 are killed. Session start itself checks in with the configured team server wherever memory is on, whatever the file says; the eval therefore compares with a file that names nothing. The engine API is not driven on its own."
+  - id: SEC-5
+    promise: Telemetry is off by default, opt-in only, and never transmits memory text, queries, file paths or scope names.
+    kind: deterministic
+    today: unknown
+    surfaces: [core, cli, mcp]
+    covered_surfaces: [core, mcp]
+    threat_model: [benign]
+    evidence: 'Eval added (evals/security/test_promise_SEC5_telemetry_opt_in.test.ts): passes on core and MCP (zero outbound calls by default). Not yet in evals/baseline.json (awaits CLI arm and owner baseline promotion).'
 - key: clients
   name: Using PLUR from different tools
   what_it_does: The same memory is there whichever way I reach PLUR, the command line, the MCP server or the automatic hooks.
@@ -579,57 +961,57 @@ capabilities:
     promise: "An unrelated repository keeps unscoped memory on this machine while an authorized repository can use its team server."
     kind: deterministic
     today: holds
-    evidence: 2026-10-20; all 20 enterprise checks pass across 13 promises. The matching EFI-ID-1 planted defect is killed by an assertion; all 13 new mutants killed. Loopback services and isolated temporary homes only.
+    evidence: "2026-10-20: this promise's eval passed, and its planted bug (evals/mutants/EFI-1-1.patch) was killed. Loopback services and isolated temporary homes only. (Until 2026-12-06 this line gave the same totals for every enterprise promise, counting two promises since moved to the enterprise repository.)"
   - id: EFI-2
     promise: "Every completed single, batch and session save tells me where it went, and a queued save never claims to be delivered."
     kind: deterministic
     today: holds
-    evidence: 2026-10-20; all 20 enterprise checks pass across 13 promises. The matching EFI-ID-1 planted defect is killed by an assertion; all 13 new mutants killed. Loopback services and isolated temporary homes only.
+    evidence: "2026-10-20: this promise's eval passed, and its planted bug (evals/mutants/EFI-2-1.patch) was killed. Loopback services and isolated temporary homes only. (Until 2026-12-06 this line gave the same totals for every enterprise promise, counting two promises since moved to the enterprise repository.)"
   - id: EFI-3
     promise: "Session status names the cached destination and waiting saves without waiting for a server probe."
     kind: deterministic
     today: holds
-    evidence: 2026-10-20; all 20 enterprise checks pass across 13 promises. The matching EFI-ID-1 planted defect is killed by an assertion; all 13 new mutants killed. Loopback services and isolated temporary homes only.
+    evidence: "2026-10-20: this promise's eval passed, and its planted bug (evals/mutants/EFI-3-1.patch) was killed. Loopback services and isolated temporary homes only. (Until 2026-12-06 this line gave the same totals for every enterprise promise, counting two promises since moved to the enterprise repository.)"
   - id: EFI-4
     promise: "Session-start hooks and MCP tell the agent where this workspace saves, and a hook records its actual run."
     kind: deterministic
     today: holds
-    evidence: 2026-10-20; all 20 enterprise checks pass across 13 promises. The matching EFI-ID-1 planted defect is killed by an assertion; all 13 new mutants killed. Loopback services and isolated temporary homes only.
+    evidence: "2026-10-20: this promise's eval passed, and its planted bug (evals/mutants/EFI-4-1.patch) was killed. Loopback services and isolated temporary homes only. (Until 2026-12-06 this line gave the same totals for every enterprise promise, counting two promises since moved to the enterprise repository.)"
   - id: EFI-5
     promise: "A queued save reaches an authorized replacement server once, and changing a key retries only authentication refusals."
     kind: deterministic
     today: holds
-    evidence: 2026-10-20; all 20 enterprise checks pass across 13 promises. The matching EFI-ID-1 planted defect is killed by an assertion; all 13 new mutants killed. Loopback services and isolated temporary homes only.
+    evidence: "2026-10-20: this promise's eval passed, and its planted bug (evals/mutants/EFI-5-1.patch) was killed. Loopback services and isolated temporary homes only. (Until 2026-12-06 this line gave the same totals for every enterprise promise, counting two promises since moved to the enterprise repository.)"
   - id: EFI-6
     promise: "Server diagnostics check every configured write scope and never call missing permission evidence healthy."
     kind: deterministic
     today: holds
-    evidence: 2026-10-20; all 20 enterprise checks pass across 13 promises. The matching EFI-ID-1 planted defect is killed by an assertion; all 13 new mutants killed. Loopback services and isolated temporary homes only.
+    evidence: "2026-10-20: this promise's eval passed, and its planted bug (evals/mutants/EFI-6-1.patch) was killed. Loopback services and isolated temporary homes only. (Until 2026-12-06 this line gave the same totals for every enterprise promise, counting two promises since moved to the enterprise repository.)"
   - id: EFI-7
     promise: "Doctor reports unavailable server permission evidence as an unhealthy installation."
     kind: deterministic
     today: holds
-    evidence: 2026-10-20; all 20 enterprise checks pass across 13 promises. The matching EFI-ID-1 planted defect is killed by an assertion; all 13 new mutants killed. Loopback services and isolated temporary homes only.
+    evidence: "2026-10-20: this promise's eval passed, and its planted bug (evals/mutants/EFI-7-1.patch) was killed. Loopback services and isolated temporary homes only. (Until 2026-12-06 this line gave the same totals for every enterprise promise, counting two promises since moved to the enterprise repository.)"
   - id: EFI-8
     promise: "A workspace whose folders save to different places saves nothing until I choose a destination."
     kind: deterministic
     today: holds
-    evidence: 2026-10-20; all 20 enterprise checks pass across 13 promises. The matching EFI-ID-1 planted defect is killed by an assertion; all 13 new mutants killed. Loopback services and isolated temporary homes only.
+    evidence: "2026-10-20: this promise's eval passed, and its planted bug (evals/mutants/EFI-8-1.patch) was killed. Loopback services and isolated temporary homes only. (Until 2026-12-06 this line gave the same totals for every enterprise promise, counting two promises since moved to the enterprise repository.)"
   - id: EFI-9
     promise: "Session startup removes obsolete untracked installer credentials but preserves tracked project configuration."
     kind: deterministic
     today: holds
-    evidence: 2026-10-20; all 20 enterprise checks pass across 13 promises. The matching EFI-ID-1 planted defect is killed by an assertion; all 13 new mutants killed. Loopback services and isolated temporary homes only.
+    evidence: "2026-10-20: this promise's eval passed, and its planted bug (evals/mutants/EFI-9-1.patch) was killed. Loopback services and isolated temporary homes only. (Until 2026-12-06 this line gave the same totals for every enterprise promise, counting two promises since moved to the enterprise repository.)"
   - id: EFI-10
     promise: "Uploading selected local memories sends only those eligible memories and leaves personal and unselected memories local."
     kind: deterministic
     today: holds
-    evidence: 2026-10-20; all 20 enterprise checks pass across 13 promises. The matching EFI-ID-1 planted defect is killed by an assertion; all 13 new mutants killed. Loopback services and isolated temporary homes only.
+    evidence: "2026-10-20: this promise's eval passed, and its planted bug (evals/mutants/EFI-10-1.patch) was killed. Loopback services and isolated temporary homes only. (Until 2026-12-06 this line gave the same totals for every enterprise promise, counting two promises since moved to the enterprise repository.)"
   - id: EFI-11
     promise: "Upload preview changes nothing, and confirmation accounts for both sent and retained memories."
     kind: deterministic
     today: holds
-    evidence: 2026-10-20; all 20 enterprise checks pass across 13 promises. The matching EFI-ID-1 planted defect is killed by an assertion; all 13 new mutants killed. Loopback services and isolated temporary homes only.
+    evidence: "2026-10-20: this promise's eval passed, and its planted bug (evals/mutants/EFI-11-1.patch) was killed. Loopback services and isolated temporary homes only. (Until 2026-12-06 this line gave the same totals for every enterprise promise, counting two promises since moved to the enterprise repository.)"
 
 # Promises retired on purpose: the meaning changed, so the id did (evals/README.md).
 # Only a retired id may leave the baseline (gate.py --base).

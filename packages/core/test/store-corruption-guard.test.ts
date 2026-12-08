@@ -62,7 +62,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-describe('loadEngrams — refuses unreadable stores instead of reporting empty (F1)', () => {
+describe('loadEngrams — refuses unreadable stores instead of reporting empty', () => {
   it('treats a MISSING file as genuinely empty', () => {
     // The one case that must stay `[]`: without it, a first run cannot work.
     expect(loadEngrams(join(root, 'nope.yaml'))).toEqual([])
@@ -120,7 +120,7 @@ describe('loadEngrams — refuses unreadable stores instead of reporting empty (
   })
 })
 
-describe('loadEngrams — quarantines invalid entries instead of deleting them (F2)', () => {
+describe('loadEngrams — quarantines invalid entries instead of deleting them', () => {
   it('withholds invalid entries from callers but preserves them on the next save', () => {
     const engrams = seed(5)
     const raw: any = yaml.load(fs.readFileSync(storePath, 'utf8'))
@@ -298,7 +298,7 @@ describe('saveEngrams — shrink guard (F1/F2/F3 choke point)', () => {
   })
 })
 
-describe('atomicWrite durability (F4)', () => {
+describe('atomicWrite durability', () => {
   it('leaves no temp files behind after a successful write', () => {
     saveEngrams(storePath, [engram(0)])
     const strays = fs.readdirSync(root).filter(f => f.endsWith('.tmp'))

@@ -1,4 +1,56 @@
 anchors:
+  packages/core/src/schemas/config.ts#StoreEntrySchema.grant:
+    kind: guarantee
+    rule: >-
+      The memories of a store with grant false, or with a grant that cannot be read, are not given to a request in
+      another scope, even when a store of a parent scope is granted.
+    tests:
+      - packages/core/test/pins-and-grants.test.ts
+  packages/core/src/plur/forget-matching.ts#ForgetMatchingMethods:
+    kind: guarantee
+    rule: >-
+      Forgetting by content changes nothing without confirmed ids, retires only those, and keeps a fingerprint of the value, not the value.
+    tests:
+      - packages/core/test/forget-matching.test.ts
+  packages/core/src/suppression-store.ts#MarkSchema:
+    kind: guarantee
+    rule: >-
+      A value or a whole statement forgotten by content refuses a save that carries it; a long number from it, or its words in another order, only flags one.
+    tests:
+      - packages/core/test/forget-matching.test.ts
+  packages/core/src/suppression-store.ts#loadSuppressions:
+    kind: guarantee
+    rule: >-
+      An unreadable list of what was forgotten by content refuses saves; it is never read as empty.
+    tests:
+      - packages/core/test/forget-matching.test.ts::an unreadable list refuses saves instead of letting everything back in
+  packages/core/src/readers.ts#hasRestrictedReaders:
+    kind: guarantee
+    rule: >-
+      A memory that names its readers is given to nobody else on any read, and is not sent to a team server, a shared repository or a pack; a readers value that cannot be read counts as restricted.
+    tests:
+      - packages/core/test/readers.test.ts
+      - packages/cli/test/readers.test.ts
+      - packages/mcp/test/readers.test.ts
+  packages/core/src/readers.ts#readersForSave:
+    kind: guarantee
+    rule: >-
+      A save whose readers would let nobody read it, or cannot be read, is refused; the author of a memory is always among its readers.
+    tests:
+      - packages/core/test/readers.test.ts::refuses readers that could let nobody read it, or that cannot be read
+  packages/core/src/consolidate.ts#readers:
+    kind: guarantee
+    rule: >-
+      Memories for different readers are never merged by consolidation.
+    tests:
+      - packages/core/test/readers.test.ts::consolidation keeps memories for different people apart
+  packages/core/src/write-gate.ts#WritePolicy:
+    kind: guarantee
+    rule: >-
+      A save, in any field, that carries a value the owner forgot by content is refused until the owner lifts it; a
+      close match is saved and reported.
+    tests:
+      - packages/core/test/forget-matching.test.ts
   packages/core/src/reranker-eval.ts#(module):
     kind: guarantee
     rule: a harmful reranker verdict is advisory only and never turns reranking off by itself
@@ -204,6 +256,14 @@ anchors:
       - "packages/core/test/formal-r2-retrieval-labels.test.ts::(a) embeddings disabled by the user: also not hybrid"
     promises:
       - REC-3
+  packages/core/src/secrets.ts#cutToBytes:
+    kind: guarantee
+    rule: cutting text to a byte limit never throws and always yields valid text
+    tests:
+      - >-
+        packages/core/test/formal-secrets-install-truncate.test.ts::splitting %s at the limit yields valid text, never
+        throwing (offset %i)
+      - packages/core/test/formal-secrets-install-truncate.test.ts::returns text at or under the limit unchanged
   packages/core/src/secrets.ts#detectSensitive:
     kind: guarantee
     rule: >-
@@ -219,12 +279,11 @@ anchors:
       - >-
         packages/core/test/formal-secrets-install-truncate.test.ts::detectSensitive scans the cut text and still reports
         the input as truncated
-  packages/core/src/secrets.ts#found:
+  packages/core/src/secrets.ts#FINDING_PREFIX.prose_password:
     kind: guarantee
-    rule: an invisible character inside a host name or address does not hide it from the sensitive-content scan
+    rule: a finding for a password written in prose shows the words before the password and never the password
     tests:
-      - "packages/core/test/secrets.test.ts::detectSensitive: a zero-width space inside an internal host"
-      - "packages/core/test/secrets.test.ts::detectSensitive: a zero-width joiner inside a public IP"
+      - packages/core/test/secrets-scan-record.test.ts::does not put the password in the finding
   packages/core/src/secrets.ts#host:
     kind: guarantee
     rule: every internal-host match carries the host token, and a match without one is skipped rather than thrown on
@@ -246,6 +305,17 @@ anchors:
     rule: a MAC address or other colon string that is not a valid IPv6 address is never flagged as one
     tests:
       - packages/core/test/secrets.test.ts::does NOT flag a MAC address (six 2-hex groups)
+  packages/core/src/secrets.ts#maskBasicAuth:
+    kind: guarantee
+    rule: >-
+      a finding for a web address that carries a password shows the scheme and the host, and never the user name or
+      the password
+    tests:
+      - packages/core/test/secrets-scan-record.test.ts::a password in a web address is not in the finding
+      - >-
+        packages/core/test/secrets-scan-record.test.ts::shows the scheme and the host of a web address with a password,
+        and nothing between them
+      - packages/core/test/secrets-scan-record.test.ts::a password that itself contains an @ does not leak its tail as the host
   packages/core/src/secrets.ts#maskFinding:
     kind: guarantee
     rule: >-
@@ -267,6 +337,29 @@ anchors:
     tests:
       - packages/core/test/secrets.test.ts::tolerates malformed percent sequences
       - packages/core/test/secrets.test.ts::flags a GitHub token after a percent-encoded =
+  packages/core/src/secrets.ts#RecordFinding:
+    kind: guarantee
+    rule: the path of a finding never spells out a key that is itself a finding; such a key is named by its position
+    tests:
+      - packages/core/test/secrets-scan-record.test.ts::finds a credential used as a KEY name, and does not repeat it in the path
+      - >-
+        packages/core/test/secrets-scan-record.test.ts::a value under a credential-shaped key is still scanned, and its
+        path does not repeat the key
+  packages/core/src/secrets.ts#scanRecord:
+    kind: guarantee
+    rule: >-
+      a record is scanned in every value and key name under one total size cap; a record over the cap or nested too
+      deep is reported as not fully scanned and never as clean; only PLUR's own bookkeeping keys are exempt
+    tests:
+      - packages/core/test/secrets-scan-record.test.ts::a record over the cap is reported as not fully scanned, never as clean
+      - packages/core/test/secrets-scan-record.test.ts::a record of many small fields cannot stay under the cap by being many
+      - >-
+        packages/core/test/secrets-scan-record.test.ts::a record nested deeper than any real memory is not walked to the
+        bottom, and says so
+      - >-
+        packages/core/test/secrets-scan-record.test.ts::skips the bookkeeping PLUR writes for itself, and nothing else
+        that starts with an underscore
+      - packages/core/test/secrets-scan-record.test.ts::does not manufacture a finding from two neighbouring fields (#999)
   packages/core/src/secrets.ts#SECRET_PATTERNS:
     kind: guarantee
     rule: >-
@@ -275,14 +368,12 @@ anchors:
     tests:
       - packages/core/test/secrets.test.ts::does not flag a GitHub prefix glued onto a longer identifier
       - packages/core/test/secrets.test.ts::does not flag ASIA glued onto a longer word
-  packages/core/src/secrets.ts#truncateToScanLimit:
+  packages/core/src/secrets.ts#sensitiveHits:
     kind: guarantee
-    rule: cutting text to the scan limit never throws and always yields valid text
+    rule: an invisible character inside a host name or address does not hide it from the sensitive-content scan
     tests:
-      - >-
-        packages/core/test/formal-secrets-install-truncate.test.ts::splitting %s at the limit yields valid text, never
-        throwing (offset %i)
-      - packages/core/test/formal-secrets-install-truncate.test.ts::returns text at or under the limit unchanged
+      - "packages/core/test/secrets.test.ts::detectSensitive: a zero-width space inside an internal host"
+      - "packages/core/test/secrets.test.ts::detectSensitive: a zero-width joiner inside a public IP"
   packages/core/src/seen-on-server.ts#(module):
     kind: guarantee
     rule: >-
@@ -290,7 +381,7 @@ anchors:
       blocks the operation
     tests:
       - >-
-        packages/core/test/seen-on-server-store.test.ts::S1: concurrent writers lose no line while the file is being
+        packages/core/test/seen-on-server-store.test.ts::concurrent writers lose no line while the file is being
         bounded
     lean:
       - PlurSpec/RemoteHealth.lean:append_survives_one_rotation
@@ -299,9 +390,9 @@ anchors:
     kind: guarantee
     rule: a damaged seen-on-server record is ignored, never an error
     tests:
-      - "packages/core/test/seen-on-server-store.test.ts::S3: a record without a numeric at is ignored"
+      - "packages/core/test/seen-on-server-store.test.ts::a record without a numeric at is ignored"
       - >-
-        packages/core/test/seen-on-server-store.test.ts::S3: forget after a 401 is not broken by a damaged record (no
+        packages/core/test/seen-on-server-store.test.ts::forget after a 401 is not broken by a damaged record (no
         RangeError)
   packages/core/src/sensitivity-writeback.ts#mergeSensitivityForWriteback:
     kind: guarantee
@@ -319,6 +410,71 @@ anchors:
       - >-
         packages/core/test/server-entry-writeback-identity.test.ts::an authoritative server update lands in forbid inside
         scope_settings, as a union
+  packages/core/src/serve-rule.ts#compileServe:
+    kind: guarantee
+    rule: >-
+      the serving gates run in table order and the first refusal wins; a gating field that is present but unreadable
+      refuses under every purpose, except a date, which counts as no bound and never hides a memory; a replaced memory is hidden only when a replacement can be served to the same
+      asker; a locked memory is not hidden by a contradiction it lost; a request naming an agent is closed to other
+      agents' and other people's personal scopes
+    tests:
+      - packages/core/test/serve-rule.test.ts::an unreadable field is reported at its own gate, after the gates before it
+      - >-
+        packages/core/test/serve-rule.test.ts::waiting for review and outside its dates under search: refused for the dates, or
+        marked for both with includeExpired
+      - packages/core/test/serve-rule.test.ts::a commitment that is not one of the known values refuses
+      - >-
+        packages/core/test/serve-rule.test.ts::a date that cannot be read never hides a memory: it counts as no bound
+        (promise FDB-5)
+      - packages/core/test/serve-rule.test.ts::a malformed replacement link refuses
+      - >-
+        packages/core/test/serve-rule.test.ts::a replaced memory stays visible and unmarked when its replacement cannot be served
+        to this asker
+      - packages/core/test/serve-rule.test.ts::a locked memory named as the loser of a contradiction is allowed
+      - >-
+        packages/core/test/serve-rule.test.ts::a requester naming an agent is refused another agent's scope and another person's
+        scope
+      - packages/core/test/serve-rule.test.ts::does not call the date rules for a memory with no validity window
+  packages/core/src/serve-rule.ts#decideServe:
+    kind: guarantee
+    rule: the serving rule gives equal answers for equal inputs and never reads the system clock
+    tests:
+      - packages/core/test/serve-rule.test.ts::gives equal answers twice without reading the clock
+      - packages/core/test/serve-rule.test.ts::takes now from the request, not from the clock
+      - packages/core/test/serve-rule.test.ts::compileServe(req)(e) equals decideServe(e, req) over generated memories and a dozen requests
+  packages/core/src/read-readers.ts#readReaders:
+    kind: guarantee
+    rule: a readers field that is present but malformed refuses the memory instead of opening it to the scope
+    tests:
+      - packages/core/test/serve-rule.test.ts::a malformed readers field refuses
+      - packages/core/test/serve-rule.test.ts::with no requester a restricted memory is refused under every purpose
+  packages/core/src/serve-rule.ts#SERVE_TABLE:
+    kind: guarantee
+    rule: >-
+      the decision table is the hand-checked one; a forgotten memory is never served to an agent, only to the owner
+      with the explicit option under the forensic purpose
+    tests:
+      - packages/core/test/serve-rule.test.ts::the decision table equals the hand-written table, in evaluation order
+      - packages/core/test/serve-rule.test.ts::a forgotten memory is refused for every purpose and requester
+      - packages/core/test/serve-rule.test.ts::only the owner, with the explicit option, under forensic gets a forgotten memory, marked
+      - packages/core/test/serve-rule.test.ts::the table cannot be changed at run time
+  packages/core/src/serve-rule.ts#serveColumns:
+    kind: guarantee
+    rule: >-
+      the unreadable column is true for every memory the rule refuses as unreadable, and the predicate built from
+      the columns drops no memory the rule allows
+    tests:
+      - packages/core/test/serve-rule.test.ts::flags a memory decideServe would call unreadable, and no other
+      - >-
+        packages/core/test/serve-rule.test.ts::servePredicate keeps every memory decideServe allows and no memory it refuses for a
+        reason the predicate covers
+      - packages/core/test/serve-rule.test.ts::its date columns agree with validity.ts on both sides of every bound
+  packages/core/src/serve-rule.ts#ServeRequest:
+    kind: guarantee
+    rule: an empty permitted-scopes list permits nothing and a permitted-scopes list is never widened
+    tests:
+      - packages/core/test/serve-rule.test.ts::an empty permitted-scopes list refuses every memory
+      - packages/core/test/serve-rule.test.ts::a permitted-scopes list is exact and never widens
   packages/core/src/store-additions.ts#checkStoreWrite:
     kind: guarantee
     rule: >-
@@ -460,6 +616,41 @@ anchors:
       - >-
         packages/core/test/formal-apply-core-no-session.test.ts::refuses to register a scope under NO_SESSION (it can
         never be read back)
+  packages/core/src/shell.ts#escapedText:
+    kind: guarantee
+    rule: >-
+      Untrusted text named outside a command (a folder path, a file name, a repository value) is never printed raw:
+      line-breaking, invisible and shell-active characters are escaped, so it cannot start a line of its own or run
+      when pasted.
+    tests:
+      - packages/core/test/shell.test.ts::escapes what JSON leaves raw and what a shell would run
+      - >-
+        packages/cli/test/folder-safety-1588.test.ts::a folder name with a line break gets its path escaped and no
+        command
+      - packages/core/test/shell-callers.test.ts::names the folder as escaped data, on one line
+  packages/core/src/shell.ts#plurCommand:
+    kind: guarantee
+    rule: >-
+      A printed plur command is whole or absent: when the store or any argument has no exact form, or a scope does not
+      fit the scope grammar, there is no command at all, never one with a part left out or guessed.
+    tests:
+      - packages/core/test/shell.test.ts::is null when any argument cannot be quoted, never a partial line
+      - packages/core/test/shell.test.ts::a scope argument must fit the scope grammar and is quoted like any other
+      - packages/core/test/shell.test.ts::a store that cannot be quoted gives no command
+  packages/core/src/shell.ts#shellArg:
+    kind: guarantee
+    rule: >-
+      A value becomes a shell argument only in a form that reaches the program byte for byte in every shell it may be
+      pasted into; a value with no such form gets null, never a best-effort string.
+    tests:
+      - "packages/core/test/shell.test.ts::shellArg: the exact form, or null, for every hostile value"
+      - "packages/core/test/shell.test.ts::POSIX: every offered form reaches the program byte for byte in sh and bash"
+  packages/core/src/shell.ts#shellArgProblem:
+    kind: guarantee
+    rule: shellArg returns null for exactly the values shellArgProblem names a problem for, on every platform.
+    tests:
+      - packages/core/test/shell.test.ts::shellArg is null exactly when there is a problem
+      - packages/core/test/shell.test.ts::names why a value has no safe form
   packages/core/src/storage-adapter.ts#(module):
     kind: guarantee
     rule: >-
@@ -572,7 +763,7 @@ anchors:
     tests:
       - >-
         packages/core/test/pglite-duplicate-ids.test.ts::syncFromYaml keeps both copies: the first under its id, the
-        later under a fresh id (P1)
+        later under a fresh id
   packages/core/src/storage-pglite.ts#clause:
     kind: guarantee
     rule: the PGLite scope filter never admits a string-prefix sibling, and mounted grants never widen the allow-list
@@ -891,88 +1082,34 @@ anchors:
     kind: guarantee
     rule: a server name shown in a message never carries a user name or token from its url
     none: no test passes a url with userinfo to the resolver and reads the message
+  packages/core/src/sync-git.ts#assertOwnRepository:
+    kind: guarantee
+    rule: sync works only on the git repository in the store folder, and refuses a .git that is a part of or a link to another
+    tests:
+      - packages/core/test/sync-steps.test.ts::also when git named another one to the program that runs PLUR
+      - packages/core/test/sync-steps.test.ts::%s is refused
+  packages/core/src/sync-notes.ts#(module):
+    kind: guarantee
+    rule: a session note is never sent to a shared sync repository, except one about memories the repository has
+    tests:
+      - packages/core/test/sync-steps.test.ts::a note that names no memory does not go there
+      - >-
+        packages/core/test/sync-steps.test.ts::a note about memories the repository has goes there; a session summary, or
+        one that also names another memory, does not
   packages/core/src/sync.ts#(module):
     kind: guarantee
     rule: >-
       a shared sync remote receives only shared-scope, non-private memories and side records about them; personal and
-      private memories never leave the machine that way
+      private memories and session summaries never leave the machine that way
     lean:
       - PlurSpec/Persistence.lean:r2_no_leak
     tests:
       - "packages/core/test/sync.test.ts::shared: commits ONLY shared-scope, non-private engrams"
-      - >-
-        packages/core/test/sync.test.ts::shared: strips episodes referencing engrams outside the push set, keeps the
-        rest
+      - "packages/core/test/sync.test.ts::shared: only an episode about pushed engrams is sent"
     promises:
       - SYN-1
       - SYN-4
       - SYN-6
-  packages/core/src/sync.ts#assertIncomingAllowlisted:
-    kind: guarantee
-    rule: >-
-      A pull is refused when the incoming commits add or change anything but allowlisted regular files, so a pushed
-      config, trust or key file never lands locally.
-    tests:
-      - >-
-        packages/core/test/sync-pull-allowlist.test.ts::a pushed config.yaml / trust.yaml / keys file never lands
-        locally
-      - packages/core/test/sync-pull-allowlist.test.ts::an ordinary store change from a teammate still pulls
-  packages/core/src/sync.ts#assertNoUnmergedStoreFiles:
-    kind: guarantee
-    rule: sync refuses to stage while a store file is unmerged, so conflict markers are never committed and pushed
-    tests:
-      - packages/core/test/sync-corrupt-push-guard.test.ts::refuses to stage an unmerged store file
-  packages/core/src/sync.ts#diff:
-    kind: guarantee
-    rule: when only withheld content changed, sync makes no commit, so it cannot loop forever
-    tests:
-      - >-
-        packages/core/test/sync.test.ts::does not create empty commits when only local engrams change (no infinite-dirty
-        trap)
-  packages/core/src/sync.ts#heldPending:
-    kind: guarantee
-    rule: records held by an unfinished sync are put back before anything else reads or commits the store
-    lean:
-      - PlurSpec/Persistence.lean:recover_no_loss
-    tests:
-      - >-
-        packages/core/test/formal-audit-persist-sync-crash.test.ts::mid-pull: the store still holds all 5 local engrams,
-        and the next sync restores them
-  packages/core/src/sync.ts#holdWithheld:
-    kind: guarantee
-    rule: withheld records never reach a commit, and a sync killed at any step loses none of them
-    lean:
-      - PlurSpec/Persistence.lean:crash_safe
-      - PlurSpec/Persistence.lean:r2_no_leak
-    tests:
-      - >-
-        packages/core/test/formal-audit-persist-sync-crash.test.ts::mid-pull: the store still holds all 5 local engrams,
-        and the next sync restores them
-  packages/core/src/sync.ts#list:
-    kind: guarantee
-    rule: sync refuses to strip, commit or push a store file the loader would refuse
-    lean:
-      - PlurSpec/R2Persist.lean:readers_agree
-    tests:
-      - packages/core/test/formal-r2-persist-shape.test.ts::sync refuses a bare top-level array too, and commits nothing
-    promises:
-      - SYN-3
-  packages/core/src/sync.ts#mergeResult:
-    kind: note
-    why: >-
-      explains git behaviour (newer git refuses divergent pulls; offline appends always conflict) that the merge flags
-      work around
-  packages/core/src/sync.ts#mergeStoreRecords:
-    kind: guarantee
-    rule: >-
-      merging store files keeps both devices' offline saves, corrections and forgets, or aborts and leaves the local
-      store as it was
-    tests:
-      - >-
-        packages/core/test/sync-two-devices-offline.test.ts::keeps both sides, keeps the forget, keeps the correction
-        link, and persists it
-    promises:
-      - SYN-5
   packages/core/src/sync.ts#PACK_ALLOW_NAMES:
     kind: guarantee
     rule: only allowlisted pack files are ever synced, so a secret file inside a pack never reaches the sync repository
@@ -980,27 +1117,6 @@ anchors:
       - packages/core/test/sync.test.ts::never commits a secret nested inside a pack dir (#387 review)
     promises:
       - SYN-2
-  packages/core/src/sync.ts#packStorePaths:
-    kind: guarantee
-    rule: only the allowlisted pack files are staged, and staging never fails on a pattern that matches nothing
-    tests:
-      - packages/core/test/sync.test.ts::never commits a secret nested inside a pack dir (#387 review)
-      - "packages/core/test/sync.test.ts::guard: sibling store files inside a pack dir are never staged"
-  packages/core/src/sync.ts#present:
-    kind: guarantee
-    rule: pack files are staged one allowlisted file at a time, never as a whole force-added directory
-    tests:
-      - packages/core/test/sync.test.ts::never commits a secret nested inside a pack dir (#387 review)
-  packages/core/src/sync.ts#pullRebaseClean:
-    kind: guarantee
-    rule: machine-local memories never reach the remote while resolving a pull, and the remote changes are actually pulled
-    tests:
-      - >-
-        packages/core/test/formal-persistence-sync.test.ts::with a scope:local engram and a local commit: rebases,
-        pushes, keeps the local engram
-      - >-
-        packages/core/test/formal-audit-sync-merge-fallback.test.ts::pulls the remote change when the rebase conflicts
-        but a merge is clean
   packages/core/src/sync.ts#pushKeep:
     kind: guarantee
     rule: a queued remote-only save is never committed or pushed by sync, whatever the remote
@@ -1008,55 +1124,6 @@ anchors:
       - >-
         packages/core/test/remote-only-derived-copies.test.ts::git sync never commits a queued remote-only save
         (personal and shared)
-  packages/core/src/sync.ts#readEngramList:
-    kind: guarantee
-    rule: an unparseable store file makes sync throw; it is never treated as absent and pushed unstripped
-    tests:
-      - packages/core/test/sync-corrupt-push-guard.test.ts::throws rather than committing a conflict-marked engrams.yaml
-    promises:
-      - SYN-3
-  packages/core/src/sync.ts#recordPulledCount:
-    kind: guarantee
-    rule: >-
-      a pull that shrank the store does not make the next daily backup refuse as shrunk, and only a loadable file is
-      counted
-    lean:
-      - PlurSpec/R2Persist.lean:pull_then_snap
-      - PlurSpec/R2Persist.lean:ext_still_refused
-    tests:
-      - >-
-        packages/core/test/formal-r2-persist-followups.test.ts::the next daily backup after a pulled 50% shrink is
-        taken, not refused
-  packages/core/src/sync.ts#recoverHeld:
-    kind: guarantee
-    rule: the recovery file is deleted only once every held record is back in the store
-    lean:
-      - PlurSpec/Persistence.lean:recover_no_loss
-    tests:
-      - >-
-        packages/core/test/formal-audit-persist-sync-crash.test.ts::a pulled engrams.yaml the loader refuses is kept as
-        pulled (no revert pushed); the held records wait in the recovery file and come back once it is fixed
-  packages/core/src/sync.ts#renameLocalClashes:
-    kind: guarantee
-    rule: >-
-      when both devices added different engrams under one id, both are kept and the local one takes a fresh id with
-      every local reference following it
-    lean:
-      - PlurSpec/Persistence.lean:r2_rekey_no_loss
-    tests:
-      - >-
-        packages/core/test/sync-two-devices-offline.test.ts::every local reference follows the rename, and withheld
-        content stays off the remote
-  packages/core/src/sync.ts#restoreWithheld:
-    kind: guarantee
-    rule: "held local records are never lost on pull: a same-id clash re-ids the local record and both stay reachable"
-    lean:
-      - PlurSpec/R2Persist.lean:restore_both_reachable
-      - PlurSpec/R2Persist.lean:local_ref_follows
-    tests:
-      - >-
-        packages/core/test/formal-r2-apply-persist-sync-collision.test.ts::both records survive under distinct ids; the
-        pulled one keeps the id
   packages/core/src/sync.ts#SECRET_PATHS:
     kind: guarantee
     rule: secret-bearing files are never tracked by sync, and one an older client committed is untracked on the next sync
@@ -1067,47 +1134,6 @@ anchors:
         sync (#392)
     promises:
       - SYN-2
-  packages/core/src/sync.ts#SIBLING_DUMP_OPTS:
-    kind: guarantee
-    rule: >-
-      a stripped side-record file is written byte-identically each time, so an unchanged store never produces a new
-      commit
-    tests:
-      - >-
-        packages/core/test/sync.test.ts::shared: no new commit when only a stripped sibling record changes
-        (deterministic blob, #396 property)
-  packages/core/src/sync.ts#stageBlob:
-    kind: guarantee
-    rule: the commit never contains withheld content while the working tree keeps all of it
-    tests:
-      - packages/core/test/sync.test.ts::strips scope:local engrams from the committed (remote) engrams.yaml
-      - packages/core/test/sync.test.ts::keeps scope:local engrams in the local working tree (no data loss)
-  packages/core/src/sync.ts#stageStoreFiles:
-    kind: guarantee
-    rule: config and secret files are never staged, and force-adding store files does not disable the user's global excludes
-    tests:
-      - packages/core/test/sync.test.ts::never commits config.yaml even when it holds a Bearer token
-      - packages/core/test/sync.test.ts::does not neutralize the user global excludes with /dev/null (#384)
-    promises:
-      - SYN-2
-  packages/core/src/sync.ts#stageStrippedSiblings:
-    kind: guarantee
-    rule: a side record naming a memory withheld from the remote is withheld too, on personal remotes as well
-    tests:
-      - >-
-        packages/core/test/sync-personal-private.test.ts::side records naming a machine-local memory are stripped from
-        every file; records about mirrored memories still go
-    promises:
-      - SYN-6
-  packages/core/src/sync.ts#standingReview:
-    kind: guarantee
-    rule: >-
-      merging two copies of a review keeps the furthest-along state, so a resolution or dismissal is never reopened, and
-      both devices get the same answer
-    tests:
-      - >-
-        packages/core/test/sync-two-devices-offline.test.ts::one record per pair survives and keeps the most advanced
-        state
   packages/core/src/sync.ts#storeFileMode:
     kind: guarantee
     rule: Files derived from a store take that store file's permission mode.
@@ -1659,13 +1685,119 @@ anchors:
   packages/core/src/storage-postgres.ts#updated:
     kind: note
     why: Explains why the vector is rebuilt on update ('would never be rebuilt' otherwise); states no rule of its own.
-  packages/core/src/inject-unified.ts#buildUnifiedPool:
+  packages/core/src/write-gate.ts#(module):
     kind: guarantee
     rule: >-
-      A pin loads unconditionally only where it belongs: a global pin in every session, a scoped pin in a session within
-      its scope; in a session with no scope a scoped pin competes as an ordinary candidate, and in another scope's
-      session it is not visible.
+      Every way of saving passes one gate in one fixed order (normalise, empty, size, credentials, sensitivity), so the
+      same input gives the same stored bytes, the same refusal and the same reported repairs on every path; a statement
+      over 4,096 UTF-8 bytes and a credential in any field are refused.
     tests:
-      - "packages/core/test/inject-unified-scoped-pins.test.ts::in a session within its scope, a scoped pin is always loaded"
-      - "packages/core/test/inject-unified-scoped-pins.test.ts::in a session with no scope, only global pins are always loaded; a scoped pin competes like any memory"
-      - "packages/core/test/inject-unified-scoped-pins.test.ts::in a session of another scope, a scoped pin is not visible at all"
+      - packages/core/test/write-gate-entry-points.test.ts
+      - "packages/core/test/write-gate.test.ts::size is judged before credentials, and a credential before the scope policy"
+      - "packages/core/test/write-gate.test.ts::the size limit counts UTF-8 bytes after normalising: 4,096 is stored, 4,097 is refused"
+      - "packages/core/test/write-gate.test.ts::a record too large to scan to the end is refused, not waved through"
+  packages/core/src/write-gate.ts#WriteChange:
+    kind: guarantee
+    rule: A repair the gate reports is never a reason to refuse the write.
+    tests:
+      - "packages/core/test/write-gate.test.ts::normalises the statement: composed form, NUL written out, one line, controls removed, trimmed"
+      - "packages/mcp/test/write-gate-warnings.test.ts::a repaired statement is saved and the repair is a warning"
+  packages/core/src/write-gate.ts#WriteRefused:
+    kind: guarantee
+    rule: The reason of a refusal never contains the text that was refused.
+    tests:
+      - "packages/core/test/write-gate.test.ts::refuses a credential in the statement or in any other field, and names the field"
+      - "packages/core/test/write-gate.test.ts::the size limit counts UTF-8 bytes after normalising: 4,096 is stored, 4,097 is refused"
+  packages/core/src/sync.ts#assertOnlyStoreFiles:
+    kind: guarantee
+    rule: >-
+      A pull is refused when the incoming commits add or change anything but allowlisted regular files, so a pushed
+      config, trust or key file never lands locally.
+    tests:
+      - >-
+        packages/core/test/sync-pull-allowlist.test.ts::a pushed config.yaml / trust.yaml / keys file never lands
+        locally
+      - packages/core/test/sync-pull-allowlist.test.ts::an ordinary store change from a teammate still pulls
+  packages/core/src/sync.ts#parseFile:
+    kind: guarantee
+    rule: sync refuses to strip, commit or push a store file the loader would refuse
+    lean:
+      - PlurSpec/R2Persist.lean:readers_agree
+    tests:
+      - packages/core/test/formal-r2-persist-shape.test.ts::sync refuses a bare top-level array too, and commits nothing
+    promises:
+      - SYN-3
+  packages/core/src/sync-merge.ts#standingReview:
+    kind: guarantee
+    rule: >-
+      merging two copies of a review keeps the furthest-along state, so a resolution or dismissal is never reopened, and
+      both devices get the same answer
+    tests:
+      - >-
+        packages/core/test/sync-two-devices-offline.test.ts::one record per pair survives and keeps the most advanced
+        state
+  packages/core/src/sync-store.ts#(module):
+    kind: guarantee
+    rule: >-
+      A sync keeps both devices' saves, corrections and forgets. Different memories under one id are both kept, and
+      every local reference follows the one that gets a fresh id. What is withheld from the remote stays in the live
+      file and out of every commit. A row leaves a shared repository through a forget or its author only.
+    lean:
+      - PlurSpec/Persistence.lean:crash_safe
+      - PlurSpec/Persistence.lean:r2_no_leak
+      - PlurSpec/Persistence.lean:r2_rekey_no_loss
+      - PlurSpec/R2Persist.lean:restore_both_reachable
+      - PlurSpec/R2Persist.lean:local_ref_follows
+    tests:
+      - >-
+        packages/core/test/sync-two-devices-offline.test.ts::keeps both sides, keeps the forget, keeps the correction
+        link, and persists it
+      - >-
+        packages/core/test/sync-two-devices-offline.test.ts::every local reference follows the rename, and withheld
+        content stays off the remote
+      - >-
+        packages/core/test/sync-personal-private.test.ts::side records naming a machine-local memory are stripped from
+        every file; records about mirrored memories still go
+      - "packages/core/test/sync-steps.test.ts::leaves whole files, and the next save and sync have everything"
+      - packages/core/test/sync-steps.test.ts::memories are removed or taken over
+    promises:
+      - SYN-5
+      - SYN-6
+  packages/core/src/sync-interrupted.ts#(module):
+    kind: guarantee
+    rule: >-
+      Records an older version's unfinished sync had set aside are put back before a sync reads the store, and its
+      unfinished rebase or merge is ended only when nothing can have been saved since.
+    lean:
+      - PlurSpec/Persistence.lean:recover_no_loss
+    tests:
+      - packages/core/test/sync-steps.test.ts::the records it set aside are read meanwhile, and the next sync puts them back
+      - packages/core/test/sync-steps.test.ts::a write before that sync keeps them once
+  packages/core/src/sync.ts#sync:
+    kind: guarantee
+    rule: >-
+      A sync refuses a store or a remote it cannot read, a remote with another history, and a removal of more than a
+      tenth of the memories that nothing records, and leaves everything as it was. It pushes the commit it checked,
+      unforced, and starts again when the remote or the files changed meanwhile.
+    lean:
+      - PlurSpec/R2Persist.lean:pull_then_snap
+      - PlurSpec/R2Persist.lean:ext_still_refused
+    tests:
+      - packages/core/test/sync-corrupt-push-guard.test.ts::throws rather than committing a conflict-marked engrams.yaml
+      - packages/core/test/sync-steps.test.ts::an unreadable store on the remote is refused, not taken over
+      - packages/core/test/sync-join.test.ts::a write that lands during a sync is committed and pulled around, never reported as a conflict
+      - packages/core/test/sync-join.test.ts::is not pushed over by a new machine, which is left as it was
+      - packages/core/test/sync-join.test.ts::a join killed at any git command loses nothing, and running it again finishes it
+      - packages/core/test/sync-large-store.test.ts::a store another machine emptied is not taken over, with or without changes of one's own
+      - packages/core/test/sync-large-store.test.ts::forgotten memories compacted away on another machine are still removed here
+      - packages/core/test/sync-gaps.test.ts::an emptied or missing store is not pushed, also when it was committed before
+      - packages/core/test/sync-pinned.test.ts::files outside the store do not arrive, with %s here
+      - packages/core/test/sync-pinned.test.ts::a save pushed meanwhile is fetched, checked and merged, and the push is made again
+      - >-
+        packages/core/test/formal-r2-persist-followups.test.ts::the next daily backup after a pulled 50% shrink is
+        taken, not refused
+      - >-
+        packages/core/test/sync.test.ts::does not create empty commits when only local engrams change (no infinite-dirty
+        trap)
+    promises:
+      - SYN-3

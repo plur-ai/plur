@@ -70,6 +70,31 @@ folder-policy admission and operation-captured default. Existing explicit scopes
 remote-only gates, store resolution, persistence and outbox delivery rules are
 unchanged. The remote recall change only suppresses calls for a local/unknown
 origin default; a deliberate call/session scope keeps the existing routing.
+
+Checked against integration/0.25.0 (2026-12-06), §1 and §2 only (the pinned theorems):
+* §1a: the merge-back still leaves a row alone once a forget or a local rescope cancelled it.
+  New: an EDIT during the push is neither a cancellation nor a hand-off, it becomes a correction
+  (`OutboxQueue.lean`).
+* §1b, §1c: the in-flight set, the per-entry claim and the re-read by key are unchanged. §1c takes
+  "one holder per claim" as given; the code lets a claim lapse (a dead process, 60 s for another
+  host, 15 minutes for a live one), and a push still running then can overlap with the next.
+* §2: the scope and target check is unchanged.
+* write-gate.ts is now the one place a save is judged. Its last step is the scanner oracle of §3.
+  Its other steps (normalise, size, credentials) are tested (`write-gate.test.ts`,
+  `write-gate-entry-points.test.ts`), not modelled.
+* §4 is the older statement about three save paths; every sending path is in `PrivateEgress.lean`.
+
+§3, §5 and §6, read against integration/0.25.0 (b32c60f8) on 2026-12-06:
+* §3: the order resolve, route, guard is unchanged. An operator's scope (`PLUR_SCOPE`) outranks
+  the session scope and is recorded as one, so it is the `session` input here. The guard asks "shared, or a
+  url store has exactly this scope", no longer "the resolver does not keep it local". That is
+  narrower, and enough: `sent_never_offending` now needs only that what the router sends is
+  scanned. A personal scope is first rewritten to the spelling of its store, so the two agree.
+* §5: the ladder has a ceiling (`recurrence.max_commitment`) and does not move a draft.
+* §6: a batch pushes every id first and then retires all sources in ONE locked write. If that write
+  fails, every pushed id is an error that names its server copy (`batch_one_write`). A process killed
+  between the two leaves every pushed memory on both sides; the keys are on record (`move-record.ts`),
+  the outbox lists the move, and running it again sends the same keys.
 -/
 
 namespace PlurSpec.WritePath
@@ -1333,20 +1358,19 @@ theorem conflict_refused (scopeOrg : Nat → Option Nat) (es : List SEntry) (s :
         · exact List.any_eq_true.mpr ⟨e1, r1, by simp [he]⟩
     simp [hany, routeOf]
 
-/-- The leak guard reads the same resolver: with `remoteBacked := backed ∘
-resolveT`, the final scope of every write, if the router sends it, carries no
-offending hit (P2 instantiated). -/
+/-- The final scope of every write, if the router sends it, carries no offending hit (P2
+instantiated). `hrb`: what the router sends, the guard scans. `_hasUrlStoreForScope` provides it, as
+`backed` did before 0.25 (`send_is_backed`). -/
 theorem sent_never_offending (pers : Nat → Option Target) (scopeOrg : Nat → Option Nat)
     (es : List SEntry) (env : Env Nat) (hwf : WF env)
-    (hrb : ∀ s, env.remoteBacked s = backed (resolveT pers scopeOrg es s))
+    (hrb : ∀ s, routeOf (resolveT pers scopeOrg es s) = .send → env.remoteBacked s = true)
     (explicit session : Option Nat) (cands : List (Cand Nat)) :
     let s := (pipeline env explicit session cands).1
     routeOf (resolveT pers scopeOrg es s) = .send → env.offending s = false := by
   intro s hs
-  have hb := send_is_backed _ hs
   apply no_offending_egress env hwf explicit session cands
   show (env.isShared s || env.remoteBacked s) = true
-  rw [hrb s, hb]
+  rw [hrb s hs]
   simp
 
 /-- Non-vacuity: one writable server for the scope → sent. -/
@@ -1619,14 +1643,23 @@ def hasUnresolvedNew : TRead → Bool
 
 inductive Commit where
   | exploring | leaning | decided | locked
+  /-- Waiting for a person, or a value this version does not know. -/
+  | draft
   deriving DecidableEq, Repr
 
-/-- applyMutation's forward-only ladder for a recurrence ≥ 2 hit. -/
+/-- applyMutation's forward-only ladder for a recurrence ≥ 2 hit (`_stepCommitment`). `blocked`: an
+unresolved tension, or `recurrence.max_commitment: decided`. -/
 def nextCommit (blocked : Bool) : Commit → Commit
   | .exploring => .leaning
   | .leaning => .decided
   | .decided => if blocked then .decided else .locked
   | .locked => .locked
+  | .draft => .draft
+
+/-- Repetition never approves a draft. -/
+theorem draft_stays (blocked : Bool) (c : Commit) : nextCommit blocked .draft = .draft ∧
+    (c ≠ .draft → nextCommit blocked c ≠ .draft) := by
+  cases blocked <;> cases c <;> simp [nextCommit]
 
 /-- An engram escalates INTO locked only when the tension file was actually
 read (or is absent) and shows no unresolved tension for it. -/
@@ -1729,6 +1762,14 @@ theorem rescope_one_reports (p : PushR) (r : RetireR) (o : ROut) (h : rescopeOne
     (o.histRetired = true ↔ (p = .landed ∧ r = .ok)) ∧
     (o.status = .rescoped → p = .landed ∧ r ≠ .throws) := by
   cases p <;> cases r <;> simp [rescopeOneNew] at h <;> subst h <;> simp
+
+/-- 0.25: one write retires every source of the batch. When it fails, each id that was pushed is
+reported as an error with its server id, and no retirement is recorded for any. -/
+theorem batch_one_write (ps : List PushR) :
+    ∀ o ∈ ps.filterMap (rescopeOneNew · .throws), o.status = .error ∧ o.histRetired = false := by
+  intro o ho
+  obtain ⟨p, _, hp⟩ := List.mem_filterMap.mp ho
+  cases p <;> simp [rescopeOneNew] at hp <;> subst hp <;> simp
 
 /-- Non-vacuity: the clean move is a success with history. -/
 theorem rescope_good_case : rescopeOneNew .landed .ok = some ⟨.rescoped, true, true⟩ := rfl

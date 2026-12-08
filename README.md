@@ -57,20 +57,27 @@ The interesting part: in our tool-routing and local-knowledge benchmark, **Haiku
 
 ## Install
 
-Requires **Node.js 20 or newer**. Install both packages so editor configurations can use the installed MCP server:
+Requires **Node.js 22.13 or newer**.
 
 ```bash
-npm install -g @plur-ai/cli@latest @plur-ai/mcp@latest
+npm install -g @plur-ai/plur
 plur init
 plur doctor
 ```
 
-Restart your editor after setup. `plur doctor` checks the configuration and MCP handshake, and downloads the search model if it is missing and downloads are allowed. Search runs locally after that download; without the model it falls back to keyword search.
+Restart your editor after setup. `plur init` sets up the editors it finds and installs the embedding library into `~/.plur/embedder` (`--no-embedder` skips it; search is then keyword only). `plur doctor` checks the configuration and MCP handshake, and downloads the search model if it is missing and downloads are allowed. Search runs locally after that download; without the model it falls back to keyword search.
+
+**No root needed.** If npm's global folder is a system path and the install fails with `EACCES`, use a folder of your own instead of sudo. npm 11 also asks before it runs a package's install script; PLUR has one, for the optional SQLite index:
+
+```bash
+npm config set prefix ~/.local    # once; ~/.local/bin must be on PATH
+npm install -g --allow-scripts=better-sqlite3 @plur-ai/plur
+```
 
 ### Tell your agent
 
 ```text
-Set up PLUR memory for me: install @plur-ai/cli@latest and @plur-ai/mcp@latest globally, run `plur init`, then `plur doctor`. Show me any checks that fail.
+Set up PLUR memory for me: install @plur-ai/plur@latest globally, run `plur init`, then `plur doctor`. Show me any checks that fail.
 ```
 
 ### Claude Code
@@ -91,12 +98,25 @@ This creates a `.plur.yaml` in the project with defaults that hooks apply automa
 ### Upgrade
 
 ```bash
-npm install -g @plur-ai/cli@latest @plur-ai/mcp@latest
+npm rm -g @plur-ai/cli @plur-ai/mcp    # only does something if you have these older packages
+npm install -g @plur-ai/plur@latest
 plur init
 plur doctor
 ```
 
 Restart the editor so it launches the updated MCP server.
+
+`@plur-ai/cli` and `@plur-ai/mcp` still work in 0.25: they run `@plur-ai/plur`. npm lets only one package own the `plur` command, so remove them before installing the new one. If `plur` is missing afterwards (they were removed after a forced install), run `npm install -g @plur-ai/plur` again.
+
+### Uninstall
+
+```bash
+plur uninstall --dry-run    # shows what would be removed
+plur uninstall
+npm uninstall -g @plur-ai/plur
+```
+
+This takes out PLUR's hooks, MCP entries, instruction sections, skills and launchers in every editor, and leaves your other settings as they are. Your memories stay in `~/.plur`; `plur uninstall --purge-data` deletes them too, after listing them and asking you.
 
 PLUR asks your own npm what `latest` is, so the update notice uses the same
 registry, scoped `@plur-ai:registry` mirror, proxy, certificate and token as
@@ -132,7 +152,7 @@ Registers a new MCP server via `codex mcp add` in `~/.codex/config.toml`, writes
 To upgrade an existing Codex installation:
 
 ```bash
-npm install -g @plur-ai/cli@latest @plur-ai/mcp@latest
+npm install -g @plur-ai/plur
 plur init --codex
 plur doctor --codex
 ```
@@ -156,7 +176,7 @@ plur doctor
 
 This adds the memory plugin and MCP tools to `~/.config/opencode/opencode.json`, or to the existing `opencode.jsonc` when no `.json` exists. `OPENCODE_CONFIG_DIR` takes precedence; otherwise `XDG_CONFIG_HOME/opencode` overrides the default directory.
 
-The MCP command uses Node and the installed `@plur-ai/mcp` entry when available. Init updates an older exact `@plur-ai/opencode` pin to the plugin version shipped with the CLI while preserving comments, formatting and unrelated settings. Newer pins, tags and unpinned entries remain unchanged. Use `--keep-opencode-plugin` to retain an intentional old pin. Restart OpenCode to load the changed configuration. [Plugin details](packages/opencode/README.md).
+The MCP command uses Node and the installed server when available. Init updates an older exact `@plur-ai/opencode` pin to the plugin version shipped with the CLI while preserving comments, formatting and unrelated settings. Newer pins, tags and unpinned entries remain unchanged. Use `--keep-opencode-plugin` to retain an intentional old pin. Restart OpenCode to load the changed configuration. [Plugin details](packages/opencode/README.md).
 
 ### Which integration you get
 
@@ -225,7 +245,7 @@ resolved from its `.plur.yaml`.
 
 ```bash
 pip install plur-hermes
-npm install -g @plur-ai/cli
+npm install -g @plur-ai/plur
 ```
 
 The plugin registers automatically via Hermes' plugin system. It injects relevant memories before each LLM call, extracts learnings from agent responses, and exposes all PLUR tools to the agent. Hermes shells out to the PLUR CLI.
@@ -236,7 +256,7 @@ For Python environments that aren't Hermes:
 
 ```bash
 pip install "plur-ai @ git+https://github.com/plur-ai/plur.git#subdirectory=packages/python"
-npm install -g @plur-ai/cli   # bridge (required)
+npm install -g @plur-ai/plur  # bridge (required)
 ```
 
 > **Note:** `plur-ai` is not yet on PyPI — use the git install above until [#915](https://github.com/plur-ai/plur/issues/915) is resolved.
@@ -431,6 +451,15 @@ plur folders set ~/private --off
 plur folders list
 ```
 
+`plur folders set`, `plur folders rm`, `plur trust` and `plur remote --url …`
+take effect only when you ask for them: at an interactive terminal (stdin and
+stdout, in a shell no agent started), or with the one-time `--nonce` the
+folder question printed. Pinning under
+`pinning.agents: request` or `deny` uses the same check. It is friction, not a
+security boundary: it stops an agent from deciding for you by accident or
+because a file told it to, and it does not stop a program running as you that
+opens a pseudo-terminal or edits the files.
+
 The file starts with a commented example of every setting, and the CLI keeps
 your comments and order when it writes. Details, including exactly what a
 remote-only folder refuses and what happens when the team server is down:
@@ -477,19 +506,40 @@ All of it works offline by default:
 
 ```bash
 plur verify                                       # was the history edited outside PLUR?
-plur keys init && plur verify --signatures        # checkpoints signed with your own key
 plur manifest --session <id> --out session.json   # the memories one session had in context
 plur verify --manifest session.json               # MATCH / CHANGED / NOT AVAILABLE per memory
 ```
 
-Storing those session lists on Swarm is opt-in (`receipts.store: swarm` in `~/.plur/config.yaml`). The provenance gateway stores the list and its notary signs it, so anyone with the reference can check it. Nothing leaves your machine until you turn it on. The manifest carries ids and hashes, never memory text. Details: [docs/provenance.md](docs/provenance.md#proving-what-an-agent-had-in-mind-experimental).
+`<id>` is the `session_id` that `plur_session_start` returned. `plur verify` finds edits that leave the hashes as they were. Someone who recomputes every hash can only be caught by a checkpoint stored somewhere else.
+
+**Signing.** A key belongs to an identity, so set one first. A key signs the checkpoints made after it: those of `plur checkpoint` and of each session end.
+
+```bash
+plur identity local:you
+plur keys init && plur checkpoint && plur verify --signatures
+```
+
+**Storing session lists on Swarm is opt-in** (`receipts.store: swarm` in `~/.plur/config.yaml`). Nothing leaves your machine until you turn it on. Before you do:
+
+- Once it is on, every session end uploads that session's list, not only the ones you ask for.
+- Swarm is public. An upload never contains memory text. It does publish your configured identity, the session id, the time window, each memory's id, role and hash, and the session's checkpoint. Anyone who already has a memory's text and details can confirm that it is on the list.
+- A free upload lasts about a day.
+- Checking a list needs the memories it names. Someone who holds none of them gets "cannot verify", not a pass.
+
+**A provenance record for every save** comes from the `plur-provenance` extension (coming soon), not from PLUR itself. Details: [docs/provenance.md](docs/provenance.md#proving-what-an-agent-had-in-mind-experimental).
+
+## Extensions (experimental)
+
+An extension adds behaviour to PLUR: it can check saves, reorder results or run a job you schedule. None is installed by default, and none runs until you approve it. [Using extensions](docs/extensions.md) · [Writing one](docs/writing-extensions.md)
 
 ## Syncing across devices
 
 `plur.sync(remote)` is git underneath: it commits your engram store and pushes it to the remote you give it. What gets pushed depends on the remote's declared type (`sync.remote_type` in `config.yaml`, or the `remote_type` argument):
 
 - **`personal`** (default) — your own backup/mirror across your machines. The remote receives everything that is pushed, **including `visibility: private` engrams**: private visibility means "don't share this in a pack", not "don't mirror it to my own devices", so private engrams intentionally follow you from machine to machine. Because of that, **always use a private git remote** (a private GitHub/GitLab repo, or your own server). PLUR surfaces a `warning` in the sync result whenever private engrams are present. Never point a personal sync at a public repository.
-- **`shared`** — a team-visible remote. Only engrams with a **shared-family scope** (`group:`/`project:`/`space:`/`team:`/`org:`/`public`) **and a non-private visibility** are pushed; personal-family engrams (`local`, `global`, `user:*`, `agent:*`) and private-visibility engrams never reach the remote, by construction. Note the default visibility is `private`, so a shared remote receives only engrams whose visibility was set deliberately — teammates get what you chose to share, nothing else. The same guarantee covers the sibling store files (#686): an episode, candidate, or tension record is pushed only when every engram it references is itself in the push set — records derived from personal or private engrams (a tension's statement snapshots, a failure-report episode) stay local, as does any record referencing an engram the filter cannot resolve.
+- **`shared`** — a team-visible remote. Only engrams with a **shared-family scope** (`group:`/`project:`/`space:`/`team:`/`org:`/`public`) **and a non-private visibility** are pushed, and no drafts; personal-family engrams (`local`, `global`, `user:*`, `agent:*`) and private-visibility engrams never reach the remote, by construction. Note the default visibility is `private`, so a shared remote receives only engrams whose visibility was set deliberately — teammates get what you chose to share, nothing else. **Every member of a team that shares a repository sets `shared`:** a member left on the default `personal` publishes everything, and their private team-scope memories reach teammates. Only the author of a memory takes it out of a shared repository again, by making it private, a draft or for named readers, or by moving it to a team server; when someone else does that, it changes their own copy. The author is the name on the memory (`plur identity`), or the machine that saved it. Forgetting a memory takes it out for everyone. Installed packs are synced too; a pack stays on your machine, whole, when one of its memories is not marked `public` or `template`, or is `local`, personal, a draft or for named readers. (`global` is the usual scope in a pack and may go.) A session note or timeline entry (`episodes.yaml`) goes to a shared remote only when it names, by id, memories the remote has and no other, such as a failure report about a team memory. Session summaries, OpenClaw's turn notes and what `plur_capture` or `plur capture` saves never go. A personal remote keeps syncing them all. Other notes that versions before 0.25 sent stay in the repository until their author runs `plur sync --remove-notes`. A candidate or tension record is pushed only when every engram it references is itself in the push set (#686) — records derived from personal or private engrams (a tension's statement snapshots) stay local, as does any record referencing an engram the filter cannot resolve.
+
+`visibility` says whether a memory may leave your machine. `readers` says which people it is given to (`plur learn --readers "ana, role:driver"`). Readers are a filter on every way PLUR reads, not a lock: whoever can open the store files can read everything in them. A memory that names its readers is not pushed to a shared remote, sent to a team server or exported in a pack; a personal remote receives it.
 
 In both modes **`scope: local` engrams** are machine-specific by design (paths, local ports, per-host quirks), so they are stripped from every commit and never reach any remote. Stripping happens on the *staged blob*: your local working copy always keeps every engram.
 
@@ -552,15 +602,17 @@ While search is a core part of PLUR (finding the right engram to inject), the se
 | Package | Description |
 |---------|-------------|
 | [`@plur-ai/core`](packages/core) | Engram engine — learn, recall, inject, search, decay |
+| [`@plur-ai/plur`](packages/plur) | What you install: `plur` and `plur-mcp`, built from the two folders below |
 | [`@plur-ai/mcp`](packages/mcp) | MCP server for Claude Code, Cursor, Windsurf |
 | [`@plur-ai/claw`](packages/claw) | OpenClaw ContextEngine plugin |
 | [`@plur-ai/cli`](packages/cli) | CLI — plur learn / recall / inject / status |
 | [`@plur-ai/dsh`](packages/dsh) | DeepSeek Harness plugin — engrams in the prompt, no tool call |
+| [`@plur-ai/langchain`](packages/langchain-js) | LangChain 1.x for JavaScript: agent middleware, LangGraph store, retriever, tools |
 | [`@plur-ai/opencode`](packages/opencode) | opencode plugin — engrams in the prompt, no tool call |
 | [`@plur-ai/migrate`](packages/migrate) | Store migrations, shipped with the release they migrate to |
 | [`plur-hermes`](packages/hermes) | Hermes Agent plugin (Python, via CLI bridge) |
 | [`plur-ai`](packages/python) | Python SDK — learn/recall/inject for LangChain, llama.cpp, scripts |
-| [`plur-langchain`](packages/langchain) | LangChain BaseMemory + BaseChatMessageHistory adapter |
+| [`plur-langchain`](packages/langchain) | LangChain 1.x: agent middleware, LangGraph store, retriever, tools, chat history |
 
 `packages/ui` is internal — the memory viewer's pages, bundled into the CLI and
 the DeepSeek Harness plugin rather than published. It is not on npm.
@@ -646,7 +698,7 @@ longer selected automatically.
 
 ## Requirements
 
-- **Node.js 22+** (22.21+ or 24+ behind an HTTPS proxy, with `NODE_USE_ENV_PROXY=1`)
+- **Node.js 22.13+** (22.21+ or 24+ behind an HTTPS proxy, with `NODE_USE_ENV_PROXY=1`)
 - **2GB RAM minimum** — the embedding model (ONNX runtime) needs ~1GB for installation. On servers with less RAM, embeddings are skipped and search falls back to BM25 keyword matching.
 
 ## Development

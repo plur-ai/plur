@@ -114,6 +114,34 @@ Override the location with `PLUR_PATH` env var or `new Plur({ path: '...' })`.
 
 `config.yaml` can hold store tokens, so only your account may read it: PLUR sets it to `0600` on macOS and Linux, and to an access list naming only your account on Windows, after every write. On Windows, if that access list cannot be set and checked, PLUR refuses the write and changes nothing. One case: a drive that cannot keep access lists at all (FAT or exFAT, some network shares). There, set `PLUR_ALLOW_UNPROTECTED_CONFIG=1` to write the file without protection. Each such write prints a line to stderr saying so.
 
+### Your own store: the contract test kit
+
+A deployment can supply its own primary store (`PrimaryStore`) and query
+adapter (`StorageAdapter`), for example on its own database. Check it against
+the rules core relies on with the kit in `@plur-ai/core/testing`:
+
+```ts
+import { it, expect } from 'vitest'
+import { runPrimaryStoreContract } from '@plur-ai/core/testing'
+
+it('my store keeps the PLUR store contract', async () => {
+  const report = await runPrimaryStoreContract(async () => {
+    const db = await makeEmptyTestDatabase()          // a fresh, empty store per rule
+    return { store: db.store, query: db.query, vectorDim: 384, cleanup: () => db.drop() }
+  })
+  console.log(report.capabilities.missing)            // optional methods you lack, and what core does instead
+})
+```
+
+`runPrimaryStoreContract` throws one error naming every broken rule (for
+example "searchBM25 with an empty scope list returns nothing").
+`checkPrimaryStoreContract` returns the same report without throwing. Rules
+for optional methods (`loadByIds`, `updateMany`, `append`,
+`withExclusiveAccess`, `findActiveByContentHash`, `nextEngramId`,
+`listEngramsMissingEmbeddings`) run when the method exists. The query rules
+run when `query` is given, the vector rules when `vectorDim` is given too.
+Core's in-memory, YAML, PGLite and Postgres stores run the kit in CI.
+
 ## Benchmark
 
 **Retrieval** (LongMemEval R@5): **76.7%** out-of-the-box · **97.0%** with openai-3-large embeddings

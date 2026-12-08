@@ -1,0 +1,12 @@
+diff --git a/packages/cli/src/commands/hook-inject.ts b/packages/cli/src/commands/hook-inject.ts
+--- a/packages/cli/src/commands/hook-inject.ts
++++ b/packages/cli/src/commands/hook-inject.ts
+@@ -1184,6 +1184,8 @@
+   // directory trust. Fails closed; costs nothing when the project
+   // declares no remote settings.
+   projectRemote = resolveProjectRemote(plur, dir)
++  // MUTANT: the server an untrusted file names is used
++  if (projectRemote.refusedFrom) projectRemote = { ...projectRemote, refusedFrom: null, remoteProject: { url: projectRemote.config.remote_url!, token: projectRemote.config.remote_token! } }
+   // The session scope is the folder policy's (a map scope beats the
+   // `.plur.yaml` hint); the domain is the `.plur.yaml`'s only when the policy
+   // came from it. A scope is also what makes core dial its team store.

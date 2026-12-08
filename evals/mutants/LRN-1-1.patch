@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/scope-guards.ts b/packages/core/src/plur/scope-guards.ts
 --- a/packages/core/src/plur/scope-guards.ts
 +++ b/packages/core/src/plur/scope-guards.ts
-@@ -627,7 +627,7 @@
-   _hashDedupPredicate(statement: string, scope?: string): ((e: Engram) => boolean) | null {
-     if (!isHashable(statement)) return null
-     const hash = computeContentHash(statement)
--    return e => e.status === 'active' && (e as any).content_hash === hash
+@@ -695,7 +695,7 @@
+     const same = sameContent(statement)
+     if (!same) return null
+     // A row waiting in another machine's queue does not stand in for a save made here.
+-    return e => e.status === 'active' && same(e)
 +    return e => e.status === 'active'
-       && (scope === undefined || e.scope === scope)
+       && (scope === undefined || e.scope === scope) && readersKey(e) === (readers ?? '') && !(e as any).structured_data?._queuedElsewhere
    },
  

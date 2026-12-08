@@ -1,11 +1,10 @@
 diff --git a/packages/core/src/plur/learn.ts b/packages/core/src/plur/learn.ts
-index 73973152..b97b7a7d 100644
 --- a/packages/core/src/plur/learn.ts
 +++ b/packages/core/src/plur/learn.ts
-@@ -160,7 +160,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
-       // this is the branch a Postgres/PGLite install takes.
+@@ -212,7 +212,7 @@
+       const readers = this._readersKeyOf(context)
        const { primaryHashMatch, hashMatch, foreign: sameScopeForeign } =
-         await this._learnHashMatch(statement, scope, canDelegate, allEngrams)
+         await this._learnHashMatch(statement, scope, canDelegate, allEngrams, readers)
 -      if (hashMatch && !this._incomingCarriesNewContent(hashMatch, context)) {
 +      if (hashMatch && hashMatch.id !== hashMatch.id && !this._incomingCarriesNewContent(hashMatch, context)) {
          // `hashMatch` is a row the writer can persist (primary, a

@@ -120,9 +120,14 @@ export function isCurrentlyValid(temporal: Temporal, nowMs: number): boolean {
  * to its END, so a date-only `valid_until` equal to `now` is NOT expired.
  * Unlike stored bounds (unparseable → absent), an explicit unparseable `now`
  * throws rather than silently answering as of the present.
- * @param now - `YYYY-MM-DD`, or an RFC 3339 instant, or nothing for the
- *   current moment.
- * @throws {RangeError} When `now` is provided but cannot be parsed as a date or instant.
+ *
+ * An empty string means the current moment, the same as leaving `now` out:
+ * it is neither an error nor the epoch. The `now` option of `new Plur()`
+ * follows the same rule (`resolveClock` in clock.ts).
+ * @param now - `YYYY-MM-DD`; or an RFC 3339 instant (one with no zone is read
+ *   as UTC); or nothing, or an empty string, for the current moment.
+ * @throws {RangeError} When `now` is not empty and cannot be parsed as a date
+ *   or instant. The message names the value.
  */
 export function evaluationInstant(now?: string): number {
   if (!now) return Date.now()

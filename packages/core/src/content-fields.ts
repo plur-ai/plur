@@ -6,6 +6,7 @@
  *    separately) and PLUR's `_`-prefixed `structured_data` keys.
  * `test/leak-surface.test.ts` checks both engram constructors with a canary per content field.
  */
+import { EXTENSION_SLOT_KEY } from './extensions/slots.js'
 import type { LearnContext } from './types.js'
 import type { Engram } from './schemas/engram.js'
 
@@ -24,13 +25,15 @@ export const LEARN_CONTEXT_FIELD_ROLES = {
   type: 'control',
   scope: 'control',
   visibility: 'control',
+  // Names of people and roles.
+  readers: 'content',
   commitment: 'control',
   memory_class: 'control',
   pinned: 'control',
   // Pinned two-tier model: an enum and a validated integer, not text.
   pin_tier: 'control',
   pinned_priority: 'control',
-  // Who is writing (D2): an enum, never persisted.
+  // Who is writing: an enum, never persisted.
   actor: 'control',
   valid_from: 'control',
   valid_until: 'control',
@@ -51,7 +54,7 @@ export const LEARN_CONTEXT_FIELD_ROLES = {
   supersedes: 'content',
   // A flag (the duplicate checker's supersede skips a locked target), not text.
   supersedes_unless_locked: 'control',
-  // Selects whether an exact restatement reinforces (D8); never persisted.
+  // Selects whether an exact restatement reinforces; never persisted.
   reinforce_exact_default: 'control',
   // Engram ids written to `relations.related` (batch never-overwrite link).
   related: 'content',
@@ -61,9 +64,11 @@ export const LEARN_CONTEXT_FIELD_ROLES = {
   attribution: 'content',
   claim_class: 'content',
   license: 'content',
-  // W10: the structured body (and its kind/outcome labels) lands in
+  // The structured body (and its kind/outcome labels) lands in
   // `structured_data` and is indexed — caller text, so scanned.
   structured_data: 'content',
+  // For extensions; not stored.
+  hints: 'control',
 } as const satisfies Record<keyof LearnContext, 'content' | 'control'>
 
 /** The `LearnContext` keys the write-time hard scan reads. */
@@ -98,6 +103,12 @@ export const PLUR_BOOKKEEPING_KEYS: ReadonlySet<string> = new Set([
   '_outbox', '_routed', '_demoted', '_rescoped_from', '_expiry_extracted',
   // The queued "retire on remote" entry (server id + target url/scope).
   '_retireRemote',
+  // The names of the memory's extension slots (extensions/slots.ts).
+  EXTENSION_SLOT_KEY,
+  // Both of them, when they belong to another machine's queue.
+  '_queuedElsewhere',
+  // A team save that waits here for review: queued when it is approved.
+  '_awaitsReview',
 ])
 
 /** `structured_data` with PLUR's own bookkeeping removed, or undefined if nothing else is in it. */

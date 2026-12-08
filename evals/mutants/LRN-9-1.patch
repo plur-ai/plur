@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/learn-async.ts b/packages/core/src/learn-async.ts
+index 594412da..f17b1abd 100644
+--- a/packages/core/src/learn-async.ts
++++ b/packages/core/src/learn-async.ts
+@@ -149,7 +149,7 @@ async function saveBesideLocked(
+       }
+     }
+   } else {
+-    engram = await deps.learn(statement, { ...context, commitment: 'draft' })
++    engram = await deps.learn(statement, context) // MUTANT: saved as an ordinary memory, not held back as a draft
+   }
+   let tensions: string[] | undefined
+   if (deps.openReview && engram.id !== locked.id) {

@@ -60,7 +60,7 @@ function writeStaleClaim(p: InstanceType<typeof Plur>): string {
   return body
 }
 
-describe('a claim that cannot be recorded is not a claim (B1)', () => {
+describe('a claim that cannot be recorded is not a claim', () => {
   it('takeover rename fails with EPERM: not claimed, the stale claim and no leftovers remain', () => {
     const a = new Plur({ path: dir })
     const stale = writeStaleClaim(a)

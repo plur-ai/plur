@@ -1,4 +1,3 @@
-import type { Engram } from './schemas/engram.js'
 import type { DedupDecision } from './types.js'
 
 /**
@@ -65,6 +64,8 @@ REASON: <one sentence explanation>`
 
 /**
  * Build a batch dedup prompt for multiple candidates at once (learnBatch).
+ *
+ * @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26.
  */
 export function buildBatchDedupPrompt(
   statements: string[],
@@ -118,6 +119,8 @@ export function parseDedupResponse(response: string): {
 
 /**
  * Parse a batch dedup response.
+ *
+ * @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26.
  */
 export function parseBatchDedupResponse(response: string, count: number): Array<{
   decision: DedupDecision

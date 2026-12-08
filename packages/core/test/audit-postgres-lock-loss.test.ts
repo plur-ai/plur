@@ -163,21 +163,17 @@ describe.skipIf(!url)('Postgres ownership and transaction interruption', () => {
     expect(count).toBe(1)
   }, 30000)
 
-  it('writes a learn\'s provenance record only after the commit, outside the write session', async () => {
+  it('tells an afterWrite extension about a learn only after the commit, outside the write session', async () => {
     const { a } = pair()
     const path = mkdtempSync(join(tmpdir(), 'plur-pg-provenance-')); roots.push(path)
-    writeFileSync(join(path, 'config.yaml'), 'provenance:\n  generate: always\n', 'utf8')
-    const plur = new Plur({ path, store: a, autoDiscover: false })
     let calls = 0
     let insideSession: boolean | undefined
-    const original = plur.writeProvenance.bind(plur)
-    ;(plur as any).writeProvenance = (...args: Parameters<typeof plur.writeProvenance>) => {
-      calls++
-      insideSession = (a as any).exclusiveSession.getStore() !== undefined
-      return original(...args)
-    }
+    const plur = new Plur({ path, store: a, autoDiscover: false, extensions: [{
+      apiVersion: 1, name: 'observer', version: '1.0.0',
+      hooks: { afterWrite() { calls++; insideSession = (a as any).exclusiveSession.getStore() !== undefined } },
+    }] })
     await plur.learn('Provenance is written after the transaction commits', { scope: 'global' })
-    await new Promise(r => setTimeout(r, 100))
+    await plur.extensionsSettled()
     expect(calls).toBe(1)
     expect(insideSession).toBe(false)
   }, 30000)

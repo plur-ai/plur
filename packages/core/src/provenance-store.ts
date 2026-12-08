@@ -8,6 +8,7 @@
  * Anchoring a record to Swarm or a blockchain is NOT part of this. That is a
  * separate step, and the Swarm provenance toolkit already covers it.
  */
+import { makeStoreDir, newFileMode } from './store-access.js'
 import * as fs from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 import { logger } from './logger.js'
@@ -82,7 +83,7 @@ export class FileProvenanceStore implements ProvenanceStore {
 
   async put(engramId: string, record: unknown): Promise<string> {
     const dir = this.dirFor(engramId)
-    fs.mkdirSync(dir, { recursive: true })
+    makeStoreDir(dir)
     const body = JSON.stringify(record, null, 2) + '\n'
 
     // Records are kept as a timestamped series, because a record made before an
@@ -98,7 +99,7 @@ export class FileProvenanceStore implements ProvenanceStore {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
     let path = join(dir, `${stamp}.jsonld`)
     for (let n = 2; fs.existsSync(path); n++) path = join(dir, `${stamp}-${n}.jsonld`)
-    fs.writeFileSync(path, body, 'utf8')
+    fs.writeFileSync(path, body, { encoding: 'utf8', mode: newFileMode(path) })
     return path
   }
 

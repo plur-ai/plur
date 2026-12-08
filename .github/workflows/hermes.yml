@@ -33,4 +33,20 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e packages/hermes pytest
+      # One Python version also runs the tests that need the real CLI, built
+      # from this checkout.
+      - if: matrix.python-version == '3.12'
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 9
+      - if: matrix.python-version == '3.12'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - if: matrix.python-version == '3.12'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter "@plur-ai/cli..." build
+          echo "PLUR_CLI=node $GITHUB_WORKSPACE/packages/cli/dist/index.js" >> "$GITHUB_ENV"
       - run: pytest packages/hermes -q

@@ -15,7 +15,7 @@ import { normalizeEngramInput } from './normalize-engram.js'
 import { duplicateEngramIds, resolveDuplicateIds, type IdRename } from './engrams.js'
 import {
   searchEngrams, ftsTokenize, engramSearchText, embeddingContentHash,
-  MIN_TOKEN_LENGTH, SEARCH_INDEX_VERSION, type CorpusStats,
+  isWholeWordOnly, MIN_TOKEN_LENGTH, SEARCH_INDEX_VERSION, type CorpusStats,
 } from './fts.js'
 import { logger } from './logger.js'
 import {
@@ -210,6 +210,8 @@ function assertPositiveInt(value: number, what: string): number {
   return value
 }
 
+let deprecationSaid = false
+
 export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
   /**
    * The store of record, not a copy of one. `requiresIndexSync()` reads this
@@ -278,6 +280,10 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
   constructor(opts: PostgresAdapterOptions) {
     if (!opts.connectionString) {
       throw new Error('[postgres] connectionString is required')
+    }
+    if (!deprecationSaid) {
+      deprecationSaid = true
+      logger.warning('[postgres] PostgresAdapter is deprecated and will be removed from @plur-ai/core in a later release. The store contract stays: pass your own store as `store`, checked with @plur-ai/core/testing.')
     }
     this.connectionString = opts.connectionString
     this.schema = assertIdentifier(opts.schema ?? DEFAULT_POSTGRES_SCHEMA, 'schema')
@@ -524,7 +530,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     // the failure it guards against is silent.
     await this.ddl(client, `ALTER TABLE "${this.schema}".engrams ADD COLUMN IF NOT EXISTS tokens_version INT`)
     // The hash of the text an engram's embedding SHOULD be computed from. Kept
-    // on the engram row and written by `deriveRow` on every write, so staleness
+    // on the engram row and written on every write, so staleness
     // is a comparison of two stored hashes. Hashing `search_text` instead would
     // not work: it is the TOKENIZED form, so a stop-word or short-token edit
     // would change the embedded text without changing the hash, and a row
@@ -990,6 +996,9 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
    * that arrives after the function ended — including while COMMIT is in
    * flight — is dropped with a warning even if the commit then succeeds.
    * Rolled-back operations never launch these callbacks.
+   *
+   * There are no savepoints: an error inside a protected operation aborts the
+   * whole of it, also when the caller catches that error.
    */
   afterCommit(callback: () => void): void {
     const session = this.exclusiveSession.getStore()
@@ -1060,6 +1069,11 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     return qt.replace(/[\\%_]/g, c => `\\${c}`)
   }
 
+  /** The LIKE pattern for `t.includes(qt)`. Nothing for a word that matches itself only: the token array answers for it. */
+  private static containsPattern(qt: string): string {
+    return isWholeWordOnly(qt) ? '' : `%${PostgresAdapter.escapeLike(qt)}%`
+  }
+
   /**
    * Re-derive `tokens` / `search_text` for rows written by an older tokenizer.
    * Needed because `append` and `updateMany` touch single rows, so without this an
@@ -1072,7 +1086,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     for (;;) {
       const { rows } = await pool.query(
         `SELECT data FROM "${this.schema}".engrams
-         WHERE tokens_version IS DISTINCT FROM $1 LIMIT $2`,
+         WHERE tokens_version IS DISTINCT FROM $1 AND ${olderIndex()} LIMIT $2`,
         [SEARCH_INDEX_VERSION, batchSize],
       )
       if (rows.length === 0) break
@@ -1083,10 +1097,10 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
              content_hash = t.content_hash
          FROM jsonb_to_recordset($1::jsonb)
            AS t(id text, tokens text[], search_text text, tokens_version int, content_hash text)
-         WHERE e.id = t.id`,
+         WHERE e.id = t.id AND ${olderIndex('e.')}`,
         [JSON.stringify(engrams.map((e: Engram) => {
           const r = toRow(e)
-          // content_hash too (D9): a search-text change alters the text the
+          // content_hash too: a search-text change alters the text the
           // embedding should be computed from, and the embedding backfill
           // compares this column against the vector's own hash. Left stale,
           // the old vector would keep matching it and never be rebuilt.
@@ -1125,13 +1139,16 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
    * are logged and the latch clears so a later query can retry.
    */
   private kickTokenBackfill(): void {
-    if (this.tokenBackfill) return
-    this.tokenBackfill = this.backfillTokens()
-      .then(() => { /* logged inside */ })
-      .catch(err => {
-        logger.warning(`[postgres] token backfill failed: ${(err as Error).message}`)
-      })
-      .finally(() => { this.tokenBackfill = null })
+    // Inside a protected operation the connection belongs to that operation.
+    this.afterCommit(() => {
+      if (this.tokenBackfill) return
+      this.tokenBackfill = this.backfillTokens()
+        .then(() => { /* logged inside */ })
+        .catch(err => {
+          logger.warning(`[postgres] token backfill failed: ${(err as Error).message}`)
+        })
+        .finally(() => { this.tokenBackfill = null })
+    })
   }
 
   /**
@@ -1176,7 +1193,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
    */
   private static reversePrefixes(qt: string): string[] {
     const out: string[] = []
-    for (let n = MIN_TOKEN_LENGTH; n <= qt.length; n++) out.push(qt.slice(0, n))
+    for (let n = MIN_TOKEN_LENGTH; n <= qt.length; n++) if (n === qt.length || !isWholeWordOnly(qt.slice(0, n))) out.push(qt.slice(0, n))
     return out
   }
 
@@ -1245,7 +1262,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     const df = new Map<string, number>()
     for (const qt of queryTokens) {
       const p = [...params]
-      p.push(`%${PostgresAdapter.escapeLike(qt)}%`)
+      p.push(PostgresAdapter.containsPattern(qt))
       const likeIdx = p.length
       p.push(PostgresAdapter.reversePrefixes(qt))
       const prefixIdx = p.length
@@ -1324,7 +1341,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     const scopeClause = where.replace(/^WHERE /, ' AND ')
     const perToken: string[] = []
     for (const qt of queryTokens) {
-      params.push(`%${PostgresAdapter.escapeLike(qt)}%`)
+      params.push(PostgresAdapter.containsPattern(qt))
       const likeIdx = params.length
       params.push(PostgresAdapter.reversePrefixes(qt))
       const prefixIdx = params.length
@@ -1367,7 +1384,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
   async searchVector(
     query: Float32Array,
     limit: number,
-    opts?: ScopeRestriction & Pick<StorageFilter, 'scope' | 'visibilityGrants' | 'domain'>,
+    opts?: ScopeRestriction & Pick<StorageFilter, 'scope' | 'visibilityGrants' | 'domain' | 'reader'>,
   ): Promise<VectorSearchHit[]> {
     const pool = await this.getPool()
     const t = this.activeVecType
@@ -1382,6 +1399,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
       scope: opts?.scope,
       visibilityGrants: opts?.visibilityGrants,
       domain: opts?.domain,
+      reader: opts?.reader,
     })
     const vecIdx = params.length + 1
     const limitIdx = params.length + 2
@@ -1436,7 +1454,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
          SET embedding = EXCLUDED.embedding, content_hash = EXCLUDED.content_hash`,
       [engramId, vectorLiteral(vector), contentHash ?? null],
     )
-    // Backfill the ENGRAM row's hash only if NULL: `deriveRow` owns it on real writes,
+    // Backfill the ENGRAM row's hash only if NULL: a real write sets it,
     // and overwriting would hide an edit.
     // Two separate statements, NOT one transaction: locking both tables deadlocks (40P01)
     // against the background auto-embed pass. A partial application self-heals — the
@@ -1461,7 +1479,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     assertPositiveInt(limit, 'limit')
     const pool = await this.getPool()
     // Two STORED hashes, both written in JS by `embeddingContentHash` — the
-    // engram row's by `deriveRow` on every write, the embedding row's by the
+    // engram row's on every write, the embedding row's by the
     // pass that embedded it. (Hashing the tokenized `search_text` instead
     // would miss stop-word-only edits such as "use X" -> "do not use X".)
     //
@@ -1529,7 +1547,10 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
       const Pool = pg.Pool ?? pg.default?.Pool
       this.pool = new Pool({ connectionString: this.connectionString, max: 1 })
     }
-    await this.pool.query(`DROP SCHEMA IF EXISTS "${this.schema}" CASCADE`)
+    const drop = () => this.pool!.query(`DROP SCHEMA IF EXISTS "${this.schema}" CASCADE`)
+    // A query another connection is still finishing can deadlock with the drop
+    // (40P01). Postgres ends one of the two, so a second try goes through.
+    await drop().catch((err: { code?: string }) => { if (err?.code !== '40P01') throw err; return drop() })
     this.initPromise = null
   }
 }
@@ -1590,9 +1611,25 @@ export function buildFilterClause(filter: StorageFilter): { where: string; param
     // Same reason as scope: an unescaped `{ domain: '%' }` matches every domain.
     params.push(escapeLikePattern(filter.domain))
   }
+  if (filter.reader) {
+    // The serving rule's reader gate (serve-rule.ts), in SQL. `data` is the row as stored.
+    conditions.push(
+      `(data->'readers' IS NULL OR data->'readers'->>'mode' = 'scope'`
+      + ` OR (data->'readers'->>'mode' = 'author' AND data->'attribution'->>'asserted_by' = $${i}::text)`
+      + ` OR (data->'readers'->>'mode' = 'named' AND (data->'readers'->'principals' @> to_jsonb($${i++}::text) OR data->'readers'->'roles' ?| $${i++}::text[])))`)
+    params.push(filter.reader.principal, filter.reader.roles)
+  }
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
   return { where, params }
 }
+
+/**
+ * Rows an older version derived for search. A newer version's rows are left
+ * as they are: two versions that each took the other's rows for stale would
+ * rewrite them back and forth. The stale check still sees both, and scores
+ * in core meanwhile.
+ */
+const olderIndex = (col = ''): string => `(${col}tokens_version IS NULL OR ${col}tokens_version < ${SEARCH_INDEX_VERSION})`
 
 /**
  * Turn a stored row into an `Engram` via `EngramSchemaPassthrough.safeParse`, so rows
@@ -1635,7 +1672,7 @@ function toRow(e: Engram): Record<string, unknown> {
     // writer for the same reason `content_hash` is: the row records what was
     // actually done to it, so a later reader can tell whether it still agrees
     // with the tokenizer now in force instead of assuming it must.
-    // Tokenizer AND search-text composition (D9), see SEARCH_INDEX_VERSION.
+    // Tokenizer AND search-text composition, see SEARCH_INDEX_VERSION.
     tokens_version: SEARCH_INDEX_VERSION,
     // Derived once, on write, from the RAW search text — the same string the
     // embedder is given. This is the authority the embedding table is compared

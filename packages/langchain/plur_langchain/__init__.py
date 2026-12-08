@@ -1,22 +1,26 @@
-"""plur-langchain — LangChain memory adapter for PLUR.
+"""plur-langchain — PLUR memory for LangChain 1.x.
 
-Drop-in persistent memory for LangChain agents and chains.
-PLUR is semantic memory, not a transcript buffer: on each turn it injects
-the engrams most relevant to the user's current task, and scans the AI
-response for self-correction patterns to persist as new engrams.
-
-    # Legacy ConversationChain
-    from plur_langchain import PlurMemory
-    memory = PlurMemory()
-
-    # Modern LCEL / RunnableWithMessageHistory
-    from plur_langchain import PlurChatMessageHistory
-    history = PlurChatMessageHistory(session_id="my-session")
+- ``PlurMiddleware``: loads memories before each model call of an agent.
+- ``create_plur_tools``: recall, learn and feedback as tools.
+- ``PlurStore``: a LangGraph ``BaseStore``.
+- ``PlurRetriever``: memories as documents.
+- ``PlurChatMessageHistory``: for ``RunnableWithMessageHistory``.
 """
 from __future__ import annotations
 
 from .chat_history import PlurChatMessageHistory
-from .memory import PlurMemory
+from .middleware import PlurMiddleware
+from .retriever import PlurRetriever
+from .store import PlurStore, PlurStoreError
+from .tools import create_plur_tools
 
-__version__ = "0.10.0"
-__all__ = ["PlurMemory", "PlurChatMessageHistory", "__version__"]
+__version__ = "0.25.0"
+__all__ = [
+    "PlurChatMessageHistory",
+    "PlurMiddleware",
+    "PlurRetriever",
+    "PlurStore",
+    "PlurStoreError",
+    "create_plur_tools",
+    "__version__",
+]

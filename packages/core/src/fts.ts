@@ -5,18 +5,18 @@ const STOP_WORDS = new Set([
   'the', 'and', 'for', 'that', 'this', 'with', 'from', 'are', 'was',
   'were', 'been', 'have', 'has', 'not', 'but', 'its', 'you', 'your',
   'can', 'will', 'should', 'would', 'could', 'may', 'might',
+  'am', 'an', 'as', 'at', 'be', 'by', 'do', 'he', 'if', 'in', 'is', 'it', 'me', 'my', 'of', 'on', 'or', 'so', 'to', 'up', 'us', 'we',
 ])
 
 /**
  * Shortest token `ftsTokenize` can emit.
  *
- * NOT the same number as the word-path length filter below: the whitespace
- * path discards anything under three characters (two for dense scripts), while
- * the space-less bigram path emits tokens of exactly two.
+ * Both paths emit it: two-letter words, and character pairs of scripts written
+ * without spaces.
  *
  * Anything reasoning about the shortest STORED token (e.g.
  * `PostgresAdapter.reversePrefixes`) must read this constant rather than
- * restate the word-path floor.
+ * restate the floor.
  */
 export const MIN_TOKEN_LENGTH = 2
 
@@ -28,18 +28,18 @@ export const MIN_TOKEN_LENGTH = 2
  * mismatch fails silently (rows never match), so such stores reindex when
  * this changes.
  */
-export const TOKENIZER_VERSION = 4
+export const TOKENIZER_VERSION = 5
 
 /**
- * Version of what {@link engramSearchText} composes from an engram (overhaul
- * D9). Bump on ANY change to which fields feed the search text, or in what
+ * Version of what {@link engramSearchText} composes from an engram.
+ * Bump on ANY change to which fields feed the search text, or in what
  * form: the stored tokens (Postgres) and the embedded text were derived from
  * the old composition and stop agreeing with the new one.
  *
  * History:
  *   1 — statement, domain, tags, entities, temporal, rationale, source,
  *       dual-coding cues, knowledge-anchor snippets.
- *   2 — 2026-11-10 (W10). Adds `structured_data.body`, the structured form a
+ *   2 — 2026-11-10. Adds `structured_data.body`, the structured form a
  *       capture writes (when to apply, what to do, why, pitfalls, anchors).
  */
 export const SEARCH_TEXT_VERSION = 2
@@ -54,8 +54,8 @@ export const SEARCH_TEXT_VERSION = 2
  * the file cache's per-entry hash), so a changed text re-embeds only the rows
  * whose text changed, once.
  *
- * Encoded so the tokenizer part stays readable: v4 tokenizer + search text v2
- * = 4002. Never equal to a bare tokenizer version, which is what rows written
+ * Encoded so the tokenizer part stays readable: v5 tokenizer + search text v2
+ * = 5002. Never equal to a bare tokenizer version, which is what rows written
  * before this stamp existed carry.
  */
 export const SEARCH_INDEX_VERSION = TOKENIZER_VERSION * 1000 + SEARCH_TEXT_VERSION
@@ -81,10 +81,12 @@ const SPACELESS_RUN = /[\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\
  */
 export const MAX_SPACELESS_RUN_CHARS = 512
 
-const DENSE_SCRIPT = /[\p{Script_Extensions=Hangul}\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}]/u
+/** Scripts where two characters are a piece of a longer run or stem, and match inside it. */
+const SHORT_WORD_SCRIPT = /[\p{Script_Extensions=Hangul}\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script_Extensions=Thai}\p{Script_Extensions=Khmer}\p{Script_Extensions=Lao}\p{Script_Extensions=Myanmar}]/u
 
 export function ftsTokenize(text: string): string[] {
-  const lower = text.toLowerCase()
+  // Composed first: an accent typed as its own character is the same word.
+  const lower = text.normalize('NFC').toLowerCase()
 
   // PART 1 — the character class must keep MARKS, not just letters and digits.
   //
@@ -104,17 +106,14 @@ export function ftsTokenize(text: string): string[] {
 
   const tokens = wordSource
     .split(/\s+/)
-    // PART 3 — the length floor is Latin-centric.
+    // PART 3 — the length floor. Two-letter words are ordinary in every
+    // script (je, بن, 도커, Go); the English ones that say nothing are stop
+    // words, and `isWholeWordOnly` keeps the rest from matching inside others.
     //
-    // `length > 2` would kill two-character words, which are ordinary in
-    // dense scripts (도커, "docker"). Relaxed to two for those scripts only, so
-    // English stop-noise ("a", "of") is still filtered.
-    //
-    // Deliberately NOT relaxed to one (a lone 猫 is not indexed):
-    // MIN_TOKEN_LENGTH = 2 is load-bearing — `PostgresAdapter.reversePrefixes`
-    // reads it, and emitting length-1 tokens would change the pushdown's
-    // contract. A single character also cannot be bigram-indexed.
-    .filter(w => w.length > 2 || (w.length === 2 && DENSE_SCRIPT.test(w)))
+    // Deliberately NOT relaxed to one (a lone 猫 is not indexed): a single
+    // character cannot be bigram-indexed, and `PostgresAdapter.reversePrefixes`
+    // reads MIN_TOKEN_LENGTH.
+    .filter(w => w.length >= MIN_TOKEN_LENGTH)
     .filter(w => !STOP_WORDS.has(w))
 
   // Space-less scripts, indexed as character bigrams.
@@ -156,7 +155,7 @@ export interface SearchTextFields {
   source?: string | null
   dual_coding?: Engram['dual_coding']
   knowledge_anchors?: Engram['knowledge_anchors']
-  /** Only `body` is read (W10). */
+  /** Only `body` is read. */
   structured_data?: { body?: unknown } | Record<string, unknown> | null
 }
 
@@ -254,10 +253,10 @@ export function engramSearchText(engram: Engram): string {
       if (a.snippet) parts.push(a.snippet)
     }
   }
-  // Structured body (W10, search-text v2): the structured form a capture
+  // Structured body (search-text v2): the structured form a capture
   // writes — when to apply, what to do, why, pitfalls, anchors. It is the
   // situation text a future task will contain, which a one-line statement
-  // usually lacks (C3, 2026-11-09: +7 points top-10 recall). Strings only;
+  // usually lacks (2026-11-09: +7 points top-10 recall). Strings only;
   // the rest of `structured_data` is bookkeeping or labels, not prose.
   const body = (engram.structured_data as { body?: unknown } | undefined)?.body
   if (typeof body === 'string' && body.trim()) parts.push(body)
@@ -313,6 +312,15 @@ export interface CorpusStats {
 }
 
 /**
+ * A two-letter word of a script that writes whole words with letters and
+ * spaces (je, go, بن). It matches itself only: inside longer words it is
+ * everywhere.
+ */
+export function isWholeWordOnly(token: string): boolean {
+  return token.length === 2 && !SHORT_WORD_SCRIPT.test(token)
+}
+
+/**
  * True when a document term matches a query term under BM25's matching rule.
  * The single definition shared by `ftsScore`, `computeIdf` and
  * {@link CorpusStats} stores: `df` and `tf` counted under different rules is
@@ -320,6 +328,7 @@ export interface CorpusStats {
  * reverse is prefix-only (`deploy` matches `deploying`, `yin` does not).
  */
 export function termMatches(t: string, qt: string): boolean {
+  if ((t.length === 2 || qt.length === 2) && (isWholeWordOnly(t) || isWholeWordOnly(qt))) return t === qt
   return t.includes(qt) || qt.startsWith(t)
 }
 
@@ -528,4 +537,20 @@ export function searchEngramsScored(
   return scored
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
+}
+
+/** How much two texts say the same, by shared words: 1 the same words, 0 none in common (shared / all distinct words). */
+export function lexicalSimilarity(a: string, b: string): number {
+  const x = new Set(ftsTokenize(a)), y = new Set(ftsTokenize(b))
+  const shared = [...x].filter(w => y.has(w)).length
+  return x.size + y.size > 0 ? shared / (x.size + y.size - shared) : 0
+}
+
+/** Below this, shared words say little about a duplicate. */
+const LEXICAL_REPORT_FLOOR = 0.3
+
+/** The three closest of `rows` by {@link lexicalSimilarity}, with their text; none that shares little. */
+export function closestByWords<T extends { id: string; statement: string }>(statement: string, rows: readonly T[]): Array<{ id: string; score: number; statement: string }> {
+  return rows.map(r => ({ id: r.id, score: lexicalSimilarity(statement, r.statement), statement: r.statement.length > 240 ? `${r.statement.slice(0, 240)}…` : r.statement }))
+    .filter(r => r.score >= LEXICAL_REPORT_FLOOR).sort((a, b) => b.score - a.score).slice(0, 3)
 }

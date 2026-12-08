@@ -24,6 +24,9 @@ function fresh(): string {
   dirs.push(d)
   return d
 }
+function fs_writeStore(root: string): void {
+  writeFileSync(join(root, 'engrams.yaml'), 'engrams: []\n')
+}
 function monthFiles(root: string): string[] {
   return readdirSync(join(root, 'history')).filter(f => f.endsWith('.jsonl')).sort().map(f => join(root, 'history', f))
 }
@@ -127,11 +130,20 @@ describe('an event from an older PLUR (no hash) between chained events', () => {
     appendFileSync(file, JSON.stringify(ev('ENG-OLD', '2026-10-01T00:00:01.000Z')) + '\n')
     clearChainHeadMemCache()
     appendHistory(root, ev('ENG-B', '2026-10-01T00:00:02.000Z'))
+    // The links hold: no mismatch, no gap, no fork. The unhashed event itself is
+    // reported, once, because the log cannot tell an older PLUR from an edit.
     const out = verifyChain(root)
-    expect(out.status, JSON.stringify(out)).toBe('verified')
-    if (out.status !== 'verified') return
+    expect(out.status, JSON.stringify(out)).toBe('broken')
+    if (out.status !== 'broken') return
+    expect(out.result.breaks.map(b => b.reason)).toEqual(['unchained_after_chain'])
     expect(out.result.unprotected_legacy?.count).toBe(1)
     expect(out.result.forks).toHaveLength(0)
+
+    // The owner accepts it; an ordinary use of the store then verifies again.
+    fs_writeStore(root)
+    emitCheckpoint(root, join(root, 'engrams.yaml'), 'cli', undefined, undefined, undefined, { acceptUnchained: true })
+    appendHistory(root, ev('ENG-C', '2026-10-01T00:00:03.000Z'))
+    expect(verifyChain(root).status).toBe('verified')
   })
 })
 

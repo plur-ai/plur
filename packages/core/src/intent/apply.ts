@@ -13,7 +13,7 @@ import { isEntityDomain } from './route.js'
 const RECENCY_HALF_LIFE_DAYS = 30
 
 /** Returns a value in [0, 1] — 1 if engram updated today, falling off to 0 over months. */
-function recencyScore(engram: Engram): number {
+function recencyScore(engram: Engram, nowMs: number): number {
   const last = engram.activation?.last_accessed
   if (!last) return 0
   const learned = engram.temporal?.learned_at ?? last
@@ -21,7 +21,7 @@ function recencyScore(engram: Engram): number {
   const ts = (learned > last) ? learned : last
   const parsed = Date.parse(ts)
   if (Number.isNaN(parsed)) return 0
-  const days = (Date.now() - parsed) / (1000 * 60 * 60 * 24)
+  const days = (nowMs - parsed) / (1000 * 60 * 60 * 24)
   if (days <= 0) return 1
   return Math.exp(-days / RECENCY_HALF_LIFE_DAYS)
 }
@@ -35,12 +35,15 @@ function hasEpisodeAnchor(engram: Engram): boolean {
  *
  * If the profile is the neutral baseline (all multipliers = 1.0), returns
  * the input unchanged — zero overhead on the general intent.
+ * `now` is the instant recency is measured to; the present moment when absent.
  */
 export function applyIntentRouting(
   candidates: Engram[],
   profile: IntentRoutingProfile,
+  now?: Date,
 ): Engram[] {
   if (candidates.length === 0) return candidates
+  const nowMs = now ? now.getTime() : Date.now()
 
   // Neutral fast-path: skip work when nothing would change.
   const isNeutral =
@@ -62,7 +65,7 @@ export function applyIntentRouting(
 
     // Recency component (multiplier — bigger = recent wins more).
     if (profile.recencyBoost !== 1.0) {
-      const r = recencyScore(engram)
+      const r = recencyScore(engram, nowMs)
       // The boost is additive in r * (multiplier - 1) so old engrams are not penalized.
       score += r * (profile.recencyBoost - 1.0) * base
     }

@@ -35,7 +35,7 @@ const DIRECT_CALLS: Array<[string, Record<string, unknown>]> = [
   ['plur_learn', { statement: 'kiwi-new local learning', scope: 'global' }],
   ['plur_learn', { statement: 'kiwi-new team learning', scope: TEAM_SCOPE }],
   ['plur_recall', { query: 'kiwi deploy target', scope: PROJECT }],
-  ['plur_recall_hybrid', { query: 'kiwi deploy target', scope: PROJECT }],
+  ['plur_recall', { query: 'kiwi deploy target', scope: PROJECT, mode: 'keyword' }],
   ['plur_inject', { task: 'kiwi deploy target team builds', scope: PROJECT }],
   ['plur_inject_hybrid', { task: 'kiwi deploy target team builds', scope: PROJECT }],
   ['plur_session_start', { task: 'kiwi deploy target team builds' }],

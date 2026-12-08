@@ -24,6 +24,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows } from './queued-rows.js'
 
 const REMOTE = 'https://plur.example.com/sse'
 const SCOPE = 'group:acme/team'
@@ -88,10 +89,7 @@ describe('formal WritePath — outbox delivery races (candidate 1)', () => {
   })
 
   const rowOf = (id: string): any => {
-    const p = join(dir, 'engrams.yaml')
-    if (!existsSync(p)) return undefined
-    const doc = yaml.load(readFileSync(p, 'utf8')) as { engrams?: any[] } | null
-    return (doc?.engrams ?? []).find(e => e.id === id)
+    return storeRows(dir).find(e => e.id === id)
   }
 
   /** Learn while the store is down, so the engram sits queued with attempt_count 1. */
@@ -141,7 +139,7 @@ describe('formal WritePath — outbox delivery races (candidate 1)', () => {
       .toContain(e.id)
   })
 
-  it('B2: a forget() landing while learn()\'s own push is in flight is not erased (#766)', async () => {
+  it('a forget() landing while learn()\'s own push is in flight is not erased (#766)', async () => {
     const plur = new Plur({ path: dir })
     remote.setMode('gate')
     const e = await plur.learn('a team fact forgotten before its first push lands', { scope: SCOPE, type: 'behavioral' })

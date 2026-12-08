@@ -5,7 +5,7 @@
  *   plur verify                Human-readable report
  *   plur verify --signatures   Also verify Ed25519 signatures on checkpoints
  *   plur verify --json         Full structured result
- *   plur verify --manifest <file|swarm reference> [--notary <0x address>] [--gateway <url>] [--trust-gateway-notary]
+ *   plur verify --manifest <file|swarm reference> [--notary <0x address>] [--gateway <url>] [--trust-gateway-notary] [--allow-missing]
  *                              Re-hash each listed engram: MATCH / CHANGED / NOT AVAILABLE.
  */
 import { join } from 'path'
@@ -67,6 +67,13 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     outputText(`  store changed since the newest checkpoint (${changed.month} #${changed.index}); ${changed.events_since} recorded change(s) explain it. Run \`plur checkpoint\` to attest the current state.`)
   }
 
+  for (const x of r.removals) {
+    outputText('')
+    outputText(`  removed on purpose (${x.month} #${x.index}, ${x.at}, by ${x.by ?? 'unknown'}): ${x.kind === 'compacted'
+      ? `${x.engram_ids.length} forgotten memor${x.engram_ids.length === 1 ? 'y' : 'ies'} deleted` : `conflict links of ${x.engram_ids.length} memor${x.engram_ids.length === 1 ? 'y' : 'ies'} cleared`}`)
+    outputText(`    ${x.engram_ids.slice(0, 10).join(', ')}${x.engram_ids.length > 10 ? `, … (${x.engram_ids.length}; all with --json)` : ''}`)
+  }
+
   if (r.torn_tail) {
     outputText('')
     outputText(`  in-flight write: ${r.torn_tail.month} line ${r.torn_tail.line} is incomplete.`)
@@ -78,10 +85,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const { from, to, count } = r.unprotected_legacy
     outputText('')
     outputText(`  unprotected legacy range: events ${from}–${to} (${count})`)
-    outputText('  Written by a build that did not chain. They carry no hash and no prev,')
-    outputText('  so nothing here certifies them — that is expected, not a fault. They')
-    outputText('  need not be contiguous: a chained build followed by any non-chaining')
-    outputText('  path interleaves them, which is the ordinary rollout shape.')
+    outputText('  These carry no hash and no prev, so nothing here certifies them.')
+    outputText('  Before the first chained event they are this store\'s history from')
+    outputText('  before PLUR chained it. After it, see the break below, if any.')
   }
 
   for (const b of r.breaks) {
@@ -89,6 +95,13 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     outputText(`  BREAK ${b.reason} at ${b.month} #${b.index} (${b.event_id})`)
     if (b.expected !== null) outputText(`    expected: ${b.expected}`)
     if (b.actual !== null)   outputText(`    actual  : ${b.actual}`)
+    if (b.reason === 'unchained_after_chain') {
+      outputText('    PLUR writes a hash on every event. These have none although the chain')
+      outputText('    had begun. Either an older PLUR wrote to this store, or someone edited')
+      outputText('    the history and removed the hashes. The log cannot say which.')
+      outputText('    If an older PLUR did it: upgrade it, then accept these events with')
+      outputText('    `plur checkpoint --accept-unchained`.')
+    }
     if (b.reason === 'checkpoint_head_missing') {
       outputText('    A checkpoint pinned a chain head this log no longer contains,')
       outputText('    which means events below it were rewritten wholesale.')

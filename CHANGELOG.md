@@ -1,5 +1,328 @@
 # Changelog
 
+## 0.25.0
+
+Memory that fits the way you work.
+
+- Extensions: plug in your own workflows
+- Hooks on every save & search
+- 10x smaller install
+- Soon: lower AI bills, tamper alerts
+
+Each entry below is short. The details are in
+[the full notes](docs/release-notes/0.25.0.md).
+
+### When you upgrade
+
+Do these once:
+
+1. **Switch to the one package, `@plur-ai/plur`.**
+   `npm rm -g @plur-ai/cli @plur-ai/mcp && npm i -g @plur-ai/plur@latest && plur init`.
+   Remove the old two first: npm lets only one package own the `plur` command.
+   They still work in this release (#1194, #1819).
+2. **Run `plur init`,** also if you do not switch packages. If you use PLUR only
+   through OpenClaw, opencode or DeepSeek Harness, run `npx @plur-ai/plur init`.
+   It installs the embedding library. Until then PLUR searches by keyword only.
+
+Do these if they apply to you:
+
+- **You sync your store with git:** read "Check this if you use git sync" below.
+- **You sync with a shared repository** (`remote_type: shared`): earlier versions
+  also sent your session summaries. Take yours out with `plur sync --remove-notes`;
+  they stay on your machine. Earlier commits in the repository keep them.
+- **A script or CI job uses `plur` or the Python SDK:** turn its folder on with
+  `plur folders set <folder> --on`. In a folder nobody decided about, scripts and
+  agents now get the folder question instead of memory.
+- **A script passes flags to `plur`:** an unknown flag, or one without its value,
+  now ends with exit code 1 (#998).
+- **A script runs `plur remote --url`:** it needs a terminal or the folder
+  question's `--nonce`. For unattended setup, write the entries in `config.yaml`
+  and `folders.yaml` (#1432).
+- **Team saves were waiting when you upgraded:** they are held, because older
+  versions marked every memory `private`. Send them with
+  `plur outbox --flush --include-private`. `plur upload` and `plur rescope` take
+  `--include-private` too.
+- **A team server's url starts with `http://`** and is not on this machine: change
+  it to `https://` in `config.yaml`. Until then it is not contacted.
+- **You use `provenance.generate: always`:** records now come from an extension.
+  It is called plur-provenance and is not out yet. Until then no record is written
+  per save; keep the setting, and write one with `plur provenance <id> --write`.
+- **You call `plur_recall_hybrid`:** it is gone. Use `plur_recall`, with the same
+  arguments (#1891). `plur_inject_hybrid` goes in 0.26.
+- **You use `PlurMemory` from `plur-langchain`:** it is gone. Use `PlurMiddleware`
+  or `PlurChatMessageHistory` (#1782).
+- **Antigravity:** run `plur init --project` once in each project (#1501).
+- **Several clients share one Postgres store:** upgrade all of them (#1936).
+- **You have your own store or code on `@plur-ai/core`:** see "For developers".
+
+Good to know:
+
+- PLUR needs Node.js 22.13 or later; extensions need 22.15.
+- A statement may be at most 4,096 bytes. Longer memories you already have still
+  load; only changing their text is held to the limit.
+- Stores migrate by themselves when the MCP server starts, after a backup.
+  `plur migrate` does it by hand and also covers project stores in git folders
+  (#1170, #1171).
+- Empty hidden `.*.lockdb` files appear next to the store files. Leave them there.
+- If you go back to 0.24, team saves waiting in `outbox.yaml` are kept, but not
+  sent until you upgrade again.
+- **Another account or a container reads your store:** the store's folder is
+  closed to others at the next save. To keep sharing it, make it writable for
+  their group first (`chmod g+ws`).
+
+### Check this if you use git sync
+
+**In 0.22.0 to 0.24.1, `plur sync` could empty a store larger than 1 MB.** It
+happened when two machines had both saved memories before syncing.
+
+- **Were you hit?** `plur status` shows far fewer memories than you had.
+- **To recover:** the earlier versions are in `backups/` on each machine
+  (`plur restore`) and in the store's git history.
+- **Now:** a file git cannot read stops the sync. A sync that would remove more
+  than a tenth of your memories, with no record that they were forgotten, is
+  refused on both machines. Small removals add up over syncs.
+  `PLUR_SYNC_ACCEPT_REMOVALS=1` accepts it once.
+- **Git no longer changes your store files.** PLUR merges memory by memory,
+  pushes, and then replaces each file in one step. A sync stopped by Ctrl-C or a
+  crash leaves whole files, and the next one finishes it.
+- **A store that 0.24 left in the middle of a sync** keeps everything saved since.
+- **Sync uses only the git repository in the store folder**, also when it runs from
+  a git hook or the folder above is under git.
+- **A memory waiting for a team server is not a lost one.** Your other machines
+  keep their copy until the server has it.
+- **An edit that loses is kept.** When two machines changed the same text, or
+  memories went with no record of a forget, sync names them and keeps the other
+  text in `backups/`. The same when both changed a pack.
+- **An unreadable store on the remote is refused**, not taken over. A remote that
+  cannot be reached is reported, not called "in sync".
+
+### New
+
+- **Name who may read a memory:** `plur learn --readers`. On your machine this is
+  a filter, not a lock: whoever can open the files can read them. Such a memory is
+  not sent to a server, a shared repository or a pack (#2020).
+- **An agent is not given another agent's own memories** once a request names an
+  agent. `shared_agents` in `config.yaml` opens one agent's memories to all.
+- **Forget a value, not only a memory:** `plur forget --matching "555-0123"` lists
+  every memory that carries it. Once you confirm, saves that contain it are
+  refused; that list holds a fingerprint, not the value. The forgotten memory's
+  text stays in your store file and backups, like after any forget, and is not
+  given to your agent. Erasing it there is planned for 0.26 (#2021, #1919).
+- **A new machine can join your store:** `plur sync --join <remote>` (#1793).
+- **`plur uninstall`** takes PLUR out of every editor. Your memories stay, unless
+  you add `--purge-data`.
+- **LangChain 1.x, for Python and JavaScript:** `plur-langchain` and the new
+  `@plur-ai/langchain` bring agent middleware, a LangGraph store, a retriever and
+  tools (#1782).
+- **Extensions (experimental)** can review saves, shape searches, run jobs and
+  propose memories. You approve each one, and what it saves is a draft until you
+  release it. An approved extension is a program that runs as you.
+  See [using extensions](docs/extensions.md),
+  [writing one](docs/writing-extensions.md) and
+  [permissions](docs/extensions-permissions.md) (#112, #443).
+- **Facts about you from a conversation,** if you set `user_facts: true` (#2022).
+- **`plur recall --tags a,b`** finds only memories with one of the tags.
+- **Stop recording tool calls** with `observations: { capture: false }` (#1930).
+- **`grant: false` on a store** keeps its memories out of other scopes (#1885).
+
+### Changed: what your agent is given
+
+- **A replaced memory is no longer returned.** Add `--include-replaced` to see
+  it (#203).
+- **Between two memories that contradict each other, your agent gets one,** once
+  the contradiction is confirmed. `plur tensions` shows both.
+- **A pin loads only where it belongs:** your general pins, and those of the
+  session's scope, the scopes above and within it, and its own agent or person.
+  Others are given when they match the task (#1933).
+- **Search finds short words (`Go`, `je`) and accented words** however they were
+  typed (#995).
+- **Ratings order results in every search,** and one thumbs-down moves a result
+  less far. Ratings PLUR works out by itself only nudge the order
+  (#1958, #1938, #1363, #1421).
+- **Results say when a memory is waiting for review, replaced,** or from a team
+  server or a pack.
+
+### Changed: folders and owner-only commands
+
+- **Where memory is off, the `plur` command does nothing either.** Settings
+  commands such as `status`, `doctor` and `folders` keep working.
+- **An `ask` you recorded for a folder holds**, also when the repository has a
+  `.plur.yaml` or an MCP configuration naming PLUR.
+- **A session that ended without wrap-up in a folder that is now off or
+  undecided** is no longer saved by the next session elsewhere.
+- **A `folders.yaml` that cannot be read pauses memory everywhere.** The message
+  names the line and `plur folders repair`.
+- **A relative path in `folders.yaml` grants nothing.** A relative `off` still
+  keeps memory off (#1376).
+- **One owner check** for pins under `pinning.agents: request` or `deny`,
+  `plur folders set` and `rm`, `plur trust` and `plur remote --url`. Input and
+  output must both be a terminal, outside an agent session. It stops accidents; it
+  is not a security boundary (#1932).
+- **A memory you locked changes only when you confirm it** at your terminal.
+- **`plur ui` asks for a token** when it can be reached from the network (#1016).
+- **OpenClaw's `/learn` and `/sync-status` are for the owner only** (#1874).
+
+### Changed: team servers, sharing and packs
+
+- **A memory you marked private keeps its scope.** Repeating it in other
+  projects no longer makes it global; nor does it for a draft. Saying "private"
+  about a memory that is already saved in that scope marks it.
+- **`plur_extract_meta` leaves out memories that are private, drafts, for named
+  readers or in scope `local`.** That includes memories older versions stored as
+  private by default. A result built from one scope stays in that scope.
+- **A search that names a personal scope stays off team servers**, also with
+  `dial: always`. Without a scope, `always` works as before.
+- **A library save with an unknown `visibility` is refused.** It used to be
+  accepted and was gone at the next load.
+- **A memory marked private stays on this machine,** on every way out, also when
+  you mark it while it is being sent.
+- **Waiting team saves belong to the machine that made them.** They are in
+  `outbox.yaml` and are not synced.
+- **A server's pins, locks and "replaces" links have no effect on your own
+  memories.**
+- **Which repositories a server may take saves from is fixed when you sign in.**
+  `plur scopes accept` accepts later additions (#1940).
+- **A company server gets nothing from a repository it does not list** (#1716).
+- **A redirect from a server is reported, not followed.**
+- **A shared sync repository does not get your local git history**, only what may
+  be shared now.
+- **Session summaries no longer go to a shared sync repository.** Only a note that
+  names memories the repository has, and no others, still does, such as a failure
+  report. A personal repository gets them all. Summaries already in a shared one
+  stay until their author removes them.
+- **A pack goes to a shared sync repository only if all its memories may:** each is
+  marked `public` or `template`, and none is local, personal, a draft or for named
+  readers. Sync names packs already there that break this.
+- **A shared repository cannot replace a memory that is only on your machine.**
+  Links and contradictions that arrive from it apply to memories in it.
+- **Only the author takes a memory out of a shared repository** by marking it
+  private, a draft or for named readers, or by moving it to a
+  server. Forgetting still takes it out for everyone.
+- **A forgotten memory's text** is no longer returned by any read, and leaves more
+  of PLUR's files. Commits already in your git repository keep it (#1942).
+- **A password or host name on its own line** in a memory's rationale is noticed too,
+  and keeps the memory off team servers and shared repositories.
+- **A pack export holds your own memories only.** It leaves out installed packs, the
+  scope `local`, and a team server's memories unless you name that scope. Before,
+  public ones among them were exported too: check packs you have shared.
+- **A pack without an integrity file is refused;** `--force` installs it. Installs
+  and listings say that packs are not signed, and no pack memory arrives pinned or
+  locked (#993, #996).
+- **`plur restore` keeps forgotten memories forgotten** unless you say otherwise. A
+  script passes `--keep-forgotten`.
+
+### Changed: installing
+
+- **A global install went from 1.6 GB to about 80 MB,** plus about 85 MB for the
+  embedding library in `~/.plur/embedder`. Semantic search works on Intel Macs
+  again (#1227).
+- **`plur init` writes nothing into your repository** unless you pass `--project`,
+  and sets up only the editors you have (#1501, #1796).
+- **`plur import` reads `--file`.** `--path` is the store, as everywhere else
+  (#1929).
+- **`engram_count` counts the memories on this machine;** rows from team servers
+  are in `remote_cached_engram_count` (#1827).
+
+### Fixed
+
+**Privacy and proof**
+
+- **On a shared computer, other accounts can no longer read your memories.** New
+  files are readable by you only. Folders you share and stores inside a
+  repository stay as they are; so does Windows.
+- An exported pack no longer names your sessions.
+- `plur verify --manifest` says INCOMPLETE (exit code 2) when listed memories are
+  missing; `--allow-missing` accepts that. It also notices changed exceptions,
+  summaries, structured data and status.
+- Memories an agent looks up by id or by similarity are on the session's list.
+
+**A save that was lost, refused or misplaced**
+
+- Opposite rules such as "above 1%" and "below 1%" are both kept (#1102).
+- One bad team save no longer blocks the others. A save that needs you says why.
+- Edits, retries and lost answers no longer lose a team save or store it twice (#1534, #1722).
+- A move to another scope keeps an edit made meanwhile, and a rationale the same text at the target does not have.
+- A memory with a structured body is not moved or uploaded to a team server, which would not get the body. A save there says so.
+- `forget` with a `scope` says "cannot reach", not "not found", when the team server did not answer (#1127).
+- A personal save no longer changes a team's memory or makes a global copy (#1287, #1460, #1496).
+- A read-only team store is not changed by a bare id (#1577).
+- A credential is refused on every way of saving, and errors do not repeat it (#1320, #1288, #1500).
+- Statements with tool-call markup, NUL characters or only line breaks are handled (#1223, #1630, #1005).
+- Two memories under one id both survive a sync, and a save made during a sync is no conflict (#1794).
+- Clearer answers about where a team save went (#1703, #1704, #1706, #1714, #1683, #1760, #1217, #1218).
+- Claude Desktop with a team server: one remedy for each failed save (#1978, #1990).
+
+**A lock, a hook or a command that hung or did not start**
+
+- A crashed PLUR process no longer blocks the next one (#825, #1439, #1440, #1454, #1478).
+- Hooks run whatever your home folder is called, and leave your own hooks alone (#1483, #1465, #1480, #1442).
+- Hook sessions are kept apart, and end with their temporary files removed (#1438, #1437, #1448, #1490, #1446, #1345, #1449, #1444, #1486).
+- `plur doctor` finds broken, doubled or missing hooks and says what to run (#1404, #1481, #1719, #1816, #1911, #1503).
+- `plur init` upgrades older hooks and setups; a second run changes nothing (#1332, #1351, #1485, #1618, #1527, #1848, #1847).
+- A long pasted line no longer stalls learning (#1619). Calls to a model have a limit (#1939).
+- One mistake in `config.yaml` no longer hides every store. Two registrations at once are both kept (#709).
+- An empty `PLUR_PATH` means "not set" everywhere (#1423).
+
+**Memory given, or not given, by mistake**
+
+- Pins are not skipped by mistake (#1941). An abandoned search is not counted (#1394).
+- Automatic ratings read a reply clause by clause (#1411, #1412, #1461).
+- An expired memory no longer comes back from some searches. A memory's last-used date is never empty (#1928).
+- Memories with an invalid record are named, and near-duplicates are found without the embedding model (#990, #1784, #1173).
+
+**Folders and trust**
+
+- A project folder cannot bring its own git, and a folder name cannot add text to what your agent reads (#1944, #1497, #1546, #1548).
+- A folder whose name cannot be quoted safely gets no copy-paste command (#1498).
+- Revoked trust stays revoked; `plur untrust` and `plur login` say what still applies (#1417, #1730).
+- A linked home repository and an untrusted `.plur.yaml` give no team scope (#1737, #1735).
+- Under `pinning.agents: request` or `deny`, the key in your `config.yaml` is the one used (#1948).
+- A failed `plur remote` writes nothing (#1433). Folders that save to different places ask for a scope (#1712, #1713).
+- Cursor's folder question stays out of git, and a session already asked opens no store (#1429, #1495).
+
+**History, records and clean-up**
+
+- `plur compact` leaves a record, and `plur verify` no longer accepts an edited history with its hashes removed (#1103). If an older PLUR wrote to the store, run `plur checkpoint --accept-unchained` once.
+- Who wrote a memory is cleaned and recorded the same way everywhere (#1597, #1598, #1599, #1925, #1926).
+- Provenance exports are stricter, and the docs say what signing needs (#1900, #1923, #1927, #1991, #1186, #1187, #1808, #1882).
+- Leftovers of interrupted processes are removed, and the sync repository stays small (#1507, #1258, #1626, #1506).
+
+**Plugins**
+
+- Hermes keeps each session apart, and `plur audit --source hermes` reads Hermes's own notes (#1083, #1084, #1086, #1143).
+- DeepSeek Harness says why it has no memory (#1011, #1821). opencode suggests no command it ignores (#1594).
+- Forgetting through OpenClaw and DeepSeek Harness removes a memory however often it was saved.
+- The plugin in Claude's directory no longer tells Claude when to save (#1871).
+- An import no longer marks the same text in another scope as a conflict (#1458, #1459).
+
+**Dependencies**
+
+- A fresh install brings no package with an advisory known on 2026-12-06 (#1995).
+
+### For developers
+
+- **`folderQuoted` is removed.** Use `shellArg` from `@plur-ai/core/shell`; it
+  returns null when a value cannot be quoted safely.
+- **`getById` and `getByIds` no longer return a forgotten memory.** Use
+  `rowForChange` to change a stored row. `plur.list()` still returns replaced
+  memories; pass `include_replaced: false`.
+- **Deprecated, removed in 0.26:** `selectModel`, `resolveOperationTier`,
+  `selectModelForOperation`, `SessionBreadcrumbs`, `generateGuardrails`,
+  `buildBatchDedupPrompt`, `countEngramsInStore`, `publishLockFileSync`,
+  `PGLITE_MIN_ENGRAMS` and `NEEDS_ACTION_STATUSES`.
+- **`PostgresAdapter` is deprecated.** It works and warns once (#1917, #1257).
+- **A test kit for your own store:** `@plur-ai/core/testing`
+  (#1916, #1992, #1993, #1994).
+- **Name the store with `store`:** `feedback(id, signal, { store })` and
+  `forget(id, { store })`. `scope` still works as the older name (#1887).
+- **Python:** `PlurMemoryOffError` when memory is off in a folder; `requester`,
+  `roles`, `readers`, `hints` and `include_replaced` arguments.
+- **`shutdownModels()`** releases the loaded models, and `PLUR_MODEL_THREADS=1`
+  limits their threads (#904, #1014).
+- Session manifests made by 0.25 cannot be read by 0.23 and 0.24.
+- Smaller fixes and tests (#1289, #1306, #1489, #1988, #1813).
+- More tests that do not depend on the machine (#1540, #1767, #1846, #2015, #1843, #1937, #1742).
+
 ## 0.24.1
 
 PLUR is now a Claude Desktop extension.

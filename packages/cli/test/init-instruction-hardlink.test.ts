@@ -25,7 +25,7 @@ describe('plur init and a hard-linked CLAUDE.md', () => {
     const other = join(home, 'AGENTS-shared.md')
     writeFileSync(claude, '# Mine\n\nMy rules.\n')
     linkSync(claude, other)
-    const out = execSync('node ' + CLI + ' init --global --no-desktop --no-codex --no-opencode', {
+    const out = execSync('node ' + CLI + ' init --project --no-desktop --no-codex --no-opencode', {
       encoding: 'utf-8', timeout: 60000, env: isolatedHomeEnv(home), cwd: home,
     })
     expect(readFileSync(claude, 'utf-8')).toBe('# Mine\n\nMy rules.\n')

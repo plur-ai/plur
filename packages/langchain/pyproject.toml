@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "plur-langchain"
-version = "0.10.0"
-description = "LangChain memory adapter for PLUR — BaseMemory + BaseChatMessageHistory"
+version = "0.25.0"
+description = "PLUR memory for LangChain 1.x — agent middleware, LangGraph store, retriever, tools and chat history"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
@@ -21,14 +21,19 @@ classifiers = [
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-  "langchain-core>=0.2,<0.3",
+  # The lowest versions that install together with no known advisory (OSV,
+  # 2026-12-06). Tested by the pinned entry in .github/workflows/langchain.yml.
+  "langchain-core>=1.4.7,<2",
+  "langchain>=1.3.9,<2",
+  "langgraph>=1.2.14,<2",
+  "langgraph-checkpoint>=4.1.1,<5",
   # security audit 2026-11-06: auto-learn passes claim_class; an older client
-  # raises a visible TypeError (see memory.py / chat_history.py)
+  # raises a visible TypeError (see _utils.py)
   "plur-ai>=0.23.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "pytest-asyncio", "langchain-core"]
+dev = ["pytest>=9.0.3", "pytest-asyncio>=1.3"]
 
 [project.urls]
 Homepage = "https://plur.ai"
@@ -42,3 +47,4 @@ include = ["plur_langchain*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

@@ -1,10 +1,12 @@
+import { withoutText } from '../withheld-text.js'
 import { agenticSearch } from '../agentic-search.js'
-import { applyFeedbackOrder } from '../feedback-order.js'
+import { applyFeedbackOrder, feedbackShare } from '../feedback-order.js'
+import type { ExtensionsResult } from '../extensions/types.js'
 import { reactivate } from '../decay.js'
-import { embedderStatus, embeddingSearch, embeddingSearchWithScores, resetEmbedder, semanticModelState, type EmbedderStatus, type SimilarityResult } from '../embeddings.js'
+import { embedderStatus, embeddingRanking, embeddingSearchWithScores, type MeaningHit, resetEmbedder, semanticModelState, type EmbedderStatus, type SimilarityResult } from '../embeddings.js'
 import { legacyStorePrefix, matchLegacyPackId, packEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
-import { extendCorpusStats, ftsTokenize, searchEngrams } from '../fts.js'
-import { applyReranker, hybridSearchWithMeta, rrfMergeEngrams as pgliteRrfMerge, type HybridSearchResult, type RerankOptions } from '../hybrid-search.js'
+import { extendCorpusStats, ftsTokenize, searchEngrams, searchEngramsScored } from '../fts.js'
+import { applyReranker, hybridSearchWithMeta, rrfMergeScored, type HybridSearchResult, type RankingInfo, type RerankOptions } from '../hybrid-search.js'
 import { Plur } from '../index.js'
 import { applyIntentRouting, classifyQuery, isIntentRoutingDisabled, isQueryRewriteDisabled, rewriteLexicalQuery, routeForIntent, type IntentRoutingProfile, type QueryIntent } from '../intent/index.js'
 import { logger } from '../logger.js'
@@ -12,7 +14,7 @@ import { expandedSearch } from '../query-expansion.js'
 import { escapeRegExp } from '../redact-token.js'
 import { withoutRemoteOnlyQueued } from '../remote-only-rows.js'
 import {
-    RECALL_BOOKKEEPING_LOCK_WAIT_MS, settleBy,
+    admitServerRow, RECALL_BOOKKEEPING_LOCK_WAIT_MS, settleBy,
     type RecallRemoteReport
 } from '../remote-recall.js'
 import { isRerankerEvalStale, loadRerankerEvalCache, logRerankerEvalAdvisory, runRerankerSelfEval, saveRerankerEvalResult, type RerankerEvalResult } from '../reranker-eval.js'
@@ -20,13 +22,13 @@ import { checkRerankerFit, type FitCheckResult } from '../rerankers/fit-check.js
 import { _resetRerankerCache, getReranker, isRerankerOff, rerankerStatus, resetRerankerStatus, resolveRerankerName, type RerankerName, type RerankerRuntimeStatus } from '../rerankers/index.js'
 import { _resetCrossEncoderCaches } from '../rerankers/transformers-cross-encoder.js'
 import type { Engram } from '../schemas/engram.js'
-import { isScopeWithin, makeVisibilityPredicate, scopeAllowFilter } from '../scope-util.js'
+import { isScopeWithin, makeVisibilityPredicate } from '../scope-util.js'
 import { recallAuto, type AutoSearchResult } from '../search-orchestrator.js'
-import type { StorageAdapter } from '../storage-adapter.js'
+import type { StorageAdapter, StorageFilter, VectorSearchHit } from '../storage-adapter.js'
 import { type AsyncLockOptions } from '../store/async-lock.js'
 import { emitMissSignal } from '../telemetry-miss-signal.js'
 import type { DegradedReason, LlmFunction, RecallOptions } from '../types.js'
-import { isCurrentlyValid } from '../validity.js'
+import { compileServe, type Requester, type ServableEngram } from '../serve-rule.js'
 import { GET_BY_IDS_REMOTE_CAP, PUSHDOWN_MAX_ROUNDS, PUSHDOWN_OVERFETCH, rrfScoreOf } from './helpers.js'
 
 export interface RecallMethods {
@@ -50,7 +52,15 @@ export interface RecallMethods {
    * {@link DEFAULT_RECALL_DEADLINE_MS}) whatever the server or a store-lock
    * holder does.
    */
-  recallWithMeta(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<{ engrams: Engram[]; remote: RecallRemoteReport; results_complete: boolean; local_complete?: boolean }>
+  recallWithMeta(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<KeywordRecallResult>
+
+  /**
+   * Feedback, the first rank adjustment, on a finished ranking of any recall
+   * path, then the cut to `limit`. The ranking past the limit is kept for the
+   * extensions that follow.
+   */
+  /** @internal */
+  _rankedByFeedback(info: RankingInfo, limit: number): { engrams: Engram[]; ranking: RankingInfo }
 
   /**
    * The primary store, when it can also answer queries itself (`role: 'primary'`,
@@ -72,7 +82,7 @@ export interface RecallMethods {
    * the store's rows. `preloadedOutsiders` skips re-reading those engrams.
    */
   /** @internal */
-  _primaryKeywordLeg(adapter: StorageAdapter, query: string, limit: number, options?: Omit<RecallOptions, 'mode' | 'llm'>, preloadedOutsiders?: Engram[]): Promise<Engram[]>
+  _primaryKeywordLeg(adapter: StorageAdapter, query: string, limit: number, options?: Omit<RecallOptions, 'mode' | 'llm'>, preloadedOutsiders?: Engram[], onScores?: (scores: Map<string, number>) => void): Promise<Engram[]>
 
   /**
    * Hybrid recall answered by a primary query store's own searches (#1787):
@@ -171,7 +181,16 @@ export interface RecallMethods {
    * JSON-cache hybrid path on cold-start / embedder-unavailable / PGLite error.
    */
   /** @internal */
-  _pgliteHybridRecall(query: string, limit: number, filtered: Engram[], rerank?: RerankOptions, restrict?: Pick<RecallOptions, 'scope' | 'scopes'>): Promise<HybridSearchResult>
+  _pgliteHybridRecall(query: string, limit: number, filtered: Engram[], rerank?: RerankOptions, restrict?: Pick<RecallOptions, 'scope' | 'scopes'>, want?: number): Promise<HybridSearchResult>
+
+  /**
+   * A store's meaning search, asked again for a longer page while fewer than
+   * `want` of its hits may be served and the page came back full: rows the
+   * serving rule drops do not use up the limit. At most
+   * {@link PUSHDOWN_MAX_ROUNDS} queries. `want: 0` asks once.
+   */
+  /** @internal */
+  _permittedVectorHits(search: (limit: number) => Promise<VectorSearchHit[]>, limit: number, want: number, keep: (hits: VectorSearchHit[]) => VectorSearchHit[] | Promise<VectorSearchHit[]>): Promise<VectorSearchHit[]>
 
   /**
    * PGLite/pgvector semantic recall. Vector search via pgvector,
@@ -179,7 +198,7 @@ export interface RecallMethods {
    * cache on cold-start / embedder-unavailable / PGLite error.
    */
   /** @internal */
-  _pgliteSemanticRecall(query: string, limit: number, filtered: Engram[], restrict?: Pick<RecallOptions, 'scope' | 'scopes'>): Promise<Engram[]>
+  _pgliteSemanticRecall(query: string, limit: number, filtered: Engram[], restrict?: Pick<RecallOptions, 'scope' | 'scopes'>): Promise<MeaningHit[]>
 
   /**
    * Semantic recall pushed into a primary query store's vector index (mirrors
@@ -190,7 +209,7 @@ export interface RecallMethods {
    * the in-memory path and kick the backfill (stale embeddings do not trip it).
    */
   /** @internal */
-  _primarySemanticRecall(adapter: StorageAdapter, query: string, limit: number, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<Engram[]>
+  _primarySemanticRecall(adapter: StorageAdapter, query: string, limit: number, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<MeaningHit[]>
 
   /** Inspect embedder availability without forcing a load. */
   embedderStatus(): EmbedderStatus
@@ -212,16 +231,23 @@ export interface RecallMethods {
    */
   resetReranker(): void
 
-  /** Embedding search returning {engram, score}[] with cosine similarity scores. Async, no API calls. */
-  similaritySearch(query: string, options?: { limit?: number; scope?: string; domain?: string }): Promise<SimilarityResult[]>
+  /** Embedding search returning {engram, score}[] with cosine similarity scores. Async, no API calls. `scopes` is the permitted-scope allow-list of {@link RecallOptions}. */
+  similaritySearch(query: string, options?: { limit?: number; scope?: string; scopes?: string[]; domain?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<SimilarityResult[]>
 
   /** Expanded search: LLM query expansion + hybrid search + RRF merge. Opt-in, requires LLM function. */
   recallExpanded(query: string, options: RecallOptions & { llm: LlmFunction }): Promise<Engram[]>
 
   recallAutoSearch(query: string, options?: RecallOptions): Promise<AutoSearchResult>
 
-  /** Get a single engram by ID, regardless of status. Searches primary + all stores. */
+  /** Get a single engram by ID, regardless of status, unless it is not for whoever is asking ({@link ServingMethods.mayRead}). A forgotten one says so and carries none of its text. Searches primary + all stores. */
   getById(id: string): Promise<Engram | null>
+
+  /**
+   * The stored row an id names, whatever its status, for code that is about to
+   * change it (forget, promote, pin, resolve). Not a way to read a memory: use
+   * {@link getById} for anything shown to a person or an agent.
+   */
+  rowForChange(id: string): Promise<Engram | null>
 
   /**
    * The pack row an id of the EARLIER pack-id form names (before pack names
@@ -260,15 +286,33 @@ export interface RecallMethods {
    * With `remoteCapability`, ids still missing are fetched by id from url stores
    * that advertise that capability and whose namespace prefix the id carries:
    * one GET per id, in parallel, at most {@link GET_BY_IDS_REMOTE_CAP} per store.
-   * Without the option nothing is fetched remotely.
+   * Without the option nothing is fetched remotely. A forgotten memory is
+   * absent from the result, wherever the row came from; a replaced one too,
+   * unless `include_replaced` asks for it or its replacement cannot be given.
    */
-  getByIds(ids: string[], options?: { remoteCapability?: string }): Promise<Engram[]>
+  getByIds(ids: string[], options?: { remoteCapability?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]>
+
+  /**
+   * Which of these ids name a memory the serving rule refuses by id: forgotten,
+   * or gone from the store it was in. For text kept beside a memory
+   * (contradictions, history, a profile), which must not outlive it. A
+   * team-server memory that is not in this machine's copy is not counted:
+   * nothing here says it was forgotten.
+   */
+  forgottenAmong(ids: readonly string[]): Promise<Set<string>>
+
+  /** @internal */
+  _rowsByIds(ids: string[], options?: { remoteCapability?: string }): Promise<Engram[]>
 
   /** @internal */
   _fetchRemoteByIds(ids: string[], capability: string): Promise<Engram[]>
 
-  /** List all active engrams, optionally filtered by scope/domain. No search — returns all matches. */
-  list(options?: { scope?: string; scopes?: string[]; domain?: string; min_strength?: number; include_expired?: boolean }): Promise<Engram[]>
+  /**
+   * List all active engrams, optionally filtered by scope/domain. No search — returns all matches.
+   * This is what the store holds, so a replaced memory is in it, with its link, unless
+   * `include_replaced` is false; every surface that shows the list to someone passes that.
+   */
+  list(options?: { scope?: string; scopes?: string[]; domain?: string; min_strength?: number; include_expired?: boolean; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]>
 
   /**
    * Resolve once the work the constructor kicked off has finished.
@@ -284,9 +328,11 @@ export interface RecallMethods {
 
   /** Filter engrams by scope/domain/strength (shared by both modes) */
   /**
-   * Predicates a store CANNOT answer (temporal validity, `min_strength`),
-   * applied after a pushdown narrows. Shared with `_filterEngrams` on purpose,
-   * so the pushdown branch cannot disagree with `list()`.
+   * What may be served (the serving rule, purpose `search`) and `min_strength`,
+   * applied to rows from any source before the limit. Shared by every search
+   * path, so the pushdown branch cannot disagree with `list()`. A draft stays;
+   * `serveMarks` says what to show beside it. What was replaced is left out
+   * after it, by `_withoutReplaced`, which has to look at other rows.
    */
   /** @internal */
   _applyResidualFilters(engrams: Engram[], options?: RecallOptions & { include_expired?: boolean }): Engram[]
@@ -345,7 +391,7 @@ export interface RecallMethods {
 
   /**
    * Recall's local ranking (the search `recall` runs, and the one unified
-   * injection runs, overhaul W1): BM25 over the rewritten query and the
+   * injection runs): BM25 over the rewritten query and the
    * meaning leg fused by RRF (PGLite's vector leg when that index is active),
    * intent routing, then the reranker when one is given. Writes nothing to
    * the store. Returns the top `limit`; `searchOpts.onRanking` sees the whole
@@ -368,20 +414,55 @@ export interface PrimaryHybridExtra {
   onLegs?: (keyword: Engram[], meaning: SimilarityResult[]) => void
 }
 
+/** A routed (and reranked) head put back on the rest of the ranking it came from. */
+function routedRanking(result: HybridSearchResult, routed: Engram[], limit: number): Pick<HybridSearchResult, 'engrams' | 'ranking'> {
+  const head = new Set(routed.map(e => e.id))
+  const info = result.ranking
+  return {
+    engrams: routed.slice(0, limit),
+    ranking: { scores: new Map(), ...info, pool: [...routed, ...(info?.pool ?? []).filter(e => !head.has(e.id))] },
+  }
+}
+
+/** What keyword recall answers, with what happened on this call. */
+export interface KeywordRecallResult {
+  engrams: Engram[]
+  remote: RecallRemoteReport
+  results_complete: boolean
+  local_complete?: boolean
+  /** Names this recall, for a later rating (`feedback`'s `injectionId`). */
+  injection_id: string
+  /** What extensions returned and did. Absent when none did anything. */
+  extensions?: ExtensionsResult
+}
+/** Who is asking, for the store's own query, when the call says so. */
+const readerFilter = (options?: Pick<RecallOptions, 'requester'>): Pick<StorageFilter, 'reader'> =>
+  options?.requester ? { reader: { principal: options.requester.principal ?? null, roles: options.requester.roles ?? [] } } : {}
+
 export const recallMethods: RecallMethods & ThisType<Plur> = {
   async recall(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<Engram[]> {
     return (await this.recallWithMeta(query, options)).engrams
   },
 
-  async recallWithMeta(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<{ engrams: Engram[]; remote: RecallRemoteReport; results_complete: boolean; local_complete?: boolean }> {
-    const deadlineAt = this._recallDeadlineAt(options)
-    const limit = options?.limit ?? 20
+  _rankedByFeedback(info: RankingInfo, limit: number): { engrams: Engram[]; ranking: RankingInfo } {
+    let scores = info.scores
+    const pool = applyFeedbackOrder(info.pool, e => e, scores, adjusted => { scores = adjusted })
+    return { engrams: pool.slice(0, limit), ranking: { ...info, pool, scores } }
+  },
+
+  async recallWithMeta(callerQuery: string, callerOptions?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<KeywordRecallResult> {
+    const deadlineAt = this._recallDeadlineAt(callerOptions)
+    return await this._recallThrough(callerQuery, callerOptions, deadlineAt, async ({ query, options, limit }) => {
 
     // Start the remote leg BEFORE the local pipeline so the effective
-    // added latency is max(0, remote − local), not remote + local.
-    const remotePromise = this._startRemoteRecall(query, options, deadlineAt)
+    // added latency is max(0, remote − local), not remote + local. It is sent
+    // the caller's own query and dials as the caller's options say: nothing an
+    // extension wrote leaves this machine.
+    const remotePromise = this._startRemoteRecall(callerQuery, callerOptions, deadlineAt)
 
-    const localLeg = async (): Promise<Engram[]> => {
+    const localLeg = async (): Promise<{ engrams: Engram[]; ranking: RankingInfo }> => {
+      // Ratings may lift a match from just past the limit.
+      const depth = Math.max(limit * 3, 50)
 
       // Push the search into the store when it can answer it, instead of loading
       // the corpus. Scope, domain and the permitted-scope allow-list go INTO the
@@ -391,12 +472,11 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       // `limit` is applied last so an expired row does not consume a slot.
       // remote-only: the primary store is never queried, so no pushdown.
       const adapter = this._remoteOnly ? null : this._primaryQueryAdapter()
-      if (adapter) {
-        return await this._primaryKeywordLeg(adapter, query, limit, options)
-      }
-
-      const filtered = await this._filterEngrams(options)
-      return searchEngrams(filtered, query, limit)
+      let scores: Map<string, number> | undefined
+      const pool = adapter
+        ? await this._primaryKeywordLeg(adapter, query, depth, options, undefined, s => { scores = s })
+        : searchEngramsScored(await this._filterEngrams(options), query, depth).map(h => { (scores ??= new Map()).set(h.engram.id, h.score); return h.engram })
+      return this._rankedByFeedback({ pool, scores: scores ?? new Map() }, limit)
     }
 
     // The local search is bounded by the same deadline. Past it the
@@ -405,18 +485,20 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     const local = await settleBy(localLeg(), deadlineAt)
     if (local.done && local.error !== undefined) throw local.error
     const localComplete = local.done
-    const { engrams: merged, remote } = await this._mergeRemoteRecall(
-      local.done ? (local.value ?? []) : [], remotePromise, options, limit, deadlineAt)
-    await this._reactivateWithinDeadline(merged, deadlineAt)
+    const found = local.done ? local.value : undefined
+    const { engrams: merged, remote } = await this._mergeRemoteRecall(found?.engrams ?? [], remotePromise, options, limit, deadlineAt)
     return {
       engrams: merged,
       remote,
       results_complete: localComplete && (remote.state === 'ok' || remote.state === 'not_dialed'),
       ...(localComplete ? {} : { local_complete: false }),
+      // A list the server's rows were merged into has an order, not these scores.
+      ...(found && merged === found.engrams ? { ranking: found.ranking } : {}),
     }
+    }, result => this._reactivateWithinDeadline(result.engrams, deadlineAt))
   },
 
-  async _primaryKeywordLeg(adapter: StorageAdapter, query: string, limit: number, options?: Omit<RecallOptions, 'mode' | 'llm'>, preloadedOutsiders?: Engram[]): Promise<Engram[]> {
+  async _primaryKeywordLeg(adapter: StorageAdapter, query: string, limit: number, options?: Omit<RecallOptions, 'mode' | 'llm'>, preloadedOutsiders?: Engram[], onScores?: (scores: Map<string, number>) => void): Promise<Engram[]> {
     const pushdownFilter = {
       status: 'active' as const,
       scope: options?.scope,
@@ -426,6 +508,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       // `scope` clause, never the `scopes` authorization clause.
       visibilityGrants: this._grantedScopes(),
       domain: options?.domain,
+      ...readerFilter(options),
     }
     // Widen and retry rather than trust a fixed multiplier: residual filters
     // drop rows after the LIMIT, so if filtering consumed the page AND the
@@ -451,7 +534,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       } else {
         narrowed = await adapter.searchBM25(query, { ...pushdownFilter, limit: fetch })
       }
-      surviving = this._applyResidualFilters(narrowed, options)
+      surviving = await this._servedRows(narrowed, options)
       // Enough survivors, the adapter says there is no more, or the page came
       // back short (the inferred signal, kept for adapters without the hook).
       if (surviving.length >= limit || exhausted || narrowed.length < fetch) break
@@ -459,7 +542,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     }
 
     const outsiders = preloadedOutsiders ?? await this._engramsOutsidePrimaryStore(options)
-    const extra = this._applyResidualFilters(outsiders, options)
+    const extra = await this._servedRows(outsiders, options)
     let results: Engram[]
     if (extra.length > 0) {
       // Rank the union TOGETHER: appended, the best team engram would never
@@ -475,9 +558,17 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       const stats = primaryStats
         ? extendCorpusStats(primaryStats, queryTokens, outsiders)
         : undefined
-      results = searchEngrams([...surviving, ...extra], query, limit, stats)
+      const hits = searchEngramsScored([...surviving, ...extra], query, limit, stats)
+      results = hits.map(h => h.engram)
+      onScores?.(new Map(hits.map(h => [h.engram.id, h.score])))
     } else {
       results = surviving.slice(0, limit)
+      // The store ranked these itself. Scored here only when a rating could
+      // move one, so that matches the store found equal are known to be equal.
+      if (onScores && results.some(e => e.feedback_signals && feedbackShare(e) !== 0)) {
+        const stats = adapter.corpusStats ? await adapter.corpusStats(ftsTokenize(query), pushdownFilter) : undefined
+        onScores(new Map(searchEngramsScored(results, query, results.length, stats).map(h => [h.engram.id, h.score])))
+      }
     }
     return results
   },
@@ -496,15 +587,13 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
   async recallAsync(query: string, options: RecallOptions & { llm: LlmFunction }): Promise<Engram[]> {
     // remote-only: no model sees the query or the team's text.
     if (this._activeBinding()) return await this.recall(query, options)
-    const filtered = await this._filterEngrams(options)
-    const limit = options?.limit ?? 20
-    const results = await agenticSearch(filtered, query, limit, options.llm)
-    await this._reactivateResults(results)
-    return results
+    return (await this._recallThrough(query, options, undefined, async call =>
+      ({ engrams: await agenticSearch(await this._filterEngrams(call.options), call.query, call.limit, options.llm) }),
+    r => this._reactivateResults(r.engrams))).engrams
   },
 
-  async recallSemantic(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<Engram[]> {
-    const limit = options?.limit ?? 20
+  async recallSemantic(callerQuery: string, callerOptions?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<Engram[]> {
+    return (await this._recallThrough(callerQuery, callerOptions, undefined, async ({ query, options, limit }) => {
     // remote-only: no reranker model either.
     const rerank = this._remoteOnly ? null : await this._resolveRerankOptions(options?.rerank)
     const intent = this._resolveIntentProfile(query, options?.intentOverride)
@@ -515,6 +604,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     const rerankFetch = rerank ? Math.max(limit, rerank.topK ?? 50) : limit
     const fetchLimit = Math.max(intentFetch, rerankFetch)
     let results: Engram[]
+    let hits: MeaningHit[] | undefined
     const primaryAdapter = this._primaryQueryAdapter()
     if (this._remoteOnly) {
       // remote-only: rank the read corpus in memory by keyword. The index and
@@ -525,24 +615,29 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       results = searchEngrams(filtered, isQueryRewriteDisabled() ? query : rewriteLexicalQuery(query), fetchLimit)
     } else if (this.pgliteAdapter) {
       const filtered = await this._filterEngrams(options)
-      results = await this._pgliteSemanticRecall(query, fetchLimit, filtered, options)
+      results = (hits = await this._pgliteSemanticRecall(query, fetchLimit, filtered, options)).map(h => h.engram)
     } else if (primaryAdapter) {
-      results = await this._primarySemanticRecall(primaryAdapter, query, fetchLimit, options)
+      results = (hits = await this._primarySemanticRecall(primaryAdapter, query, fetchLimit, options)).map(h => h.engram)
     } else {
       const filtered = await this._filterEngrams(options)
-      results = await embeddingSearch(filtered, query, fetchLimit, this.paths.root)
+      // Scored past the limit: a rating may lift a match from just behind it.
+      hits = await embeddingRanking(filtered, query, Math.max(fetchLimit, limit * 3, 50), this.paths.root)
+      results = hits.map(h => h.engram)
     }
     if (intent) {
-      results = applyIntentRouting(results, intent.profile).slice(0, fetchLimit)
+      const routed = applyIntentRouting(results.slice(0, fetchLimit), intent.profile, this._now())
+      results = [...routed, ...results.slice(fetchLimit)]
     }
     if (rerank) {
-      const reranked = await applyReranker(results, query, rerank)
-      results = reranked.engrams.slice(0, limit)
-    } else {
-      results = results.slice(0, limit)
+      const reranked = await applyReranker(results.slice(0, fetchLimit), query, rerank)
+      results = [...reranked.engrams, ...results.slice(fetchLimit)]
     }
-    await this._reactivateResults(results)
-    return results
+    return this._rankedByFeedback({
+      pool: results,
+      scores: new Map(hits?.map(h => [h.engram.id, h.score])),
+      ...(hits ? { closeness: new Map(hits.map(h => [h.engram.id, h.closeness])) } : {}),
+    }, limit)
+    }, r => this._reactivateResults(r.engrams))).engrams
   },
 
   async recallHybrid(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<Engram[]> {
@@ -555,12 +650,13 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     return result.engrams.slice(0, limit)
   },
 
-  async recallHybridWithMeta(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<HybridSearchResult> {
-    const deadlineAt = this._recallDeadlineAt(options)
+  async recallHybridWithMeta(callerQuery: string, callerOptions?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<HybridSearchResult> {
+    const deadlineAt = this._recallDeadlineAt(callerOptions)
+    return await this._recallThrough<HybridSearchResult>(callerQuery, callerOptions, deadlineAt, async ({ query, options, limit }) => {
     // Remote leg starts BEFORE the local pipeline (added latency =
-    // max(0, remote − local)); merged below via RRF.
-    const remotePromise = this._startRemoteRecall(query, options, deadlineAt)
-    const limit = options?.limit ?? 20
+    // max(0, remote − local)); merged below via RRF. Sent the caller's own
+    // query, as in recallWithMeta.
+    const remotePromise = this._startRemoteRecall(callerQuery, callerOptions, deadlineAt)
     // Stops the abandoned local search's remaining work — the embeddings
     // cache save in particular — once the deadline has passed.
     const localAbort = new AbortController()
@@ -622,20 +718,20 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
         }
         const filtered = await loadCandidates()
         return pglite
-          ? await this._pgliteHybridRecall(query, n, filtered, rr, options)
-          : await hybridSearchWithMeta(filtered, query, n, this.paths.root, rr, searchOpts)
+          ? await this._pgliteHybridRecall(query, n, filtered, rr, options, limit)
+          : await hybridSearchWithMeta(filtered, query, n, this.paths.root, rr, { ...searchOpts, now: this._now() })
       }
       let result: HybridSearchResult
       if (intent) {
         result = await hybrid(intentLimit, undefined)
-        let routed = applyIntentRouting(result.engrams, intent.profile)
+        let routed = applyIntentRouting(result.engrams, intent.profile, this._now())
         let rerankedCount = result.reranked
         if (rerank) {
           const reranked = await applyReranker(routed, query, rerank)
           routed = reranked.engrams
           rerankedCount = reranked.count
         }
-        result = { ...result, engrams: routed.slice(0, limit), reranked: rerankedCount }
+        result = { ...result, ...routedRanking(result, routed, limit), reranked: rerankedCount }
       } else {
         result = await hybrid(limit, rerank)
       }
@@ -643,11 +739,9 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
         const reason: DegradedReason = storeFallback
         result = { ...result, degraded_reason: result.degraded_reason ?? reason, embedderError: result.embedderError ?? Plur.DEGRADED_MESSAGES[reason] }
       }
-      // Feedback is part of hybrid recall's ranking, the store's own searches
-      // included (owner decision 2026-11-22); injection applies it too.
-      // Keyword-only and semantic-only recall do not apply it yet.
-      const reordered = applyFeedbackOrder(result.engrams, e => e)
-      return reordered === result.engrams ? result : { ...result, engrams: reordered }
+      // Feedback is part of every recall's ranking, the store's own searches
+      // included; injection applies it too.
+      return { ...result, ...this._rankedByFeedback(result.ranking ?? { pool: result.engrams, scores: new Map() }, limit) }
     }
     // The local pipeline (store load, embedder, reranker) is bounded by
     // the same deadline. Past it the reply carries the remote rows and says
@@ -682,8 +776,12 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     // Fold the server leg in (RRF) before reactivation so displaced
     // local rows are not reactivated and server rows rank on merged order.
     const mergedLegs = await this._mergeRemoteRecall(result.engrams, remotePromise, options, limit, deadlineAt)
+    mergedLegs.engrams = await this._withUserFacts(query, mergedLegs.engrams, options, limit, deadlineAt)
     result = {
       ...result,
+      // A list the server's rows were merged into has an order, not these scores.
+      ranking: mergedLegs.engrams === result.engrams ? result.ranking
+        : { pool: mergedLegs.engrams, scores: new Map(), closeness: result.ranking?.closeness },
       engrams: mergedLegs.engrams,
       remote: mergedLegs.remote,
       results_complete: localComplete && (mergedLegs.remote.state === 'ok' || mergedLegs.remote.state === 'not_dialed'),
@@ -699,6 +797,8 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     if (result.engrams.length > limit) {
       result = { ...result, engrams: result.engrams.slice(0, limit) }
     }
+    return result
+    }, async result => {
     await this._reactivateWithinDeadline(result.engrams, deadlineAt)
     // A zero-result or low-top-score recall is a demand signal. Emit an
     // anonymized, content-free miss-signal (query fingerprint + scope/domain +
@@ -714,14 +814,14 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     const oneLeg = result.mode !== 'hybrid'
     if (!(oneLeg && result.engrams.length > 0)) {
       void emitMissSignal({
-        query,
-        scope: options?.scope,
-        domain: options?.domain,
+        query: callerQuery,
+        scope: callerOptions?.scope,
+        domain: callerOptions?.domain,
         resultCount: result.engrams.length,
         topScore: result.topScore ?? null,
       }).catch(() => {})
     }
-    return result
+    })
   },
 
   async _resolveRerankOptions(rerank?: boolean): Promise<RerankOptions | undefined> {
@@ -810,9 +910,19 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     return { intent, profile: routeForIntent(intent) }
   },
 
-  async _pgliteHybridRecall(query: string, limit: number, filtered: Engram[], rerank?: RerankOptions, restrict?: Pick<RecallOptions, 'scope' | 'scopes'>): Promise<HybridSearchResult> {
+  async _permittedVectorHits(search: (limit: number) => Promise<VectorSearchHit[]>, limit: number, want: number, keep: (hits: VectorSearchHit[]) => VectorSearchHit[] | Promise<VectorSearchHit[]>): Promise<VectorSearchHit[]> {
+    let fetch = limit
+    for (let round = 1; ; round++) {
+      const hits = await search(fetch)
+      const kept = await keep(hits)
+      if (kept.length >= want || hits.length < fetch || round >= PUSHDOWN_MAX_ROUNDS) return kept
+      fetch *= PUSHDOWN_OVERFETCH
+    }
+  },
+
+  async _pgliteHybridRecall(query: string, limit: number, filtered: Engram[], rerank?: RerankOptions, restrict?: Pick<RecallOptions, 'scope' | 'scopes'>, want = 0): Promise<HybridSearchResult> {
     if (!this.pgliteAdapter) {
-      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank)
+      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { now: this._now() })
     }
     if (filtered.length === 0) {
       return { engrams: [], mode: 'hybrid', embedderError: null, topScore: null, reranked: 0 }
@@ -821,38 +931,42 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     const queryVec = await embed(query, 'query')
     const status = embedderStatus()
     if (!queryVec) {
-      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank)
+      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { now: this._now() })
     }
     const wantReranker = rerank?.reranker && !isRerankerOff(rerank.reranker)
     const embLimit = Math.min(filtered.length, wantReranker ? Math.max(limit * 3, 50) : limit * 2)
     let pgHits: Engram[] = []
+    const cosine = new Map<string, number>()
     try {
     // The scope restriction goes INTO the k-NN query, not onto its results:
     // otherwise `limit` is spent on rows the caller may not see and a narrowly
     // scoped principal silently gets far fewer results. `scope` and mounted-scope
     // visibilityGrants go in too, so granted team engrams surface via the vector
     // leg. Same filter shape searchBM25/loadFiltered get.
-      const hits = await this.pgliteAdapter.searchVector(queryVec, embLimit, {
+      const allowed = new Map<string, Engram>(filtered.map(e => [e.id, e]))
+      const hits = await this._permittedVectorHits(n => this.pgliteAdapter!.searchVector(queryVec, n, {
         scopes: restrict?.scopes,
         scope: restrict?.scope,
         visibilityGrants: this._grantedScopes(),
-      })
-      const allowed = new Map<string, Engram>(filtered.map(e => [e.id, e]))
+      }), embLimit, Math.min(want, filtered.length), found => found.filter(h => allowed.has(h.engram.id)))
       pgHits = hits.map(h => allowed.get(h.engram.id)).filter((e): e is Engram => !!e)
+      for (const h of hits) cosine.set(h.engram.id, h.score)
     } catch (err) {
       logger.warning(`[plur] PGLite searchVector failed in hybrid: ${(err as Error).message}.`)
-      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank)
+      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { now: this._now() })
     }
     if (pgHits.length === 0) {
-      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank)
+      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { now: this._now() })
     }
     const bm25Limit = Math.min(filtered.length, wantReranker ? Math.max(limit * 3, 50) : limit * 3)
     // The lexical leg gets the deterministic rewrite, same
     // as the YAML-path hybridSearchWithMeta. Vector leg + reranker keep the
     // original query.
     const lexicalQuery = isQueryRewriteDisabled() ? query : rewriteLexicalQuery(query)
-    const bm25Results = searchEngrams(filtered, lexicalQuery, bm25Limit)
-    const merged = pgliteRrfMerge([bm25Results, pgHits])
+    const bm25Hits = searchEngramsScored(filtered, lexicalQuery, bm25Limit)
+    const bm25Results = bm25Hits.map(h => h.engram)
+    const fused = rrfMergeScored([bm25Hits, pgHits.map(engram => ({ engram, score: cosine.get(engram.id) }))])
+    const merged = fused.map(f => f.engram)
     // Report the top candidate's RRF fusion score, captured BEFORE the rerank
     // exactly as hybridSearchWithMeta does, so the miss-signal classifies a
     // PGLite recall the same way as a YAML one (classifyMiss reads
@@ -861,15 +975,18 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     const topScore = merged.length > 0 ? rrfScoreOf(merged[0].id, [bm25Results, pgHits]) : null
     const reranked = await applyReranker(merged, query, rerank)
     const mode: HybridSearchResult['mode'] = status.disabled ? 'bm25-only' : 'hybrid'
-    return { engrams: reranked.engrams.slice(0, limit), mode, embedderError: null, topScore, reranked: reranked.count }
+    return {
+      engrams: reranked.engrams.slice(0, limit), mode, embedderError: null, topScore, reranked: reranked.count,
+      ranking: { pool: reranked.engrams, scores: new Map(fused.map(f => [f.engram.id, f.score])), closeness: cosine },
+    }
   },
 
-  async _pgliteSemanticRecall(query: string, limit: number, filtered: Engram[], restrict?: Pick<RecallOptions, 'scope' | 'scopes'>): Promise<Engram[]> {
+  async _pgliteSemanticRecall(query: string, limit: number, filtered: Engram[], restrict?: Pick<RecallOptions, 'scope' | 'scopes'>): Promise<MeaningHit[]> {
     if (!this.pgliteAdapter) return []
     const { embed } = await import('../embeddings.js')
     const queryVec = await embed(query, 'query')
     if (!queryVec) {
-      return embeddingSearch(filtered, query, limit, this.paths.root)
+      return embeddingRanking(filtered, query, limit, this.paths.root)
     }
     try {
     // The scope restriction goes INTO the k-NN query, not onto its results:
@@ -877,31 +994,31 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     // scoped principal silently gets far fewer results. `scope` and mounted-scope
     // visibilityGrants go in too, so granted team engrams surface via the vector
     // leg. Same filter shape searchBM25/loadFiltered get.
-      const hits = await this.pgliteAdapter.searchVector(queryVec, Math.max(limit * 3, 50), {
+      // A hit counts only when it is in `filtered`; a page used up by other
+      // rows is asked for again, longer.
+      const allowed = new Map<string, Engram>(filtered.map(e => [e.id, e]))
+      let found = 0
+      const hits = await this._permittedVectorHits(n => this.pgliteAdapter!.searchVector(queryVec, n, {
         scopes: restrict?.scopes,
         scope: restrict?.scope,
         visibilityGrants: this._grantedScopes(),
+      }), Math.max(limit * 3, 50), Math.min(limit, filtered.length), page => {
+        found = page.length
+        return page.filter(h => allowed.has(h.engram.id))
       })
-      if (hits.length === 0) {
-        return embeddingSearch(filtered, query, limit, this.paths.root)
+      if (found === 0) {
+        return embeddingRanking(filtered, query, limit, this.paths.root)
       }
-      const allowed = new Map<string, Engram>(filtered.map(e => [e.id, e]))
-      const results: Engram[] = []
-      for (const hit of hits) {
-        const allowedEngram = allowed.get(hit.engram.id)
-        if (allowedEngram) results.push(allowedEngram)
-        if (results.length >= limit) break
-      }
-      return results
+      return hits.slice(0, limit).map(h => ({ engram: allowed.get(h.engram.id)!, score: h.score, closeness: h.score }))
     } catch (err) {
       logger.warning(`[plur] PGLite searchVector failed: ${(err as Error).message}. Falling back to JSON cache.`)
-      return embeddingSearch(filtered, query, limit, this.paths.root)
+      return embeddingRanking(filtered, query, limit, this.paths.root)
     }
   },
 
-  async _primarySemanticRecall(adapter: StorageAdapter, query: string, limit: number, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<Engram[]> {
+  async _primarySemanticRecall(adapter: StorageAdapter, query: string, limit: number, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<MeaningHit[]> {
     const fallback = async () =>
-      embeddingSearch(await this._filterEngrams(options), query, limit, this.paths.root)
+      embeddingRanking(await this._filterEngrams(options), query, limit, this.paths.root)
     const { embed } = await import('../embeddings.js')
     const queryVec = await embed(query, 'query')
     // Embedder disabled or unavailable: the in-memory degraded path —
@@ -915,23 +1032,26 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
           return fallback()
         }
       }
-      const hits = await adapter.searchVector(queryVec, Math.max(limit * 3, 50), {
+      const keep = async (found: VectorSearchHit[]): Promise<VectorSearchHit[]> => {
+        const surviving = new Set((await this._servedRows(found.map(h => h.engram), options)).map(e => e.id))
+        return found.filter(h => surviving.has(h.engram.id))
+      }
+      const hits = await this._permittedVectorHits(n => adapter.searchVector(queryVec, n, {
         scopes: options?.scopes,
         scope: options?.scope,
         visibilityGrants: this._grantedScopes(),
-      })
-      const surviving = new Set(this._applyResidualFilters(hits.map(h => h.engram), options).map(e => e.id))
+        ...readerFilter(options),
+      }), Math.max(limit * 3, 50), limit, keep)
       const primaryScored: SimilarityResult[] = hits
-        .filter(h => surviving.has(h.engram.id))
         .map(h => ({ engram: h.engram, score: Math.max(0, Math.min(1, h.score)) }))
-      const outsiders = this._applyResidualFilters(await this._engramsOutsidePrimaryStore(options), options)
+      const outsiders = await this._servedRows(await this._engramsOutsidePrimaryStore(options), options)
       const outsiderScored = outsiders.length > 0
         ? await embeddingSearchWithScores(outsiders, query, limit, this.paths.root)
         : []
       return [...primaryScored, ...outsiderScored]
         .sort((a, b) => b.score - a.score)
         .slice(0, limit)
-        .map(s => s.engram)
+        .map(s => ({ ...s, closeness: s.score }))
     } catch (err) {
       logger.warning(
         `[plur] primary-store searchVector failed: ${(err as Error).message}. Falling back to in-memory semantic recall.`,
@@ -955,9 +1075,10 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     // search was spent for nothing — the price of a keyword answer on time.
     const keywordEarly = (async () => {
       const outsiders = await this._engramsOutsidePrimaryStore(options)
-      const keyword = await this._primaryKeywordLeg(adapter, lexicalQuery, bm25Limit, options, outsiders)
+      let scores: ReadonlyMap<string, number> = new Map()
+      const keyword = await this._primaryKeywordLeg(adapter, lexicalQuery, bm25Limit, options, outsiders, s => { scores = s })
       onKeyword?.(keyword)
-      return { outsiders, keyword }
+      return { outsiders, keyword, scores }
     })()
     // Settled even when nothing awaits it (an early fallback, or the meaning search throws first).
     keywordEarly.catch(() => {})
@@ -981,27 +1102,31 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       // empty meaning answer reveals (see below).
       const gated = typeof adapter.listEngramsMissingEmbeddings === 'function'
       // The scope restriction goes INTO the k-NN query, not onto its results.
-      const hits = await adapter.searchVector(queryVec, embLimit, {
+      // Domain re-applied here with _filterEngrams' rule, for a store that ignores `domain`.
+      const domain = options?.domain
+      const keep = async (found: VectorSearchHit[]): Promise<VectorSearchHit[]> => {
+        const surviving = new Set((await this._servedRows(found.map(h => h.engram), options))
+          .filter(e => !domain || e.domain?.startsWith(domain))
+          .map(e => e.id))
+        return found.filter(h => surviving.has(h.engram.id))
+      }
+      // Injection (`legsOpts`) asks once, as before.
+      const hits = await this._permittedVectorHits(n => adapter.searchVector(queryVec, n, {
         scopes: options?.scopes,
         scope: options?.scope,
         visibilityGrants: this._grantedScopes(),
         // In the k-NN query, so `embLimit` is not spent on other domains (#1899).
         domain: options?.domain,
-      })
-      // Re-applied here with _filterEngrams' rule, for a store that ignores `domain`.
-      const domain = options?.domain
-      const surviving = new Set(this._applyResidualFilters(hits.map(h => h.engram), options)
-        .filter(e => !domain || e.domain?.startsWith(domain))
-        .map(e => e.id))
+        ...readerFilter(options),
+      }), embLimit, legsOpts ? 0 : limit, keep)
       const primaryScored: SimilarityResult[] = hits
-        .filter(h => surviving.has(h.engram.id))
         .map(h => ({ engram: h.engram, score: Math.max(0, Math.min(1, h.score)) }))
       // No hit from a store that cannot say its vectors are complete may mean
       // it has none yet: rank in memory as before. With the gate passed, no
       // hit means no visible memory is near the query, and the keyword leg stands.
       if (primaryScored.length === 0 && !gated) return { fallback: null }
-      const { outsiders, keyword } = await keywordEarly
-      const extra = this._applyResidualFilters(outsiders, options)
+      const { outsiders, keyword, scores } = await keywordEarly
+      const extra = await this._servedRows(outsiders, options)
       const outsiderScored = extra.length > 0
         ? await embeddingSearchWithScores(extra, query, embLimit, this.paths.root)
         : []
@@ -1010,12 +1135,16 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
         .sort((a, b) => b.score - a.score)
         .slice(0, embLimit)
       const meaning = meaningScored.map(s => s.engram)
-      const merged = pgliteRrfMerge([keyword, meaning])
+      const fused = rrfMergeScored([keyword.map(engram => ({ engram, score: scores.get(engram.id) })), meaningScored])
+      const merged = fused.map(f => f.engram)
       legsOpts?.onLegs?.(keyword, meaningScored)
       const topScore = merged.length > 0 ? rrfScoreOf(merged[0].id, [keyword, meaning]) : null
       onFused?.({ engrams: merged.slice(0, limit), mode: 'hybrid', embedderError: null, topScore, reranked: 0 })
       const reranked = await applyReranker(merged, query, rerank)
-      return { result: { engrams: reranked.engrams.slice(0, limit), mode: 'hybrid', embedderError: null, topScore, reranked: reranked.count } }
+      return { result: {
+        engrams: reranked.engrams.slice(0, limit), mode: 'hybrid', embedderError: null, topScore, reranked: reranked.count,
+        ranking: { pool: reranked.engrams, scores: new Map(fused.map(f => [f.engram.id, f.score])), closeness: new Map(meaningScored.map(m => [m.engram.id, m.score])) },
+      } }
     } catch (err) {
       logger.warning(
         `[plur] primary-store search failed in hybrid recall: ${(err as Error).message}. Falling back to in-memory hybrid recall.`,
@@ -1043,35 +1172,43 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     this._reranker = null
   },
 
-  async similaritySearch(query: string, options?: { limit?: number; scope?: string; domain?: string }): Promise<SimilarityResult[]> {
+  async similaritySearch(query: string, options?: { limit?: number; scope?: string; scopes?: string[]; domain?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<SimilarityResult[]> {
     // remote-only: no embedder, so no similarity scores.
     if (this._activeBinding()) return []
-    const filtered = await this._filterEngrams(options)
-    const limit = options?.limit ?? 20
-    return embeddingSearchWithScores(filtered, query, limit, this.paths.root)
+    const scores = new Map<string, number>()
+    const { engrams } = await this._recallThrough(query, options, undefined, async call => {
+      const hits = await embeddingSearchWithScores(await this._filterEngrams(call.options), call.query, call.limit, this.paths.root)
+      for (const h of hits) scores.set(h.engram.id, h.score)
+      return { engrams: hits.map(h => h.engram), ranking: { pool: [], scores, closeness: scores } }
+    }, async () => {})
+    return engrams.map(engram => ({ engram, score: scores.get(engram.id) ?? 0 }))
   },
 
   async recallExpanded(query: string, options: RecallOptions & { llm: LlmFunction }): Promise<Engram[]> {
     // remote-only: no model and no embedder.
     if (this._activeBinding()) return await this.recall(query, options)
-    const filtered = await this._filterEngrams(options)
-    const limit = options?.limit ?? 20
-    const results = await expandedSearch(filtered, query, limit, options.llm, this.paths.root)
-    await this._reactivateResults(results)
-    return results
+    return (await this._recallThrough(query, options, undefined, async call =>
+      ({ engrams: await expandedSearch(await this._filterEngrams(call.options), call.query, call.limit, options.llm, this.paths.root) }),
+    r => this._reactivateResults(r.engrams))).engrams
   },
 
   async recallAutoSearch(query: string, options?: RecallOptions): Promise<AutoSearchResult> {
     // remote-only: keyword search only, no model and no embedder.
     if (this._activeBinding()) return { results: await this.recall(query, options), strategy_used: 'bm25' }
-    const filtered = await this._filterEngrams(options)
-    const limit = options?.limit ?? 20
-    const result = await recallAuto(filtered, query, limit, this.paths.root, options?.llm)
-    await this._reactivateResults(result.results)
-    return result
+    const { engrams, strategy_used } = await this._recallThrough(query, options, undefined, async call => {
+      const { results, strategy_used } = await recallAuto(await this._filterEngrams(call.options), call.query, call.limit, this.paths.root, options?.llm)
+      return { engrams: results, strategy_used }
+    }, r => this._reactivateResults(r.engrams))
+    return { results: engrams, strategy_used }
   },
 
   async getById(id: string): Promise<Engram | null> {
+    const row = await this.rowForChange(id)
+    if (!row || !this.mayRead(row)) return null
+    return row.status === 'retired' ? withoutText(row) : row
+  },
+
+  async rowForChange(id: string): Promise<Engram | null> {
     // remote-only: personal rows are not found.
     const engrams = this._remoteOnly ? await this._remoteOnlyVisible() : await this._loadAllEngrams()
     const exact = engrams.find(e => e.id === id)
@@ -1126,7 +1263,39 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     return matches.length === 1 ? matches[0] : null
   },
 
-  async getByIds(ids: string[], options?: { remoteCapability?: string }): Promise<Engram[]> {
+  async getByIds(ids: string[], options?: { remoteCapability?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]> {
+    const read = { include_replaced: options?.include_replaced, include_expired: true, requester: options?.requester, session: options?.session }
+    const decide = compileServe(this._serveRequest('get', read))
+    return await this._withoutReplaced((await this._rowsByIds(ids, options)).filter(e => decide(e as ServableEngram).serve), read)
+  },
+
+  async forgottenAmong(ids: readonly string[]): Promise<Set<string>> {
+    const asked = [...new Set(ids.filter(Boolean))]
+    const out = new Set<string>()
+    if (asked.length === 0) return out
+    let rows: Engram[]
+    if (this._remoteOnly) {
+      rows = await this._remoteOnlyVisible()
+    } else {
+      const primary = this._primaryStore.loadByIds ? await this._primaryStore.loadByIds(asked) : await this._loadCached(this.paths.engrams)
+      const found = new Set(primary.map(e => e.id))
+      rows = asked.every(id => found.has(id)) ? primary : [...primary, ...await this._loadSecondaryAndPacks()]
+    }
+    const byId = new Map<string, Engram>()
+    // First match wins, as in a lookup by id.
+    for (const e of rows) if (!byId.has(e.id)) byId.set(e.id, e)
+    const teamPrefixes = new Set((this.config.stores ?? []).filter(s => !!s.url && typeof s.scope === 'string')
+      .flatMap(s => [storePrefix(s.scope), legacyStorePrefix(s.scope)]))
+    const decide = compileServe(this._serveRequest('get', { include_replaced: true, include_expired: true }))
+    for (const id of asked) {
+      const ns = parseNamespacedId(id, true)
+      const row = byId.get(id) ?? this._matchPackOriginalId(rows, id) ?? this._matchLegacyPackId(rows, id) ?? this._matchOldFormId(rows, id)
+      if (row ? !decide(row as ServableEngram).serve : !(ns && teamPrefixes.has(ns.prefix))) out.add(id)
+    }
+    return out
+  },
+
+  async _rowsByIds(ids: string[], options?: { remoteCapability?: string }): Promise<Engram[]> {
     const wanted = [...new Set(ids.filter(Boolean))]
     if (wanted.length === 0) return []
     if (this._remoteOnly) {
@@ -1197,22 +1366,19 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       }))
       for (const hit of rows) {
         if (!hit) continue
+        // The id names this store's scope; a row from outside it is not the one asked for.
+        if (hit.row.scope !== 'global' && !isScopeWithin(hit.row.scope, entry.scope)) continue
         // remote-only: a personal row on the team host is not this folder's.
         if (this._remoteOnly && hit.row.scope !== 'global' && !(this._isDeliverableTeamScope(hit.row.scope) && isScopeWithin(hit.row.scope, entry.scope))) continue
         taken.add(hit.id)
-        const cloned = { ...hit.row } as Engram & { _originalId?: string; _storeScope?: string }
-        cloned._originalId = hit.row.id
-        cloned._storeScope = entry.scope
-        if (cloned.scope === 'global') cloned.scope = entry.scope
-        cloned.id = hit.id
-        out.push(cloned)
+        out.push({ ...admitServerRow(hit.row, entry.scope), id: hit.id })
       }
     }
     return out
   },
 
-  async list(options?: { scope?: string; scopes?: string[]; domain?: string; min_strength?: number; include_expired?: boolean }): Promise<Engram[]> {
-    return await this._filterEngrams(options)
+  async list(options?: { scope?: string; scopes?: string[]; domain?: string; min_strength?: number; include_expired?: boolean; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]> {
+    return await this._filterEngrams({ include_replaced: true, ...options })
   },
 
   async ready(): Promise<void> {
@@ -1222,12 +1388,16 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
   _applyResidualFilters(engrams: Engram[], options?: RecallOptions & { include_expired?: boolean }): Engram[] {
     // A query adapter's rows never include a queued remote-only save.
     let out = withoutRemoteOnlyQueued(engrams)
-    if (!options?.include_expired) {
-      // Instants compared as instants, not lexically: a lexical compare would
-      // read `valid_until: 2026-09-07T01:00:00Z` as still valid at noon that
-      // day.
-      const nowMs = Date.now()
-      out = out.filter(e => isCurrentlyValid(e.temporal, nowMs))
+    // `include_expired` opts out of the dates: callers that need dedup-identity
+    // parity with learn()'s content-hash gate (which ignores temporal validity,
+    // e.g. the migration import engine) must see the full active set.
+    // The permitted-scope list is checked here for rows from every source: a
+    // read path must never ignore it, and an empty list matches nothing.
+    const mayServe = compileServe(this._serveRequest('search', options))
+    out = out.filter(e => mayServe(e as ServableEngram).serve)
+    if (options?.tags?.length) {
+      const wanted = new Set(options.tags.map(t => t.toLowerCase()))
+      out = out.filter(e => e.tags?.some(t => wanted.has(t.toLowerCase())))
     }
     if (options?.min_strength !== undefined) {
       out = out.filter(e => e.activation.retrieval_strength >= options.min_strength!)
@@ -1236,7 +1406,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
   },
 
   _grantedScopes(): string[] {
-    return [...new Set((this.config.stores ?? []).map(s => s.scope))]
+    return [...new Set((this.config.stores ?? []).filter(s => s.grant !== false).map(s => s.scope))]
   },
 
   async _hybridCandidates(query: string, options?: RecallOptions & { include_expired?: boolean }): Promise<Engram[]> {
@@ -1250,8 +1420,9 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
           ...(options?.scopes !== undefined ? { scopes: options.scopes } : {}),
           ...(options?.domain !== undefined ? { domain: options.domain } : {}),
           visibilityGrants: this._grantedScopes(),
+          ...readerFilter(options),
         })
-        if (narrowed.exhausted) return withoutRemoteOnlyQueued(narrowed.rows)
+        if (narrowed.exhausted) return await this._servedRows(narrowed.rows, options)
       } catch {
         // A pushdown failure must never fail a recall — fall back to the
         // in-memory read.
@@ -1302,16 +1473,8 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       // sync semantics. _loadAllEngrams reads through a mtime-based cache,
       // so the cost is comparable. remote-only: the read corpus (team store
       // rows + packs), never the personal store.
+      // Status and the permitted-scope allow-list are the serving rule's, below.
       engrams = await this._readCorpus()
-      engrams = engrams.filter(e => e.status === 'active')
-      if (options?.scopes !== undefined) {
-        // Permitted-scope allow-list. The in-memory twin of the SQL
-        // `scope = ANY($n)` pushdown, so the YAML path can never be the one
-        // read path that silently ignores an authorization filter. EXACT
-        // membership; `[]` matches nothing — see scopeAllowFilter.
-        const allowed = scopeAllowFilter(options.scopes)
-        engrams = engrams.filter(e => allowed(e.scope))
-      }
       if (options?.domain) {
         engrams = engrams.filter(e => e.domain?.startsWith(options.domain!))
       }
@@ -1331,20 +1494,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       }
       }
     }
-    // Temporal validity: exclude expired or not-yet-valid engrams.
-    // `include_expired` opts out — callers that need dedup-identity parity
-    // with learn()'s content-hash gate (which ignores temporal validity,
-    // e.g. the migration import engine) must see the full active set.
-    if (!options?.include_expired) {
-      // One evaluator, shared with _applyResidualFilters and injection.
-      const nowMs = Date.now()
-      engrams = engrams.filter(e => isCurrentlyValid(e.temporal, nowMs))
-    }
-    if (options?.min_strength !== undefined) {
-      engrams = engrams.filter(e => e.activation.retrieval_strength >= options.min_strength!)
-    }
-    // Unbound, a queued remote-only save is never a result.
-    return withoutRemoteOnlyQueued(engrams)
+    return await this._servedRows(engrams, options)
   },
 
   async _reactivateWithinDeadline(results: Engram[], deadlineAt: number): Promise<void> {
@@ -1443,7 +1593,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       const allEngrams = canTarget
         ? await store.loadByIds!([...resultIds])
         : await this._primaryStore.load()
-      const today = new Date().toISOString().slice(0, 10)
+      const today = this._now().toISOString().slice(0, 10)
       // WHICH engrams changed, not merely whether any did. A recall touches a
       // handful of rows; tracking them lets a store that supports targeted
       // updates write only those instead of the whole corpus, under the global
@@ -1562,24 +1712,23 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     if (intent) {
       result = pglite
         ? await this._pgliteHybridRecall(query, intentLimit, filtered, undefined, opts.restrict)
-        : await hybridSearchWithMeta(filtered, query, intentLimit, this.paths.root, undefined, searchOpts)
-      let routed = applyIntentRouting(result.engrams, intent.profile)
+        : await hybridSearchWithMeta(filtered, query, intentLimit, this.paths.root, undefined, { ...searchOpts, now: this._now() })
+      let routed = applyIntentRouting(result.engrams, intent.profile, this._now())
       let rerankedCount = result.reranked
       if (rerank) {
         const reranked = await applyReranker(routed, query, rerank)
         routed = reranked.engrams
         rerankedCount = reranked.count
       }
-      result = { ...result, engrams: routed.slice(0, limit), reranked: rerankedCount }
+      result = { ...result, ...routedRanking(result, routed, limit), reranked: rerankedCount }
     } else if (pglite) {
       result = await this._pgliteHybridRecall(query, limit, filtered, rerank, opts.restrict)
     } else {
-      result = await hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, searchOpts)
+      result = await hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { ...searchOpts, now: this._now() })
     }
     // Feedback is part of recall's ranking (owner decision 2026-11-22): it
     // nudges the finished order, so recall and unified injection — which
     // takes this order — rank the same way.
-    const reordered = applyFeedbackOrder(result.engrams, e => e)
-    return reordered === result.engrams ? result : { ...result, engrams: reordered }
+    return { ...result, ...this._rankedByFeedback(result.ranking ?? { pool: result.engrams, scores: new Map() }, limit) }
   },
 }

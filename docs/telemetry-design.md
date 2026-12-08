@@ -115,7 +115,7 @@ Both produce the same external footprint. Without a signal from inside the runni
 **Primary metric: weekly learn rate per install.**
 
 - A `learn` event fires when `plur_learn` returns success (engram persisted).
-- A `recall` event fires when `plur_recall_hybrid` returns ≥1 hit.
+- A `recall` event fires when `plur_recall` returns ≥1 hit.
 - Counters aggregate locally and flush once per day (or on process exit) as a single record.
 
 Record shape (exact fields, nothing else):

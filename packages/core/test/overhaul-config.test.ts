@@ -102,7 +102,7 @@ describe('overhaul config keys', () => {
     expect(resolvePinningConfig(PlurConfigSchema.parse({}))).toEqual({ agents: 'allow' })
   })
 
-  it('reports no invalid keys for a valid or absent block (H4)', () => {
+  it('reports no invalid keys for a valid or absent block', () => {
     expect(invalidOverhaulConfigKeys({})).toEqual([])
     expect(invalidOverhaulConfigKeys({ injection: { mode: 'unified' }, pinning: { agents: 'deny' } })).toEqual([])
     expect(invalidOverhaulConfigKeys({ injection: 'garbage' })).toEqual([])
@@ -114,7 +114,7 @@ describe('overhaul config keys', () => {
   })
 })
 
-describe('loadConfig with one bad overhaul value (H4)', () => {
+describe('loadConfig with one bad overhaul value', () => {
   it('keeps every store', () => {
     const dir = mkdtempSync(join(tmpdir(), 'plur-h4-'))
     try {

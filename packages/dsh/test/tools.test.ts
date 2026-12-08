@@ -25,6 +25,28 @@ const run = async (tool: any, args: unknown = {}) => {
 }
 
 describe('registerTools', () => {
+  it('plur_forget asks the engine for a full forget, so a memory saved several times goes with one call', async () => {
+    const calls: unknown[][] = []
+    const plur = {
+      forget: async (...a: unknown[]) => { calls.push(a) },
+      capabilities: async () => ({ forget: true }),
+    }
+    const { tools } = collect(plur)
+    const text = await run(byName(tools, 'plur_forget'), { id: 'ENG-1' })
+    expect(text).toBe('Retired.')
+    expect(calls.length, 'precondition: the engine was asked to forget').toBe(1)
+    expect(calls[0][0]).toBe('ENG-1')
+    expect(calls[0][2], 'without force the engine only lowers the save count and the memory stays').toMatchObject({ force: true })
+  })
+
+  it('plur_forget of a locked memory passes the refusal on, with the command the owner runs', async () => {
+    const plur = {
+      forget: async () => { throw Object.assign(new Error('ENG-1 is locked. The owner runs: plur forget ENG-1'), { code: 'memory-locked' }) },
+      capabilities: async () => ({ forget: true }),
+    }
+    expect(await run(byName(collect(plur).tools, 'plur_forget'), { id: 'ENG-1', ownerConfirmed: true })).toContain('plur forget ENG-1')
+  })
+
   it('registers exactly the five tools', () => {
     expect(collect().tools.map(t => t.name).sort()).toEqual(
       ['plur_feedback', 'plur_forget', 'plur_learn', 'plur_recall', 'plur_status'],
@@ -52,6 +74,16 @@ describe('registerTools', () => {
     const plur = { recall: vi.fn(async () => [{ id: 'ENG-1', statement: 'Pin your deps.' }]) }
     expect(await run(byName(collect(plur).tools, 'plur_recall'), { query: 'deps' }))
       .toContain('[ENG-1] Pin your deps.')
+  })
+
+  it('plur_recall says which memory waits for review and which was replaced', async () => {
+    const plur = { recall: async () => [
+      { id: 'ENG-1', statement: 'Pin your deps.', commitment: 'draft' },
+      { id: 'ENG-2', statement: 'Use npm.', relations: { superseded_by: ['ENG-3'] } },
+    ] }
+    const text = await run(byName(collect(plur).tools, 'plur_recall'), { query: 'deps' })
+    expect(text).toContain('[ENG-1] Pin your deps. [waiting for review]')
+    expect(text).toContain('[ENG-2] Use npm. [replaced by ENG-3]')
   })
 
   it('plur_recall says so plainly when nothing matches', async () => {

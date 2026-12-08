@@ -1,17 +1,12 @@
-import { unlinkSync } from 'fs'
 import { type GlobalFlags } from '../plur.js'
 import { hookFolderPolicy, isWorkingMode, payloadDir, plurRoot } from '../lib/folder-gate.js'
-import { endFolderNonceSession } from '@plur-ai/core'
+import { endFolderNonceSession, endSession } from '@plur-ai/core'
 import { flushOutboxForHook, HOOK_OUTBOX_BUDGET_MS } from '../lib/hook-outbox-flush.js'
-import { removePinMarker, codexPinContextId } from '../lib/pin-marker.js'
 import {
   readStdinJson,
   runCodexHook,
   codexSessionId,
-  sentinelPath,
-  counterPath,
   cleanupStaleSessionFiles,
-  sessionDirSafeToSweep,
   sessionDir,
 } from '../lib/codex-hook-io.js'
 
@@ -33,22 +28,10 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     const dir = payloadDir(input)
     const policy = hookFolderPolicy(dir, flags)
     if (!isWorkingMode(policy)) return
-    // #2001: the session's pin marker goes with it; a later resume offers the
-    // pins again. Only past the folder gate: an off folder changes nothing.
-    if (endingId) removePinMarker(codexPinContextId(endingId))
-    const sessionId = codexSessionId(input)
-    if (sessionId && sessionDirSafeToSweep(sessionDir())) {
-      // Never unlink through a symlinked or foreign directory — the same rule
-      // the stale sweep follows.
-      for (const p of [
-        sentinelPath(sessionId),
-        counterPath(sessionId, 'guard-count'),
-        counterPath(sessionId, 'tool-count'),
-      ]) {
-        try { unlinkSync(p) } catch { /* already gone */ }
-      }
-      cleanupStaleSessionFiles()
-    }
+    // Every file of the session goes with it (a later resume offers the pins
+    // again). Only past the folder gate: an off folder changes nothing.
+    if (codexSessionId(input)) endSession(plurRoot(flags), codexSessionId(input), [sessionDir()])
+    cleanupStaleSessionFiles()
 
     // Bound to the payload's folder, not this process's.
     await flushOutboxForHook(flags, { hook: 'hook-codex-session-end', budgetMs: HOOK_OUTBOX_BUDGET_MS.codexSessionEnd, folder: { dir, policy } })

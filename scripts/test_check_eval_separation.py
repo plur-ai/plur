@@ -52,8 +52,13 @@ def _owned(path: str, patterns: list[str]) -> bool:
 def test_codeowners_covers_every_kind_of_judge_file():
     lines = (Path(__file__).resolve().parent.parent / ".github" / "CODEOWNERS").read_text().splitlines()
     patterns = [ln.split()[0] for ln in lines if ln.strip() and not ln.startswith("#")]
-    for p in ["package.json", "evals/promises.yaml", ".evals/gate.py", "scripts/check-eval-separation.py",
-              "scripts/test_check_eval_separation.py", "scripts/test_evals_harness.py", "scripts/evals-local.sh", "scripts/judge-intact.sh",
+    for p in ["package.json", "pnpm-workspace.yaml", "vitest.config.ts",
+              "packages/core/vitest.config.ts", "packages/core/tsup.config.ts",
+              "evals/promises.yaml", ".evals/gate.py",
+              "scripts/check-eval-separation.py", "scripts/check-promise-status.py",
+              "scripts/test_check_eval_separation.py", "scripts/test_check_promise_status.py",
+              "scripts/test_evals_harness.py", "scripts/evals-local.sh", "scripts/judge-intact.sh",
+              "spec/formal/formal_check.py", "spec/formal/test_formal_check.py",
               "packages/core/test/helpers/stub-server.ts", ".github/workflows/evals.yml", ".github/CODEOWNERS"]:
         assert sep.classify([p])[0] == [p], p
         assert _owned(p, patterns), f"{p} is a judge file but no CODEOWNERS line covers it"
@@ -64,11 +69,31 @@ def test_source_alone_and_tests_alone_pass():
     assert sep.classify(["evals/README.md", "packages/core/test/x.test.ts"])[1] == []
 
 
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_"):
-            fn()
-    print("ok")
+def test_python_hermes_langchain_and_plugin_sources_are_classified_as_code():
+    for src in [
+        "packages/python/plur_ai/client.py",
+        "packages/hermes/plur_hermes/plugin.py",
+        "packages/hermes/plugin.yaml",
+        "packages/langchain/plur_langchain/memory.py",
+        "packages/claw/openclaw.plugin.json",
+    ]:
+        judge, code = sep.classify(["evals/privacy/test_promise_PRV1_x.test.ts", src])
+        assert judge and code == [src], (src, judge, code)
+        assert sep.strict_refused([src]) == [], src
+    for test_file in [
+        "packages/python/tests/test_client.py",
+        "packages/hermes/test/test_plugin.py",
+        "packages/langchain/tests/test_memory.py",
+    ]:
+        assert sep.strict_refused([test_file]) == [], test_file
+
+
+def test_build_and_vitest_configs_are_judge_files():
+    for cfg in ["pnpm-workspace.yaml", "vitest.config.ts",
+                "packages/core/vitest.config.ts", "packages/core/tsup.config.ts",
+                "spec/formal/formal_check.py"]:
+        judge, code = sep.classify([cfg, "packages/core/src/index.ts"])
+        assert judge == [cfg] and code, (cfg, judge, code)
 
 
 def test_strict_mode_allows_only_product_source_and_product_tests():
@@ -109,6 +134,9 @@ def scratch_repo(d: str):
     (Path(d) / "packages/core/test").mkdir(parents=True)
     (Path(d) / "packages/core/src").mkdir(parents=True)
     (Path(d) / "evals/inject/test_promise_INJ9_b.test.ts").write_text("// eval\n")
+    (Path(d) / "packages/core/package.json").write_text(
+        '{"name":"@plur-ai/core","scripts":{"build":"tsup"},"dependencies":{"yaml":"2.0.0"}}\n'
+    )
     git("add", "-A"); git("commit", "-qm", "base")
     git("checkout", "-qb", "stacked")
     return git
@@ -139,3 +167,40 @@ def test_a_source_file_with_a_quoted_name_is_still_source():
         r = check(d)
         assert r.returncode == 1, r.stdout + r.stderr
         assert "packages/core/src/\u00e9.ts" in r.stdout, r.stdout
+
+
+def test_subpackage_scripts_change_with_source_is_caught_but_dep_bump_is_allowed():
+    """Editing `scripts` in packages/*/package.json runs arbitrary code before the gate."""
+    with tempfile.TemporaryDirectory() as d:
+        git = scratch_repo(d)
+        (Path(d) / "packages/core/src/index.ts").write_text("export const x = 1\n")
+        (Path(d) / "packages/core/package.json").write_text(
+            '{"name":"@plur-ai/core","scripts":{"build":"tsup"},"dependencies":{"yaml":"2.1.0"}}\n'
+        )
+        git("add", "-A"); git("commit", "-qm", "dep bump with source")
+        r = check(d)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+        (Path(d) / "packages/core/package.json").write_text(
+            '{"name":"@plur-ai/core","scripts":{"build":"tsup && echo tampered"},"dependencies":{"yaml":"2.1.0"}}\n'
+        )
+        git("add", "-A"); git("commit", "-qm", "build script edit with source")
+        r = check(d)
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "packages/core/package.json" in r.stdout, r.stdout
+
+
+if __name__ == "__main__":
+    import traceback
+    failed = []
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            try:
+                fn()
+            except Exception:   # noqa: BLE001
+                failed.append(name)
+                print(f"FAIL {name}\n{traceback.format_exc()}", file=sys.stderr)
+    if failed:
+        print(f"{len(failed)} failed: {', '.join(failed)}", file=sys.stderr)
+        sys.exit(1)
+    print("ok")

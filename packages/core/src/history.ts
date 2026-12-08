@@ -1,3 +1,4 @@
+import { makeStoreDir } from './store-access.js'
 import * as fs from 'fs'
 import { withLock } from './file-lock.js'
 import { storeFileMode } from './sync.js'
@@ -7,21 +8,27 @@ import { dirname, join } from 'path'
 import { createHash } from 'crypto'
 // session-manifest imports this module too; the cycle is safe because the
 // record hash is only called at checkpoint time, after both have loaded.
-import { computeRecordHash } from './session-manifest.js'
+import { computeRecordHashV1 } from './session-manifest.js'
 import type { Engram } from './schemas/engram.js'
+import { extensionNameProblem } from './extensions/names.js'
+import type { ExtensionActivity } from './extensions/types.js'
 
 export interface HistoryEvent {
-  event: 'engram_created' | 'engram_updated' | 'engram_merged' | 'feedback_received' | 'engram_retired' | 'engram_decremented' | 'engram_promoted' | 'engram_rescoped' | 'failure_reported' | 'procedure_evolved' | 'recurrence_detected' | 'contradiction_detected' | 'scope_promoted' | 'buffer_pruned' | 'weekly_review' | 'engram_route_failed' | 'co_injection' | 'injection_outcome' | 'session_scope_changed' | 'dedup_near_duplicate' | 'engram_duplicate_absorbed' | 'checkpoint'
+  event: 'engram_created' | 'engram_updated' | 'engram_merged' | 'feedback_received' | 'engram_retired' | 'engram_decremented' | 'engram_promoted' | 'engram_rescoped' | 'failure_reported' | 'procedure_evolved' | 'recurrence_detected' | 'contradiction_detected' | 'scope_promoted' | 'buffer_pruned' | 'weekly_review' | 'engram_route_failed' | 'removal_dismissed' | 'co_injection' | 'injection_outcome' | 'session_scope_changed' | 'dedup_near_duplicate' | 'engram_duplicate_absorbed' | 'checkpoint'
     /** A later copy of a clashing id was given a fresh id. `engram_id` is the NEW id; `data.from` the old one. */
     | 'engram_rekeyed'
     /** Engrams a recall returned to a session. `data.ids`, `data.session_id`, `data.query_hash`, `data.source`. */
     | 'recall_returned'
     /** A sync pull changed memories this machine did not write. `data.engram_ids` names them; `data.cause`. */
     | 'store_synced'
-    /** compact() removed retired rows. `data.engram_ids` names them. */
+    /** compact() removed retired rows. `data.engram_ids` names them; `data.removed` gives each one's record hash as it was. */
     | 'store_compacted'
-    /** Store consolidation merged this engram into another (overhaul W6, R2). `data.into`, `data.change_id`, `data.plan_id`, `data.cluster_id`. */
+    /** purgeTensions() cleared old conflict links. `data.engram_ids` names the memories that had them; `data.links` counts the links. */
+    | 'conflicts_purged'
+    /** Store consolidation merged this engram into another. `data.into`, `data.change_id`, `data.plan_id`, `data.cluster_id`. */
     | 'consolidated_into'
+    /** What one extension did in one operation, as counts. `data.extension_id`, `data.session_id`, and the counts of `ExtensionActivity`. */
+    | 'extension_activity'
   /**
    * Engram this event belongs to. Session-level events
    * (`session_scope_changed`) carry no engram — they use `''`, which by
@@ -452,9 +459,8 @@ export function appendHistoryStamped(
   const historyDir = join(root, 'history')
   // security audit 2026-11-06: history files are never wider than engrams.yaml
   const fileMode = storeFileMode(join(root, 'engrams.yaml'))
-  if (!fs.existsSync(historyDir)) {
-    fs.mkdirSync(historyDir, { recursive: true })
-  }
+  // A failure here shows, with a warning, when the line is written below.
+  try { makeStoreDir(historyDir) } catch { /* see above */ }
 
   const date = event.timestamp.slice(0, 7) // YYYY-MM
   // Recomputed under the lock (targetMonthFile): an event stamped before a
@@ -731,7 +737,7 @@ export function appendHistoryBatch(root: string, events: readonly HistoryEvent[]
     return ok
   }
   try {
-    if (!fs.existsSync(historyDir)) fs.mkdirSync(historyDir, { recursive: true })
+    if (!fs.existsSync(historyDir)) makeStoreDir(historyDir)
   } catch (err) {
     logger.warning(`[plur] history directory ${historyDir} could not be created: ${(err as Error).message}. The operation itself succeeded.`)
     return false
@@ -789,6 +795,14 @@ export interface CheckpointData {
   /** The session this checkpoint closed, when a session end wrote it. */
   session_id?: string
   /**
+   * The owner's acceptance of events that carry no hash although the chain had
+   * begun (an older PLUR wrote to this store): how many such events precede
+   * this checkpoint. `plur verify` stops reporting exactly that many. Written
+   * only on an explicit request (`plur checkpoint --accept-unchained`), never
+   * by a session end.
+   */
+  accepts_unchained?: number
+  /**
    * Ed25519 signature over the checkpoint's canonical bytes, base64-encoded.
    * Present only when the acting identity has a key configured.
    * An unsigned checkpoint is a valid L2 object — absence is "unsigned", not error.
@@ -826,7 +840,7 @@ export function attestStore(engramsPath: string): { store_hash: string; engram_c
   // Hash parsed CONTENT, not bytes, so the digest is stable across line
   // endings, emitter and platform. Relies on sortKeysDeep honouring toJSON
   // (js-yaml yields Date objects). Each engram reduces to id, status and its
-  // record hash (`computeRecordHash`), never usage counters, so ordinary
+  // record hash (`computeRecordHashV1`), never usage counters, so ordinary
   // recall/feedback does not make `plur verify` report BROKEN.
   const parsed = yaml.load(raw)
   const engram_count = countActive(parsed, engramsPath)
@@ -868,7 +882,7 @@ function storeRecords(parsed: unknown): Array<{ id: string; status: string; reco
   if (!Array.isArray(list)) return []
   return list
     .filter((e): e is Record<string, unknown> => e !== null && typeof e === 'object')
-    .map(e => ({ id: String(e.id ?? ''), status: String(e.status ?? 'active'), record: computeRecordHash(e as unknown as Engram) }))
+    .map(e => ({ id: String(e.id ?? ''), status: String(e.status ?? 'active'), record: computeRecordHashV1(e as unknown as Engram) }))
 }
 
 /**
@@ -937,6 +951,8 @@ function canonicalBytesOf(value: unknown): Buffer {
  * @param engramsPath - absolute path to engrams.yaml.
  * @returns the number of active engrams.
  * @throws if the store cannot be read or parsed.
+ *
+ * @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26.
  */
 export function countEngramsInStore(engramsPath: string): number {
   return attestStore(engramsPath).engram_count
@@ -979,6 +995,7 @@ export function emitCheckpoint(
   timestamp?: string,
   signing?: CheckpointSigningOptions,
   sessionId?: string,
+  accept?: { acceptUnchained?: boolean },
 ): CheckpointData {
   const ts = timestamp ?? new Date().toISOString()
 
@@ -999,6 +1016,9 @@ export function emitCheckpoint(
     // rare. A throw aborts the checkpoint (see onPrevFailure).
     const { store_hash, engram_count, store_buckets } = attestStore(engramsPath)
     const data: CheckpointData = { chain_head: prev, store_hash, store_buckets, engram_count, actor, ...(sessionId ? { session_id: sessionId } : {}) }
+    // Counted here, under the chain lock, so the number is the log this
+    // checkpoint chains onto.
+    if (accept?.acceptUnchained) data.accepts_unchained = countUnchainedAfterChain(root)
     event.data = data as unknown as Record<string, unknown>
 
     // Sign the checkpoint if a key is available. The signature is
@@ -1089,6 +1109,29 @@ export function mintedIdsWithPrefix(root: string, yearMonth: string, prefixes: s
 /**
  * List all available history months (YYYY-MM format).
  */
+/**
+ * How many events carry no hash although an earlier event in the log does.
+ * - Chaining PLUR always writes a hash, so these come from an older PLUR
+ *   writing to the same store, or from an edit that deleted the hashes.
+ * - A line that will not parse is skipped: `plur verify` refuses on it itself.
+ */
+export function countUnchainedAfterChain(root: string): number {
+  let chained = false
+  let count = 0
+  for (const month of listHistoryMonths(root)) {
+    let text: string
+    try { text = fs.readFileSync(join(root, 'history', `${month}.jsonl`), 'utf8') } catch { continue }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue
+      let ev: { hash?: unknown } | null
+      try { ev = JSON.parse(line) } catch { continue }
+      if (ev === null || typeof ev !== 'object') continue
+      if (ev.hash === undefined) { if (chained) count++ } else chained = true
+    }
+  }
+  return count
+}
+
 export function listHistoryMonths(root: string): string[] {
   const historyDir = join(root, 'history')
   if (!fs.existsSync(historyDir)) return []
@@ -1117,6 +1160,40 @@ export function readHistoryForEngram(root: string, engramId: string | ReadonlySe
     }
   }
   return events
+}
+
+/**
+ * Event fields that hold a memory's words (or a failure report about them).
+ * Since 0.25 only a failure report and an evolved procedure write any; the
+ * others are in older logs, which stay as they are.
+ */
+const HISTORY_TEXT_FIELDS = ['statement', 'new_statement', 'old_statement', 'incoming_preview', 'failure_context'] as const
+
+/** Other memories an event's text can quote: the replacement, and the other side of a contradiction. */
+export function historyQuotes(event: HistoryEvent): string[] {
+  return [event.data?.superseded_by, event.data?.engram_b].filter((id): id is string => typeof id === 'string')
+}
+
+/**
+ * Events as they may be shown: the words of a forgotten memory are left out and
+ * the event says so (`text_withheld`). What happened, when and why stays. A
+ * near-duplicate event quotes a memory it does not name, so its text is left
+ * out in every case. The log on disk is unchanged; the hash on a shortened
+ * event is the stored event's.
+ */
+export function withoutForgottenText(events: readonly HistoryEvent[], forgotten: ReadonlySet<string>): HistoryEvent[] {
+  return events.map(event => {
+    const own = forgotten.has(event.engram_id)
+    const quoted = historyQuotes(event).some(id => forgotten.has(id))
+    const drop = new Set<string>(own ? HISTORY_TEXT_FIELDS : [])
+    if (quoted) drop.add('new_statement')
+    if (event.event === 'dedup_near_duplicate') drop.add('statement')
+    // The judge's reason can quote either side.
+    if (event.event === 'contradiction_detected' && (own || quoted)) drop.add('reason')
+    const kept = Object.entries(event.data ?? {}).filter(([k]) => !drop.has(k))
+    if (kept.length === Object.keys(event.data ?? {}).length) return event
+    return { ...event, data: { ...Object.fromEntries(kept), text_withheld: true } }
+  })
 }
 
 /**
@@ -1182,6 +1259,53 @@ export function generateInjectionId(): string {
 }
 
 /**
+ * What each extension did, added up from the `extension_activity` events: in
+ * the last `days`, or in one session. Undefined when there is nothing to say.
+ * Names and numbers only, each checked, so a crafted line adds no text.
+ */
+export function readExtensionActivity(root: string, opts: { now: Date; days?: number; session_id?: string }): Record<string, ExtensionActivity> | undefined {
+  const since = opts.days && opts.days > 0 ? opts.now.getTime() - opts.days * 86_400_000 : -Infinity
+  const totals = new Map<string, ExtensionActivity>()
+  for (const month of listHistoryMonths(root)) {
+    for (const event of readHistory(root, month)) {
+      if (event.event !== 'extension_activity' || !(Date.parse(event.timestamp) >= since)) continue
+      if (opts.session_id !== undefined && event.data.session_id !== opts.session_id) continue
+      const name = event.data.extension_id
+      if (extensionNameProblem(name) !== null) continue
+      let t = totals.get(name as string)
+      if (!t) totals.set(name as string, t = { refused: 0, held: 0, sent_for_review: 0, withheld: 0, added: 0, reordered: 0, failed: 0, saved: 0, changed: 0, ran: 0 })
+      for (const key of Object.keys(t) as Array<keyof ExtensionActivity>) {
+        const n = event.data[key]
+        if (typeof n === 'number' && Number.isSafeInteger(n) && n > 0) t[key] += n
+      }
+    }
+  }
+  return totals.size ? Object.fromEntries([...totals].sort(([a], [b]) => a < b ? -1 : 1)) : undefined
+}
+
+/** Does this look like an id {@link generateInjectionId} made? */
+export function isInjectionId(id: string): boolean {
+  return /^INJ-[A-Za-z0-9-]{1,64}$/.test(id)
+}
+
+/**
+ * The memories an injection or a recorded recall gave, by its id; null when
+ * the recent history does not name it (a recall outside a session leaves no
+ * record).
+ */
+export function injectionMemories(root: string, injectionId: string, now: Date, maxMonths = 2): string[] | null {
+  const allowed = new Set(Array.from({ length: maxMonths }, (_, i) =>
+    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)).toISOString().slice(0, 7)))
+  for (const month of listHistoryMonths(root).filter(m => allowed.has(m)).reverse()) {
+    for (const event of readHistory(root, month)) {
+      const named = event.event === 'co_injection' ? event.engram_id : event.event === 'recall_returned' ? event.data.injection_id : undefined
+      if (named === injectionId) return Array.isArray(event.data.ids) ? event.data.ids.filter((x): x is string => typeof x === 'string') : []
+    }
+  }
+  return null
+}
+
+/**
  * Compact, stable hash of the injection query context. Case- and
  * whitespace-insensitive so retries of the same task hash identically.
  */
@@ -1203,8 +1327,8 @@ export function isRecentDuplicateInjection(
   windowMs = 5_000,
   source?: string,
   sessionId?: string,
+  now: number = Date.now(),
 ): boolean {
-  const now = Date.now()
 
   /**
    * Read the tail of one month file.
@@ -1296,11 +1420,11 @@ export function findLatestInjectionFor(
   root: string,
   engramId: string,
   maxMonths = 2,
+  now: Date = new Date(),
 ): { injection_id: string; timestamp: string } | null {
   // Time-based window: the maxMonths calendar months ending at the current
   // month. A sparse store's newest files can be arbitrarily old — linking
   // feedback to an injection from years ago would be a false label.
-  const now = new Date()
   const allowed = new Set<string>()
   for (let i = 0; i < maxMonths; i++) {
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1))
@@ -1348,7 +1472,7 @@ export interface CoInjectionData {
   source?: InjectionSource
   scope?: string
   session_id?: string
-  /** True when the injection counter was skipped for lack of time before the bookkeeping deadline (H7). */
+  /** True when the injection counter was skipped for lack of time before the bookkeeping deadline. */
   counter_skipped?: boolean
 }
 

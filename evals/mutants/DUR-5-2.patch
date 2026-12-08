@@ -1,12 +1,11 @@
 diff --git a/packages/core/src/migrations/runner.ts b/packages/core/src/migrations/runner.ts
 --- a/packages/core/src/migrations/runner.ts
 +++ b/packages/core/src/migrations/runner.ts
-@@ -249,7 +249,7 @@
- 
-     // Load engrams as raw objects (passthrough schema)
-     let engrams = loadEngrams(engramsPath)
--    backupPath = options?.dryRun ? null : createBackup(engramsPath, currentVersion)
-+    backupPath = null // MUTANT: no backup before upgrading
- 
-     for (const migration of pending) {
-       logger.info(`Running migration: ${migration.id} — ${migration.description}`)
+@@ -171,6 +171,7 @@
+ function createBackup(t: Target, version: number): string | null {
+   const engramsPath = t.engrams
+   if (!fs.existsSync(engramsPath)) return null
++  return null // MUTANT: no backup before upgrading
+   const backupPath = t.backup(version)
+   // Do not clobber an existing backup for this version. It is from an earlier,
+   // better state; overwriting it before the live store is validated could

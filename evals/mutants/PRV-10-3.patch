@@ -1,0 +1,12 @@
+diff --git a/packages/core/src/plur/scope-guards.ts b/packages/core/src/plur/scope-guards.ts
+--- a/packages/core/src/plur/scope-guards.ts
++++ b/packages/core/src/plur/scope-guards.ts
+@@ -592,7 +592,7 @@
+   admitWrite(request: WriteRequest): WriteAdmission {
+     this.reloadConfigIfChanged()
+     return admitWrite(request, {
+-      allowSecrets: this.config.allow_secrets === true,
++      allowSecrets: false,
+       offendingForScope: (text, scope) => this._offendingHitsForScope(text, scope),
+       suppressed: (statement, fields) => {
+         const hit = this._suppressionMatcher()?.find(statement, carriedTexts(fields))

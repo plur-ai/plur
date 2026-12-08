@@ -372,15 +372,6 @@ export function readPendingCounters(date: string, opts: CountersOpts = {}): Stor
   return readStoredCounters(join(pendingDir, `${date}.json`))
 }
 
-export function deletePending(date: string, opts: CountersOpts = {}): void {
-  const pendingDir = opts.pendingDir ?? defaultPendingDir()
-  try {
-    unlinkSync(join(pendingDir, `${date}.json`))
-  } catch {
-    /* ignore — already gone */
-  }
-}
-
 // Migration helper: if counters.json holds a stale date (e.g. an install that
 // predates the pending directory), shunt it into pending-dir so flushIfNeeded
 // picks it up.

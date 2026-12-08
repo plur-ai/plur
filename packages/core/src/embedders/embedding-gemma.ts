@@ -7,6 +7,7 @@
  * Role prefixes per the model card: "task: search result | query: " for queries,
  * "title: none | text: " for documents (the default when `role` is omitted).
  */
+import { modelSessionOptions } from './session-options.js'
 import type { EmbedderAdapter, EmbedRole } from './types.js'
 import {
   importTransformers, resolveLoadCacheDir, modelPresence, envOf, refuseMissingModelOffline, localOnlyOptions,
@@ -51,7 +52,7 @@ async function load(): Promise<{ tokenizer: Tok; model: Mdl }> {
       await refuseMissingModelOffline(EMBEDDING_GEMMA_MODEL_ID, GEMMA_WEIGHTS, 'embedding model')
       const offline = { ...pinnedLoadOptions(EMBEDDING_GEMMA_MODEL_ID), ...localOnlyOptions() }
       const tokenizer = (await AutoTokenizer.from_pretrained(EMBEDDING_GEMMA_MODEL_ID, offline)) as unknown as Tok
-      const model = (await AutoModel.from_pretrained(EMBEDDING_GEMMA_MODEL_ID, { dtype: 'q8', ...offline })) as unknown as Mdl
+      const model = (await AutoModel.from_pretrained(EMBEDDING_GEMMA_MODEL_ID, { dtype: 'q8', ...offline, ...modelSessionOptions() })) as unknown as Mdl
       try {
         await verifyDownload()
       } catch (err) {
@@ -68,6 +69,13 @@ async function load(): Promise<{ tokenizer: Tok; model: Mdl }> {
 }
 
 let gemmaLoaded = false
+
+/** Release the loaded model; the next call loads it afresh. */
+export async function disposeEmbeddingGemma(): Promise<void> {
+  const was = loaded
+  _resetEmbeddingGemmaCache()
+  await disposeQuietly((await was?.catch(() => null))?.model)
+}
 
 /** Reset the model + tokenizer cache. Test-only. */
 export function _resetEmbeddingGemmaCache(): void {

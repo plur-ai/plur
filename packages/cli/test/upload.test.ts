@@ -58,7 +58,7 @@ it('previews eligible scopes without changing memory or configuration bytes', as
 it('sends only proposed rows and reports sent and duplicate receipts separately', async () => {
   const run = await cli(['--yes']); expect(run.code, run.stderr).toBe(0)
   const out = JSON.parse(run.stdout)
-  expect(out.counts).toEqual({ sent: 1, queued: 0, already_on_server: 1, held_for_review: 0, demoted_secret: 0, failed: 0 })
+  expect(out.counts).toEqual({ sent: 1, queued: 0, already_on_server: 1, held_for_review: 0, already_waiting_for_review: 0, demoted_secret: 0, failed: 0 })
   expect(out.not_sent).toEqual([{ id: ids[2], reason: 'stays local — no authorized scope' }])
   expect(writes).toEqual(['First team memory', 'Second team memory'])
 })
@@ -102,7 +102,9 @@ it.each([['queued', 0], ['failed', 1], ['held', 0]] as const)('counts %s outcome
   response = reply
   const run = await cli(['--yes']); expect(run.code, run.stderr).toBe(code)
   const out = JSON.parse(run.stdout), outcome = reply === 'held' ? 'held_for_review' : reply
-  expect(out.counts[outcome]).toBe(2)
+  // The server had the second one waiting already (#1760): not counted as newly held.
+  expect(out.counts[outcome]).toBe(reply === 'held' ? 1 : 2)
+  if (reply === 'held') expect(out.counts.already_waiting_for_review).toBe(1)
   expect(out.results.every((r: any) => typeof r.destination === 'string' && r.destination.length > 0)).toBe(true)
   if (reply === 'queued') expect(out.results[0].destination).toContain('not on the server yet')
   if (reply === 'held') expect(out.results[0].destination).toContain('held for review')

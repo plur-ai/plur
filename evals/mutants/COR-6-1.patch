@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/plur/serving.ts b/packages/core/src/plur/serving.ts
+index 3e4ef7e7..dcd14496 100644
+--- a/packages/core/src/plur/serving.ts
++++ b/packages/core/src/plur/serving.ts
+@@ -184,7 +184,7 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
+   },
+ 
+   async _withoutReplaced(rows: Engram[], options?: ServingOptions): Promise<Engram[]> {
+-    if (options?.include_replaced || rows.length === 0) return rows
++    if (rows) return rows // MUTANT: search returns replaced memories
+     const partners = this._tensionPartners()
+     // A memory of another store names its correction only on the correcting row, which is one of mine.
+     const told = rows.some(e => parseNamespacedId(e.id) !== null)

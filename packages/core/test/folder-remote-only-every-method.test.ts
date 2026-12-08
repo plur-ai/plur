@@ -19,6 +19,7 @@ import yaml from 'js-yaml'
 import { Plur, RemoteOnlyWriteError, YamlPrimaryStore } from '../src/index.js'
 import { StubServer } from './helpers/stub-server.js'
 import { backgroundPushesSettled } from './helpers/background-pushes.js'
+import { storeRows } from './queued-rows.js'
 
 const TOKEN = 'every-method-token'
 const TEAM = 'group:acme/client'
@@ -122,6 +123,7 @@ describe('every public Plur method in a remote-only folder', () => {
     // `null` = deliberately not called here, with the reason.
     const CALLS: Record<string, unknown[] | null> = {
       close: null, // called last, below
+      extensionProblems: [], countExtensionSlots: ['router'], purgeExtensionSlots: ['router'],
       bindFolder: null, bindFolderPolicy: null, bindFolderUnresolved: null, // change the binding under test
       // Session memory manifest (#1657): ids and hashes only, history metadata only.
       recordRecall: [{ session_id: 'ro-session', ids: [pid], query: 'dentist' }], sessionManifest: ['ro-session'], receiptsConfig: [], injectionBudget: [],
@@ -137,7 +139,7 @@ describe('every public Plur method in a remote-only folder', () => {
       rerankerSelfEval: [], rerankerEvalStatus: [], checkRerankerFit: [], embedderStatus: [], resetEmbedder: [],
       rerankerStatus: [], resetReranker: [], similaritySearch: ['dentist PERSONALZEBRA'],
       recallExpanded: ['dentist PERSONALZEBRA', { llm }], recallAutoSearch: ['dentist PERSONALZEBRA'],
-      getById: [pid], getByIds: [[pid, pinned.id, 'ENG-PMI-2026-10-01-050']], list: [], ready: [],
+      getById: [pid], rowForChange: [pid], forgottenAmong: [[pid]], tensionsForDisplay: [[]], getByIds: [[pid, pinned.id, 'ENG-PMI-2026-10-01-050']], list: [], ready: [],
       remoteHealthStatePath: [], outboxIdMapPath: [], outboxClaimsDir: [], remoteStoreStatus: [], noteRemoteHostReachable: [baseUrl],
       remoteEndpointTokenConflicts: [], inject: ['dentist PERSONALZEBRA'], injectHybrid: ['dentist PERSONALZEBRA'],
       feedback: [pid, 'positive'], saveMetaEngrams: [[{ ...personalRow, id: 'META-2026-1001-001' }]],
@@ -152,7 +154,7 @@ describe('every public Plur method in a remote-only folder', () => {
       reportFailure: [pid, 'it failed'], status: [], receipt: [], listTensions: [], suppressedTensionPairKeys: [],
       recordTensions: [[{ id_a: pid, id_b: pinned.id, statement_a: 'a', statement_b: 'b', confidence: 0.9, reason: 'x' }]],
       confirmTension: [tensionId], dismissTension: [tensionId], resolveTension: [tensionId, pid], hasUnresolvedTension: [pid],
-      getTensionsConfig: [], purgeTensions: [], statConfigMtime: [], ignoredDuplicateStores: [], removeDuplicatePrimaryStores: [],
+      getTensionsConfig: [], purgeTensions: [], ignoredDuplicateStores: [], removeDuplicatePrimaryStores: [], configIssues: [], configStatus: [],
       reloadConfigIfChanged: [], persistStores: null, mergeStoresForWriteback: null, persistDismissedScopes: null, // config writers, no engram store access
       registerEnterpriseServer: null, // config writer (development, #1631 B5): registers a server entry in config.yaml
       addStore: [join(base, 'nope.yaml'), 'project:nope'], addRemoteStore: [{ url: 'http://127.0.0.1:9', scope: 'group:nope/x' }],
@@ -170,8 +172,8 @@ describe('every public Plur method in a remote-only folder', () => {
       reofferScopes: [], getDismissedScopes: [], persistScopeMetadata: [[]], setSessionScope: [null], adjustSessionScope: [null],
       getSessionScope: [], clearSessionScope: [], trackedSessionScopes: [],
       // Added on development after #1521 (merge of #1521 onto development):
-      recallWithMeta: ['dentist PERSONALZEBRA'], outboxClaimsProblem: [], skippedProjectStores: [work], pendingProjectStores: [work],
-      refreshServerScopes: [], notNowFolder: [join(base, 'elsewhere'), { nonce: 'not-a-nonce' }],
+      recallWithMeta: ['dentist PERSONALZEBRA'], outboxClaimsProblem: [], outboxFileProblem: [], queuedElsewhere: [], quarantinedEngrams: [], scopesMissingCovers: [[]], pendingRemoval: [pid], dismissRemoval: null, /* the owner's CLI step; throws when no removal waits */ skippedProjectStores: [work], pendingProjectStores: [work],
+      refreshServerScopes: [], heldServerClaims: [], acceptServerClaims: [[]], notNowFolder: [join(base, 'elsewhere'), { nonce: 'not-a-nonce' }],
       // Shared change journal (overhaul W0): beginChange only builds a handle; the rest touch the personal store.
       beginChange: ['test.kind'], undoChange: ['CHG-none'], listChanges: [], getChange: ['CHG-none'], redactChangeJournal: [[pid]],
       // Retrieval and injection overhaul (W1/W5): reads config only.
@@ -189,6 +191,13 @@ describe('every public Plur method in a remote-only folder', () => {
       setDefaultActor: [undefined], pinPolicyFor: [], pendingPinRequests: [], pinFitReport: [],
       setPinPriority: [pid, 60], approvePinRequest: [pid], rejectPinRequest: [pid], auditPins: [llm],
       applyPinAudit: [{ kind: 'plur.pins.audit', version: 1, created_at: '2026-11-10T00:00:00.000Z', items: [], unanswered: [] }],
+      // The write gate (0.25.0): judges a write, reads config only, stores nothing.
+      admitWrite: [{ operation: 'learn', statement: 'x' }],
+      // Extensions: none is installed here; the lookup reads what recall reads.
+      mayRead: [{ id: 'x', scope: 'global', status: 'active' }], forgetMatching: ['PERSONALZEBRA'], suppressions: [], liftSuppression: ['SUP-none'],
+      learnUserFacts: [[{ role: 'user', content: 'x' }], { llm: async () => '[]', session_id: 's' }],
+      withoutWithheld: [[]], findForChange: ['dentist PERSONALZEBRA'], extensionsOf: [{}], extensionsSettled: [],
+      runExtensionJobs: [], callExtension: ['none', 'none'], describeExtensions: [], endExtensionSession: [{ summary: 'x' }], heldDrafts: [], releaseHeldDraft: [personal, { ownerConfirmed: true }], extensionChecks: [], extensionReceiptSections: [],
     }
     const names = Object.getOwnPropertyNames(Plur.prototype).filter(n => n !== 'constructor' && !n.startsWith('_'))
     const getters = names.filter(n => Object.getOwnPropertyDescriptor(Plur.prototype, n)!.get)
@@ -204,13 +213,15 @@ describe('every public Plur method in a remote-only folder', () => {
       addRemoteStore: /fetch|connect|ECONNREFUSED|reach|token|failed/i, // points at a closed port on purpose
       registerScope: /not|unknown|authori|scope/i, // the stub /me does not grant that scope
       reportFailure: /not found/i, // the personal row it names is invisible here — the point of the test
+      callExtension: /not running here/, // no extension is installed in this fixture
+      liftSuppression: /No active suppression/,
       notNowFolder: /nonce/i, // no such nonce was issued: refused before anything is written
     }
     // These must be REFUSED in the folder (with the arguments above: a personal
     // id, a local scope, or a personal-store operation). Every other method
     // must not be refused: a wrong refusal is a failure too.
     const MUST_REFUSE = new Set([
-      "listUploadCandidates", "uploadLocal",
+      "listUploadCandidates", "uploadLocal", 'releaseHeldDraft',
       'capture', 'episodeToEngram', 'saveMetaEngrams', 'exportPack', 'recordTensions', 'confirmTension',
       'dismissTension', 'resolveTension', 'purgeTensions', 'compact', 'reindex', 'reindexAsync', 'sync',
       'feedback', 'setPinned', 'setPinnedAsync', 'updateEngram', 'updateEngramAsync', 'forget', 'rescope',
@@ -226,6 +237,10 @@ describe('every public Plur method in a remote-only folder', () => {
       'planRescope', 'applyRescopePlan', 'planEnrichment', 'applyEnrichmentPlan',
       // Pin requests, the pin audit and its apply act on the personal store (overhaul D2, W3).
       'approvePinRequest', 'rejectPinRequest', 'auditPins', 'applyPinAudit',
+      // Extension slots sit on personal rows.
+      'countExtensionSlots', 'purgeExtensionSlots',
+      // Reads and retires personal rows.
+      'forgetMatching',
     ])
     const unexpected: string[] = []
     const leaks: string[] = []
@@ -311,7 +326,7 @@ describe('a queued remote-only save, acted on from outside the folder', () => {
     await backgroundPushesSettled(root)
     const outside = new Plur({ path: root })
     const personal = await outside.learn('a personal winner', { scope: 'global' })
-    const row = () => primaryRows().find(r => r.id === q.id)
+    const row = () => storeRows(root).find(r => r.id === q.id)
     const tries: Array<[string, () => Promise<unknown>]> = [
       ['update to global', () => outside.updateEngram({ ...row(), scope: 'global' })],
       ['update to local', () => outside.updateEngram({ ...row(), scope: 'local' })],

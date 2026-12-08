@@ -5,7 +5,7 @@
  *
  *   node scripts/ci-stamp-version.mjs <suffix>      e.g. ci.1a2b3c4d
  *
- * core, mcp, cli and migrate get `<their version>-<suffix>` in package.json,
+ * core, mcp, cli, plur and migrate get `<their version>-<suffix>` in package.json,
  * and the two compiled-in constants that report it (`VERSION` in
  * packages/mcp/src/version.ts, which the MCP server answers `initialize` with,
  * and `CLI_VERSION` in packages/cli/src/version.ts, which `plur --version`
@@ -17,7 +17,7 @@
  * that fell back to `npx @plur-ai/...@<version>` cannot resolve and fails
  * loudly, and a server that answers with the stamped version is this build.
  *
- * The plugins (opencode, claw, dsh) declare core as `workspace:<range>` (#1831).
+ * The plugins (opencode, claw, dsh, langchain-js) declare core as `workspace:<range>` (#1831).
  * pnpm matches that range without prereleases (semver loose, no
  * includePrerelease), so it does not match the stamped `<version>-<suffix>`:
  * pnpm then leaves the plugin→core edge out of the build graph and builds the
@@ -56,14 +56,14 @@ function stampConst(file, name, version) {
 }
 
 const version = stampPackage('core')
-for (const p of ['mcp', 'cli', 'migrate']) {
+for (const p of ['mcp', 'cli', 'plur', 'migrate']) {
   if (stampPackage(p) !== version) { console.error(`packages/${p} is not on core's version`); process.exit(1) }
 }
 stampConst('packages/mcp/src/version.ts', 'VERSION', version)
 stampConst('packages/cli/src/version.ts', 'CLI_VERSION', version)
 // pnpm's resolveWorkspaceRange: `*`, `^` and `~` match with includePrerelease,
 // any other range only with { loose: true }; a stamped core is a prerelease.
-for (const p of ['opencode', 'claw', 'dsh']) {
+for (const p of ['opencode', 'claw', 'dsh', 'langchain-js']) {
   const file = join(repo, 'packages', p, 'package.json')
   const pkg = JSON.parse(readFileSync(file, 'utf8'))
   for (const field of ['dependencies', 'peerDependencies']) {

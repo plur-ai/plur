@@ -14,7 +14,7 @@
  *
  * Real-HTTP stub server; temp HOME and PLUR home only.
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { execFileSync, spawnSync } from 'child_process'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
@@ -245,8 +245,30 @@ describe('prepareDesktop', () => {
   it('remote-only with two team scopes and none chosen: stops, and writes no folder decision', async () => {
     stub.setMe({ username: 'alice', org_id: 'example', role: 'developer', scopes: [PERSONAL, TEAM, 'group:example/ops'] })
     await expect(prepareDesktop({ PLUR_PATH: root, PLUR_DESKTOP_SERVER: baseUrl, PLUR_DESKTOP_KEY: KEY, PLUR_DESKTOP_REMOTE_ONLY: 'true' }))
-      .rejects.toThrow(/team scope/)
+      .rejects.toThrow(/does not grant exactly one\. It grants: group:example\/eng, group:example\/ops\. Set the team scope/)
     expect(folders().folders).toEqual([])
+  })
+
+  it('remote-only in a scope the key does not grant: says so and lists the granted ones, with no terminal command (#1978)', async () => {
+    const err = await prepareDesktop({ PLUR_PATH: root, PLUR_DESKTOP_SERVER: baseUrl, PLUR_DESKTOP_KEY: KEY, PLUR_DESKTOP_REMOTE_ONLY: 'true', PLUR_DESKTOP_SCOPE: 'group:example/secret' }).catch(e => e)
+    expect(err).toBeInstanceOf(DesktopSetupError)
+    expect(err.message).toContain(`does not grant the team scope group:example/secret. It grants: ${TEAM}.`)
+    expect(err.message).not.toMatch(/plur (stores|remote|scopes)|config\.yaml/)
+    expect(folders().folders).toEqual([])
+  })
+
+  it('a server that puts the key into its scope list does not get it into the setup error (#1990)', async () => {
+    stub.setMe({ username: 'alice', org_id: 'example', role: 'developer', scopes: [PERSONAL, TEAM, `group:example/${KEY}`] })
+    const err = await prepareDesktop({ PLUR_PATH: root, PLUR_DESKTOP_SERVER: baseUrl, PLUR_DESKTOP_KEY: KEY, PLUR_DESKTOP_REMOTE_ONLY: 'true' }).catch(e => e)
+    expect(err).toBeInstanceOf(DesktopSetupError)
+    expect(err.message).toContain('It grants:')
+    expect(err.message).not.toContain(KEY)
+    const spy = vi.spyOn(Plur.prototype, 'setFolder').mockImplementation(() => { throw new Error(`refused ${KEY}`) })
+    try {
+      const failed = await prepareDesktop({ PLUR_PATH: root, PLUR_DESKTOP_SERVER: baseUrl, PLUR_DESKTOP_KEY: KEY, PLUR_DESKTOP_REMOTE_ONLY: 'true', PLUR_DESKTOP_SCOPE: TEAM }).catch(e => e)
+      expect(failed.message).toContain('could not be set up: refused')
+      expect(failed.message).not.toContain(KEY)
+    } finally { spy.mockRestore() }
   })
 
   it('remote-only with a chosen team scope uses it', async () => {
@@ -378,6 +400,35 @@ describe.skipIf(!bundleReady)('the built bundle', () => {
     } finally {
       stub.appendErrorResponse = null
     }
+  }, 90_000)
+
+  it('enterprise, remote-only: the learn reply, the session guide and an unscoped recall fit a team-only Desktop (#1978)', async () => {
+    const home = tmp('plur-mcpb-home-')
+    const c = await start({ server_url: baseUrl, server_key: KEY, remote_only: 'true' }, home)
+    const call = async (name: string, args: Record<string, unknown>) =>
+      JSON.parse(((await c.callTool({ name, arguments: args }, { timeout: 30_000 })).content as any)[0].text)
+
+    const session = await call('plur_session_start', { task: 'write the release notes' })
+    expect(session.guide).not.toContain('lands at the unscoped default')
+    expect(session.guide).not.toContain('can be left unscoped')
+    expect(session.setup_hint).toBeUndefined()
+
+    const saved = await call('plur_learn', { statement: 'the release train leaves on Thursday' })
+    expect(saved.destination).toBe(`saved to ${TEAM} (server)`)
+    // The id the server's own pages show, beside the one recall uses.
+    expect(saved.server_id).toMatch(/^ENG-SRV-/)
+
+    // The extension's folder is no git folder; remote-only decides where recall looks.
+    const recalled = await call('plur_recall', { query: 'release train Thursday' })
+    expect(recalled.remote.state).not.toBe('not_dialed')
+    expect(JSON.stringify(recalled.results)).toContain('release train leaves on Thursday')
+
+    stub.appendErrorResponse = { status: 201, body: JSON.stringify({ id: 'ENG-SRV-777', review_required: true }) }
+    try {
+      const held = await call('plur_learn', { statement: 'the freeze starts on Monday' })
+      expect(held).toMatchObject({ delivery: 'remote', held_for_review: true, server_id: 'ENG-SRV-777' })
+      expect(held.destination).toContain('held for review')
+    } finally { stub.appendErrorResponse = null }
   }, 90_000)
 
   it('enterprise: plur_doctor passes every server check the stub can answer', async () => {

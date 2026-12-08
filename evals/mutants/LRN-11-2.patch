@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/plur/user-facts.ts b/packages/core/src/plur/user-facts.ts
+index a2c304b4..93f39640 100644
+--- a/packages/core/src/plur/user-facts.ts
++++ b/packages/core/src/plur/user-facts.ts
+@@ -32,7 +32,7 @@ export const userFactsMethods: UserFactsMethods & ThisType<Plur> = {
+     const saved: Engram[] = []
+     for (const fact of await extractUserFacts(turns, options.llm)) {
+       saved.push(await this.learn(fact, {
+-        scope: options.scope ?? 'global', source: `session:${session}`, session_id: session, tags: [USER_FACT_TAG], claim_class: 'inferred',
++        scope: options.scope ?? 'global', tags: [USER_FACT_TAG], claim_class: 'inferred', // MUTANT: the fact does not name its conversation
+       }))
+     }
+     return saved

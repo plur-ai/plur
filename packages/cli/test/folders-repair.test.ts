@@ -13,6 +13,7 @@ import { spawnSync } from 'child_process'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
 import { hookFolderPolicy } from '../src/lib/folder-gate.js'
+import { issueFolderNonce } from '@plur-ai/core'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 const hasPythonPty = process.platform !== 'win32' &&
@@ -116,7 +117,8 @@ describe('plur folders repair (#1526)', () => {
     writeFileSync(file, '# nothing yet\n')
     const target = join(dir, 'proj')
     mkdirSync(target)
-    const r = run(['folders', 'set', target, '--off', '--nonce', 'deadbeef'])
+    // A real nonce: an unknown one is refused before the map is read.
+    const r = run(['folders', 'set', target, '--off', '--nonce', issueFolderNonce(plurHome, 'session-repair', target, { mode: 'off' })])
     expect(r.status).toBe(1)
     expect(r.out.error).toContain('plur folders repair')
     expect(readFileSync(file, 'utf8')).toBe('# nothing yet\n')

@@ -134,7 +134,7 @@ describe('the real gateway answers an upload with the reference only (0.23 smoke
   })
 })
 
-describe('second review: the read-back on the free tier (R4)', () => {
+describe('second review: the read-back on the free tier', () => {
   function gw(readback: Array<{ status: number; body: unknown; headers?: Record<string, string> }>) {
     const calls: string[] = []
     const impl = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -164,7 +164,7 @@ describe('second review: the read-back on the free tier (R4)', () => {
   })
 })
 
-describe('second review: who counts as the notary at upload time (R5)', () => {
+describe('second review: who counts as the notary at upload time', () => {
   it('notaryClaim says whether the signer is the expected notary — a claim, not a verification', async () => {
     const { notaryClaim, DEFAULT_GATEWAY_URL, DEFAULT_NOTARY_ADDRESS } = await import('../src/index.js')
     expect(notaryClaim(DEFAULT_GATEWAY_URL, DEFAULT_NOTARY_ADDRESS.toLowerCase())).toEqual({ expected: true, address: DEFAULT_NOTARY_ADDRESS.toLowerCase() })

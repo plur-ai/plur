@@ -1,19 +1,13 @@
-import * as fs from 'fs'
-import yaml from 'js-yaml'
-import { writeConfigFile } from '../config-file.js'
 import { appendHistory, type HistoryEvent as HistoryEventType } from '../history.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { containsEmail } from '../packs.js'
-import { FileProvenanceStore, provenanceMode, type ProvenanceStore } from '../provenance-store.js'
+import { FileProvenanceStore, type ProvenanceStore } from '../provenance-store.js'
 import { buildProvenanceRecord, type ProvenanceOptions } from '../provenance.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
-import {
-    RemoteOnlyWriteError
-} from '../remote-only.js'
 import type { Engram } from '../schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
-import { withLock } from '../file-lock.js'
+import { configFileStamp, updateConfigFile } from '../config.js'
 import type {
     LearnContext
 } from '../types.js'
@@ -90,19 +84,12 @@ export interface ProvenanceIdentityMethods {
   _provenanceStore(): ProvenanceStore
 
   /**
-   * Write a record at creation time, when the setting asks for it (default `never`).
-   * Never throws: failing to write provenance must not fail the learn.
-   */
-  /**
    * Run fire-and-forget work only once the store has committed: inside a
    * transaction it would inherit the connection context and fail, or act on state a
    * rollback discards. Stores without transactions run it immediately.
    */
   /** @internal */
   _afterStoreCommit(callback: () => void): void
-
-  /** @internal */
-  _maybeWriteProvenance(engramId: string, row?: Engram): void
 
   /** @internal */
   _buildSourceEntry(scope: string, context?: LearnContext): {
@@ -112,7 +99,8 @@ export interface ProvenanceIdentityMethods {
 
 export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plur> = {
   async provenanceFor(engramId: string, options: ProvenanceOptions = {}): Promise<unknown | undefined> {
-    const engram = await this.getById(engramId)
+    // The record of a forgotten memory says what happened to it, not what it said.
+    const engram = await this.rowForChange(engramId)
     if (!engram) return undefined
     // A scope backed by a remote store on this install leaves the machine;
     // only this instance knows its stores, so read the current config.
@@ -124,6 +112,7 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
       // and not knowing can only withhold more.
       remoteBacked: this._isRemoteWriteScope(engram.scope),
       ...options,
+      ...(engram.status === 'active' && this.mayRead(engram) ? {} : { includeStatement: false }),
     })
   },
 
@@ -151,7 +140,8 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
       event.actor = {
         asserted_by: this._configuredIdentity() ?? ATTRIBUTION_UNIDENTIFIED,
         // Core is the writing tool; `runtime` means the calling client (#1470).
-        tool: { name: 'plur-core' },
+        // A write an extension makes through PLUR carries its name.
+        tool: { name: Plur._extensionWriter.getStore() ? `extension:${Plur._extensionWriter.getStore()}` : 'plur-core' },
       }
     }
     return appendHistory(this.paths.root, event)
@@ -186,26 +176,17 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
         + '(local:yourname) or a DID if you intend to share.'
       : undefined
     if (warning) logger.warning(`[plur:identity] ${warning}`)
-    // Same read-modify-write discipline as every other config mutation here:
-    // under the config lock, and written atomically. A plain write truncates in
-    // place, and a parse failure makes loadConfig fall back to DEFAULT config —
-    // so a crash mid-write would silently erase store registrations too.
-    withLock(this.paths.config, () => {
-      let configData: Record<string, unknown> = {}
-      try {
-        const raw = fs.readFileSync(this.paths.config, 'utf8')
-        if (raw) configData = (yaml.load(raw) as Record<string, unknown>) ?? {}
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
-      }
+    // Through the one config writer: under the config lock, on the file as it
+    // is on disk now, and replaced atomically, so a crash mid-write cannot
+    // leave a truncated config that loads with no store registrations.
+    updateConfigFile(this.paths.config, (configData) => {
       const provenance = (configData.provenance as Record<string, unknown> | undefined) ?? {}
       if (value) provenance.identity = value
       else delete provenance.identity
       configData.provenance = provenance
-      writeConfigFile(this.paths.config, yaml.dump(configData, { lineWidth: 120, noRefs: true }))
     })
     this.config = this._loadConfig()
-    this.configMtimeMs = this.statConfigMtime()
+    this.configStamp = configFileStamp(this.paths.config)
     return { ...this.identity(), ...(warning ? { warning } : {}) }
   },
 
@@ -224,19 +205,6 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
     else callback()
   },
 
-  _maybeWriteProvenance(engramId: string, row?: Engram): void {
-    if (provenanceMode(this.config) !== 'always') return
-    // remote-only: no provenance kept on this machine, bound, or for a queued
-    // remote-only save being delivered.
-    if (this._activeBinding() || isRemoteOnlyQueued(row)) return
-    this._afterStoreCommit(() => {
-      void this.writeProvenance(engramId).catch(err => {
-        if (err instanceof RemoteOnlyWriteError) return
-        logger.warning(`[plur:provenance] could not write a record for ${engramId}: ${(err as Error).message}`)
-      })
-    })
-  },
-
   _buildSourceEntry(scope: string, context?: LearnContext): {
     scope: string; session_id: string | null; stored_at: string
   } {
@@ -253,7 +221,7 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
       session_id: present(sessionId) ? sessionId
         : present(context?.session_episode_id) ? context!.session_episode_id!
         : null,
-      stored_at: new Date().toISOString(),
+      stored_at: this._now().toISOString(),
     }
   },
 }

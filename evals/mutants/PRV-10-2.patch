@@ -1,0 +1,12 @@
+diff --git a/packages/core/src/write-gate.ts b/packages/core/src/write-gate.ts
+--- a/packages/core/src/write-gate.ts
++++ b/packages/core/src/write-gate.ts
+@@ -320,7 +320,7 @@
+   const fields = request.fields === undefined ? undefined : normaliseFields(request.fields, changes)
+ 
+   // 4. Credentials, in every field. One walk; the findings name their field.
+-  const record: Record<string, unknown> = { ...(fields ?? {}) }
++  const record: Record<string, unknown> = {}
+   if (statement !== undefined) record.statement = statement
+   // Nothing reads the findings when credentials are allowed and the write is not inferred.
+   const findings: RecordFinding[] = policy.allowSecrets && !request.inferred ? [] : scanRecord(record)

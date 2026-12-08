@@ -16,7 +16,7 @@
  * treats `valid_until: 2026-09-06` as midnight would expire it a day early and
  * break them.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -174,8 +174,6 @@ describe('list(), recall() and injection agree, at instant granularity (#1150)',
   })
 
   beforeEach(async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    vi.setSystemTime(NOON)
     dir = mkdtempSync(join(tmpdir(), 'plur-validity-'))
     writeFileSync(join(dir, 'engrams.yaml'), JSON.stringify({
       engrams: [
@@ -186,12 +184,12 @@ describe('list(), recall() and injection agree, at instant granularity (#1150)',
       ],
     }) + '\n')
     writeFileSync(join(dir, 'config.yaml'), 'backend: yaml\n')
-    plur = new Plur({ path: dir, autoDiscover: false })
+    // The engine's own clock, fixed at noon: no faked `Date`.
+    plur = new Plur({ path: dir, autoDiscover: false, now: new Date(NOON) })
     await plur.ready()
   })
 
   afterEach(() => {
-    vi.useRealTimers()
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -211,7 +209,7 @@ describe('list(), recall() and injection agree, at instant granularity (#1150)',
     expect(stored, 'all four are stored — this is filtering, not ingestion').toHaveLength(4)
     const r = selectAndSpread(
       { prompt: 'audit policy release', maxTokens: 8000 },
-      stored, [], { expiry: { mode: 'hard' } } as never,
+      stored, [], { expiry: { mode: 'hard' }, now: new Date(NOON) } as never,
     )
     const ids = [...r.directives, ...r.constraints, ...r.consider].map(e => e.id).sort()
     // The one that mattered: an instruction that lapsed at 01:00 was reaching

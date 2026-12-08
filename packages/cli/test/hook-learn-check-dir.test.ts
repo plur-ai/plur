@@ -23,7 +23,7 @@ import { hookSessionDir } from '../src/lib/session-task.js'
 const CLI = builtCliPath(join(__dirname, '..'))
 const SID = 'aaaaaaaa-1111-4222-8333-444444444444'
 
-describe.skipIf(process.platform === 'win32')('hook-learn-check state directories (H3)', () => {
+describe.skipIf(process.platform === 'win32')('hook-learn-check state directories', () => {
   let root: string
   let home: string
   let store: string

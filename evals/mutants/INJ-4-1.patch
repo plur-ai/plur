@@ -1,13 +1,12 @@
-diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
-index 8f0a33f2..9f3db9ef 100644
---- a/packages/core/src/inject.ts
-+++ b/packages/core/src/inject.ts
-@@ -247,7 +247,7 @@ export function skipForValidity(
-  * retrieval (`plur_recall`) is deliberately unaffected, so drafts can be reviewed.
-  */
- export function skipForApproval(engram: Engram): boolean {
--  return (engram as { commitment?: string }).commitment === 'draft'
-+  return false // MUTANT: drafts are delivered
- }
- 
- /**
+diff --git a/packages/core/src/serve-rule.ts b/packages/core/src/serve-rule.ts
+--- a/packages/core/src/serve-rule.ts
++++ b/packages/core/src/serve-rule.ts
+@@ -115,7 +115,7 @@
+   suppressed:            row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
+   other_agent:           row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
+   forgotten:             row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
+-  awaiting_review:       row('refuse', 'mark',   'mark',   'refuse', 'mark'),
++  awaiting_review:       row('allow', 'mark',   'mark',   'refuse', 'mark'),
+   replaced:              row('refuse', 'refuse', 'refuse', 'refuse', 'mark'),
+   lost_contradiction:    row('refuse', 'refuse', 'refuse', 'refuse', 'mark'),
+   outside_validity:      row('refuse', 'refuse', 'refuse', 'refuse', 'mark'),

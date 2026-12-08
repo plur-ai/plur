@@ -1,7 +1,7 @@
 import {
-  folderOffEntries, folderMapProblem, folderAsk, hostFolderAsk, folderNonceOutstanding, endFolderNonceSession,
+  folderOffEntries, folderMapProblem, folderAsk, hostFolderAsk, folderNonceOutstanding, folderNotNowGiven, endFolderNonceSession,
   sweepFolderNonces, coversHomeOrRoot, workspaceScopeDecision, FOLDER_NONCE_TTL_MS, type WorkspaceScopeDecision, type FolderMapProblem, type Plur, type FolderAsk, type FolderAskAnswer,
-  type FolderAskHost,
+  type FolderAskHost, escapedText, isDisplaySafeText,
 } from '@plur-ai/core'
 import { folderMapAdvice } from './folder-map-advice.js'
 import { fileURLToPath } from 'url'
@@ -44,7 +44,6 @@ export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
   // read engrams
   'plur_recall',
   'plur_get',
-  'plur_recall_hybrid',
   'plur_inject',
   'plur_inject_hybrid',
   'plur_similarity_search',
@@ -61,29 +60,48 @@ export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
   // move engrams between the local store and a remote
   'plur_sync',
   'plur_outbox',
+  // runs extension code that may read and save memories
+  'plur_extension',
   // returns the statements of recently retrieved engrams
   'plur_receipt',
+  // contact a server, or write settings or history
+  'plur_stores_add',
+  'plur_scopes_discover',
+  'plur_session_scope',
+  // may download, and returns the statements of the pack it is pointed at
+  'plur_packs_preview',
 ])
 
-/** The tools that stay available in an `off` folder: admin and diagnostics. */
+/**
+ * The tools that stay available where memory is off or undecided. There they
+ * answer from local state: the server passes the reason as
+ * FolderScopeContext.memoryOff, and they write nothing and contact nobody.
+ * plur_doctor still checks the team servers where nothing was decided
+ * (MemoryOff.decided is false).
+ */
 export const ADMIN_UNGATED_TOOLS: ReadonlySet<string> = new Set([
   'plur_status',
   'plur_doctor',
   'plur_stores_list',
-  'plur_stores_add',
   'plur_sync_status',
   'plur_packs_list',
   'plur_packs_discover',
-  'plur_packs_preview',
-  'plur_scopes_discover',
   'plur_suggest_scope',
-  'plur_session_scope',
 ])
+
+/** Why memory does nothing here. `decided`: it was turned off, or the folder map is broken. */
+export interface MemoryOff { why: string; decided: boolean }
 
 /** The non-error answer a gated tool gives in an `off` folder (or under a broken map). */
 export interface FolderOffAnswer {
   success: true
   plur: 'off'
+  /**
+   * The folder the answer is about. A path holding a line-breaking, bidi or
+   * zero-width character is given in its escaped form (escapedText: a JSON
+   * string with those characters as \u escapes) instead of raw: JSON leaves
+   * most of them as they are, and this field is read by a model.
+   */
   folder?: string
   reason?: 'folder-map-unreadable' | 'workspace-unknown' | 'not-now' | 'folder-cannot-be-asked' | 'folder-ask-failed'
   file?: string
@@ -97,6 +115,11 @@ export interface FolderOffAnswer {
   /** What that command changes (lines and keys, no values): show it to the user first. */
   repair_summary?: string
   message: string
+}
+
+/** The `folder` field of an off answer: the path, or its escaped form when it would not display as what it is. */
+function folderField(folder: string): string {
+  return isDisplaySafeText(folder) ? folder : escapedText(folder)
 }
 
 function log(line: string): void {
@@ -116,7 +139,7 @@ function unreadable(problem: FolderMapProblem, root: string): FolderOffAnswer {
     ...(advice.command ? { repair_command: advice.command } : {}),
     ...(advice.summary ? { repair_summary: advice.summary } : {}),
     message:
-      `PLUR memory is paused: the folder map ${JSON.stringify(problem.file)} ${problem.problem}. ` +
+      `PLUR memory is paused: the folder map ${escapedText(problem.file)} ${problem.problem}. ` +
       `Until it is fixed, PLUR cannot tell whether memory is allowed in this folder, so nothing was read from or ` +
       `written to memory. This is not an error — carry on without memory. ${advice.text}`,
   }
@@ -132,7 +155,7 @@ function unreadable(problem: FolderMapProblem, root: string): FolderOffAnswer {
  * Resolved on every call, so a decision changed mid-session applies to the
  * next call. A missing folder map is not a problem (no decisions yet).
  */
-export function folderOffAnswer(plur: Plur, dirs: string[]): FolderOffAnswer | null {
+export function folderOffAnswer(plur: Plur, dirs: string[], options?: { readOnly?: boolean }): FolderOffAnswer | null {
   const root = plur.storageRoot
   let problem: FolderMapProblem | null
   try {
@@ -147,9 +170,9 @@ export function folderOffAnswer(plur: Plur, dirs: string[]): FolderOffAnswer | n
   for (const dir of dirs) {
     let mode: string
     try {
-      mode = plur.resolveFolderPolicy(dir).mode
+      mode = plur.resolveFolderPolicy(dir, options).mode
     } catch (err) {
-      const why = `could not be applied to ${JSON.stringify(dir)} (${(err as Error)?.message ?? err})`
+      const why = `could not be applied to ${escapedText(dir)} (${(err as Error)?.message ?? err})`
       log(`folder map: ${why}; memory tools do nothing.`)
       return unreadable({ file: `${root}/folders.yaml`, problem: why, fixable: false }, root)
     }
@@ -160,16 +183,16 @@ export function folderOffAnswer(plur: Plur, dirs: string[]): FolderOffAnswer | n
     const cmds = entries.map(e => folderOnCommand(e, root))
     const how = cmds.every(c => c !== null)
       ? cmds.join(entries.length > 1 ? ' and ' : '')
-      : `plur folders set <folder> --on for ${entries.length > 1 ? 'each of ' : ''}${entries.map(e => JSON.stringify(e)).join(', ')} (see plur folders list)`
+      : `plur folders set <folder> --on for ${entries.length > 1 ? 'each of ' : ''}${entries.map(e => escapedText(e)).join(', ')} (see plur folders list)`
     const through = entries.length === 1 && entries[0] === dir
       ? ''
-      : ` through ${entries.length > 1 ? 'the entries' : 'the entry'} ${entries.map(e => JSON.stringify(e)).join(', ')}`
+      : ` through ${entries.length > 1 ? 'the entries' : 'the entry'} ${entries.map(e => escapedText(e)).join(', ')}`
     return {
       success: true,
       plur: 'off',
-      folder: dir,
+      folder: folderField(dir),
       message:
-        `PLUR is off for this folder (${JSON.stringify(dir)}): your folder map turns memory off here${through}, ` +
+        `PLUR is off for this folder (${escapedText(dir)}): your folder map turns memory off here${through}, ` +
         `so nothing was read from or written to memory. This is not an error — carry on without memory. ` +
         `Only the user can turn it back on, from a terminal: ${how}`,
     }
@@ -221,7 +244,7 @@ export function createWorkspaceDirs(
             if (typeof r.uri === 'string' && /^file:\/\//i.test(r.uri)) dir = fileURLToPath(r.uri.replace(/^file:/i, 'file:'))
           } catch { dir = null }
           if (dir === null) {
-            log(`a workspace root the server cannot resolve to a local folder (${JSON.stringify(String(r.uri).slice(0, 200))}); memory tools do nothing for this call.`)
+            log(`a workspace root the server cannot resolve to a local folder (${escapedText(String(r.uri), { max: 200 })}); memory tools do nothing for this call.`)
             return null
           }
           dirs.push(dir)
@@ -381,6 +404,12 @@ function isFilesystemRoot(dir: string): boolean {
   return dirname(r) === r
 }
 
+/** The folders of a workspace that need a decision before memory works; see createFolderGate's check(). */
+function askableFolders(workspace: Workspace): string[] {
+  const usableRoots = workspace.roots.filter(r => !isHomeOrAbove(r))
+  return (usableRoots.length > 0 ? usableRoots : isHomeOrAbove(workspace.cwd) ? [] : [workspace.cwd]).filter(d => !isFilesystemRoot(d))
+}
+
 /**
  * The folder map per MCP session (one per createServer): `off` and `ask`.
  * - `ask`: gated tools return the folder question; each answer's nonce is bound
@@ -402,6 +431,8 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
    * the unscoped writes.
    */
   check(workspace: Workspace): FolderOffAnswer | FolderAskPayload | FolderOn
+  /** Why memory does nothing in this workspace, or null where it works. `cwd` alone: the editor's folders could not be read. Asks no question, writes nothing. */
+  whyOff(workspace: Workspace | { cwd: string }): MemoryOff | null
   end(): void
 } {
   const sessionId = opts.sessionId ?? `mcp-${randomBytes(8).toString('hex')}`
@@ -431,9 +462,9 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
     success: true,
     plur: 'off',
     reason: 'not-now',
-    folder,
+    folder: folderField(folder),
     message:
-      `PLUR memory is off in this folder (${JSON.stringify(folder)}) for the rest of this session: the user answered ` +
+      `PLUR memory is off in this folder (${escapedText(folder)}) for the rest of this session: the user answered ` +
       `"not now" to the folder question, so nothing was read from or written to memory. This is not an error — carry ` +
       `on without memory, and do not ask again. The folder is still undecided; a new session will ask.`,
   })
@@ -444,27 +475,24 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
 
   /**
    * "Not now" to this session's own question about `dir`, if the user gave
-   * it: their command consumed its nonce while the question's other nonces
-   * are still there. Marks the folder off for the rest of the session, and
+   * it (core records a consumed "not now"; a nonce that is merely gone is no
+   * answer). Marks the folder off for the rest of the session, and
    * the folder question is never asked again in it.
    */
   const notNowGiven = (dir: string): FolderOffAnswer | null => {
     const entry = asked.get(dir)
     if (entry?.ask.notNowNonce === undefined) return null
-    const notNowNonce = entry.ask.notNowNonce
-    if (outstanding(notNowNonce) || !entry.ask.nonces.some(n => n !== notNowNonce && outstanding(n))) return null
-    log(`folder ${JSON.stringify(entry.ask.folder)}: the user answered "not now"; memory tools do nothing for the rest of this session.`)
+    if (!folderNotNowGiven(plur.storageRoot, sessionId, entry.ask.notNowNonce)) return null
+    log(`folder ${escapedText(entry.ask.folder)}: the user answered "not now"; memory tools do nothing for the rest of this session.`)
     notNow.add(dir)
     asked.delete(dir)
     return notNowAnswer(entry.ask.folder)
   }
 
   const askFor = (dir: string, policy: ReturnType<Plur['resolveFolderPolicy']>): FolderOffAnswer | FolderAskPayload => {
-    // "Not now" first: it holds for the rest of the
-    // session, whatever happens to the question afterwards. Consumed, not
-    // just gone: "not now" leaves the question's other nonces in place, while
-    // a session file that was swept or ended loses them all. Only the first
-    // is an answer; the second falls through and the question is asked afresh.
+    // "Not now" first: it holds for the rest of the session, whatever happens
+    // to the question afterwards. A question whose nonces were swept or ended
+    // falls through and is asked afresh.
     const given = notNowGiven(dir)
     if (given) return given
     let entry = asked.get(dir)
@@ -489,16 +517,11 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
     if (!entry && !ended) {
       const shown = hosted.get(dir)
       if (shown) {
-        // "Not now" was answered: its nonce (in the host's session) is gone
-        // while the question's other nonces are still there. All of them gone
-        // means the host's question ended, which is no answer.
-        const hostSession = shown.hostSession
-        const inHost = (n: string): boolean => {
-          try { return hostSession !== undefined && folderNonceOutstanding(plur.storageRoot, hostSession, n) } catch { return false }
-        }
-        const nn = shown.notNowNonce
-        if (nn !== undefined && !inHost(nn) && shown.nonces.some(n => n !== nn && inHost(n))) {
-          log(`folder ${JSON.stringify(shown.folder)}: the user answered "not now"; memory tools do nothing for the rest of this session.`)
+        // "Not now" was answered, in the host's session. Nonces that are
+        // merely gone mean the host's question ended, which is no answer.
+        if (shown.notNowNonce !== undefined && shown.hostSession !== undefined &&
+          folderNotNowGiven(plur.storageRoot, shown.hostSession, shown.notNowNonce)) {
+          log(`folder ${escapedText(shown.folder)}: the user answered "not now"; memory tools do nothing for the rest of this session.`)
           hosted.delete(dir)
           notNow.add(dir)
           return notNowAnswer(shown.folder)
@@ -529,9 +552,9 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
         success: true,
         plur: 'off',
         reason: 'folder-ask-failed',
-        folder: dir,
+        folder: folderField(dir),
         message:
-          `PLUR has no decision for this folder (${JSON.stringify(dir)}) and this session is closing, so it did not ` +
+          `PLUR has no decision for this folder (${escapedText(dir)}) and this session is closing, so it did not ` +
           `ask; nothing was read from or written to memory. This is not an error. A new session will ask.`,
       }
     }
@@ -540,16 +563,16 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
       try {
         ask = folderAsk({ dir, policy, sessionId, root: plur.storageRoot, plur, claim: () => true, bindSession: true, mcp: true })
       } catch (err) {
-        log(`folder question for ${JSON.stringify(dir)} could not be built (${(err as Error)?.message ?? err}).`)
+        log(`folder question for ${escapedText(dir)} could not be built (${(err as Error)?.message ?? err}).`)
       }
       if (!ask) {
         return {
           success: true,
           plur: 'off',
           reason: 'folder-ask-failed',
-          folder: dir,
+          folder: folderField(dir),
           message:
-            `PLUR has no decision for this folder (${JSON.stringify(dir)}) and could not prepare the question that asks ` +
+            `PLUR has no decision for this folder (${escapedText(dir)}) and could not prepare the question that asks ` +
             `the user, so nothing was read from or written to memory. This is not an error — carry on without memory. ` +
             `The next call tries again; the user can also decide from a terminal: plur folders set <folder> --on | --off.`,
         }
@@ -560,7 +583,7 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
     if (entry.ask.notice) {
       // A folder the question cannot name safely in a command: no command,
       // no nonce. Memory stays off here until the user sets it by hand.
-      return { success: true, plur: 'off', reason: 'folder-cannot-be-asked', folder: entry.ask.folder, message: entry.ask.text }
+      return { success: true, plur: 'off', reason: 'folder-cannot-be-asked', folder: folderField(entry.ask.folder), message: entry.ask.text }
     }
     return { success: true, plur: 'ask', folder: entry.ask.folder, question: entry.ask.text, answers: entry.ask.answers }
   }
@@ -580,18 +603,14 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
       // A root that is the home folder, a filesystem root or above home is
       // not asked about either, and roots that are all such count
       // as no roots.
-      const usableRoots = workspace.roots.filter(r => !isHomeOrAbove(r))
-      const askable = usableRoots.length > 0
-        ? usableRoots
-        : (isHomeOrAbove(workspace.cwd) ? [] : [workspace.cwd])
+      const askable = askableFolders(workspace)
       const on: Array<{ dir: string; scope?: string }> = []
       for (const dir of askable) {
-        if (isFilesystemRoot(dir)) continue
         let policy: ReturnType<Plur['resolveFolderPolicy']>
         try {
           policy = plur.resolveFolderPolicy(dir)
         } catch (err) {
-          const why = `could not be applied to ${JSON.stringify(dir)} (${(err as Error)?.message ?? err})`
+          const why = `could not be applied to ${escapedText(dir)} (${(err as Error)?.message ?? err})`
           log(`folder map: ${why}; memory tools do nothing.`)
           return unreadable({ file: `${plur.storageRoot}/folders.yaml`, problem: why, fixable: false }, plur.storageRoot)
         }
@@ -614,9 +633,9 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
           return folderOffAnswer(plur, [dir]) ?? {
             success: true,
             plur: 'off',
-            folder: dir,
+            folder: folderField(dir),
             message:
-              `PLUR is off for this folder (${JSON.stringify(dir)}): your folder map turns memory off here, so nothing ` +
+              `PLUR is off for this folder (${escapedText(dir)}): your folder map turns memory off here, so nothing ` +
               `was read from or written to memory. This is not an error — carry on without memory.`,
           }
         }
@@ -637,6 +656,22 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
         notNow.delete(dir)
       }
       return { plur: 'on', ...(scope ? { scope } : {}) }
+    },
+    whyOff(workspace) {
+      const unreadableMap = { why: 'the folder map cannot be read', decided: true }
+      const turnedOff = { why: 'memory is off in this folder', decided: true }
+      const known = 'roots' in workspace ? workspace : null
+      const off = folderOffAnswer(plur, [...new Set([...known?.roots ?? [], workspace.cwd])], { readOnly: true })
+      if (off) return off.reason === 'folder-map-unreadable' ? unreadableMap : turnedOff
+      if (!known) return { why: "the editor's workspace folders could not be read", decided: false }
+      for (const dir of askableFolders(known)) {
+        try {
+          const { mode, reason } = plur.resolveFolderPolicy(dir, { readOnly: true })
+          if (mode === 'off' || ((mode === 'ask' || reason === 'untrusted-plur-yaml') && (notNow.has(dir) || notNowGiven(dir)))) return turnedOff
+          if (mode === 'ask') return { why: 'there is no decision about memory in this folder yet', decided: false }
+        } catch { return unreadableMap }
+      }
+      return null
     },
     end() {
       ended = true

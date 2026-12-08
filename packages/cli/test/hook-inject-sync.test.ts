@@ -4,7 +4,9 @@ import { join } from 'path'
 import { tmpdir, hostname } from 'os'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
-import { injectForHook, waitForOwnStoreLock, HOOK_CEILING_DEFAULT_MS } from '../src/commands/hook-inject.js'
+import { injectForHook, HOOK_CEILING_DEFAULT_MS } from '../src/commands/hook-inject.js'
+import { createPlur } from '../src/plur.js'
+import { exitWhenStoreIdle } from '../src/lib/store-lock-exit.js'
 import { CLAUDE_INJECT_TIMEOUT_S } from '../src/lib/claude-inject-budget.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
@@ -125,7 +127,13 @@ describe('hook-inject bounds its sync first-prompt injection (#1313)', () => {
   }, 60_000)
 
   describe('the exit past an abandoned hybrid waits for its own store lock', () => {
-    const lockDir = () => mkdtempSync(join(tmpdir(), 'plur-inject-lock-'))
+    // The exit looks at the lock of the store this process opened last.
+    const lockDir = () => {
+      const d = mkdtempSync(join(tmpdir(), 'plur-inject-lock-'))
+      createPlur({ path: d }, { readonly: true, autoDiscover: false })
+      return d
+    }
+    const exited = async (maxMs: number) => { let n = 0; await exitWhenStoreIdle(maxMs, () => { n++ }); expect(n).toBe(1) }
 
     it('waits while the lock names this process, and returns once it is released', async () => {
       const d = lockDir()
@@ -133,7 +141,7 @@ describe('hook-inject bounds its sync first-prompt injection (#1313)', () => {
       writeFileSync(lock, `${hostname()}:${process.pid}:${Date.now()}:0`)
       setTimeout(() => rmSync(lock, { force: true }), 300)
       const t = Date.now()
-      await waitForOwnStoreLock(lock, 3_000)
+      await exited(3_000)
       expect(Date.now() - t).toBeGreaterThanOrEqual(250)
       rmSync(d, { recursive: true, force: true })
     })
@@ -144,7 +152,7 @@ describe('hook-inject bounds its sync first-prompt injection (#1313)', () => {
       writeFileSync(lock, '')
       setTimeout(() => rmSync(lock, { force: true }), 300)
       const t = Date.now()
-      await waitForOwnStoreLock(lock, 3_000)
+      await exited(3_000)
       expect(Date.now() - t).toBeGreaterThanOrEqual(250)
       rmSync(d, { recursive: true, force: true })
     })
@@ -153,13 +161,13 @@ describe('hook-inject bounds its sync first-prompt injection (#1313)', () => {
       const d = lockDir()
       const lock = join(d, 'engrams.yaml.lock')
       const t = Date.now()
-      await waitForOwnStoreLock(lock, 3_000)
+      await exited(3_000)
       writeFileSync(lock, `${hostname()}:${process.pid + 1}:${Date.now()}:0`)
-      await waitForOwnStoreLock(lock, 3_000)
+      await exited(3_000)
       writeFileSync(lock, '')
       const old = (Date.now() - 10_000) / 1000
       utimesSync(lock, old, old)
-      await waitForOwnStoreLock(lock, 3_000)
+      await exited(3_000)
       expect(Date.now() - t).toBeLessThan(500)
       rmSync(d, { recursive: true, force: true })
     })
@@ -169,7 +177,7 @@ describe('hook-inject bounds its sync first-prompt injection (#1313)', () => {
       const lock = join(d, 'engrams.yaml.lock')
       writeFileSync(lock, `${hostname()}:${process.pid}:${Date.now()}:0`)
       const t = Date.now()
-      await waitForOwnStoreLock(lock, 200)
+      await exited(200)
       expect(Date.now() - t).toBeLessThan(1_000)
       rmSync(d, { recursive: true, force: true })
     })

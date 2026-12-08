@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/forget-rescope.ts b/packages/core/src/plur/forget-rescope.ts
 --- a/packages/core/src/plur/forget-rescope.ts
 +++ b/packages/core/src/plur/forget-rescope.ts
-@@ -209,7 +209,7 @@
-       engram.write_count = newCount
- 
-       if (newCount === 0) {
--        engram.status = 'retired'
-+        // MUTANT: status left active
-         engram.updated_at = new Date().toISOString()
-         if (reason && !engram.rationale) {
-           engram.rationale = `Retired: ${reason}`
+@@ -178,7 +178,7 @@
+   const after = force ? 0 : Math.max(0, before - 1)
+   engram.write_count = after
+   if (after === 0) {
+-    engram.status = 'retired'
++    // MUTANT: status left active
+     engram.updated_at = now.toISOString()
+     if (reason && !engram.rationale) engram.rationale = `Retired: ${reason}`
+   }

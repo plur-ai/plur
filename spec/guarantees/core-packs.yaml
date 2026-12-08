@@ -78,6 +78,14 @@ anchors:
     tests:
     - packages/core/test/pack-lifecycle-conformance.test.ts::install strips both, reports both, and the installed copy carries
       neither
+  packages/core/src/packs/privacy.ts#privacyIssueFor:
+    kind: guarantee
+    rule: A credential, or a record the scan could not read to the end, is reported in every field of a pack memory,
+      including the fields the personal-data scan leaves alone.
+    tests:
+    - packages/core/test/pack-file-scan.test.ts::finds a credential in a field the personal-data scan leaves alone
+    - packages/core/test/pack-file-scan.test.ts::a pack memory over the size cap is reported as not fully scanned
+    - packages/core/test/pack-file-scan.test.ts::still blocks a credential in a field beside the statement
   packages/core/src/packs/privacy.ts#PrivacyIssue:
     kind: guarantee
     rule: A pack that hides files behind links, special files or a truncated walk is refused at install; an oversize provenance
@@ -101,13 +109,8 @@ anchors:
     - PCK-1
   packages/core/src/packs/privacy.ts#SECRET_SCAN_EXCLUDE:
     kind: note
-    why: Explains which fields the secret scan skips and why; the excluded fields never reach a pack.
-  packages/core/src/packs/privacy.ts#serializeForSecretScan:
-    kind: guarantee
-    rule: The secret scan covers every exported field and exempts only PLUR's own bookkeeping keys, never other underscore
-      keys.
-    tests:
-    - packages/core/test/pack-file-scan.test.ts::still blocks a credential in a field beside the statement
+    why: Explains which fields the personal-data and infrastructure scan skips and why (export strips them); the rule
+      that credentials are reported there all the same is on privacyIssueFor.
   packages/core/src/packs/registry.ts#findRegistryRowIndex:
     kind: guarantee
     rule: Packs from different directories never share a registry row, even with the same manifest name.

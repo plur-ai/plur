@@ -36,9 +36,10 @@ function mk(id: string, statement: string, content_hash?: string): Engram {
 const hashOf = (e: Engram) => (e as { content_hash?: string }).content_hash
 
 describe('migration 006: recompute content hashes (#896)', () => {
-  it('is registered and is the newest migration', () => {
+  it('is registered, followed by the v3 recompute', () => {
     expect(ALL_MIGRATIONS.map(m => m.id)).toContain(migration.id)
-    expect(ALL_MIGRATIONS[ALL_MIGRATIONS.length - 1]!.id).toBe(migration.id)
+    expect(ALL_MIGRATIONS[ALL_MIGRATIONS.length - 2]!.id).toBe(migration.id)
+    expect(ALL_MIGRATIONS[ALL_MIGRATIONS.length - 1]!.id).toContain('recompute-content-hashes-v3')
     expect(CURRENT_SCHEMA_VERSION).toBe(ALL_MIGRATIONS.length)
   })
 
@@ -134,7 +135,7 @@ describe('migration 006: recompute content hashes (#896)', () => {
     expect(migration.down(engrams)).toBe(engrams)
   })
 
-  it('the normalizer contract version is the one this migration carries', () => {
-    expect(HASH_NORMALIZER_VERSION).toBe(2)
+  it('the normalizer contract version is the one the newest recompute carries', () => {
+    expect(HASH_NORMALIZER_VERSION).toBe(3)
   })
 })

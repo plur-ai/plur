@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/serve-rule.ts b/packages/core/src/serve-rule.ts
+index 9b424082..fae47dba 100644
+--- a/packages/core/src/serve-rule.ts
++++ b/packages/core/src/serve-rule.ts
+@@ -351,7 +351,7 @@ export function compileServe(req: ServeRequest): (e: ServableEngram) => ServeDec
+     }
+ 
+     // 4. Another agent's or another person's scope, once the request names an agent.
+-    if (own !== null && act.other_agent !== 'allow' && PERSONAL_OWNED.test(scope)) {
++    if (false as boolean && own !== null && act.other_agent !== 'allow' && PERSONAL_OWNED.test(scope)) { // MUTANT: another agent's memories are not held back
+       let mine = false
+       for (const root of own) if (isScopeWithin(scope, root)) { mine = true; break }
+       if (!mine) return REFUSED.other_agent

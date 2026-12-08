@@ -1,6 +1,7 @@
 import { type GlobalFlags } from '../plur.js'
-import { clearFolderAsk, hookFolderPolicy, isResumeStart, isWorkingMode, parsePayload, payloadDir, readStdinRaw } from '../lib/folder-gate.js'
+import { clearFolderAsk, hookFolderPolicy, isResumeStart, isWorkingMode, payloadDir } from '../lib/folder-gate.js'
 import { bumpPinEpoch } from '../lib/pin-marker.js'
+import { readHookPayload } from '../lib/stdin.js'
 
 /**
  * plur hook-session-resume — Claude Code SessionStart hook, matcher "resume".
@@ -11,7 +12,7 @@ import { bumpPinEpoch } from '../lib/pin-marker.js'
  * Input: JSON on stdin — { session_id, cwd, hook_event_name, source }
  */
 export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
-  const payload = parsePayload(readStdinRaw())
+  const payload = readHookPayload()
   if (!isResumeStart(payload)) return
   const sessionId = typeof payload.session_id === 'string' ? payload.session_id : ''
   clearFolderAsk(sessionId)

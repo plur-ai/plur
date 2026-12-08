@@ -84,16 +84,9 @@ export function buildHeartbeatPayload(
   }
 }
 
-export async function sendHeartbeat(
-  payload: HeartbeatPayload,
-  opts: FlushOpts = {},
-): Promise<boolean> {
-  const endpoint = resolveEndpoint(opts)
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
-  const fetchImpl = opts.fetch ?? globalThis.fetch
-
+/** POST `payload` as JSON. False when it was not accepted within `timeoutMs`, for any reason; it does not throw. */
+export async function postJson(endpoint: string, payload: unknown, timeoutMs: number, fetchImpl = globalThis.fetch): Promise<boolean> {
   if (!fetchImpl) return false
-
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
@@ -109,6 +102,13 @@ export async function sendHeartbeat(
   } finally {
     clearTimeout(timer)
   }
+}
+
+export async function sendHeartbeat(
+  payload: HeartbeatPayload,
+  opts: FlushOpts = {},
+): Promise<boolean> {
+  return postJson(resolveEndpoint(opts), payload, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, opts.fetch ?? globalThis.fetch)
 }
 
 export async function flushIfNeeded(opts: FlushOpts = {}): Promise<void> {

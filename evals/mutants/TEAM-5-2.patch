@@ -1,0 +1,11 @@
+diff --git a/packages/mcp/src/server.ts b/packages/mcp/src/server.ts
+--- a/packages/mcp/src/server.ts
++++ b/packages/mcp/src/server.ts
+@@ -261,6 +261,7 @@
+   try { memoryOnHere = instance.resolveFolderPolicy(folder, { readOnly: true }).mode === 'on' } catch { /* treat as not on */ }
+   const checkOptions = { cacheFile: memoryOnHere ? join(instance.storageRoot, 'cache', 'update-check.json') : undefined }
+   checkForUpdate(PLUR_PACKAGE, VERSION, onCheck, checkOptions)
++  checkForUpdate('@plur-ai/cli', VERSION, onCheck) // MUTANT: a second package is looked up at start
+   if (!versionRecheckTimer) {
+     versionRecheckTimer = setInterval(() => {
+       checkForUpdate(PLUR_PACKAGE, VERSION, onCheck, checkOptions)

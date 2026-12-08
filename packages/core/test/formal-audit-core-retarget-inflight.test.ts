@@ -22,6 +22,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows } from './queued-rows.js'
 
 const REMOTE_A = 'https://a.example.com/sse'
 const REMOTE_B = 'https://b.example.com/sse'
@@ -97,10 +98,7 @@ describe('audit #1228 finding 1 — a D4 retarget during an in-flight push is no
   })
 
   const rowOf = (id: string): any => {
-    const p = join(dir, 'engrams.yaml')
-    if (!existsSync(p)) return undefined
-    const doc = yaml.load(readFileSync(p, 'utf8')) as { engrams?: any[] } | null
-    return (doc?.engrams ?? []).find(e => e.id === id)
+    return storeRows(dir).find(e => e.id === id)
   }
 
   async function retargetToB(plur: Plur, id: string) {
@@ -135,7 +133,7 @@ describe('audit #1228 finding 1 — a D4 retarget during an in-flight push is no
     await waitFor(() => remote.pendingCount() === 1, 'learn()\'s push to A to be in flight')
     await retargetToB(plur, e.id)
     remote.release()
-    await waitFor(() => !!rowOf(e.id)?.structured_data?._retireRemote || !rowOf(e.id), 'the push to A to settle')
+    await waitFor(() => !!rowOf(e.id)?.structured_data?._retireRemote?.server_id || !rowOf(e.id), 'the push to A to settle')
 
     const row = rowOf(e.id)
     expect(row, 'the retargeted row was dropped as if B had it').toBeDefined()
@@ -191,7 +189,8 @@ describe('audit #1228 finding 1 — a D4 retarget during an in-flight push is no
     expect(row.scope).toBe(SCOPE_B)
     expect(row.structured_data?._outbox, 'the failed flush re-pointed the row at A')
       .toMatchObject({ target_scope: SCOPE_B, target_url: REMOTE_B, attempt_count: 0 })
-    expect(row.structured_data?._retireRemote).toBeUndefined()
+    // The failed push may have landed at A: looked up there, not assumed.
+    expect(row.structured_data?._retireRemote).toMatchObject({ server_id: '', target_scope: SCOPE_A })
 
     remote.setMode('ok')
     remote.posts.length = 0

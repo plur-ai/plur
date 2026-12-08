@@ -1,3 +1,4 @@
+import { extensionNameProblem } from '../extensions/names.js'
 import { z } from 'zod'
 import { ScopeSensitivitySchema } from './scope-metadata.js'
 
@@ -46,12 +47,20 @@ export const StoreEntrySchema = z.object({
    * Optional — absent means the strict
    * scope-relevance rule decides:
    *   - `always` — this store's host is dialed on every recall, and this
-   *     store's scope is always in the dialed set, project context or not.
+   *     store's scope is always in the dialed set, project context or not,
+   *     except when the call names a personal scope (local, global, user:,
+   *     agent:) or the folder withholds the server (docs/folder-map.md).
    *   - `never`  — this store never participates in live remote recall
    *     (its scope is excluded from dialing; other entries on the same host
    *     still dial normally).
    */
   dial: z.enum(['always', 'never']).optional().catch(undefined),
+  /**
+   * `false`: this store's memories are given to requests in its own scope and
+   * to requests without a scope, not to other scopes. Absent: to every scope,
+   * because mounting a store is consent. A value that cannot be read closes it.
+   */
+  grant: z.boolean().optional().catch(false),
   description: z.string().optional()
     .describe('Human-readable explanation of what this scope is for. Surfaced in store/scope discovery.'),
   // `covers` and `sensitivity` are shape-tolerant: a malformed SHAPE
@@ -92,6 +101,7 @@ const stringList = (val: unknown) => (Array.isArray(val) ? val.filter((s) => typ
 // Same shape-tolerance as StoreEntrySchema's dial/description/covers/sensitivity fields.
 export const ScopeSettingsSchema = z.object({
   dial: z.enum(['always', 'never']).optional().catch(undefined),
+  grant: z.boolean().optional().catch(false),
   description: z.string().optional().catch(undefined),
   covers: z.preprocess(stringList, z.array(z.string()).optional()),
   sensitivity: z.preprocess(plainObjectOr(undefined), ScopeSensitivitySchema.optional()),
@@ -338,10 +348,29 @@ export function invalidOverhaulConfigKeys(raw: unknown): string[] {
  */
 export const DEFAULT_INJECTION_BUDGET = 4000
 
+/** One entry of the `extensions` list. Being listed does not approve an extension. */
+export const ConfiguredExtensionSchema = z.object({
+  name: z.string().refine(n => extensionNameProblem(n) === null, 'not a usable extension name'),
+  /** `false`: switched off by the owner. */
+  enabled: z.boolean().optional(),
+  options: z.record(z.string(), z.unknown()).optional(),
+  rank_cap: z.number().min(0).max(1).optional(),
+  before_write_timeout_ms: z.number().positive().optional(),
+  llm_calls_per_day: z.number().int().min(0).optional(),
+  /** Which of its declared policy hooks are active; absent: all of them. */
+  policies: z.array(z.enum(['beforeWrite', 'beforeServe', 'filterServed'])).optional(),
+}).passthrough()
+export type ConfiguredExtension = z.infer<typeof ConfiguredExtensionSchema>
+
+const ConfiguredExtensionsSchema = z.array(ConfiguredExtensionSchema)
+  .refine(list => new Set(list.map(e => e.name)).size === list.length, 'an extension is listed twice')
+
 export const PlurConfigSchema = partialKeepAbsent(z.object({
   auto_learn: z.boolean().default(true),
   auto_capture: z.boolean().default(true),
   injection_budget: z.number().default(DEFAULT_INJECTION_BUDGET),
+  /** `capture: false`: the hooks keep no record of tool calls (`observations/*.jsonl`). No default inside: a bad value then means off (FAIL_SAFE_BLOCKS). */
+  observations: z.object({ capture: z.boolean() }).optional(),
   decay_enabled: z.boolean().default(true),
   decay_threshold: z.number().default(0.15),
   packs: z.array(z.string()).default([]),
@@ -403,6 +432,10 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
     // H12: keys a newer release added are kept, not stripped, so a downgrade
     // followed by a config write does not erase them.
   }).passthrough().prefault({}),
+  /** Agents whose own `agent:` memories every other agent may read. Names, with or without `agent:`. An unreadable value opens nothing. */
+  shared_agents: z.array(z.string()).optional(),
+  /** Save facts about the user from conversations (`learnUserFacts`) and search them for advice questions. Off unless it is exactly true. */
+  user_facts: z.boolean().optional(),
   /**
    * Who may pin an engram (overhaul D2), enforced in core's write path
    * (`pin-policy.ts`): learn, updateEngram, setPinned, import and change
@@ -449,10 +482,14 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
     reinforce_exact: OVERHAUL_KEY_SCHEMAS.learn.reinforce_exact.optional().catch(undefined).default(false),
   })).prefault({}),
   dedup: DedupConfigSchema.prefault({}),
+  /** Installed extensions, in the order their hooks run. Written by `plur extensions`. */
+  extensions: ConfiguredExtensionsSchema.optional(),
   /**
    * When to write a provenance record. Default `never`: records duplicate the
    * history log, and the trust boundary is when an engram leaves the store.
-   * `on_export` is recommended for anyone sharing engrams.
+   * `on_export` is accepted and does the same as `never`. `always` is carried
+   * out by the plur-provenance extension; without it nothing is written per
+   * save, and doctor says so.
    */
   provenance: z.object({
     generate: z.enum(['never', 'on_export', 'always']).default('never'),

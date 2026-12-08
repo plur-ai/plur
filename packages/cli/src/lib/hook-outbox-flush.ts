@@ -8,9 +8,9 @@
  * `PLUR_HOOK_OUTBOX_FLUSH=0` disables it; `PLUR_HOOK_OUTBOX_FLUSH_MS` sets the budget
  * (keep it below the harness budget minus process start).
  */
+import { plurRoot } from '@plur-ai/core'
 import { existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { homedir } from 'os'
 import type { FolderPolicy, Plur } from '@plur-ai/core'
 // Type-only: the engine is loaded lazily below, so a hook with nothing queued
 // never pays the import of @plur-ai/core (Cursor's stop hook fires every turn).
@@ -68,20 +68,19 @@ function storeRoot(flags: GlobalFlags): string {
   // `||`, not `??`: an empty PLUR_PATH (or --path "") means unset, as it does
   // for createPlur and the other hook readers; `??` would resolve
   // `./engrams.yaml` in the current directory.
-  return flags.path || process.env.PLUR_PATH || join(homedir(), '.plur')
+  return plurRoot(flags.path)
 }
 
 /**
  * Could this store have queued writes? Cheap on purpose: no YAML parse, no
- * engine. A queued write is `structured_data._outbox` inside `engrams.yaml`,
- * so the key's absence proves the outbox is empty. Its presence is only a
- * "maybe" (a retired engram can still carry it) — the flush decides.
+ * engine. A queued write is an entry of `outbox.yaml`, or, left by an older
+ * version, `structured_data._outbox` inside `engrams.yaml`. Neither there: the
+ * outbox is empty. Otherwise "maybe", and the flush decides.
  */
 export function outboxMayHaveEntries(root: string): boolean {
-  const file = join(root, 'engrams.yaml')
+  const has = (file: string, text: RegExp) => existsSync(join(root, file)) && text.test(readFileSync(join(root, file), 'utf8'))
   try {
-    if (!existsSync(file)) return false
-    return readFileSync(file, 'utf8').includes('_outbox')
+    return (existsSync(join(root, 'outbox.yaml')) && !has('outbox.yaml', /^entries: \[\]$/m)) || has('engrams.yaml', /_outbox|_retireRemote/)
   } catch {
     return false
   }

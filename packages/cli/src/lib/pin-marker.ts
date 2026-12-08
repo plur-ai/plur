@@ -1,6 +1,7 @@
-import { openSync, closeSync, unlinkSync, statSync, constants } from 'fs'
+import { unlinkSync } from 'fs'
 import { join } from 'path'
 import { createHash } from 'crypto'
+import { lockFile } from '@plur-ai/core'
 import { hookSessionDir, readStateFile, writeStateFile } from './session-task.js'
 import { safeSessionKey } from './session-key.js'
 import { recordHookNote } from './hook-runs.js'
@@ -43,6 +44,8 @@ export interface PinMarker {
   session_id: string
   epoch: number
   pins_delivered: boolean
+  /** The budget of the delivery, when some pins did not fit in it: a larger one offers them again (#1941). */
+  overflow_budget?: number
 }
 
 /** The events that run in a context which may already hold the pins. */
@@ -52,14 +55,12 @@ export function pinMarkerPath(sessionId: unknown): string | null {
   if (typeof sessionId !== 'string' || !sessionId) return null
   const dir = hookSessionDir()
   if (!dir) return null
-  const safe = safeSessionKey(sessionId)
-  // A longer id (a subagent context: session id + agent id) is hashed rather
-  // than cut, so two contexts never share a marker by truncation.
-  // A context id with a `#` (a subagent `#agent:`, a Codex `codex#` context)
-  // is hashed too, so it can never share a file with a plain session id.
-  const name = safe.length <= 64 && !sessionId.includes('#')
-    ? safe
-    : `${safe.slice(0, 40)}-${createHash('sha256').update(sessionId).digest('hex').slice(0, 20)}`
+  // `<session>#<context>` (a subagent, a Codex session) is a file of that
+  // session with a hash of its own, so it goes when the session ends and each
+  // context has one to itself.
+  const [session, context] = sessionId.split('#', 2)
+  const name = context === undefined ? safeSessionKey(session)
+    : `${safeSessionKey(session)}.${createHash('sha256').update(sessionId).digest('hex').slice(0, 20)}`
   return join(dir, `${name}.pins`)
 }
 
@@ -87,7 +88,7 @@ export interface PinContext {
  *     subagent we cannot key — always include, never record.
  *   - otherwise the main context, keyed on the session id.
  */
-export function pinContext(input: Record<string, unknown>, event: string | null): PinContext {
+export function pinContext(input: Record<string, unknown>, event: string | null, budget?: number): PinContext {
   const sid = typeof input.session_id === 'string' && input.session_id ? input.session_id : null
   const agentId = typeof input.agent_id === 'string' && input.agent_id ? input.agent_id : null
   const subagent = event === 'subagent' || input.hook_event_name === 'SubagentStart'
@@ -95,10 +96,10 @@ export function pinContext(input: Record<string, unknown>, event: string | null)
   if (!sid) return { contextId: null, include: true, record: false }
   if (agentId && event !== null) {
     const contextId = subagentContextId(sid, agentId)
-    return { contextId, include: !(readPinMarker(contextId)?.pins_delivered === true), record: true }
+    return { contextId, include: pinsDue(readPinMarker(contextId), budget), record: true }
   }
   if (subagent) return { contextId: null, include: true, record: false }
-  return { contextId: sid, include: shouldIncludePins(event, readPinMarker(sid)), record: true }
+  return { contextId: sid, include: shouldIncludePins(event, readPinMarker(sid), budget), record: true }
 }
 
 /** The marker for this session, or null when absent, unreadable or not this session's. */
@@ -111,7 +112,7 @@ export function readPinMarker(sessionId: unknown): PinMarker | null {
     const m = JSON.parse(raw) as Partial<PinMarker>
     if (m.session_id !== sessionId) return null
     if (typeof m.epoch !== 'number' || !Number.isSafeInteger(m.epoch) || m.epoch < 0) return null
-    return { session_id: sessionId as string, epoch: m.epoch, pins_delivered: m.pins_delivered === true }
+    return { session_id: sessionId as string, epoch: m.epoch, pins_delivered: m.pins_delivered === true, ...(typeof m.overflow_budget === 'number' ? { overflow_budget: m.overflow_budget } : {}) }
   } catch {
     return null
   }
@@ -127,41 +128,14 @@ function writePinMarker(m: PinMarker): { ok: true } | { ok: false; error: string
   return writeStateFile(path, JSON.stringify(m))
 }
 
-// H8: the marker's read-check-write runs under `<marker>.lock` (O_EXCL), so
-// a bump cannot land between a delivery's read and write and be overwritten.
-// Held for microseconds; one older than this belongs to a killed process.
+// H8: the marker's read-check-write runs under `<marker>.lock`, so a bump
+// cannot land between a delivery's read and write and be overwritten. Held for
+// microseconds; an older client's lock untouched this long is a killed process's.
 const MARKER_LOCK_STALE_MS = 2_000
 
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-}
-
-/**
- * Take `<marker>.lock` within `waitMs`; returns the release, or null when busy.
- * Every path through the loop checks the deadline: a lock path that can be
- * neither taken nor cleared (a dangling symlink, which stat cannot follow; a
- * directory, which unlink cannot remove) ends the wait like a busy lock, and
- * the caller fails open.
- */
+/** Take `<marker>.lock` within `waitMs`; returns the release, or null when busy or not lockable (fail open). */
 function lockMarker(path: string, waitMs: number): (() => void) | null {
-  const lock = `${path}.lock`
-  const until = Date.now() + Math.max(0, waitMs)
-  for (;;) {
-    try {
-      const fd = openSync(lock, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600)
-      closeSync(fd)
-      return () => { try { unlinkSync(lock) } catch { /* gone */ } }
-    } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') return null
-      let cleared = false
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > MARKER_LOCK_STALE_MS) { unlinkSync(lock); cleared = true }
-      } catch { /* released in between, or cannot be cleared: wait and retry */ }
-      if (cleared && Date.now() < until) continue
-    }
-    if (Date.now() >= until) return null
-    sleepSync(10)
-  }
+  return lockFile(`${path}.lock`, { waitMs: Math.max(0, waitMs), staleThreshold: MARKER_LOCK_STALE_MS })
 }
 
 /**
@@ -202,7 +176,7 @@ export function bumpPinEpoch(sessionId: unknown, opts: { lockWaitMs?: number; fo
  * `epoch` (a compaction that raced the injection wins). A lock that stays
  * busy skips the record — the next event then includes the pins (fail open).
  */
-export function recordPinsDelivered(sessionId: unknown, epoch: number, opts: { lockWaitMs?: number; _beforeWrite?: () => void } = {}): void {
+export function recordPinsDelivered(sessionId: unknown, epoch: number, opts: { lockWaitMs?: number; overflowBudget?: number; _beforeWrite?: () => void } = {}): void {
   if (typeof sessionId !== 'string' || !sessionId) return
   const path = pinMarkerPath(sessionId)
   if (!path) return
@@ -213,7 +187,7 @@ export function recordPinsDelivered(sessionId: unknown, epoch: number, opts: { l
     const curEpoch = cur?.epoch ?? 0
     if (curEpoch !== epoch) return
     opts._beforeWrite?.()
-    writePinMarker({ session_id: sessionId, epoch, pins_delivered: true })
+    writePinMarker({ session_id: sessionId, epoch, pins_delivered: true, ...(opts.overflowBudget !== undefined ? { overflow_budget: opts.overflowBudget } : {}) })
   } finally {
     release()
   }
@@ -224,10 +198,15 @@ export function recordPinsDelivered(sessionId: unknown, epoch: number, opts: { l
  * value, or null for the first-prompt and rehydrate injections (which always
  * include them).
  */
-export function shouldIncludePins(event: string | null, marker: PinMarker | null): boolean {
+export function shouldIncludePins(event: string | null, marker: PinMarker | null, budget?: number): boolean {
   if (event === null || event === 'subagent') return true
   if (!SAME_CONTEXT_EVENTS.has(event)) return true
-  return !(marker?.pins_delivered === true)
+  return pinsDue(marker, budget)
+}
+
+/** Does the context still lack pins: none delivered yet, or some did not fit and `budget` is larger now. */
+export function pinsDue(marker: PinMarker | null, budget = 0): boolean {
+  return marker?.pins_delivered !== true || (marker.overflow_budget !== undefined && budget > marker.overflow_budget)
 }
 
 /**
@@ -246,32 +225,27 @@ export function isEpochBumpStart(input: Record<string, unknown>): boolean {
 /**
  * #2001: the pin context of a Codex session. Codex keeps what a hook injected
  * in the conversation, as Claude Code does, so it uses the same marker — keyed
- * apart (`codex#<id>`), so the same session id in both harnesses cannot make
+ * apart (`<id>#codex`), so the same session id in both harnesses cannot make
  * one leave out pins only the other delivered.
  */
 export function codexPinContextId(sessionId: string): string {
-  return `codex#${sessionId}`
+  return `${sessionId}#codex`
 }
+
+/** What an injection says about its pins. */
+interface PinResult { always_on_ids?: string[]; omitted_pinned?: unknown[] }
 
 /**
- * H9: did this injection's block hold at least one pinned engram? A delivery
- * is recorded only then: an injection whose pins did not fit (or a store
- * with none yet) must not make later injections leave out pins they never
- * gave. Fails toward false (the next injection offers the pins again).
+ * H9: did this injection's block hold a pin that loads whatever the task is? A
+ * delivery is recorded only then: an injection whose pins did not fit, a store
+ * with none yet, or a project pin that only matched the prompt (#1941) must
+ * not make later injections leave out pins they never gave.
  */
-export async function resultHasPins(plur: { listPinned(): Promise<Array<{ id: string }>> }, result: { injected_ids?: string[] }): Promise<boolean> {
-  const ids = result.injected_ids ?? []
-  if (ids.length === 0) return false
-  try {
-    const injected = new Set(ids)
-    return (await plur.listPinned()).some(e => injected.has(e.id))
-  } catch {
-    return false
-  }
+export function resultHasPins(result: PinResult): boolean {
+  return (result.always_on_ids?.length ?? 0) > 0
 }
 
-/** Remove the marker at session end. unlink never follows a symlink. */
-export function removePinMarker(sessionId: unknown): void {
-  const path = pinMarkerPath(sessionId)
-  if (path) try { unlinkSync(path) } catch { /* gone */ }
+/** The options to record this delivery with: its budget, when pins were left out of it. */
+export function overflowOf(result: PinResult, budget: number): { overflowBudget?: number } {
+  return result.omitted_pinned?.length ? { overflowBudget: budget } : {}
 }

@@ -157,6 +157,16 @@ describe('outbox flush from hooks and plur sync (#1269)', () => {
     })
   }
 
+  // #1448, #1490: these payloads stopped the hook before the flush. The last one
+  // has a folder where its checkpoint file belongs.
+  it.each(['{"session_id":123}', '{"session_id":{}}', 'null', '{"session_id":"cc-dir"}'])('Claude Code session-end with the payload %s still drains the outbox', async input => {
+    await queue(1)
+    mkdirSync(join(store, 'sessions', 'cc-dir.checkpoint.json'), { recursive: true })
+    const r = await runCli(['hook-session-end'], { cwd: project, env, input })
+    expect(r.code, r.stderr).toBe(0)
+    expect(await pending()).toBe(0)
+  })
+
   // A store host that never finishes connecting (a VPN-only store while the
   // VPN is down) left the connect pending after the hook's budget ran out:
   // undici rejects an aborted fetch but keeps its connector going until its
@@ -228,16 +238,19 @@ describe('outbox flush from hooks and plur sync (#1269)', () => {
   it('a hook abandoned after its POST landed is retried with the same key; a key-honouring server keeps one row', async () => {
     server.honourIdempotency = true
     await queue(1)
-    // Another writer holds the store lock, so the flush's merge-back waits and
-    // the Codex hook's outer timer gives up and force-exits — after the POST
-    // already reached the server.
+    // Another writer takes the store lock once the POST has arrived (the flush
+    // needs the lock itself before it, to count the send), so the merge-back
+    // waits and the Codex hook's outer timer gives up and force-exits.
     const lock = join(store, 'engrams.yaml.lock')
-    writeFileSync(lock, `${hostname()}:${process.pid}:${Date.now()}:0`)
+    server.appendHook = async () => { writeFileSync(lock, `${hostname()}:${process.pid}:${Date.now()}:0`) }
     try {
       const r = await runCli(HOOKS[1].args, { cwd: project, env, input: HOOKS[1].input })
       expect(r.code, r.stderr).toBe(0)
       expect(server.engramCount).toBe(1)
+      // Abandoned before the merge-back: still queued here.
+      expect(await pending()).toBe(1)
     } finally {
+      server.appendHook = null
       rmSync(lock, { force: true })
     }
 
@@ -298,7 +311,7 @@ describe('outbox flush from hooks and plur sync (#1269)', () => {
   it('plur sync reports writes skipped behind an open circuit breaker, and why', async () => {
     await queue(1)
     // Fail until the host's breaker opens.
-    server.appendErrorResponse = { status: 500, body: 'still broken' }
+    server.appendErrorResponse = { status: 503, body: 'still broken' }
     const plur = new Plur({ path: store })
     for (let i = 0; i < 5; i++) {
       const res = await plur.flushOutbox()

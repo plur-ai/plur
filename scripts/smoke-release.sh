@@ -36,13 +36,17 @@ mkdir -p "$WORK/tarballs"
 # real version on pack/publish; npm does not, and the resulting tarball fails to
 # install with EUNSUPPORTEDPROTOCOL. Since releases go out via `pnpm publish`,
 # packing with pnpm is also the faithful mirror of what users receive.
-for pkg in core mcp cli claw migrate; do
-  ( cd "$ROOT/packages/$pkg" && pnpm pack --pack-destination "$WORK/tarballs" >/dev/null 2>&1 ) \
+# @plur-ai/plur, and @plur-ai/cli and @plur-ai/mcp, which forward to it, are
+# assembled first. scripts/smoke-install.sh covers global installs and upgrades.
+( cd "$ROOT" && node scripts/assemble-packages.mjs --out "$WORK/packages" >/dev/null ) && ok "assembled @plur-ai/plur" || bad "assemble @plur-ai/plur"
+for pkg in core plur mcp cli claw migrate; do
+  case "$pkg" in plur|cli|mcp) dir="$WORK/packages/$pkg" ;; *) dir="$ROOT/packages/$pkg" ;; esac
+  ( cd "$dir" && pnpm pack --pack-destination "$WORK/tarballs" >/dev/null 2>&1 ) \
     && ok "packed @plur-ai/$pkg" || bad "pack $pkg"
 done
 # Prove the protocol really was rewritten — this is the check that would have
 # caught the tarball being uninstallable.
-if tar -xzOf "$WORK"/tarballs/plur-ai-mcp-*.tgz package/package.json 2>/dev/null | grep -q '"workspace:'; then
+if tar -xzOf "$WORK"/tarballs/plur-ai-plur-*.tgz package/package.json 2>/dev/null | grep -q '"workspace:'; then
   bad "tarball still contains a workspace: dependency — it will not install"
 else
   ok "workspace: protocol rewritten in the tarballs"
@@ -59,6 +63,7 @@ JSON
 # a copy at build time.
 npm install --silent --no-audit --no-fund \
   "$WORK"/tarballs/plur-ai-core-*.tgz \
+  "$WORK"/tarballs/plur-ai-plur-*.tgz \
   "$WORK"/tarballs/plur-ai-mcp-*.tgz \
   "$WORK"/tarballs/plur-ai-cli-*.tgz \
   "$WORK"/tarballs/plur-ai-migrate-*.tgz \
@@ -66,7 +71,9 @@ npm install --silent --no-audit --no-fund \
 
 say "3. Packaging invariants"
 # pg must NOT be inlined into core's dist — the bug this file exists for.
-if grep -qE "pg-pool|pg-protocol|pg-connection-string" node_modules/@plur-ai/core/dist/index.js 2>/dev/null; then
+# Every file: core has more than one entry (`.` and `./testing`), so shared code
+# sits in chunk files beside index.js.
+if grep -rqE "pg-pool|pg-protocol|pg-connection-string" --include='*.js' node_modules/@plur-ai/core/dist 2>/dev/null; then
   bad "pg is INLINED into core's dist (the published PostgresAdapter would break)"
 else
   ok "pg is external, not inlined"
@@ -76,6 +83,17 @@ node -e "import('@plur-ai/core').then(m => { if (!m.Plur) { console.error('no Pl
   && ok "@plur-ai/core imports and exports Plur" || bad "core import"
 node -e "import('@plur-ai/core').then(m => { if (!m.PostgresAdapter) { console.error('no PostgresAdapter'); process.exit(1) } })" \
   && ok "PostgresAdapter is exported" || bad "PostgresAdapter export"
+node -e "import('@plur-ai/core/testing').then(m => { if (typeof m.runPrimaryStoreContract !== 'function') { console.error('no runPrimaryStoreContract'); process.exit(1) } })" \
+  && ok "@plur-ai/core/testing exports the store contract kit" || bad "core/testing import"
+
+# @plur-ai/langchain, alone in an empty folder with the LangChain packages npm
+# picks for its peers: it loads, an agent answers, and the process ends.
+( cd "$ROOT/packages/langchain-js" && pnpm pack --pack-destination "$WORK/tarballs" >/dev/null 2>&1 )
+mkdir -p "$WORK/langchain"
+( cd "$WORK/langchain" && echo '{ "private": true, "type": "module" }' > package.json \
+  && npm install --silent --no-audit --no-fund "$WORK"/tarballs/plur-ai-core-*.tgz "$WORK"/tarballs/plur-ai-langchain-*.tgz >/dev/null 2>&1 \
+  && cp "$ROOT/scripts/smoke-langchain.mjs" smoke.mjs && PLUR_DISABLE_EMBEDDINGS=1 node smoke.mjs ) \
+  && ok "@plur-ai/langchain runs in a LangChain agent" || bad "@plur-ai/langchain"
 
 say "4. End-to-end against the default YAML store"
 cat > yaml-smoke.mjs <<'JS'

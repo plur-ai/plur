@@ -34,7 +34,7 @@ function allEvents(root: string) {
   return listHistoryMonths(root).flatMap(m => readHistory(root, m))
 }
 
-describe('P1: the loader keeps both copies of a clashing id and renames the later one', () => {
+describe('the loader keeps both copies of a clashing id and renames the later one', () => {
   let root: string
   let file: string
   beforeEach(() => {
@@ -117,7 +117,7 @@ describe('P1: the loader keeps both copies of a clashing id and renames the late
   })
 })
 
-describe('P1: the backup gate follows the same rule', () => {
+describe('the backup gate follows the same rule', () => {
   let root: string
   beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'plur-p1b-')) })
   afterEach(() => { rmSync(root, { recursive: true, force: true }) })
@@ -134,7 +134,7 @@ describe('P1: the backup gate follows the same rule', () => {
 const PG_URL = process.env.PLUR_TEST_POSTGRES_URL
 const SCHEMA = 'plur_formal_r2_apply_p1'
 
-describe.skipIf(!PG_URL)('P1: Postgres save keeps both copies under the same rule', () => {
+describe.skipIf(!PG_URL)('Postgres save keeps both copies under the same rule', () => {
   let adapter: PostgresAdapter
   beforeAll(async () => {
     adapter = new PostgresAdapter({ connectionString: PG_URL!, schema: SCHEMA, vectorIndex: 'exact' })

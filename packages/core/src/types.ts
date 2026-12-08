@@ -1,3 +1,5 @@
+import type { Readers } from './readers.js'
+import type { Requester } from './serve-rule.js'
 import type { RemoteOnlyStatus } from './remote-only.js'
 import type { Engram, MeasuredUnder } from './schemas/engram.js'
 import type { InjectionSource } from './history.js'
@@ -10,7 +12,12 @@ export type { PackManifest } from './schemas/pack.js'
 
 export interface UploadLocalResult {
   id: string
-  outcome: 'sent' | 'queued' | 'already_on_server' | 'held_for_review' | 'demoted_secret' | 'failed'
+  /**
+   * `skipped_private`: the row's stored visibility is `private` (marked by the
+   * user, or written by a version that defaulted it) and the call did not pass
+   * `includePrivate`. Nothing was sent, queued or changed.
+   */
+  outcome: 'sent' | 'queued' | 'already_on_server' | 'held_for_review' | 'already_waiting_for_review' | 'demoted_secret' | 'failed' | 'skipped_private'
   new_id?: string
   error?: string
   /** Planned outcome only: no mutation or network request was made. */
@@ -18,6 +25,8 @@ export interface UploadLocalResult {
 }
 
 export interface LearnContext {
+  /** Opaque values for extensions. Passed to every hook, not read or stored by core. */
+  hints?: Record<string, unknown>
   type?: 'behavioral' | 'terminological' | 'procedural' | 'architectural'
   scope?: string
   domain?: string
@@ -25,6 +34,11 @@ export interface LearnContext {
   tags?: string[]
   rationale?: string
   visibility?: 'private' | 'public' | 'template'
+  /**
+   * Who may read it inside its scope; absent means everyone. The author always
+   * can. A filter on this machine, not a lock, and it keeps the memory here.
+   */
+  readers?: Readers
   knowledge_anchors?: Array<{ path: string; relevance?: string; snippet?: string }>
   dual_coding?: { example?: string; analogy?: string }
   abstract?: string | null
@@ -89,7 +103,7 @@ export interface LearnContext {
    */
   pinned_priority?: number
   /**
-   * Who is writing (overhaul D2): `owner` (a person at the CLI) is never
+   * Who is writing: `owner` (a person at the CLI) is never
    * restricted; `agent` and an absent actor follow `pinning.agents`. Only
    * consulted when the write would pin. Never persisted; defaults to the
    * instance's actor (`new Plur({ actor })` / `setDefaultActor`).
@@ -151,14 +165,14 @@ export interface LearnContext {
    */
   session?: string
   /**
-   * Write-time reinforcement default for this caller (overhaul D8). Used only
+   * Write-time reinforcement default for this caller. Used only
    * when `learn.reinforce_exact` is absent from config.yaml: the config always
    * decides when it says something. The MCP server passes `true` (one constant,
    * `MCP_REINFORCE_EXACT_DEFAULT`); core's own default is off. Never persisted.
    */
   reinforce_exact_default?: boolean
   /**
-   * The structured form of the memory (overhaul W10): `body` (when to apply,
+   * The structured form of the memory: `body` (when to apply,
    * what to do, why, pitfalls, anchors — about 300 tokens at most), `kind`
    * (rule, tool, fact, preference, experience, failure_lesson) and `outcome`
    * when the source states one. Stored in `structured_data`; the body is
@@ -187,7 +201,7 @@ export interface DedupConfig {
 export interface LearnAsyncResult {
   engram: Engram
   /**
-   * What happened. `REINFORCE` (overhaul D8): the statement equalled an
+   * What happened. `REINFORCE`: the statement equalled an
    * existing engram's after normalising case, whitespace and punctuation, and
    * `learn.reinforce_exact` is on, so that engram (`existing_id`) was
    * reinforced and nothing new was written.
@@ -222,11 +236,12 @@ export interface LearnAsyncResult {
    *
    *  - 'llm'       — an LLM judged it
    *  - 'cosine'    — local embeddings judged it, no API call
+   *  - 'lexical' — no model: scored by shared words (1 the same words, 0 none)
    *  - 'hash-only' — neither was available; only exact content-hash ran, so an
    *                  ADD here means "not identical", NOT "not a duplicate"
    */
   dedup?: {
-    mode: 'llm' | 'cosine' | 'hash-only'
+    mode: 'llm' | 'cosine' | 'lexical' | 'hash-only'
     /**
      * Closest candidates and their scores — present whenever similarity ran.
      *
@@ -255,6 +270,8 @@ export interface LearnBatchFailure {
   index: number
   statement: string
   error: string
+  /** Set when the write gate refused it: why. The statement can then hold what it was refused for. */
+  refused?: string
 }
 
 export interface LearnBatchResult {
@@ -293,6 +310,12 @@ export interface RemoteProjectConfig {
 }
 
 export interface RecallOptions {
+  /** Opaque values for extensions. Passed to every hook, not read or stored by core. */
+  hints?: Record<string, unknown>
+  /** `false`: reading this does not count as use. No recency, no frequency, no miss signal. */
+  track?: boolean
+  /** The session this recall belongs to, for the session's receipt only. */
+  session_id?: string
   scope?: string
   /** Workspace dialing context only; never an authorization or result filter. */
   context_scopes?: string[]
@@ -305,8 +328,24 @@ export interface RecallOptions {
    */
   scopes?: string[]
   domain?: string
+  /** Only memories with at least one of these tags, whatever their case. */
+  tags?: string[]
   limit?: number
   min_strength?: number
+  /**
+   * Also return memories that were replaced by a correction or lost a
+   * confirmed contradiction. Default false: they are left out whenever the
+   * memory that took their place can be given to this caller.
+   */
+  include_replaced?: boolean
+  /**
+   * Who is asking, for memories that name their readers and for agents' own
+   * memories. Absent: the instance's `requester`, then the configured
+   * identity. An `agent:` scope in the request also names an agent.
+   */
+  requester?: Requester
+  /** Hybrid recall: for a question that asks for advice, also search the saved facts about the user. Default: `user_facts` in config.yaml (off). */
+  user_facts?: boolean
   /** Search mode: 'fast' (BM25, default) or 'agentic' (LLM-assisted semantic search) */
   mode?: 'fast' | 'agentic'
   /** LLM function for agentic mode. Required when mode='agentic'. */
@@ -376,6 +415,13 @@ export interface RecallOptions {
 export type DegradedReason = 'embedding_model_missing' | 'semantic_deadline' | 'reranker_deadline' | 'store_embeddings_incomplete'
 
 export interface InjectOptions {
+  /** Opaque values for extensions. Passed to every hook, not read or stored by core. */
+  hints?: Record<string, unknown>
+  /**
+   * Aborted when the caller stopped waiting for this injection: the search
+   * still finishes, but nothing is recorded as given, because nothing was (#1394).
+   */
+  signal?: AbortSignal
   budget?: number
   scope?: string
   /**
@@ -389,6 +435,8 @@ export interface InjectOptions {
    * do not land in another principal's context.
    */
   scopes?: string[]
+  /** See {@link RecallOptions.requester}. */
+  requester?: Requester
   boost_recent?: boolean
   /** Force a query intent for routing; omitted → classifier decides. */
   intentOverride?: 'entity' | 'temporal' | 'event' | 'general'
@@ -405,6 +453,8 @@ export interface InjectOptions {
    * Omitted: `session_id` sets the dialing context.
    */
   dial_session?: string
+  /** `start`: this is the first injection of a session, so extensions' `sessionStart` hooks take part. */
+  session_event?: 'start'
   /** Which surface asked for this injection. Recorded on the co_injection event. */
   source?: InjectionSource
   /**
@@ -434,12 +484,12 @@ export interface InjectOptions {
    * Offer the always-on slot (pinned engrams) in this injection. Default true.
    * `false` when the context already holds them — the Claude Code hook passes
    * it on skill, agent and plan-mode events in a context whose pins were
-   * delivered (overhaul W2+4). Pins are then neither injected nor reported
+   * delivered. Pins are then neither injected nor reported
    * as omitted.
    */
   include_pinned?: boolean
   /**
-   * Per-call override of `injection.mode` (overhaul W1): `legacy` is the
+   * Per-call override of `injection.mode`: `legacy` is the
    * keyword-overlap selection with the constraints floor and spreading;
    * `unified` is the always-on slot plus recall's ranked list.
    */
@@ -447,11 +497,11 @@ export interface InjectOptions {
   /**
    * Unified mode: rewrite the lexical query as recall does. Default true,
    * except for `source: 'hook'`, where it is off unless set here or
-   * `PLUR_QUERY_REWRITE` is on (D6).
+   * `PLUR_QUERY_REWRITE` is on.
    */
   query_rewrite?: boolean
   /**
-   * Session context to extend the query with (overhaul W5): the stored
+   * Session context to extend the query with: the stored
    * session task, the project scope label, the git branch, the last user
    * turns. The local search uses the task plus these (`buildInjectionQuery`);
    * the remote leg is sent the task alone. The query used is then recorded on
@@ -460,7 +510,7 @@ export interface InjectOptions {
   query_context?: string[]
 }
 
-/** Per-injection relevance signals (overhaul W8 plumbing). See `RelevanceSignals` in inject-unified.ts. */
+/** Per-injection relevance signals. See `RelevanceSignals` in inject-unified.ts. */
 export type InjectionRelevance = import('./inject-unified.js').RelevanceSignals
 
 export interface InjectionResult {
@@ -470,6 +520,10 @@ export interface InjectionResult {
   count: number
   tokens_used: number
   injected_ids: string[]
+  /** Names this injection. Pass it with a rating (`feedback`'s `injectionId`) to say which injection the rating is about. */
+  injection_id: string
+  /** What extensions returned and did. Absent when none did anything. */
+  extensions?: import('./extensions/types.js').ExtensionsResult
   /**
    * Per-pack engram counts for this injection. Key is pack name or '__personal__'
    * for engrams from the user's personal store. Used for session activation-rate
@@ -515,8 +569,10 @@ export interface InjectionResult {
    *
    * Absent when nothing was omitted.
    */
+  /** The pins among `injected_ids` that load whether or not they match the task ({@link pinAlwaysLoads}); a pin that was only found relevant is not one. */
+  always_on_ids?: string[]
   omitted_pinned?: Array<{ id: string; cost: number; reason: 'pinned-sub-budget' | 'total-budget' | 'hard-tier-cap' | 'soft-tier-budget' }>
-  /** The query this injection searched with, exactly, when `query_context` extended it (overhaul W5). */
+  /** The query this injection searched with, exactly, when `query_context` extended it. */
   query?: string
   /** Which selection built the block (`injection.mode` or the per-call `mode`). */
   selection?: 'legacy' | 'unified'
@@ -524,7 +580,7 @@ export interface InjectionResult {
   pins_included?: boolean
   /** The pinned share of the budget in tokens, when pins were offered. */
   pinned_share_tokens?: number
-  /** Unified mode only: the relevance signals of this injection's ranking (W8). */
+  /** Unified mode only: the relevance signals of this injection's ranking. */
   relevance?: InjectionRelevance
   /** Unified mode only: the general task list's engram ids, in recall's rank order (pins and the prohibition slice not included). */
   task_ids?: string[]

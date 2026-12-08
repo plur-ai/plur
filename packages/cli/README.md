@@ -6,16 +6,17 @@ PLUR stores corrections, preferences, and patterns as **engrams** that strengthe
 
 ## Install
 
-Requires Node.js 22 or newer. Install MCP alongside the CLI for editor integration.
+Requires Node.js 22.13 or newer. This folder is the source of the `plur` command, which ships in `@plur-ai/plur` together with the MCP server.
 
 ```bash
-npm install -g @plur-ai/cli@latest @plur-ai/mcp@latest
+npm install -g @plur-ai/plur
 ```
 
 To upgrade, install the latest version globally and run `plur init` again. Tool configs record the exact version, and `plur init` moves them to the new one:
 
 ```bash
-npm install -g @plur-ai/cli@latest @plur-ai/mcp@latest
+npm rm -g @plur-ai/cli @plur-ai/mcp
+npm install -g @plur-ai/plur@latest
 plur init
 plur doctor
 ```
@@ -23,7 +24,7 @@ plur doctor
 Or use without installing:
 
 ```bash
-npx @plur-ai/cli status
+npx @plur-ai/plur status
 ```
 
 ## Quick Start
@@ -59,7 +60,7 @@ plur forget ENG-2026-0329-001
 | `plur recall <query>` | Search engrams (hybrid: BM25 + embeddings) |
 | `plur inject <task>` | Get relevant engrams for a task (three-tier output) |
 | `plur list` | List all engrams with optional filtering |
-| `plur forget <id> [--scope <scope>]` | Retire an engram — a namespaced id (`ENG-GPL-…`) is routed to the store it names; `--scope` picks the store when a bare id exists in more than one |
+| `plur forget <id> [--store <store>]` | Retire an engram — a namespaced id (`ENG-GPL-…`) is routed to the store it names; `--store` picks the store when a bare id exists in more than one |
 | `plur feedback <id> <signal>` | Rate an engram (positive/negative/neutral) |
 | `plur capture <summary>` | Record an episode to the timeline |
 | `plur timeline [query]` | Query the episodic timeline |
@@ -68,7 +69,7 @@ plur forget ENG-2026-0329-001
 | `plur sync` | Cross-device sync via git (engram data only — secrets and derived files are never committed) |
 | `plur packs list` | List installed engram packs |
 | `plur packs install <source>` | Install an engram pack |
-| `plur import --from <source> --path <file>` | Import memories from another system (see below) |
+| `plur import --from <source> --file <file>` | Import memories from another system (see below) |
 | `plur init` | Configure editor hooks/plugins and MCP; force OpenCode setup with `--opencode` |
 | `plur doctor` | Diagnose installation health (hooks, MCP, shim, embedder) |
 | `plur doctor --codex` | Check the Codex user MCP runtime version and token environment; desktop/session acceptance is separate |
@@ -90,7 +91,8 @@ path such as decay. Available in English and 中文; it follows your browser's
 `Accept-Language`, or force it with `?lang=zh`.
 
 Binds `127.0.0.1` by default and deliberately: the viewer serves your entire
-memory store with **no authentication**.
+memory store. On loopback it asks for no token, so other users of the same
+machine can open it too.
 
 ### Serving it to your network
 
@@ -116,11 +118,17 @@ the viewer does not know — an mDNS name on a `0.0.0.0` bind, a reverse proxy's
 hostname — is refused until you vouch for the name with `--allow-host`. The
 names in effect are printed at startup.
 
-It is not authentication. Widening the bind carries two risks:
+**Access token.** When the viewer answers to a network name (a `--host` that is
+not loopback, or a non-loopback `--allow-host`), it makes a new random token at
+every start and prints it in the address. Open that address once; a cookie keeps
+the browser signed in until the viewer stops. Every request without the token
+gets **401**. From another device, put this machine's address in place of the
+host and keep `?token=…`.
 
-- **Direct access** — anyone on your network can reach the port and read every
-  engram. No credentials. No rate limit. The `Host` check does nothing against
-  a client that simply sends an allowed name.
+Two risks remain:
+
+- **Plain http** — someone who can watch the network can read the token and the
+  pages. Share the printed address only with people who may read every memory.
 - **DNS rebinding** — closed by the `Host` check for every browser that sends
   the header, which is all of them. A network you do not control, or a browser
   vulnerability, can still defeat it.
@@ -130,7 +138,7 @@ served only on a loopback bind with no non-loopback `--allow-host`, and only to
 connections from this machine.
 
 Only run widened on a network you fully control, and stop the viewer when you
-are done. Token authentication for the widened case is tracked in #1016.
+are done.
 
 ## Importing from other memory systems
 
@@ -141,25 +149,24 @@ M skipped (dedup), K conflicts.
 
 ```bash
 # Gentleman-Programming/engram (Go + SQLite memory tool)
-plur import --from gp-engram --path ~/.engram/engram.db
+plur import --from gp-engram --file ~/.engram/engram.db
 
 # mem0 JSON export (Memory.get_all() shape)
-plur import --from mem0 --path ./memories.json
+plur import --from mem0 --file ./memories.json
 
 # Any JSON / JSONL / CSV export, optionally with a field-mapping config
-plur import --from generic --path ./export.csv
-plur import --from generic --path ./export.json --mapping ./mapping.json
+plur import --from generic --file ./export.csv
+plur import --from generic --file ./export.json --mapping ./mapping.json
 
 # Preview without writing
-plur import --from mem0 --path ./memories.json --dry-run
+plur import --from mem0 --file ./memories.json --dry-run
 ```
 
 Flags: `--dry-run` (report only), `--scope <scope>` (force a scope for all
 imported engrams), `--mapping <file>` (generic only: `{"fields": {"statement":
 "text", "domain": "meta.area"}, "defaults": {...}}` with dot-path support).
 
-> Note: for `import`, `--path` is the **input file** (per the issue spec);
-> use `--store <dir>` to override the storage directory instead.
+> `--file` is the input. `--path`, as everywhere else, is the PLUR store.
 
 Temporal metadata is preserved where the source has it (`created_at` →
 `temporal.learned_at`, last access → `activation.last_accessed`, expiry →

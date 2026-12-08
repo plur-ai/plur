@@ -1,15 +1,19 @@
+import { dropForgottenQuotes } from '../forgotten-quotes.js'
+import { redactPlanFiles } from '../plan-files.js'
+import { dropProfileOf } from '../profile.js'
+import { ExtensionRefusedError } from '../extensions/refused.js'
+import { updateOperation } from './write-pass.js'
+import { isLockedMemoryError, isOwnerLocked, lockedForgetError, meaningChange, type OwnerConfirmedOption } from '../locked.js'
 import * as fs from 'fs'
 import { Plur } from '../index.js'
 
 
 import { CONSOLIDATE_CHANGE_KIND, CONSOLIDATE_QUEUE_FILE, CONSOLIDATE_QUEUE_KEEP_ENTRIES, CONSOLIDATE_QUEUE_MAX_BYTES, CONSOLIDATE_STATE_FILE, CONSOLIDATION_PLAN_KIND, ConsolidateApplyDisabledError, type ConsolidateApplyOptions, type ConsolidateApplyResult, type ConsolidatePlanOptions, ConsolidateTrialRequiredError, type ConsolidationItem, type ConsolidationPlan, PARAPHRASE_QUEUE_THRESHOLD, type PlanCluster, type StoreHealth, approvalCovers, assertConsolidationPlan, blockKeyFor, buildConsolidationPrompt, candidatePairs, clusterProtectedReasons, completeLinkageClusters, groupBy, mergeEngrams, mixedPolarity, newPlanId, nightlySeed, parseConsolidationResponse, polarityOf, referencesTo, refreshProgress, remapReferences, retireInto, seededSample, structuredBodyOf } from '../consolidate.js'
-import { ChangeAlreadyUndoneError, ChangeConflictError, ChangeJournalError, ChangeJournalUnsupportedError, ChangeNotFoundError, type ChangeRecord, ChangeRedactedError, type ChangeRowSnapshot, type ChangeTx, type PendingChange, UNDO_BOOKKEEPING_FIELDS, type UndoChangeOptions, canonicalRow, carryIgnoredFields, findUndoConflicts, isRedactedRow, journalBegin, journalCommit, newChangeId, readChangeJournal, redactChangeJournal } from '../change-journal.js'
+import { CHANGE_JOURNAL_FILE, ChangeAlreadyUndoneError, ChangeConflictError, ChangeJournalError, ChangeJournalUnsupportedError, ChangeNotFoundError, type ChangeRecord, ChangeRedactedError, type ChangeRowSnapshot, type ChangeTx, type PendingChange, UNDO_BOOKKEEPING_FIELDS, type UndoChangeOptions, canonicalRow, carryIgnoredFields, findUndoConflicts, isRedactedRow, journalBegin, journalCommit, newChangeId, readChangeJournal, redactChangeJournal } from '../change-journal.js'
 import { type Engram } from '../schemas/engram.js'
 import { type LlmFunction } from '../types.js'
 import { PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied } from '../pin-policy.js'
-import { collapseLineTerminators } from '../sanitize.js'
 import { computeContentHash } from '../content-hash.js'
-import { detectSecrets } from '../secrets.js'
 import { generateEngramId, parseNamespacedId } from '../engrams.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { join } from 'path'
@@ -24,7 +28,7 @@ export interface ConsolidationMethods {
    * them in one store write, and returns the {@link ChangeRecord}. A change
    * applies once.
    */
-  beginChange(kind: string, meta?: Record<string, unknown>): PendingChange
+  beginChange(kind: string, meta?: Record<string, unknown>, options?: OwnerConfirmedOption): PendingChange
 
   /**
    * Undo a journalled change: restore the before-snapshot of every row it
@@ -37,13 +41,26 @@ export interface ConsolidationMethods {
   undoChange(changeId: string, options?: UndoChangeOptions): Promise<ChangeRecord>
 
   /**
-   * Redact every change-journal snapshot of these rows (S5): the journal
+   * Redact every change-journal snapshot of these rows: the journal
    * keeps full row content for undo, so a row whose content is being let go
    * of — forgotten, compacted away, found to hold a secret — must not live on
    * there. Undo of a change that touched a redacted row then refuses. `forget`
    * and `compact` call this themselves. Returns how many snapshots changed.
    */
   redactChangeJournal(ids: readonly string[]): Promise<number>
+
+  /**
+   * A memory of the primary store was forgotten, whichever way: take its text
+   * out of the cached profile, the change journal and the plan files PLUR
+   * wrote. Call outside the store lock. Never throws; returns what could not
+   * be cleaned, for the caller to report.
+   */
+  /** @internal */
+  _dropForgottenText(row: Pick<Engram, 'id' | 'statement'>): Promise<string[]>
+
+  /** Take the words of these memories out of the contradiction records. Returns what could not be cleaned. */
+  /** @internal */
+  _dropQuotes(ids: readonly string[]): string[]
 
   /** Every journalled change, oldest first. */
   listChanges(): ChangeRecord[]
@@ -53,7 +70,7 @@ export interface ConsolidationMethods {
 
   /**
    * Why a primary-store row is not a consolidation candidate, or null when it
-   * is: only active, current, locally owned rows are merged (D7). Drafts,
+   * is: only active, current, locally owned rows are merged. Drafts,
    * superseded and retired rows, pack and secondary-store rows, rows queued
    * for a team store and rows in a scope a team store serves are left alone.
    */
@@ -64,7 +81,7 @@ export interface ConsolidationMethods {
   _readConsolidateState(): { last_nightly_at?: string; carry_ids?: string[] }
 
   /**
-   * Every id queued by `learn` (near-paraphrases, D8). Entries stay queued
+   * Every id queued by `learn` (near-paraphrases). Entries stay queued
    * until a nightly plan that looked at them finishes
    * ({@link _finishNightlyPlan} removes them by id), so a plan that stopped
    * part-way loses none.
@@ -84,7 +101,7 @@ export interface ConsolidationMethods {
 
   /**
    * Append near-paraphrases of a just-written engram to the consolidation
-   * queue (D8): same-scope neighbours at or above
+   * queue: same-scope neighbours at or above
    * {@link PARAPHRASE_QUEUE_THRESHOLD}. The write itself already happened and
    * is not changed; the next `plur consolidate --plan` (nightly) looks at
    * them. Best effort, never throws.
@@ -92,7 +109,7 @@ export interface ConsolidationMethods {
   /** @internal */
   _queueParaphrases(id: string, scope: string, neighbours: ReadonlyArray<{ id: string; score: number; scope?: string }>): number
 
-  /** Is write-time reinforcement on for this write (D8)? The config decides; the caller's default applies only when it is silent. */
+  /** Is write-time reinforcement on for this write? The config decides; the caller's default applies only when it is silent. */
   /** @internal */
   _reinforceExactEnabled(context?: { reinforce_exact_default?: boolean }): boolean
 
@@ -100,7 +117,7 @@ export interface ConsolidationMethods {
    * Plan a consolidation of the primary store (`plur consolidate --plan`).
    *
    * Finds clusters of near-copies (complete linkage at `consolidate.threshold`,
-   * within one scope and, in group scopes, one author; R1, D7), drops clusters
+   * within one scope and, in group scopes, one author), drops clusters
    * that mix a prohibition with a directive, marks clusters holding a pinned,
    * locked or prohibition engram as needing the owner's approval, and asks the
    * host model (`options.llm`) per batch whether each cluster can be merged
@@ -122,9 +139,9 @@ export interface ConsolidationMethods {
    *
    * Refuses unless `consolidate.apply_enabled` is true, and refuses an apply
    * of more than one cluster until one cluster of this plan has been applied
-   * (the one-item trial, D7). Each merged cluster is one journalled change
+   * (the one-item trial). Each merged cluster is one journalled change
    * (`consolidate.merge`), undone with `undoChange(change_id)`: the merged
-   * engram is written (R2 invariants, {@link mergeEngrams}), the originals are
+   * engram is written ({@link mergeEngrams}), the originals are
    * retired with `superseded_by` (never deleted), and other local rows that
    * referenced an original are pointed at the merged engram. A
    * `consolidated_into` history event is written for each original.
@@ -137,10 +154,10 @@ export interface ConsolidationMethods {
   consolidateApply(plan: ConsolidationPlan, options?: ConsolidateApplyOptions): Promise<ConsolidateApplyResult>
 
   /** @internal */
-  _applyConsolidationCluster(plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval'; detail?: string }>
+  _applyConsolidationCluster(plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date, options?: OwnerConfirmedOption): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval' | 'refused'; detail?: string }>
 
   /**
-   * Store health for `plur status` (overhaul W6): size, the sampled near-copy
+   * Store health for `plur status`: size, the sampled near-copy
    * share at 0.90 and 0.85, and the pin load against its share of the
    * injection budget. Read-only and model-free: the near-copy sample uses only
    * vectors already in the embedding cache (reported as `with_vector`), and
@@ -149,7 +166,7 @@ export interface ConsolidationMethods {
   storeHealth(options?: { sampleSize?: number; seed?: string; now?: Date }): Promise<StoreHealth>
 
   /**
-   * The write-time reinforcement a `learn` reported (D8), or null. Set on the
+   * The write-time reinforcement a `learn` reported, or null. Set on the
    * engram object a `learn`/`learnRouted` returned when the write was an exact
    * normalised restatement that reinforced an existing engram.
    */
@@ -162,12 +179,12 @@ export interface ConsolidationMethods {
   _assertChangeRowLocal(row: Engram): void
 
   /** @internal */
-  _applyChange(id: string, kind: string, meta: Record<string, unknown>, fn: (tx: ChangeTx & { put(engram: Engram, index?: number): void }) => void | Promise<void>): Promise<ChangeRecord>
+  _applyChange(id: string, kind: string, meta: Record<string, unknown>, fn: (tx: ChangeTx & { put(engram: Engram, index?: number): void }) => void | Promise<void>, options?: OwnerConfirmedOption): Promise<ChangeRecord>
 }
 
 export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
-  beginChange(kind: string, meta: Record<string, unknown> = {}): PendingChange {
-    const id = newChangeId()
+  beginChange(kind: string, meta: Record<string, unknown> = {}, options: OwnerConfirmedOption = {}): PendingChange {
+    const id = newChangeId(this._now())
     let used = false
     return {
       id,
@@ -176,14 +193,14 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       apply: async (fn) => {
         if (used) throw new ChangeJournalError(`Change ${id} was already applied.`)
         used = true
-        return await this._applyChange(id, kind, meta, fn)
+        return await this._applyChange(id, kind, meta, fn, options)
       },
     }
   },
 
   async undoChange(changeId: string, options: UndoChangeOptions = {}): Promise<ChangeRecord> {
     const ignore = options.ignoreFields ?? UNDO_BOOKKEEPING_FIELDS
-    const undoId = newChangeId()
+    const undoId = newChangeId(this._now())
     return await this._applyChange(undoId, 'undo', { undoes: changeId }, (tx) => {
       // Read under the lock, so a concurrent undo of the same change sees the first one's record.
       const record = readChangeJournal(this.paths.root).find(r => r.id === changeId)
@@ -207,7 +224,31 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
         if (now) carryIgnoredFields(restored, now, (row.after ?? undefined) as Record<string, unknown> | undefined, ignore)
         tx.put(restored as Engram, row.index ?? undefined)
       }
-    })
+    }, options)
+  },
+
+  async _dropForgottenText(row: Pick<Engram, 'id' | 'statement'>): Promise<string[]> {
+    const left: string[] = []
+    try {
+      dropProfileOf(this.paths.root, new Set([row.id]))
+      await this.redactChangeJournal([row.id])
+    } catch (err) {
+      left.push(`the change journal could not be redacted for ${row.id}: ${(err as Error).message}. Its earlier content may still be in ${CHANGE_JOURNAL_FILE}; run forget again once the cause is fixed.`)
+    }
+    left.push(...this._dropQuotes([row.id]))
+    for (const file of redactPlanFiles(this.paths.root, [row.id], [row.statement])) left.push(`${file} still quotes ${row.id} and could not be rewritten; delete it.`)
+    return left
+  },
+
+  _dropQuotes(ids: readonly string[]): string[] {
+    // A remote-only folder leaves the personal files alone.
+    if (ids.length === 0 || this._remoteOnly || this._readonly) return []
+    try {
+      dropForgottenQuotes(this.paths.root, new Set(ids.flatMap(id => [...this._idWithOldForms(id)])))
+      return []
+    } catch (err) {
+      return [`the contradiction records may still quote ${ids.join(', ')}: ${(err as Error).message}. Run \`plur migrate\` once the cause is fixed.`]
+    }
   },
 
   async redactChangeJournal(ids: readonly string[]): Promise<number> {
@@ -275,7 +316,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       }, null, 2) + '\n', { mode: 0o600 })
     } catch (err) {
       // The next nightly run looks further back and re-reads the queue, so
-      // nothing is lost, but the owner is told (H9).
+      // nothing is lost, but the owner is told.
       logger.warning(`[plur] consolidate: the nightly state could not be saved (${(err as Error).message}); the next nightly run will look further back`)
       return
     }
@@ -300,7 +341,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     if (hits.length === 0) return 0
     try {
       if (this._remoteOnly) return 0
-      const at = new Date().toISOString()
+      const at = this._now().toISOString()
       const fresh = hits.map(n => JSON.stringify({ at, id, neighbour_id: n.id, score: Number(n.score.toFixed(4)), scope }))
       const path = join(this.paths.root, CONSOLIDATE_QUEUE_FILE)
       const add = fresh.join('\n') + '\n'
@@ -309,7 +350,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       if (size + Buffer.byteLength(add) <= CONSOLIDATE_QUEUE_MAX_BYTES) {
         fs.appendFileSync(path, add, { encoding: 'utf8', mode: 0o600 })
       } else {
-        // At the cap (H6): rewrite with one entry per pair, newest kept.
+        // At the cap: rewrite with one entry per pair, newest kept.
         atomicWrite(path, compactParaphraseQueue([...(readQueueTail(path) ?? '').split('\n'), ...fresh]), { mode: 0o600 })
       }
       return hits.length
@@ -326,7 +367,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
   async consolidatePlan(options: ConsolidatePlanOptions = {}): Promise<ConsolidationPlan> {
     this._remoteOnlyRefuseLocalStore('Planning a consolidation (run it outside the remote-only folder)')
     this.reloadConfigIfChanged()
-    const now = options.now ?? new Date()
+    const now = options.now ?? this._now()
     let plan: ConsolidationPlan
     if (options.resumeFrom) {
       assertConsolidationPlan(options.resumeFrom)
@@ -336,7 +377,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     }
     if (options.llm) await this._decideClusters(plan, options.llm, options.batchSize ?? 8, options.onProgress)
     refreshProgress(plan)
-    plan.updated_at = new Date().toISOString()
+    plan.updated_at = this._now().toISOString()
     this._finishNightlyPlan(plan)
     return plan
   },
@@ -478,7 +519,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
         else if (d.decision === 'split') { c.decision = 'split'; c.reason = d.reason }
       })
       refreshProgress(plan)
-      plan.updated_at = new Date().toISOString()
+      plan.updated_at = this._now().toISOString()
       await onProgress?.(plan)
     }
   },
@@ -503,8 +544,18 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       if (appliedClusters.has(cluster.id)) { skip('already_applied'); continue }
       if (cluster.decision === 'split') { skip('split'); continue }
       if (cluster.decision !== 'merge' || !cluster.merged_statement?.trim()) { skip('not_decided'); continue }
-      // The plan file is editable: a statement is one line, as every write path makes it (S8).
-      const statement = collapseLineTerminators(cluster.merged_statement).trim()
+      // The plan file is editable, so the merged statement goes through the
+      // write gate like any save: one line, normalised, not over the
+      // size limit, no credential, nothing its scope may not hold.
+      const admission = this.admitWrite({
+        operation: 'merge', caller: 'plur.consolidateApply', statement: cluster.merged_statement, scope: cluster.scope,
+      })
+      if (!admission.ok) {
+        if (admission.code === 'credential' || admission.code === 'scan_truncated') skip('sensitive')
+        else skip('refused', admission.reason)
+        continue
+      }
+      const statement = admission.statement!
       // The approval covers the statement the owner reviewed, not a later one.
       if (cluster.requires_owner_approval && !approvalCovers(cluster, statement)) {
         skip('needs_approval', cluster.approved === true ? 'the merged statement changed since it was approved' : cluster.protected_reasons.join(', '))
@@ -512,18 +563,21 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       }
       if (result.applied.length >= limit) { skip('limit'); continue }
       if (polarityOf({ statement, polarity: null }) !== cluster.polarity) { skip('polarity_changed'); continue }
-      if (detectSecrets(statement).length > 0 || this._offendingHitsForScope(statement, cluster.scope).length > 0) { skip('sensitive'); continue }
+      if (admission.offending.length > 0) { skip('sensitive'); continue }
       if (this._isRemoteBackedScope(cluster.scope)) { skip('not_local', cluster.scope); continue }
-      const outcome = await this._applyConsolidationCluster(plan, cluster, statement, options.now ?? new Date())
+      const outcome = await this._applyConsolidationCluster(plan, cluster, statement, options.now ?? this._now(), options)
       if ('skip' in outcome) skip(outcome.skip, outcome.detail)
-      else result.applied.push(outcome)
+      else {
+        result.applied.push(outcome)
+        for (const m of this._dropQuotes(outcome.retired)) logger.warning(`[plur] consolidate: ${m}`)
+      }
     }
     return result
   },
 
   async _applyConsolidationCluster(
-    plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date,
-  ): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval'; detail?: string }> {
+    plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date, options: OwnerConfirmedOption = {},
+  ): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval' | 'refused'; detail?: string }> {
     const now = nowDate.toISOString()
     const idsInUse = await this._idsInUse()
     const memberIds = cluster.members.map(m => m.id)
@@ -533,7 +587,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     class Skip extends Error { constructor(readonly reason: 'drifted' | 'needs_approval', readonly detail: string) { super(detail) } }
     const change = this.beginChange(CONSOLIDATE_CHANGE_KIND, {
       plan_id: plan.plan_id, cluster_id: cluster.id, members: memberIds, merged_statement: statement,
-    })
+    }, { ownerConfirmed: options.ownerConfirmed })
     let record: ChangeRecord
     try {
       record = await change.apply(tx => {
@@ -546,7 +600,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
           if (computeContentHash(row.statement) !== m.statement_hash) throw new Skip('drifted', `${m.id} was edited since the plan`)
           members.push(row)
         }
-        // One block, re-derived from the rows (S12): in a group scope every
+        // One block, re-derived from the rows: in a group scope every
         // member must still have one author — the planned one — so a plan
         // edited to add another author's row, or a row whose author changed,
         // never merges authors.
@@ -561,7 +615,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
           throw new Skip('needs_approval', 'a member is pinned, locked or a prohibition, or a non-base member carries a body, rationale or dual coding')
         }
         const all = tx.all()
-        mergedId = generateEngramId(all, idsInUse)
+        mergedId = generateEngramId(all, idsInUse, this._now())
         const merged = mergeEngrams(members, { id: mergedId, statement, now, planId: plan.plan_id, clusterId: cluster.id })
         tx.put(merged)
         for (const e of members) tx.put(retireInto(e, mergedId, now))
@@ -577,6 +631,9 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       })
     } catch (err) {
       if (err instanceof Skip) return { skip: err.reason, detail: err.detail }
+      if (err instanceof ExtensionRefusedError) return { skip: 'refused', detail: err.message }
+      // The plan file's approval is not the owner's confirmation: an agent can edit the file.
+      if (isLockedMemoryError(err)) return { skip: 'needs_approval', detail: `${err.id} is locked; the owner confirms the merge in a terminal: plur consolidate --apply <plan> --yes` }
       throw err
     }
     this._rememberMintedId(mergedId)
@@ -590,7 +647,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
           reason: 'store consolidation: merged near-copies into one engram',
         })
       } catch (err) {
-        // History is an audit trail, not a gate on the write, but a gap in it is reported (H9).
+        // History is an audit trail, not a gate on the write, but a gap in it is reported.
         logger.warning(`[plur] consolidate: the consolidated_into history event for ${id} could not be written (${(err as Error).message})`)
       }
     }
@@ -613,7 +670,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     const corpus = await this._primaryStore.load()
     const active = corpus.filter(e => e.status === 'active')
     const eligible = corpus.filter(e => !this._consolidationExclusion(e))
-    const seed = options.seed ?? nightlySeed(options.now ?? new Date())
+    const seed = options.seed ?? nightlySeed(options.now ?? this._now())
     let near_copy: StoreHealth['near_copy']
     const { engramVectors, cosineSimilarity } = await import('../embeddings.js')
     const { vectors, embedder } = await engramVectors(eligible, this.paths.root, { embedMissing: false })
@@ -687,9 +744,12 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     kind: string,
     meta: Record<string, unknown>,
     fn: (tx: ChangeTx & { put(engram: Engram, index?: number): void }) => void | Promise<void>,
+    options: OwnerConfirmedOption = {},
   ): Promise<ChangeRecord> {
     this._assertChangeJournalSupported()
     this.reloadConfigIfChanged()
+    // An undo puts back what was there, so nobody is asked about it.
+    const pass = await this._writePass({ actor: typeof meta.actor === 'string' ? meta.actor : undefined })
     return await this._withStoreLock(this.paths.engrams, async () => {
       // Authoritative read under the lock: the snapshots are exactly what this write replaces.
       const corpus = await this._primaryStore.load()
@@ -728,7 +788,21 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       }
       await fn(tx)
 
-      // Agent pinning (overhaul D2): a staged row that turns into a pin
+      // A locked memory is changed or removed only with the owner's
+      // confirmation. The one removal let through is an undo taking back a row
+      // its change had created.
+      if (options.ownerConfirmed !== true) {
+        for (const rid of order) {
+          const i = position.get(rid)
+          if (i === undefined || !isOwnerLocked(corpus[i])) continue
+          const next = staged.get(rid)!.row
+          if (next === null && kind === 'undo') continue
+          const change = next === null ? 'status' : meaningChange(corpus[i], next)
+          if (change) throw lockedForgetError(rid, `changing its ${change}`, this.paths.root)
+        }
+      }
+
+      // Agent pinning: a staged row that turns into a pin
       // follows `pinning.agents` for the change's actor (`meta.actor`). An
       // undo restores its before-snapshot as it was and is not policed.
       if (kind !== 'undo') {
@@ -737,7 +811,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
           const s = staged.get(rid)!
           const i = position.get(rid)
           const prior = i === undefined ? null : corpus[i]
-          // A stronger pin on an existing pin follows the policy too (H5).
+          // A stronger pin on an existing pin follows the policy too.
           if (s.row && isPinEscalation(prior, s.row)) {
             const escalation = this._pinDecisionFor(actor)
             if (escalation !== 'allow') throw pinEscalationDenied(rid, `change:${kind}`, escalation)
@@ -749,12 +823,27 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
             s.row = asPinRequested(s.row, buildPinRequest(actor ?? this._defaultActor, `change:${kind}`, {
               tier: (s.row as { pinned_tier?: 'hard' | 'soft' }).pinned_tier,
               priority: (s.row as { pinned_priority?: number }).pinned_priority,
+              requested_at: this._now().toISOString(),
             }))
           }
         }
       }
 
-      const at = new Date().toISOString()
+      // Extensions are asked about every row the change adds or rewrites, not
+      // about those it retires. A change is all or nothing, and holding one of
+      // its rows would take the others' memories away: one no, or one hold,
+      // refuses the change.
+      if (pass && kind !== 'undo') {
+        for (const rid of order) {
+          const row = staged.get(rid)!.row
+          const i = position.get(rid)
+          const prior = i === undefined ? null : corpus[i]
+          if (!row || row.status === 'retired') continue
+          await pass.ask(prior ? updateOperation(prior, row) : 'learn', row, { hold: false })
+        }
+      }
+
+      const at = this._now().toISOString()
       const rows: ChangeRowSnapshot[] = order.map(rid => {
         const i = position.get(rid)
         return {
@@ -796,7 +885,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
         const now = stored.get(r.id) ?? null
         if (canonicalRow(now) !== canonicalRow(r.after)) { adjusted[r.id] = now; r.after = now }
       }
-      journalCommit(this.paths.root, id, adjusted)
+      journalCommit(this.paths.root, id, adjusted, this._now().toISOString())
       // History is the audit trail, never a gate on the write.
       for (const r of effective) {
         // A row the change took to `retired` (consolidation retiring an
@@ -810,6 +899,8 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
             data: { via: kind === 'undo' ? 'change_undo' : 'change', change_id: id, kind, ...(r.after === null ? { removed: true } : {}) },
           })
         } catch { /* see above */ }
+        const row = r.after ?? r.before
+        if (row) pass?.committed(r.after === null || retiredNow ? 'forget' : r.before === null ? 'learn' : 'update', row)
       }
       return { id, kind, meta, at, state: 'committed' as const, rows: effective }
     })
@@ -818,7 +909,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
 
 /**
  * The last {@link CONSOLIDATE_QUEUE_MAX_BYTES} of the paraphrase queue, from
- * the first whole line; null when there is no queue (H6).
+ * the first whole line; null when there is no queue.
  */
 function readQueueTail(path: string): string | null {
   let fd: number
@@ -840,7 +931,7 @@ function readQueueTail(path: string): string | null {
   } finally { fs.closeSync(fd) }
 }
 
-/** Queue lines deduped by pair (either order; the newest kept), oldest dropped past the keep limit (H6). */
+/** Queue lines deduped by pair (either order; the newest kept), oldest dropped past the keep limit. */
 function compactParaphraseQueue(lines: readonly string[]): string {
   const byPair = new Map<string, string>()
   for (const line of lines) {

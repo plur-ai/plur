@@ -1,15 +1,24 @@
 # Releasing
 
-This repo publishes four npm packages and three Python/PyPI packages from `packages/`:
+This repo publishes these npm packages and three Python/PyPI packages from `packages/`:
 
 **npm:**
 
 | Package | npm name |
 |---|---|
 | `core` | `@plur-ai/core` |
-| `mcp` | `@plur-ai/mcp` |
+| `plur` | `@plur-ai/plur`, what users install |
+| `mcp` | `@plur-ai/mcp` (forwards to `@plur-ai/plur`) |
 | `claw` | `@plur-ai/claw` |
-| `cli` | `@plur-ai/cli` |
+| `cli` | `@plur-ai/cli` (forwards to `@plur-ai/plur`) |
+| `langchain-js` | `@plur-ai/langchain` |
+
+`plur`, `cli` and `mcp` are packed from `packages/plur/dist/`, which
+`scripts/assemble-packages.mjs` builds from the source folders `packages/cli` and
+`packages/mcp`; never publish those two folders. The two forwarding packages are
+for 0.25 only. **Before dropping them**, change what PLUR writes: the npx fallback
+entries (`buildMcpServerEntry`, opencode, claw, the Python bridges) still name
+`@plur-ai/mcp@<version>` and `@plur-ai/cli@<version>`.
 
 **Python/PyPI** (separate pipeline — build + twine, not pnpm):
 
@@ -54,6 +63,9 @@ echo it.
   value without failing, and twine (or npm) then answers with a 403 that looks like a bad or
   revoked token. It is not: re-fetch with the system Python. Check that the variable is set
   without printing it: `[ -n "$PYPI_TOKEN_PLUR_HERMES" ] && echo set`.
+- Step 6 also needs `python3 -m build` and twine 6.1 or newer. A virtualenv that has both may go
+  first on `PATH` once the token is fetched. Step 0.6 checks the tools and the token before any
+  file changes, in `--dry-run` too (#1087).
 
 **3. On Linux, put a `sed -i ''` shim first on `PATH`.** Step 1 (the version bumps, which
 `--dry-run` also runs) edits files with `sed -i '' 's/.../.../' <file>`, the macOS (BSD) form,
@@ -102,6 +114,22 @@ mode). `scripts/test/release-stage-publish.test.ts` holds it to that.
 If Step 5a fails part-way, nothing has been published: the step prints what it staged and the
 stage ids. Finish by hand (stage the rest, approve, continue from Step 5b) or drop them with
 `npm stage reject <id>`.
+
+### A new npm name
+
+The first publish of a package creates its name. npm's website says `npm stage publish` can do
+that; its command help says the package must already exist; and nobody has tried it with our
+stage-only token. Step 3.7 therefore refuses a package that is not on npm. Once per new
+`@plur-ai/*` package, before the release, the owner publishes an empty 0.0.0 from their own
+terminal, signed in with the passkey:
+
+```sh
+d=$(mktemp -d) && cd "$d" && npm init -y >/dev/null \
+  && npm pkg set name=@plur-ai/<name> version=0.0.0 license=Apache-2.0 description="Name reserved; the first release follows." \
+  && npm publish --access public
+```
+
+Then check that the stage-only token covers the new package (npmjs.com, Access Tokens).
 
 ## Manifest gate — the CHANGELOG must declare what ships (issue #544)
 
@@ -222,11 +250,15 @@ and nothing crashed or reported a wrong version, the artefacts are good and the 
 timeout would burn a version number for no reason, which is what the v0.17.2 message did.
 
 **Website version pre-flight (Step 3.8).** Step 8 only *deploys* the website (rsync); it does
-not update content. The content bump (`softwareVersion` + `@plur-ai/cli@<version>` install
+not update content. The content bump (`softwareVersion` + `@plur-ai/plur@<version>` install
 commands in `index.html`, plus any `spec.html` feature changes) is a **manual pre-step**. Step
 3.8 aborts *before any publish* if `../website/index.html`'s `softwareVersion` ≠ `$VERSION`, so
 a forgotten site bump fails fast instead of silently shipping a stale site (ENG-2026-0422-052).
-Skipped when the website dir isn't present.
+A missing website checkout aborts too. A push to the website repo deploys plur.ai, so the release
+machine needs no deploy key: without one, 3.8 requires plur.ai to serve `<version>` already, and
+Step 8 only checks it again (#1012). `--dry-run` runs steps 3.7 and 3.8 as well. `--no-website`
+skips both website steps; the pending deploy is then named before the tweet and on the last line
+(#1089).
 
 **PyPI (Step 6) is immutable and has no canary.** A dropped or partial `twine upload` cannot be
 overwritten — only superseded by a new version — and it runs *after* npm `@latest` already moved,
@@ -258,7 +290,8 @@ Installing it in Claude Desktop on macOS and Windows is a manual check; see
 
 Every PLUR package ships at the release version (owner decision, 0.24.0):
 `core` / `mcp` / `cli` / `migrate` / `hermes` / `python` and the adapters
-`@plur-ai/claw`, `@plur-ai/dsh` and `@plur-ai/opencode`. `release.sh` bumps,
+`@plur-ai/claw`, `@plur-ai/dsh`, `@plur-ai/opencode` and `@plur-ai/langchain`
+(`packages/langchain-js`). `release.sh` bumps,
 stages and promotes the adapters with every release. `--claw`, `--dsh` and
 `--opencode` still override one adapter's version, for an exceptional release
 only. `plur-langchain` ships on its own schedule (manual).
@@ -410,10 +443,10 @@ until `cli@0.9.3` was bumped (#64) and republished.
 
 ### Recipe — after publishing a `core` fix
 
-1. For each workspace consumer of `core` that pins it exactly (`cli`, `mcp`), check the
+1. `@plur-ai/plur` pins `core` exactly (`cli` and `mcp` pin `plur`), so check the
    `core` pin baked into the latest published artifact:
    ```sh
-   for pkg in cli mcp; do
+   for pkg in plur; do
      printf "%-20s -> " "@plur-ai/$pkg"
      npm view "@plur-ai/$pkg@latest" dependencies.@plur-ai/core
    done
@@ -424,7 +457,7 @@ until `cli@0.9.3` was bumped (#64) and republished.
 3. After merge, run the **Manual publish** recipe above (staged, owner approval) for each bumped consumer.
 4. Verify the pin landed:
    ```sh
-   npm view @plur-ai/cli@latest dependencies   # expect: { "@plur-ai/core": "<fixed-version>" }
+   npm view @plur-ai/plur@latest dependencies   # expect: { ..., "@plur-ai/core": "<fixed-version>" }
    ```
 
 The eventual publish-on-merge workflow (#59) should encode this auto-cascade: when `core`

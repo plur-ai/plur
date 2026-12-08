@@ -1,8 +1,8 @@
 /**
- * Shared change journal (overhaul W0; plan revisions D1 and R2).
+ * Shared change journal.
  *
  * One primitive for every store operation that must be undoable — the pin
- * audit (W3), consolidation (W6), rescope (W7) and enrichment (W10):
+ * audit, consolidation, rescope and enrichment:
  *
  *   const change = plur.beginChange('consolidate.merge', { proposal })
  *   const record = await change.apply(tx => { tx.put(merged); tx.put(retired) })
@@ -28,7 +28,7 @@
  * (including `scope: local` rows), so it is machine-local: it is not one of the
  * files `plur sync` stages.
  *
- * Retention (S5). The journal must not keep content the store has let go of:
+ * Retention. The journal must not keep content the store has let go of:
  *  - `forget` and `compact` redact the rows they retire or remove
  *    ({@link redactChangeJournal}): every snapshot of those rows becomes
  *    `{ id, _redacted: true }`, and an undo that would restore one refuses
@@ -54,6 +54,7 @@
  * the journal format, the folding of its lines into records, and the row
  * comparison undo uses.
  */
+import { makeStoreDir } from './store-access.js'
 import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { randomBytes } from 'crypto'
@@ -80,7 +81,7 @@ export function changeJournalMaxBytes(): number {
   return Number.isFinite(n) && n > 0 ? n : CHANGE_JOURNAL_DEFAULT_MAX_BYTES
 }
 
-/** A snapshot whose content was redacted (S5). */
+/** A snapshot whose content was redacted. */
 export function isRedactedRow(row: unknown): boolean {
   return !!row && typeof row === 'object' && (row as { _redacted?: unknown })._redacted === true
 }
@@ -182,6 +183,8 @@ export interface UndoChangeOptions {
    * to make every field count.
    */
   ignoreFields?: readonly string[]
+  /** The owner confirmed an undo that changes a locked memory; see locked.ts. */
+  ownerConfirmed?: boolean
 }
 
 /** Base class for change journal errors. */
@@ -313,7 +316,7 @@ export function findUndoConflicts(
 function appendLine(root: string, line: JournalLine): void {
   const path = changeJournalPath(root)
   const dir = dirname(path)
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  if (!existsSync(dir)) makeStoreDir(dir)
   appendFileSync(path, JSON.stringify(line) + '\n', { encoding: 'utf8', mode: 0o600 })
   // Durable before the store write that depends on it.
   const fd = openSync(path, 'r')
@@ -339,7 +342,7 @@ function rotateIfLarge(root: string): void {
   } catch { /* no journal yet, or a rename race: append to what is there */ }
 }
 
-/** Meta keys that hold statement text by design; dropped from any line that names a redacted row (H1). */
+/** Meta keys that hold statement text by design; dropped from any line that names a redacted row. */
 const STATEMENT_META_KEYS: readonly string[] = Object.freeze(['merged_statement', 'statement', 'statements'])
 
 /** Text fields of a row snapshot that a meta value or another snapshot may quote. */
@@ -350,7 +353,7 @@ function snapshotTexts(row: unknown): string[] {
 }
 
 /**
- * Strip statement text from a begun line's meta (H1): on a line that names a
+ * Strip statement text from a begun line's meta: on a line that names a
  * redacted row the known statement keys go, and on every line any other
  * string (at any depth) that quotes a redacted row's text is removed.
  * Returns how many fields were removed.
@@ -387,9 +390,9 @@ function redactMeta(meta: Record<string, unknown>, texts: readonly string[], nam
 export interface ChangeJournalRedaction {
   /** Row snapshots (`before`, `after`, committed `after`) replaced by stubs. */
   snapshots: number
-  /** Meta fields carrying statement text removed from lines that name a redacted row (H1). */
+  /** Meta fields carrying statement text removed from lines that name a redacted row. */
   meta_fields: number
-  /** Unparseable (torn) lines that named a redacted row and were dropped (H2). */
+  /** Unparseable (torn) lines dropped. */
   torn_lines: number
 }
 
@@ -405,7 +408,7 @@ export interface ChangeJournalRedactOptions {
 
 /**
  * Redact every snapshot of the given rows in the journal and its rotated
- * generation (S5): `before`/`after` become `{ id, _redacted: true }`. Call
+ * generation: `before`/`after` become `{ id, _redacted: true }`. Call
  * under the store lock. Returns how many snapshots, meta fields and torn
  * lines were redacted ({@link redactChangeJournalDetailed} for the split).
  */
@@ -418,8 +421,8 @@ export function redactChangeJournal(root: string, ids: Iterable<string>, options
  * {@link redactChangeJournal} with the counts kept apart. Besides the row
  * snapshots it strips statement text from the meta of every begun line that
  * names a redacted row (a consolidation keeps `merged_statement` there), and
- * it drops a torn line that names one: the reader skips such a line anyway,
- * and passing it through would keep the row's content (H1, H2). The tmp file
+ * it drops every torn line: the reader skips such a line anyway, and one cut
+ * inside a text can hold a row's content without its id. The tmp file
  * is removed when the rewrite fails.
  *
  * Derived rows (security audit 2026-11-27). A row a change CREATED alongside a
@@ -478,11 +481,6 @@ export function redactChangeJournalDetailed(root: string, ids: Iterable<string>,
     }
   }
   const allTexts = [...texts]
-  const namesWanted = (raw: string) => {
-    for (const id of wanted) if (raw.includes(id)) return true
-    return allTexts.some(t => raw.includes(t))
-  }
-
   for (const { path, raws, parsed } of files) {
     const found: ChangeJournalRedaction = { snapshots: 0, meta_fields: 0, torn_lines: 0 }
     const DROP = Symbol('drop')
@@ -490,8 +488,9 @@ export function redactChangeJournalDetailed(root: string, ids: Iterable<string>,
       const line = parsed[i]
       if (line === undefined) return raw
       if (line === null) {
-        if (namesWanted(raw)) { found.torn_lines++; return DROP }
-        return raw
+        // Cut off by a crash: it may quote a redacted row without naming it, and no reader uses it.
+        found.torn_lines++
+        return DROP
       }
       if (line?.state === 'begun' && Array.isArray(line.rows)) {
         let names = false
@@ -531,10 +530,11 @@ export function redactChangeJournalDetailed(root: string, ids: Iterable<string>,
 /**
  * Append the `committed` line of a change. `after` carries rows whose stored
  * form differs from the staged one (the loader's normalisation), so undo
- * compares against what is really on disk.
+ * compares against what is really on disk. `at` is when the change was
+ * committed; the present moment when absent.
  */
-export function journalCommit(root: string, id: string, after?: Record<string, Engram | null>): void {
-  appendLine(root, { v: 1, state: 'committed', id, at: new Date().toISOString(), ...(after && Object.keys(after).length > 0 ? { after } : {}) })
+export function journalCommit(root: string, id: string, after?: Record<string, Engram | null>, at: string = new Date().toISOString()): void {
+  appendLine(root, { v: 1, state: 'committed', id, at, ...(after && Object.keys(after).length > 0 ? { after } : {}) })
 }
 
 /**

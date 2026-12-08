@@ -116,14 +116,13 @@ describe('a learn that reached a server says which one', () => {
     expect(d.host).toBeUndefined()
   })
 
-  it('a save absorbed by a copy a server already holds names that server', async () => {
+  it('a repeated save goes to the server again, and names it', async () => {
     const plur = new Plur({ path: dir })
     const statement = 'PLUR connected: alice, saved twice'
-    const first = await plur.learnRouted(statement, { scope: PERSONAL })
+    await plur.learnRouted(statement, { scope: PERSONAL })
     const again = await plur.learnRouted(statement, { scope: PERSONAL })
-    // The second write matched the copy this process already holds from the server.
-    expect(a.appendStatements).toEqual([statement])
-    expect(plur.readIdFor(again)).toBe(plur.readIdFor(first))
+    // Until 0.25 the copy this process remembers absorbed it; the server decides now (#1534).
+    expect(a.appendStatements).toEqual([statement, statement])
     const d = plur.deliveryOf(again, PERSONAL)
     expect(d.delivery).toBe('remote')
     expect(d.host).toBe(normalizeEndpointUrl(urlA))

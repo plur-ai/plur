@@ -1,6 +1,7 @@
-import { readSync } from 'fs'
 import { type GlobalFlags } from '../plur.js'
+import { hookFolderOn, payloadDir } from '../lib/folder-gate.js'
 import { detectCorrectionPrompt as detectCorrection } from '@plur-ai/core'
+import { readHookPayload } from '../lib/stdin.js'
 
 /**
  * plur hook-correction-detect — UserPromptSubmit hook. On a strong
@@ -15,9 +16,11 @@ export { detectCorrection }
 /**
  * The reminder text for a correction-shaped prompt, or null. Shared by this
  * standalone hook and by `hook-inject`, which appends it to its
- * UserPromptSubmit output so no second per-prompt process is needed.
+ * UserPromptSubmit output so no second per-prompt process is needed. None with
+ * PLUR_INSTRUCTIONS=neutral (the directory plugin): that text tells Claude what to do.
  */
-export function correctionReminder(prompt: string): string | null {
+export function correctionReminder(prompt: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.PLUR_INSTRUCTIONS === 'neutral') return null
   const result = detectCorrection(prompt)
   if (!result.matched) return null
   return (
@@ -32,38 +35,13 @@ export function correctionReminder(prompt: string): string | null {
   )
 }
 
-function readStdinRaw(): string {
-  try {
-    const chunks: Buffer[] = []
-    const buf = Buffer.alloc(65536)
-    while (true) {
-      try {
-        const n = readSync(0, buf, 0, buf.length, null)
-        if (n === 0) break
-        chunks.push(Buffer.from(buf.subarray(0, n)))
-      } catch {
-        break
-      }
-    }
-    return Buffer.concat(chunks).toString('utf8')
-  } catch {
-    return ''
-  }
-}
-
-export async function run(_args: string[], _flags: GlobalFlags): Promise<void> {
-  const raw = readStdinRaw()
-  if (!raw.trim()) return
-
-  let data: Record<string, unknown>
-  try {
-    data = JSON.parse(raw)
-  } catch {
-    return
-  }
+export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
+  const data = readHookPayload()
 
   const reminder = correctionReminder(String(data.prompt ?? data.user_message ?? ''))
   if (!reminder) return
+  // Silent unless the folder map says on: there is nothing to save to.
+  if (!hookFolderOn(payloadDir(data), flags)) return
 
   const output = {
     hookSpecificOutput: {

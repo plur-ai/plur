@@ -1,12 +1,24 @@
-diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
---- a/packages/core/src/inject.ts
-+++ b/packages/core/src/inject.ts
-@@ -840,7 +840,7 @@
- 
-   for (const engram of personalEngrams) {
-     if (engram.relations?.superseded_by?.length) supersededBy.set(engram.id, engram.relations.superseded_by)
--    if (engram.status !== 'active') { nonActiveIds.add(engram.id); continue }
-+    if (engram.status === 'candidate') { nonActiveIds.add(engram.id); continue }
-     // NOT added to nonActiveIds: a draft is active, it is simply ungated for
-     // delivery. That set feeds spread_drops accounting for retired or
-     // unresolvable targets, and a pending-review engram is neither.
+diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
+--- a/packages/core/src/inject-unified.ts
++++ b/packages/core/src/inject-unified.ts
+@@ -177,7 +177,7 @@
+   const deliverable = new Map<string, Engram>()
+   const visible: Engram[] = []
+   const admit = (engram: Engram, packName?: string) => {
+-    if (engram.status !== 'active') return
++    if (engram.status === 'candidate') return // MUTANT: only candidates are held back; retired memories pass
+     // Visibility FIRST and once: an engram this injection cannot see is not a
+     // candidate for any slot, and no later step can revive it.
+     if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return
+diff --git a/packages/core/src/serve-rule.ts b/packages/core/src/serve-rule.ts
+--- a/packages/core/src/serve-rule.ts
++++ b/packages/core/src/serve-rule.ts
+@@ -114,7 +114,7 @@
+   not_a_reader:          row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
+   suppressed:            row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
+   other_agent:           row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
+-  forgotten:             row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
++  forgotten:             row('allow', 'refuse', 'refuse', 'refuse', 'refuse'),
+   awaiting_review:       row('refuse', 'mark',   'mark',   'refuse', 'mark'),
+   replaced:              row('refuse', 'refuse', 'refuse', 'refuse', 'mark'),
+   lost_contradiction:    row('refuse', 'refuse', 'refuse', 'refuse', 'mark'),

@@ -1,3 +1,5 @@
+import { isPlainObject } from '../plain-object.js'
+import { CORE_VERSION } from '../core-version.js'
 import { createHash } from 'crypto'
 import { sep } from 'path'
 import { tokenFromEnv } from '../config.js'
@@ -11,6 +13,7 @@ import { normalizeEndpointUrl } from '../store/remote-store.js'
 import type {
     LearnContext
 } from '../types.js'
+export { isPlainObject } from '../plain-object.js'
 
 
 /**
@@ -300,6 +303,9 @@ export const CLIENT_RUNTIME_MAX_LENGTH = 128
 // cannot fuse two words, and runs of whitespace then collapse to one space.
 // eslint-disable-next-line no-control-regex
 const CLIENT_TEXT_HOSTILE = /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029,;]/gu
+/** The same for an identifier (a DID, a web address), which may hold a comma or a semicolon. */
+// eslint-disable-next-line no-control-regex
+const ID_TEXT_HOSTILE = /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/gu
 
 // The input is cut to this many UTF-16 units before cleaning, so a 1 MiB name
 // costs no more than a short one. It is 32 times the code-point cap: room for
@@ -307,13 +313,13 @@ const CLIENT_TEXT_HOSTILE = /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029,;]/gu
 // split at the cut leaves a lone half, which the cleaning turns into a space.
 const CLIENT_TEXT_SCAN_LIMIT = CLIENT_RUNTIME_MAX_LENGTH * 32
 
-function cleanClientText(value: unknown): string | undefined {
+function cleanClientText(value: unknown, hostile = CLIENT_TEXT_HOSTILE, max = CLIENT_RUNTIME_MAX_LENGTH): string | undefined {
   if (typeof value !== 'string') return undefined
   const flat = value.slice(0, CLIENT_TEXT_SCAN_LIMIT)
-    .replace(CLIENT_TEXT_HOSTILE, ' ').replace(/\s+/g, ' ').trim()
+    .replace(hostile, ' ').replace(/\s+/g, ' ').trim()
   // Cut on code points, never inside a surrogate pair.
-  const cut = Array.from(flat).slice(0, CLIENT_RUNTIME_MAX_LENGTH).join('').trim()
-  return cut || undefined
+  const cappedText = Array.from(flat).slice(0, max).join('').trim()
+  return cappedText || undefined
 }
 
 /**
@@ -325,10 +331,43 @@ function cleanClientText(value: unknown): string | undefined {
  */
 export function sanitizeClientRuntime(runtime: { name?: unknown; version?: unknown } | undefined | null): ClientRuntime | undefined {
   if (!runtime || typeof runtime !== 'object') return undefined
-  const name = cleanClientText(runtime.name)
-  if (!name) return undefined
+  const given = cleanClientText(runtime.name)
+  if (!given) return undefined
+  // `plur-core` in this slot is how records before 0.25 named core itself.
+  const name = given.toLowerCase() === 'plur-core' ? 'plur-core-client' : given
   const version = cleanClientText(runtime.version)
   return version ? { name, version } : { name }
+}
+
+type Attribution = NonNullable<Engram['attribution']>
+
+/**
+ * The one cleaner for what a caller says about who wrote a memory, with the
+ * rules of {@link sanitizeClientRuntime}: one line, no control, direction or
+ * zero-width characters, bounded. A field with nothing usable left is dropped.
+ */
+export function cleanAttribution(a: LearnContext['attribution']): Attribution {
+  const out: Attribution = {}
+  if (!a || typeof a !== 'object') return out
+  const id = (v: unknown) => cleanClientText(v, ID_TEXT_HOSTILE, 512)
+  const asserted = id(a.asserted_by)
+  if (asserted) out.asserted_by = asserted
+  const behalf = id(a.on_behalf_of)
+  if (behalf) out.on_behalf_of = behalf
+  const runtime = sanitizeClientRuntime(a.runtime)
+  if (runtime) out.runtime = runtime
+  const tool = cleanClientText(a.tool?.name)
+  if (tool) { const version = cleanClientText(a.tool?.version); out.tool = { name: tool, ...(version ? { version } : {}) } }
+  const model = cleanClientText(a.model?.name)
+  if (model) {
+    out.model = { ...a.model, name: model }
+    for (const key of ['prompt_id', 'prompt_version', 'prompt_sha256'] as const) {
+      const v = id(a.model?.[key])
+      if (v) out.model[key] = v
+      else delete out.model[key]
+    }
+  }
+  return out
 }
 
 /**
@@ -345,22 +384,21 @@ export function buildAttribution(
   /** `provenance.identity` from config, when the user has set one. */
   configuredIdentity?: string,
 ): NonNullable<Engram['attribution']> | undefined {
-  const a = context?.attribution
+  const a = cleanAttribution(context?.attribution)
   const out: NonNullable<Engram['attribution']> = {}
 
   // WHO: the caller's per-engram override, else the configured identity, else
   // the explicit `unidentified` marker (absent would look like a pre-identity
   // record). Never the OS account: installing software is not consent to be
   // named in shared records.
-  out.asserted_by = a?.asserted_by ?? configuredIdentity ?? ATTRIBUTION_UNIDENTIFIED
+  out.asserted_by = a.asserted_by ?? configuredIdentity ?? ATTRIBUTION_UNIDENTIFIED
 
   // Core is the writing tool; the runtime is the calling app, when known.
-  // Core has no version constant, so do not invent a version here.
-  out.tool = a?.tool ?? { name: 'plur-core' }
-  if (a?.runtime) out.runtime = a.runtime
+  out.tool = a.tool ?? { name: 'plur-core', ...(CORE_VERSION ? { version: CORE_VERSION } : {}) }
+  if (a.runtime) out.runtime = a.runtime
 
-  if (a?.model) out.model = a.model
-  if (a?.on_behalf_of) out.on_behalf_of = a.on_behalf_of
+  if (a.model) out.model = a.model
+  if (a.on_behalf_of) out.on_behalf_of = a.on_behalf_of
   return out
 }
 
@@ -412,10 +450,6 @@ export function serverEntryIdOf(entry: StoreEntry): string | undefined {
 }
 
 
-export function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return !!v && typeof v === 'object' && !Array.isArray(v)
-}
-
 
 /** The string members of a raw YAML list value ([] for anything else). */
 export function stringList(v: unknown): string[] {
@@ -463,7 +497,7 @@ export function serverCredential(r: Record<string, unknown>): { token: string | 
  *  answer replaces; every other key is kept as it is on disk. */
 export const DISCOVERY_SNAPSHOT_KEYS = [
   'discovered_at', 'scopes_status', 'gitlab_host', 'project_paths', 'username',
-  'org_id', 'key_expires_at', 'status', 'checked_at',
+  'org_id', 'key_expires_at', 'status', 'checked_at', 'not_mounted',
 ] as const
 
 
@@ -502,9 +536,11 @@ export function serverEntryScopeRefusal(scope: string, url: string): string {
  *  callers; `message` never contains the token. */
 export class AddRemoteStoreError extends Error {
   constructor(
-    readonly code: 'invalid_url' | 'missing_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict' | 'owner_required',
+    readonly code: 'invalid_url' | 'missing_token' | 'invalid_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict' | 'owner_required',
     message: string,
     readonly authorised: string[] = [],
+    /** On a `scope_conflict` that `overwriteScope` would replace: the store that has the scope. */
+    readonly holder?: string,
   ) {
     super(message)
     this.name = 'AddRemoteStoreError'

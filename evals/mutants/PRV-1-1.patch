@@ -1,12 +1,21 @@
 diff --git a/packages/core/src/plur/learn.ts b/packages/core/src/plur/learn.ts
 --- a/packages/core/src/plur/learn.ts
 +++ b/packages/core/src/plur/learn.ts
-@@ -597,7 +597,7 @@
+@@ -732,7 +732,7 @@
      // An engram the caller explicitly marked private does not go to a remote
      // store, whichever method was called. Take the local route and let
      // learn() apply its private-engram branch.
--    if (!remoteDriver || context?.visibility === 'private') {
+-    if (!remoteDriver || staysHere(context)) {
 +    if (!remoteDriver) {
        // Local route — sync learn() owns dedup, build, write, history. learn()'s
        // own guard sees the already-demoted (local) context and no-ops, so the
        // demotion marker is stamped here for the learnRouted-demoted case.
+@@ -804,7 +804,7 @@
+     }
+     const now = this._now().toISOString()
+     const pass = await this._writePass(context)
+-    let localPlaceholder = this._buildEngramShape(statement, scope, context, now, undefined, undefined, guarded.scopeSource)
++    let localPlaceholder = this._buildEngramShape(statement, scope, { ...context, visibility: undefined }, now, undefined, undefined, guarded.scopeSource) // MUTANT: the private mark is lost on the routed path
+     // Stamp the auto-route marker on the remote-routed shape so
+     // the decision survives onto the server engram and into the MCP response.
+     if (guarded.routed) {

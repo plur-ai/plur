@@ -96,10 +96,11 @@ anchors:
     kind: guarantee
     rule: A command that produced correct output does not exit non-zero because background index work failed.
     none: no test makes the index drain fail and checks the exit code
-  packages/cli/src/known-flags.ts#GLOBAL:
+  packages/cli/src/known-flags.ts#LLM:
     kind: guarantee
-    rule: A command that declares its flags refuses any flag it does not understand instead of silently skipping it.
+    rule: Every command but the hooks refuses a flag it does not understand, and a flag without its value, instead of silently skipping it.
     tests:
+      - packages/cli/test/every-command-flags.test.ts::refuses an unknown flag, names it and the help, and does nothing
       - packages/cli/test/known-flags.test.ts::refuses the flag that made a tester install a pack they meant to preview
       - packages/cli/test/known-flags.test.ts::exits non-zero on an unknown flag instead of succeeding
   packages/cli/src/mcp-config.ts#agyConfigDir:
@@ -180,21 +181,6 @@ anchors:
       node are never rewritten.
     tests:
       - packages/cli/test/path-resolved-node-1302.test.ts::a bare node is never rewritten
-  packages/cli/src/mcp-config.ts#plurNpxPin:
-    kind: guarantee
-    rule: >-
-      A PLUR npx entry for @plur-ai/mcp in the exact argv PLUR writes (npx [-y|--yes] <spec>, cmd.exe /c npx -y <spec>,
-      /bin/sh -lc 'exec npx -y <spec>'), untagged, @latest or pinned to a version older than or equal to the running
-      CLI, is moved to the installed shim or this CLI's pin; a newer pin, a fork, a tag, a range or any other entry is
-      never touched.
-    tests:
-      - packages/cli/test/mcp-config-cursor.test.ts::re-pins an older PLUR pin and keeps a newer one
-      - packages/cli/test/mcp-config-cursor.test.ts::never claims a fork or sibling package
-      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::an older pin, no installed MCP → re-pinned to the running CLI"
-      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::an older pin, installed MCP → the shim"
-      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::a newer pin is the user's and stays, shim or not"
-      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::a fork, a tag, a range and a custom command stay"
-      - "packages/cli/test/tool-configs-follow-global-1832.test.ts::a pinned entry with anything beyond PLUR's own argv stays"
   packages/cli/src/mcp-config.ts#readCodexPlurMcpCommand:
     kind: note
     why: "A usage constraint for maintainers: this lenient reader is for detection only, not for deciding removal."
@@ -292,7 +278,7 @@ anchors:
         packages/cli/test/doctor-opencode-jsonc.test.ts::doctor --json reports pluginDeclared and mcpPlurDeclared true,
         and writes nothing
       - packages/cli/test/doctor-opencode-jsonc.test.ts::readOpencodeConfig reports ok:false for {,}
-  packages/cli/src/opencode-config.ts#staleOwnWin32NodeCommand:
+  packages/cli/src/opencode-config.ts#staleOwnNodeCommand:
     kind: guarantee
     rule: >-
       Repairing PLUR's Windows opencode node entry never replaces a working entry with npx and never rewrites a
@@ -326,12 +312,14 @@ anchors:
     rule: Primary command output is always written, even under --quiet.
     tests:
       - packages/cli/test/output.test.ts::outputText always writes, even under global quiet
-  packages/cli/src/plur.ts#cwd:
+  packages/cli/src/plur.ts#dirs:
     kind: guarantee
     rule: >-
-      When the folder map cannot be read the CLI command stays unbound and contacts no store, and binding never imports
-      a legacy trust.yaml.
-    none: no test checks the unbound path or that binding imports nothing
+      When the folder map cannot be read, memory commands were refused already, hooks are bound closed, and binding
+      never imports a legacy trust.yaml.
+    tests:
+      - "packages/cli/test/off-folder-cli.test.ts::%s: no hook prints, saves or captures memory, or dials"
+      - packages/cli/test/off-folder-cli.test.ts::a logical path into an off folder registers no store
   packages/cli/src/plur.ts#parseGlobalFlags:
     kind: guarantee
     rule: >-
@@ -344,28 +332,6 @@ anchors:
       - >-
         packages/cli/test/formal-apply-surface-argv.test.ts::leaves every token after `--` verbatim, including
         global-flag lookalikes
-  packages/cli/src/plur.ts#shellWord:
-    kind: guarantee
-    rule: >-
-      A path holding a line break, bidi or zero-width character, or a character a Windows shell would expand, gets no
-      printed command.
-    tests:
-      - >-
-        packages/cli/test/formal-audit-1228c.test.ts::a line-breaking, bidi or zero-width character never gets a
-        command, on any platform
-      - packages/cli/test/formal-audit-1228c.test.ts::a path a Windows shell would expand gets no command
-  packages/cli/src/plur.ts#trustCommand:
-    kind: guarantee
-    rule: >-
-      The trust command a notice prints names the store when it is not the default, so the grant lands where the hook or
-      server checks it.
-    lean:
-      - PlurSpec/Adapters.lean:notice_reaches_checked_store
-    tests:
-      - packages/cli/test/formal-audit-1228c.test.ts::any other store is named with --path, quoted when it needs it
-      - >-
-        packages/cli/test/formal-audit-1228c.test.ts::the offered command, run from a shell without PLUR_PATH, makes the
-        hook honour the directory
   packages/cli/src/plur.ts#value:
     kind: guarantee
     rule: "--path with a missing value, or followed by another flag, is refused instead of falling back to the default store."

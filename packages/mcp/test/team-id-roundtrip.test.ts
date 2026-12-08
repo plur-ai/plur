@@ -84,7 +84,7 @@ async function collidingPair(client: Client): Promise<{ local: string; team: str
   return { local: l.id, team: t.id }
 }
 
-describe('a team engram keeps one id from save to recall (F3)', () => {
+describe('a team engram keeps one id from save to recall', () => {
   it('save returns the namespaced id, and its bare form is the local twin\'s id', async () => {
     const { client } = await setup()
     const { local, team } = await collidingPair(client)
@@ -104,12 +104,12 @@ describe('a team engram keeps one id from save to recall (F3)', () => {
     expect(ids.filter((i: string) => i === local).length).toBeLessThanOrEqual(1)
   })
 
-  it('plur_recall (keyword) and plur_recall_hybrid return the id save returned', async () => {
+  it('plur_recall (keyword and hybrid) returns the id save returned', async () => {
     const { client } = await setup()
     const { team } = await collidingPair(client)
     const kw = await call(client, 'plur_recall', { query: 'zebra team rule deploy windows', scope: SCOPE, mode: 'keyword' })
     expect(kw.results.find((r: any) => r.scope === SCOPE)?.id).toBe(team)
-    const hy = await call(client, 'plur_recall_hybrid', { query: 'zebra team rule deploy windows', scope: SCOPE })
+    const hy = await call(client, 'plur_recall', { query: 'zebra team rule deploy windows', scope: SCOPE, mode: 'hybrid' })
     expect(hy.results.find((r: any) => r.scope === SCOPE)?.id).toBe(team)
   })
 

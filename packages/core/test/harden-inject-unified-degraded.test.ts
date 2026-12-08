@@ -26,7 +26,7 @@ function stubEmbedder(): void {
   } as any)
 }
 
-describe('unified injection reports a degraded ranking leg (H8)', () => {
+describe('unified injection reports a degraded ranking leg', () => {
   let dir: string
   let plur: Plur
   let wasDisabled = false

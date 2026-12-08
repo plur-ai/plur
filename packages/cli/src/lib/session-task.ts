@@ -1,23 +1,9 @@
 import { openSync, writeSync, closeSync, renameSync, unlinkSync, readFileSync, constants } from 'fs'
 import { join } from 'path'
-import { tmpdir, homedir } from 'os'
 import { randomBytes } from 'crypto'
-import { ensureSessionDir } from './codex-hook-io.js'
-import { safeSessionKey } from './session-key.js'
+import { hookSessionDir, safeSessionKey } from '@plur-ai/core'
 
-/**
- * State directory for the Claude Code `hook-inject` family (markers, reminder clocks, inject locks, task file).
- * `$TMPDIR` may be shared, so it must be a real 0700 directory owned by this user (`ensureSessionDir`); otherwise a
- * private directory under the PLUR root is used if it passes the same check. Both refused → null and callers
- * persist nothing.
- */
-export function hookSessionDir(): string | null {
-  const shared = join(tmpdir(), 'plur-sessions')
-  if (ensureSessionDir(shared)) return shared
-  // `||`, not `??`: an empty PLUR_PATH means unset, never "the cwd".
-  const fallback = join(process.env.PLUR_PATH || join(homedir(), '.plur'), 'hook-sessions')
-  return ensureSessionDir(fallback) ? fallback : null
-}
+export { hookSessionDir }
 
 /**
  * The rehydrate query is a search string, not a transcript. Keep only the head
@@ -77,10 +63,4 @@ export function writeSessionTask(sessionId: unknown, text: string): void {
 export function readSessionTask(sessionId: unknown): string {
   const path = taskPath(sessionId)
   return path ? readStateFile(path) ?? '' : ''
-}
-
-/** Remove a session's task file at session end. unlink never follows a symlink. */
-export function removeSessionTask(sessionId: unknown): void {
-  const path = taskPath(sessionId)
-  if (path) try { unlinkSync(path) } catch {}
 }

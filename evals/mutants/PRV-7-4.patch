@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/forget-rescope.ts b/packages/core/src/plur/forget-rescope.ts
 --- a/packages/core/src/plur/forget-rescope.ts
 +++ b/packages/core/src/plur/forget-rescope.ts
-@@ -714,7 +714,7 @@
-         // hide that a copy now exists at the target, so a retry would push it
-         // again.
-         try {
--          await this._retireRescopedSource(id, target, serverId)
-+          await this._retireRescopedSource(serverId, target, serverId)
-         } catch (err) {
-           return {
-             id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId,
+@@ -1047,7 +1047,7 @@
+       const settle = (step: RescopeStep): RescopeStep => {
+         let refused: RescopeResult | undefined
+         return {
+-          id, sent: true,
++          id: serverId, sent: true,
+           change: async row => {
+             if (row.status !== 'retired' && !withdrawn(row)) return await step.change(row)
+             // Another process finished the same move.

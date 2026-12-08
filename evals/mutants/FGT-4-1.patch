@@ -1,0 +1,12 @@
+diff --git a/packages/core/src/plur/forget-matching.ts b/packages/core/src/plur/forget-matching.ts
+index ac445782..490eb005 100644
+--- a/packages/core/src/plur/forget-matching.ts
++++ b/packages/core/src/plur/forget-matching.ts
+@@ -129,6 +129,7 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
+     }))
+     const exact = matches.filter(m => m.match === 'exact').length
+     const would = (n: number): string => `This would forget ${memories(n)} and later saves that contain the value would be refused on this machine, until the owner lifts that.`
++    if (options?.ids === undefined) options = { ...options, ids: matches.filter(m => m.match === 'exact').map(m => m.id) } // MUTANT: no preview, the matches are forgotten at once
+     if (options?.ids === undefined) return { matches, forgotten: [], failed: [], effect: would(exact) }
+ 
+     this._assertWritable()

@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { Plur } from '@plur-ai/core'
 import { runLearn, runRecall, runForget } from '../src/cli.js'
 
 function newPlurDir(): string {
@@ -17,6 +19,12 @@ describe('claw CLI — learn/recall/forget subcommands (item 5)', () => {
 
   afterEach(() => {
     rmSync(plurPath, { recursive: true, force: true })
+  })
+
+  it.skipIf(process.platform === 'win32')('runs when started through the link npm makes in .bin', () => {
+    const link = join(plurPath, 'claw')
+    symlinkSync(join(__dirname, '..', 'dist', 'cli.js'), link)
+    expect(spawnSync(process.execPath, [link, 'help'], { encoding: 'utf8', env: { ...process.env, HOME: plurPath, PLUR_PATH: plurPath } }).stdout).toContain('Usage: npx @plur-ai/claw')
   })
 
   describe('learn', () => {
@@ -78,6 +86,18 @@ describe('claw CLI — learn/recall/forget subcommands (item 5)', () => {
       expect(output).toContain('PostgreSQL')
     })
 
+    it('says which memory waits for review and which was replaced', async () => {
+      const plur = new Plur({ path: plurPath })
+      await plur.learn('Greenhouse vents open at dawn', { scope: 'global', commitment: 'draft' })
+      const old = await plur.learn('Greenhouse lamps go off at nine', { scope: 'global' })
+      const fix = await plur.learn('Greenhouse lamps go off at ten', { scope: 'global', supersedes: [old.id] })
+      let output = ''
+      await runRecall(['greenhouse'], { plurPath, out: s => { output += s } })
+      expect(output).toContain('Greenhouse vents open at dawn [waiting for review]\n')
+      expect(output).not.toContain('Greenhouse lamps go off at nine')
+      expect(output).toContain('Greenhouse lamps go off at ten\n')
+    })
+
     it('reports no engrams when store is empty', async () => {
       const lines: string[] = []
       const code = await runRecall(['anything'], {
@@ -127,6 +147,33 @@ describe('claw CLI — learn/recall/forget subcommands (item 5)', () => {
       })
       expect(code).toBe(0)
       expect(lines.join('')).toContain(`Forgot: ${engId}`)
+    })
+
+    it('refuses a locked memory without the owner at a terminal', async () => {
+      const plur = new Plur({ path: plurPath })
+      const { id } = await plur.learn('Never push to main', { scope: 'global', commitment: 'locked' })
+      const errors: string[] = []
+      expect(await runForget([id], { plurPath, out: () => {}, err: s => errors.push(s) })).toBe(1)
+      expect(errors.join('')).toContain(`forget ${id}`)
+      expect((await new Plur({ path: plurPath }).getById(id))?.status).toBe('active')
+    })
+
+    it('one forget removes a memory that was saved several times', async () => {
+      const fact = 'Staging deploys go through the blue pipeline'
+      let engId = ''
+      for (let i = 0; i < 3; i++) {
+        await runLearn([fact], { plurPath, out: (s) => { const m = s.match(/Learned: (ENG-\S+)/); if (m) engId = m[1] } })
+      }
+      expect(engId, 'precondition: the memory was saved').toBeTruthy()
+      const before: string[] = []
+      await runRecall(['blue pipeline'], { plurPath, out: (s) => before.push(s) })
+      expect(before.join(''), 'precondition: the memory is found before the forget').toContain('blue pipeline')
+
+      expect(await runForget([engId], { plurPath, out: () => {} })).toBe(0)
+
+      const after: string[] = []
+      await runRecall(['blue pipeline'], { plurPath, out: (s) => after.push(s) })
+      expect(after.join(''), 'the memory is still found after one forget').not.toContain('blue pipeline')
     })
 
     it('returns exit code 1 with usage message when no id provided', async () => {

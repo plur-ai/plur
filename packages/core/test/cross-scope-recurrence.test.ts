@@ -133,7 +133,6 @@ describe('cross-scope recurrence (#176)', () => {
         consolidated: false,
         type: 'behavioral',
         scope: 'project:legacy-a',
-        visibility: 'private',
         statement: legacyStmt,
         activation: {
           retrieval_strength: 0.7,
@@ -152,12 +151,15 @@ describe('cross-scope recurrence (#176)', () => {
 
         // 1st cross-scope hit — no broadening yet but sources should append cleanly
         // Note: id may be namespaced (e.g. ENG-{prefix}-LEGACY-001) via secondary store
-        const after1 = await plur.learn(legacyStmt, { scope: 'user:b' })
-        expect(after1.id).toContain('LEGACY-001')
+        // A shared save since 0.25: a personal one leaves the team's memory alone (#1287).
+        const own = await plur.learn(legacyStmt, { scope: 'project:b' })
+        const after1 = (await plur.list()).find(e => e.id.includes('LEGACY-001'))!
         expect(after1.recurrence_count).toBe(1)
         // sources started empty (Zod default) → should now have 1 entry
         expect(after1.sources).toHaveLength(1)
-        expect(after1.sources![0].scope).toBe('user:b')
+        expect(after1.sources![0].scope).toBe('project:b')
+        // Out of the way, so that the next save meets the stored row again.
+        await plur.forget(own.id)
 
         // The 1st hit landed on disk in the SECONDARY store (where the engram
         // lives), and its sources array survived the round trip.
@@ -173,7 +175,8 @@ describe('cross-scope recurrence (#176)', () => {
         // (copy-on-promote). Before, this test asserted the stored engram was
         // rewritten to global in the team's own file.
         const fileBefore = readFileSync(secondaryPath, 'utf8')
-        const promoted = await plur.learn(legacyStmt, { scope: 'user:c' })
+        await plur.learn(legacyStmt, { scope: 'project:c' })
+        const promoted = (await plur.list()).find(e => e.statement === legacyStmt && e.scope === 'global')!
         expect(readFileSync(secondaryPath, 'utf8')).toBe(fileBefore)
         expect(promoted.scope).toBe('global')
         expect((promoted as any).derived_from).toBe(after1.id)
@@ -203,8 +206,10 @@ describe('cross-scope recurrence (#176)', () => {
 
         // Cross-scope re-learn at primary scope. Engram match is in the
         // secondary store; mutation must persist there.
-        await plur.learn('cross-store rule', { scope: 'user:primary-b' })  // recurrence=1, no scope change yet
-        const after = await plur.learn('cross-store rule', { scope: 'user:primary-c' })  // recurrence=2
+        // Shared saves since 0.25: a personal one leaves the team's memory alone (#1287).
+        await plur.learn('cross-store rule', { scope: 'project:primary-b' })  // recurrence=1, no scope change yet
+        await plur.learn('cross-store rule', { scope: 'project:primary-c' })  // recurrence=2
+        const after = (await plur.list()).find(e => e.statement === 'cross-store rule' && e.scope === 'global')!
 
         // Owner decision (2026-09-29, #1268): what is in a team store stays
         // there. This store is `shared: true`, so the 2nd hit does not rewrite
@@ -381,7 +386,6 @@ describe('cross-scope recurrence (#176)', () => {
         consolidated: false,
         type: 'behavioral',
         scope: 'project:readonly-a',
-        visibility: 'private',
         statement: stmt,
         activation: {
           retrieval_strength: 0.7,

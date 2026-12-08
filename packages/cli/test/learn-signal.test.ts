@@ -73,7 +73,7 @@ describe('hasLearnSignal — corrections, preferences, decisions', () => {
 
 // Review F1 (0.21.1 audit): ordinary task requests, plain answers and pasted
 // text must not read as corrections. Each of these fired before the fix.
-describe('hasLearnSignal — ordinary requests and pasted text stay quiet (F1)', () => {
+describe('hasLearnSignal — ordinary requests and pasted text stay quiet', () => {
   const ordinary = [
     'Add a /health endpoint. It should return 200 with the version.',
     'It should return 200',
@@ -110,7 +110,7 @@ describe('hasLearnSignal — ordinary requests and pasted text stay quiet (F1)',
 
 // Review F2: typographic apostrophes, Slovenian and German core forms, and the
 // keyword-free English correction shapes.
-describe('hasLearnSignal — misses the old list had (F2)', () => {
+describe('hasLearnSignal — misses the old list had', () => {
   const missed = [
     // typographic apostrophes (macOS smart quotes, phones, pasted text)
     'Don’t use npm.',
@@ -351,7 +351,7 @@ describe('lastUserMessage — reads the last human prompt from a Claude Code tra
     expect(lastUserMessage(ok)).toMatchObject({ id: 'o', learned: true })
   })
 
-  it('a message typed with a literal <system-reminder> is still the latest message, with its text (H5)', () => {
+  it('a message typed with a literal <system-reminder> is still the latest message, with its text', () => {
     const path = transcript([human('never push to main', { uuid: 'old' }), assistant('ok'), human('<system-reminder> what is this tag? From now on use pnpm.', { uuid: 'new' })])
     const m = lastUserMessage(path)
     expect(m?.id).toBe('new')
@@ -450,7 +450,7 @@ describe('hasLearnSignal — round 3', () => {
   ]
   for (const text of plain) it(`no signal: ${JSON.stringify(text)}`, () => expect(hasLearnSignal(text)).toBe(false))
 
-  it('a literal, unclosed <system-reminder> typed by the user does not swallow the rest (H5)', () => {
+  it('a literal, unclosed <system-reminder> typed by the user does not swallow the rest', () => {
     expect(hasLearnSignal('Why does `<system-reminder>` show up in logs? From now on use pnpm.')).toBe(true)
     expect(normaliseForSignal('see <system-reminder> here. From now on use pnpm.')).toContain('From now on')
   })

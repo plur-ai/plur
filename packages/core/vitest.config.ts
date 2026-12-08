@@ -34,6 +34,9 @@ export const PGLITE_SUITES = [
   // to a real database and boots PGLite alongside it for the cross-adapter
   // parity check. Skips entirely unless PLUR_TEST_POSTGRES_URL is set.
   'test/postgres-*.test.ts',
+  // The store contract kit (#1916): boots a fresh PGLite (and, with
+  // PLUR_TEST_POSTGRES_URL, a fresh Postgres schema) for every rule.
+  'test/primary-store-contract-kit.test.ts',
 ]
 
 // testTimeout raised from the 5s default: the BGE embedder (@huggingface/

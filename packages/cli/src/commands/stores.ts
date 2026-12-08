@@ -3,6 +3,7 @@ import { AddRemoteStoreError, redactToken, redactTokenDeep, folderSetOnCommand, 
 import { plurRoot } from '../lib/folder-gate.js'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
+import { readStdin } from '../lib/stdin.js'
 
 const REMOTE_USAGE =
   'Usage: plur stores add --url <url> --scope <scope> (--token <token> | --token-env <VAR> | --token -) [--overwrite-scope]'
@@ -14,12 +15,6 @@ function flagValue(args: string[], name: string): string | undefined {
   if (i === -1) return undefined
   const v = args[i + 1]
   return v === undefined || (v.startsWith('--') && v !== '-') ? '' : v
-}
-
-async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = []
-  for await (const chunk of process.stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-  return Buffer.concat(chunks).toString('utf8')
 }
 
 /**
@@ -66,11 +61,10 @@ async function addRemote(args: string[], plur: ReturnType<typeof createPlur>, fl
     // addStore scope conflict, a write failure) is scrubbed here as well —
     // every encoding of the token, not only the exact string.
     const raw = err instanceof Error ? err.message : String(err)
-    let msg = redactToken(raw, token)
     // Core names its option; a CLI user needs the flag.
-    if (err instanceof AddRemoteStoreError && err.code === 'scope_conflict') {
-      msg = msg.replace('pass overwriteScope to replace that entry', 're-run with --overwrite-scope to replace that entry')
-    }
+    const msg = redactToken(err instanceof AddRemoteStoreError && err.holder
+      ? `scope "${scope}" is already registered to a different store (${err.holder}); re-run with --overwrite-scope to replace that entry`
+      : raw, token).replace(/\.$/, '')
     const code = err instanceof AddRemoteStoreError ? err.code : 'error'
     if (shouldOutputJson(flags)) {
       outputJson(redactTokenDeep({
@@ -78,22 +72,25 @@ async function addRemote(args: string[], plur: ReturnType<typeof createPlur>, fl
         ...(err instanceof AddRemoteStoreError && err.authorised.length ? { authorised: err.authorised } : {}),
       }, token))
     }
-    exit(1, redactToken(`Not registered: ${msg}. Nothing was written.`, token))
+    exit(1, redactToken(`Not registered: ${msg}.${/Nothing was/i.test(msg) ? '' : ' Nothing was written.'}`, token))
   }
 
   const kept = tokenEnv ? ` config.yaml records only the variable name (${tokenEnv}); it must be set wherever PLUR runs.` : ''
   const message = {
     added: `Added store: ${url} (scope: ${result.scope})`,
     already_registered: `Already registered: ${url} (scope: ${result.scope}) — nothing changed.`,
+    updated: `Updated: ${url} (scope: ${result.scope}) is now read-only.`,
     token_rotated: `Updated the token for ${url} (scope: ${result.scope}) after it verified.`,
     overwritten: `Reassigned scope ${result.scope} to ${url}.`,
   }[result.status] + (result.status === 'already_registered' ? '' : kept) +
     // A server entry has one key for all its scopes: say which ones it now serves.
-    (result.token_scopes ? ` The key is shared by every scope of that server entry: ${result.token_scopes.join(', ')}.` : '')
+    (result.token_scopes ? ` The key is shared by every scope of that server entry: ${result.token_scopes.join(', ')}.` : '') +
+    (result.stranded_outbox ? ` ${result.stranded_outbox} queued write(s) were for the old server; they stay queued and are not sent to this one (\`plur outbox\`).` : '')
   if (shouldOutputJson(flags)) {
     outputJson(redactTokenDeep({
       success: true, status: result.status, url, scope: result.scope,
       ...(result.username ? { username: result.username } : {}),
+      ...(result.stranded_outbox ? { stranded_outbox: result.stranded_outbox } : {}),
       message,
     }, token))
   } else {
@@ -110,7 +107,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   // Finding 4 (0.24 audit): a store's pinned engrams load into every session,
   // so under pinning.agents request/deny registering one is an owner action.
-  // Core refuses an agent; PLUR_ACTOR=owner still needs the S1 confirmation
+  // Core refuses an agent; PLUR_ACTOR=owner still needs the confirmation
   // typed at an interactive terminal. That stops an agent acting through the
   // MCP server or a non-interactive shell; against an agent with a shell it
   // is friction, not a boundary (a pseudo-terminal passes it, and such an
@@ -161,6 +158,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     } else {
       const verb = {
         already_registered: 'Already registered',
+        updated: 'Now read-only',
         overwritten: 'Reassigned',
         token_rotated: 'Rotated token for',
         added: 'Added',

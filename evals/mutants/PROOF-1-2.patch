@@ -1,0 +1,13 @@
+diff --git a/packages/core/src/verify-chain.ts b/packages/core/src/verify-chain.ts
+index 17d11b81..a01d3539 100644
+--- a/packages/core/src/verify-chain.ts
++++ b/packages/core/src/verify-chain.ts
+@@ -361,7 +361,7 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
+ 
+   // One break for the whole run, at its first event: a store that an older
+   // PLUR wrote to can hold hundreds of these.
+-  if (unaccepted.length > 0) {
++  if (false && unaccepted.length > 0) { // MUTANT: events without a hash after the chain began are not reported
+     const first = unaccepted[0]
+     result.breaks.push({
+       month: first.month, index: first.index,

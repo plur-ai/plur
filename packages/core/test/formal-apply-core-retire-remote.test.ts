@@ -17,6 +17,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
+import { storeRows } from './queued-rows.js'
 
 const REMOTE = 'https://plur.example.com/sse'
 const SCOPE = 'group:acme/team'
@@ -80,10 +81,7 @@ describe('Decision D1 — a remote copy accepted after a local cancel is queued 
   })
 
   const rowOf = (id: string): any => {
-    const p = join(dir, 'engrams.yaml')
-    if (!existsSync(p)) return undefined
-    const doc = yaml.load(readFileSync(p, 'utf8')) as { engrams?: any[] } | null
-    return (doc?.engrams ?? []).find(e => e.id === id)
+    return storeRows(dir).find(e => e.id === id)
   }
   const retireOf = (id: string) => rowOf(id)?.structured_data?._retireRemote
 
@@ -128,7 +126,7 @@ describe('Decision D1 — a remote copy accepted after a local cancel is queued 
     await waitFor(() => remote.pendingCount() === 1, 'learn()\'s push to be in flight')
     await plur.forget(e.id, 'no longer true')
     remote.release()
-    await waitFor(() => !!retireOf(e.id), 'the retire entry to be queued')
+    await waitFor(() => !!retireOf(e.id)?.server_id, 'the retire entry to be queued')
     expect(retireOf(e.id)).toMatchObject({ server_id: 'SRV-1', target_scope: SCOPE })
     remote.setMode('ok')
     // The background task releases its in-flight claim just after that write;

@@ -19,7 +19,7 @@
  * this than it provides.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { verifyChain, hashStoreFile } from '../src/verify-chain.js'
@@ -53,6 +53,10 @@ function writeChain(month: string, count: number, startPrev: string | null = nul
   }
   writeFileSync(monthFile(month), events.map(e => JSON.stringify(e)).join('\n') + '\n')
   return events
+}
+
+function readdirMonths(): string[] {
+  return readdirSync(historyDir()).filter(f => f.endsWith('.jsonl')).map(f => f.replace('.jsonl', '')).sort()
 }
 
 function readLines(month: string): string[] {
@@ -185,7 +189,10 @@ describe('verifyChain — refusal is distinguishable from a finding', () => {
 })
 
 describe('verifyChain — legacy events are a first-class outcome, not an error', () => {
-  it('reports an unchained region without failing', () => {
+  it('a history with no hashed event cannot be verified: it is never reported as clean', () => {
+    // Nothing here carries a hash, so nothing was checked. "verified" over zero
+    // verified events is also what a history looks like after someone deletes
+    // every hash field.
     const legacy = [0, 1, 2].map(i => JSON.stringify({
       event: 'engram_created', engram_id: `OLD-${i}`,
       timestamp: '2025-12-01T00:00:00.000Z', data: {},
@@ -193,11 +200,9 @@ describe('verifyChain — legacy events are a first-class outcome, not an error'
     writeLines('2026-01', legacy)
 
     const out = verifyChain(root)
-    expect(out.status).toBe('verified')
-    if (out.status !== 'verified') return
-    expect(out.result.ok).toBe(true)
-    expect(out.result.unprotected_legacy).toEqual({ from: 0, to: 2, count: 3 })
-    expect(out.result.verified_events).toBe(0)
+    expect(out.status).toBe('cannot_verify')
+    if (out.status !== 'cannot_verify') return
+    expect(out.reason).toMatch(/no event .* carries a hash/)
   })
 
   it('a legacy prefix followed by a chained region verifies the chained part only', () => {
@@ -464,7 +469,10 @@ describe('verifyChain — legacy events anywhere are a legacy range, not a break
     const out = verifyChain(root)
     const reasons = out.status === 'broken' ? out.result.breaks.map(b => b.reason) : []
     expect(reasons, 'unchained events reported as tampering').not.toContain('hash_mismatch')
-    expect(out.status).toBe('verified')
+    // Not clean either: PLUR cannot tell an older writer from an edit that
+    // deleted the hashes. One break for the whole run, never one per event.
+    expect(out.status).toBe('broken')
+    expect(reasons).toEqual(['unchained_after_chain'])
   })
 
   it('reports the legacy events rather than denying they exist', () => {
@@ -487,10 +495,19 @@ describe('verifyChain — legacy events anywhere are a legacy range, not a break
     const lines: string[] = []
     for (let i = 0; i < 4; i++) lines.push(JSON.stringify(legacyEvent(`ENG-P-${i}`, '2026-01-01T00:00:00.000Z')))
     writeFileSync(monthFile('2026-01'), lines.join('\n') + '\n', 'utf8')
+    // A leading run with no chain after it has nothing to verify (see above).
+    expect(verifyChain(root).status).toBe('cannot_verify')
+
+    // Followed by a chained event, the leading run is legacy and the chain verifies.
+    const e: HistoryEvent = { event: 'engram_created', engram_id: 'ENG-NEW', timestamp: '2026-01-02T00:00:00.000Z', data: {}, prev: null }
+    e.hash = computeEventHash(e)
+    lines.push(JSON.stringify(e))
+    writeFileSync(monthFile('2026-01'), lines.join('\n') + '\n', 'utf8')
     const out = verifyChain(root)
-    const r = out.status === 'verified' ? out.result : (out as { result: typeof out extends never ? never : any }).result
-    expect(r.unprotected_legacy?.count).toBe(4)
     expect(out.status).toBe('verified')
+    if (out.status !== 'verified') return
+    expect(out.result.unprotected_legacy?.count).toBe(4)
+    expect(out.result.verified_events).toBe(1)
   })
 
   it('still catches real tampering in the chained region', () => {
@@ -505,6 +522,100 @@ describe('verifyChain — legacy events anywhere are a legacy range, not a break
     expect(out.status).toBe('broken')
     const reasons = out.status === 'broken' ? out.result.breaks.map(b => b.reason) : []
     expect(reasons).toContain('hash_mismatch')
+  })
+})
+
+// ── Deleting hashes is not a way past the verifier ──────────────────────────
+
+describe('verifyChain — an event without a hash after the chain began is a break', () => {
+  /** Rewrite events from `from` to the end: change their content and delete hash and prev. */
+  function forgeSuffix(month: string, from: number): void {
+    const lines = readLines(month).map(l => JSON.parse(l) as HistoryEvent)
+    for (const e of lines.slice(from)) {
+      e.engram_id = `${e.engram_id}-FORGED`
+      delete e.hash
+      delete e.prev
+    }
+    writeFileSync(monthFile(month), lines.map(e => JSON.stringify(e)).join('\n') + '\n', 'utf8')
+  }
+
+  it('control: the untouched chain verifies', () => {
+    writeChain('2026-01', 4)
+    expect(verifyChain(root).status).toBe('verified')
+  })
+
+  it('the last event rewritten with its hash deleted is reported, at that event', () => {
+    writeChain('2026-01', 4)
+    forgeSuffix('2026-01', 3)
+    const out = verifyChain(root)
+    expect(out.status).toBe('broken')
+    if (out.status !== 'broken') return
+    expect(out.result.breaks.map(b => b.reason)).toEqual(['unchained_after_chain'])
+    expect(out.result.breaks[0].index).toBe(3)
+    expect(out.result.verified_events).toBe(3)
+  })
+
+  it('every event after the first rewritten with hashes deleted is one break', () => {
+    writeChain('2026-01', 4)
+    forgeSuffix('2026-01', 1)
+    const out = verifyChain(root)
+    expect(out.status).toBe('broken')
+    if (out.status !== 'broken') return
+    expect(out.result.breaks.map(b => b.reason)).toEqual(['unchained_after_chain'])
+    expect(out.result.breaks[0].index).toBe(1)
+    expect(out.result.breaks[0].actual).toContain('3')
+  })
+
+  it('every event rewritten with hashes deleted cannot be verified', () => {
+    writeChain('2026-01', 4)
+    forgeSuffix('2026-01', 0)
+    expect(verifyChain(root).status).toBe('cannot_verify')
+  })
+
+  it('an ordinary checkpoint does not accept them', () => {
+    const engrams = join(root, 'engrams.yaml')
+    writeFileSync(engrams, 'engrams: []\n')
+    appendHistory(root, { event: 'engram_created', engram_id: 'ENG-A', timestamp: '2026-01-01T00:00:00.000Z', data: {} })
+    const month = readdirMonths()[0]
+    writeFileSync(monthFile(month), readFileSync(monthFile(month), 'utf8')
+      + JSON.stringify({ event: 'engram_created', engram_id: 'OLD-1', timestamp: '2026-01-02T00:00:00.000Z', data: {} }) + '\n')
+    emitCheckpoint(root, engrams, 'session_end')
+    const out = verifyChain(root)
+    expect(out.status).toBe('broken')
+    if (out.status !== 'broken') return
+    expect(out.result.breaks.map(b => b.reason)).toEqual(['unchained_after_chain'])
+  })
+
+  it('a checkpoint that accepts them by count clears the break, and only for that count', () => {
+    const engrams = join(root, 'engrams.yaml')
+    writeFileSync(engrams, 'engrams: []\n')
+    appendHistory(root, { event: 'engram_created', engram_id: 'ENG-A', timestamp: '2026-01-01T00:00:00.000Z', data: {} })
+    const month = readdirMonths()[0]
+    const old = (id: string) => JSON.stringify({ event: 'engram_created', engram_id: id, timestamp: '2026-01-02T00:00:00.000Z', data: {} }) + '\n'
+    writeFileSync(monthFile(month), readFileSync(monthFile(month), 'utf8') + old('OLD-1') + old('OLD-2'))
+    expect(verifyChain(root).status, 'precondition: broken before it is accepted').toBe('broken')
+
+    const cp = emitCheckpoint(root, engrams, 'cli', undefined, undefined, undefined, { acceptUnchained: true })
+    expect(cp.accepts_unchained).toBe(2)
+    const accepted = verifyChain(root)
+    expect(accepted.status).toBe('verified')
+    if (accepted.status !== 'verified') return
+    expect(accepted.result.unprotected_legacy?.count).toBe(2)
+
+    // One more unhashed event slipped in BEFORE the accepting checkpoint: the
+    // count no longer matches, so the acceptance does not cover it.
+    const lines = readLines(month)
+    lines.splice(1, 0, old('OLD-SLIPPED-IN').trim())
+    writeFileSync(monthFile(month), lines.join('\n') + '\n')
+    const slipped = verifyChain(root)
+    expect(slipped.status).toBe('broken')
+    if (slipped.status !== 'broken') return
+    expect(slipped.result.breaks.map(b => b.reason)).toContain('unchained_after_chain')
+
+    // And one written after the acceptance is a new break.
+    writeFileSync(monthFile(month), readLines(month).filter(l => !l.includes('OLD-SLIPPED-IN')).join('\n') + '\n' + old('OLD-LATER'))
+    const later = verifyChain(root)
+    expect(later.status).toBe('broken')
   })
 })
 

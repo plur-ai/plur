@@ -1,5 +1,5 @@
 /**
- * `plur pin` — the pinned set, owner-side (overhaul D2, D3, W3).
+ * `plur pin` — the pinned set, owner-side.
  *
  *   plur pin [--budget N]               fit report: each pin's priority, tier, cost, whether it
  *                                        fits the pinned share, and pending pin requests
@@ -18,6 +18,7 @@
  * into requests. `plur pin <id>` / `plur unpin <id>` live in pin.ts/unpin.ts
  * and share {@link runPinToggle}.
  */
+import { withLockedConfirmation } from '../lib/locked-confirm.js'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { emitPlan } from '../lib/journal-cli.js'
@@ -131,10 +132,10 @@ async function priority(rest: string[], flags: GlobalFlags): Promise<void> {
   if (!Number.isInteger(n) || n < 1 || n > 100) exit(1, `Priority must be a whole number from 1 to 100, got ${raw}`)
   const plur = createPlur(flags)
   // Finding 7 (0.24 audit): raising a pin strengthens it, so as the owner
-  // (PLUR_ACTOR=owner can be set by an agent) it asks the S1 question `plur
+  // (PLUR_ACTOR=owner can be set by an agent) it asks the question `plur
   // pin` asks. An agent is refused by core; lowering strengthens nothing.
   if (plur.defaultActor === 'owner') {
-    const row = await plur.getById(id)
+    const row = await plur.rowForChange(id)
     if (row && isPinEscalation(row, { ...row, pinned_priority: n } as never)) {
       await requirePinPolicyConfirmation(plur, `Raise the priority of ${id} to ${n}`)
     }
@@ -204,7 +205,7 @@ async function audit(p: Parsed, flags: GlobalFlags): Promise<void> {
   if (!bridge) exit(1, missingLlmMessage('plur pin audit'))
   // Read-only engine: the audit changes nothing in the store.
   const plur = createPlur(flags, { readonly: true })
-  // S6: by default next to the store it audits, never into the current folder
+  // By default next to the store it audits, never into the current folder
   // (a repository, where a proposal quoting memory text could be committed).
   const out = p.out ?? join(plur.storageRoot, `pin-audit-${new Date().toISOString().slice(0, 10)}.json`)
   let proposal
@@ -217,7 +218,7 @@ async function audit(p: Parsed, flags: GlobalFlags): Promise<void> {
   } catch (err) {
     exit(1, `Pin audit failed: ${(err as Error).message}`)
   }
-  emitPlan(proposal, out)
+  emitPlan(proposal, out, plur.storageRoot)
   const count = (a: string) => proposal.items.filter(i => i.action === a).length
   const needApproval = proposal.items.filter(i => i.action === 'shorten' && i.prohibition).length
   if (shouldOutputJson(flags)) { outputJson({ out, ...proposal }); return }
@@ -233,7 +234,7 @@ async function audit(p: Parsed, flags: GlobalFlags): Promise<void> {
 async function apply(rest: string[], p: Parsed, flags: GlobalFlags): Promise<void> {
   const [file] = rest
   if (!file) exit(1, 'Usage: plur pin apply <proposal-file> [--limit N] --yes')
-  // S1: under a restrictive pinning policy, a terminal confirmation first.
+  // Under a restrictive pinning policy, a terminal confirmation first.
   if (p.yes) await requirePinPolicyConfirmation(createPlur(flags, { readonly: true }), `Apply the pin audit ${file}`)
   if (!existsSync(file)) exit(1, `No such file: ${file}`)
   let proposal
@@ -250,7 +251,7 @@ async function apply(rest: string[], p: Parsed, flags: GlobalFlags): Promise<voi
   const plur = createPlur(flags)
   let result
   try {
-    result = await plur.applyPinAudit(proposal, { ...(p.limit !== undefined ? { limit: p.limit } : {}), actor: plur.defaultActor })
+    result = await withLockedConfirmation(ownerConfirmed => plur.applyPinAudit(proposal, { ...(p.limit !== undefined ? { limit: p.limit } : {}), actor: plur.defaultActor, ownerConfirmed }))
   } catch (err) {
     exit(1, `Apply failed, nothing was changed: ${(err as Error).message}`)
   }
@@ -274,10 +275,10 @@ async function undo(rest: string[], flags: GlobalFlags): Promise<void> {
   const change = plur.getChange(id)
   if (!change) exit(1, `No change ${id} in the change journal.`)
   if (change.kind !== 'pins.apply') exit(1, `${id} is a "${change.kind}" change, not a pins apply; plur pin undo only undoes pins applies.`)
-  // H12: undoing an unpin pins the engram again (S1).
+  // Undoing an unpin pins the engram again.
   await confirmUndoPins(plur, change)
   try {
-    const record = await plur.undoChange(id)
+    const record = await withLockedConfirmation(ownerConfirmed => plur.undoChange(id, { ownerConfirmed }))
     if (shouldOutputJson(flags)) outputJson({ undone: id, change_id: record.id, rows: record.rows.length })
     else outputInfo(`Undid ${id} (${record.rows.length} engram${record.rows.length === 1 ? '' : 's'} restored) as ${record.id}.`, flags)
   } catch (err) {

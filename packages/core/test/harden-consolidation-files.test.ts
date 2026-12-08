@@ -22,7 +22,7 @@ import { computeContentHash } from '../src/content-hash.js'
 
 const line = (id: string, nb: string) => JSON.stringify({ at: '2026-11-01T00:00:00.000Z', id, neighbour_id: nb, score: 0.95, scope: 'global' })
 
-describe('consolidation side files (H6, H9)', () => {
+describe('consolidation side files', () => {
   let dir: string
   let plur: Plur
   const queue = () => join(dir, CONSOLIDATE_QUEUE_FILE)
@@ -36,7 +36,7 @@ describe('consolidation side files (H6, H9)', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('the queue stays under its cap when an append finds it over (H6)', () => {
+  it('the queue stays under its cap when an append finds it over', () => {
     const filler = Array.from({ length: 30_000 }, (_, i) => line(`ENG-2026-0101-${i}`, `ENG-2026-0102-${i}`)).join('\n') + '\n'
     writeFileSync(queue(), filler)
     expect(statSync(queue()).size).toBeGreaterThan(CONSOLIDATE_QUEUE_MAX_BYTES)
@@ -47,7 +47,7 @@ describe('consolidation side files (H6, H9)', () => {
     expect(readFileSync(queue(), 'utf8')).toContain('ENG-NEW-1')
   })
 
-  it('the queue keeps one entry per pair, whichever way round (H6)', () => {
+  it('the queue keeps one entry per pair, whichever way round', () => {
     const dup = Array.from({ length: 12_000 }, (_, i) => (i % 2 ? line('ENG-A', 'ENG-B') : line('ENG-B', 'ENG-A'))).join('\n') + '\n'
     writeFileSync(queue(), dup)
     ;(plur as any)._queueParaphrases('ENG-A', 'global', [{ id: 'ENG-B', score: 0.99, scope: 'global' }])
@@ -55,7 +55,7 @@ describe('consolidation side files (H6, H9)', () => {
     expect(lines).toHaveLength(1)
   })
 
-  it('reading the queue is bounded to its tail (H6)', () => {
+  it('reading the queue is bounded to its tail', () => {
     const old = Array.from({ length: 40_000 }, (_, i) => line(`ENG-OLD-${i}`, 'ENG-OLD-X')).join('\n') + '\n'
     writeFileSync(queue(), old + line('ENG-RECENT-1', 'ENG-RECENT-2') + '\n')
     const ids: string[] = (plur as any)._readConsolidateQueue()
@@ -71,20 +71,20 @@ describe('consolidation side files (H6, H9)', () => {
     clusters: [], progress: { decided: 0, pending: 0, complete: true, model_calls: 0, model_errors: 0 },
   } as unknown as ConsolidationPlan)
 
-  it('the nightly state is written atomically (H9)', () => {
+  it('the nightly state is written atomically', () => {
     ;(plur as any)._finishNightlyPlan(nightlyPlan())
     expect(JSON.parse(readFileSync(join(dir, CONSOLIDATE_STATE_FILE), 'utf8')).last_plan_id).toBe('P-H9')
     expect(readdirSync(dir).filter(f => f.includes('.tmp'))).toEqual([])
   })
 
-  it('a failed nightly state write is logged, not swallowed (H9)', () => {
+  it('a failed nightly state write is logged, not swallowed', () => {
     mkdirSync(join(dir, CONSOLIDATE_STATE_FILE)) // cannot be replaced by a file
     const warn = vi.spyOn(logger, 'warning')
     ;(plur as any)._finishNightlyPlan(nightlyPlan())
     expect(warn.mock.calls.map(c => String(c[0])).join('\n')).toMatch(/nightly state/i)
   })
 
-  it('a failed consolidated_into history append is logged (H9)', async () => {
+  it('a failed consolidated_into history append is logged', async () => {
     const a = await plur.learn('Use pnpm, not npm, in this repository', { scope: 'global' })
     const b = await plur.learn('This repository uses pnpm instead of npm', { scope: 'global' })
     const cluster = {

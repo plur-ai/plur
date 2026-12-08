@@ -97,7 +97,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       ...(batchSize !== undefined ? { batchSize } : {}),
       onBatch: (done, total) => process.stderr.write(`  ${done}/${total}\n`),
     })
-    emitPlan(result, out)
+    emitPlan(result, out, plur.storageRoot)
     const kinds = new Map<string, number>()
     for (const i of result.items) kinds.set(i.kind, (kinds.get(i.kind) ?? 0) + 1)
     const summary = `Enrichment plan: ${result.items.length} labelled (${[...kinds].map(([k, n]) => `${n} ${k}`).join(', ') || 'none'}), `

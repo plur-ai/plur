@@ -4,11 +4,13 @@ import {
   renderMemoryBlock,
   readProjectConfigFromPath,
   findProjectConfigPath,
+  projectRemoteSuppressedNotice,
   resolveProjectRemoteFromConfig,
   projectRemoteWithheldNotice,
   folderAskOnce,
   sessionSettings,
   skippedStoreNotice,
+  semanticSearchNotice,
   withDeadline,
   DEADLINE_MISSED,
   type FolderPolicy,
@@ -59,7 +61,7 @@ export const PlurPlugin: Plugin = async (ctx) => {
   let plur: Plur
   try {
     plur = (ctx as { _plur?: Plur })?._plur
-      ?? new Plur({ path: process.env.PLUR_PATH, cwd: scopeRoot, autoDiscover: false })
+      ?? new Plur({ cwd: scopeRoot, autoDiscover: false })
   } catch (err) {
     warn(`memory layer failed to initialize — running this session with no memory: ${(err as Error).message}`)
     return {} satisfies Hooks
@@ -111,6 +113,8 @@ export const PlurPlugin: Plugin = async (ctx) => {
     // never arrives is indistinguishable from a broken remote leg.
     if (remote.refusedFrom) warnOnce(projectRemoteRefusalNotice(remote.refusedFrom, plur.storageRoot))
     else if (remote.withheldUrl) warnOnce(projectRemoteWithheldNotice(remote.withheldUrl))
+    const suppressed = projectRemoteSuppressedNotice(policy, folderDir, plur.storageRoot)
+    if (suppressed) warnOnce(suppressed)
     // Host only, never the token.
     if (remote.remoteProject) log(`project remote: ${remote.remoteProject.url}`)
     if (settings.scope) log(`session scope: ${settings.scope}`)
@@ -274,8 +278,8 @@ export const PlurPlugin: Plugin = async (ctx) => {
             : null
           // A store in this folder that was found but not added: one
           // line, once per session and folder, like the CLI prompt hooks.
-          const storeHint = skippedStoreNotice(plur, input.sessionID, folderDir)
-          const hint = [trustAsk, storeHint].filter(Boolean).join('\n\n') || null
+          const storeHint = skippedStoreNotice(plur, input.sessionID, folderDir, 'opencode')
+          const hint = [trustAsk, storeHint, semanticSearchNotice(input.sessionID)].filter(Boolean).join('\n\n') || null
           if (injection === DEADLINE_MISSED) {
             // No memory this turn rather than the previous turn's block, which
             // answered a different query.

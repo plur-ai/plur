@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { execSync } from 'child_process'
@@ -24,6 +24,11 @@ describe('plur capture', () => {
     expect(output.id).toBeDefined()
     expect(output.summary).toBe('deployed version 1.0')
     expect(output.timestamp).toBeDefined()
+  })
+
+  it('is a session note: it has a channel, so a shared sync leaves it out', () => {
+    run('capture "applied ENG-2026-12-01-001"')
+    expect(readFileSync(join(dir, 'episodes.yaml'), 'utf8')).toContain('channel: cli')
   })
 
   it('captures with --agent flag', () => {

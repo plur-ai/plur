@@ -1,9 +1,9 @@
-import { skippedStoreNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
+import { plurRoot, suppressionProblem, skippedStoreNotice, semanticSearchNotice, DEFAULT_INJECTION_BUDGET } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { existsSync, readFileSync, unlinkSync } from 'fs'
 import { cursorHookFolder, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, isFolderAskText, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
 import { cursorContextRulePath } from '../mcp-config.js'
-import { readStdinJson, cursorConversationId, markSessionStarted, writeContextRule, removeGeneratedContextRules } from '../lib/cursor-hook-io.js'
+import { readStdinJson, cursorConversationId, markSessionStarted, writeContextRule, writeQuestionRule, removeGeneratedContextRules } from '../lib/cursor-hook-io.js'
 import { resolveProjectRemote, projectRemoteRefusalNotice, projectRemoteWithheldNotice } from '../lib/project-remote.js'
 import { recordInjected } from '../lib/auto-rate.js'
 import { recordHookRun } from '../lib/hook-runs.js'
@@ -55,9 +55,9 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     const about = askAbout ?? dir
     if (!about) return
     // No store discovery: asking must not register this folder's .plur store.
-    const ask = folderAskOnce({ dir: about, policy, sessionId: conversationId, flags, plur: createAskPlur(flags) })
+    const ask = folderAskOnce({ dir: about, policy, sessionId: conversationId, flags, plur: () => createAskPlur(flags) })
     if (!ask) return
-    if (dir) writeContextRule(ask, cursorContextRulePath(dir))
+    if (dir) writeQuestionRule(ask, dir)
     process.stdout.write(JSON.stringify({ additional_context: ask }))
     return
   }
@@ -110,7 +110,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
 
     // A store in the workspace that was found but not added: once per
     // conversation and workspace folder (the payload's root, not this process's).
-    const hint = skippedStoreNotice(plur, conversationId, dir)
+    const hint = [skippedStoreNotice(plur, conversationId, dir), semanticSearchNotice(conversationId)].filter(Boolean).join('\n')
     const header = [
       `[PLUR Memory — session started, ${count} engrams injected]` +
         (projectConfig.scope && !plur.remoteOnlyFolder() ? `\nProject scope: ${projectConfig.scope} — use this scope for plur_learn calls` : '') +
@@ -139,7 +139,8 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     // only covers embedder/remote-store health, not .cursor/mcp.json or
     // .cursor/hooks.json wiring, which is the likelier cause of a failure
     // here.
-    fullContext = '[PLUR Memory — injection FAILED this session start] ' +
+    const off = suppressionProblem(plurRoot(flags.path))
+    fullContext = off ? `[PLUR] ${off} Tell the user; the repair is theirs to choose.` : '[PLUR Memory — injection FAILED this session start] ' +
       `(${(err as Error).message ?? 'unknown error'}). Recalled memory is unavailable; run ` +
       '`plur doctor` in a TERMINAL (the CLI command — checks .cursor/ wiring; ' +
       'the plur_doctor MCP tool only checks the embedder/remote-store, not this) to diagnose.'

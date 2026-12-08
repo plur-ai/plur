@@ -1,5 +1,5 @@
 /**
- * Migration importers: `plur import --from <source> --path <file>`.
+ * Migration importers: `plur import --from <source> --file <file>`.
  *
  * Registry of import sources + the file → parse → learn pipeline. See
  * engine.ts for the dedup/conflict semantics and each adapter for its
@@ -80,7 +80,7 @@ export interface ImportFromOptions {
   mapping?: FieldMapping
   dryRun?: boolean
   scope?: string
-  /** Who is importing (overhaul D2): pinned records follow `pinning.agents` unless `owner`. */
+  /** Who is importing: pinned records follow `pinning.agents` unless `owner`. */
   actor?: 'owner' | 'agent'
 }
 
