@@ -30,91 +30,36 @@ import { redactChangeJournal } from '../change-journal.js'
 import { redactPlanFiles } from '../plan-files.js'
 import { computeRecordHashV1 } from '../session-manifest.js'
 export interface MaintenanceMethods {
-  /**
-   * Remove retired engrams from storage. Returns count of removed and
-   * remaining, and `warnings` (e.g. the change journal could not be redacted).
-   */
+  /** Remove retired engrams from storage; returns removed/remaining counts and any redaction warnings. */
   compact(): Promise<{ removed: number; remaining: number; warnings: string[] }>
 
-  /**
-   * Rebuild the derived index from YAML source of truth.
-   * Works for both backends: SQLite (legacy) and PGLite (ADR-0001).
-   * Sync-shaped to preserve the existing public API; PGLite work is fired off
-   * and the promise tracked on the instance so `await plur.reindexAsync()` is
-   * available for code paths that need to block.
-   */
+  /** Rebuild the derived index from YAML (PGLite work runs tracked on the instance; see {@link reindexAsync}). */
   reindex(): Promise<void>
 
-  /**
-   * Async reindex that resolves when the index is fully rebuilt.
-   * Equivalent to `plur sync --full`: drop the index and rebuild from YAML.
-   */
+  /** Rebuild the derived index from YAML and resolve once complete (equivalent to `plur sync --full`). */
   reindexAsync(): Promise<void>
 
-  /**
-   * Embed any active engrams missing a row in engram_embeddings and upsert them.
-   * Runs after every syncFromYaml/reindex so learn()/learnAsync()/
-   * sync() keep the PGLite vector index in step with YAML. Skips silently when
-   * the embedder is unavailable (recall on those engrams degrades to the JSON
-   * path until the next cycle) or when the active embedder dim differs from the
-   * indexed column (run `plur sync --reembed --full` to migrate intentionally).
-   */
   /** @internal */
   _autoEmbedNewEngrams(adapter: PGLiteAdapter): Promise<void>
 
-  /**
-   * Kick (or coalesce into) the background primary-store auto-embed pass.
-   * Fire-and-track: callers never await it — a write must not pay
-   * embedding latency, and a semantic recall must not block on a backfill.
-   * The pass is tracked on `_pgliteInitPromise` so `waitForIndex()` covers it
-   * exactly like the PGLite background chains.
-   */
-  /** @internal */
+  /** @internal Kick or coalesce background primary-store auto-embed (never awaited by writes or semantic recall). */
   _kickPrimaryAutoEmbed(adapter: StorageAdapter): void
 
-  /**
-   * Embed active engrams missing an embedding row in the primary store, using
-   * the set-based `listEngramsMissingEmbeddings` so cost scales with the gap, not
-   * the corpus (unlike `_autoEmbedNewEngrams`). Failure posture: embeddings
-   * disabled → skip with a once-per-instance notice; dimension mismatch → skip;
-   * embedder unavailable → stop quietly; anything else → `lastIndexError()`.
-   * Never throws — a background embed must not fail a write.
-   */
   /** @internal */
   _autoEmbedPrimaryStore(adapter: StorageAdapter): Promise<void>
 
-  /** Record a background index failure for later surfacing. */
   /** @internal */
   _recordIndexError(op: IndexSyncError['op'], err: unknown): void
 
-  /**
-   * Last background index failure, or null when the most recent pass
-   * succeeded. The background chains (initial sync, syncFromYaml,
-   * reindex, auto-embed) swallow rejections so waitForIndex() never throws;
-   * this is the state-based surface for CLI/MCP callers. Also included in
-   * status().index_error.
-   */
+  /** Last background index failure, or null when the most recent pass succeeded (`waitForIndex()` never throws). */
   lastIndexError(): IndexSyncError | null
 
-  /**
-   * Sync the index after a write to the primary store.
-   *
-   * No-op when no index is active, and — via `requiresIndexSync` — when the
-   * adapter declares `role: 'primary'`, because then the write already landed
-   * in the backend that answers queries and there is no delta to apply.
-   */
   /** @internal */
   _syncIndex(): Promise<void>
 
-  /** Block until any in-flight PGLite background sync completes. Useful in tests. */
+  /** Wait until any in-flight PGLite background sync completes. */
   waitForIndex(): Promise<void>
 
-  /** Search packs for an engram by ID and apply feedback, writing back to the pack's engrams.yaml. */
-  /**
-   * @param unreachedStores stores the caller's remote walk could not probe, so
-   *   the terminal "not found" can say so rather than claiming a search that
-   *   did not run.
-   */
   /** @internal */
   _feedbackPack(id: string, signal: 'positive' | 'negative' | 'neutral', unreachedStores?: string[], applyOpts?: { source?: FeedbackSource }): Promise<void>
 
@@ -127,35 +72,22 @@ export interface MaintenanceMethods {
   /** Rule-based extraction of engram candidates from content. */
   ingest(content: string, options?: IngestOptions): Promise<IngestCandidate[]>
 
-  /** Preview a pack before installing — shows manifest, engrams, and security scan. */
+  /** Preview a pack before installing (manifest, engrams, security scan). */
   previewPack(source: string): ReturnType<typeof previewPack>
 
-  /**
-   * Install a pack from a source path. Runs security scan (blocks on secrets
-   * and on prompt-injection text unless opts.allowInjection), clamps host-
-   * overriding fields (pinned / locked), detects conflicts, records in registry.
-   */
+  /** Install a pack after security scanning, host-field clamping, and conflict checks. */
   installPack(source: string, opts?: { allowInjection?: boolean; allowModified?: boolean; requireIntegrity?: boolean }): Promise<ReturnType<typeof installPack>>
 
   /** Uninstall a pack by name. */
   uninstallPack(name: string): ReturnType<typeof uninstallPack>
 
-  /**
-   * Export engrams as a shareable pack with privacy scanning and integrity hash.
-   *
-   * Throws when no licence has been chosen — by the caller here, or once in
-   * `provenance.default_license`. That is deliberate: see `exportPack`.
-   */
+  /** Export engrams as a shareable pack with privacy scanning and integrity hash (requires a licence). */
   exportPack(engrams: Engram[], outputDir: string, manifest: ExportOptions): ReturnType<typeof exportPack>
 
   /** List all installed packs (with integrity hashes). */
   listPacks(): ReturnType<typeof listPacks>
 
-  /**
-   * Re-baseline installed packs' registry integrity from v1 to `sha256:v2:`
-   * (ENGRAM-STANDARD-v1 §5.5), only for packs that still verify clean under v1.
-   * `dryRun: true` reports without writing. See `migratePackIntegrity`.
-   */
+  /** Re-baseline clean installed packs' integrity from v1 to `sha256:v2:` (`dryRun: true` reports only). */
   migratePackIntegrity(opts?: { dryRun?: boolean }): ReturnType<typeof migratePackIntegrity>
 
   /** Get the PLUR storage root path. */

@@ -9,6 +9,12 @@ import { type DiscoveryStatus, type ScopeRejection } from '../server-discovery.j
 import { DEFAULT_REMOTE_WRITE_TIMEOUT_MS } from './helpers.js'
 import type { ChangeRecord } from '../change-journal.js'
 import type { EngramKind, TaskFamily, Outcome } from '../enrich.js'
+import type { PinActor } from '../pin-policy.js'
+import type { RerankerEvalResult } from '../reranker-eval.js'
+import type { RerankerName } from '../rerankers/index.js'
+import type { Engram } from '../schemas/engram.js'
+import type { Episode } from '../schemas/episode.js'
+import type { FoldReport, ScopeHolder } from '../server-discovery.js'
 
 
 export interface IngestOptions {
@@ -432,4 +438,226 @@ export interface CollisionProbe {
   url: string
   outcome: 'present' | 'absent' | 'auth_rejected' | 'unreachable'
   detail?: string
+}
+
+export interface AddStoreOptions {
+  shared?: boolean
+  readonly?: boolean
+  url?: string
+  token?: string
+  overwriteScope?: boolean
+  /** Env var `token` was read from; config records `token_env` instead of the raw secret. */
+  tokenEnv?: string
+  /** Acting caller (defaults to instance default actor) for store-registration pin policy. */
+  actor?: PinActor
+  /** Reject creating a new path store (code `owner_required`); already-registered paths still resolve. */
+  requireConfiguredPath?: boolean
+}
+
+export interface AddStoreResult {
+  status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated'
+  scope: string
+  /** On `token_rotated` for a server-entry scope: every scope the new token serves. */
+  token_scopes?: string[]
+}
+
+export interface RegisterEnterpriseServerOptions {
+  token?: string
+  tokenEnv?: string
+  personalScope: string
+  enterprise?: Record<string, string>
+  removeStale?: boolean
+  migrateLegacyPersonal?: boolean
+  /** Shared scopes granted to the new key; legacy per-scope entries are folded into the server entry. */
+  migrateLegacyScopes?: readonly string[]
+  /** Verifies backup under the config lock before legacy migration. */
+  beforeLegacyMigration?: (configPath: string) => void
+  /** Rollback evidence hook delivered under the config write lock (contains secrets; do not log). */
+  onConfigWrite?: (before: string | null, after: string) => void
+  /** Throw {@link SignInHeldError} if config.yaml already holds a sign-in for the URL. */
+  keepSignIn?: boolean
+  /** Called under the config lock before removing stale entries; throwing aborts the write. */
+  beforeRemove?: (configPath: string) => void
+  /** Acting caller (defaults to instance default actor) for store-registration pin policy. */
+  actor?: PinActor
+}
+
+export interface RegisterEnterpriseServerResult {
+  status: 'added' | 'updated' | 'unchanged'
+  fold: FoldReport
+  removed: ScopeHolder[]
+  migratedLegacy?: boolean
+  migratedLegacyScopes?: string[]
+}
+
+export interface AddRemoteStoreOptions {
+  url: string
+  token: string
+  scope: string
+  /** Env var `token` was read from; config records `token_env` instead of the raw secret. */
+  tokenEnv?: string
+  /** Acting caller (defaults to instance default actor); see `addStore`. */
+  actor?: PinActor
+  shared?: boolean
+  readonly?: boolean
+  timeoutMs?: number
+  /** Replace an existing entry holding `scope` for a different store (after `/me` verifies the token). */
+  overwriteScope?: boolean
+  /** Reject an unconfigured server (code `owner_required`) before contacting it. */
+  requireConfiguredServer?: boolean
+}
+
+export interface AddRemoteStoreResult {
+  status: 'added' | 'already_registered' | 'updated' | 'token_rotated' | 'overwritten'
+  scope: string
+  username?: string
+  authorised: string[]
+  token_scopes?: string[]
+  stranded_outbox?: number
+}
+
+export interface VerifyRemoteStoreResult {
+  scope: string
+  username?: string
+  authorised: string[]
+}
+
+export interface RemoteEndpointTokenGroup {
+  url: string
+  token?: string
+  scopes: string[]
+  tokenEnv?: string
+}
+
+export interface RemoteTokenExpiry {
+  url: string
+  scopes: string[]
+  enterprise?: boolean
+  expiresAt: string | null
+  expiresInDays: number | null
+  expired: boolean
+}
+
+export interface OfferableScopesResult {
+  scopes: Array<{ scope: string; url: string; description?: string }>
+  failures: Array<{ url: string; error?: string }>
+}
+
+export interface RegisterScopeResult {
+  url: string
+  status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated'
+}
+
+export interface ExtensionCheckResult {
+  extension: string
+  check: string
+  status: 'ok' | 'warn' | 'fail'
+  detail?: string
+}
+
+export interface SaveMetaEngramsResult {
+  saved: number
+  skipped: number
+  injection_refused?: string[]
+  extension_refused?: string[]
+}
+
+export interface PinnedQuota {
+  quota: number
+  used: number
+  free: number
+  count: number
+  over: boolean
+  /** Pinned engrams, most-expendable first (unpin suggestion order). */
+  entries: Array<{ id: string; statement: string; cost: number; net_feedback: number; last_accessed: string | null }>
+  /** Set when `candidateId` names an unpinned engram: projected cost and fit. */
+  candidate?: { id: string; cost: number; would_be: number; fits: boolean }
+}
+
+export interface RepairHashesResult {
+  scanned: number
+  stale: Array<{ id: string; statement: string }>
+  missing: Array<{ id: string; statement: string }>
+  unhashable: Array<{ id: string; statement: string }>
+  repaired: number
+}
+
+export interface UploadCandidate {
+  id: string
+  scope: string
+  statement: string
+  proposed: string | null
+  private?: true
+}
+
+export interface NearDuplicatesResult {
+  mode: 'cosine' | 'lexical' | 'hash-only'
+  near_duplicates?: Array<{ id: string; score: number }>
+}
+
+export interface DeliveryDetails {
+  delivery: LearnDelivery
+  warning?: string
+  /** For `outbox`: plain-language reason it was queued and next action. */
+  reason?: string
+  reason_code?: OutboxReasonCode
+  /** For `remote`: normalized server endpoint URL (no userinfo), when known. */
+  host?: string
+  /** For a write sent by this process: the server's row ID. */
+  server_id?: string
+  /** For `remote`: true when held by the server for admin approval. */
+  held_for_review?: true
+}
+
+export interface DeliveryInfo extends DeliveryDetails {
+  destination: string
+  explained?: true
+}
+
+export interface RerankerSelfEvalOptions {
+  /** Reranker to evaluate (default: `PLUR_RERANKER`-resolved adapter). */
+  reranker?: RerankerName
+  /** Max probes to sample (default 20). */
+  sample?: number
+  /** PRNG seed (default 1337). */
+  seed?: number
+  /** Re-run even when a fresh cached verdict exists. */
+  force?: boolean
+}
+
+export interface RerankerSelfEvalResult {
+  result: RerankerEvalResult
+  cached: boolean
+}
+
+export interface RerankerEvalStatus {
+  result: RerankerEvalResult
+  stale: boolean
+}
+
+export interface ReportFailureResult {
+  engram: Engram
+  episode: Episode
+  evolved: boolean
+  blocked?: boolean
+}
+
+export interface TensionsConfig {
+  temporal_domains: string[]
+  snapshot_pairs: 'skip' | 'floor'
+  measured_under_pairs: 'skip' | 'floor'
+  temporal_discount: boolean
+}
+
+export interface ReinforcementInfo {
+  decision: 'REINFORCE'
+  existing_id: string
+  existing_statement: string
+  swallowed: string
+}
+
+export interface SourceEntry {
+  scope: string
+  session_id: string | null
+  stored_at: string
 }

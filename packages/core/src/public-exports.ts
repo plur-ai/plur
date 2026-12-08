@@ -8,7 +8,18 @@ export { plurRoot } from './plur-home.js'
 export { probeGit, samePath, type GitProbeResult } from './git-probe.js'
 export { disagreeingRoots, gitDefaultScope, loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from './git-origin.js'
 export { AddRemoteStoreError, BOOKKEEPING_RESERVE_MS, DEFAULT_REMOTE_WRITE_TIMEOUT_MS, sanitizeClientRuntime } from './plur/helpers.js'
-export type { CheckResult, IndexSyncError, IngestCandidate, IngestOptions, LearnDelivery, LearnRoutedOptions, MutationOutcome, OutboxReasonCode, RegisterDiscoveredResult, RemoteHealth, RemoteScopeDiscovery, RescopeOptions, RescopeResult, RescopePlan, RescopePlanItem, RescopeApplyResult, EnrichPlan, EnrichPlanItem, EnrichApplyResult, ServerDiscoveryOutcome, ServerStoreCheck, StatusResult, StoreSummary } from './plur/types.js'
+export type {
+  AddRemoteStoreOptions, AddRemoteStoreResult, AddStoreOptions, AddStoreResult,
+  CheckResult, DeliveryDetails, DeliveryInfo, EnrichApplyResult, EnrichPlan, EnrichPlanItem,
+  ExtensionCheckResult, IndexSyncError, IngestCandidate, IngestOptions, LearnDelivery,
+  LearnRoutedOptions, MutationOutcome, NearDuplicatesResult, OfferableScopesResult, OutboxReasonCode,
+  PinnedQuota, RegisterDiscoveredResult, RegisterEnterpriseServerOptions, RegisterEnterpriseServerResult,
+  RegisterScopeResult, ReinforcementInfo, RemoteEndpointTokenGroup, RemoteHealth, RemoteScopeDiscovery,
+  RemoteTokenExpiry, RepairHashesResult, ReportFailureResult, RerankerEvalStatus, RerankerSelfEvalOptions,
+  RerankerSelfEvalResult, RescopeApplyResult, RescopeOptions, RescopePlan, RescopePlanItem, RescopeResult,
+  SaveMetaEngramsResult, ServerDiscoveryOutcome, ServerStoreCheck, SourceEntry, StatusResult, StoreSummary,
+  TensionsConfig, UploadCandidate, VerifyRemoteStoreResult,
+} from './plur/types.js'
 
 export { AsyncMutex, KeyedAsyncMutex } from './async-mutex.js'
 export { computeConfidence, computeMetaConfidence, confidenceBand } from './confidence.js'

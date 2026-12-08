@@ -20,194 +20,64 @@ import { REFUSED_CREDENTIAL_WRITE } from '../atomic-write.js'
 import { PinDeniedError, type PinActor } from '../pin-policy.js'
 import { checkStoreWrite, storeRegistrationRefusal, type StoreWriteAuthority } from '../store-additions.js'
 import { AddRemoteStoreError, isFromServerEntry, serverEntryIdOf, serverEntryScopeRefusal, stringList } from './helpers.js'
+import type {
+  AddRemoteStoreOptions, AddRemoteStoreResult, AddStoreOptions, AddStoreResult,
+  RegisterEnterpriseServerOptions, RegisterEnterpriseServerResult, VerifyRemoteStoreResult,
+} from './types.js'
+
+export type PersistStoresOptions = {
+  authority: StoreWriteAuthority
+  serverSensitivityScopes?: Set<string>
+  onConfigWrite?: (before: string | null, after: string) => void
+  serverEntryToken?: { entry: StoreEntry; token: string; tokenEnv?: string }
+}
 
 export interface ConfigStoresMethods {
-  /**
-   * Register an additional engram store (addStore): a filesystem path, or a
-   * remote store via `options.url` + `options.token` (first arg unused).
-   * Dedup: REMOTE by url + scope; LOCAL by path only (two entries on one file
-   * would double-load global engrams). Returns `added`, `already_registered`
-   * (`scope` is the EXISTING entry's) or `overwritten` (via overwriteScope).
-   */
-  /**
-   * Load config.yaml for in-memory use, dropping a LOCAL store entry (by
-   * canonical path) only when its file is the primary store, or its file AND
-   * scope repeat an earlier entry — either would load engrams twice.
-   * One file under two different scopes keeps both (each admits different
-   * engrams) with an informational warning. Drops are in memory only; config.yaml
-   * is never rewritten here. `ignoredDuplicateStores()` reports them.
-   */
   /** @internal */
   _loadConfig(): PlurConfig
 
-  /** Local store entries in config.yaml that are ignored because they name the
-   *  primary file, or repeat an earlier entry's file and scope. */
+  /** Local store entries ignored because they name the primary file or duplicate an earlier file+scope. */
   ignoredDuplicateStores(): StoreEntry[]
 
-  /**
-   * Remove the config.yaml store entries that name the primary engrams file
-   * (`plur stores prune`). They are already ignored at load; this stops
-   * the warning for good. Only those entries are removed and the rest of
-   * config.yaml is kept byte for byte — see {@link removePrimaryStoreEntries}.
-   * Returns the removed entries.
-   */
+  /** Remove config.yaml store entries naming the primary engrams file (`plur stores prune`). */
   removeDuplicatePrimaryStores(): StoreEntry[]
 
-  /**
-   * What in config.yaml was not used as written, as of the last load (the
-   * file is re-read first when it changed on disk): one entry per setting,
-   * block or store entry, with its key path, a reason and the type of the
-   * value found. The value itself is not included. A file that cannot be read
-   * at all is one issue with the key `(file)`. Empty when nothing is wrong,
-   * and when there is no config.yaml.
-   */
+  /** Config entries not used as written as of the last load (re-reads if changed on disk). */
   configIssues(): ConfigIssue[]
 
-  /** Whether config.yaml was there and could be read at the last load. */
+  /** Whether config.yaml existed and could be read at the last load. */
   configStatus(): ConfigStatus
 
-  /**
-   * Reload this.config if config.yaml's mtime changed since the last load, so
-   * the long-lived MCP instance sees stores added by hand or by another process
-   * without a restart. Store operations call this first; costs one statSync.
-   * @returns true if the config was reloaded.
-   */
-  /** @internal */
+  /** @internal Reload `this.config` if config.yaml's mtime changed on disk. */
   reloadConfigIfChanged(): boolean
 
-  /** Persist a new stores list to config.yaml, preserving other keys, then
-   *  refresh the in-memory config + mtime. `serverSensitivityScopes` is passed
-   *  by persistScopeMetadata (see {@link mergeStoresForWriteback}).
-   *  The read-merge-write runs under {@link withLock} on config.yaml so
-   *  concurrent writers cannot lose each other's change; the in-memory refresh
-   *  happens after release. */
-  /** @internal */
-  persistStores(stores: StoreEntry[], opts: {
-    /** Who is writing (required): an addition follows {@link checkStoreWrite}. */
-    authority: StoreWriteAuthority
-    serverSensitivityScopes?: Set<string>
-    onConfigWrite?: (before: string | null, after: string) => void
-    /** A new key for a server entry: written in place onto the one
-     *  on-disk server entry `entry` was expanded from, found by identity on
-     *  the fresh read under the lock. No match, or more than one, is refused
-     *  and nothing is written. The collapse step never writes a token. */
-    serverEntryToken?: { entry: StoreEntry; token: string; tokenEnv?: string }
-  }): void
+  /** @internal Persist `stores` under the config lock; a `serverEntryToken` writes only onto the one matching entry and is refused with nothing written on 0 or >1 matches. */
+  persistStores(stores: StoreEntry[], opts: PersistStoresOptions): void
 
-  /**
-   * MERGE typed `stores` onto the RAW YAML entries so a writeback never strips
-   * unknown fields: unknown top-level keys, and unknown keys nested in
-   * `sensitivity` (one-level deep merge; a shallow spread would lose them).
-   * Parsed deltas land on top of raw values.
-   * `serverSensitivityScopes`: scopes whose typed `sensitivity.forbid` was just
-   * synced from `/me` and must win over the raw-forbid restore; other callers
-   * omit it.
-   */
   /** @internal */
   mergeStoresForWriteback(rawStores: unknown, stores: StoreEntry[], serverSensitivityScopes?: Set<string>): StoreEntry[]
 
-  addStore(storePath: string, scope: string, options?: {
-      shared?: boolean; readonly?: boolean; url?: string; token?: string; overwriteScope?: boolean
-      /** The environment variable `token` was read from. The entry then
-       *  stores `token_env: <name>` and never the token itself. */
-      tokenEnv?: string
-      /** Who registers it (else this instance's default actor). A NEW store
-       *  is refused with PinDeniedError when `pinning.agents` restricts the
-       *  caller: a store's rows load with their pins. */
-      actor?: PinActor
-      /** Refuse a NEW path store (code `owner_required`) before anything is
-       *  created; an already-registered path still answers. Set by the MCP
-       *  tool: a path store is a new source of rows, which only the owner adds. */
-      requireConfiguredPath?: boolean
-    }): {
-    status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated'; scope: string
-    /** On `token_rotated` for a scope of a server entry: every scope
-     *  the new token now serves. The key is shared by all of them. */
-    token_scopes?: string[]
-  }
-
   /**
-   * Register a company server as ONE store entry (keyed by
-   * {@link normalizeEndpointUrl}); a new entry takes `personalScope` as its
-   * compat `scope`, a new key updates the entry in place keeping its scope settings.
-   * - Same-key per-scope entries fold in ({@link foldStoresIntoServerEntry});
-   *   others go to `kept_separate`. Two server entries for the url are refused;
-   *   taking the personal scope throws {@link PersonalScopeTakenError} unless `removeStale`.
-   * - No network call; atomic write under the config lock, only on change.
-   * - No key reaches the result, an error or the log (`tokenEnv` stores only the name).
+   * Register a local path or remote URL store. Deduplicates remote by url+scope and local by path.
+   * When `tokenEnv` is given, config stores `token_env` and never the token itself.
    */
-  registerEnterpriseServer(url: string, opts: {
-    token?: string; tokenEnv?: string; personalScope: string; enterprise?: Record<string, string>; removeStale?: boolean
-    migrateLegacyPersonal?: boolean
-    /** Installer-only: the shared scopes the new key was granted (a fresh /me answer). The server's legacy
-     *  per-scope entries for them are replaced by the server entry, their settings kept (#1954). */
-    migrateLegacyScopes?: readonly string[]
-    /** Required for a legacy conversion; verifies its backup under this lock. */
-    beforeLegacyMigration?: (configPath: string) => void
-    /** Installer rollback evidence, delivered under the write lock. Contains secrets; never log. */
-    onConfigWrite?: (before: string | null, after: string) => void
-    /** Refuse ({@link SignInHeldError}) when config.yaml already holds a sign-in for the url. */
-    keepSignIn?: boolean
-    /** Called under the config lock with config.yaml's path, before a write
-     *  that removes stale entries (the file is still as read); a throw writes
-     *  nothing. `plur login --remove-stale` backs config.yaml up here. */
-    beforeRemove?: (configPath: string) => void
-    /** Who registers it (else this instance's default actor). A write that
-     *  adds a scope no entry served before (a new server entry, or a new
-     *  scope on one) follows addStore's store-registration policy; a new key
-     *  for the same scopes does not. */
-    actor?: PinActor
-  }): Promise<{ status: 'added' | 'updated' | 'unchanged'; fold: FoldReport; removed: ScopeHolder[]; migratedLegacy?: boolean; migratedLegacyScopes?: string[] }>
+  addStore(storePath: string, scope: string, options?: AddStoreOptions): AddStoreResult
 
   /**
-   * Register a remote store only after the server vouches for it: validate the
-   * URL, call `GET /api/v1/me` with the token (raced against `timeoutMs`),
-   * require `scope` among the authorised scopes, THEN delegate to `addStore`.
+   * Register an enterprise server as one store entry (keyed by normalized URL), folding matching
+   * per-scope entries under the config lock. No network call; atomic write only on change.
+   */
+  registerEnterpriseServer(url: string, opts: RegisterEnterpriseServerOptions): Promise<RegisterEnterpriseServerResult>
+
+  /**
+   * Verify URL, token, and authorized scope via `GET /api/v1/me`, then register via {@link addStore}.
    * Any refusal throws {@link AddRemoteStoreError} without touching config.yaml.
-   * Re-runs return `already_registered`; a new accepted token returns
-   * `token_rotated`; a rejected token leaves the old entry intact.
-   * The token is scrubbed from every thrown message (the /me error carries an
-   * untrusted response body).
    */
-  addRemoteStore(opts: {
-    url: string; token: string; scope: string
-    /** The environment variable `token` was read from: only its name is stored. */
-    tokenEnv?: string
-    /** Who registers it (else this instance's default actor); see addStore. */
-    actor?: PinActor
-    shared?: boolean; readonly?: boolean; timeoutMs?: number
-    /** Replace an entry that already holds `scope` for a DIFFERENT store.
-     *  Never implied: without it such a conflict is refused (code
-     *  `scope_conflict`). Applied only after /me has verified the token. */
-    overwriteScope?: boolean
-    /** Refuse a server that is not configured yet (code `owner_required`),
-     *  before contacting it. Set by the MCP tool: /me is answered by the
-     *  server being registered, so it cannot tell the owner's server from
-     *  one an attacker runs. */
-    requireConfiguredServer?: boolean
-  }): Promise<{ status: 'added' | 'already_registered' | 'updated' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[]; stranded_outbox?: number }>
+  addRemoteStore(opts: AddRemoteStoreOptions): Promise<AddRemoteStoreResult>
 
-  /**
-   * Every check {@link addRemoteStore} makes, and no write: the URL,
-   * the token against `/me`, `scope` among the authorised scopes, and no
-   * other store already holding `scope` (unless `overwriteScope`). Throws the
-   * same {@link AddRemoteStoreError}s. `plur remote --scopes a,b` runs it for
-   * every scope first, so one refused scope leaves config.yaml untouched.
-   */
-  verifyRemoteStore(opts: {
-    url: string; token: string; scope: string; timeoutMs?: number; overwriteScope?: boolean
-  }): Promise<{ scope: string; username?: string; authorised: string[] }>
+  /** Run every {@link addRemoteStore} check (URL, `/me`, authorized scope, conflict) without writing config.yaml. */
+  verifyRemoteStore(opts: { url: string; token: string; scope: string; timeoutMs?: number; overwriteScope?: boolean }): Promise<VerifyRemoteStoreResult>
 
-  /**
-   * Materialize a filesystem store file if absent — the existsSync→write
-   * sequence runs under the store's own `<path>.lock` file so it cannot race
-   * a concurrent writer or a second registration and clobber their content
-   * (store-write convention; see `_withStoreLock`). `addStore` is sync and
-   * reachable from the constructor via `autoDiscoverStores`, so this takes
-   * the SAME lock file via the sync `withLock` rather than the async
-   * `_withStoreLock`. Parent dirs are created up front — the lock file lives
-   * next to the store file.
-   */
   /** @internal */
   _materializeLocalStore(storePath: string): void
 }
@@ -311,17 +181,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     return true
   },
 
-  persistStores(stores: StoreEntry[], opts: {
-    /** Who is writing (required): an addition follows {@link checkStoreWrite}. */
-    authority: StoreWriteAuthority
-    serverSensitivityScopes?: Set<string>
-    onConfigWrite?: (before: string | null, after: string) => void
-    /** A new key for a server entry: written in place onto the one
-     *  on-disk server entry `entry` was expanded from, found by identity on
-     *  the fresh read under the lock. No match, or more than one, is refused
-     *  and nothing is written. The collapse step never writes a token. */
-    serverEntryToken?: { entry: StoreEntry; token: string; tokenEnv?: string }
-  }): void {
+  persistStores(stores: StoreEntry[], opts: PersistStoresOptions): void {
     // One read-modify-write under the config lock ({@link updateConfigFile}):
     // the stores list is merged onto the file as it is on disk now, so the
     // other top-level keys (auto_learn, packs, embeddings, routing defaults, …)
@@ -461,25 +321,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     })
   },
 
-  addStore(storePath: string, scope: string, options?: {
-      shared?: boolean; readonly?: boolean; url?: string; token?: string; overwriteScope?: boolean
-      /** The environment variable `token` was read from. The entry then
-       *  stores `token_env: <name>` and never the token itself. */
-      tokenEnv?: string
-      /** Who registers it (else this instance's default actor). A NEW store
-       *  is refused with PinDeniedError when `pinning.agents` restricts the
-       *  caller: a store's rows load with their pins. */
-      actor?: PinActor
-      /** Refuse a NEW path store (code `owner_required`) before anything is
-       *  created; an already-registered path still answers. Set by the MCP
-       *  tool: a path store is a new source of rows, which only the owner adds. */
-      requireConfiguredPath?: boolean
-    }): {
-    status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated'; scope: string
-    /** On `token_rotated` for a scope of a server entry: every scope
-     *  the new token now serves. The key is shared by all of them. */
-    token_scopes?: string[]
-  } {
+  addStore(storePath: string, scope: string, options?: AddStoreOptions): AddStoreResult {
     const isRemote = Boolean(options?.url)
 
     // Validation gate: catch malformed URLs and duplicate scopes at
@@ -674,28 +516,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     return { status: scopeConflict ? 'overwritten' : 'added', scope }
   },
 
-  async registerEnterpriseServer(url: string, opts: {
-    token?: string; tokenEnv?: string; personalScope: string; enterprise?: Record<string, string>; removeStale?: boolean
-    migrateLegacyPersonal?: boolean
-    /** Installer-only: the shared scopes the new key was granted (a fresh /me answer). The server's legacy
-     *  per-scope entries for them are replaced by the server entry, their settings kept (#1954). */
-    migrateLegacyScopes?: readonly string[]
-    /** Required for a legacy conversion; verifies its backup under this lock. */
-    beforeLegacyMigration?: (configPath: string) => void
-    /** Installer rollback evidence, delivered under the write lock. Contains secrets; never log. */
-    onConfigWrite?: (before: string | null, after: string) => void
-    /** Refuse ({@link SignInHeldError}) when config.yaml already holds a sign-in for the url. */
-    keepSignIn?: boolean
-    /** Called under the config lock with config.yaml's path, before a write
-     *  that removes stale entries (the file is still as read); a throw writes
-     *  nothing. `plur login --remove-stale` backs config.yaml up here. */
-    beforeRemove?: (configPath: string) => void
-    /** Who registers it (else this instance's default actor). A write that
-     *  adds a scope no entry served before (a new server entry, or a new
-     *  scope on one) follows addStore's store-registration policy; a new key
-     *  for the same scopes does not. */
-    actor?: PinActor
-  }): Promise<{ status: 'added' | 'updated' | 'unchanged'; fold: FoldReport; removed: ScopeHolder[]; migratedLegacy?: boolean; migratedLegacyScopes?: string[] }> {
+  async registerEnterpriseServer(url: string, opts: RegisterEnterpriseServerOptions): Promise<RegisterEnterpriseServerResult> {
     let parsed: URL
     try { parsed = new URL(url) } catch {
       throw new Error('registerEnterpriseServer: the server address is not a valid http(s) URL')
@@ -792,19 +613,8 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
     return { status: r.status, fold: { ...r.report, queued_by_scope }, removed: r.removed, ...(r.migratedLegacy ? { migratedLegacy: true } : {}), ...(r.migratedLegacyScopes.length ? { migratedLegacyScopes: r.migratedLegacyScopes } : {}) }
   },
 
-  async addRemoteStore(opts: {
-    url: string; token: string; scope: string
-    /** The environment variable `token` was read from: only its name is stored. */
-    tokenEnv?: string
-    /** Who registers it (else this instance's default actor); see addStore. */
-    actor?: PinActor
-    shared?: boolean; readonly?: boolean; timeoutMs?: number
-    /** Replace an entry that already holds `scope` for a DIFFERENT store.
-     *  Never implied: without it such a conflict is refused (code
-     *  `scope_conflict`). Applied only after /me has verified the token. */
-    overwriteScope?: boolean
-    requireConfiguredServer?: boolean
-  }): Promise<{ status: 'added' | 'already_registered' | 'updated' | 'token_rotated' | 'overwritten'; scope: string; username?: string; authorised: string[]; token_scopes?: string[]; stranded_outbox?: number }> {
+  async addRemoteStore(opts: AddRemoteStoreOptions): Promise<AddRemoteStoreResult> {
+    // overwriteScope is never implied: without it, a scope conflict is refused.
     // The server being registered answers the /me check itself, so /me cannot
     // tell the owner's server from one an attacker runs. Through the MCP tool
     // an agent may add a scope to, or rotate the key of, a server the owner
@@ -843,7 +653,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
 
   async verifyRemoteStore(opts: {
     url: string; token: string; scope: string; timeoutMs?: number; overwriteScope?: boolean
-  }): Promise<{ scope: string; username?: string; authorised: string[] }> {
+  }): Promise<VerifyRemoteStoreResult> {
     const { url, token, scope } = opts
     const timeoutMs = opts.timeoutMs ?? 5000
     // Every encoding of the token, not only the exact string.

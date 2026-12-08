@@ -28,44 +28,20 @@ const NOT_FOR_ASKER: ReadonlySet<RefuseReason> = new Set<RefuseReason>(['scope_n
 const LINK_HOPS = 3
 
 export interface ServingMethods {
-  /** The request the serving rule is asked with, for a read with these options. Every read starts from it. */
   /** @internal */ _serveRequest(purpose: ServePurpose, options?: ServingOptions): ServeRequest
-
-  /** For a request in `scope`: is a memory of this scope one of a store with `grant: false`, and outside the request? */
   /** @internal */ _withheldFrom(scope: string): (rowScope: string) => boolean
-
-  /** Who is asking. An agent is named by the caller, by the instance, by an `agent:` scope in the request, or by its session's scope, in that order. */
   /** @internal */ _requester(options?: ServingOptions): Requester | undefined
-
-  /** The personal scopes known to be the asker's: the named agent's, the named person's, and personal stores mounted here. */
   /** @internal */ _knownOwnScopes(requester?: Requester): string[]
 
-  /** May this memory's text be shown to whoever is asking? Looks at who may read it, not at whether it is current. */
+  /** Whether this memory's text may be shown to the requester (checks reader/scope access, not currency). */
   mayRead(engram: Engram, options?: ServingOptions): boolean
 
-  /** {@link mayRead} for many memories. */
   /** @internal */ _readable(options?: ServingOptions): (engram: Engram) => boolean
-
-  /** `_applyResidualFilters`, then `_withoutReplaced`: the rows a search may return. */
   /** @internal */ _servedRows(rows: Engram[], options?: RecallOptions & { include_expired?: boolean }): Promise<Engram[]>
-
-  /**
-   * Leave out what a correction replaced and the side a confirmed
-   * contradiction went against, when the memory that stands in its place can
-   * be given to this asker. Looks further than `rows` for that memory.
-   */
   /** @internal */ _withoutReplaced(rows: Engram[], options?: ServingOptions): Promise<Engram[]>
-
-  /** What automatic loading needs to know besides the rows: see {@link LoadContext}. */
   /** @internal */ _loadContext(rows: readonly Engram[], options?: InjectOptions): LoadContext
-
-  /** Contradictions somebody confirmed or resolved. A mere detection is a guess and hides nothing. */
   /** @internal */ _decidedTensions(): readonly TensionRecord[]
-
-  /** For each memory in a decided contradiction, the memories on the other side. */
   /** @internal */ _tensionPartners(): Map<string, string[]>
-
-  /** Which memories lose a decided contradiction, and to which, among the rows `find` knows. */
   /** @internal */ _lostContradictions(find: (id: string) => Engram | undefined, scope?: string): Map<string, string[]>
 }
 

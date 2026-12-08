@@ -40,7 +40,7 @@ import type {
     RecallOptions
 } from '../types.js'
 import { buildAttribution, buildProvenanceBlock, DEFAULT_REMOTE_WRITE_TIMEOUT_MS, relatedIds, TYPE_TO_COGNITIVE, TYPE_TO_MEMORY_CLASS } from './helpers.js'
-import { type LearnDelivery, type LearnRoutedOptions, type OutboxReasonCode, type SecondarySupersede } from './types.js'
+import { type DeliveryDetails, type DeliveryInfo, type LearnDelivery, type LearnRoutedOptions, type NearDuplicatesResult, type OutboxReasonCode, type SecondarySupersede } from './types.js'
 
 import { KIND_TO_MEMORY_CLASS, validateLearnStructuredData } from '../enrich.js'
 import { buildPinRequest } from '../pin-policy.js'
@@ -86,108 +86,60 @@ function applySupersedeAdjustments(
 }
 
 export interface LearnMethods {
-  /** Shared write preparation (writability, attribution, write gate, sensitive-scope guard, conflict check, validity). */
   /** @internal */
   _prepareLearnWrite(fn: 'learn' | 'learnRouted', statement: string, context?: LearnContext): Promise<PreparedLearnWrite>
 
-  /** Prepare an outbox `QueuedWrite` + wired supersedes edges for either `learn()` or `_commitRemoteRouted()`. */
   /** @internal */
   _prepareQueuedWrite(engram: Engram, targetUrl: string, scope: string, now: string, rows: readonly Engram[], includeRemoteOnlyMeta?: boolean): { write: QueuedWrite; edges: WireEdges; pushKey: string }
 
-  /** Refuse a save that names a locked memory in `supersedes`, unless the owner confirmed it. */
   /** @internal */
   _refuseLockedSupersede(ids: readonly string[], rows: Engram[], options?: OwnerConfirmedOption): void
 
+  /** Save a learning to the local primary store (or queue for remote outbox when targeting a remote scope). */
   learn(statement: string, context?: LearnContext, options?: OwnerConfirmedOption): Promise<Engram>
 
   /**
-   * Async learn returning the canonical engram: server-assigned id for remote-routed writes (the sync `learn()`
-   * returns a local placeholder id that forget/feedback cannot use). Local writes delegate to `learn()`; remote
-   * writes POST to /api/v1/engrams and throw on failure rather than return a phantom id.
+   * Report the closest existing engrams to `statement` (reporting only: never suppresses a write and never throws).
+   * Pass `excludeId` for the just-written engram so it does not match itself.
    */
-  /**
-   * Report the closest existing engrams to a statement — REPORTING ONLY, never suppresses a write (`plur_learn` only
-   * has exact content-hash dedup). Never throws: a reporting failure must not affect a write that already happened.
-   * @param excludeId engram to omit — pass the just-written id so it does not match itself at 1.0.
-   */
-  nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<{ mode: 'cosine' | 'lexical' | 'hash-only'; near_duplicates?: Array<{ id: string; score: number }> }>
+  nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<NearDuplicatesResult>
 
+  /** Save a learning with remote routing: POSTs directly to a matching writable remote store, falling back to outbox on failure. */
   learnRouted(statement: string, context?: LearnContext, options?: LearnRoutedOptions): Promise<Engram>
 
   /** @internal */
   _learnRouted(statement: string, context?: LearnContext, options?: LearnRoutedOptions): Promise<Engram>
 
-  /**
-   * The commit half of `learnRouted`'s remote route: POST, or on failure save
-   * locally with an outbox marker. `lockHeld` says whether the caller already
-   * holds the primary store lock (a hard-tier write does, so its admission
-   * check and its fallback save observe one state); the lock is not reentrant,
-   * so the fallback takes it only when the caller does not.
-   */
   /** @internal */
   _commitRemoteRouted(localPlaceholder: Engram, remoteDriver: RemoteStore, scope: string, now: string, allEngrams: Engram[], unpersistableHit: Engram | null, lockHeld: boolean, remoteTimeoutMs?: number, attemptedTokenFp?: string): Promise<Engram>
 
   /**
-   * Where a learn result went, with a warning when that is not where a reader would assume: a write to a shared
-   * scope with no writable url store for exactly that scope lands in the local primary store (deliberately, but it
-   * must not be silent). Pure — no network, no writes; pass the object `learn()` / `learnRouted()` returned.
-   * `requestedScope`: if the save landed in a DIFFERENT scope (a recurrence on another engram), the result is `local`
-   * for the requested scope and the warning names it. Sensitive-content demotions carry their own warning instead.
+   * Report where a `learn`/`learnRouted` result landed (pure, no network).
+   * A shared-scope save that lands locally instead of a team server is reported with a warning, never silently.
    */
-  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; explained?: true; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; server_id?: string; held_for_review?: true }
+  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): DeliveryInfo
 
   /** @internal */
-  _deliveryDetails(engram: Engram, requestedScope?: string): {
-    delivery: LearnDelivery
-    warning?: string
-    /** Only for `outbox`: why it was queued, in plain words, with what to do. */
-    reason?: string
-    reason_code?: OutboxReasonCode
-    /** Only for `remote`: the server that holds it — the normalized endpoint
-     *  (no userinfo), as recall's `remote.hosts[].host` names it. Absent when
-     *  this process cannot tell. */
-    host?: string
-    /** Only for a write this process sent: the id of the server's row, as its
-     *  dashboard shows it. Recall uses the namespaced form of it. */
-    server_id?: string
-    /** Only for `remote`: the server holds it for an admin's approval. */
-    held_for_review?: true
-  }
+  _deliveryDetails(engram: Engram, requestedScope?: string): DeliveryDetails
 
-  /**
-   * The id shape read paths hand back: `ENG-{storePrefix(scope)}-…` for remote-backed scopes (core's `learnRouted`
-   * still returns the server's own id); unchanged for scopes not backed by a remote store.
-   */
-  /**
-   * Why an outbox engram was queued, from the failure recorded on it. Pure; uses the outbox classifier so this,
-   * `plur outbox` and `plur doctor` agree.
-   */
   /** @internal */
   _outboxReason(engram: Engram): { reason: string; reason_code: OutboxReasonCode }
 
+  /** Return the read-path ID (`ENG-{storePrefix(scope)}-…` for remote-backed scopes, unchanged otherwise). */
   readIdFor(engram: { id: string; scope: string; readers?: unknown; visibility?: unknown }): string
 
-  /**
-   * THE engram constructor — the one place the shape of a new engram is written down. Builds without persisting,
-   * locking or touching disk: `learn()` sets the minted id; `learnRouted()` gets it from the remote (or mints one for
-   * the outbox copy). `validity` is taken when already resolved, derived otherwise.
-   */
   /** @internal */
   _buildEngramShape(statement: string, scope: string, context: LearnContext | undefined, now: string, validity?: ResolvedValidity, ancestorsOf?: (id: string) => string[], scopeSource?: ScopeSource): Engram
 
-  /** An automatic replacement on the remote route: a locked target is left alone and the new memory waits as a draft; one that could not be read is only linked. */
   /** @internal */
   _spareLocked(context: LearnContext, driver: RemoteStore, scope: string): Promise<LearnContext>
 
-  /** Does this server say it takes drafts? One that cannot be asked in time does not. */
   /** @internal */
   _takesDrafts(driver: RemoteStore | null, timeoutMs?: number): Promise<boolean>
 
-  /** A held save in a folder that keeps nothing on this machine: there is nowhere to hold it. */
   /** @internal */
   _heldNeedsLocalStore(extension: string): ExtensionRefusedError
 
-  /** Build deps for learn-async module. */
   /** @internal */
   _learnAsyncDeps(): Promise<LearnAsyncDeps>
 
@@ -197,7 +149,7 @@ export interface LearnMethods {
   /** Async learn with LLM-driven deduplication. */
   learnAsync(statement: string, context?: LearnAsyncContext): Promise<LearnAsyncResult>
 
-  /** Batch learn with LLM dedup. LLM calls are capped (default 50) to bound bulk-import cost. */
+  /** Batch learn with LLM dedup (LLM calls capped, default 50). */
   learnBatch(statements: Array<{ statement: string; context?: LearnAsyncContext }>, llm?: LlmFunction, opts?: { maxLlmCalls?: number }): Promise<LearnBatchResult>
 }
 
@@ -522,7 +474,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     return new ExtensionRefusedError(extension, 'save', `extension "${extension}" holds it for review, and this folder keeps nothing on this machine to review`)
   },
 
-  async nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<{ mode: 'cosine' | 'lexical' | 'hash-only'; near_duplicates?: Array<{ id: string; score: number }> }> {
+  async nearDuplicates(statement: string, context?: LearnContext, excludeId?: string): Promise<NearDuplicatesResult> {
     // Respect the existing dedup switches. This costs a bounded recall plus one
     // query embedding on every learn, which is a real addition to a hot path —
     // so `dedup.enabled: false` or `mode: 'off'` must turn it off, exactly as
@@ -791,7 +743,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     return serverEngram
   },
 
-  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): { destination: string; explained?: true; delivery: LearnDelivery; warning?: string; reason?: string; reason_code?: OutboxReasonCode; host?: string; server_id?: string; held_for_review?: true } {
+  deliveryOf(engram: Engram, requestedScope?: string, folder?: GitScopeOutcome | null): DeliveryInfo {
     const delivered = this._deliveryDetails(engram, requestedScope)
     // Only the server's copy remains once it is delivered: say what that one lacks.
     if (delivered.delivery !== 'local' || (engram as any).structured_data?._awaitsReview) {
@@ -827,22 +779,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     return { ...delivered, destination, ...(delivered.delivery === 'local' && destination.includes(' — ') ? { explained: true as const } : {}) }
   },
 
-  _deliveryDetails(engram: Engram, requestedScope?: string): {
-    delivery: LearnDelivery
-    warning?: string
-    /** Only for `outbox`: why it was queued, in plain words, with what to do. */
-    reason?: string
-    reason_code?: OutboxReasonCode
-    /** Only for `remote`: the server that holds it — the normalized endpoint
-     *  (no userinfo), as recall's `remote.hosts[].host` names it. Absent when
-     *  this process cannot tell. */
-    host?: string
-    /** Only for a write this process sent: the id of the server's row, as its
-     *  dashboard shows it. Recall uses the namespaced form of it. */
-    server_id?: string
-    /** Only for `remote`: the server holds it for an admin's approval. */
-    held_for_review?: true
-  } {
+  _deliveryDetails(engram: Engram, requestedScope?: string): DeliveryDetails {
     const e = engram as any
     const stores = this.config.stores ?? []
     if (requestedScope && requestedScope !== engram.scope && isSharedScope(requestedScope)

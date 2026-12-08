@@ -107,13 +107,7 @@ export interface InjectionMethods {
   /** Scored injection within token budget (BM25 only). Returns formatted strings. */
   inject(task: string, options?: InjectOptions): Promise<InjectionResult>
 
-  /**
-   * Whether the remote-only folder's team server served this read
-   * (`InjectionResult.remote_only`). Adapters say so, once per session, when
-   * it did not: the session then has no memory, by design — never a silent
-   * fallback to the personal store.
-   */
-  /** @internal */
+  /** @internal Remote-only status: when the team server did not serve a read, never silently falls back to personal store. */
   _remoteOnlyStatus(remote: RemoteRecallResult | null | undefined): RemoteOnlyStatus
 
   /** Scored injection with embedding boost when available. Falls back to BM25 if embeddings not installed. */
@@ -125,69 +119,24 @@ export interface InjectionMethods {
   /** @internal */
   _formatInjection(task: string, options?: InjectOptions, embeddingBoosts?: Map<string, number>, remote?: { engrams: Engram[]; boosts: Map<string, number> }, deadlineAt?: number, intentTask?: string, pass?: ServePass | null): Promise<InjectionResult>
 
-  /** The selection mode for an injection: the per-call override, else `injection.mode` (default unified). */
   /** @internal */
   _injectionMode(options?: InjectOptions): 'legacy' | 'unified'
 
-  /**
-   * The injection settings, with defaults applied —
-   * for adapters that build the query or report the gate (the Claude Code
-   * hook reads `query_min_terms`).
-   */
+  /** Resolved injection settings with defaults applied (e.g. `query_min_terms` for adapters). */
   injectionSettings(): ReturnType<typeof resolveInjectionOverhaul>
 
-  /**
-   * Unified selection: the gates over the whole visible store,
-   * then recall's own ranking — the SAME local search `recallHybridWithMeta`
-   * runs (`_localHybridRanking`: BM25 over the rewritten query and the
-   * meaning leg fused by RRF, intent routing, the reranker when configured,
-   * here under a hard time cap) over recall's candidate set — then the
-   * always-on slot, the prohibition slice and the task list packed into the
-   * budget. The task list is recall's top-K after the gates; when gates and
-   * caps leave it short, the search is asked deeper and the new candidates
-   * are appended after recall's order (never re-sorted into it).
-   *
-   * No bookkeeping here: no reactivation, frequency or co_accessed
-   * writes. `_formatInjection` records the injection itself, once.
-   * `meaning` (raw cosine per id, from `injectHybrid`) feeds only the relevance
-   * signals and the prohibition floor; its presence also says the meaning
-   * leg may run.
-   */
   /** @internal */
   _selectUnified(task: string, options: InjectOptions | undefined, engrams: Engram[], packs: LoadedPack[], budget: number, meaning: Map<string, number> | undefined, deadlineAt: number | undefined, intentTask?: string, storeRanking?: StoreRanking, pass?: ServePass | null): Promise<UnifiedResult>
 
-  /** The answer of an injection an extension refused: no memory, and a warning that says who refused it. */
   /** @internal */
   _refusedInjection(err: unknown): InjectionResult
 
-  /**
-   * The steps between a selection and its text when extensions take part:
-   * memories asked for by id, `filterServed`, then the serving rule on every
-   * row, then `afterServe`. Returns the sections as they are to be written.
-   */
   /** @internal */
   _finishInjection(pass: ServePass, result: InternalInjectionResult, included: Engram[], options: InjectOptions | undefined, budget: number, contextTokens: number, meaning: ReadonlyMap<string, number> | undefined): Promise<{ result: InternalInjectionResult; context: string[] }>
 
-  /**
-   * The primary query store injection takes its candidates from (#1913): one
-   * that searches by keyword and by meaning itself (`_primaryHybridAdapter`)
-   * and offers the pinned-engram read (`loadPinned`) and the read by id
-   * (`loadByIds`). Null in a remote-only folder and for every other store,
-   * which keep the whole-store read.
-   */
   /** @internal */
   _injectionStore(): StorageAdapter | null
 
-  /**
-   * The candidate pool from the store's own searches, the route hybrid recall
-   * takes (`_primaryHybridRecall`, #1787), sized from the budget
-   * (`injectionPoolSize`), plus the pinned rows (`loadPinned`), the rows that
-   * replace a found row (`loadByIds`), and the rows outside the primary store
-   * (other stores, packs). Reads no row beyond those. Writes nothing.
-   * Null when the store cannot answer by meaning though the embedder works
-   * (vectors still missing, a failed search): the caller then takes the
-   * whole-store path, as recall does.
-   */
   /** @internal */
   _storeInjectionPool(store: StorageAdapter, query: string, options: InjectOptions | undefined, budget: number, semantic: boolean, deadlineAt: number | undefined): Promise<StoreInjectionPool | null>
 }

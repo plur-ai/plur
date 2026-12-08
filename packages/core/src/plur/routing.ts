@@ -10,196 +10,31 @@ import { escapeRegExp } from '../redact-token.js'
 import { REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 
 export interface RoutingMethods {
-  /** The `token_env` variable configured for this url (+scope), if any. */
-  /** @internal */
-  _tokenEnvFor(url: string, scope?: string): string | undefined
-
-  /** Get or create a RemoteStore driver for a store config entry. */
-  /** @internal */
-  _getRemoteDriver(entry: { url: string; token?: string; scope: string }): RemoteStore
-
-  /**
-   * Resolve a remote store for a write scope. Returns the RemoteStore driver
-   * if the engram's scope matches a registered remote entry, else null.
-   *
-   * Match rule: exact-match `entry.scope === engramScope`, no prefix matching.
-   * Agents that want to write to a narrower scope must register that scope
-   * explicitly. Keeps routing predictable and prevents accidental cross-team
-   * writes.
-   */
-  /** @internal */
-  _resolveRemoteStoreForScope(scope: string): RemoteStore | null
-
-  /**
-   * Refuse a write to a scope two servers claim, BEFORE anything is
-   * saved: learn()'s dedup can record a recurrence before it reaches the
-   * router, so the router's own throw would come too late there.
-   */
-  /** @internal */
+  /** @internal */ _tokenEnvFor(url: string, scope?: string): string | undefined
+  /** @internal */ _getRemoteDriver(entry: { url: string; token?: string; scope: string }): RemoteStore
+  /** @internal */ _resolveRemoteStoreForScope(scope: string): RemoteStore | null
+  /** @internal Refuse a write to a scope two servers claim before anything is saved. */
   _refuseScopeConflict(scope: string): void
-
-  /**
-   * True when `scope` is backed by a REMOTE store: a url `stores` entry with an
-   * exact scope match (for personal scopes, the selected store). Pure config
-   * lookup, since it runs on every learn(). Unlike `_resolveRemoteStoreForScope`
-   * it counts readonly url stores, which can only demote more. The secret scan
-   * uses {@link _hasUrlStoreForScope}; for "does a write reach the remote" use
-   * {@link _isRemoteWriteScope}.
-   */
-  /** @internal */
-  _isRemoteBackedScope(scope: string): boolean
-
-  /**
-   * The SECRET-SCAN predicate: any url store whose
-   * scope is exactly `scope`, readonly or not, whatever the personal-store
-   * selection says. The selection decides ROUTING only. Callers of the scan
-   * also act on a concrete url entry — the remote update walk, the outbox
-   * flush, a queued-row retarget — and that entry is not the selected one
-   * when a local store shares the identical scope. Scanning there too can
-   * only demote a write that would have stayed local; it never lets one out.
-   */
-  /** @internal */
-  _hasUrlStoreForScope(scope: string): boolean
-
-  /** Exactly the router's rule (`_resolveRemoteStoreForScope`): a writable URL
-   *  store for exactly this scope, so a write to it leaves the machine. */
-  /** @internal */
-  _isRemoteWriteScope(scope: string): boolean
-
-  /**
-   * The entry a write to `scope` goes through when it leaves the machine: the
-   * resolver's `remote`, writable answer, else undefined. The learn
-   * path's outbox target reads it, so the queued `target_url`
-   * is always the server the router dials.
-   */
-  /** @internal */
-  _remoteWriteEntry(scope: string): StoreEntry | undefined
-
-  /**
-   * The url store an explicit `scope` argument names for an id lookup
-   * (forget, feedback, setPinned): the resolver's `remote`
-   * entry, so a lookup acts on the store a write to that scope goes to, and
-   * matching is exact. A scope two servers claim throws ScopeConflictError
-   * before any server is asked (`outcome` says what did not happen); acting
-   * on whichever server is listed first would rate, pin or retire a row on a
-   * server the caller may not mean. Any other answer → undefined: no url
-   * store claims exactly this scope.
-   */
-  /** @internal */
-  _scopedUrlEntry(scope: string, outcome: string): StoreEntry | undefined
-
-  /**
-   * The stores a scoped pin resolves over: every path store (even readonly)
-   * and the writable url stores.
-   */
-  /** @internal */
-  _pinCandidateStores(): StoreEntry[]
-
-  /** The store a scoped pin PATCHes: {@link _scopedUrlEntry} over writable stores; two writable servers conflict. */
-  /** @internal */
-  _pinTargetEntry(scope: string, outcome: string): StoreEntry | undefined
-
-  /** @internal */
-  _meKey(url: string, token: string | undefined): string
-
-  /** @internal */
-  _noteMeIdentity(url: string, token: string | undefined, me: { username?: string; org_id?: string } | null): void
-
-  /**
-   * Is `scope` the user's OWN personal namespace on the URL store that backs
-   * it, per that store's `/me` identity? Own = `user:<username>` or
-   * `user:<org_id>:<username>` (case-folded), or a segment-descendant of
-   * either (`isScopeWithin`). `agent:*` and every other personal scope are not
-   * the user's own. Unknown identity → false (fail closed).
-   */
-  /** @internal */
-  _isOwnRemoteNamespace(scope: string): boolean
-
-  /**
-   * The configured scope a personal `user:` scope resolves to:
-   * `personalStoreEntry` over EVERY configured store, path-backed and url —
-   * exact case first, else case-folded; local before remote within each.
-   * Returns `scope` unchanged when it is not personal, names no store, or
-   * already names one exactly. One rule for writes (learn, learnAsync,
-   * learnBatch) and for the read dial, so the same string reaches the same
-   * store.
-   */
-  /** @internal */
-  _canonicalPersonalScope(scope: string): string
-
-  /**
-   * "Me-only" rule: an auto-route candidate the router must refuse like
-   * a shared scope — backed by a URL store (so the write would leave the
-   * machine) and not the user's own `/me` namespace. Path-backed and unbacked
-   * personal scopes are never refused here. Shared scopes are
-   * `allow_shared_auto_route`'s business, not this predicate's.
-   */
-  /** @internal */
+  /** @internal */ _isRemoteBackedScope(scope: string): boolean
+  /** @internal */ _hasUrlStoreForScope(scope: string): boolean
+  /** @internal */ _isRemoteWriteScope(scope: string): boolean
+  /** @internal */ _remoteWriteEntry(scope: string): StoreEntry | undefined
+  /** @internal */ _scopedUrlEntry(scope: string, outcome: string): StoreEntry | undefined
+  /** @internal */ _pinCandidateStores(): StoreEntry[]
+  /** @internal */ _pinTargetEntry(scope: string, outcome: string): StoreEntry | undefined
+  /** @internal */ _meKey(url: string, token: string | undefined): string
+  /** @internal */ _noteMeIdentity(url: string, token: string | undefined, me: { username?: string; org_id?: string } | null): void
+  /** @internal */ _isOwnRemoteNamespace(scope: string): boolean
+  /** @internal */ _canonicalPersonalScope(scope: string): string
+  /** @internal Me-only guard: auto-routed writes never leave the machine to a remote personal namespace that is not the user's own (fails closed). */
   _refuseRemotePersonalAutoRoute(scope: string): boolean
-
-  /**
-   * Find which store owns an engram by ID (namespaced IDs are stripped).
-   * `storeScope` (the row's `_storeScope` stamp) names the store exactly, since
-   * three-letter prefixes collide; a stamped row is never the primary's. Both
-   * prefixed and stripped forms are tried; `originalId` is the id as stored.
-   */
-  /** @internal */
-  _findEngramStore(id: string, storeScope?: string): Promise<{ path: string; readonly: boolean; originalId: string } | null>
-
-  /**
-   * Strip the store namespace prefix from an ID before sending to a remote server.
-   * _loadAllEngrams adds ENG-{PREFIX}- to avoid local ID collisions; the remote
-   * server only knows the original ID. If the ID doesn't match this store's prefix,
-   * return it unchanged (it may belong to a different store or be unprefixed).
-   */
-  /** @internal */
-  _stripRemotePrefix(id: string, scope: string): string
-
-  /**
-   * The server id of `id` in the store for `scope`, when the caller has NAMED
-   * that store (an explicit `scope`): strips this scope's current prefix or
-   * its old three-letter one. Only for scope-targeted routes — the scope, not
-   * the prefix, says which store is meant, so the old shared prefix is safe
-   * to read here.
-   */
-  /** @internal */
-  _stripForScope(id: string, scope: string): string
-
-  /**
-   * Whether a row a url store's driver handed back is that store's own. One
-   * server answers `GET /engrams/:id` for every scope the token can read, so
-   * the driver of a writable store "finds" a row that lives in another
-   * (possibly readonly) store on the same server. Acting on it through this
-   * store would bypass that store's readonly setting. A row with no scope, or `global`, counts as the
-   * store's, as the loaders treat it.
-   */
-  /** @internal */
-  _rowInStore(row: { scope?: unknown } | null | undefined, entry: StoreEntry): boolean
-
-  /**
-   * Asked before every change of a server's row. A row found through `entry`
-   * (whether by bare id, namespaced id, or explicit scope) can belong to a
-   * readonly store on the same server: then this throws, whichever store is
-   * listed first. False when the server does not show the row, so the caller
-   * goes on to the next store. `row`: the server's row, when already read.
-   */
-  /** @internal */
-  _mayChangeRemoteRow(entry: StoreEntry, driver: RemoteStore, id: string, verb: string, row?: { scope?: unknown }): Promise<boolean>
-
-  /** @internal */
-  _sharedPrefixRefusal(id: string, verb: string, prefix: string, scopes: string[]): Error
-
-  /**
-   * Resolve a namespaced id to the ONE store it names before any action, by
-   * asking each candidate store for the row. Needed when a prefix names several
-   * stores: the legacy three-letter form ({@link legacyStorePrefix}) or one scope
-   * on two stores. A url store holds a row only if the row's scope is within the
-   * store's scope (else a readonly row could be retired via another driver); the
-   * row's own or most specific scope wins. Distinct rows or an unreachable
-   * candidate are refused. Changes nothing.
-   */
-  /** @internal */
-  _resolveNamespacedId(id: string, verb: string): Promise<string>
+  /** @internal */ _findEngramStore(id: string, storeScope?: string): Promise<{ path: string; readonly: boolean; originalId: string } | null>
+  /** @internal */ _stripRemotePrefix(id: string, scope: string): string
+  /** @internal */ _stripForScope(id: string, scope: string): string
+  /** @internal */ _rowInStore(row: { scope?: unknown } | null | undefined, entry: StoreEntry): boolean
+  /** @internal */ _mayChangeRemoteRow(entry: StoreEntry, driver: RemoteStore, id: string, verb: string, row?: { scope?: unknown }): Promise<boolean>
+  /** @internal */ _sharedPrefixRefusal(id: string, verb: string, prefix: string, scopes: string[]): Error
+  /** @internal */ _resolveNamespacedId(id: string, verb: string): Promise<string>
 }
 
 export const routingMethods: RoutingMethods & ThisType<Plur> = {

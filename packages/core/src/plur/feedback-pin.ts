@@ -37,15 +37,12 @@ import { EXTENSION_DATA_CAP_BYTES } from '../extensions/report.js'
 import { heldBy, isRemoval, updateOperation } from './write-pass.js'
 import { type PinActor, PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied, withoutPinRequest } from '../pin-policy.js'
 import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
+import type { PinnedQuota, RepairHashesResult, SaveMetaEngramsResult } from './types.js'
+
 export interface FeedbackPinMethods {
   /**
-   * Update feedback_signals and adjust retrieval_strength. Searches primary, stores, then packs.
-   * `options.store` routes directly ("primary" or a remote scope); without it, an id present both
-   * locally and in a warmed remote cache is an error — the caller must disambiguate.
-   * `options.source: 'auto'` (hook-inferred) adjusts ranking only, never `commitment`; it is
-   * sent only to remotes advertising `feedback.source` in `/me`, and never dials a cold remote.
-   * `options.injectionId` is the `injection_id` of the recall or injection the rating is about:
-   * the outcome is recorded against that one, not the latest that held the memory.
+   * Record feedback and adjust retrieval strength across primary, configured stores, and packs.
+   * `options.source: 'auto'` adjusts ranking only and never changes `commitment`.
    */
   feedback(id: string, signal: 'positive' | 'negative' | 'neutral', options?: FeedbackOptions): Promise<MutationOutcome>
   /** @deprecated Name the store in the options: `{ store }`. */
@@ -54,146 +51,47 @@ export interface FeedbackPinMethods {
   /** @internal */
   _feedback(id: string, signal: 'positive' | 'negative' | 'neutral', scope: string | undefined, options: FeedbackOptions | undefined, warnings: string[], rated: { injectionId?: string }): Promise<MutationOutcome>
 
-  /**
-   * Log an injection_outcome event linking a feedback verdict to the
-   * co_injection event the engram came from. Only positive/negative
-   * verdicts are outcomes — "ignored" is the absence of an outcome, so
-   * neutral signals and feedback on never-injected engrams write nothing.
-   * Link resolution: the injection the caller named, else the in-process map,
-   * then a bounded history scan for injections logged by another process
-   * (hook-inject, CLI). Returns the injection the outcome was linked to.
-   */
   /** @internal */
   _logInjectionOutcome(engramId: string, signal: 'positive' | 'negative' | 'neutral', source?: FeedbackSource, injectionId?: string): string | undefined
 
-  /**
-   * Save extracted meta-engrams, skipping ids that already exist. Each one goes
-   * through the write gate like any other save:
-   *  - a credential in the statement or in any field THROWS unless `config.allow_secrets`;
-   *  - so does a statement that is empty after normalising or over the size limit;
-   *  - instruction-override text skips that one meta-engram (`injection_refused`);
-   *  - content the scope's sensitivity policy holds back is DEMOTED to
-   *    local/private and stamped with `_demoted{from,to,patterns}`.
-   */
-  saveMetaEngrams(metas: Engram[]): Promise<{ saved: number; skipped: number; injection_refused?: string[]; extension_refused?: string[] }>
+  /** Save extracted meta-engrams through the write gate, skipping existing IDs and demoting sensitive content. */
+  saveMetaEngrams(metas: Engram[]): Promise<SaveMetaEngramsResult>
 
-  /**
-   * The write gate for an update of a row that is already stored. Only what
-   * the update changes is judged: a new statement is normalised and held to
-   * the empty and size rules, and a credential in the new statement or in any
-   * changed field refuses the update. A row whose text is untouched (a pin, a
-   * counter, a scope move) is not re-judged, so a memory stored before a rule
-   * existed can still be updated. Returns the row to store.
-   */
   /** @internal */
   _admitUpdate(updated: Engram, stored: Engram): Engram
 
-  /**
-   * Update an existing engram by ID. Returns true if it was found and written,
-   * false if no local or writable remote store holds it.
-   *
-   * A remote-routed update is awaited and its outcome reported, so a `true`
-   * means the write happened. {@link updateEngramAsync} is the same operation
-   * returning the written engram.
-   */
+  /** Update an existing engram by ID (awaits remote PATCH when remote-routed); returns true if written. */
   updateEngram(updated: Engram, options?: { actor?: PinActor; ownerConfirmed?: boolean }): Promise<boolean>
 
-  /**
-   * @deprecated Use {@link updateEngram}, which also awaits the remote PATCH.
-   * This differs only in returning the written engram (the server-authoritative
-   * view for a remote hit) instead of a boolean.
-   */
+  /** @deprecated Use {@link updateEngram}; differs only in returning the written engram instead of a boolean. */
   updateEngramAsync(updated: Engram, options?: { actor?: PinActor; ownerConfirmed?: boolean }): Promise<Engram | null>
 
   /** @internal */
   _updateEngramReturning(updated: Engram, options?: { actor?: PinActor; ownerConfirmed?: boolean }): Promise<Engram | null>
 
-  /**
-   * When an update changes the scope of a row still queued for a remote (`_outbox`):
-   *   - new scope local-family → pending delivery cancelled;
-   *   - new scope has a writable URL store → `_outbox` retargeted (attempts reset);
-   *   - no or only readonly store → cancelled with a warning;
-   *   - scope claimed by two servers → refused (ScopeConflictError) before any write.
-   * `_outbox` and `_retireRemote` are read from the STORED row, never the caller's
-   * object, which could otherwise direct a push or remote DELETE. Mutates `toWrite`.
-   */
   /** @internal */
   _reconcileQueuedScope(stored: Engram, toWrite: Engram): void
 
-  /**
-   * Toggle the always-load (pinned) flag for an engram.
-   *
-   * Returns the updated engram on success, `null` if it is not found in the
-   * local primary store or in any writable remote. The remote PATCH is awaited
-   * and the real engram returned — {@link setPinnedAsync} is the same call.
-   */
+  /** Toggle the always-load (`pinned`) flag for an engram (awaits remote PATCH when remote-routed). */
   setPinned(id: string, pinned: boolean, options?: { scope?: string; actor?: PinActor; reason?: string }): Promise<Engram | null>
 
-  /**
-   * @deprecated Use {@link setPinned}, which also awaits the remote PATCH.
-   * This is an alias of it.
-   */
+  /** @deprecated Use {@link setPinned}. */
   setPinnedAsync(id: string, pinned: boolean, options?: { scope?: string; actor?: PinActor; reason?: string }): Promise<Engram | null>
 
-  /** List engrams that have pinned: true. */
+  /** List engrams that have `pinned: true`. */
   listPinned(): Promise<Engram[]>
 
-  /**
-   * Token cap of the HARD pinned tier at write time (pinned two-tier model):
-   * `injection.pinned_hard_ratio` of the same quota {@link pinnedQuota}
-   * enforces. The ratio is bounded to [0, 1], so the hard tier can never
-   * exceed the pinned quota. Default: 0.5 × 1000 = 500 tokens.
-   */
+  /** Token cap of the hard pinned tier (`injection.pinned_hard_ratio` of {@link pinnedQuota}); never exceeds the pinned quota. */
   hardTierCap(): number
 
-  /**
-   * Refuse a write that would GROW the hard pinned tier past {@link hardTierCap} — the one
-   * check every hard-tier write path uses. MUST be called holding the primary store lock
-   * (a cap is a read-modify-write on a shared total). Cost is `estimateTokens` over the
-   * engram as committed, matching injection. Remote rows count only as far as their cache
-   * holds them, so injection enforces the cap again (`fillTokenBudget`, `hard-tier-cap`).
-   * @param pendingTokens hard-tier tokens accepted earlier in the same locked batch.
-   * @returns the candidate's cost if it counts toward the tier, else 0.
-   */
   /** @internal */
   _assertHardTierFits(candidate: Engram, pendingTokens?: number): Promise<number>
 
-  /**
-   * Pinned-budget accounting.
-   *
-   * `pinned` is an "always-load flag", so injection must not silently evict
-   * pinned engrams to fit the budget. Instead the quota is checked at pin
-   * time, where a human is present to decide: over quota, the user unpins
-   * something or raises the limit.
-   */
-  pinnedQuota(candidateId?: string, options?: { scope?: string }): Promise<{
-    quota: number
-    used: number
-    free: number
-    count: number
-    over: boolean
-    /** Pinned engrams, most-expendable first — the unpin suggestion order. */
-    entries: Array<{ id: string; statement: string; cost: number; net_feedback: number; last_accessed: string | null }>
-    /** Set when `candidateId` names a not-yet-pinned engram: what pinning it would cost. */
-    candidate?: { id: string; cost: number; would_be: number; fits: boolean }
-  }>
+  /** Pinned-budget accounting and unpin suggestion order, with optional projected fit for `candidateId`. */
+  pinnedQuota(candidateId?: string, options?: { scope?: string }): Promise<PinnedQuota>
 
-  /**
-   * Recompute `content_hash` for primary-store engrams whose hash no longer describes
-   * their statement. Read-only unless `apply` is set.
-   * - Goes through `_withStoreLock` and `_loadTargeted`/`_updateEngrams`: an unlocked
-   *   load-mutate-save would silently lose a concurrent append.
-   * - Primary store, not `list()`: packs are not ours, and retired rows' hashes matter too.
-   * - Reports STALE (actively wrong) and MISSING (inert) separately; UNHASHABLE statements
-   *   (normalize to empty, so all share one hash) are listed and skipped.
-   */
-  repairContentHashes(opts?: { apply?: boolean }): Promise<{
-    scanned: number
-    stale: Array<{ id: string; statement: string }>
-    missing: Array<{ id: string; statement: string }>
-    unhashable: Array<{ id: string; statement: string }>
-    repaired: number
-  }>
+  /** Inspect or recompute (`apply: true`) stale/missing `content_hash` values in the primary store. */
+  repairContentHashes(opts?: { apply?: boolean }): Promise<RepairHashesResult>
 }
 
 /** A payload as the hooks get it: a JSON copy within the size limit. */
@@ -455,7 +353,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     } catch { return undefined /* best-effort — outcome logging must never break feedback */ }
   },
 
-  async saveMetaEngrams(metas: Engram[]): Promise<{ saved: number; skipped: number; injection_refused?: string[]; extension_refused?: string[] }> {
+  async saveMetaEngrams(metas: Engram[]): Promise<SaveMetaEngramsResult> {
     this._assertWritable()
     this._remoteOnlyRefuseLocalStore('Saving meta-engrams (they are written to the personal store)')
     const pass = await this._writePass()
@@ -1076,17 +974,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     return cost
   },
 
-  async pinnedQuota(candidateId?: string, options?: { scope?: string }): Promise<{
-    quota: number
-    used: number
-    free: number
-    count: number
-    over: boolean
-    /** Pinned engrams, most-expendable first — the unpin suggestion order. */
-    entries: Array<{ id: string; statement: string; cost: number; net_feedback: number; last_accessed: string | null }>
-    /** Set when `candidateId` names a not-yet-pinned engram: what pinning it would cost. */
-    candidate?: { id: string; cost: number; would_be: number; fits: boolean }
-  }> {
+  async pinnedQuota(candidateId?: string, options?: { scope?: string }): Promise<PinnedQuota> {
     const budget = this.config.injection_budget ?? DEFAULT_INJECTION_BUDGET
     const ratio = this.config.injection?.pinned_ratio ?? 0.5
     const quota = Math.floor(budget * ratio)
@@ -1157,13 +1045,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     }
   },
 
-  async repairContentHashes(opts: { apply?: boolean } = {}): Promise<{
-    scanned: number
-    stale: Array<{ id: string; statement: string }>
-    missing: Array<{ id: string; statement: string }>
-    unhashable: Array<{ id: string; statement: string }>
-    repaired: number
-  }> {
+  async repairContentHashes(opts: { apply?: boolean } = {}): Promise<RepairHashesResult> {
     const apply = opts.apply === true
     if (apply) this._assertWritable()
     return await this._withStoreLock(this.paths.engrams, async () => {

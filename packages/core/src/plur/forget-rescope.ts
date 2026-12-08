@@ -21,7 +21,7 @@ import { hasRestrictedReaders } from '../readers.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
 import type { UploadLocalResult } from '../types.js'
-import { type MutationOutcome, type RescopeOptions, type RescopeResult } from './types.js'
+import { type MutationOutcome, type RescopeOptions, type RescopeResult, type UploadCandidate } from './types.js'
 
 import { SCOPE_MATCH_THRESHOLD, decideAutoRoute, rankScopes } from '../scope-routing.js'
 import { parseNamespacedId } from '../engrams.js'
@@ -71,113 +71,45 @@ export interface ForgetOptions extends StoreOption {
 }
 
 export interface ForgetRescopeMethods {
-  /** Set engram status to 'retired'. Supports primary and store engrams.
-   *
-   * options.force=true bypasses write_count and retires immediately,
-   * regardless of how many sources reference the engram. Use for explicit
-   * user-facing forget (MCP plur_forget), where one call = full retirement.
-   * The default decrement-until-zero behavior is for internal dedup tracking
-   * (two agents learned the same fact; one forgets, the other's reference
-   * should remain).
-   *
-   * A memory the owner locked is refused (`LockedMemoryError`) unless
-   * `ownerConfirmed` is true; see locked.ts. */
+  /**
+   * Retire an engram (`force: true` bypasses `write_count` reference counting).
+   * Owner-locked memories are refused (`LockedMemoryError`) unless `ownerConfirmed: true`.
+   */
   forget(id: string, options?: ForgetOptions): Promise<MutationOutcome>
   /** @deprecated Give the reason and the store in the options: `{ reason, store }`. */
   forget(id: string, reason?: string, options?: ForgetOptions): Promise<MutationOutcome>
 
-  /**
-   * Active primary-store rows eligible for an explicit upload proposal.
-   * `private: true` marks a row whose stored visibility is `private` — the
-   * user's mark, or the default an earlier version wrote on every row; the two
-   * cannot be told apart. It is listed so a caller can show it, and
-   * `uploadLocal` sends it only with `includePrivate`.
-   */
-  listUploadCandidates(authorizedScopes: string[]): Promise<Array<{ id: string; scope: string; statement: string; proposed: string | null; private?: true }>>
+  /** Active primary-store rows eligible for explicit upload (`uploadLocal` sends `private` rows only with `includePrivate`). */
+  listUploadCandidates(authorizedScopes: string[]): Promise<UploadCandidate[]>
 
-  /**
-   * Queue selected primary rows through the existing guarded outbox path.
-   * A row whose stored visibility is `private` is reported `skipped_private`
-   * and left exactly as it was, unless `includePrivate` is true for this call;
-   * then its private mark is removed in the write that queues it.
-   */
+  /** Queue selected primary rows through the guarded outbox path (`private` rows skip unless `includePrivate: true`). */
   uploadLocal(ids: string[], opts?: { dryRun?: boolean; includePrivate?: boolean }): Promise<{ results: UploadLocalResult[] }>
 
   /**
-   * Move existing engram(s) to `targetScope` (`learn()` dedup no-ops a re-emit,
-   * `plur_promote` never changes scope). Batch-first: per-id outcomes; `dry_run` mutates nothing.
-   * - REMOTE target: push a copy (provenance in `source`, `_rescoped_from`), then unless
-   *   `keep_local` retire the source (`superseded_by`). NO outbox: a failed push leaves it untouched.
-   * - LOCAL-family target: rewrite `scope` in place under the store lock, keeping id and history.
-   * Guards: unknown target scopes fail early; readonly stores are refused; a
-   * shared/remote target re-scans full content and BLOCKS on a hit (never demotes);
-   * an identical active engram at the target is idempotent success.
+   * Move engram(s) to `targetScope` (local rewrite in place, or direct remote push with no outbox fallback).
+   * `dry_run` mutates nothing; shared/remote targets re-scan full content and refuse hits (never demote).
    */
   rescope(idOrIds: string | string[], targetScope: string, options?: RescopeOptions): Promise<{ results: RescopeResult[]; success: boolean }>
 
-  /** Record, on each row a move is about to send, the key it goes under. */
   /** @internal */
   _recordMoves(ids: string[], target: string, url: string, opts: { keepLocal: boolean; includePrivate: boolean }): Promise<Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>>
 
-  /**
-   * One engram's rescope up to its local change, which {@link _finishRescope}
-   * makes; see {@link rescope} for the contract. `moved`: what this batch has
-   * moved so far, for the duplicate check.
-   */
   /** @internal */
   _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean; ownerConfirmed: boolean }, moved: MovedInBatch[], send?: MoveSend): Promise<RescopeResult | RescopeStep>
 
-  /** Make the local changes of a rescope in one locked write, and say per engram how it went. */
   /** @internal */
   _finishRescope(pending: Array<RescopeResult | RescopeStep>): Promise<{ results: RescopeResult[]; success: boolean }>
 
-  /**
-   * Soft-retire the local source of a successful rescope, with a
-   * supersedes-style link to the copy now living at the target.
-   * UNCONDITIONAL retirement, deliberately NOT the reference-counted
-   * `forget()` path: the engram did not lose one referent, it MOVED, so a
-   * write_count > 1 must not leave a still-active local duplicate
-   * the duplicate check (the hash cannot resurrect the source) and from every
-   * injection/list surface (status filters).
-   */
   /** @internal */
   _retireRescopedSource(id: string, toScope: string, newId: string, result: (error?: Error) => RescopeResult, content: string): RescopeStep
 
-  /**
-   * Which route a rescope to `target` takes (#676 constraint 4): `remote` for
-   * a writable URL-backed store, `local` for a local-family scope or a path
-   * store. Throws for a readonly store or an unmatched scope. Shared by
-   * {@link rescope} and the journalled plan apply, so the two cannot
-   * disagree about what a target is.
-   */
   /** @internal */
   _rescopeRoute(target: string): { route: 'remote'; remoteDriver: RemoteStore } | { route: 'local'; remoteDriver: null }
 
-  /**
-   * Propose a scope for every active global engram in the local primary store,
-   * from the SAME deterministic router the write path uses
-   * (`rankScopes` over the scopes' `covers` + `decideAutoRoute`; a conforming
-   * `<org>.<team>.<area>` domain is the signal it weighs most). Shared scopes
-   * are allowed as targets — unlike an unscoped write, a plan is read by a
-   * person before it is applied. Engrams the router cannot place stay global
-   * and are counted. Reads only; changes nothing.
-   */
+  /** Propose target scopes for active `global` primary-store engrams using the deterministic router (read-only). */
   planRescope(): Promise<RescopePlan>
 
-  /**
-   * Apply a rescope plan through the change journal: one journalled
-   * change, undoable with {@link undoChange}. Uses rescope's own local route
-   * (`_rescopeRoute`, `_rewriteScopeInPlace`, the sensitivity guard), so the
-   * moved row keeps its id, activation and history.
-   *
-   * Applies only to locally owned rows moving to scopes kept on this machine
-   * (local-family or a path store). Everything else is REFUSED, per item,
-   * with the reason: a target held on a team server (a remote push cannot be
-   * journalled or undone here — `plur rescope <id> --to <scope>` does it
-   * explicitly), a row with a queued delivery, a row no longer global or
-   * gone since the plan, a sensitivity hit, an identical engram already at
-   * the target. `limit` stops after that many rows have been moved.
-   */
+  /** Apply a local rescope plan as one undoable journalled change (remote targets and invalid items are refused per item). */
   applyRescopePlan(plan: RescopePlan, options?: { limit?: number }): Promise<RescopeApplyResult>
 
   /** @internal */
@@ -495,7 +427,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     )
   },
 
-  async listUploadCandidates(authorizedScopes: string[]): Promise<Array<{ id: string; scope: string; statement: string; proposed: string | null; private?: true }>> {
+  async listUploadCandidates(authorizedScopes: string[]): Promise<UploadCandidate[]> {
     this._remoteOnlyRefuseLocalStore('Listing local upload candidates')
     const authorized = new Set(authorizedScopes)
     return (await this._loadCached(this.paths.engrams))

@@ -40,97 +40,39 @@ export interface RemoteTargetHandle {
   checkRowAccess(verb: string, opts?: { eagerRow?: boolean }): Promise<'ok' | 'other-store' | 'unverified'>
 }
 
+type ProbePrimaryCollisionOptions = {
+  targetScope?: string
+  skipLive?: boolean
+  onlyIf?: (row: Engram) => boolean
+  decide: (probes: CollisionProbe[]) => void
+}
+
+type MutateSecondaryRowOptions = {
+  readonlyError: string
+  mutate: (ctx: { engram: Engram; storeInfo: SecondaryStoreMatch; storeEngrams: Engram[] }) => Promise<'mutated' | 'noop'> | 'mutated' | 'noop'
+  afterWrite?: (engram: Engram, storeInfo: SecondaryStoreMatch) => void | Promise<void>
+}
+
+type RemoteWalkOptions = {
+  targetScope?: string
+  explicitEntry?: StoreEntry
+  includeReadonly?: boolean
+  entries?: readonly StoreEntry[]
+}
+
 export interface TargetDispatchMethods {
-  /** Validate an explicit scope option and reload config if changed on disk. */
-  /** @internal */
-  _validateExplicitScope(scope: string | undefined, caller: string): string | undefined
-
-  /**
-   * Resolve an explicit non-primary scope to a single URL store entry, or
-   * validate that it names a local/path target before falling through.
-   * For `pinOnly`, requires a writable URL store (readonly stores never receive
-   * pin PATCHes and two writable servers claiming the scope are refused).
-   */
-  /** @internal */
-  _resolveScopedRemoteTarget(
-    scope: string | undefined,
-    opts: { outcome: string; action: string; localAction: string; pinOnly?: boolean },
-  ): StoreEntry | undefined
-
-  /**
-   * Guard before the remote store walk: an explicit local-family scope or a
-   * scope the resolver keeps local never falls through to remote stores.
-   */
-  /** @internal */
+  /** @internal */ _validateExplicitScope(scope: string | undefined, caller: string): string | undefined
+  /** @internal Resolve explicit scope to a URL store; readonly stores never receive pin PATCHes and two writable servers claiming a scope are refused. */
+  _resolveScopedRemoteTarget(scope: string | undefined, opts: { outcome: string; action: string; localAction: string; pinOnly?: boolean }): StoreEntry | undefined
+  /** @internal Explicit local-family or locally-resolved scopes never fall through to remote store walks. */
   _assertScopeAllowsRemoteWalk(id: string, targetScope: string | undefined): void
-
-  /**
-   * Run the collision probe OUTSIDE the primary store lock when an unqualified
-   * id matches a live local row and URL stores are configured.
-   */
-  /** @internal */
-  _probePrimaryCollisionBeforeLock(
-    id: string,
-    opts: {
-      targetScope?: string
-      skipLive?: boolean
-      onlyIf?: (row: Engram) => boolean
-      decide: (probes: CollisionProbe[]) => void
-    },
-  ): Promise<boolean>
-
-  /** Interpret collision probes for `setPinned`. */
-  /** @internal */
-  _decidePinProbes(id: string, pinned: boolean, probes: CollisionProbe[]): void
-
-  /**
-   * Execute a locked read-modify-write on a single primary-store row.
-   * Returns `null` when the row is absent or the callback declines.
-   */
-  /** @internal */
-  _mutatePrimaryRow<T>(
-    id: string,
-    mutate: (ctx: { engrams: Engram[]; engram: Engram; index: number }) => Promise<PrimaryRowMutation<T> | null> | PrimaryRowMutation<T> | null,
-    opts?: { loadAll?: boolean },
-  ): Promise<T | null>
-
-  /**
-   * Execute a locked read-modify-write on a secondary file-backed store row.
-   * Throws `readonlyError` when the matched secondary store is readonly.
-   * Returns `true` when the row was found and handled (mutated or noop).
-   */
-  /** @internal */
-  _mutateSecondaryRow(
-    id: string,
-    opts: {
-      readonlyError: string
-      mutate: (ctx: { engram: Engram; storeInfo: SecondaryStoreMatch; storeEngrams: Engram[] }) => Promise<'mutated' | 'noop'> | 'mutated' | 'noop'
-      afterWrite?: (engram: Engram, storeInfo: SecondaryStoreMatch) => void | Promise<void>
-    },
-  ): Promise<boolean>
-
-  /** True when another configured URL store on the same endpoint is readonly. */
-  /** @internal */
-  _hasSameHostReadonlyStore(entry: StoreEntry): boolean
-
-  /** Open a cached remote target handle for one URL store entry. */
-  /** @internal */
-  _openRemoteTarget(entry: StoreEntry, id: string, opts?: { explicitScope?: boolean }): RemoteTargetHandle
-
-  /**
-   * Build the ordered list of remote store handles eligible for a mutation walk
-   * (applying remote-only, explicit-scope, readonly, and withheld-server rules).
-   */
-  /** @internal */
-  _remoteWalkCandidates(
-    id: string,
-    opts?: {
-      targetScope?: string
-      explicitEntry?: StoreEntry
-      includeReadonly?: boolean
-      entries?: readonly StoreEntry[]
-    },
-  ): RemoteTargetHandle[]
+  /** @internal */ _probePrimaryCollisionBeforeLock(id: string, opts: ProbePrimaryCollisionOptions): Promise<boolean>
+  /** @internal */ _decidePinProbes(id: string, pinned: boolean, probes: CollisionProbe[]): void
+  /** @internal */ _mutatePrimaryRow<T>(id: string, mutate: (ctx: { engrams: Engram[]; engram: Engram; index: number }) => Promise<PrimaryRowMutation<T> | null> | PrimaryRowMutation<T> | null, opts?: { loadAll?: boolean }): Promise<T | null>
+  /** @internal */ _mutateSecondaryRow(id: string, opts: MutateSecondaryRowOptions): Promise<boolean>
+  /** @internal */ _hasSameHostReadonlyStore(entry: StoreEntry): boolean
+  /** @internal */ _openRemoteTarget(entry: StoreEntry, id: string, opts?: { explicitScope?: boolean }): RemoteTargetHandle
+  /** @internal */ _remoteWalkCandidates(id: string, opts?: RemoteWalkOptions): RemoteTargetHandle[]
 }
 
 export const targetDispatchMethods: TargetDispatchMethods & ThisType<Plur> = {
@@ -171,15 +113,7 @@ export const targetDispatchMethods: TargetDispatchMethods & ThisType<Plur> = {
     }
   },
 
-  async _probePrimaryCollisionBeforeLock(
-    id: string,
-    opts: {
-      targetScope?: string
-      skipLive?: boolean
-      onlyIf?: (row: Engram) => boolean
-      decide: (probes: CollisionProbe[]) => void
-    },
-  ): Promise<boolean> {
+  async _probePrimaryCollisionBeforeLock(id: string, opts: ProbePrimaryCollisionOptions): Promise<boolean> {
     if (opts.targetScope || !this._hasUrlStore()) return false
     const pre = (await this._loadTargeted([id])).find(e => e.id === id)
     if (!pre || (opts.onlyIf && !opts.onlyIf(pre))) return false
@@ -233,14 +167,7 @@ export const targetDispatchMethods: TargetDispatchMethods & ThisType<Plur> = {
     })
   },
 
-  async _mutateSecondaryRow(
-    id: string,
-    opts: {
-      readonlyError: string
-      mutate: (ctx: { engram: Engram; storeInfo: SecondaryStoreMatch; storeEngrams: Engram[] }) => Promise<'mutated' | 'noop'> | 'mutated' | 'noop'
-      afterWrite?: (engram: Engram, storeInfo: SecondaryStoreMatch) => void | Promise<void>
-    },
-  ): Promise<boolean> {
+  async _mutateSecondaryRow(id: string, opts: MutateSecondaryRowOptions): Promise<boolean> {
     const storeInfo = await this._findEngramStore(id)
     if (!storeInfo || storeInfo.path === this.paths.engrams) return false
     if (storeInfo.readonly) throw new Error(opts.readonlyError)
@@ -341,15 +268,7 @@ export const targetDispatchMethods: TargetDispatchMethods & ThisType<Plur> = {
     }
   },
 
-  _remoteWalkCandidates(
-    id: string,
-    opts?: {
-      targetScope?: string
-      explicitEntry?: StoreEntry
-      includeReadonly?: boolean
-      entries?: readonly StoreEntry[]
-    },
-  ): RemoteTargetHandle[] {
+  _remoteWalkCandidates(id: string, opts?: RemoteWalkOptions): RemoteTargetHandle[] {
     const out: RemoteTargetHandle[] = []
     const entries = opts?.explicitEntry ? [opts.explicitEntry] : (opts?.entries ?? this.config.stores ?? [])
     for (const entry of entries) {

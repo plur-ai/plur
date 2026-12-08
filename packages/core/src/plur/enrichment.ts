@@ -9,20 +9,14 @@ import { computeContentHash } from '../content-hash.js'
 import { logger } from '../logger.js'
 export interface EnrichmentMethods {
   /**
-   * Ask a host-supplied model to label every active, not-yet-enriched engram
-   * of the local primary store. Returns a plan; changes nothing. The
-   * model is called here, outside any store lock. Core never chooses or calls
-   * a model on its own — `llm` is the caller's.
+   * Ask a caller-supplied `llm` to label active, unenriched local engrams without mutating the store.
+   * Core never chooses or calls a model on its own.
    */
   planEnrichment(options: { llm: LlmFunction; model: string; limit?: number; batchSize?: number; onBatch?: (done: number, total: number) => void }): Promise<EnrichPlan>
 
   /**
-   * Apply an enrichment plan through the change journal: adds
-   * `structured_data.enrichment` only; the statement and `knowledge_type`
-   * are never touched. Skips, per item, a row that is gone, not active, already
-   * enriched (so a second run changes nothing) or whose statement changed
-   * since the plan. One journalled change; nothing journalled when nothing
-   * applies. `limit` stops after that many rows.
+   * Apply an enrichment plan as one journalled change: writes `structured_data.enrichment` only;
+   * statement and `knowledge_type` are never touched.
    */
   applyEnrichmentPlan(plan: EnrichPlan, options?: { limit?: number }): Promise<EnrichApplyResult>
 }

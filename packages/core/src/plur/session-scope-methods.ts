@@ -2,72 +2,37 @@ import { configFileStamp, updateConfigFile } from '../config.js'
 import type { Plur } from '../index.js'
 
 export interface SessionScopeMethods {
-  /**
-   * Dismiss a scope from the "authorized but unregistered" offer. It is
-   * remembered in config (`dismissed_scopes`) and excluded from
-   * discoverRemoteScopes().unregistered + the session-start hint until
-   * {@link reofferScopes}. No-op if already dismissed.
-   */
+  /** Dismiss a scope from the unregistered-scope offer (`dismissed_scopes`) until {@link reofferScopes}. */
   dismissScope(scope: string): void
 
-  /** Lowercased `dismissed_scopes` for case-insensitive membership tests.
-   *  The stored values keep their original case. */
   /** @internal */
   _dismissedScopeKeys(): Set<string>
 
-  /** Clear all dismissals — dismissed scopes are offered again. */
+  /** Clear all scope dismissals so dismissed scopes are offered again. */
   reofferScopes(): void
 
-  /** The scopes currently dismissed from the offer. */
+  /** Return scopes currently dismissed from the offer. */
   getDismissedScopes(): string[]
 
-  /**
-   * Persist `dismissed_scopes` to config.yaml, preserving every other top-level
-   * key, then refresh the in-memory config + mtime. Mirrors {@link persistStores}:
-   * a config that exists but cannot be read aborts rather than truncating,
-   * and the read-modify-write runs under the config lock
-   * ({@link updateConfigFile}) so a concurrent config persist path can't be
-   * last-writer-wins'd away. Dedup is case-insensitive (first spelling wins)
-   * so case variants of one scope never accumulate.
-   */
-  /** @internal */
+  /** @internal Persist `dismissed_scopes` under the config lock, deduplicating case-insensitively so variants never accumulate. */
   persistDismissedScopes(list: string[]): void
 
-  /** @internal The dismissed list, changed from what is on disk now; `null` from `next` writes nothing. */
+  /** @internal */
   _updateDismissedScopes(next: (current: string[]) => string[] | null): void
 
-  /**
-   * Set the session default scope used by learn/learnRouted when none is given.
-   * Without `session` it sets the process-wide slot (CLI, one-session MCP).
-   * A `Plur` serving concurrent sessions MUST pass `session` and thread the same
-   * key through `LearnContext.session`, or one session decides where another's
-   * write lands. `null` for a keyed session means "no scope" (auto-route), unlike
-   * an unregistered key, which inherits the process slot.
-   */
+  /** Set the default write scope for `opts.session` (isolated per session key) or the process-wide slot when omitted. */
   setSessionScope(scope: string | null, opts?: { session?: string }): void
 
-  /**
-   * Adjust the session default scope MID-session: `setSessionScope` plus a
-   * `session_scope_changed` history event, so the active scope can be
-   * reconstructed later. `setSessionScope` stays the silent primitive for
-   * bootstrap. Same keying rules (ADR-0004). Returns previous and new scope.
-   */
+  /** Adjust the session default scope mid-session and log a `session_scope_changed` history event. */
   adjustSessionScope(scope: string | null, opts?: { session?: string; reason?: string; trigger?: 'set' | 'clear' }): { previous: string | null; next: string | null }
 
-  /**
-   * Get the session-level default scope for `opts.session`, or the process-wide
-   * one when no session is named. Returns null if not set.
-   */
+  /** Get the session default scope for `opts.session` (or the process-wide slot), or null if unset. */
   getSessionScope(opts?: { session?: string }): string | null
 
-  /**
-   * Forget a session's scope registration. Call on session end: a long-lived
-   * deployment would otherwise retain one entry per session it has ever served.
-   * Omitting `session` clears the process-wide slot.
-   */
+  /** Clear a session's scope registration (or the process-wide slot when `session` is omitted). */
   clearSessionScope(opts?: { session?: string }): void
 
-  /** Session keys with their own scope registration. Diagnostic / test seam. */
+  /** List session keys with their own scope registration (diagnostic/test seam). */
   trackedSessionScopes(): string[]
 }
 

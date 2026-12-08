@@ -21,52 +21,26 @@ import type {
     LearnContext,
     LlmFunction
 } from '../types.js'
-import { type StatusResult } from './types.js'
+import { type ReportFailureResult, type StatusResult } from './types.js'
 import { suppressionProblem } from '../suppression-store.js'
 
 export interface StatusReportMethods {
-  /**
-   * Promote an episode to an episodic engram.
-   * Creates a new engram with memory_class='episodic' from an episode's summary.
-   */
+  /** Promote an episode summary to a new episodic engram (`memory_class: 'episodic'`). */
   episodeToEngram(episodeId: string, context?: Omit<LearnContext, 'memory_class'>): Promise<Engram>
 
-  /**
-   * Get history events for a specific engram.
-   * Returns all events across all months for the given engram ID.
-   */
+  /** Return all history events across months for `engramId`. */
   getEngramHistory(engramId: string): import('../history.js').HistoryEvent[]
 
-  /**
-   * An id plus the legacy spelling(s) of the same engram: for a current-form
-   * store id, the old three-letter form that older records carry.
-   * Records keyed by id (history, tensions) match on this set. Not the
-   * reverse — an old-form id was shared by every team store of an org.
-   */
   /** @internal */
   _idWithOldForms(engramId: string): Set<string>
 
-  /**
-   * Report a failure for a procedural engram.
-   * If LLM is provided, generates an improved procedure and updates the engram.
-   * Without LLM, logs the failure without rewriting.
-   * Returns the updated engram and the failure episode.
-   */
-  reportFailure(engramId: string, failureContext: string, llm?: LlmFunction): Promise<{ engram: Engram; episode: Episode; evolved: boolean; blocked?: boolean }>
+  /** Record a procedural failure episode and optionally evolve the procedure with `llm`. */
+  reportFailure(engramId: string, failureContext: string, llm?: LlmFunction): Promise<ReportFailureResult>
 
   /** Return system health info. */
   status(options?: { created_after?: string; domain?: string }): Promise<StatusResult>
 
-  /**
-   * Counted report of what memory retrieved for this user — the "memory
-   * receipt". Local and read-only: reads the primary engram store, installed
-   * packs and the co_injection history, and transmits nothing.
-   *
-   * Scoped to LOCAL memory (primary store + installed packs). Remote/team
-   * stores are deliberately excluded so the number is identical whether called
-   * from the cold CLI or the warm MCP server; retrievals of team engrams are
-   * reported separately as `external_retrieved` rather than counted as deleted.
-   */
+  /** Local read-only memory retrieval receipt over primary store, installed packs, and `co_injection` history. */
   receipt(options?: { days?: number; now?: Date; session_id?: string }): Promise<Receipt>
 }
 
@@ -125,7 +99,7 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
     return ids
   },
 
-  async reportFailure(engramId: string, failureContext: string, llm?: LlmFunction): Promise<{ engram: Engram; episode: Episode; evolved: boolean; blocked?: boolean }> {
+  async reportFailure(engramId: string, failureContext: string, llm?: LlmFunction): Promise<ReportFailureResult> {
     this._assertWritable()
     // A namespaced id evolves the engram in the one store it names.
     engramId = await this._resolveNamespacedId(engramId, 'evolve')

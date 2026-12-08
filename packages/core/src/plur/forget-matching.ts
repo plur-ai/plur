@@ -76,26 +76,18 @@ export type SuppressionInfo = Omit<Suppression, 'marks' | 'unseen'>
 
 export interface ForgetMatchingMethods {
   /**
-   * Find every memory that carries `value`. Without `ids` this is a dry run
-   * and changes nothing. With `ids` it retires those of the matches (none, for
-   * an empty list) and refuses the value from then on, wherever it appears in
-   * a save. Only a fingerprint of it is kept. Without `ownerConfirmed`, a value
-   * that is not specific (`isSpecificValue`) or that would touch more than
-   * {@link MAX_WITHOUT_OWNER} memories of the store, seen by the asker or not,
-   * is refused, and memories the asker may not see are left alone.
+   * Find memories carrying `value`. Dry-run without `ids`; with `ids`, retires only confirmed matches
+   * and stores a fingerprint of `value` (never the value itself) to refuse future saves.
    */
   forgetMatching(value: string, options?: OwnerConfirmedOption & { ids?: readonly string[] }): Promise<ForgetMatchingResult>
 
-  /** What was forgotten by content, newest last, lifted ones included. */
+  /** Content suppressions, oldest first (including lifted ones). */
   suppressions(): SuppressionInfo[]
 
-  /** Allow a value forgotten by content to be saved again. What was retired stays retired. Offered at a terminal only. */
+  /** Allow a suppressed value to be saved again; already-retired memories stay retired. */
   liftSuppression(id: string): SuppressionInfo
 
-  /** Null when nothing is suppressed. Throws when the list cannot be read. */
   /** @internal */ _suppressionMatcher(): SuppressionMatcher | null
-
-  /** The read side: true for a row that carries something suppressed. Undefined when nothing is. Throws when the list cannot be read: a read that ignored it would give back what was forgotten. */
   /** @internal */ _suppressedRow(): ((e: object) => boolean) | undefined
 }
 

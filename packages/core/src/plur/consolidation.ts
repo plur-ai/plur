@@ -20,45 +20,33 @@ import { join } from 'path'
 import { atomicWrite } from '../atomic-write.js'
 import { logger } from '../logger.js'
 import { resolveConsolidateConfig, resolveLearnConfig } from '../schemas/config.js'
+import type { ReinforcementInfo } from './types.js'
+
+type PreviewedChangePlan<T> = {
+  decide: (get: (id: string) => Engram | undefined, all: () => Engram[]) => T
+  hasChanges: (result: T) => boolean
+  stage: (tx: ChangeTx, result: T) => void
+}
+
 export interface ConsolidationMethods {
-  /**
-   * Start an undoable change of the primary store. Nothing happens until
-   * `apply(fn)` runs, which takes the store lock, hands `fn` the current
-   * corpus, journals full before-snapshots of every row `fn` stages, writes
-   * them in one store write, and returns the {@link ChangeRecord}. A change
-   * applies once.
-   */
+  /** Start an undoable change of the primary store; runs once when `apply(fn)` executes under the store lock. */
   beginChange(kind: string, meta?: Record<string, unknown>, options?: OwnerConfirmedOption): PendingChange
 
   /**
-   * Undo a journalled change: restore the before-snapshot of every row it
-   * touched (remove rows it created, put back rows it removed, in place), in
-   * one write under the store lock. Refuses with {@link ChangeConflictError},
-   * writing nothing, when any of those rows no longer holds what the change
-   * wrote. The undo is itself a change (kind `undo`, `meta.undoes`), returned
-   * here, and can be undone in turn.
+   * Undo a journalled change by restoring before-snapshots in one locked write.
+   * Refuses with {@link ChangeConflictError}, writing nothing, if any touched row no longer matches.
    */
   undoChange(changeId: string, options?: UndoChangeOptions): Promise<ChangeRecord>
 
   /**
-   * Redact every change-journal snapshot of these rows: the journal
-   * keeps full row content for undo, so a row whose content is being let go
-   * of — forgotten, compacted away, found to hold a secret — must not live on
-   * there. Undo of a change that touched a redacted row then refuses. `forget`
-   * and `compact` call this themselves. Returns how many snapshots changed.
+   * Redact change-journal snapshots for these IDs so forgotten, compacted, or secret-bearing rows
+   * must not live on in undo history. Returns how many snapshots changed.
    */
   redactChangeJournal(ids: readonly string[]): Promise<number>
 
-  /**
-   * A memory of the primary store was forgotten, whichever way: take its text
-   * out of the cached profile, the change journal and the plan files PLUR
-   * wrote. Call outside the store lock. Never throws; returns what could not
-   * be cleaned, for the caller to report.
-   */
   /** @internal */
   _dropForgottenText(row: Pick<Engram, 'id' | 'statement'>): Promise<string[]>
 
-  /** Take the words of these memories out of the contradiction records. Returns what could not be cleaned. */
   /** @internal */
   _dropQuotes(ids: readonly string[]): string[]
 
@@ -68,109 +56,50 @@ export interface ConsolidationMethods {
   /** One journalled change, or null. */
   getChange(changeId: string): ChangeRecord | null
 
-  /**
-   * Why a primary-store row is not a consolidation candidate, or null when it
-   * is: only active, current, locally owned rows are merged. Drafts,
-   * superseded and retired rows, pack and secondary-store rows, rows queued
-   * for a team store and rows in a scope a team store serves are left alone.
-   */
   /** @internal */
   _consolidationExclusion(e: Engram): string | null
 
   /** @internal */
   _readConsolidateState(): { last_nightly_at?: string; carry_ids?: string[] }
 
-  /**
-   * Every id queued by `learn` (near-paraphrases). Entries stay queued
-   * until a nightly plan that looked at them finishes
-   * ({@link _finishNightlyPlan} removes them by id), so a plan that stopped
-   * part-way loses none.
-   */
   /** @internal */
   _readConsolidateQueue(): string[]
 
-  /**
-   * A nightly plan finished (every cluster decided): record it. Only now does
-   * `last_nightly_at` move (to the plan's start, so rows changed while it ran
-   * are looked at next time); member ids of clusters dropped by the
-   * `nightly_max_changes` cap are carried to the next plan; and the queue
-   * entries this plan read are removed by id, keeping ones queued meanwhile.
-   */
   /** @internal */
   _finishNightlyPlan(plan: ConsolidationPlan): void
 
-  /**
-   * Append near-paraphrases of a just-written engram to the consolidation
-   * queue: same-scope neighbours at or above
-   * {@link PARAPHRASE_QUEUE_THRESHOLD}. The write itself already happened and
-   * is not changed; the next `plur consolidate --plan` (nightly) looks at
-   * them. Best effort, never throws.
-   */
   /** @internal */
   _queueParaphrases(id: string, scope: string, neighbours: ReadonlyArray<{ id: string; score: number; scope?: string }>): number
 
-  /** Is write-time reinforcement on for this write? The config decides; the caller's default applies only when it is silent. */
   /** @internal */
   _reinforceExactEnabled(context?: { reinforce_exact_default?: boolean }): boolean
 
   /**
-   * Plan a consolidation of the primary store (`plur consolidate --plan`).
-   *
-   * Finds clusters of near-copies (complete linkage at `consolidate.threshold`,
-   * within one scope and, in group scopes, one author), drops clusters
-   * that mix a prohibition with a directive, marks clusters holding a pinned,
-   * locked or prohibition engram as needing the owner's approval, and asks the
-   * host model (`options.llm`) per batch whether each cluster can be merged
-   * and into which statement. Nothing in the store changes. The plan is
-   * returned; `onProgress` sees it after every model batch so a caller can
-   * save it, and `resumeFrom` continues one whose model pass stopped.
+   * Plan consolidation of near-duplicate clusters in the primary store (`plur consolidate --plan`).
+   * Read-only; asks `options.llm` per batch and supports progress callbacks and resumption.
    */
   consolidatePlan(options?: ConsolidatePlanOptions): Promise<ConsolidationPlan>
 
   /** @internal */
   _buildConsolidationPlan(options: ConsolidatePlanOptions, now: Date): Promise<ConsolidationPlan>
 
-  /** Ask the model about every pending cluster, in batches; stop at the first failed call (the plan stays resumable). */
   /** @internal */
   _decideClusters(plan: ConsolidationPlan, llm: LlmFunction, batchSize: number, onProgress?: (plan: ConsolidationPlan) => void | Promise<void>): Promise<void>
 
   /**
-   * Apply a consolidation plan (`plur consolidate --apply <file> --yes`).
-   *
-   * Refuses unless `consolidate.apply_enabled` is true, and refuses an apply
-   * of more than one cluster until one cluster of this plan has been applied
-   * (the one-item trial). Each merged cluster is one journalled change
-   * (`consolidate.merge`), undone with `undoChange(change_id)`: the merged
-   * engram is written ({@link mergeEngrams}), the originals are
-   * retired with `superseded_by` (never deleted), and other local rows that
-   * referenced an original are pointed at the merged engram. A
-   * `consolidated_into` history event is written for each original.
-   *
-   * A cluster is skipped, with the reason, when the model did not say MERGE,
-   * when it holds a pinned, locked or prohibition engram the owner has not
-   * approved in the file, when a member changed since the plan, or when the
-   * merged statement would leak into its scope or flip its polarity.
+   * Apply a consolidation plan as journalled changes (`plur consolidate --apply`).
+   * Requires `consolidate.apply_enabled`; retires merged originals with `superseded_by` (never deletes).
    */
   consolidateApply(plan: ConsolidationPlan, options?: ConsolidateApplyOptions): Promise<ConsolidateApplyResult>
 
   /** @internal */
   _applyConsolidationCluster(plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date, options?: OwnerConfirmedOption): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval' | 'refused'; detail?: string }>
 
-  /**
-   * Store health for `plur status`: size, the sampled near-copy
-   * share at 0.90 and 0.85, and the pin load against its share of the
-   * injection budget. Read-only and model-free: the near-copy sample uses only
-   * vectors already in the embedding cache (reported as `with_vector`), and
-   * the sample is seeded (default: today's date) so two runs on one day agree.
-   */
+  /** Read-only store health metrics (size, sampled near-copy share, pin budget load) for `plur status`. */
   storeHealth(options?: { sampleSize?: number; seed?: string; now?: Date }): Promise<StoreHealth>
 
-  /**
-   * The write-time reinforcement a `learn` reported, or null. Set on the
-   * engram object a `learn`/`learnRouted` returned when the write was an exact
-   * normalised restatement that reinforced an existing engram.
-   */
-  reinforcementOf(engram: object): { decision: 'REINFORCE'; existing_id: string; existing_statement: string; swallowed: string } | null
+  /** Return write-time reinforcement metadata attached to a `learn`/`learnRouted` result, or null. */
+  reinforcementOf(engram: object): ReinforcementInfo | null
 
   /** @internal */
   _assertChangeJournalSupported(): void
@@ -181,22 +110,8 @@ export interface ConsolidationMethods {
   /** @internal */
   _applyChange(id: string, kind: string, meta: Record<string, unknown>, fn: (tx: ChangeTx & { put(engram: Engram, index?: number): void }) => void | Promise<void>, options?: OwnerConfirmedOption): Promise<ChangeRecord>
 
-  /**
-   * Preview a plan against the cached primary corpus so a no-op skips taking
-   * the store lock, then re-evaluate and stage inside a journalled change
-   * transaction. Shared by plan-apply flows (`applyRescopePlan`, `applyEnrichmentPlan`).
-   */
   /** @internal */
-  _applyPreviewedChange<T>(
-    kind: string,
-    meta: Record<string, unknown>,
-    plan: {
-      decide: (get: (id: string) => Engram | undefined, all: () => Engram[]) => T
-      hasChanges: (result: T) => boolean
-      stage: (tx: ChangeTx, result: T) => void
-    },
-    options?: OwnerConfirmedOption,
-  ): Promise<{ change: ChangeRecord | null; result: T }>
+  _applyPreviewedChange<T>(kind: string, meta: Record<string, unknown>, plan: PreviewedChangePlan<T>, options?: OwnerConfirmedOption): Promise<{ change: ChangeRecord | null; result: T }>
 }
 
 export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
@@ -218,11 +133,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
   async _applyPreviewedChange<T>(
     kind: string,
     meta: Record<string, unknown>,
-    plan: {
-      decide: (get: (id: string) => Engram | undefined, all: () => Engram[]) => T
-      hasChanges: (result: T) => boolean
-      stage: (tx: ChangeTx, result: T) => void
-    },
+    plan: PreviewedChangePlan<T>,
     options?: OwnerConfirmedOption,
   ): Promise<{ change: ChangeRecord | null; result: T }> {
     const primary = await this._loadCached(this.paths.engrams)
@@ -751,7 +662,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     }
   },
 
-  reinforcementOf(engram: object): { decision: 'REINFORCE'; existing_id: string; existing_statement: string; swallowed: string } | null {
+  reinforcementOf(engram: object): ReinforcementInfo | null {
     return this._reinforced.get(engram) ?? null
   },
 

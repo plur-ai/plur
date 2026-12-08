@@ -71,86 +71,52 @@ export function metadataOnly(data: Record<string, unknown>): Record<string, unkn
 }
 
 export interface FoldersPolicyMethods {
-  /** Whether this instance ran (and would re-run) cwd store discovery. */
+  /** Whether this instance runs cwd store discovery. */
   autoDiscoveryEnabled(): boolean
 
-  /**
-   * True when `dir` or an ancestor was explicitly trusted (`trustDirectory` / `plur trust`). Adapters must check
-   * this before adopting on-disk config such as a `.plur.yaml` scope/domain. The gate is on the DIRECTORY, not on
-   * whether the scope is local or remote (team stores are the legitimate reason to declare one).
-   */
+  /** True when `dir` or an ancestor was explicitly trusted (`plur trust`). */
   isDirectoryTrusted(dir: string): boolean
 
-  /**
-   * Grant trust to `dir` (`plur trust`). Returns the canonicalized path
-   * recorded. A `nonce` must be one issued for `dir` and `{ trusted: true }`.
-   */
+  /** Grant trust to `dir` (`plur trust`) and return its canonicalized path. */
   trustDirectory(dir: string, options?: { nonce?: string; session?: string }): string
 
-  /**
-   * Revoke trust from `dir` (`plur untrust`). Returns whether an entry was
-   * removed. Needs no nonce: a revocation only removes trust.
-   */
+  /** Revoke trust from `dir` (`plur untrust`); returns whether an entry was removed. */
   untrustDirectory(dir: string): boolean
 
   /** List every directory this user has explicitly trusted. */
   listTrustedDirectories(): string[]
 
-  /**
-   * Find the trusted entry — `dir` itself or a covering ancestor — that
-   * makes `isDirectoryTrusted(dir)` true. `null` when nothing covers it.
-   * See trust.ts's `coveringTrustedAncestor`: this is
-   * what `plur untrust` uses to avoid claiming a directory is untrusted
-   * when an ancestor's grant still covers it.
-   */
+  /** Trusted entry (`dir` or covering ancestor) making `isDirectoryTrusted(dir)` true, or null. */
   coveringTrustedAncestor(dir: string): string | null
 
-  /**
-   * What PLUR does in `dir` according to the folder map, `.plur.yaml` and
-   * project MCP configs. Keyed on this instance's root.
-   */
+  /** Resolve PLUR's policy for `dir` from the folder map, `.plur.yaml`, and project MCP configs. */
   resolveFolderPolicy(dir: string, options?: { home?: string; readOnly?: boolean }): FolderPolicy
 
   gitScopeSources(): GitScopeSource[]
 
   folderDefaultScope(dir: string): { mode: FolderPolicy['mode']; scope: string | null; git: GitScopeOutcome | null }
 
-  /** Cached server status; async only because primary outbox storage is async. */
+  /** Cached server status lines for session start; async because primary outbox storage is async. */
   serverSessionLines(dir: string, admittedPolicy?: FolderPolicy): Promise<string[]>
 
-  /**
-   * Resolve the folder policy for `dir` and bind this instance to it
-   * (`bindFolderPolicy`). Adapters call this with the folder the session runs
-   * in; only `remote-only` changes what the instance does.
-   */
+  /** Resolve `dir`'s folder policy and bind this instance to it (activates remote-only mode when required). */
   bindFolder(dir: string, options?: { home?: string }): FolderPolicy
 
-  /**
-   * Bind this instance to an already-resolved folder policy. A `remote-only`
-   * policy puts the instance in remote-only mode; any other mode clears it, so a long-lived process (the MCP
-   * server) follows the map as it changes.
-   */
+  /** Bind this instance to an already-resolved folder policy (sets or clears remote-only mode). */
   bindFolderPolicy(dir: string, policy: FolderPolicy): void
 
-  /**
-   * Bind to a folder whose decision could not be resolved at all: fail CLOSED
-   * — nothing is read or written until a later bind
-   * succeeds.
-   */
+  /** Bind to an unresolvable folder: fails closed so nothing is read or written until a later bind succeeds. */
   bindFolderUnresolved(dir: string, why: string): void
 
   /** @internal */
   _remoteOnlyError(refusal: RemoteOnlyRefusal, requested?: string, detail?: string): RemoteOnlyWriteError
 
-  /** remote-only: refuse `op` on a row this machine's primary store holds. */
-  /** @internal */
+  /** @internal Remote-only: refuse `op` on a personal row; lookups never answer from personal rows. */
   _remoteOnlyRefuseLocalRow(id: string, op: string, scope?: string): Promise<void>
 
-  /** remote-only: refuse an operation on the personal store as a whole. */
   /** @internal */
   _remoteOnlyRefuseLocalStore(op: string): void
 
-  /** remote-only: the rows an id lookup may answer from — team rows, packs and queued saves; never personal rows. */
   /** @internal */
   _remoteOnlyVisible(): Promise<Engram[]>
 
@@ -163,124 +129,51 @@ export interface FoldersPolicyMethods {
   /** The folder map entries, in file order. */
   listFolders(): FolderEntry[]
 
-  /**
-   * Record a decision for `folder` (`plur folders set`). A shared scope must
-   * name a store configured in config.yaml; a `nonce` (from the ask flow)
-   * must be the one issued for this folder. Throws FolderMapError on refusal.
-   */
+  /** Record a folder decision (`plur folders set`); throws `FolderMapError` on refusal. */
   setFolder(folder: string, change: FolderChange, options?: { nonce?: string; session?: string; home?: string; literal?: boolean; refuseCoveringHome?: boolean }): FolderEntry
 
-  /** Remove the exact entry for `folder` (`plur folders rm`); `nonce` as for setFolder. */
+  /** Remove the exact entry for `folder` (`plur folders rm`). */
   removeFolder(folder: string, options?: { nonce?: string; session?: string }): boolean
 
-  /**
-   * Issue a single-use nonce for the ask flow of `sessionId` that authorises
-   * exactly `answer` on exactly `folder`. The ask flow issues one per
-   * answer it offers; see folders.ts issueFolderNonce.
-   */
+  /** Issue a single-use nonce authorizing `answer` on `folder` for `sessionId`'s ask flow. */
   issueFolderNonce(sessionId: string, folder: string, answer: FolderAnswer, options?: { home?: string; literal?: boolean; bindSession?: boolean }): string
 
   /** Expire every folder nonce of `sessionId` (call at session end). */
   endFolderNonceSession(sessionId: string): void
 
-  /**
-   * The MCP folder question's "not now" (`plur folders set --not-now`):
-   * consume the nonce issued for that answer on `folder`; nothing is written
-   * to the folder map. See folders.ts answerFolderNotNow.
-   */
+  /** Consume a "not now" ask-flow nonce for `folder` without writing to the folder map. */
   notNowFolder(folder: string, options: { nonce: string; session?: string }): void
 
-  /**
-   * Whether discovery is skipped because the PLUR root is a temp folder (a
-   * test-safety guard): the root as given
-   * (not resolved, so a user's symlink is not followed) starts with the OS
-   * temp folder or with `/tmp/`. `PLUR_TEST_DISCOVER_IN_TMP=1` is a TEST-ONLY
-   * switch that turns the skip off, so tests that build their tree under the
-   * system temp folder can exercise real discovery; nothing sets it for users.
-   */
   /** @internal */
   _discoverySkippedForTempRoot(): boolean
 
-  /**
-   * The `.plur/engrams.yaml` stores discovery looks at from `startDir`
-   * upward, with the same bounds as {@link autoDiscoverStores}: never the
-   * home folder or above it, stopping at the repository root (`.git`)
-   * or the filesystem root; never the active store or `~/.plur`; never a
-   * store config.yaml already lists. Read-only.
-   */
   /** @internal */
   _discoveryCandidates(startDir: string): Array<{ dir: string; typed: string | null; candidate: string; key: string }>
 
-  /**
-   * True when the start folder is off by either its path as typed or its real
-   * path: then discovery adopts nothing and lists
-   * nothing, whatever the folders above it say. Through a link into a
-   * repository's sub-folder, the per-candidate spellings cannot see the
-   * alias that the user turned off.
-   */
   /** @internal */
   _startFolderOff(startDir: string): boolean
 
-  /**
-   * Register the project stores of folders with a decision of their own on
-   * the walk from `cwd`. A registration acts for `opts.actor`, else for an
-   * agent: discovery runs for whatever process starts, so under
-   * pinning.agents request/deny it connects nothing unless the owner asks
-   * (0.24 review round 7, part of #1946). A store it may not connect is
-   * logged with the `plur stores add` command that connects it.
-   */
+  /** Register `.plur/engrams.yaml` stores for folders with explicit decisions on the walk from `cwd`. */
   autoDiscoverStores(cwd?: string, opts?: { actor?: PinActor }): Array<{ path: string; scope: string }>
 
-  /**
-   * The project stores {@link autoDiscoverStores} would register from `cwd`
-   * (folders with a decision of their own, store file present, not
-   * registered yet), with the scope each would get. Read-only.
-   */
+  /** Read-only preview of project stores {@link autoDiscoverStores} would register from `cwd`. */
   pendingProjectStores(cwd?: string): Array<{ path: string; scope: string }>
 
-  /** @internal The walk behind autoDiscoverStores and pendingProjectStores. */
+  /** @internal */
   _decidedProjectStores(cwd?: string): Array<{ path: string; scope: string; key: string }>
 
-  /**
-   * Project stores discovery found from `cwd` but did not add because their
-   * folder has no decision of its own: the folder is on
-   * only through a parent, or not decided yet. A folder turned off is not
-   * listed. Read-only; `plur doctor` and `plur stores list` show these with
-   * the command that adds them (`plur folders set <folder> --on`).
-   */
+  /** Project stores discovered from `cwd` whose folder has no own decision (not auto-registered). */
   skippedProjectStores(cwd?: string): Array<{ path: string; folder: string }>
 
-  /**
-   * remote-only: whether a walk over url stores for a BARE id may contact
-   * the store serving `scope` — only the folder's own team store. An explicit
-   * team scope is checked by its caller instead.
-   */
   /** @internal */
   _remoteOnlyWalkAllows(scope: string, requested?: string): boolean
 
-  /**
-   * remote-only: true only when the host positively holds the row the id names
-   * and that row is in a deliverable team scope. Unknown —
-   * a failed probe, or a row the host says it holds but does not hand over —
-   * is false, as is a personal row.
-   */
   /** @internal */
   _remoteRowOwnedByTeam(driver: RemoteStore, serverId: string): Promise<boolean>
 
-  /**
-   * The ONE rule for "a deliverable team scope": a
-   * shared, non-personal, non-local-family scope with a writable url store in
-   * the config. Used by the store guard, the queue hold, learn routing in a
-   * remote-only folder, the flush, and the remote walks while bound.
-   */
   /** @internal */
   _isDeliverableTeamScope(scope: string): boolean
 
-  /**
-   * The write context a remote-only instance accepts for `context`, with the
-   * folder's team scope filled in when none is given. Throws
-   * RemoteOnlyWriteError for anything that would stay on this machine.
-   */
   /** @internal */
   _remoteOnlyContext<T extends LearnContext>(context: T | undefined): T | undefined
 }

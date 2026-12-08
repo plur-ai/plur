@@ -16,87 +16,36 @@ import { applyFeedbackSignal } from '../feedback.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { validateLearnStructuredData } from '../enrich.js'
 export interface LearnDedupMethods {
-  /** Apply a duplicate-write to an existing engram: increment write_count,
-   * append source, persist to the store the engram lives in.
-   * Mutates the engram and (best-effort) writes back. */
   /** @internal */
   _recordDuplicate(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined, statement?: string): Promise<Engram>
 
-  /**
-   * May a cross-scope hit absorb a write INTO `scope`? Not when `scope` is
-   * backed by a writable remote store: the write is then an explicit egress to
-   * a team store, and absorbing it into a local engram of another scope would
-   * mean the team never receives it. The same-scope dedup still applies there.
-   */
-  /** @internal */
+  /** @internal False for writable remote scopes: a team save is never absorbed into another scope's memory. */
   _crossScopeRecurrenceApplies(scope: string): boolean
 
-  /**
-   * A shared-scope save that matched an engram in another scope. The match is
-   * credited as a recurrence (counted, a `validated_by` source, commitment
-   * escalated by the ladder up to `recurrence.max_commitment`) and the team
-   * copy is written anyway. This holds for EVERY match — personal, global, or
-   * another team's engram — so a team save always reaches its own team store.
-   * The user may then hold several engrams with the same text; that is
-   * intended.
-   */
   /** @internal */
   _isTeamValidation(scope: string, _hit: Engram): boolean
 
-  /** The ladder's ceiling, from `recurrence.max_commitment`. */
   /** @internal */
   _maxRecurrenceCommitment(): 'locked' | 'decided'
 
-  /**
-   * One step up the commitment ladder (exploring → leaning → decided →
-   * locked), never past `recurrence.max_commitment`, and never into `locked`
-   * while `lockBlocked` (an unresolved tension).
-   */
-  /** @internal */
+  /** @internal Step up commitment ladder, never past `recurrence.max_commitment` or into `locked` while `lockBlocked`. */
   _stepCommitment(c: Engram['commitment'] | undefined, lockBlocked: boolean): Engram['commitment']
 
-  /**
-   * An engram bound for a remote team store — queued in the
-   * outbox for one, served by one, or in a scope a url store is registered for
-   * — must never be rewritten to `global` by the recurrence ladder. Otherwise
-   * the outbox pushes `scope: global` into the team store.
-   */
   /** @internal */
   _isTeamStoreBound(e: Engram): boolean
 
-  /** A memory in, or on its way to, a team's store under a shared scope. */
   /** @internal */
   _isTeamsMemory(e: Engram): boolean
 
-  /**
-   * Copy-on-promote: `hit` would broaden to global but is bound for a team store (which keeps its content) or has a
-   * global twin. Leave `hit` as is and credit a `global` engram in the LOCAL primary store — the twin, else a new copy.
-   * - A team engram still queued (`_outbox`) also records the recurrence on itself (count and source only).
-   * - The copy has `derived_from: <hit id>`, `promoted_from` on its first source, commitment escalated up to
-   *   `recurrence.max_commitment`, no `_outbox` marker, scope `global` — so it is never pushed.
-   * - Carried: statement, type, domain, tags, rationale, validity window, `knowledge_anchors`, `dual_coding`.
-   *   NOT carried: `pinned` (owner's quota), `relations` (team ids). Uses `learn()`'s id/storage seams (no corpus load).
-   */
   /** @internal */
   _promoteTeamCopy(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined, twin: Engram | null): Promise<Engram>
 
-  /**
-   * An active `global` engram in the primary store with `hit`'s text. Asked
-   * of the store when it has the seam, so this never
-   * loads the corpus there; otherwise found in the corpus in hand.
-   */
   /** @internal */
   _findGlobalTwin(hit: Engram, engrams: Engram[]): Promise<Engram | null>
 
-  /** Record a cross-scope recurrence: append source, increment counters, escalate commitment, broaden scope.
-   * - 1st cross-scope hit: record source + recurrence_count++ only.
-   * - 2nd+: broaden scope to 'global' and escalate commitment one step (leaning → decided → locked; locked stops).
-   * A row still queued for a remote store (`_outbox`) never changes scope. Returns the (possibly broadened) engram.
-   */
   /** @internal */
   _recordCrossScopeRecurrence(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined): Promise<Engram>
 
-  /** Do extensions allow a promotion PLUR makes on its own? A refusal or a hold leaves the memory as it is. */
   /** @internal */
   _mayPromote(pass: WritePass, operation: 'learn' | 'promote', row: Engram): Promise<boolean>
 
@@ -106,28 +55,12 @@ export interface LearnDedupMethods {
   /** @internal */
   _recordLlmFailure(): void
 
-  /**
-   * Record a successful LLM call.
-   *
-   * Deliberately NOT a reset: under concurrent calls a reset would let one
-   * success cancel every failure recorded by calls still in flight, and the
-   * breaker would never trip. Successes only fail to *add* to the window;
-   * failures leave it by aging out.
-   */
   /** @internal */
   _recordLlmSuccess(): void
 
-  /**
-   * True when a write whose statement matches `hit` carries content `hit`
-   * does not hold: a structured body, kind or outcome, or a rationale, that
-   * differs from the hit's (finding 6). Such a write is not absorbed as a
-   * duplicate — that would drop the body — but written as its own engram,
-   * where consolidation can later merge it with the owner's approval.
-   */
   /** @internal */
   _incomingCarriesNewContent(hit: Engram, context: LearnContext | undefined): boolean
 
-  /** May an exact restatement reinforce this engram? */
   /** @internal */
   _reinforceEligible(e: Engram, scope: string): boolean
 }

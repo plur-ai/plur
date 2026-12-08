@@ -30,116 +30,73 @@ import { generateInjectionId, readCoInjections } from '../history.js'
 import type { Requester } from '../serve-rule.js'
 import { resolveScopeTarget } from '../store-resolver.js'
 import { NO_SESSION } from '../session-scopes.js'
+import type { ExtensionCheckResult } from './types.js'
 
 /** How long one extension's `migrate` may take. */
 const MIGRATE_LIMIT_MS = 30_000
 
 export interface ExtensionMethods {
-  /**
-   * The hook runner for an operation in `dir`, loading the configured
-   * extensions the first time one is needed. Null when there are none, and in
-   * a folder where memory is off or undecided, where nothing is loaded. A
-   * change to config.yaml or to the approvals takes effect on the next call.
-   */
   /** @internal */ _extensionHooks(dir?: string): Promise<HookRunner | null>
-
-  /** The extensions to ask and tell about one save, or null when there are none. Taken before the store lock. */
   /** @internal */ _writePass(caller?: WriteCaller): Promise<WritePass | null>
-
-  /**
-   * The extensions around one search or injection, after `beforeServe`, or
-   * null when none takes part. Throws when one refuses the call.
-   */
   /** @internal */ _servePass(operation: ServeOperation, task: string, options: RecallOptions | InjectOptions | undefined, more?: { budget?: number; limit?: number; deadlineAt?: number }): Promise<ServePass | null>
-
-  /**
-   * Run one search with the extensions around it. `search` gets the text,
-   * options and limit to search with; `after` is the bookkeeping for what is
-   * really answered. Adds `injection_id`, and `extensions` when one did something.
-   */
   /** @internal */ _recallThrough<T extends { engrams: Engram[]; ranking?: RankingInfo }>(query: string, options: RecallOptions | undefined, deadlineAt: number | undefined, search: (call: SearchCall<RecallOptions>) => Promise<T>, after: (result: T) => Promise<void>): Promise<T & { injection_id: string; extensions?: ExtensionsResult }>
 
-  /**
-   * The rows of a list or a lookup by id that extensions let an agent see. For
-   * a surface that hands an agent memories it did not search for. A policy
-   * extension that cannot decide withholds them all.
-   */
+  /** Filter rows through extensions for non-search reads (list / lookup by id). */
   withoutWithheld(rows: Engram[]): Promise<Engram[]>
 
-  /**
-   * Local memories matching `query`, for code about to change or remove one.
-   * No extension takes part: an extension cannot hide a memory from its owner
-   * forgetting it.
-   */
+  /** Local lookup for mutators (`forget`, etc.); runs no extension so a memory cannot be hidden from being forgotten. */
   findForChange(query: string, options?: { limit?: number }): Promise<Engram[]>
 
-  /**
-   * Run the jobs extensions declare, once, one after another: all of them, or
-   * one extension's, or one job. PLUR starts none by itself. `scopes` limits
-   * what the jobs may read and save. A job that fails or runs past its limit
-   * is reported and the next one runs; one that is still running from an
-   * earlier start is left alone.
-   */
+  /** Run declared extension jobs sequentially (all, one extension, or one job). */
   runExtensionJobs(options?: { name?: string; job?: string; scopes?: string[]; hints?: Record<string, unknown> }): Promise<ExtensionJobResult[]>
 
-  /** Ask an extension to do one of the operations it declares. Throws when it cannot. */
+  /** Invoke a declared extension operation; throws if unavailable or refused. */
   callExtension(name: string, operation: string, args?: Record<string, unknown>, options?: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string; requester?: Requester }): Promise<unknown>
 
-  /**
-   * Tell extensions a session ended. What they propose is saved as drafts
-   * under their names; a proposal that is refused is reported, not thrown.
-   */
+  /** Notify extensions that a session ended; accepted proposals are saved as drafts. */
   endExtensionSession(event: { summary: string; session_id?: string }): Promise<{ saved: Array<{ extension: string; id: string }>; extensions?: ExtensionsResult }>
 
-  /** The drafts extensions hold for the owner: a save one held, or a memory one saved itself. Oldest first. */
+  /** Drafts held by extensions for owner review, oldest first. */
   heldDrafts(): Promise<HeldDraft[]>
 
-  /**
-   * The owner's yes to a held draft: it becomes an ordinary memory, and one
-   * in a team scope is sent to the team. No extension is asked. Refused
-   * without `ownerConfirmed`, which a surface passes only after the owner
-   * check. A no is an ordinary forget.
-   */
+  /** Release a held draft after owner confirmation (requires `ownerConfirmed: true`). */
   releaseHeldDraft(id: string, options: { ownerConfirmed: boolean }): Promise<{ engram: Engram; delivery?: UploadLocalResult }>
 
-  /** Run the checks extensions declare, for `plur doctor`. Each has 2 seconds; one that fails says so. */
-  extensionChecks(): Promise<Array<{ extension: string; check: string; status: 'ok' | 'warn' | 'fail'; detail?: string }>>
+  /** Run extension diagnostic checks (2s per check) for `plur doctor`. */
+  extensionChecks(): Promise<ExtensionCheckResult[]>
 
-  /** The few words each extension adds to the receipt, one line each. */
+  /** One-line receipt sections contributed by active extensions. */
   extensionReceiptSections(options?: { session_id?: string }): Promise<Record<string, string>>
 
-  /** What running extensions offer: their operations and jobs. */
+  /** Describe active extensions' declared operations and jobs. */
   describeExtensions(): Promise<ExtensionDescription[]>
 
-  /** Run `fn`, a write an extension makes through PLUR: history and the memory carry its name, and a new memory waits for the owner. */
   /** @internal */ _asExtensionWriter<T>(name: string, fn: () => T): T
   /** @internal */ _countExtensionWork(name: string, what: keyof ExtensionActivity, sessionId?: string): void
-  /** @internal Count a held draft a team server accepted. */ _countHeldSent(row: Engram): void
+  /** @internal */ _countHeldSent(row: Engram): void
   /** @internal */ _withoutExtensionSlots<T>(row: T): T
   /** @internal */ _coInjections(since?: string): CoInjection[]
   /** @internal */ _pairwiseSimilarity(rows: Engram[]): Promise<{ mode: 'cosine' | 'lexical'; pairs: MemoryPair[] }>
-  /** The context of a job or an operation. */
   /** @internal */ _workContext(runner: HookRunner, reg: Registered, options: { scopes?: string[]; hints?: Record<string, unknown>; session_id?: string; requester?: Requester }, readOnly?: boolean): WorkContext
-  /** @internal The store a memory belongs to, as extensions see it. */ _storeName(row: Pick<Engram, 'scope'>): string
-  /** @internal The app behind the current call, as it named itself. */ _claimedClient(): { claimedClient?: HookContext['claimedClient'] }
+  /** @internal */ _storeName(row: Pick<Engram, 'scope'>): string
+  /** @internal */ _claimedClient(): { claimedClient?: HookContext['claimedClient'] }
   /** @internal */ _extensionLlm(reg: Registered, prompt: string): Promise<string>
 
-  /** What extensions returned for a save, or undefined. */
+  /** Extension results attached to a saved engram, or undefined. */
   extensionsOf(engram: object): ExtensionsResult | undefined
 
-  /** Wait, at most `maxMs`, for observers still running: for a process about to exit. */
+  /** Wait up to `maxMs` for background extension observers to settle before exit. */
   extensionsSettled(maxMs?: number): Promise<void>
 
-  /** Keep what extensions did for the receipt: counts and a session id, no memory text. Best effort. */
   /** @internal */ _recordExtensionActivity(activity: ReadonlyMap<string, ExtensionActivity>, sessionId?: string): void
 
-  /** Why configured extensions are not running, one plain line each, as of the last load. */
+  /** Plain-language reasons why configured extensions are not running as of the last load. */
   extensionProblems(): string[]
 
-  /** How many memories of the primary store carry this extension's slot. */
+  /** Count primary-store memories carrying this extension's slot. */
   countExtensionSlots(name: string): Promise<number>
 
-  /** Remove this extension's slot from every memory of the primary store; returns how many had one. */
+  /** Remove this extension's slot from primary-store memories; returns how many changed. */
   purgeExtensionSlots(name: string): Promise<number>
 
   /** @internal */ _createHookRunner(extensions: ReadonlyArray<PlurExtension | ExtensionRegistration>): HookRunner | null
@@ -363,9 +320,9 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     })
   },
 
-  async extensionChecks(): Promise<Array<{ extension: string; check: string; status: 'ok' | 'warn' | 'fail'; detail?: string }>> {
+  async extensionChecks(): Promise<ExtensionCheckResult[]> {
     const runner = await this._extensionHooks()
-    const out: Array<{ extension: string; check: string; status: 'ok' | 'warn' | 'fail'; detail?: string }> = []
+    const out: ExtensionCheckResult[] = []
     for (const reg of runner ? await runner.started(this._remoteOnly !== null) : []) {
       for (const check of Array.isArray(reg.extension.checks) ? reg.extension.checks : []) {
         if (!isRecord(check) || typeof check.name !== 'string' || !/^[\w][\w .-]{0,63}$/.test(check.name) || typeof check.run !== 'function') {

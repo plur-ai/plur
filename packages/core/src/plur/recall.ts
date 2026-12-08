@@ -26,274 +26,117 @@ import { emitMissSignal } from '../telemetry-miss-signal.js'
 import type { DegradedReason, RecallOptions } from '../types.js'
 import { compileServe, type Requester, type ServableEngram } from '../serve-rule.js'
 import { GET_BY_IDS_REMOTE_CAP, PUSHDOWN_MAX_ROUNDS, PUSHDOWN_OVERFETCH } from './helpers.js'
+import type { RerankerEvalStatus, RerankerSelfEvalOptions, RerankerSelfEvalResult } from './types.js'
+
+type PostRankOptions = {
+  intent?: { intent: QueryIntent; profile: IntentRoutingProfile }
+  rerank?: RerankOptions
+  ranking?: RankingInfo
+  runRerank?: boolean
+}
+
+type LocalHybridRankingOptions = {
+  rerank?: RerankOptions
+  intent?: { intent: QueryIntent; profile: IntentRoutingProfile }
+  searchOpts?: Parameters<typeof hybridSearchWithMeta>[5]
+  restrict?: Pick<RecallOptions, 'scope' | 'scopes'>
+}
 
 export interface RecallMethods {
-  /**
-   * Search engrams, filter by scope/domain/strength, reactivate accessed.
-   * Supports two modes:
-   *   - 'fast' (default): BM25 keyword search, instant, no API calls
-   *   - 'agentic': LLM-assisted semantic search, higher accuracy, requires llm function
-   */
-  /** Search engrams using fast BM25 keyword matching over the local corpus,
-   *  merged with the live server-authoritative remote leg when a
-   *  configured remote host is implicated by the current project/work.
-   *  `remote: false` (internal callers) or PLUR_REMOTE_RECALL=off keeps it
-   *  fully local. */
+  /** Fast BM25 keyword search over the local corpus, merged with live remote recall when implicated (`remote: false` keeps it local). */
   recall(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<Engram[]>
 
-  /**
-   * {@link recall}, plus what happened on THIS call: the remote leg's
-   * state per host (`remote`), and whether the results are complete. Returns
-   * within the recall deadline (`deadline_ms`, default
-   * {@link DEFAULT_RECALL_DEADLINE_MS}) whatever the server or a store-lock
-   * holder does.
-   */
+  /** {@link recall} plus per-host remote status and completeness metadata, bounded by `deadline_ms`. */
   recallWithMeta(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<KeywordRecallResult>
 
-  /**
-   * Feedback, the first rank adjustment, on a finished ranking of any recall
-   * path, then the cut to `limit`. The ranking past the limit is kept for the
-   * extensions that follow.
-   */
   /** @internal */
   _rankedByFeedback(info: RankingInfo, limit: number): { engrams: Engram[]; ranking: RankingInfo }
 
-  /**
-   * Shared post-ranking pipeline: optional intent routing, optional reranker,
-   * then feedback ordering with scores preserved. Used across hybrid recall,
-   * local hybrid ranking, and primary-store injection pooling.
-   */
   /** @internal */
-  _postRankCandidates(
-    candidates: Engram[],
-    query: string,
-    limit: number,
-    opts: {
-      intent?: { intent: QueryIntent; profile: IntentRoutingProfile }
-      rerank?: RerankOptions
-      ranking?: RankingInfo
-      runRerank?: boolean
-    },
-  ): Promise<{ engrams: Engram[]; ranking: RankingInfo; reranked?: number }>
+  _postRankCandidates(candidates: Engram[], query: string, limit: number, opts: PostRankOptions): Promise<{ engrams: Engram[]; ranking: RankingInfo; reranked?: number }>
 
-  /**
-   * The primary store, when it can also answer queries itself (`role: 'primary'`,
-   * ADR-0005), so a search can be pushed into it. Never returns a `role: 'index'`
-   * adapter: that would bypass the index sync bookkeeping. Returns null for the
-   * default YAML store, which loads and ranks in memory.
-   */
   /** @internal */
   _primaryQueryAdapter(): StorageAdapter | null
 
-  /** The primary query adapter when it also offers `searchVector`, so hybrid recall can take both legs from it. */
   /** @internal */
   _primaryHybridAdapter(): StorageAdapter | null
 
-  /**
-   * Keyword search pushed into a primary query store (`searchBM25`), with
-   * scope, scopes, domain and visibility grants in the query, residual filters
-   * applied here, and secondary-store and pack engrams ranked together with
-   * the store's rows. `preloadedOutsiders` skips re-reading those engrams.
-   */
   /** @internal */
   _primaryKeywordLeg(adapter: StorageAdapter, query: string, limit: number, options?: Omit<RecallOptions, 'mode' | 'llm'>, preloadedOutsiders?: Engram[], onScores?: (scores: Map<string, number>) => void): Promise<Engram[]>
 
-  /**
-   * Hybrid recall answered by a primary query store's own searches (#1787):
-   * the meaning leg from `searchVector`, the keyword leg from `searchBM25`,
-   * fused in core with RRF, then the optional rerank. No read of every memory.
-   * Returns `{ fallback }` when the in-memory path must answer instead: no
-   * query vector, a store search failed, the meaning search found nothing on a
-   * store that cannot report missing vectors, or the store has not
-   * embedded every memory yet (`store_embeddings_incomplete`, which the caller
-   * reports in `degraded_reason`).
-   * `onKeyword` receives the keyword leg's ranking as soon as it is in, so a
-   * meaning search that misses the recall deadline still leaves the keyword
-   * match to answer with (REC-7).
-   * `legsOpts` is for injection (#1913), which ranks with the same searches:
-   * `lexicalQuery` replaces the keyword leg's query (injection decides the
-   * rewrite itself), and `onLegs` receives both legs' rows (the meaning leg
-   * with its clamped cosine) once they are fused.
-   */
   /** @internal */
   _primaryHybridRecall(adapter: StorageAdapter, query: string, limit: number, rerank?: RerankOptions, options?: Omit<RecallOptions, 'mode' | 'llm'>, onFused?: (r: HybridSearchResult) => void, onKeyword?: (engrams: Engram[]) => void, legsOpts?: PrimaryHybridExtra): Promise<{ result: HybridSearchResult } | { fallback: DegradedReason | null }>
 
-  /** Search engrams using local embeddings. Async, no API calls. Routes through PGLite/pgvector when active or a Postgres primary store's vector index, with optional intent routing + cross-encoder rerank. */
+  /** Local semantic search via embeddings (routes through PGLite/pgvector or Postgres primary store when active). */
   recallSemantic(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<Engram[]>
 
-  /** Hybrid search: BM25 + embeddings merged via Reciprocal Rank Fusion. Async, no API calls. Delegates to recallHybridWithMeta so it gets intent/rerank/PGLite routing too. */
+  /** Hybrid BM25 + embeddings search merged via RRF (delegates to {@link recallHybridWithMeta}). */
   recallHybrid(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<Engram[]>
 
-  /**
-   * Hybrid search with diagnostic metadata — returns both the engrams and
-   * whether embeddings actually contributed (mode: "hybrid" vs "hybrid-degraded").
-   * Use this when you want to surface degraded-mode warnings to users.
-   */
+  /** Hybrid search with diagnostic metadata (`mode`: `"hybrid"` vs `"hybrid-degraded"`, remote report, ranking info). */
   recallHybridWithMeta(query: string, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<HybridSearchResult>
 
-  /** Resolve the cross-encoder rerank options for a call. */
   /** @internal */
   _resolveRerankOptions(rerank?: boolean): Promise<RerankOptions | undefined>
 
-  /**
-   * Reranker-enable path advisory: when this store's cached self-eval
-   * says the resolved reranker is net-negative HERE, warn once per instance.
-   * Never disables anything — the loud-once log is the whole intervention.
-   */
   /** @internal */
   _maybeLogRerankerEvalAdvisory(rerankerName: string): Promise<void>
 
-  /**
-   * Run the per-store reranker self-eval gate: sample this store's own
-   * engrams, synthesize probe queries from their statements, and compare the
-   * cross-encoder's ordering against RRF-only. Returns the cached verdict when
-   * fresh (same reranker, within the staleness bound, store size stable)
-   * unless `force` is set. The result is persisted to `.reranker-eval.json`
-   * in the store root and surfaced by plur_doctor + the enable-path advisory.
-   */
-  rerankerSelfEval(options?: {
-    /** Reranker to evaluate. Default: the PLUR_RERANKER-resolved adapter. */
-    reranker?: RerankerName
-    /** Max probes to sample (default 20). */
-    sample?: number
-    /** PRNG seed (default 1337). */
-    seed?: number
-    /** Re-run even when a fresh cached verdict exists. */
-    force?: boolean
-  }): Promise<{ result: RerankerEvalResult; cached: boolean }>
+  /** Run (or return fresh cached) per-store reranker self-eval against RRF-only; persists `.reranker-eval.json`. */
+  rerankerSelfEval(options?: RerankerSelfEvalOptions): Promise<RerankerSelfEvalResult>
 
-  /**
-   * Read this store's cached reranker self-eval verdict without
-   * running anything. Returns null when the store has never been evaluated
-   * for the given (or env-resolved) reranker.
-   */
-  rerankerEvalStatus(rerankerName?: string): Promise<{ result: RerankerEvalResult; stale: boolean } | null>
+  /** Read this store's cached reranker self-eval verdict without running a new evaluation, or null if none. */
+  rerankerEvalStatus(rerankerName?: string): Promise<RerankerEvalStatus | null>
 
-  /** Resolve the query-intent routing profile for a call. undefined = no routing (general). */
   /** @internal */
   _resolveIntentProfile(query: string, intentOverride?: QueryIntent): { intent: QueryIntent; profile: IntentRoutingProfile } | undefined
 
-  /**
-   * PGLite/pgvector hybrid recall. Routes the vector portion through
-   * the persistent pgvector index, intersects hits against the YAML-rooted
-   * `filtered` set (the yaml-as-truth defense — a DB-only row can't surface),
-   * RRF-fuses with BM25, then applies the optional rerank. Falls back to the
-   * JSON-cache hybrid path on cold-start / embedder-unavailable / PGLite error.
-   */
   /** @internal */
   _pgliteHybridRecall(query: string, limit: number, filtered: Engram[], rerank?: RerankOptions, restrict?: Pick<RecallOptions, 'scope' | 'scopes'>, want?: number): Promise<HybridSearchResult>
 
-  /**
-   * A store's meaning search, asked again for a longer page while fewer than
-   * `want` of its hits may be served and the page came back full: rows the
-   * serving rule drops do not use up the limit. At most
-   * {@link PUSHDOWN_MAX_ROUNDS} queries. `want: 0` asks once.
-   */
   /** @internal */
   _permittedVectorHits(search: (limit: number) => Promise<VectorSearchHit[]>, limit: number, want: number, keep: (hits: VectorSearchHit[]) => VectorSearchHit[] | Promise<VectorSearchHit[]>): Promise<VectorSearchHit[]>
 
-  /**
-   * PGLite/pgvector semantic recall. Vector search via pgvector,
-   * intersected with the YAML-rooted `filtered` set. Falls back to the JSON
-   * cache on cold-start / embedder-unavailable / PGLite error.
-   */
   /** @internal */
   _pgliteSemanticRecall(query: string, limit: number, filtered: Engram[], restrict?: Pick<RecallOptions, 'scope' | 'scopes'>): Promise<MeaningHit[]>
 
-  /**
-   * Semantic recall pushed into a primary query store's vector index (mirrors
-   * `recall()`'s BM25 pushdown): scope/scopes/visibilityGrants go INTO the k-NN
-   * query; residual filters run here; secondary-store and pack engrams are
-   * scored in memory and merged by the same clamped cosine metric.
-   * Completeness gate: while ANY active engram lacks an embedding, fall back to
-   * the in-memory path and kick the backfill (stale embeddings do not trip it).
-   */
   /** @internal */
   _primarySemanticRecall(adapter: StorageAdapter, query: string, limit: number, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<MeaningHit[]>
 
-  /** Inspect embedder availability without forcing a load. */
+  /** Inspect embedder availability without forcing a model load. */
   embedderStatus(): EmbedderStatus
 
-  /** Reset cached embedder failure state — next call will retry the model load. */
+  /** Reset cached embedder failure state so the next call retries loading. */
   resetEmbedder(): void
 
-  /**
-   * Inspect reranker runtime state — engaged/failed counters and the
-   * last failure with its classification (corrupt-cache vs unavailable).
-   * Lets doctor/recall surface "reranking requested but not happening".
-   */
+  /** Inspect reranker runtime counters and last failure classification. */
   rerankerStatus(): RerankerRuntimeStatus
 
-  /**
-   * Reset cached reranker state — adapter cache, load-pipeline cache,
-   * and the runtime failure tracker. The next rerank call retries the model
-   * load from scratch (e.g. after purging a corrupt HF cache).
-   */
+  /** Reset cached reranker adapter, pipeline, and failure tracker. */
   resetReranker(): void
 
-  /** Embedding search returning {engram, score}[] with cosine similarity scores. Async, no API calls. `scopes` is the permitted-scope allow-list of {@link RecallOptions}. */
+  /** Local embedding search returning `{ engram, score }[]` with cosine similarity scores. */
   similaritySearch(query: string, options?: { limit?: number; scope?: string; scopes?: string[]; domain?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<SimilarityResult[]>
 
-  /** Get a single engram by ID, regardless of status, unless it is not for whoever is asking ({@link ServingMethods.mayRead}). A forgotten one says so and carries none of its text. Searches primary + all stores. */
+  /** Get one engram by ID across primary and all stores (subject to {@link ServingMethods.mayRead}; forgotten rows omit text). */
   getById(id: string): Promise<Engram | null>
 
-  /**
-   * The stored row an id names, whatever its status, for code that is about to
-   * change it (forget, promote, pin, resolve). Not a way to read a memory: use
-   * {@link getById} for anything shown to a person or an agent.
-   */
+  /** Raw stored row lookup by ID for mutators (forget, promote, pin, resolve); use {@link getById} for display reads. */
   rowForChange(id: string): Promise<Engram | null>
 
-  /**
-   * The pack row an id of the EARLIER pack-id form names (before pack names
-   * not in slug form got a digest: `ENG-X-pack-release-rules` for the pack
-   * `Release Rules`, now `ENG-X-pack-release-rules--<digest>`). Such ids were
-   * handed out in lookups, relations and receipts. Reached only when no loaded
-   * row carries `id` exactly, and only when exactly one pack row answers to it
-   * ({@link matchLegacyPackId}); an id two packs shared names neither.
-   */
   /** @internal */
   _matchLegacyPackId(engrams: Engram[], id: string): Engram | null
 
-  /**
-   * The pack row a pack's OWN id names, for ids handed out before pack rows
-   * got their pack ids (e.g. `ENG-PFR-001`). Reached only when no loaded row
-   * carries `id` exactly, so an id one of my memories holds — active or
-   * forgotten — never leads to a pack row. Only when exactly one pack
-   * row carries it.
-   */
-  /** @internal */
+  /** @internal Fallback lookup for legacy pack original IDs; an ID held by the user's own memory never resolves to a pack row. */
   _matchPackOriginalId(engrams: Engram[], id: string): Engram | null
 
-  /**
-   * The one loaded row an id in the legacy three-letter store form names, or
-   * null. Only a dated server-form id qualifies (a pack id such as
-   * `ENG-PFR-001` is not one), and only when exactly one loaded store row
-   * answers to it: the old prefix was shared by every team store of an org,
-   * so two rows can answer to one old id, and then it names neither.
-   */
   /** @internal */
   _matchOldFormId(engrams: Engram[], id: string): Engram | null
 
-  /**
-   * Get several engrams by ID: primary store by key first, then one full walk
-   * over stores and packs for the rest. Missing ids are absent from the result.
-   * With `remoteCapability`, ids still missing are fetched by id from url stores
-   * that advertise that capability and whose namespace prefix the id carries:
-   * one GET per id, in parallel, at most {@link GET_BY_IDS_REMOTE_CAP} per store.
-   * Without the option nothing is fetched remotely. A forgotten memory is
-   * absent from the result, wherever the row came from; a replaced one too,
-   * unless `include_replaced` asks for it or its replacement cannot be given.
-   */
+  /** Get several engrams by ID (primary first, then stores/packs, plus optional remote fetch with `remoteCapability`). */
   getByIds(ids: string[], options?: { remoteCapability?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]>
 
-  /**
-   * Which of these ids name a memory the serving rule refuses by id: forgotten,
-   * or gone from the store it was in. For text kept beside a memory
-   * (contradictions, history, a profile), which must not outlive it. A
-   * team-server memory that is not in this machine's copy is not counted:
-   * nothing here says it was forgotten.
-   */
+  /** Subset of `ids` whose memory was forgotten or removed from its local store. */
   forgottenAmong(ids: readonly string[]): Promise<Set<string>>
 
   /** @internal */
@@ -302,103 +145,35 @@ export interface RecallMethods {
   /** @internal */
   _fetchRemoteByIds(ids: string[], capability: string): Promise<Engram[]>
 
-  /**
-   * List all active engrams, optionally filtered by scope/domain. No search — returns all matches.
-   * This is what the store holds, so a replaced memory is in it, with its link, unless
-   * `include_replaced` is false; every surface that shows the list to someone passes that.
-   */
+  /** List active engrams, optionally filtered by scope, domain, strength, expiry, or replacement status. */
   list(options?: { scope?: string; scopes?: string[]; domain?: string; min_strength?: number; include_expired?: boolean; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]>
 
-  /**
-   * Resolve once the work the constructor kicked off has finished.
-   *
-   * A constructor cannot await, so one-time migrations start in the background.
-   * With an async store they may still be running, and a caller that depends
-   * on the migration having run (a test, a first read after upgrade) needs
-   * somewhere to wait.
-   *
-   * Cheap and idempotent: it is the same settled promise on every call.
-   */
+  /** Resolve once constructor-initiated background migrations finish (cheap and idempotent). */
   ready(): Promise<void>
 
-  /** Filter engrams by scope/domain/strength (shared by both modes) */
-  /**
-   * What may be served (the serving rule, purpose `search`) and `min_strength`,
-   * applied to rows from any source before the limit. Shared by every search
-   * path, so the pushdown branch cannot disagree with `list()`. A draft stays;
-   * `serveMarks` says what to show beside it. What was replaced is left out
-   * after it, by `_withoutReplaced`, which has to look at other rows.
-   */
   /** @internal */
   _applyResidualFilters(engrams: Engram[], options?: RecallOptions & { include_expired?: boolean }): Engram[]
 
-  /**
-   * Mounted-scope visibility grants: the deduplicated scopes of every
-   * `config.yaml` `stores:` entry (path and url). Mounting a store with your own
-   * token is the consent act (see `makeVisibilityPredicate` in scope-util.ts).
-   * Visibility-only: these MUST NEVER be folded into `options.scopes`, which is
-   * the authorization decision; grants never widen it.
-   */
-  /** @internal */
+  /** @internal Mounted-scope visibility grants; never folded into `options.scopes` authorization allow-list. */
   _grantedScopes(): string[]
 
-  /**
-   * Candidates for the hybrid path, narrowed by the store only when that is
-   * provably equivalent, otherwise the full filtered corpus. Narrows only when
-   * the adapter reports `exhausted` (the rows are everything for that filter),
-   * so ranking is identical to ranking the full corpus. All filters (status,
-   * scope, scopes, visibilityGrants, domain) are passed through; if that parity
-   * ever breaks, this must revert to `_filterEngrams` rather than narrow.
-   */
   /** @internal */
   _hybridCandidates(query: string, options?: RecallOptions & { include_expired?: boolean }): Promise<Engram[]>
 
   /** @internal */
   _filterEngrams(options?: RecallOptions & { include_expired?: boolean }): Promise<Engram[]>
 
-  /**
-   * The post-recall freshness bookkeeping, held to the recall's deadline: a read
-   * must not queue behind a writer. The lock is tried for
-   * {@link RECALL_BOOKKEEPING_LOCK_WAIT_MS}; if not taken, the refresh is skipped
-   * (the next recall does it). Once held, the reply waits for the write only
-   * until the deadline; past that it finishes in the background.
-   */
-  /** @internal */
+  /** @internal Post-recall freshness bookkeeping held to `deadlineAt` so reads never queue behind writers past deadline. */
   _reactivateWithinDeadline(results: Engram[], deadlineAt: number): Promise<void>
 
-  /**
-   * Run a bookkeeping write under the store lock, held to `deadlineAt` — the
-   * same rules as {@link _reactivateWithinDeadline}:
-   * the lock wait is at most {@link RECALL_BOOKKEEPING_LOCK_WAIT_MS} and never
-   * longer than the time left; with no time left the write is skipped; past
-   * the deadline it is abandoned (a lock that comes later is released at once,
-   * and `tooLate()` lets a running write stop before it writes). Without a
-   * deadline it waits for the lock as every writer does.
-   */
   /** @internal */
   _bookkeepingWithinDeadline(deadlineAt: number | undefined, body: (tooLate: () => boolean) => Promise<void>, minRemainingMs?: number): Promise<void>
 
-  /** Reactivate accessed engrams and update co-access associations.
-   *  `lockWaitMs`: give up — skip the refresh — when the store lock is
-   *  not taken within that time. Unset: wait as every writer does. */
   /** @internal */
   _reactivateResults(results: Engram[], opts?: { lockWaitMs?: number; deadlineAt?: number; cancel?: { abandoned: boolean } }): Promise<void>
 
-  /**
-   * Recall's local ranking (the search `recall` runs, and the one unified
-   * injection runs): BM25 over the rewritten query and the
-   * meaning leg fused by RRF (PGLite's vector leg when that index is active),
-   * intent routing, then the reranker when one is given. Writes nothing to
-   * the store. Returns the top `limit`; `searchOpts.onRanking` sees the whole
-   * fused list (YAML path; the PGLite path returns the top `limit` only).
-   */
   /** @internal */
-  _localHybridRanking(query: string, filtered: Engram[], limit: number, opts: {
-      rerank?: RerankOptions
-      intent?: { intent: QueryIntent; profile: IntentRoutingProfile }
-      searchOpts?: Parameters<typeof hybridSearchWithMeta>[5]
-      restrict?: Pick<RecallOptions, 'scope' | 'scopes'>
-    }): Promise<HybridSearchResult>
+  _localHybridRanking(query: string, filtered: Engram[], limit: number, opts: LocalHybridRankingOptions): Promise<HybridSearchResult>
 }
 
 /** Injection's additions to {@link RecallMethods._primaryHybridRecall} (#1913). */
@@ -439,12 +214,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     candidates: Engram[],
     query: string,
     limit: number,
-    opts: {
-      intent?: { intent: QueryIntent; profile: IntentRoutingProfile }
-      rerank?: RerankOptions
-      ranking?: RankingInfo
-      runRerank?: boolean
-    },
+    opts: PostRankOptions,
   ): Promise<{ engrams: Engram[]; ranking: RankingInfo; reranked?: number }> {
     let pool = candidates
     let rerankedCount: number | undefined
@@ -857,16 +627,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     } catch { /* advisory must never break recall */ }
   },
 
-  async rerankerSelfEval(options?: {
-    /** Reranker to evaluate. Default: the PLUR_RERANKER-resolved adapter. */
-    reranker?: RerankerName
-    /** Max probes to sample (default 20). */
-    sample?: number
-    /** PRNG seed (default 1337). */
-    seed?: number
-    /** Re-run even when a fresh cached verdict exists. */
-    force?: boolean
-  }): Promise<{ result: RerankerEvalResult; cached: boolean }> {
+  async rerankerSelfEval(options?: RerankerSelfEvalOptions): Promise<RerankerSelfEvalResult> {
     // remote-only: the evaluation runs the models over the corpus.
     if (this._activeBinding()) throw this._remoteOnlyError('local-store', undefined, 'Evaluating the reranker')
     const name = options?.reranker ?? resolveRerankerName()
@@ -892,7 +653,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     return { result, cached: false }
   },
 
-  async rerankerEvalStatus(rerankerName?: string): Promise<{ result: RerankerEvalResult; stale: boolean } | null> {
+  async rerankerEvalStatus(rerankerName?: string): Promise<RerankerEvalStatus | null> {
     const name = rerankerName ?? resolveRerankerName()
     if (name === 'off') return null
     const cached = loadRerankerEvalCache(this.paths.root)[name]
@@ -1666,12 +1427,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     query: string,
     filtered: Engram[],
     limit: number,
-    opts: {
-      rerank?: RerankOptions
-      intent?: { intent: QueryIntent; profile: IntentRoutingProfile }
-      searchOpts?: Parameters<typeof hybridSearchWithMeta>[5]
-      restrict?: Pick<RecallOptions, 'scope' | 'scopes'>
-    },
+    opts: LocalHybridRankingOptions,
   ): Promise<HybridSearchResult> {
     const { rerank, intent, searchOpts } = opts
     // When intent routing is on we over-fetch from the hybrid call WITHOUT the

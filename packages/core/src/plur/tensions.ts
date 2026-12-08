@@ -11,114 +11,48 @@ import type { TensionRecord, TensionStatus } from '../schemas/tension.js'
 import { withLock } from '../file-lock.js'
 import { categorizeTension, generateTensionId, loadTensions, loadTensionsWithQuarantine, saveTensions, tensionPairKey } from '../tension-store.js'
 import type { TensionPair } from '../tensions.js'
-import { type SecondarySupersede } from './types.js'
-
-/** Stands where the text of a forgotten memory stood. */
+import { type SecondarySupersede, type TensionsConfig } from './types.js'
 
 export interface TensionsMethods {
   /** List persisted tension records, optionally filtered by status. */
   listTensions(filter?: { status?: TensionStatus[] }): TensionRecord[]
 
-  /**
-   * Tension records as they may be shown: a side that was forgotten is named by
-   * id only, and the judge's reason, which can quote it, goes with it. The
-   * record on disk is unchanged. `listTensions` and the mutators return the
-   * stored record; a surface passes it through here before showing it.
-   */
+  /** Redact forgotten memory text from tension records for display (does not modify disk). */
   tensionsForDisplay(records: readonly TensionRecord[]): Promise<TensionRecord[]>
 
-  /**
-   * Canonical pair keys of every recorded tension — the scan exclusion set.
-   * Any recorded pair is excluded from future scans regardless of
-   * status: dismissed/resolved pairs are suppressed, detected/confirmed
-   * pairs are already adjudicated and must not re-pay the LLM judge.
-   */
+  /** Canonical pair keys of every recorded tension (excluded from future scans). */
   suppressedTensionPairKeys(): string[]
 
-  /**
-   * Persist fresh scan detections as tension records. Pairs already
-   * recorded (any status) are returned as-is and counted in existing_count —
-   * a scan can never duplicate or resurrect a record. New records get a
-   * T-YYYY-MMDD-NNN id, a v1 category (categorizeTension), status
-   * 'detected', and emit the `contradiction_detected` history event.
-   */
+  /** Persist fresh scan detections as tension records; never duplicates or resurrects a recorded pair. */
   recordTensions(pairs: TensionPair[]): Promise<{ records: TensionRecord[]; new_count: number; existing_count: number }>
 
-  /** Locked mutation of a single tension record by id. */
   /** @internal */
   _mutateTension(id: string, mutate: (r: TensionRecord) => void): TensionRecord
 
-  /** Mark a detected tension as a real conflict (detected → confirmed). */
+  /** Mark a detected tension as confirmed (`detected` → `confirmed`). */
   confirmTension(id: string): TensionRecord
 
-  /**
-   * Dismiss a tension as a false positive (detected|confirmed → dismissed).
-   * The pair stays in the scan exclusion set, so it is never re-flagged.
-   * Neither memory changes: a draft in the pair (a held-back proposal)
-   * stays a draft — stored and searchable, never injected.
-   */
+  /** Dismiss a tension as a false positive; keeps the pair suppressed so it is never flagged again and leaves both memories unchanged. */
   dismissTension(id: string): TensionRecord
 
-  /**
-   * Resolve a tension by picking the winning engram: the loser is retired
-   * outright (decisive — NOT reference-count-decremented like forget()), the
-   * record becomes status 'resolved' with resolved_by / resolved_at set. A
-   * winner that is a draft (a statement proposed onto a locked memory waits
-   * as a draft) becomes a normal memory with
-   * commitment 'decided', so it is given to the agent from then on.
-   */
+  /** Resolve a tension by picking the winner (unconditionally retires the loser and promotes a winning draft). */
   resolveTension(id: string, winnerId: string, options?: OwnerConfirmedOption): Promise<{ record: TensionRecord; retired_id: string }>
 
-  /**
-   * Unconditional retirement for tension resolution. Unlike forget(), does
-   * NOT decrement write_count — the user explicitly adjudicated this
-   * engram as the losing side, so a multiply-learned loser must still be
-   * retired.
-   */
   /** @internal */
   _retireEngramForResolution(id: string, reason: string): Promise<boolean>
 
-  /**
-   * True when the engram participates in an unresolved (detected|confirmed)
-   * persisted tension. Gates commitment escalation into 'locked':
-   * contradicted knowledge must not lock.
-   */
+  /** True when `engramId` participates in an unresolved (`detected` | `confirmed`) persisted tension. */
   hasUnresolvedTension(engramId: string): boolean
 
-  /**
-   * Injection warnings for persisted tensions (surface, don't adjudicate):
-   * - confirmed tension: warn when EITHER side injects (the user vouched
-   *   for the conflict being real; relying on one side blind is a hazard);
-   * - detected tension: warn only when BOTH sides inject together;
-   * - a side that was forgotten: no warning, there is nothing left to resolve.
-   */
   /** @internal */
   _tensionWarningsFor(injectedIds: string[], bothGiven?: boolean): Promise<string[]>
 
-  /**
-   * Resolved tension-scan defaults from config. Consumers (MCP
-   * plur_tensions, CLI) merge explicit args over these.
-   */
-  getTensionsConfig(): { temporal_domains: string[]; snapshot_pairs: 'skip' | 'floor'; measured_under_pairs: 'skip' | 'floor'; temporal_discount: boolean }
+  /** Resolved tension-scan defaults from config. */
+  getTensionsConfig(): TensionsConfig
 
-  /**
-   * Write the reverse `relations.superseded_by` edge on each supersede target in the
-   * (lock-held) local list; returns changed targets for the caller to persist.
-   */
-  /**
-   * The same edge on targets in a writable SECONDARY store, under its lock, before the
-   * new row is written: a target locked meanwhile makes the new row a draft; one gone
-   * or retired turns the forward edge into a link. Returns an undo for a failed write.
-   */
   /** @internal */
   _landSecondarySupersedes(engram: Engram, targets: SecondarySupersede[]): Promise<() => Promise<void>>
 
-  /**
-   * How a row of THIS primary store is named from inside another store: its id namespaced under a scope derived from this primary's
-   * location. Another store reads it as foreign (no row of its own, and no
-   * configured store, answers to that prefix), so it can never name an
-   * unrelated row there; this install resolves it back in `getById`.
-   */
   /** @internal */
   _primaryQualifiedId(id: string): string
 
@@ -128,10 +62,7 @@ export interface TensionsMethods {
   /** @internal */
   _writeSupersededByEdges(engrams: Engram[], targetIds: string[], newId: string): Engram[]
 
-  /**
-   * Remove all conflict relations from every local engram.
-   * Clears accumulated false positives from older conflict detection.
-   */
+  /** Remove all conflict relations from every local engram. */
   purgeTensions(): Promise<{ purged_count: number; engrams_modified: number; stores_cleaned: number }>
 }
 
@@ -470,7 +401,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     }
   },
 
-  getTensionsConfig(): { temporal_domains: string[]; snapshot_pairs: 'skip' | 'floor'; measured_under_pairs: 'skip' | 'floor'; temporal_discount: boolean } {
+  getTensionsConfig(): TensionsConfig {
     const t = this.config.tensions ?? {}
     return {
       temporal_domains: t.temporal_domains ?? [],
