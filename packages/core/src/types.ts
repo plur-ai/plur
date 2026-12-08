@@ -165,6 +165,13 @@ export interface LearnContext {
    */
   session?: string
   /**
+   * Per-call default scope (e.g. an MCP workspace folder scope) used when no
+   * explicit `scope` is passed and the resolved session has no scope of its
+   * own. Outranks the process-wide slot without writing to `SessionScopeRegistry`.
+   * Never persisted on the engram.
+   */
+  defaultScope?: string | null
+  /**
    * Write-time reinforcement default for this caller. Used only
    * when `learn.reinforce_exact` is absent from config.yaml: the config always
    * decides when it says something. The MCP server passes `true` (one constant,
@@ -402,6 +409,12 @@ export interface RecallOptions {
    * value through both when one `Plur` serves concurrent sessions.
    */
   session?: string
+  /**
+   * Per-call default scope used as the remote dialing context when no explicit
+   * `scope` is passed and the resolved session has no scope of its own.
+   * Outranks the process-wide slot without registering a synthetic session key.
+   */
+  defaultScope?: string | null
 }
 
 /**
@@ -453,6 +466,12 @@ export interface InjectOptions {
    * Omitted: `session_id` sets the dialing context.
    */
   dial_session?: string
+  /**
+   * Per-call default scope used as the remote dialing context when no explicit
+   * `scope` is passed and the resolved session has no scope of its own.
+   * Outranks the process-wide slot without registering a synthetic session key.
+   */
+  defaultScope?: string | null
   /** `start`: this is the first injection of a session, so extensions' `sessionStart` hooks take part. */
   session_event?: 'start'
   /** Which surface asked for this injection. Recorded on the co_injection event. */

@@ -15,6 +15,12 @@ Checked against 0.25.1 structural slim-down (wave 3): still holds. `plur/outbox.
 re-exports `queueRetireRemote`, `stillQueued`, and `stillQueuedFor` from
 `outbox-push.ts` (replacing forwarding wrappers on `Plur`); no write-path branch changed.
 
+Checked against 0.25.1 structural slim-down (wave 7): still holds. `session-scopes.ts`
+adds an optional `defaultScope` parameter to `SessionScopeRegistry.get()` and `own()`
+so folder-scoped callers pass a fallback scope without mutating `this.scopes`; precedence
+remains explicit session scope > `defaultScope` > process default (and `NO_SESSION`
+never falls back to the process default). No modelled write-path branch changed.
+
 Models, branch for branch, the parts of the write path the WritePath cluster
 covers. Each section names the code it mirrors. Payloads (statements, ids,
 content scanners, config) are abstracted: theorems quantify over them.

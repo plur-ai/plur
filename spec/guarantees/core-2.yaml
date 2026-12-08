@@ -1613,6 +1613,14 @@ anchors:
   packages/core/src/device-name.ts#SERVER_REFUSED:
     kind: note
     why: "Mirrors the server's own device-name rule; a fact about the server."
+  packages/core/src/device-sign-in.ts#fetchErrorCode:
+    kind: guarantee
+    rule: "A failed request is described by its system error code only, never by the error message, which could quote server text."
+    none: "no test checks that the message is left out"
+  packages/core/src/device-sign-in.ts#fetchMe:
+    kind: guarantee
+    rule: "Asking the server who a key belongs to never throws, and the reason it gives never contains the key."
+    none: "no test calls the /me check with a failing server and inspects the reason"
   packages/core/src/device-sign-in.ts#normaliseHost:
     kind: guarantee
     rule: "An enterprise host over plain http is refused unless it is a loopback address."

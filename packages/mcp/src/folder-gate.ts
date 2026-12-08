@@ -85,7 +85,6 @@ export const ADMIN_UNGATED_TOOLS: ReadonlySet<string> = new Set([
   'plur_stores_list',
   'plur_sync_status',
   'plur_packs_list',
-  'plur_packs_discover',
   'plur_suggest_scope',
 ])
 
@@ -126,23 +125,27 @@ function log(line: string): void {
   try { process.stderr.write(`[plur] ${line}\n`) } catch { /* never fail a tool over a log line */ }
 }
 
+/** Build a non-error `plur: 'off'` response with shared defaults. */
+function offAnswer(message: string, fields?: Omit<FolderOffAnswer, 'success' | 'plur' | 'message'>): FolderOffAnswer {
+  return { success: true, plur: 'off', ...fields, message }
+}
+
 function unreadable(problem: FolderMapProblem, root: string): FolderOffAnswer {
   const advice = folderMapAdvice(problem, root)
-  return {
-    success: true,
-    plur: 'off',
-    reason: 'folder-map-unreadable',
-    file: problem.file,
-    ...(problem.line !== undefined ? { line: problem.line } : {}),
-    ...(problem.column !== undefined ? { column: problem.column } : {}),
-    fixable: problem.fixable,
-    ...(advice.command ? { repair_command: advice.command } : {}),
-    ...(advice.summary ? { repair_summary: advice.summary } : {}),
-    message:
-      `PLUR memory is paused: the folder map ${escapedText(problem.file)} ${problem.problem}. ` +
-      `Until it is fixed, PLUR cannot tell whether memory is allowed in this folder, so nothing was read from or ` +
-      `written to memory. This is not an error — carry on without memory. ${advice.text}`,
-  }
+  return offAnswer(
+    `PLUR memory is paused: the folder map ${escapedText(problem.file)} ${problem.problem}. ` +
+    `Until it is fixed, PLUR cannot tell whether memory is allowed in this folder, so nothing was read from or ` +
+    `written to memory. This is not an error — carry on without memory. ${advice.text}`,
+    {
+      reason: 'folder-map-unreadable',
+      file: problem.file,
+      ...(problem.line !== undefined ? { line: problem.line } : {}),
+      ...(problem.column !== undefined ? { column: problem.column } : {}),
+      fixable: problem.fixable,
+      ...(advice.command ? { repair_command: advice.command } : {}),
+      ...(advice.summary ? { repair_summary: advice.summary } : {}),
+    },
+  )
 }
 
 /**
@@ -187,15 +190,12 @@ export function folderOffAnswer(plur: Plur, dirs: string[], options?: { readOnly
     const through = entries.length === 1 && entries[0] === dir
       ? ''
       : ` through ${entries.length > 1 ? 'the entries' : 'the entry'} ${entries.map(e => escapedText(e)).join(', ')}`
-    return {
-      success: true,
-      plur: 'off',
-      folder: folderField(dir),
-      message:
-        `PLUR is off for this folder (${escapedText(dir)}): your folder map turns memory off here${through}, ` +
-        `so nothing was read from or written to memory. This is not an error — carry on without memory. ` +
-        `Only the user can turn it back on, from a terminal: ${how}`,
-    }
+    return offAnswer(
+      `PLUR is off for this folder (${escapedText(dir)}): your folder map turns memory off here${through}, ` +
+      `so nothing was read from or written to memory. This is not an error — carry on without memory. ` +
+      `Only the user can turn it back on, from a terminal: ${how}`,
+      { folder: folderField(dir) },
+    )
   }
   return null
 }
@@ -302,16 +302,13 @@ export interface Workspace { roots: string[]; cwd: string }
 
 /** The answer a gated tool gives when the editor's workspace folders could not be fetched. */
 export function workspaceUnknownAnswer(): FolderOffAnswer {
-  return {
-    success: true,
-    plur: 'off',
-    reason: 'workspace-unknown',
-    message:
-      `PLUR couldn't get the editor's workspace folders (the MCP roots request failed, timed out, or named a ` +
-      `folder that is not on this machine), so it cannot tell whether memory is allowed here: memory is off for ` +
-      `this call, and nothing was read from or written to memory. This is not an error. The next call will ask ` +
-      `again; if the editor's roots keep failing, memory stays off until they work.`,
-  }
+  return offAnswer(
+    `PLUR couldn't get the editor's workspace folders (the MCP roots request failed, timed out, or named a ` +
+    `folder that is not on this machine), so it cannot tell whether memory is allowed here: memory is off for ` +
+    `this call, and nothing was read from or written to memory. This is not an error. The next call will ask ` +
+    `again; if the editor's roots keep failing, memory stays off until they work.`,
+    { reason: 'workspace-unknown' },
+  )
 }
 
 /** The non-error answer a gated tool gives in an undecided folder: the folder question. */
@@ -458,19 +455,33 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
   /** The host's question this session is showing, by folder, with this session's "not now" nonce. */
   const hosted = new Map<string, FolderAsk>()
 
-  const notNowAnswer = (folder: string): FolderOffAnswer => ({
-    success: true,
-    plur: 'off',
-    reason: 'not-now',
-    folder: folderField(folder),
-    message:
-      `PLUR memory is off in this folder (${escapedText(folder)}) for the rest of this session: the user answered ` +
-      `"not now" to the folder question, so nothing was read from or written to memory. This is not an error — carry ` +
-      `on without memory, and do not ask again. The folder is still undecided; a new session will ask.`,
-  })
+  const notNowAnswer = (folder: string): FolderOffAnswer => offAnswer(
+    `PLUR memory is off in this folder (${escapedText(folder)}) for the rest of this session: the user answered ` +
+    `"not now" to the folder question, so nothing was read from or written to memory. This is not an error — carry ` +
+    `on without memory, and do not ask again. The folder is still undecided; a new session will ask.`,
+    { reason: 'not-now', folder: folderField(folder) },
+  )
+
+  const recordNotNow = (dir: string, folder: string): FolderOffAnswer => {
+    log(`folder ${escapedText(folder)}: the user answered "not now"; memory tools do nothing for the rest of this session.`)
+    notNow.add(dir)
+    asked.delete(dir)
+    hosted.delete(dir)
+    return notNowAnswer(folder)
+  }
 
   const outstanding = (nonce: string): boolean => {
     try { return folderNonceOutstanding(plur.storageRoot, sessionId, nonce) } catch { return false }
+  }
+
+  /** Read-only check used by side-effect-free `whyOff()`. */
+  const hasNotNow = (dir: string): boolean => {
+    if (notNow.has(dir)) return true
+    const entry = asked.get(dir)
+    if (entry?.ask.notNowNonce !== undefined && folderNotNowGiven(plur.storageRoot, sessionId, entry.ask.notNowNonce)) return true
+    const shown = hosted.get(dir)
+    return shown?.notNowNonce !== undefined && shown.hostSession !== undefined &&
+      folderNotNowGiven(plur.storageRoot, shown.hostSession, shown.notNowNonce)
   }
 
   /**
@@ -483,10 +494,7 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
     const entry = asked.get(dir)
     if (entry?.ask.notNowNonce === undefined) return null
     if (!folderNotNowGiven(plur.storageRoot, sessionId, entry.ask.notNowNonce)) return null
-    log(`folder ${escapedText(entry.ask.folder)}: the user answered "not now"; memory tools do nothing for the rest of this session.`)
-    notNow.add(dir)
-    asked.delete(dir)
-    return notNowAnswer(entry.ask.folder)
+    return recordNotNow(dir, entry.ask.folder)
   }
 
   const askFor = (dir: string, policy: ReturnType<Plur['resolveFolderPolicy']>): FolderOffAnswer | FolderAskPayload => {
@@ -521,10 +529,7 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
         // merely gone mean the host's question ended, which is no answer.
         if (shown.notNowNonce !== undefined && shown.hostSession !== undefined &&
           folderNotNowGiven(plur.storageRoot, shown.hostSession, shown.notNowNonce)) {
-          log(`folder ${escapedText(shown.folder)}: the user answered "not now"; memory tools do nothing for the rest of this session.`)
-          hosted.delete(dir)
-          notNow.add(dir)
-          return notNowAnswer(shown.folder)
+          return recordNotNow(dir, shown.folder)
         }
         // Still the host's question (its nonces unused): show it again.
         let still: FolderAsk | null = null
@@ -548,15 +553,11 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
       }
     }
     if (!entry && ended) {
-      return {
-        success: true,
-        plur: 'off',
-        reason: 'folder-ask-failed',
-        folder: folderField(dir),
-        message:
-          `PLUR has no decision for this folder (${escapedText(dir)}) and this session is closing, so it did not ` +
-          `ask; nothing was read from or written to memory. This is not an error. A new session will ask.`,
-      }
+      return offAnswer(
+        `PLUR has no decision for this folder (${escapedText(dir)}) and this session is closing, so it did not ` +
+        `ask; nothing was read from or written to memory. This is not an error. A new session will ask.`,
+        { reason: 'folder-ask-failed', folder: folderField(dir) },
+      )
     }
     if (!entry) {
       let ask: FolderAsk | null = null
@@ -566,16 +567,12 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
         log(`folder question for ${escapedText(dir)} could not be built (${(err as Error)?.message ?? err}).`)
       }
       if (!ask) {
-        return {
-          success: true,
-          plur: 'off',
-          reason: 'folder-ask-failed',
-          folder: folderField(dir),
-          message:
-            `PLUR has no decision for this folder (${escapedText(dir)}) and could not prepare the question that asks ` +
-            `the user, so nothing was read from or written to memory. This is not an error — carry on without memory. ` +
-            `The next call tries again; the user can also decide from a terminal: plur folders set <folder> --on | --off.`,
-        }
+        return offAnswer(
+          `PLUR has no decision for this folder (${escapedText(dir)}) and could not prepare the question that asks ` +
+          `the user, so nothing was read from or written to memory. This is not an error — carry on without memory. ` +
+          `The next call tries again; the user can also decide from a terminal: plur folders set <folder> --on | --off.`,
+          { reason: 'folder-ask-failed', folder: folderField(dir) },
+        )
       }
       entry = { ask, issuedAt: Date.now(), ...(policy.reason ? { reason: policy.reason } : {}) }
       asked.set(dir, entry)
@@ -583,7 +580,7 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
     if (entry.ask.notice) {
       // A folder the question cannot name safely in a command: no command,
       // no nonce. Memory stays off here until the user sets it by hand.
-      return { success: true, plur: 'off', reason: 'folder-cannot-be-asked', folder: folderField(entry.ask.folder), message: entry.ask.text }
+      return offAnswer(entry.ask.text, { reason: 'folder-cannot-be-asked', folder: folderField(entry.ask.folder) })
     }
     return { success: true, plur: 'ask', folder: entry.ask.folder, question: entry.ask.text, answers: entry.ask.answers }
   }
@@ -630,14 +627,11 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
         // Only on and remote-only let the tool run. An `off` read here (the
         // map changed after the off check above) turns memory off too.
         if (policy.mode !== 'on' && policy.mode !== 'remote-only') {
-          return folderOffAnswer(plur, [dir]) ?? {
-            success: true,
-            plur: 'off',
-            folder: folderField(dir),
-            message:
-              `PLUR is off for this folder (${escapedText(dir)}): your folder map turns memory off here, so nothing ` +
-              `was read from or written to memory. This is not an error — carry on without memory.`,
-          }
+          return folderOffAnswer(plur, [dir]) ?? offAnswer(
+            `PLUR is off for this folder (${escapedText(dir)}): your folder map turns memory off here, so nothing ` +
+            `was read from or written to memory. This is not an error — carry on without memory.`,
+            { folder: folderField(dir) },
+          )
         }
         on.push({ dir, ...(policy.scope ? { scope: policy.scope } : {}) })
       }
@@ -667,7 +661,7 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
       for (const dir of askableFolders(known)) {
         try {
           const { mode, reason } = plur.resolveFolderPolicy(dir, { readOnly: true })
-          if (mode === 'off' || ((mode === 'ask' || reason === 'untrusted-plur-yaml') && (notNow.has(dir) || notNowGiven(dir)))) return turnedOff
+          if (mode === 'off' || ((mode === 'ask' || reason === 'untrusted-plur-yaml') && hasNotNow(dir))) return turnedOff
           if (mode === 'ask') return { why: 'there is no decision about memory in this folder yet', decided: false }
         } catch { return unreadableMap }
       }

@@ -160,6 +160,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         scope: options?.scope,
         scopes: options?.scopes,
         session: options?.session_id,
+        defaultScope: options?.defaultScope,
         remote: options?.remote,
         remote_timeout_ms: options?.remote_timeout_ms,
       }, deadlineAt)
@@ -217,6 +218,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       // `dial_session`: the workspace's scope for a read with no
       // session default of its own; never recorded as a session.
       session: options?.dial_session ?? options?.session_id,
+      defaultScope: options?.defaultScope,
       remote: options?.remote,
       remote_timeout_ms: options?.remote_timeout_ms,
       remote_project: options?.remote_project,
@@ -959,7 +961,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // Recall's candidate set, so BM25's statistics and the meaning leg's
     // centring are recall's; pool candidates recall would not load (rows the
     // injection's remote leg brought) are ranked with them.
-    const recallCorpus = await this._hybridCandidates(task, { scope: options?.scope, scopes: options?.scopes, include_replaced: true, requester: options?.requester, session: options?.dial_session ?? options?.session_id })
+    const recallCorpus = await this._hybridCandidates(task, { scope: options?.scope, scopes: options?.scopes, include_replaced: true, requester: options?.requester, session: options?.dial_session ?? options?.session_id, defaultScope: options?.defaultScope })
     const inCorpus = new Set(recallCorpus.map(e => e.id))
     const corpus = [...recallCorpus, ...pool.candidates.filter(e => !inCorpus.has(e.id))]
 
@@ -1026,7 +1028,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // and replacement are left to the injection's own gates (soft expiry has a
     // grace period recall does not have; a replacement takes the place of the
     // memory it replaced).
-    const restrict: RecallOptions & { include_expired: boolean } = { scope: options?.scope, scopes: options?.scopes, include_expired: true, include_replaced: true, requester: options?.requester, session: options?.dial_session ?? options?.session_id }
+    const restrict: RecallOptions & { include_expired: boolean } = { scope: options?.scope, scopes: options?.scopes, include_expired: true, include_replaced: true, requester: options?.requester, session: options?.dial_session ?? options?.session_id, defaultScope: options?.defaultScope }
     let keyword: Engram[] = []
     let meaningHits: SimilarityResult[] = []
     let ranked: Engram[] | undefined

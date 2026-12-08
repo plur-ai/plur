@@ -3,13 +3,18 @@ import PlurSpec.Adapters
 /-!
 # McpTools — session resolution, scope refusals and call serialisation
 
-Models of packages/mcp/src/tools.ts (`_cleanExpiredSessions`,
+Models of `packages/mcp/src/tools/session-state.ts` (`_cleanExpiredSessions`,
 `_implicitSessionId`, `_knownSession`, `_writeSession`, `_resolveWriteSession`,
-`_resolveScopeSession`,
-the plur_session_scope and plur_episode_to_engram handlers) and
-packages/mcp/src/server.ts (`acquireCall` / `callTail`). Each section follows
+`_resolveScopeSession`), `tools/session-scope.ts` (`plur_session_scope`),
+`tools/episodes-meta.ts` (`plur_episode_to_engram`), and
+`packages/mcp/src/server.ts` (`acquireCall` / `callTail`). Each section follows
 the code branch for branch, proves the property, shows the good case is
 reachable and keeps a counterexample for the broken variant.
+
+Checked against 0.25.1 structural slim-down (wave 7): still holds. `tools.ts` was
+split into focused `tools/*.ts` modules and `Sess.folder sc` is now passed directly
+to core as `{ session: NO_SESSION, defaultScope: sc }` without writing synthetic
+keys into `SessionScopeRegistry`, preserving every theorem below.
 
 Builds on Adapters §1–§2 (registry, pending-eviction sweep) instead of
 re-proving them: §2 here links the eight-hour TTL to `Adapters.sweep`.
@@ -42,8 +47,9 @@ def implicit (now : Nat) (tel : List Rec) : Option String :=
   | [r] => some r.id
   | _ => none
 
-/-- What a write hands core as `session`. `folder sc` is the registry key
-`FOLDER_SCOPE_SESSION_PREFIX + sc`, registered with `sc` just before. -/
+/-- What a write hands core as session target. `folder sc` models
+`{ session: NO_SESSION, defaultScope: sc }`, resolving to `some sc` without
+mutating `SessionScopeRegistry`. -/
 inductive Sess | noSession | key (s : String) | folder (sc : String) | undef
 deriving DecidableEq
 

@@ -88,7 +88,12 @@ export function stripPlurNestedHooks<S, E extends NestedHookEntry<S>>(
   for (const [event, entries] of Object.entries(hooksMap ?? {})) {
     const kept: E[] = []
     for (const entry of entries ?? []) {
-      const specs = (entry?.hooks ?? []).filter(s => !isOwnSpec(s))
+      const raw = entry?.hooks
+      if (!Array.isArray(raw) || !raw.some(isOwnSpec)) {
+        kept.push(entry)
+        continue
+      }
+      const specs = raw.filter(s => !isOwnSpec(s))
       if (specs.length > 0) kept.push({ ...entry, hooks: specs })
     }
     if (kept.length > 0) out[event] = kept

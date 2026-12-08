@@ -146,6 +146,10 @@ models:
       - packages/mcp/src/folder-gate.ts
       - packages/mcp/src/server.ts
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/session-state.ts
+      - packages/mcp/src/tools/session-start.ts
+      - packages/mcp/src/tools/learn.ts
+      - packages/mcp/src/tools/recall.ts
       - packages/gateway/src/llm.ts
   - model: PlurSpec/ServerDiagnostics.lean
     covers:
@@ -187,6 +191,9 @@ models:
       - packages/cli/src/commands/init/run.ts
       - packages/cli/src/lib/hook-runs.ts
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/doctor.ts
+      - packages/mcp/src/tools/diagnostics.ts
+      - packages/mcp/src/tools/session-start.ts
       - packages/gateway/src/claude-hooks.ts
       - packages/gateway/src/hook-command.ts
       - packages/gateway/src/llm.ts
@@ -258,6 +265,10 @@ models:
       - packages/cli/src/plur.ts
       - packages/dsh/src/workspace-scope.ts
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/session-state.ts
+      - packages/mcp/src/tools/session-start.ts
+      - packages/mcp/src/tools/session-end.ts
+      - packages/mcp/src/tools/learn.ts
       - packages/cli/src/commands/init.ts
       - packages/cli/src/commands/init/templates.ts
       - packages/cli/src/commands/init/shims.ts
@@ -371,6 +382,12 @@ models:
   - model: PlurSpec/R2Integrations.lean
     covers:
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/admin.ts
+      - packages/mcp/src/tools/learn.ts
+      - packages/mcp/src/tools/recall.ts
+      - packages/mcp/src/tools/mutate.ts
+      - packages/mcp/src/tools/episodes-meta.ts
+      - packages/mcp/src/tools/sync-stores.ts
       - packages/hermes/plur_hermes/bridge.py
       - packages/claw/src/setup.ts
       - packages/claw/src/context-engine.ts
@@ -521,6 +538,10 @@ models:
       - packages/core/src/plur/types.ts
       - packages/cli/src/commands/learn.ts
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/learn.ts
+      - packages/mcp/src/tools/session-state.ts
+      - packages/mcp/src/tools/session-start.ts
+      - packages/mcp/src/tools/session-end.ts
       - packages/gateway/src/llm.ts
   - model: PlurSpec/Provenance.lean
     covers:
@@ -553,6 +574,9 @@ models:
       - packages/core/src/plur/tensions.ts
       - packages/core/src/plur/types.ts
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/diagnostics.ts
+      - packages/mcp/src/tools/session-end.ts
+      - packages/mcp/src/tools/packs.ts
       - packages/core/src/sync.ts
       - packages/core/src/file-lock.ts
       - packages/core/src/atomic-write.ts
@@ -606,4 +630,7 @@ models:
   - model: PlurSpec/McpTools.lean
     covers:
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/session-state.ts
+      - packages/mcp/src/tools/session-scope.ts
+      - packages/mcp/src/tools/episodes-meta.ts
       - packages/mcp/src/server.ts

@@ -116,7 +116,7 @@ export interface RecallMethods {
   resetReranker(): void
 
   /** Local embedding search returning `{ engram, score }[]` with cosine similarity scores. */
-  similaritySearch(query: string, options?: { limit?: number; scope?: string; scopes?: string[]; domain?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<SimilarityResult[]>
+  similaritySearch(query: string, options?: { limit?: number; scope?: string; scopes?: string[]; domain?: string; include_replaced?: boolean; requester?: Requester; session?: string; defaultScope?: string | null }): Promise<SimilarityResult[]>
 
   /** Get one engram by ID across primary and all stores (subject to {@link ServingMethods.mayRead}; forgotten rows omit text). */
   getById(id: string): Promise<Engram | null>
@@ -134,7 +134,7 @@ export interface RecallMethods {
   _matchOldFormId(engrams: Engram[], id: string): Engram | null
 
   /** Get several engrams by ID (primary first, then stores/packs, plus optional remote fetch with `remoteCapability`). */
-  getByIds(ids: string[], options?: { remoteCapability?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]>
+  getByIds(ids: string[], options?: { remoteCapability?: string; include_replaced?: boolean; requester?: Requester; session?: string; defaultScope?: string | null }): Promise<Engram[]>
 
   /** Subset of `ids` whose memory was forgotten or removed from its local store. */
   forgottenAmong(ids: readonly string[]): Promise<Set<string>>
@@ -925,7 +925,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     this._reranker = null
   },
 
-  async similaritySearch(query: string, options?: { limit?: number; scope?: string; scopes?: string[]; domain?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<SimilarityResult[]> {
+  async similaritySearch(query: string, options?: { limit?: number; scope?: string; scopes?: string[]; domain?: string; include_replaced?: boolean; requester?: Requester; session?: string; defaultScope?: string | null }): Promise<SimilarityResult[]> {
     // remote-only: no embedder, so no similarity scores.
     if (this._activeBinding()) return []
     const scores = new Map<string, number>()
@@ -998,8 +998,8 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     return matches.length === 1 ? matches[0] : null
   },
 
-  async getByIds(ids: string[], options?: { remoteCapability?: string; include_replaced?: boolean; requester?: Requester; session?: string }): Promise<Engram[]> {
-    const read = { include_replaced: options?.include_replaced, include_expired: true, requester: options?.requester, session: options?.session }
+  async getByIds(ids: string[], options?: { remoteCapability?: string; include_replaced?: boolean; requester?: Requester; session?: string; defaultScope?: string | null }): Promise<Engram[]> {
+    const read = { include_replaced: options?.include_replaced, include_expired: true, requester: options?.requester, session: options?.session, defaultScope: options?.defaultScope }
     const decide = compileServe(this._serveRequest('get', read))
     return await this._withoutReplaced((await this._rowsByIds(ids, options)).filter(e => decide(e as ServableEngram).serve), read)
   },

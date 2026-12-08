@@ -651,6 +651,15 @@ anchors:
       - >-
         packages/core/test/formal-apply-core-no-session.test.ts::learn(): an unscoped write with NO_SESSION ignores the
         process-default slot
+  packages/core/src/session-scopes.ts#SessionScopeRegistry.get:
+    kind: guarantee
+    rule: >-
+      Effective session scope precedence is always explicit active session scope > caller defaultScope > process-wide
+      default, and NO_SESSION never falls back to the process-wide default.
+    tests:
+      - >-
+        packages/mcp/test/folder-scope-no-session-leak.test.ts::preserves precedence: explicit scope > active session
+        scope > defaultScope > process default
   packages/core/src/session-scopes.ts#SessionScopeRegistry.own:
     kind: guarantee
     rule: a session's own registration never falls back to the process default

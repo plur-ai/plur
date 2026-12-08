@@ -30,10 +30,10 @@ import type {
 
 export interface RemoteResultsMethods {
   /** @internal Scope-relevant remote recall hosts; never widens a matched host to unrelated scopes. */
-  _remoteRecallHosts(options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; remote_project?: RemoteProjectConfig }): RemoteRecallHost[]
+  _remoteRecallHosts(options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote_project?: RemoteProjectConfig }): RemoteRecallHost[]
 
   /** @internal Start remote recall leg (returns null when opted out or no host implicated; never rejects). */
-  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null
+  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null
 
   /** @internal */
   _filterRemoteRows(rows: Engram[], options?: RecallOptions & { include_expired?: boolean }): Engram[]
@@ -73,7 +73,7 @@ export interface RemoteResultsMethods {
 }
 
 export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
-  _remoteRecallHosts(options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; remote_project?: RemoteProjectConfig }): RemoteRecallHost[] {
+  _remoteRecallHosts(options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote_project?: RemoteProjectConfig }): RemoteRecallHost[] {
     // Pick up out-of-process config edits before reading tokens: a rotated
     // credential must reach the very next dial, not the next restart, even
     // when the store count is unchanged.
@@ -121,7 +121,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     // `dial` or a project remote says. The user's own stores for exactly that
     // `user:` scope are asked: personalExact, and others marked for every call.
     const personalCall = options?.scope !== undefined && !isSharedScope(options.scope)
-    const dialScope = options?.scope ?? this._sessionScopes.get(options?.session) ?? undefined
+    const dialScope = options?.scope ?? this._sessionScopes.get(options?.session, options?.defaultScope) ?? undefined
     const contextOrgs = new Set((options?.scope !== undefined ? [options.scope] : options?.context_scopes ?? [dialScope]).map(scopeOrg).filter(Boolean))
     // A personal `user:` scope names its own store: a recall scoped to
     // `user:acme:me` dials the ONE store entry whose scope matches it (case
@@ -131,7 +131,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     // session inherits: that default is another caller's choice. Without this,
     // `recall` with a personal scope would never read back what `learn` wrote
     // to the personal remote store.
-    const personalScope = options?.scope ?? this._sessionScopes.own(options?.session) ?? undefined
+    const personalScope = options?.scope ?? this._sessionScopes.own(options?.session, options?.defaultScope) ?? undefined
     // Selected over EVERY configured store, exactly as a write selects
     // (`_canonicalPersonalScope`); a selected path-backed or `dial: never`
     // store means no personal dial — never a fall-through to a case twin.
@@ -204,11 +204,11 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     return hosts
   },
 
-  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null {
+  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null {
     if (options?.remote === false) return null
     // An origin-derived local/unknown default is a privacy boundary even for
     // always-dial stores. Explicit call/session scopes remain deliberate choices.
-    if (!this._remoteOnly && options?.scope == null && !options?.context_scopes?.length && this._sessionScopes.get(options?.session) == null) {
+    if (!this._remoteOnly && options?.scope == null && !options?.context_scopes?.length && this._sessionScopes.get(options?.session, options?.defaultScope) == null) {
       const scope = this._gitFolderScope()
       if (scope === 'local') return null
       if (scope) options = { ...options, scope }

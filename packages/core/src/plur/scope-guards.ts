@@ -332,7 +332,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     // The session scope is resolved for THIS call's session (`context.session`),
     // not read off a shared field, so one session's `setSessionScope` cannot
     // decide another session's write. See `session-scopes.ts`.
-    const sessionScope = this._sessionScopes.get(context?.session) ?? this._gitFolderScope()
+    const sessionScope = this._sessionScopes.get(context?.session, context?.defaultScope) ?? this._gitFolderScope()
     let routed: { scope: string; confidence: number; reason: string } | null = null
     let refusedShared: { scope: string; confidence: number; reason: string } | null = null
     let scope: string

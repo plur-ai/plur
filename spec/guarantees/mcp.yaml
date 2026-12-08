@@ -248,7 +248,7 @@ anchors:
     kind: guarantee
     rule: Recording a telemetry event never throws, and does nothing on an opted-out install.
     none: no mcp test covers recordTelemetry
-  packages/mcp/src/tools.ts#_pendingScopeEvictions:
+  packages/mcp/src/tools/session-state.ts#_pendingScopeEvictions:
     kind: guarantee
     rule: An expired session's scope registration is cleared by the next sweep and never leaks for the life of the process.
     lean:
@@ -258,7 +258,7 @@ anchors:
       - >-
         packages/mcp/test/formal-adapters-session.test.ts::an id-only TTL sweep does not leak the expired session's
         scope registration
-  packages/mcp/src/tools.ts#_resolveScopeSession:
+  packages/mcp/src/tools/session-state.ts#_resolveScopeSession:
     kind: guarantee
     rule: >-
       With several sessions open and no session id, a session-scope change is refused rather than landing in a slot that
@@ -273,7 +273,7 @@ anchors:
     lean:
       - PlurSpec/McpTools.lean:ambiguous_change_refused
       - PlurSpec/McpTools.lean:accepted_set_targets_session
-  packages/mcp/src/tools.ts#_resolveWriteSession:
+  packages/mcp/src/tools/session-state.ts#_resolveWriteSession:
     kind: guarantee
     rule: >-
       An id-less write or injection with not exactly one session open takes no session default, never the last-started
@@ -297,7 +297,7 @@ anchors:
       - >-
         packages/mcp/test/formal-apply-surface-session.test.ts::two sessions open, id-less inject: core receives
         NO_SESSION
-  packages/mcp/src/tools.ts#_warnedUntrustedConfigs:
+  packages/mcp/src/tools/session-state.ts#_warnedUntrustedConfigs:
     kind: guarantee
     rule: >-
       A .plur.yaml scope or domain is adopted only from a directory the user trusted; the check fails closed and an
@@ -311,7 +311,7 @@ anchors:
       - >-
         packages/mcp/test/formal-apply-surface-trust.test.ts::untrusted: an unscoped plur_learn neither takes the repo
         scope nor its domain
-  packages/mcp/src/tools.ts#_writeSession:
+  packages/mcp/src/tools/session-state.ts#_writeSession:
     kind: guarantee
     rule: >-
       An unscoped write with no resolvable session never takes the process-wide default; it uses the scope every
@@ -326,14 +326,14 @@ anchors:
       - "packages/mcp/test/formal-apply-surface-session.test.ts::no session open: the process slot is not used either"
       - >-
         packages/mcp/test/formal-mcp-tools-session.test.ts::an explicit session id stops resolving once its 8 hours are up, without waiting for a later sweep
-  packages/mcp/src/tools.ts#{ warnings }:
+  packages/mcp/src/tools/mutate.ts#{ warnings }:
     kind: guarantee
     rule: >-
       An explicit forget fully retires the memory, however many times it was saved, and an ambiguous unqualified id is
       refused.
     promises:
       - FGT-2
-  packages/mcp/src/tools.ts#admission:
+  packages/mcp/src/tools/learn.ts#admission:
     kind: guarantee
     rule: >-
       plur_learn and plur_session_end ask the write gate before anything is written: a suggestion the gate refuses is
@@ -342,30 +342,30 @@ anchors:
     tests:
       - "packages/mcp/test/write-gate-warnings.test.ts::runs the gate before anything is written: repairs are warnings, a refused suggestion fails with the real cause"
       - "packages/mcp/test/write-gate-warnings.test.ts::a statement that is only repeated markup fails with the real cause"
-  packages/mcp/src/tools.ts#gateWarnings:
+  packages/mcp/src/tools/learn.ts#gateWarnings:
     kind: guarantee
     rule: >-
       plur_learn_batch reports the write gate's repairs per item under warnings; an item the gate refuses is a per-item
       failure with the real cause, and the rest of the batch is still written.
     tests:
       - "packages/mcp/test/write-gate-warnings.test.ts::plur_learn_batch: repairs are warnings per item; a refused item is a failure with the real cause, the rest are written"
-  packages/mcp/src/tools.ts#anchor:
+  packages/mcp/src/tools/session-end.ts#anchor:
     kind: guarantee
     rule: >-
       A failed Swarm upload at session end is reported but never fatal: the session still ends and the manifest stays
       local.
     none: no test makes the session-end upload fail
-  packages/mcp/src/tools.ts#background:
+  packages/mcp/src/tools/session-start.ts#background:
     kind: guarantee
     rule: Session start never probes a company server's scopes inline; that discovery runs in the background.
     tests:
       - packages/mcp/test/background-discovery.test.ts::startup and session_start return while /me is still hanging
-  packages/mcp/src/tools.ts#before:
+  packages/mcp/src/tools/sync-stores.ts#before:
     kind: guarantee
     rule: The outbox is read before any flush, so a flush reports what it attempted, not only what is left.
     tests:
       - packages/mcp/test/outbox-tool.test.ts::flush:true reports what it attempted, not just what is left
-  packages/mcp/src/tools.ts#buildAdminDispatchTool.handler:
+  packages/mcp/src/tools/admin.ts#buildAdminDispatchTool.handler:
     kind: guarantee
     rule: >-
       The general plur_admin gateway never runs a destructive tool; those are callable only directly, with their own
@@ -377,11 +377,11 @@ anchors:
       - packages/mcp/test/tool-profile.test.ts::plur_admin REFUSES to dispatch destructive tools
     promises:
       - TOOL-4
-  packages/mcp/src/tools.ts#checkpoint_hash:
+  packages/mcp/src/tools/session-end.ts#checkpoint_hash:
     kind: guarantee
     rule: Writing the session-end checkpoint is best-effort and never fails the session end.
     none: no test makes the checkpoint write fail
-  packages/mcp/src/tools.ts#clearCtx:
+  packages/mcp/src/tools/session-scope.ts#clearCtx:
     kind: guarantee
     rule: >-
       Clearing a session scope through the server with no session record restores nothing: never another session's scope
@@ -392,11 +392,11 @@ anchors:
       - >-
         packages/mcp/test/formal-mcp-tools-session.test.ts::through the server, clearing the scope of a session this
         server did not start restores nothing
-  packages/mcp/src/tools.ts#composeHints:
+  packages/mcp/src/tools/shared-helpers.ts#composeHints:
     kind: guarantee
     rule: Composition hints are reported after the write and never block it.
     none: the composeHints test checks the hint text, not that the write is unaffected
-  packages/mcp/src/tools.ts#context:
+  packages/mcp/src/tools/learn.ts#context.session:
     kind: guarantee
     rule: >-
       A write takes its default scope from the explicitly named session, else from the lone open session; the session
@@ -404,19 +404,19 @@ anchors:
     lean:
       - PlurSpec/Adapters.lean:entry_points_use_named_session
       - PlurSpec/Adapters.lean:lone_session_default
-  packages/mcp/src/tools.ts#context.attribution:
+  packages/mcp/src/tools/learn.ts#context.attribution:
     kind: guarantee
     rule: Attribution and claim class are passed through as the caller gave them; an agent or claim class is never invented.
     none: no test checks that missing attribution stays missing
-  packages/mcp/src/tools.ts#context.domain:
+  packages/mcp/src/tools/learn.ts#context.domain:
     kind: guarantee
     rule: An explicit domain argument always wins over the project config's domain.
     none: no test sets both a domain argument and a project domain
-  packages/mcp/src/tools.ts#covering:
+  packages/mcp/src/tools/mutate.ts#covering:
     kind: guarantee
     rule: When a pin is refused for lack of room, the suggested unpins always free enough room.
     none: no test checks the suggested unpins cover the deficit
-  packages/mcp/src/tools.ts#REMOVED_TOOLS:
+  packages/mcp/src/tools/admin.ts#REMOVED_TOOLS:
     kind: guarantee
     rule: >-
       A call to a tool that was removed, directly or through plur_admin, is answered with the removal and exactly
@@ -427,13 +427,13 @@ anchors:
         call instead
     promises:
       - TOOL-1
-  packages/mcp/src/tools.ts#removedToolAnswer:
+  packages/mcp/src/tools/admin.ts#removedToolAnswer:
     kind: guarantee
     rule: >-
       Only a name that was really removed gets the removal answer; a name that merely matches a built-in object
       property (such as constructor) does not.
     none: no test calls a built-in property name; the removal answer itself is tested through plur_admin
-  packages/mcp/src/tools.ts#CURSOR_CORE_TOOL_NAMES:
+  packages/mcp/src/tools/admin.ts#CURSOR_CORE_TOOL_NAMES:
     kind: guarantee
     rule: >-
       Every tool that retires, deletes or overwrites memory is a direct tool in every profile and is kept out of the
@@ -450,7 +450,7 @@ anchors:
         destructiveHint:false
     promises:
       - TOOL-4
-  packages/mcp/src/tools.ts#declared:
+  packages/mcp/src/tools/session-state.ts#declared:
     kind: guarantee
     rule: >-
       Values from an untrusted .plur.yaml are grammar-checked, quoted and escaped, never copied as free text into the
@@ -459,11 +459,11 @@ anchors:
       - >-
         packages/mcp/test/formal-apply-surface-trust.test.ts::untrusted: hostile scope and domain text never reaches the
         warning or the guide
-  packages/mcp/src/tools.ts#dedup:
+  packages/mcp/src/tools/learn.ts#dedup:
     kind: guarantee
     rule: The near-duplicate report runs after the write and never blocks or alters it.
     none: no test checks that a failing near-duplicate report leaves the write intact
-  packages/mcp/src/tools.ts#describeActionInventory:
+  packages/mcp/src/tools/admin.ts#describeActionInventory:
     kind: guarantee
     rule: >-
       plur_admin's action list is generated from the dispatcher, never hand-maintained, and is shortened to family
@@ -472,26 +472,26 @@ anchors:
       - >-
         packages/mcp/test/admin-gateway.test.ts::enumerates every dispatchable action — add or remove a tool and this
         regenerates
-  packages/mcp/src/tools.ts#describeRefusedRoute:
+  packages/mcp/src/tools/shared-helpers.ts#describeRefusedRoute:
     kind: guarantee
     rule: "A refused auto-route says which kind of scope was refused: a shared scope or a remote personal scope."
     tests:
       - >-
         packages/mcp/test/formal-r2-integrations-session.test.ts::plur_suggest_scope names it a remote personal scope,
         not a shared one
-  packages/mcp/src/tools.ts#describeToolSurface:
+  packages/mcp/src/tools/admin.ts#describeToolSurface:
     kind: guarantee
     rule: The reported tool surface is exactly what tools/list exposes for the active profile.
     tests:
       - packages/mcp/test/tool-surface.test.ts::reports exactly what tools/list exposes — not an approximation
-  packages/mcp/src/tools.ts#endSession:
+  packages/mcp/src/tools/session-end.ts#endSession:
     kind: guarantee
     rule: >-
       At session end, one suggestion that cannot be learned does not abort the rest; the failed ones are named in the
       result.
     tests:
       - packages/mcp/test/session-provenance.test.ts::stores the others, names the failure, and keeps the episode
-  packages/mcp/src/tools.ts#engram.session:
+  packages/mcp/src/tools/episodes-meta.ts#engram.session:
     kind: guarantee
     rule: A memory made from an episode takes the same session default as every other write, never the process-wide slot.
     lean:
@@ -510,10 +510,7 @@ anchors:
       - >-
         packages/mcp/test/formal-mcp-tools-session.test.ts::episode to engram, two sessions open, named session: takes
         the named session's default
-  packages/mcp/src/tools.ts#fetchLimit:
-    kind: note
-    why: Explains why one extra result is fetched before truncation.
-  packages/mcp/src/tools.ts#folderCtx:
+  packages/mcp/src/tools/session-start.ts#folderCtx:
     kind: guarantee
     rule: >-
       Through the server the workspace resolver decides the session scope: the client cannot supply it, and the server
@@ -522,53 +519,62 @@ anchors:
       - >-
         packages/mcp/test/folder-scope-stdio.test.ts::M1: disagreeing personal scopes, a trusted team .plur.yaml above
         them: no team, with or without plur_session_start
-  packages/mcp/src/tools.ts#folderOnCommand:
+  packages/mcp/src/tools/session-state.ts#folderOnCommand:
     kind: guarantee
     rule: The command to turn memory back on names a non-default store with --path, so it changes the map this server reads.
     tests:
       - "packages/mcp/test/shell-callers.test.ts::trustCommand and folderOnCommand are the module's lines"
-  packages/mcp/src/tools.ts#FolderScopeContext:
+  packages/mcp/src/tools/types.ts#FolderScopeContext:
     kind: guarantee
     rule: Cached server status is for the policy the gate admitted, never derived from the process folder.
     none: no test checks the status source
-  packages/mcp/src/tools.ts#getAllToolDefinitions.annotations:
+  packages/mcp/src/tools/learn.ts#learnTools.annotations:
     kind: guarantee
-    rule: >-
-      A batch save never overwrites or deletes an existing memory; moving a memory always leaves a copy and is not
-      destructive; a tension scan is not idempotent.
+    rule: A batch save never overwrites or deletes an existing memory.
     lean:
       - PlurSpec/R2Integrations.lean:fixed_removal_gated
-      - PlurSpec/R2Integrations.lean:rescope_move_dispatched
     tests:
       - >-
         packages/mcp/test/tool4-batch-never-overwrites-report-failure-gated.test.ts::plur_learn_batch with the checker
         answering
-      - packages/mcp/test/formal-r2-integrations-annotations.test.ts::plur_tensions scan persists new detections
     promises:
       - TOOL-4
       - LRN-8
-  packages/mcp/src/tools.ts#getAllToolDefinitions.delivery:
+  packages/mcp/src/tools/mutate.ts#mutateTools.annotations:
+    kind: guarantee
+    rule: Moving a memory always leaves a copy and is not destructive; a tension scan is not idempotent.
+    lean:
+      - PlurSpec/R2Integrations.lean:rescope_move_dispatched
+    tests:
+      - packages/mcp/test/formal-r2-integrations-annotations.test.ts::plur_tensions scan persists new detections
+    promises:
+      - TOOL-4
+  packages/mcp/src/tools/shared-helpers.ts#deliveryFields:
     kind: guarantee
     rule: Every completed save reply carries where it went.
     promises:
       - EFI-2
-  packages/mcp/src/tools.ts#getAllToolDefinitions.handler:
+  packages/mcp/src/tools/diagnostics.ts#diagnosticsTools.handler:
     kind: guarantee
-    rule: >-
-      An unknown export format is refused rather than answered with prose, and a session-scope change with several
-      sessions open is refused rather than landing in the process slot.
+    rule: An unknown provenance export format is refused rather than answered with prose.
     tests:
       - packages/mcp/test/provenance-tool.test.ts::refuses a format it does not know, instead of quietly returning prose
+  packages/mcp/src/tools/session-scope.ts#sessionScopeTools.handler:
+    kind: guarantee
+    rule: A session-scope change with several sessions open is refused rather than landing in the process slot.
+    tests:
       - packages/mcp/test/session-scope-tool.test.ts::ambiguous writes refuse
       - >-
         packages/mcp/test/formal-mcp-tools-session.test.ts::a session-scope set or clear with two sessions open and no
         id is refused, and changes nothing
     lean:
       - PlurSpec/McpTools.lean:ambiguous_change_refused
-  packages/mcp/src/tools.ts#getAllToolDefinitions.integrity_status:
-    kind: note
-    why: Explains why the three-way integrity status is passed alongside the boolean.
-  packages/mcp/src/tools.ts#getAllToolDefinitions.results:
+  packages/mcp/src/tools/sync-stores.ts#syncStoreTools.handler:
+    kind: guarantee
+    rule: plur_sync never adds a git remote; adding a remote is a terminal step for the owner.
+    tests:
+      - packages/mcp/test/sync-remote-refused.test.ts
+  packages/mcp/src/tools/learn.ts#learnTools.results:
     kind: guarantee
     rule: "Batch learning never overwrites: a checker's update or merge becomes a new linked memory, and the result says so."
     tests:
@@ -577,14 +583,11 @@ anchors:
         answering
     promises:
       - LRN-8
-  packages/mcp/src/tools.ts#getAllToolDefinitions.skipped:
+  packages/mcp/src/tools/mutate.ts#mutateTools.skipped:
     kind: guarantee
     rule: Pairs a tension scan skips by policy are reported, never dropped silently.
     none: no test checks the skipped field
-  packages/mcp/src/tools.ts#isFreshInstall:
-    kind: note
-    why: Defines a fresh install; no rule.
-  packages/mcp/src/tools.ts#kwMeta.session:
+  packages/mcp/src/tools/recall.ts#readTarget:
     kind: guarantee
     rule: >-
       An id-less recall with not exactly one session open passes no session, never the process slot the last-started
@@ -595,52 +598,49 @@ anchors:
       - >-
         packages/mcp/test/formal-r2-integrations-session.test.ts::two sessions open, id-less recall (keyword and
         hybrid): core receives NO_SESSION
-  packages/mcp/src/tools.ts#matches:
+  packages/mcp/src/tools/mutate.ts#matches:
     kind: guarantee
     rule: Forget-by-search looks only at local memories and never sends the search phrase to remote hosts.
     none: no test checks forget-by-search makes no remote request
-  packages/mcp/src/tools.ts#message:
+  packages/mcp/src/tools/packs.ts#message:
     kind: guarantee
     rule: >-
       An export without a licence is refused with the question to put to the user, and the agent never picks a licence
       itself.
     tests:
       - packages/mcp/test/provenance-tool.test.ts::returns a structured refusal with the question to put to the user
-  packages/mcp/src/tools.ts#outbox_needs:
+  packages/mcp/src/tools/session-start.ts#outbox_needs:
     kind: guarantee
     rule: Reading the outbox summary at session start is best-effort and never fails session start.
     none: no test makes the outbox summary throw
-  packages/mcp/src/tools.ts#projectConfig:
-    kind: note
-    why: Describes core's project-config discovery (stops at .git, ignores a home .plur.yaml); the rule lives in core.
-  packages/mcp/src/tools.ts#recallHandler:
+  packages/mcp/src/tools/recall.ts#recallHandler:
     kind: guarantee
     rule: Recording what a recall returned never changes or holds up the reply.
     tests:
       - packages/mcp/test/session-end-anchor-audit.test.ts::a held history lock does not hold up the recall reply
-  packages/mcp/src/tools.ts#recallHandlerInner:
+  packages/mcp/src/tools/recall.ts#recallHandlerInner:
     kind: guarantee
     rule: >-
       When reranking is configured but did not engage on a non-empty result, the response says so instead of labelling
       the results reranked.
     none: no test checks the not-engaged report
-  packages/mcp/src/tools.ts#receiptSummary:
+  packages/mcp/src/tools/diagnostics.ts#receiptSummary:
     kind: guarantee
     rule: The receipt summary frames the activation rate as coverage, never as an effectiveness score.
     tests:
       - packages/mcp/test/receipt-tool.test.ts::handler returns a natural-language summary alongside the counted fields
-  packages/mcp/src/tools.ts#redraft:
+  packages/mcp/src/tools/learn.ts#redraft:
     kind: guarantee
     rule: A same-day redraft is reported, never blocked.
     none: no test covers the redraft notice
-  packages/mcp/src/tools.ts#refuseLocalFileInRemoteOnly:
+  packages/mcp/src/tools/shared-helpers.ts#refuseLocalFileInRemoteOnly:
     kind: guarantee
     rule: In a remote-only folder, a tool that reads or writes this machine's store files directly is refused.
     tests:
       - >-
         packages/mcp/test/folder-remote-only.test.ts::plur_history without an id and plur_profile return nothing
         personal in a remote-only folder
-  packages/mcp/src/tools.ts#refuseModelInRemoteOnly:
+  packages/mcp/src/tools/shared-helpers.ts#refuseModelInRemoteOnly:
     kind: guarantee
     rule: >-
       In a remote-only folder, a tool that would send memories to a caller-named model is refused before any memory is
@@ -649,35 +649,35 @@ anchors:
       - >-
         packages/mcp/test/folder-remote-only.test.ts::plur_tensions scan, plur_extract_meta, plur_validate_meta and
         plur_report_failure with a model are refused, nothing sent
-  packages/mcp/src/tools.ts#requestedScope:
+  packages/mcp/src/tools/sync-stores.ts#requestedScope:
     kind: guarantee
     rule: Registering a store that already exists is reported as already registered, never as newly added.
     tests:
       - packages/mcp/test/tools.test.ts::reports status:already_registered on an exact url+scope repeat
-  packages/mcp/src/tools.ts#response.id:
+  packages/mcp/src/tools/shared-helpers.ts#formatRecallItem.id:
     kind: guarantee
     rule: A team memory's id keeps its store prefix, so it never collides with a local memory minted the same day.
     tests:
       - packages/mcp/test/team-id-prefix-unique.test.ts::save gives the two same-day engrams different ids
-  packages/mcp/src/tools.ts#retiredNow:
+  packages/mcp/src/tools/episodes-meta.ts#retiredNow:
     kind: guarantee
     rule: When validation retires a meta-engram, the response says so.
     none: no test checks the retired notice in the response
-  packages/mcp/src/tools.ts#routed:
+  packages/mcp/src/tools/learn.ts#routed:
     kind: guarantee
     rule: >-
       Each batch item says where it was saved, including a route into a store the caller did not name or a refused
       shared route.
     promises:
       - EFI-2
-  packages/mcp/src/tools.ts#server_discovery:
+  packages/mcp/src/tools/session-start.ts#server_discovery:
     kind: guarantee
     rule: A refused key or failed company-server check is said in the session guide, never reported as ok.
     tests:
       - >-
         packages/mcp/test/background-discovery.test.ts::a refused key is reported in the discovery field and the guide,
         never as ok
-  packages/mcp/src/tools.ts#session:
+  packages/mcp/src/tools/session-state.ts#session:
     kind: guarantee
     rule: A session id this process never registered supplies no default scope.
     lean:
@@ -689,7 +689,7 @@ anchors:
       - >-
         packages/mcp/test/formal-mcp-tools-session.test.ts::without the server, a session id never started or registered
         supplies no default (not the last-started session's)
-  packages/mcp/src/tools.ts#SESSION_TTL_MS:
+  packages/mcp/src/tools/session-state.ts#SESSION_TTL_MS:
     kind: guarantee
     rule: A session that is never ended expires after eight hours, so per-session state cannot grow without bound.
     tests:
@@ -706,26 +706,26 @@ anchors:
       - PlurSpec/McpTools.lean:open_within_ttl
       - PlurSpec/McpTools.lean:explicit_expired_no_default
       - PlurSpec/McpTools.lean:implicit_unexpired
-  packages/mcp/src/tools.ts#SessionTelemetry:
+  packages/mcp/src/tools/types.ts#SessionTelemetry:
     kind: guarantee
     rule: Session injection telemetry is removed at session end and bounded by the session expiry otherwise.
     tests:
       - packages/mcp/test/session.test.ts::session telemetry is cleared after session_end — no cross-session bleed
-  packages/mcp/src/tools.ts#summary:
+  packages/mcp/src/tools/sync-stores.ts#summary:
     kind: note
     why: Explains why outbox entries are counted by state.
-  packages/mcp/src/tools.ts#temporalEcho:
+  packages/mcp/src/tools/learn.ts#temporalEcho:
     kind: guarantee
     rule: >-
       An expiry date extracted from the statement is always echoed back with a confirmation note, never applied
       silently.
     tests:
       - packages/mcp/test/tools.test.ts::echoes an auto-extracted expiry date with a confirmation note
-  packages/mcp/src/tools.ts#truncatedByCount:
+  packages/mcp/src/tools/recall.ts#truncatedByCount:
     kind: guarantee
     rule: The recall truncation telemetry event carries a query hash, scope, domain and time, never the query text.
     none: no test inspects the truncation telemetry event
-  packages/mcp/src/tools.ts#unsent:
+  packages/mcp/src/tools/session-end.ts#unsent:
     kind: guarantee
     rule: >-
       Session end states the true number of team memories still unsent, and reports an unreadable queue rather than
@@ -739,7 +739,7 @@ anchors:
         clean
     promises:
       - TOOL-3
-  packages/mcp/src/tools.ts#pinPolicy:
+  packages/mcp/src/tools/learn.ts#pinPolicy:
     kind: guarantee
     rule: "Overhaul D2: a pin this caller may not make is refused (deny) or"
     tests:

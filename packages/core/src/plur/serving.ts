@@ -17,7 +17,7 @@ import { loadTensions } from '../tension-store.js'
 import type { InjectOptions, RecallOptions } from '../types.js'
 
 /** The options of a read that the serving rule looks at. */
-export type ServingOptions = Pick<RecallOptions, 'scope' | 'scopes' | 'include_replaced' | 'requester' | 'session'> & { include_expired?: boolean }
+export type ServingOptions = Pick<RecallOptions, 'scope' | 'scopes' | 'include_replaced' | 'requester' | 'session' | 'defaultScope'> & { include_expired?: boolean }
 
 const AGENT_SCOPE = /^agent:[^:/]+/i
 const agentScope = (name: string): string => /^agent:/i.test(name) ? name : `agent:${name}`
@@ -143,7 +143,7 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
     const named = options?.requester
     const identity = named && (named.principal || named.roles || !named.agent) ? undefined : this._configuredIdentity()
     const asked = stated?.agent ?? this._defaultRequester?.agent
-      ?? AGENT_SCOPE.exec(options?.scope ?? '')?.[0] ?? AGENT_SCOPE.exec(this._sessionScopes.get(options?.session) ?? '')?.[0]
+      ?? AGENT_SCOPE.exec(options?.scope ?? '')?.[0] ?? AGENT_SCOPE.exec(this._sessionScopes.get(options?.session, options?.defaultScope) ?? '')?.[0]
     if (!stated && !identity && !asked) return undefined
     const principal = stated?.principal ?? identity
     const ownScopes = [...(stated?.ownScopes ?? []), ...this._knownOwnScopes({ principal, ownScopes: stated?.ownScopes })]
@@ -212,7 +212,7 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
   },
 
   _loadContext(rows: readonly Engram[], options?: InjectOptions): LoadContext {
-    const request = this._serveRequest('automatic', { scope: options?.scope, requester: options?.requester, session: options?.dial_session ?? options?.session_id })
+    const request = this._serveRequest('automatic', { scope: options?.scope, requester: options?.requester, session: options?.dial_session ?? options?.session_id, defaultScope: options?.defaultScope })
     const ownScopes = this._knownOwnScopes(request.requester)
     if (this._decidedTensions().length === 0) return { request, ownScopes }
     const byId = new Map(rows.map(e => [e.id, e]))

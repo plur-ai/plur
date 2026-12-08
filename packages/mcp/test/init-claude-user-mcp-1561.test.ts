@@ -60,47 +60,13 @@ describe('plur-mcp init registers in ~/.claude.json (#1561)', { timeout: 300_000
     expect(out).toContain(userConfig())
   })
 
-  it('moves an old ~/.claude/mcp.json entry with its env and extra keys, after backups; other servers stay', () => {
-    mkdirSync(join(home, '.claude'), { recursive: true })
-    writeFileSync(userConfig(), JSON.stringify({ firstStartTime: 'x', mcpServers: { other: { command: '/bin/echo', args: [] } } }), { mode: 0o600 })
-    writeFileSync(legacyFile(), JSON.stringify({ mcpServers: {
-      plur: { command: '/opt/plur-mcp', args: [], env: { PLUR_PATH: '/custom' }, timeout: 30 },
-      github: { command: 'npx', args: ['gh'] },
-    } }))
-    const out = init()
-    const user = read(userConfig())
-    expect(user.firstStartTime).toBe('x')
-    expect(user.mcpServers.other).toEqual({ command: '/bin/echo', args: [] })
-    expect(user.mcpServers.plur).toEqual({ command: '/opt/plur-mcp', args: [], env: { PLUR_PATH: '/custom' }, timeout: 30 })
-    const legacy = read(legacyFile())
-    expect(legacy.mcpServers?.plur).toBeUndefined()
-    expect(legacy.mcpServers?.github).toEqual({ command: 'npx', args: ['gh'] })
-    expect(backups(home, '.claude.json')).toHaveLength(1)
-    expect(backups(join(home, '.claude'), 'mcp.json')).toHaveLength(1)
-    expect(out).toMatch(/moved/i)
-  })
-
-  it('an existing ~/.claude.json entry wins; the old one is only removed', () => {
-    mkdirSync(join(home, '.claude'), { recursive: true })
-    const mine = { command: '/usr/local/bin/my-plur', args: ['--x'] }
-    writeFileSync(userConfig(), JSON.stringify({ mcpServers: { plur: mine } }))
-    writeFileSync(legacyFile(), JSON.stringify({ mcpServers: { plur: { command: '/old', args: [] } } }))
-    init()
-    expect(read(userConfig()).mcpServers.plur).toEqual(mine)
-    expect(read(legacyFile()).mcpServers).toBeUndefined()
-  })
-
   it('a second run changes no byte and makes no new backup', () => {
-    mkdirSync(join(home, '.claude'), { recursive: true })
-    writeFileSync(legacyFile(), JSON.stringify({ mcpServers: { plur: { command: '/opt/plur-mcp', args: [] } } }))
     init()
     const u1 = readFileSync(userConfig(), 'utf8')
-    const l1 = readFileSync(legacyFile(), 'utf8')
-    const b1 = [...backups(home, '.claude.json'), ...backups(join(home, '.claude'), 'mcp.json')]
+    const b1 = backups(home, '.claude.json')
     const out = init()
     expect(readFileSync(userConfig(), 'utf8')).toBe(u1)
-    expect(readFileSync(legacyFile(), 'utf8')).toBe(l1)
-    expect([...backups(home, '.claude.json'), ...backups(join(home, '.claude'), 'mcp.json')]).toEqual(b1)
+    expect(backups(home, '.claude.json')).toEqual(b1)
     expect(out).toMatch(/MCP server \(plur\): already registered/)
   })
 

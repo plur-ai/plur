@@ -379,9 +379,9 @@ export { decodeJwtExpiry, decodeJwtPayload, type JwtExpiry } from './jwt.js'
 export { containsToken, redactToken, redactTokenDeep, tokenForms } from './redact-token.js'
 // Device sign-in (RFC 8628), shared by `plur login` and `plur-mcp desktop` (#1979).
 export {
-  normaliseHost, readJson, requestDeviceCode, pollForToken, startDeviceSignIn, finishDeviceSignIn, deviceSignIn, openUrl, urlOpener,
+  normaliseHost, readJson, fetchMe, personalScopeOf, requestDeviceCode, pollForToken, startDeviceSignIn, finishDeviceSignIn, deviceSignIn, openUrl, urlOpener,
   DEVICE_CLIENT_ID, DEVICE_KEY_RE,
-  type FetchFn, type SleepFn, type DeviceCodeResponse, type TokenResponse, type DeviceSignInOptions, type DeviceSignInResult, type DeviceSignInStart,
+  type FetchFn, type SleepFn, type MeAnswer, type DeviceCodeResponse, type TokenResponse, type DeviceSignInOptions, type DeviceSignInResult, type DeviceSignInStart,
 } from './device-sign-in.js'
 export { deviceName, isWslRelease, DEVICE_NAME_MAX } from './device-name.js'
 export { normalizeEndpointUrl } from './store/remote-store.js'

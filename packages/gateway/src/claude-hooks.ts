@@ -42,6 +42,14 @@ export function asHookLaunch(launch: HookLaunch | string): HookLaunch {
   return (sub, ...extra) => ({ command: [launch, sub, ...extra].join(' ') })
 }
 
+/** Builds one Claude Code hook entry carrying a single command hook. */
+function hookCmd(mk: HookLaunch, sub: string, extra: string[], timeout: number, matcher?: string): HookEntry {
+  return {
+    ...(matcher !== undefined ? { matcher } : {}),
+    hooks: [{ type: 'command', ...mk(sub, ...extra), timeout }],
+  }
+}
+
 // ── Hook map builders ───────────────────────────────────────────────────────
 // Parameterized by command prefix so the same definitions work with both
 // the local shim (default) and npx fallback.
@@ -54,55 +62,32 @@ export function buildEnforcementHooks(launch: HookLaunch | string): Record<strin
   const mk = asHookLaunch(launch)
   return {
     SessionStart: [
-      {
-        hooks: [
-          { type: 'command', ...mk('hook-session-remind'), timeout: 3 },
-        ],
-      },
+      hookCmd(mk, 'hook-session-remind', [], 3),
       // `claude --resume` keeps the session id, and SessionEnd below deletes
       // its folder-question nonces: forget that the session was asked, so the
       // resumed session asks again with a fresh nonce. Kept in the same map as
       // SessionEnd so the pair is always installed together.
-      {
-        matcher: 'resume',
-        hooks: [
-          { type: 'command', ...mk('hook-session-resume'), timeout: 3 },
-        ],
-      },
+      hookCmd(mk, 'hook-session-resume', [], 3, 'resume'),
     ],
 
     // Auto-close the memory lifecycle when the session ends. Captures a
     // closing episode and cleans up the checkpoint even if the agent forgot
     // to call plur_session_end.
     SessionEnd: [
-      {
-        hooks: [
-          { type: 'command', ...mk('hook-session-end'), timeout: 5 },
-        ],
-      },
+      hookCmd(mk, 'hook-session-end', [], 5),
     ],
 
     PreToolUse: [
       // Session guard — blocks all tools until plur_session_start is called.
       // Must be first so it runs before any other PreToolUse hook.
-      {
-        matcher: '*',
-        hooks: [
-          { type: 'command', ...mk('hook-session-guard'), timeout: 3 },
-        ],
-      },
+      hookCmd(mk, 'hook-session-guard', [], 3, '*'),
     ],
 
     PostToolUse: [
-      // Session sentinel — creates marker file after plur_session_start succeeds
-      {
-        // Same rule as the guard's exemption (any `mcp__<server>__plur_session_start`),
-        // so a plugin-named server still marks the session started.
-        matcher: 'mcp__.*__plur_session_start',
-        hooks: [
-          { type: 'command', ...mk('hook-session-mark'), timeout: 3 },
-        ],
-      },
+      // Session sentinel — creates marker file after plur_session_start succeeds.
+      // Same rule as the guard's exemption (any `mcp__<server>__plur_session_start`),
+      // so a plugin-named server still marks the session started.
+      hookCmd(mk, 'hook-session-mark', [], 3, 'mcp__.*__plur_session_start'),
     ],
   }
 }
@@ -122,11 +107,7 @@ export function buildInjectionHooks(launch: HookLaunch | string): Record<string,
     // deadline, then BM25; a self-watchdog). Re-running init rewrites any
     // `async: true` entries, since every plur hook is stripped and re-added.
     UserPromptSubmit: [
-      {
-        hooks: [
-          { type: 'command', ...mk('hook-inject'), timeout: CLAUDE_INJECT_TIMEOUT_S },
-        ],
-      },
+      hookCmd(mk, 'hook-inject', [], CLAUDE_INJECT_TIMEOUT_S),
     ],
 
     // Re-inject after context compaction so engrams survive long conversations.
@@ -134,12 +115,7 @@ export function buildInjectionHooks(launch: HookLaunch | string): Record<string,
     // carry context; PostCompact cannot. Re-running init strips any
     // PostCompact entry with the rest of the plur hooks.
     SessionStart: [
-      {
-        matcher: 'compact',
-        hooks: [
-          { type: 'command', ...mk('hook-inject', '--rehydrate'), timeout: CLAUDE_INJECT_TIMEOUT_S },
-        ],
-      },
+      hookCmd(mk, 'hook-inject', ['--rehydrate'], CLAUDE_INJECT_TIMEOUT_S, 'compact'),
     ],
 
     // Event injections run the same pipeline as the first prompt — hybrid on
@@ -148,74 +124,34 @@ export function buildInjectionHooks(launch: HookLaunch | string): Record<string,
     // made before this keeps working; `plur doctor` names it.
     PreToolUse: [
       // Full injection when entering plan mode — planning needs broad context
-      {
-        matcher: 'EnterPlanMode',
-        hooks: [
-          { type: 'command', ...mk('hook-inject', '--event', 'plan_mode'), timeout: CLAUDE_INJECT_TIMEOUT_S },
-        ],
-      },
+      hookCmd(mk, 'hook-inject', ['--event', 'plan_mode'], CLAUDE_INJECT_TIMEOUT_S, 'EnterPlanMode'),
       // Domain-specific engrams when a skill is invoked
-      {
-        matcher: 'Skill',
-        hooks: [
-          { type: 'command', ...mk('hook-inject', '--event', 'skill'), timeout: CLAUDE_INJECT_TIMEOUT_S },
-        ],
-      },
+      hookCmd(mk, 'hook-inject', ['--event', 'skill'], CLAUDE_INJECT_TIMEOUT_S, 'Skill'),
       // Agent-scoped engrams when spawning an agent
-      {
-        matcher: 'Agent',
-        hooks: [
-          { type: 'command', ...mk('hook-inject', '--event', 'agent'), timeout: CLAUDE_INJECT_TIMEOUT_S },
-        ],
-      },
+      hookCmd(mk, 'hook-inject', ['--event', 'agent'], CLAUDE_INJECT_TIMEOUT_S, 'Agent'),
       // Observation capture — log tool calls for offline pattern extraction
-      {
-        matcher: 'Bash|Edit|Write|Agent',
-        hooks: [
-          { type: 'command', ...mk('hook-observe'), timeout: 3 },
-        ],
-      },
+      hookCmd(mk, 'hook-observe', [], 3, 'Bash|Edit|Write|Agent'),
     ],
 
     PostToolUse: [
-      {
-        matcher: 'Bash|Edit|Write|Agent',
-        hooks: [
-          { type: 'command', ...mk('hook-observe', '--post'), timeout: 3 },
-        ],
-      },
+      hookCmd(mk, 'hook-observe', ['--post'], 3, 'Bash|Edit|Write|Agent'),
     ],
 
     // Inject agent-scoped engrams into subagent context
     SubagentStart: [
-      {
-        matcher: '.*',
-        hooks: [
-          { type: 'command', ...mk('hook-inject', '--event', 'subagent'), timeout: CLAUDE_INJECT_TIMEOUT_S },
-        ],
-      },
+      hookCmd(mk, 'hook-inject', ['--event', 'subagent'], CLAUDE_INJECT_TIMEOUT_S, '.*'),
     ],
 
     // Learning reflection — nudge the LLM to call plur_learn after responses
     // where it discovered or learned something. Fires after a correction, preference or
     // decision in the user's last message, plus every 10th Stop as a fallback.
     Stop: [
-      {
-        matcher: '*',
-        hooks: [
-          { type: 'command', ...mk('hook-learn-check'), timeout: 2 },
-        ],
-      },
+      hookCmd(mk, 'hook-learn-check', [], 2, '*'),
       // Auto-rate injected engrams from the reply. Synchronous on purpose: an
       // async Stop hook is killed when the session exits and never rates the
       // last (in headless mode, the only) reply. It skips without opening the
       // store when nothing was injected, and is bounded well inside 10s.
-      {
-        matcher: '*',
-        hooks: [
-          { type: 'command', ...mk('hook-auto-rate', 'claude'), timeout: 10 },
-        ],
-      },
+      hookCmd(mk, 'hook-auto-rate', ['claude'], 10, '*'),
     ],
   }
 }

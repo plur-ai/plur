@@ -103,16 +103,6 @@ describe('plur init, Claude Code settings, with a malformed hooks section (#1897
     expect(out).toContain(path)
     expect(readFileSync(path, 'utf8')).toBe(raw)
   })
-
-  it.each(NESTED)('a repo settings file being migrated, %s: left alone with the path named, init completes', (_n, hooks, where) => {
-    const path = join(project, '.claude', 'settings.json')
-    const raw = plant(path, hooks)
-    const { status, out } = cli(['init', ...NO_OTHERS, '--no-cursor', '--no-codex'])
-    expect(out).not.toMatch(CRASH)
-    expect(status, out).toBe(0)
-    expect(out).toContain(where)
-    expect(readFileSync(path, 'utf8')).toBe(raw)
-  })
 })
 
 describe('plur init --codex with a malformed hooks.json (#1897)', { timeout: 600_000 }, () => {

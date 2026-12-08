@@ -7,71 +7,13 @@
  */
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { authenticatedFetch, currentWindowsAccount, redactToken, redactTokenDeep, RemoteConfigurationError, type OwnerOnlyExec, type PersonalScopeTakenError, type ScopeHolder } from '@plur-ai/core'
+import { currentWindowsAccount, redactToken, redactTokenDeep, type OwnerOnlyExec, type PersonalScopeTakenError, type ScopeHolder } from '@plur-ai/core'
 import { backupWriter } from './backup.js'
 
-// The origin rule and the JSON reader belong to the device sign-in client in
-// core (shared with the Claude Desktop extension, #1979).
-export { normaliseHost, readJson, type FetchFn } from '@plur-ai/core'
-import { readJson, type FetchFn } from '@plur-ai/core'
-
-export type MeAnswer =
-  | { status: 'ok'; username: string; orgId: string; scopes: string[] }
-  | { status: 'rejected'; httpStatus: number }
-  | { status: 'unknown'; reason: string }
-
-/**
- * GET /api/v1/me with the key: who the key belongs to. 401/403 → rejected;
- * a network error, a timeout, another status or an answer without a username
- * and org → unknown. Never throws; the reason never carries the key.
- */
-export async function fetchMe(origin: string, key: string, opts: { fetch?: FetchFn; timeoutMs?: number } = {}): Promise<MeAnswer> {
-  const f = opts.fetch ?? fetch
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 5_000)
-  try {
-    const r = await authenticatedFetch(`${origin}/api/v1/me`, {
-      signal: ctrl.signal,
-      headers: { 'authorization': `Bearer ${key}`, 'accept': 'application/json' },
-    }, f)
-    if (r.status === 401 || r.status === 403) return { status: 'rejected', httpStatus: r.status }
-    if (!r.ok) return { status: 'unknown', reason: `HTTP ${r.status}` }
-    const data = await readJson(r)
-    const username = data?.username
-    const orgId = data?.org_id
-    if (typeof username !== 'string' || !username || typeof orgId !== 'string' || !orgId) {
-      return { status: 'unknown', reason: 'the answer names no user and org' }
-    }
-    const scopes = Array.isArray(data!.scopes) ? (data!.scopes as unknown[]).filter((s): s is string => typeof s === 'string') : []
-    return { status: 'ok', username, orgId, scopes }
-  } catch (err) {
-    if (err instanceof RemoteConfigurationError) return { status: 'unknown', reason: err.message }
-    if ((err as Error)?.name === 'AbortError') return { status: 'unknown', reason: 'timed out' }
-    const code = errorCode(err)
-    return { status: 'unknown', reason: code ? `network error (${code})` : 'network error' }
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-/**
- * The system error code of a failed fetch (`ECONNRESET`, `ENOTFOUND`,
- * `UND_ERR_CONNECT_TIMEOUT`), from the error or its cause; only a code-shaped
- * value, never the message (which can quote a server's text).
- */
-function errorCode(err: unknown): string | undefined {
-  for (let e = err as { code?: unknown; cause?: unknown } | undefined, i = 0; e && i < 3; e = e.cause as typeof e, i++) {
-    if (typeof e.code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(e.code)) return e.code
-  }
-  return undefined
-}
-
-/** The personal scope of a /me answer: the one the server lists for this
- *  user (its own spelling), else `user:<org>:<username>`. */
-export function personalScopeOf(me: { username: string; orgId: string; scopes: string[] }): string {
-  const want = `user:${me.orgId}:${me.username}`
-  return me.scopes.find(s => s.toLowerCase() === want.toLowerCase()) ?? want
-}
+// The origin rule, JSON reader, `/me` probe and personal-scope helper belong
+// to the shared device sign-in client in core (used by `plur login` and
+// `plur-mcp desktop`).
+export { normaliseHost, readJson, fetchMe, personalScopeOf, type FetchFn, type MeAnswer } from '@plur-ai/core'
 
 /** How one registered entry is named to the user: origin or path, scope, readonly. */
 export function holderLine(h: ScopeHolder): string {

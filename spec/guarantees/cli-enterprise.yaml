@@ -19,11 +19,3 @@ anchors:
     kind: guarantee
     rule: "A copy of a key-holding file is owner-only from the start; if that cannot be ensured it throws and leaves no copy with content."
     tests: ["packages/cli/test/enterprise-device-login.test.ts::a backup that cannot be made owner-only is refused, and no copy of the key is left"]
-  packages/cli/src/enterprise/sign-in-shared.ts#errorCode:
-    kind: guarantee
-    rule: "A failed request is described by its system error code only, never by the error message, which could quote server text."
-    none: "no test checks that the message is left out"
-  packages/cli/src/enterprise/sign-in-shared.ts#fetchMe:
-    kind: guarantee
-    rule: "Asking the server who a key belongs to never throws, and the reason it gives never contains the key."
-    none: "no test calls the /me check with a failing server and inspects the reason"
