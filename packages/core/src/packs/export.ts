@@ -8,7 +8,7 @@ import type { Engram } from '../schemas/engram.js'
 import { computePackIntegrity } from './integrity.js'
 import { primaryReplacements } from '../inject.js'
 import { compileServe, type RefuseReason, type ServableEngram, type ServeContext } from '../serve-rule.js'
-import { isBlockingPrivacyIssue, type PrivacyScanResult, scanPrivacy } from './privacy.js'
+import { isBlockingPrivacyIssue, type PrivacyScanResult, sanitizePackEngrams, scanPrivacy } from './privacy.js'
 
 
 // --- Export ---
@@ -315,21 +315,15 @@ export function exportPack(
     if (cleaned.feedback_signals) {
       cleaned.feedback_signals = { positive: 0, negative: 0, neutral: 0 }
     }
-    // Strip host-overriding fields: never export an always-load directive or a
-    // locked commitment into a shareable pack. Mirrors the clamp applied on
-    // install.
-    const c = cleaned as Record<string, unknown>
-    if ('pinned' in c) delete c.pinned
-    if (c.commitment === 'locked') {
-      c.commitment = 'decided'
-      delete c.locked_at
-      delete c.locked_reason
-    }
+    // Strip host-overriding fields (`pinned`, `pinned_tier`, `pinned_priority`,
+    // `locked` commitment) via the single shared clamp (`sanitizePackEngrams`).
     return cleaned
   })
+  // Exported packs never carry a pinned flag or a locked commitment.
+  const sanitizedExportEngrams = sanitizePackEngrams(exportEngrams).engrams
 
   // Write engrams
-  const content = yaml.dump({ engrams: exportEngrams }, { lineWidth: 120, noRefs: true, quotingType: '"' })
+  const content = yaml.dump({ engrams: sanitizedExportEngrams }, { lineWidth: 120, noRefs: true, quotingType: '"' })
   fs.writeFileSync(path.join(outputDir, 'engrams.yaml'), content)
 
   // Compute and write integrity hash

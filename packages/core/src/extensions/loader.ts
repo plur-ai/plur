@@ -9,6 +9,7 @@ import { lstatSync, realpathSync } from 'fs'
 import { join } from 'path'
 import { readConfig } from '../config.js'
 import { DEADLINE_MISSED, withDeadline } from '../deadline.js'
+import { provenanceMode } from '../provenance-store.js'
 import { readApprovals, type ExtensionApproval } from './approvals.js'
 import { importApproved } from './module-loader.js'
 import { hashPackageTree, packageDir, readExtensionManifest, type ExtensionManifest, type PackageTree } from './package-tree.js'
@@ -171,4 +172,20 @@ export async function loadConfiguredExtensions(root: string, options: { remoteOn
     out.problems.push(`extension "${name}" is not running: ${why}.${standIn ? ' What it decides is refused until it runs or is switched off.' : ''} ${next}`)
   }
   return out
+}
+
+const PROVENANCE_EXTENSION = 'plur-provenance'
+
+/** Why the per-save provenance records the owner asked for are not being written, and what to run; null when nothing is missing. Reads files only. */
+export function perSaveRecordsProblem(root: string): string | null {
+  if (provenanceMode(readConfig(join(root, 'config.yaml')).config) !== 'always') return null
+  const found = inspectExtensions(root).find(e => e.name === PROVENANCE_EXTENSION)
+  const why = !found || (found.state === 'unusable' && !found.manifest)
+    ? `install it: plur extensions add ${PROVENANCE_EXTENSION}, then plur extensions approve ${PROVENANCE_EXTENSION}`
+    : found.state === 'disabled' ? `switch it on: plur extensions enable ${PROVENANCE_EXTENSION}`
+    : found.state === 'not-approved' || found.state === 'changed' ? `approve it: plur extensions approve ${PROVENANCE_EXTENSION}`
+    : found.state !== 'approved' ? `it cannot run: ${found.reason}`
+    : extensionsSwitchedOff() ? `${EXTENSIONS_ENV} switches every extension off here`
+    : null
+  return why && `config.yaml says provenance.generate: always, but no record is written when a memory is saved. Since 0.25.0 the ${PROVENANCE_EXTENSION} extension writes them; ${why}. Records already written are kept. If you no longer want them, set provenance.generate: never.`
 }

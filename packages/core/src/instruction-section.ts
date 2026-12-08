@@ -3,7 +3,7 @@ import {
   openSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync,
   writeFileSync,
 } from 'fs'
-import { randomBytes } from 'crypto'
+import { createHash, randomBytes } from 'crypto'
 import { credentialFileMode } from './credential-mode.js'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'path'
 
@@ -17,6 +17,9 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'path'
  *   blocks open at EOF are closed first. BOM and CRLF are kept; every section is handled.
  */
 
+/** A shipped instruction section: either its full text or a compact `{ lines, sha256 }` digest of its comparable lines. */
+export type ShippedDigest = { readonly lines: number; readonly sha256: string } | string
+
 export interface InstructionSectionOptions {
   /** The section to install: starts with the heading line, ends with the marker line. */
   section: string
@@ -24,8 +27,8 @@ export interface InstructionSectionOptions {
   heading: string
   /** The current version marker, e.g. `<!-- plur-instructions-v4 -->`. */
   marker: string
-  /** Section texts PLUR has shipped before. Only these are ever replaced. */
-  shipped: readonly string[]
+  /** Section texts or digests PLUR has shipped before. Only these are ever replaced. */
+  shipped: readonly ShippedDigest[]
   /** First line of a newly created file (e.g. `# CLAUDE.md`). Omitted: the file is just the section. */
   title?: string
 }
@@ -264,20 +267,42 @@ function comparable(text: string): string[] {
   return lines
 }
 
+function sha256Lines(lines: readonly string[]): string {
+  return createHash('sha256').update(lines.join('\n')).digest('hex')
+}
+
+function compileShipped(shipped: readonly ShippedDigest[]): Array<{ lines: number; sha256: string }> {
+  const out: Array<{ lines: number; sha256: string }> = []
+  for (const s of shipped) {
+    if (typeof s === 'string') {
+      const c = comparable(s)
+      if (c.length > 0) out.push({ lines: c.length, sha256: sha256Lines(c) })
+    } else if (s.lines > 0) {
+      out.push({ lines: s.lines, sha256: s.sha256 })
+    }
+  }
+  return out
+}
+
 /**
  * If the lines starting at `start` are exactly the lines of one of the
  * shipped texts (trailing whitespace and line endings aside), return the
  * index of the last line of that match. The longest match wins.
  */
-function matchShipped(lines: string[], start: number, shipped: string[][]): number {
+function matchShipped(lines: string[], start: number, shipped: ReadonlyArray<{ lines: number; sha256: string }>): number {
   let best = -1
+  const hashes = new Map<number, string>()
   for (const want of shipped) {
-    if (start + want.length > lines.length) continue
-    let ok = true
-    for (let k = 0; k < want.length; k++) {
-      if (cmp(lines[start + k]) !== want[k]) { ok = false; break }
+    if (start + want.lines > lines.length) continue
+    if (start + want.lines - 1 <= best) continue
+    let hash = hashes.get(want.lines)
+    if (hash === undefined) {
+      const slice = new Array<string>(want.lines)
+      for (let k = 0; k < want.lines; k++) slice[k] = cmp(lines[start + k])
+      hash = sha256Lines(slice)
+      hashes.set(want.lines, hash)
     }
-    if (ok && start + want.length - 1 > best) best = start + want.length - 1
+    if (hash === want.sha256) best = start + want.lines - 1
   }
   return best
 }
@@ -302,7 +327,7 @@ export function upsertInstructionSection(
   const lines = body.split('\n')
   const { hidden, openAtEnd } = hiddenLines(lines)
   const heading = opts.heading.trim()
-  const shipped = opts.shipped.map(comparable).filter(s => s.length > 0)
+  const shipped = compileShipped(opts.shipped)
 
   type Found = { start: number; end: number; kind: 'current' | 'shipped' | 'user' }
   const found: Found[] = []
@@ -389,12 +414,12 @@ export function upsertInstructionSection(
  */
 export function removeInstructionSections(
   content: string,
-  opts: { heading: string; shipped: readonly string[]; titles?: readonly string[] },
+  opts: { heading: string; shipped: readonly ShippedDigest[]; titles?: readonly string[] },
 ): { content: string | null; removed: number; keptSections: number } {
   const bom = content.startsWith(BOM) ? BOM : ''
   const lines = content.slice(bom.length).split('\n')
   const { hidden } = hiddenLines(lines)
-  const shipped = opts.shipped.map(comparable).filter(s => s.length > 0)
+  const shipped = compileShipped(opts.shipped)
   const isBlank = (i: number) => norm(lines[i]) === ''
   const found: Array<[start: number, end: number]> = []
   let keptSections = 0
@@ -417,10 +442,18 @@ export function removeInstructionSections(
   return { content: empty ? null : bom + text, removed: found.length, keptSections }
 }
 
-/** True when `content` is exactly one of the shipped texts, trailing whitespace and line endings aside. */
-export function isShippedText(content: string, shipped: readonly string[]): boolean {
-  const got = comparable(content).join('\n')
-  return shipped.some(s => comparable(s).join('\n') === got)
+/** True when `content` is exactly one of the shipped texts or digests, trailing whitespace and line endings aside. */
+export function isShippedText(content: string, shipped: readonly ShippedDigest[]): boolean {
+  const gotLines = comparable(content)
+  const gotLen = gotLines.length
+  const gotHash = sha256Lines(gotLines)
+  return shipped.some(s => {
+    if (typeof s === 'string') {
+      const c = comparable(s)
+      return c.length === gotLen && sha256Lines(c) === gotHash
+    }
+    return s.lines === gotLen && s.sha256 === gotHash
+  })
 }
 
 /** True when `marker` stands on a line of its own outside any fence or comment block. */

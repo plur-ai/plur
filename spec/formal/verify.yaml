@@ -102,6 +102,7 @@ models:
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -135,6 +136,7 @@ models:
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -163,6 +165,7 @@ models:
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -270,11 +273,13 @@ models:
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
       - packages/core/src/plur/types.ts
       - packages/core/src/provenance.ts
+      - packages/core/src/provenance-licenses.ts
       - packages/core/src/importers/engine.ts
       - packages/core/src/server-discovery.ts
   - model: PlurSpec/R2CoreB.lean
@@ -282,6 +287,8 @@ models:
       - packages/core/src/remote-recall.ts
       - packages/core/src/remote-health.ts
       - packages/core/src/store/remote-store.ts
+      - packages/core/src/store/remote-errors.ts
+      - packages/core/src/store/remote-me.ts
       - packages/core/src/tensions.ts
       - packages/core/src/git-origin.ts
       - packages/core/src/plur/store-io.ts
@@ -305,6 +312,8 @@ models:
       - packages/core/src/file-lock.ts
       - packages/core/src/atomic-write.ts
       - packages/core/src/engrams.ts
+      - packages/core/src/engram-ids.ts
+      - packages/core/src/sync-held.ts
       - packages/core/src/backup.ts
   - model: PlurSpec/R2CLI.lean
     covers:
@@ -337,13 +346,15 @@ models:
       - packages/core/src/packs/download.ts
       - packages/core/src/packs/export.ts
       - packages/core/src/packs/integrity.ts
+      - packages/core/src/packs/load.ts
       - packages/core/src/packs/privacy.ts
+      - packages/core/src/packs/provenance.ts
       - packages/core/src/packs/registry.ts
+      - packages/core/src/packs/scan.ts
       - packages/core/src/packs/staging.ts
   - model: PlurSpec/StoreEntry.lean
     covers:
       - packages/core/src/store-expand.ts
-      - packages/core/src/sensitivity-writeback.ts
       - packages/core/src/config.ts
       - packages/core/src/index.ts
       - packages/core/src/plur/config-stores.ts
@@ -362,6 +373,7 @@ models:
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -389,6 +401,7 @@ models:
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -401,6 +414,7 @@ models:
   - model: PlurSpec/GitFolder.lean
     covers:
       - packages/core/src/folders.ts
+      - packages/core/src/folder-match.ts
       - packages/core/src/index.ts
       - packages/core/src/plur/config-stores.ts
       - packages/core/src/plur/discovery.ts
@@ -418,6 +432,7 @@ models:
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -442,7 +457,6 @@ models:
       - packages/cli/src/commands/hook-cursor-session-start.ts
       - packages/mcp/src/server.ts
       - packages/core/src/save-destination.ts
-      - packages/core/src/enterprise.ts
       - packages/core/src/index.ts
       - packages/core/src/plur/config-stores.ts
       - packages/core/src/plur/discovery.ts
@@ -460,6 +474,7 @@ models:
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -470,6 +485,7 @@ models:
   - model: PlurSpec/Provenance.lean
     covers:
       - packages/core/src/history.ts
+      - packages/core/src/history-analytics.ts
       - packages/core/src/verify-chain.ts
       - packages/core/src/session-manifest.ts
       - packages/cli/src/commands/verify-manifest.ts
@@ -491,6 +507,7 @@ models:
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -505,6 +522,7 @@ models:
     covers:
       - packages/core/src/storage-pglite.ts
       - packages/core/src/storage-postgres.ts
+      - packages/core/src/storage-pg-shared.ts
       - packages/core/src/storage-indexed.ts
       - packages/core/src/store/remote-only-store-guard.ts
       - packages/core/src/scope-util.ts
@@ -515,6 +533,8 @@ models:
       - packages/core/src/folder-ask.ts
       - packages/core/src/folder-map-text.ts
       - packages/core/src/folders.ts
+      - packages/core/src/folder-match.ts
+      - packages/core/src/folder-nonces.ts
       - packages/mcp/src/folder-gate.ts
       - packages/core/src/plur/folders-policy.ts
   - model: PlurSpec/HookCounters.lean
@@ -536,6 +556,8 @@ models:
       - packages/core/src/remote-recall.ts
       - packages/core/src/remote-health.ts
       - packages/core/src/store/remote-store.ts
+      - packages/core/src/store/remote-errors.ts
+      - packages/core/src/store/remote-me.ts
       - packages/core/src/seen-on-server.ts
       - packages/core/src/plur/remote-results.ts
   - model: PlurSpec/McpTools.lean

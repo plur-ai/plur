@@ -10,7 +10,7 @@ import { logger } from './logger.js'
 import { searchTextFrom } from './fts.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import type { Engram } from './schemas/engram.js'
-import type { AsyncPrimaryStore } from './store/primary-store.js'
+import type { PrimaryStore } from './store/primary-store.js'
 import type { SecretMatch } from './secrets.js'
 import type { TensionPair } from './tensions.js'
 import type { LearnContext, LearnAsyncContext, LearnAsyncResult, LearnBatchResult, LearnBatchFailure, DedupDecision, LlmFunction } from './types.js'
@@ -119,7 +119,7 @@ export interface LearnAsyncDeps {
    * write through this rather than loadEngrams/saveEngrams on `engramsPath`,
    * so a non-YAML primary store works here too.
    */
-  store: AsyncPrimaryStore
+  store: PrimaryStore
   /**
    * Paths. `engramsPath` is the LOCK KEY for `withAsyncLock` only; it is not
    * used to read or write engram state.

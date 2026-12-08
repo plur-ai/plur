@@ -116,13 +116,13 @@ describe('plur folders (#1347)', () => {
     expect(saved).toBe(ok)
   }, 120_000)
 
-  it('8 parallel plur trust: every grant lands in both files', async () => {
+  it('8 parallel plur trust: every grant lands in folders.yaml', async () => {
     const dirs = Array.from({ length: 8 }, (_, i) => { const d = join(dir, `tpar-${i}`); mkdirSync(d); return d })
     const results = await Promise.all(dirs.map(d => runAsync(['trust', d, '--nonce', nonceFor(d, { trusted: true })])))
     expect(results.every(r => r.code === 0)).toBe(true)
     expect(run(['trust', '--list']).out.count).toBe(8)
-    const legacy = yaml.load(readFileSync(join(plurHome, 'trust.yaml'), 'utf8')) as { trusted: string[] }
-    expect(legacy.trusted.sort()).toEqual([...dirs].sort())
+    expect(run(['trust', '--list']).out.trusted.sort()).toEqual([...dirs].sort())
+    expect(existsSync(join(plurHome, 'trust.yaml'))).toBe(false)
   }, 120_000)
 
   it.skipIf(!hasPythonPty)('the empty list (text mode, in a terminal) does not promise an ask that no hook makes yet', () => {
@@ -236,15 +236,14 @@ describe('plur folders (#1347)', () => {
     expect(t.status).toBe(0)
     expect(t.out).toEqual({ success: true, trusted: target })
     expect(run(['trust', '--list']).out.trusted).toEqual([target])
-    expect(yaml.load(readFileSync(join(plurHome, 'trust.yaml'), 'utf8'))).toEqual({ version: 1, trusted: [target] })
+    expect(existsSync(join(plurHome, 'trust.yaml'))).toBe(false)
 
     // #1477 review: a revocation only removes trust, so a script revokes with
-    // no nonce and no terminal, in folders.yaml and in trust.yaml (dual-write).
+    // no nonce and no terminal, in folders.yaml (and cleans legacy trust.yaml if present).
     const u = run(['untrust', target])
     expect(u.status, u.stderr).toBe(0)
     expect(u.out).toEqual({ success: true, removed: true, still_trusted: false })
     expect(readFileSync(join(plurHome, 'folders.yaml'), 'utf8')).not.toContain('trusted: true')
-    expect(yaml.load(readFileSync(join(plurHome, 'trust.yaml'), 'utf8'))).toEqual({ version: 1, trusted: [] })
     // Listing stays open: it writes nothing.
     expect(run(['trust', '--list']).out).toEqual({ trusted: [], count: 0 })
 

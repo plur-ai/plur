@@ -16,7 +16,7 @@ import { outOfScopeMessage, normalizeEndpointUrl, nestValidity, salvageRemoteRow
 import { isScopeWithin, isSharedScope } from './scope-util.js'
 import { namespaceEngramId } from './engrams.js'
 import { logger } from './logger.js'
-import { enterpriseRecoveryHint } from './enterprise.js'
+import { enterpriseRecoveryHint } from './save-destination.js'
 import {
   BREAKER_COOLDOWN_MS, BREAKER_FAILURE_THRESHOLD, BREAKER_HALF_OPEN_AFTER_MS,
   CLIENT_SLOW_STREAK_LIMIT, HOOK_HEADER_REPEAT_MS, PROBE_CLEARABLE_STATES,

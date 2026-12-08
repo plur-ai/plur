@@ -9,9 +9,6 @@ anchors:
     rule: Recall still returns results when the rerank stage fails.
     tests:
       - packages/core/test/hybrid-rerank.test.ts::falls back to original order if the reranker throws
-  packages/core/src/index.ts#(module):
-    kind: note
-    why: Export comments that point to where directory trust, remote-only refusals and atomic file writes are defined.
   packages/core/src/index.ts#BINDING_CAPTURED:
     kind: guarantee
     rule: >-
@@ -22,9 +19,6 @@ anchors:
         packages/core/test/remote-only-binding-capture.test.ts::a rebind mid-call does not change what a remote-only
         call sees
       - packages/core/test/remote-only-binding-capture.test.ts::each public prototype method carries the capture wrapper
-  packages/core/src/index.ts#Plur:
-    kind: note
-    why: Explains when the sqlite index is built by default and when it needs an explicit setting.
   packages/core/src/index.ts#Plur._basePrimaryStore:
     kind: note
     why: Tells maintainers to reach primary engram state through the store rather than the raw file helpers.
@@ -57,29 +51,9 @@ anchors:
         packages/core/test/formal-apply-core-me-only.test.ts::unknown /me identity (never fetched) → refused, fails
         closed, nothing POSTed
       - packages/core/test/formal-apply-core-me-only.test.ts::/me unreachable → still refused
-  packages/core/src/index.ts#Plur._metadataOnly:
-    kind: guarantee
-    rule: In a remote-only folder, history keeps only metadata; free text in an event is never recorded.
-    none: no test checks which history fields are dropped in a remote-only folder
-  packages/core/src/index.ts#Plur._queueRetireRemote:
-    kind: guarantee
-    rule: >-
-      A queued remote retire only ever deletes the server copy, never re-sends it, and queuing it twice for the same
-      server id changes nothing.
-    tests:
-      - >-
-        packages/core/test/formal-apply-core-retire-remote.test.ts::flush path: forget during the flush POST queues a
-        retire; the next flush DELETEs it once and never re-POSTs
   packages/core/src/index.ts#Plur._remoteDelivered:
     kind: note
     why: Describes an in-memory record of server-confirmed writes; it states no rule of its own.
-  packages/core/src/index.ts#Plur._remoteOnlyContext:
-    kind: guarantee
-    rule: In a remote-only folder, a write to a scope two servers claim is refused with nothing written.
-    tests:
-      - >-
-        packages/core/test/formal-remote-only-gate.test.ts::a team scope two servers claim is refused with
-        ScopeConflictError; nothing is written
   packages/core/src/index.ts#Plur._remoteStores:
     kind: guarantee
     rule: Peeking at a remote store's cache never triggers a network load; it returns nothing until the cache is warmed.
@@ -101,9 +75,6 @@ anchors:
       - >-
         packages/core/test/formal-r2-apply-persist-nothing-hidden.test.ts::several Plur instances on one adapter all
         record the rename; a closed one stops
-  packages/core/src/index.ts#Plur.resolveAutoDiscover:
-    kind: note
-    why: Explains why an environment variable can turn constructor-time discovery off.
   packages/core/src/index.ts#renameSink:
     kind: guarantee
     rule: >-
@@ -335,12 +306,12 @@ anchors:
     tests:
       - packages/core/test/injection-signal.test.ts::a statement first negated, then carried out, gets no verdict
       - packages/core/test/injection-signal.test.ts::every occurrence rejected is still negative
-  packages/core/src/instruction-history.ts#SHIPPED_PLUR_SECTIONS:
+  packages/core/src/instruction-history.ts#(module):
     kind: guarantee
     rule: An installer replaces only instruction text PLUR shipped; text a user wrote is never touched.
     tests:
       - packages/cli/test/init-memory-footer.test.ts::a user-edited AGENTS.md section is kept as it was
-  packages/core/src/instruction-section.ts#InstructionSectionOptions:
+  packages/core/src/instruction-section.ts#(module):
     kind: guarantee
     rule: Instruction text PLUR did not write is never removed from a user's file.
     tests:
@@ -786,21 +757,6 @@ anchors:
       - >-
         packages/core/test/registry-config-integrity-805.test.ts::does not report an unverifiable pack as if it were
         fine
-  packages/core/src/packs.ts#PackProvenanceView:
-    kind: guarantee
-    rule: >-
-      A pack's provenance is never presented as verified; unreadable records and records about memories the pack does
-      not ship are counted and reported, and a licence source outside the known set is never shown as a typed fact.
-    tests:
-      - >-
-        packages/core/test/pack-provenance-preview.test.ts::never claims anything was verified, because nothing is
-        signed
-      - >-
-        packages/core/test/pack-lifecycle-conformance.test.ts::a record about an engram the pack does not ship is
-        counted, not opened
-      - >-
-        packages/core/test/pack-lifecycle-conformance.test.ts::a licence source outside the closed set never reaches the
-        typed view
   packages/core/src/packs.ts#RESERVED_PACK_ENTRY:
     kind: guarantee
     rule: >-
@@ -896,41 +852,6 @@ anchors:
   packages/core/src/packs.ts#privateIssues:
     kind: note
     why: Explains why a declared private memory makes the install refuse; the rule is anchored at declaredPrivate.
-  packages/core/src/packs.ts#readJson:
-    kind: note
-    why: Explains that links are refused earlier, at the pack boundary.
-  packages/core/src/packs.ts#readPackProvenance:
-    kind: guarantee
-    rule: One bad provenance record does not stop the others being read.
-    tests:
-      - packages/core/test/pack-provenance-preview.test.ts::survives a pack whose provenance files are corrupt or forged
-  packages/core/src/packs.ts#refuseSymlinks:
-    kind: guarantee
-    rule: A pack containing a symbolic link is refused before anything reads it, and the refusal names the link.
-    tests:
-      - >-
-        packages/core/test/pack-file-scan.test.ts::is refused when SKILL.md is a link to a deep file carrying a key and
-        an injection
-      - packages/core/test/pack-file-scan.test.ts::names the links, so they can be fixed
-  packages/core/src/packs.ts#scanPackFiles:
-    kind: guarantee
-    rule: Any pack file the scan could not read is reported and blocks the install; nothing is skipped silently.
-    tests:
-      - packages/core/test/pack-file-scan.test.ts::flags a file too large to scan, and install refuses it
-  packages/core/src/packs.ts#shipped:
-    kind: guarantee
-    rule: A provenance record about a memory the pack does not ship is counted by name and never opened.
-    tests:
-      - >-
-        packages/core/test/pack-lifecycle-conformance.test.ts::a record about an engram the pack does not ship is
-        counted, not opened
-  packages/core/src/packs.ts#source:
-    kind: guarantee
-    rule: A licence source outside the known set is never passed through as a typed value.
-    tests:
-      - >-
-        packages/core/test/pack-lifecycle-conformance.test.ts::a licence source outside the closed set never reaches the
-        typed view
   packages/core/src/packs.ts#sourceName:
     kind: guarantee
     rule: Two different packs downloaded into same-named folders never share an install directory.
@@ -968,13 +889,6 @@ anchors:
         one of them is uninstalled
     promises:
       - PCK-3
-  packages/core/src/packs.ts#walkPack:
-    kind: guarantee
-    rule: >-
-      Walking a pack never follows links, and a pack too large to walk is reported rather than partly scanned in
-      silence.
-    tests:
-      - packages/core/test/pack-file-scan.test.ts::is refused when a directory is a link
   packages/core/src/pglite-embeddings-export.ts#PgliteEmbeddingsExportReport:
     kind: guarantee
     rule: A row that cannot be processed is skipped and counted; it never aborts the export.
@@ -988,6 +902,21 @@ anchors:
   packages/core/src/pglite-embeddings-export.ts#toNumberArray:
     kind: note
     why: Explains why the bytes are copied before being viewed as floats.
+  packages/core/src/provenance-licenses.ts#LICENCE_POLICY:
+    kind: guarantee
+    rule: An unrecognised licence yields a policy that grants nothing, never a permissive default and never no policy.
+    tests:
+      - >-
+        packages/core/test/provenance.test.ts::grants nothing for a licence it does not recognise, rather than staying
+        silent
+  packages/core/src/provenance-licenses.ts#licencePolicy:
+    kind: guarantee
+    rule: The licence policy of a memory not cleared to leave never reads as permission to pass it on.
+    tests:
+      - packages/core/test/provenance.test.ts::does not let the licence read as permission to share a private memory
+  packages/core/src/public-exports.ts#(module):
+    kind: note
+    why: Export comments that point to where directory trust, remote-only refusals and atomic file writes are defined.
   packages/core/src/session-files.ts#SESSION_FILE:
     kind: guarantee
     rule: Session end and the weekly sweep delete only files with a name the hooks use.
@@ -1151,13 +1080,6 @@ anchors:
     tests:
       - packages/core/test/provenance-pack.test.ts::refuses to let a domain claim a core prefix
       - packages/core/test/provenance-pack.test.ts::refuses to let a domain redefine a core term
-  packages/core/src/provenance.ts#LICENCE_POLICY:
-    kind: guarantee
-    rule: An unrecognised licence yields a policy that grants nothing, never a permissive default and never no policy.
-    tests:
-      - >-
-        packages/core/test/provenance.test.ts::grants nothing for a licence it does not recognise, rather than staying
-        silent
   packages/core/src/provenance.ts#ProvenanceOptions:
     kind: guarantee
     rule: Not knowing whether a scope is backed by a server can only make the record more restrictive.
@@ -1250,11 +1172,6 @@ anchors:
       - >-
         packages/core/test/formal-r2-corea-provenance.test.ts::withholds personal-family scopes (user:*, agent:*) that
         no remote store backs
-  packages/core/src/provenance.ts#licencePolicy:
-    kind: guarantee
-    rule: The licence policy of a memory not cleared to leave never reads as permission to pass it on.
-    tests:
-      - packages/core/test/provenance.test.ts::does not let the licence read as permission to share a private memory
   packages/core/src/provenance.ts#recordedSource:
     kind: guarantee
     rule: >-
@@ -1704,11 +1621,6 @@ anchors:
     kind: guarantee
     rule: "Reading a response body as JSON never throws; anything that is not an object gives undefined."
     none: "no test covers a malformed response body here"
-  packages/core/src/open-url.ts#urlOpener:
-    kind: guarantee
-    rule: On Windows a URL is opened with rundll32, never cmd /c start, so it is not split at &.
-    tests:
-      - packages/cli/test/windows-codex-1604-audit.test.ts::uses rundll32 url.dll,FileProtocolHandler on Windows
   packages/core/src/device-sign-in.ts#startDeviceSignIn:
     kind: guarantee
     rule: >-

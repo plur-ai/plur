@@ -1,7 +1,8 @@
 import { newFileMode } from '../store-access.js'
 import { forgetMove, readMoves, withdrawMoves } from '../move-record.js'
 import { dropOldQuotesOnce } from '../forgotten-quotes.js'
-import { SharedFileStore } from '../extensions/shared-file-store.js'
+import { knownExtensionNames, withoutExtensionSlots } from '../extensions/slots.js'
+import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import * as fs from 'fs'
 import { join, resolve } from 'path'
 import { resolveBackendTier, type BackendSelection } from '../backend-selection.js'
@@ -22,7 +23,7 @@ import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
 import { isScopeWithin } from '../scope-util.js'
 import { recordSeenOnServer, seenOnServer } from '../seen-on-server.js'
 import { buildSessionManifest, verifySessionManifest, type ManifestVerification, type SessionManifest } from '../session-manifest.js'
-import type { AsyncPrimaryStore } from '../store/primary-store.js'
+import type { PrimaryStore } from '../store/primary-store.js'
 import { ReadonlyStoreError, ReadonlyStoreGuard } from '../store/readonly-store-guard.js'
 import { RemoteOnlyStoreGuard } from '../store/remote-only-store-guard.js'
 import { RemoteHttpError } from '../store/remote-store.js'
@@ -33,6 +34,22 @@ import { scopeArg } from '../shell.js'
 import { tidyStoreFiles } from '../store-upkeep.js'
 import { runMigrationsAsync } from '../migrations/runner.js'
 import { resolveFolderPolicy as _resolveFolderPolicy } from '../folders.js'
+
+export { SharedFileStore }
+
+/**
+ * A memory file other than the primary store: a project's `.plur/engrams.yaml`
+ * or a path the user registered. Such a file is usually committed and shared,
+ * so a memory is written to it without its extension slots (EXT-10).
+ */
+class SharedFileStore extends YamlPrimaryStore {
+  constructor(path: string, private readonly home: string) { super(path) }
+
+  override async save(engrams: Engram[], opts?: Parameters<YamlPrimaryStore['save']>[1]): Promise<void> {
+    const known = knownExtensionNames(this.home)
+    await super.save(engrams.map(e => withoutExtensionSlots(e, known)), opts)
+  }
+}
 
 export interface StoreIoMethods {
   /**
@@ -301,7 +318,7 @@ export interface StoreIoMethods {
   _rememberMintedId(id: string): void
 
   /** @internal */
-  _storeAt(path: string): AsyncPrimaryStore
+  _storeAt(path: string): PrimaryStore
 
   /**
    * Ids a new local row must not take: those minted this process, plus — while
@@ -834,7 +851,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     if (this._mintedCache?.day === day) this._mintedCache.ids.add(id)
   },
 
-  _storeAt(path: string): AsyncPrimaryStore {
+  _storeAt(path: string): PrimaryStore {
     if (path === this.paths.engrams) return this._primaryStore
     let store = this._secondaryStores.get(path)
     if (!store) {

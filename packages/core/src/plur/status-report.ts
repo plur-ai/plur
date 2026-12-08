@@ -1,5 +1,5 @@
 import { isFileStoreRow } from '../store/remote-store.js'
-import { ExtensionRefusedError } from '../extensions/refused.js'
+import { ExtensionRefusedError } from '../extensions/report.js'
 import { isOwnerLocked } from '../locked.js'
 import { computeContentHash } from '../content-hash.js'
 import { legacyStorePrefix, parseNamespacedId, storePrefix } from '../engrams.js'

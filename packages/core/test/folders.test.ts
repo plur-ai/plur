@@ -567,10 +567,10 @@ describe('trust.yaml import', () => {
     rmSync(folderMapPath(root))
     expect(isDirectoryTrusted(a, root)).toBe(false)
     expect(isDirectoryTrusted(b, root)).toBe(true)
-    // A new grant is dual-written (see the dual-write describe below).
+    // New grants write to folders.yaml only (no dual-write to trust.yaml).
     const c = mk('c')
     trustDirectory(c, root)
-    expect(yaml.load(readFileSync(join(root, 'trust.yaml'), 'utf8'))).toEqual({ version: 1, trusted: [b, realpathSync(c)].sort() })
+    expect(yaml.load(readFileSync(join(root, 'trust.yaml'), 'utf8'))).toEqual({ version: 1, trusted: [b] })
   })
 
   it('untrust of a grant that exists only in trust.yaml (after import) still reports removed', () => {
@@ -589,7 +589,7 @@ describe('trust.yaml import', () => {
     trustDirectory(d, root)
     expect(listTrustedDirectories(root)).toEqual([realpathSync(d)])
     expect(isDirectoryTrusted(join(d), root)).toBe(true)
-    expect(readFileSync(join(root, 'trust.yaml'), 'utf8')).toContain(realpathSync(d))
+    expect(existsSync(join(root, 'trust.yaml'))).toBe(false)
     expect(untrustDirectory(d, root)).toBe(true)
     expect(untrustDirectory(d, root)).toBe(false)
     // A trust-only entry is removed entirely when its grant is cleared.
@@ -783,12 +783,11 @@ describe('writes: nonce and shared-scope guards', () => {
 })
 
 /**
- * Audit follow-up (adversarial M1, data-loss F7): while any published adapter
- * still reads trust.yaml — the opencode plugin pins the pre-folder-map core —
- * every grant and revocation is DUAL-WRITTEN to folders.yaml and trust.yaml.
- * `oldReader` is main's (pre-#1347) isDirectoryTrusted, verbatim in logic.
+ * Legacy `trust.yaml` revocation cleanup: new grants write to folders.yaml
+ * only, while revocations still remove matching lines from an existing
+ * `trust.yaml` so a downgrade or re-import cannot resurrect a revoked grant.
  */
-describe('dual-write to trust.yaml for adapters on the previous core', () => {
+describe('legacy trust.yaml revocation cleanup', () => {
   function oldReader(dir: string): boolean {
     const file = join(root, 'trust.yaml')
     if (!existsSync(file)) return false
@@ -798,20 +797,28 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
     return trusted.some(t => target === t || target.startsWith(t + sep))
   }
 
-  it('plur trust / untrust are seen by the old reader', () => {
+  function writeLegacy(lines: string[]): void {
+    writeFileSync(join(root, 'trust.yaml'), yaml.dump({ version: 1, trusted: lines }))
+  }
+  const legacyLines = () =>
+    (yaml.load(readFileSync(join(root, 'trust.yaml'), 'utf8')) as { trusted: string[] }).trusted
+
+  it('plur trust does not create trust.yaml; untrust clears a pre-existing trust.yaml entry', () => {
     const d = mk('dual')
     trustDirectory(d, root)
+    expect(existsSync(join(root, 'trust.yaml'))).toBe(false)
+    writeLegacy([realpathSync(d)])
     expect(oldReader(d)).toBe(true)
-    expect(oldReader(join(d))).toBe(true)
     expect(untrustDirectory(d, root)).toBe(true)
     expect(oldReader(d)).toBe(false)
     expect(isDirectoryTrusted(d, root)).toBe(false)
   })
 
-  it('folders set --trusted / --no-trusted are seen by the old reader; a re-import agrees', () => {
+  it('folders set --no-trusted clears a pre-existing trust.yaml entry; a re-import agrees', () => {
     const d = mk('dual-set')
     setFolderEntry(root, d, { mode: 'on', trusted: true }, { configuredScopes: [], home })
-    expect(oldReader(d)).toBe(true)
+    expect(existsSync(join(root, 'trust.yaml'))).toBe(false)
+    writeLegacy([realpathSync(d)])
     setFolderEntry(root, d, { trusted: false }, { configuredScopes: [], home })
     expect(oldReader(d)).toBe(false)
     // Lose folders.yaml: the re-import from trust.yaml must not resurrect it.
@@ -819,28 +826,21 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
     expect(isDirectoryTrusted(d, root)).toBe(false)
   })
 
-  it('a grant made by the OLD core after the import is not lost on revocation', () => {
+  it('a grant made by an older core after the import is not lost on revocation', () => {
     const d = mk('old-grant')
-    trustDirectory(mk('first'), root)   // folders.yaml now exists
-    // An adapter on the old core appends to trust.yaml directly.
-    const file = join(root, 'trust.yaml')
-    const cur = yaml.load(readFileSync(file, 'utf8')) as { trusted: string[] }
-    writeFileSync(file, yaml.dump({ version: 1, trusted: [...cur.trusted, realpathSync(d)] }))
+    const first = mk('first')
+    trustDirectory(first, root)   // folders.yaml now exists
+    // An older tool writes directly to trust.yaml.
+    writeLegacy([realpathSync(first), realpathSync(d)])
     expect(oldReader(d)).toBe(true)
     expect(untrustDirectory(d, root)).toBe(true)
     expect(oldReader(d)).toBe(false)
   })
 
-  // Owner decision F2: revocations are complete in both files.
-  function writeLegacy(lines: string[]): void {
-    writeFileSync(join(root, 'trust.yaml'), yaml.dump({ version: 1, trusted: lines }))
-  }
-  const legacyLines = () =>
-    (yaml.load(readFileSync(join(root, 'trust.yaml'), 'utf8')) as { trusted: string[] }).trusted
-
   it('folders rm of a trusted entry also removes its trust.yaml line; no re-import', () => {
     const d = mk('rm-trusted')
     trustDirectory(d, root)
+    writeLegacy([realpathSync(d)])
     expect(oldReader(d)).toBe(true)
     expect(removeFolderEntry(root, d, home)).toBe(true)
     expect(oldReader(d)).toBe(false)
@@ -852,7 +852,7 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
     const d = mk('tilde-proj')
     trustDirectory(d, root)
     // An older tool, or a hand edit, recorded the same folder as ~/tilde-proj.
-    writeLegacy([...legacyLines(), '~/tilde-proj'])
+    writeLegacy([realpathSync(d), '~/tilde-proj'])
     // untrustDirectory expands `~` against os.homedir(): point HOME at the
     // temp home for this call only (never the real one).
     const savedHome = process.env.HOME
@@ -870,7 +870,7 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
   it('folders rm removes a ~-spelled trust.yaml line too', () => {
     const d = mk('tilde-rm')
     setFolderEntry(root, d, { mode: 'on', trusted: true }, { configuredScopes: [], home })
-    writeLegacy([...legacyLines(), '~/tilde-rm'])
+    writeLegacy([realpathSync(d), '~/tilde-rm'])
     expect(removeFolderEntry(root, d, home)).toBe(true)
     expect(legacyLines()).toEqual([])
   })
@@ -888,7 +888,7 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
   it.skipIf(!caseInsensitiveFs)('untrust removes a differently-cased trust.yaml line on a case-insensitive filesystem', () => {
     const d = mk('CaseProj')
     trustDirectory(d, root)
-    writeLegacy([...legacyLines(), join(realpathSync(home), 'CASEPROJ')])
+    writeLegacy([realpathSync(d), join(realpathSync(home), 'CASEPROJ')])
     expect(untrustDirectory(d, root)).toBe(true)
     expect(legacyLines()).toEqual([])
     expect(oldReader(join(home, 'CASEPROJ'))).toBe(false)
@@ -902,20 +902,6 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
     expect(removeFolderEntry(root, d, home)).toBe(true)
     expect(untrustDirectory(d, root)).toBe(false)
     expect(legacyLines()).toEqual([realpathSync(keep)])
-  })
-
-  // Owner decision F3: the nonce is consumed right after folders.yaml is
-  // saved, before the trust.yaml write. A failed trust.yaml write then needs a
-  // fresh ask.
-  it('a failed trust.yaml write after a saved map still consumes the nonce', () => {
-    const d = mk('f3')
-    mkdirSync(join(root, 'trust.yaml'))   // a directory: the trust.yaml write fails
-    const n = issueFolderNonce(root, 'sess-f3', d, { mode: 'on', trusted: true })
-    expect(() => setFolderEntry(root, d, { mode: 'on', trusted: true }, { configuredScopes: [], nonce: n, home })).toThrow()
-    expect(loadFolderMap(root).folders).toEqual([{ path: realpathSync(d), plur: 'on', trusted: true }])
-    rmSync(join(root, 'trust.yaml'), { recursive: true })
-    expect(() => setFolderEntry(root, d, { mode: 'on', trusted: true }, { configuredScopes: [], nonce: n, home }))
-      .toThrow(expect.objectContaining({ code: 'nonce-unknown' }))
   })
 
   it('a glob grant is not written to trust.yaml (the old reader cannot express it)', () => {
@@ -967,13 +953,16 @@ describe('dual-write to trust.yaml for adapters on the previous core', () => {
     try { mkdirSync(other) } catch { skip() } // EEXIST: case-insensitive filesystem
     trustDirectory(proj, root)
     trustDirectory(other, root)
+    writeLegacy([realpathSync(proj), realpathSync(other)])
     expect(untrustDirectory(other, root)).toBe(true)
     expect(legacyLines()).toEqual([realpathSync(proj)])
     expect(oldReader(proj)).toBe(true)
     trustDirectory(other, root)
+    writeLegacy([realpathSync(proj), realpathSync(other)])
     setFolderEntry(root, other, { trusted: false }, { configuredScopes: [], home })
     expect(legacyLines()).toEqual([realpathSync(proj)])
     trustDirectory(other, root)
+    writeLegacy([realpathSync(proj), realpathSync(other)])
     expect(removeFolderEntry(root, other, home)).toBe(true)
     expect(legacyLines()).toEqual([realpathSync(proj)])
     expect(isDirectoryTrusted(proj, root)).toBe(true)

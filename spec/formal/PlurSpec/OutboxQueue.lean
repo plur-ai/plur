@@ -20,6 +20,10 @@ chronological save order; `plur/outbox.ts` was decomposed into `outbox-claims.ts
 `outbox-flush.ts`, and a thin facade with no change to move, delivery, withdrawal,
 or progress invariants.
 
+Checked against 0.25.1 structural slim-down (wave 3): still holds. `plur/outbox.ts`
+re-exports `queueRetireRemote`, `stillQueued`, and `stillQueuedFor` from
+`outbox-push.ts` (replacing forwarding wrappers on `Plur`); no outbox logic changed.
+
 How the model reads the code: one memory, one target server, edits that change its text. Pushes
 do not overlap (`WritePath.claimed_at_most_once_across_processes`). Store writes are atomic and
 under the lock (`SaveDurable.lean`).

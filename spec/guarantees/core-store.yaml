@@ -160,6 +160,83 @@ anchors:
     rule: A read-only store never allocates an engram id.
     tests:
       - packages/core/test/readonly-query-adapter.test.ts::still refuses every write
+  packages/core/src/store/remote-errors.ts#HOST_DOWN_COOLDOWN_MS:
+    kind: guarantee
+    rule: Only network failures trip the host breaker, never HTTP answers, and writes never fast-fail on it.
+    tests:
+      - >-
+        packages/core/test/remote-host-breaker.test.ts::fetchBounded PROBES during an open cooldown instead of
+        fast-failing
+      - >-
+        packages/core/test/formal-remote-health-store.test.ts::an HTTP error or a malformed body from a live host never
+        marks it, and clears an earlier mark
+    lean:
+      - PlurSpec/RemoteHealth.lean:marked_iff_last_net
+      - PlurSpec/RemoteHealth.lean:answered_clears
+      - PlurSpec/RemoteHealth.lean:other_origin_untouched
+      - PlurSpec/RemoteHealth.lean:dead_host_dials_once
+  packages/core/src/store/remote-errors.ts#RemoteAbortedError:
+    kind: guarantee
+    rule: A request cut by the caller's own deadline never marks the host down or feeds the breaker.
+    lean:
+      - PlurSpec/RemoteHealth.lean:caller_abort_never_marks
+      - PlurSpec/RemoteHealth.lean:marked_iff_last_net
+    tests:
+      - >-
+        packages/core/test/formal-remote-health-store.test.ts::a request cut by the caller's own deadline throws
+        RemoteAbortedError and does not mark the host
+      - >-
+        packages/core/test/formal-remote-health-store.test.ts::a caller signal already aborted before the request does
+        not mark the host
+  packages/core/src/store/remote-errors.ts#TokenEnvUnsetError:
+    kind: guarantee
+    rule: >-
+      With its token variable unset, no request reaches the server, and the message never suggests writing the token
+      into config.
+    tests:
+      - >-
+        packages/core/test/config-token-env-1561.test.ts::a team save sends nothing and queues with a reason that names
+        the variable
+  packages/core/src/store/remote-errors.ts#normalizeEndpointUrl:
+    kind: guarantee
+    rule: >-
+      Spellings of one server compare as the same endpoint, userinfo is never part of its identity, and the configured
+      value is never rewritten.
+    tests:
+      - packages/core/test/codex3-endpoint-identity.test.ts::userinfo is never part of the identity
+      - >-
+        packages/core/test/codex3-endpoint-identity.test.ts::a key given for an equivalent spelling rotates the server
+        entry and keeps the url as written
+  packages/core/src/store/remote-me.ts#body:
+    kind: guarantee
+    rule: A /me answer whose body is not an object is read as an older server that sent nothing, never a crash.
+    tests:
+      - >-
+        packages/core/test/formal-remote-health-store.test.ts::a 200 whose body is JSON null reads as an older server
+        with no fields
+      - packages/core/test/remote-me-contract.test.ts
+  packages/core/src/store/remote-me.ts#dropped:
+    kind: guarantee
+    rule: Values dropped from a /me answer are reported by field and reason, never by value.
+    tests:
+      - >-
+        packages/core/test/remote-me-contract.test.ts::a dropped C1 value is logged by field and reason only, never by
+        its value
+  packages/core/src/store/remote-me.ts#scopes_malformed:
+    kind: guarantee
+    rule: >-
+      A missing, non-list or partly rejected scope list never reads as an authoritative empty list that clears the
+      cache.
+    lean:
+      - PlurSpec/RoutingDiscovery.lean:malformed_keeps_cache
+      - PlurSpec/RoutingDiscovery.lean:nonempty_cache_replaced_only_by_ok
+  packages/core/src/store/remote-me.ts#why:
+    kind: guarantee
+    rule: Malformed /me scope metadata is logged by path and code only, never with server-supplied values.
+    tests:
+      - >-
+        packages/core/test/formal-remote-health-store.test.ts::malformed scope metadata is logged by path and code only,
+        never with server values
   packages/core/src/store/remote-only-store-guard.ts#(module):
     kind: guarantee
     rule: While bound to a remote-only folder, no store read or write reaches a personal row.
@@ -233,12 +310,16 @@ anchors:
         else
   packages/core/src/store/remote-store.ts#body:
     kind: guarantee
-    rule: A /me answer whose body is not an object is read as an older server that sent nothing, never a crash.
+    rule: >-
+      Once a remote host answers a page request, an unreadable, malformed or stalled response body never trips the
+      host-down breaker, and pagination ends incomplete so the prior good cache is kept.
     tests:
       - >-
-        packages/core/test/formal-remote-health-store.test.ts::a 200 whose body is JSON null reads as an older server
-        with no fields
-      - packages/core/test/remote-me-contract.test.ts
+        packages/core/test/formal-remote-health-store.test.ts::an HTTP error or a malformed body from a live host never
+        marks it, and clears an earlier mark
+      - packages/core/test/remote-store-cache.test.ts::page 1 OK + page 2 AbortError
+    lean:
+      - PlurSpec/RemoteHealth.lean:answered_clears
   packages/core/src/store/remote-store.ts#CAPABILITY_CACHE:
     kind: guarantee
     rule: Capability checks call /me at most once per server and token, never once per rating.
@@ -254,28 +335,6 @@ anchors:
       - >-
         packages/core/test/remote-host-breaker.test.ts::fetchBounded PROBES during an open cooldown instead of
         fast-failing
-  packages/core/src/store/remote-store.ts#dropped:
-    kind: guarantee
-    rule: Values dropped from a /me answer are reported by field and reason, never by value.
-    tests:
-      - >-
-        packages/core/test/remote-me-contract.test.ts::a dropped C1 value is logged by field and reason only, never by
-        its value
-  packages/core/src/store/remote-store.ts#HOST_DOWN_COOLDOWN_MS:
-    kind: guarantee
-    rule: Only network failures trip the host breaker, never HTTP answers, and writes never fast-fail on it.
-    tests:
-      - >-
-        packages/core/test/remote-host-breaker.test.ts::fetchBounded PROBES during an open cooldown instead of
-        fast-failing
-      - >-
-        packages/core/test/formal-remote-health-store.test.ts::an HTTP error or a malformed body from a live host never
-        marks it, and clears an earlier mark
-    lean:
-      - PlurSpec/RemoteHealth.lean:marked_iff_last_net
-      - PlurSpec/RemoteHealth.lean:answered_clears
-      - PlurSpec/RemoteHealth.lean:other_origin_untouched
-      - PlurSpec/RemoteHealth.lean:dead_host_dials_once
   packages/core/src/store/remote-store.ts#LOAD_FETCH_TIMEOUT_MS:
     kind: guarantee
     rule: A page fetch that never receives headers is cut after a fixed timeout.
@@ -291,16 +350,6 @@ anchors:
     rule: Salvaging a drifted remote row never strips visibility or pinned; such a row is dropped instead.
     tests:
       - packages/core/test/remote-host-breaker.test.ts::fails CLOSED on privacy/privilege fields
-  packages/core/src/store/remote-store.ts#normalizeEndpointUrl:
-    kind: guarantee
-    rule: >-
-      Spellings of one server compare as the same endpoint, userinfo is never part of its identity, and the configured
-      value is never rewritten.
-    tests:
-      - packages/core/test/codex3-endpoint-identity.test.ts::userinfo is never part of the identity
-      - >-
-        packages/core/test/codex3-endpoint-identity.test.ts::a key given for an equivalent spelling rotates the server
-        entry and keeps the url as written
   packages/core/src/store/remote-store.ts#paginationComplete:
     kind: guarantee
     rule: An interrupted pagination never replaces a previous good cache with a partial one.
@@ -321,19 +370,6 @@ anchors:
       - packages/core/test/remote-store-response-cap.test.ts::refuses an oversized page body without buffering it
       - packages/core/test/remote-store-response-cap.test.ts::me() refuses an oversized body without buffering it
       - "packages/core/test/remote-store-response-cap.test.ts::control: an ordinary 3-row page and /me body load"
-  packages/core/src/store/remote-store.ts#RemoteAbortedError:
-    kind: guarantee
-    rule: A request cut by the caller's own deadline never marks the host down or feeds the breaker.
-    lean:
-      - PlurSpec/RemoteHealth.lean:caller_abort_never_marks
-      - PlurSpec/RemoteHealth.lean:marked_iff_last_net
-    tests:
-      - >-
-        packages/core/test/formal-remote-health-store.test.ts::a request cut by the caller's own deadline throws
-        RemoteAbortedError and does not mark the host
-      - >-
-        packages/core/test/formal-remote-health-store.test.ts::a caller signal already aborted before the request does
-        not mark the host
   packages/core/src/store/remote-store.ts#RemoteStore:
     kind: note
     why: Explains that request URLs reuse the identity fold, so the two cannot differ by construction.
@@ -364,33 +400,9 @@ anchors:
   packages/core/src/store/remote-store.ts#RemoteStore.patch:
     kind: note
     why: "States an assumption about the server: it applies a PATCH atomically."
-  packages/core/src/store/remote-store.ts#scopes_malformed:
-    kind: guarantee
-    rule: >-
-      A missing, non-list or partly rejected scope list never reads as an authoritative empty list that clears the
-      cache.
-    lean:
-      - PlurSpec/RoutingDiscovery.lean:malformed_keeps_cache
-      - PlurSpec/RoutingDiscovery.lean:nonempty_cache_replaced_only_by_ok
-  packages/core/src/store/remote-store.ts#TokenEnvUnsetError:
-    kind: guarantee
-    rule: >-
-      With its token variable unset, no request reaches the server, and the message never suggests writing the token
-      into config.
-    tests:
-      - >-
-        packages/core/test/config-token-env-1561.test.ts::a team save sends nothing and queues with a reason that names
-        the variable
   packages/core/src/store/remote-store.ts#valid_from:
     kind: note
     why: "A fact about data shape: production engrams never carry the flat fields this fallback reads."
-  packages/core/src/store/remote-store.ts#why:
-    kind: guarantee
-    rule: Malformed /me scope metadata is logged by path and code only, never with server-supplied values.
-    tests:
-      - >-
-        packages/core/test/formal-remote-health-store.test.ts::malformed scope metadata is logged by path and code only,
-        never with server values
   packages/core/src/store/remote-store.ts#withoutLoaderMarkers:
     kind: guarantee
     rule: A remote row can never carry loader markers such as _pack; they are stripped when it is loaded.

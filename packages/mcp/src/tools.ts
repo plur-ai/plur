@@ -2544,7 +2544,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
           // plur.forget() resolve. It routes to remote stores (stripping the
           // store prefix), refuses an ambiguous unqualified id, and throws
           // "Engram not found" if it is nowhere.
-          const { warnings } = await plur.forget(args.id as string, args.reason as string | undefined, { force: true, ...(scope ? { scope } : {}) })
+          const { warnings } = await plur.forget(args.id as string, args.reason as string | undefined, { force: true, ...(scope ? { store: scope } : {}) })
           return { success: true, retired: { id: args.id as string, ...(scope ? { scope } : {}) }, ...(warnings.length > 0 ? { warnings } : {}) }
         }
         if (args.search) {

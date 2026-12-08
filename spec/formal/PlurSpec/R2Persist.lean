@@ -11,9 +11,15 @@ and reported instead) — modelled in Persistence §AtomicTemp (`traceAllow`); t
 rename and lock order is unchanged. Codex gate round 1: the opt-out's report is handed to
 `writeConfigFile` through an `onUnprotected` callback (one stderr line); no order changes.
 
-Models of `packages/core/src/{store/async-lock.ts, sync.ts, engrams.ts, backup.ts,
-storage-pglite.ts, storage-postgres.ts, migrations/runner.ts}`.
+Models of `packages/core/src/{store/async-lock.ts, sync.ts, engrams.ts, engram-ids.ts,
+sync-held.ts, backup.ts, storage-pglite.ts, storage-postgres.ts, migrations/runner.ts}`.
 Findings, verdicts and replays: `spec/formal/findings/r2-persist.md`.
+
+Checked against 0.25.1 structural slim-down (wave 3): still holds. `engrams.ts`
+consolidated its six per-path module Maps/Sets into a single canonicalized-path
+`YamlStoreState` map and extracted ID helpers into `engram-ids.ts` and held-record
+recovery into `sync-held.ts` (re-exported from `engrams.ts`); duplicate-id resolution,
+load/save, rename-listener, and held-record invariants are unchanged.
 
 Checked against commit af693450 (2026-09-27): storage-postgres.ts changed only `initSchema`'s
 unlock failure path (the init advisory lock; modelled by `Persistence.PgLock`). The save/dup-id

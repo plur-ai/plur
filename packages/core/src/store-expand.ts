@@ -1,9 +1,34 @@
-import { isPlainObject } from './plain-object.js'
+import { isPlainObject } from './canonical-json.js'
 import { isSharedScope } from './scope-util.js'
 import { logger } from './logger.js'
-import { mergeSensitivityForWriteback } from './sensitivity-writeback.js'
 import { normalizeEndpointUrl, safeOrigin } from './store/remote-store.js'
 import { ScopeSettingsSchema, type StoreEntry, type ServerStoreEntry } from './schemas/config.js'
+
+/**
+ * The writeback rule for `sensitivity`, shared by `mergeStoresForWriteback` and
+ * `collapseExpandedStores`. `rawValue` (fresh from disk, unvalidated) counts only
+ * if a plain object; `typed` had unknown `forbid` categories dropped at load.
+ * - Nested unknown raw keys survive (one-level merge).
+ * - The raw `forbid` is restored verbatim, so newer categories are never erased,
+ *   unless `authoritative` (server policy just synced from `/me`): typed wins.
+ * - No typed value: the raw value is kept.
+ */
+export function mergeSensitivityForWriteback(
+  rawValue: unknown,
+  typed: object | undefined,
+  authoritative: boolean,
+): Record<string, unknown> | undefined {
+  const raw = rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue)
+    ? (rawValue as Record<string, unknown>)
+    : undefined
+  if (!typed) return raw
+  const restoreRawForbid = raw !== undefined && 'forbid' in raw && !authoritative
+  return {
+    ...(raw ?? {}),
+    ...typed,
+    ...(restoreRawForbid ? { forbid: raw.forbid } : {}),
+  }
+}
 
 /** In-memory marker added to each expanded entry. Value = the server entry's
  * identity ({@link serverEntryIdentities}), never its array position: another

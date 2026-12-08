@@ -1,4 +1,12 @@
 anchors:
+  packages/core/src/outbox-push.ts#queueRetireRemote:
+    kind: guarantee
+    rule: >-
+      Stamping a durable `_retireRemote` entry onto a row is idempotent; a queued remote retire only ever deletes the
+      server copy, never re-sends it, and queuing it twice for the same server id changes nothing.
+    tests:
+      - packages/core/test/outbox-withdrawn.test.ts
+      - "packages/core/test/formal-apply-core-retire-remote.test.ts::flush path: forget during the flush POST queues a retire; the next flush DELETEs it once and never re-POSTs"
   packages/core/src/plur/config-stores.ts#canonicalStorePath:
     kind: guarantee
     rule: >-
@@ -198,16 +206,6 @@ anchors:
       - >-
         packages/core/test/check-server-stores.test.ts::reports a malformed enterprise entry instead of silently
         dropping its server
-  packages/core/src/plur/discovery.ts#discoveryMethods._updateDismissedScopes:
-    kind: guarantee
-    rule: Saving dismissed scopes replaces config.yaml atomically, so a crash mid-write leaves the previous complete config.
-    tests:
-      - >-
-        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
-        next write goes through
-      - >-
-        packages/core/test/config-update-file.test.ts::two engine instances: neither writes from what it held in
-        memory
   packages/core/src/plur/discovery.ts#discoveryMethods.refreshServerScopes:
     kind: guarantee
     rule: >-
@@ -230,6 +228,10 @@ anchors:
     rule: A dismissed scope is not offered again when the server re-advertises it in different letter case.
     tests:
       - packages/core/test/scope-discovery.test.ts::dismissed-scope matching is case-insensitive
+  packages/core/src/plur/discovery.ts#load:
+    kind: guarantee
+    rule: Listing stores with remote counts never hangs on an unresponsive remote; its load is cut off by a timeout.
+    none: no test lists stores against a hanging remote
   packages/core/src/plur/discovery.ts#localForbid:
     kind: guarantee
     rule: >-
@@ -254,10 +256,6 @@ anchors:
       - >-
         packages/core/test/audit-024-r2-discovery-register-pins.test.ts::an agent's registerDiscoveredScopes is
         refused and config.yaml is untouched
-  packages/core/src/plur/discovery.ts#timeoutHandle:
-    kind: guarantee
-    rule: Listing stores with remote counts never hangs on an unresponsive remote; its load is cut off by a timeout.
-    none: no test lists stores against a hanging remote
   packages/core/src/plur/feedback-pin.ts#entry:
     kind: guarantee
     rule: Rating a memory under an explicit scope that two servers claim is refused before either server is asked.
@@ -444,6 +442,13 @@ anchors:
       - >-
         packages/core/test/folder-safety-1588.test.ts::discovery never imports a legacy trust.yaml, and
         still honours it
+  packages/core/src/plur/folders-policy.ts#foldersPolicyMethods._remoteOnlyContext:
+    kind: guarantee
+    rule: In a remote-only folder, a write to a scope two servers claim is refused with nothing written.
+    tests:
+      - >-
+        packages/core/test/formal-remote-only-gate.test.ts::a team scope two servers claim is refused with
+        ScopeConflictError; nothing is written
   packages/core/src/plur/folders-policy.ts#foldersPolicyMethods.setFolder:
     kind: guarantee
     rule: Setting a folder to a project scope that a company server withholds is refused, naming the server.
@@ -459,6 +464,10 @@ anchors:
         packages/core/test/folder-safety-1588.test.ts::PLUR_PATH and the working folder under HOME, no .git: ~/.plur is
         never registered
       - packages/core/test/folder-safety-1588.test.ts::the active store is never registered as a project store
+  packages/core/src/plur/folders-policy.ts#metadataOnly:
+    kind: guarantee
+    rule: In a remote-only folder, history keeps only metadata; free text in an event is never recorded.
+    none: no test checks which history fields are dropped in a remote-only folder
   packages/core/src/plur/folders-policy.ts#ownership:
     kind: guarantee
     rule: In a remote-only folder, an operation on a team-host row whose ownership cannot be determined is refused.
@@ -961,6 +970,25 @@ anchors:
         a draft, not an active replacement
     promises:
       - LRN-9
+  packages/core/src/plur/session-scope-methods.ts#SessionScopeMethods:
+    kind: guarantee
+    rule: >-
+      Keyed session scopes isolate concurrent sessions from each other and from the process-wide slot, and persisting
+      dismissed_scopes deduplicates case-insensitively under the config lock without truncating existing config keys.
+    tests:
+      - packages/core/test/concurrency-session-scope.test.ts::isolates registered sessions from each other and from the process slot
+      - packages/core/test/concurrency-session-scope.test.ts::does not bleed scope between two interleaved learnRouted calls
+      - packages/core/test/concurrency-session-scope.test.ts::keeps scopes apart across a fan-out of sessions writing at once
+  packages/core/src/plur/session-scope-methods.ts#sessionScopeMethods._updateDismissedScopes:
+    kind: guarantee
+    rule: Saving dismissed scopes replaces config.yaml atomically, so a crash mid-write leaves the previous complete config.
+    tests:
+      - >-
+        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
+        next write goes through
+      - >-
+        packages/core/test/config-update-file.test.ts::two engine instances: neither writes from what it held in
+        memory
   packages/core/src/visibility.ts#(module):
     kind: guarantee
     rule: >-
@@ -1141,11 +1169,6 @@ anchors:
     kind: guarantee
     rule: Writing the local-to-server id map is best-effort and never throws.
     none: unwritable id-map file is logged/ignored rather than failing flush
-  packages/core/src/outbox-push.ts#queueRetireRemote:
-    kind: guarantee
-    rule: Stamping a durable `_retireRemote` entry onto a row is idempotent.
-    tests:
-      - packages/core/test/outbox-withdrawn.test.ts
   packages/core/src/outbox-flush.ts#flushOutboxClaimed:
     kind: guarantee
     rule: >-

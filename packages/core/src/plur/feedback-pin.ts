@@ -32,7 +32,7 @@ export function pushedContentSignature(engram: Engram): string {
 }
 
 import { reviseWrite, withdrawHeld, withdrawSent, type QueuedWrite } from '../outbox-write.js'
-import { ExtensionRefusedError } from '../extensions/refused.js'
+import { ExtensionRefusedError } from '../extensions/report.js'
 import { EXTENSION_DATA_CAP_BYTES } from '../extensions/report.js'
 import { heldBy, isRemoval, updateOperation } from './write-pass.js'
 import { type PinActor, PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied, withoutPinRequest } from '../pin-policy.js'
@@ -206,11 +206,14 @@ function outcomePayload(value: unknown): unknown {
 /** Which store holds the memory: "primary", or the scope of a configured store. */
 export interface StoreOption {
   store?: string
-  /** @deprecated Use `store`. */
+  /** @deprecated Removed in 0.26. Use `store`. */
   scope?: string
 }
 
-/** The store a call names, under either name. */
+/**
+ * The store a call names, under either name.
+ * @deprecated Removed in 0.26. Pass `{ store }` directly.
+ */
 export function namedStore(options: StoreOption | undefined, call: string): string | undefined {
   if (options?.store !== undefined && options.scope !== undefined && options.store !== options.scope) {
     throw new TypeError(`${call}: store and scope name two different stores. Pass store only.`)

@@ -14,6 +14,12 @@ and the proof then demands that this is strong enough.
 Covers `visibility.ts`, `store/remote-store.ts` (the last check before a POST), `sync.ts`
 (`pushKeep`), `packs/privacy.ts`, and the senders listed at `Path`.
 
+Checked against 0.25.1 structural slim-down (wave 3): still holds. `store/remote-store.ts`
+extracted error classes/endpoint helpers into `store/remote-errors.ts` and `/me` parsing
+into `store/remote-me.ts`, while `sync.ts` updated its `isPlainObject` import to
+`canonical-json.ts`; every `staysHere` / visibility check before POST/PATCH and `pushKeep`
+is unchanged.
+
 How the model reads the code:
 * visibility is stored only when stated. `none` goes to the team server of its scope, and counts
   as private for a shared repository and a pack (`effectiveVisibility`);

@@ -1,18 +1,36 @@
-import { isPlainObject } from '../plain-object.js'
+import { isPlainObject } from '../canonical-json.js'
+import { staysHere } from '../may-leave.js'
 import { createHash } from 'crypto'
 import { z } from 'zod'
 import { ActivationSchema, type Engram } from '../schemas/engram.js'
 import { logger } from '../logger.js'
 import { normalizeEngramInput } from '../normalize-engram.js'
-import { ScopeMetadataSchema, type ScopeMetadata } from '../schemas/scope-metadata.js'
 import type { ScopeSource } from '../scope-routing.js'
 import { isScopeWithin } from '../scope-util.js'
 import { redactToken } from '../redact-token.js'
-import { staysHere } from '../may-leave.js'
-import { STORED_PRIVATE_REASON } from '../visibility.js'
 import { authenticatedFetch, RemoteConfigurationError, RemoteRequestError, safeOrigin } from './authenticated-fetch.js'
+import {
+  assertMaySend, clearRemoteHostDown, DraftNotAcceptedError, FileStoreEngramNotSentError,
+  isFileStoreRow, markRemoteHostDown, normalizeEndpointUrl, outOfScopeMessage,
+  PrivateEngramNotSentError, RemoteAbortedError, RemoteHttpError, remoteHostDownRemainingMs,
+  RemoteProtocolError, RemoteTimeoutError, sanitiseResponseBody, TOKEN_ENV_UNSET_RE,
+  TokenEnvUnsetError, tokenEnvUnsetDetail, tokenEnvUnsetFix, tokenEnvUnsetMessage,
+  _resetRemoteHostBreaker,
+} from './remote-errors.js'
+import {
+  DRAFT_CAPABILITY, FEEDBACK_SOURCE_CAPABILITY, isSafeHost, parseMeResponse, type MeResponse,
+} from './remote-me.js'
 
-export { RemoteRequestError, safeOrigin }
+export {
+  RemoteRequestError, safeOrigin,
+  clearRemoteHostDown, DraftNotAcceptedError, FileStoreEngramNotSentError,
+  isFileStoreRow, markRemoteHostDown, normalizeEndpointUrl, outOfScopeMessage,
+  PrivateEngramNotSentError, RemoteAbortedError, RemoteHttpError, remoteHostDownRemainingMs,
+  RemoteProtocolError, RemoteTimeoutError, TOKEN_ENV_UNSET_RE,
+  TokenEnvUnsetError, tokenEnvUnsetDetail, tokenEnvUnsetFix, tokenEnvUnsetMessage,
+  _resetRemoteHostBreaker,
+  DRAFT_CAPABILITY, FEEDBACK_SOURCE_CAPABILITY, isSafeHost, type MeResponse,
+}
 
 export interface WriteCheckResult { scope: string; writable: boolean; review_held: boolean; reason?: string }
 
@@ -47,83 +65,11 @@ export const RemoteRowSchema = z.object({
   contraindications: z.array(z.string()).nullish(),
 }).passthrough()
 
-// Truncate and strip control chars from server error bodies before persisting
-// (_outbox.last_error) or throwing them. Only \x00-\x1F and \x7F are replaced, so
-// localised text stays readable. Truncation is by CODE POINT (no lone surrogates in
-// YAML) and runs AFTER substitution.
-function sanitiseResponseBody(raw: string): string {
-  const cleaned = raw.replace(/[\x00-\x1F\x7F]/g, '?')
-  return Array.from(cleaned).slice(0, 200).join('')
-}
-
 // Timeout for each page fetch inside load(). Background loads are not on
 // the hot path — a degraded network that never delivers headers must still
 // eventually unblock the caller. 30 s is generous for a healthy
 // server while still keeping the process mortal on a blackholed route.
 export const LOAD_FETCH_TIMEOUT_MS = 30_000
-
-/**
- * Canonical endpoint identity for a configured remote URL: `https://x.com`,
- * `https://x.com/` and `https://x.com/sse` (and `:443`) name the same server.
- * Every identity comparison (endpoint dedup, addStore, /me metadata matching) must
- * use this fold. Scheme/host are lowercased, default port, userinfo and fragment
- * dropped; a base path keeps its case, less a trailing `/sse` and slash.
- * Comparison-time only: NEVER rewrite a stored config value with the normalized form.
- */
-export function normalizeEndpointUrl(url: string): string {
-  const foldPath = (p: string): string => p.replace(/\/sse\/?$/, '').replace(/\/$/, '')
-  let u: URL
-  try { u = new URL(url) } catch { return foldPath(url) }
-  // URL-parsed: scheme and host case-folded, the
-  // scheme's default port dropped, userinfo and fragment never part of it.
-  // The base path keeps its case; only a trailing /sse and slash fold.
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return foldPath(url)
-  return `${u.protocol}//${u.host}${foldPath(u.pathname)}${u.search}`
-}
-
-// ── Host-level failure breaker ──────────────────────────────────────────────
-// Process-wide memory of origins that failed at the NETWORK level; for a cooldown
-// the PASSIVE read path (load() paging) fast-fails to its cache. fetchBounded
-// (writes, /me, retries) marks and clears but NEVER fast-fails — its probes are the
-// recovery signal. HTTP responses never trip it. Per-process, not persisted.
-const HOST_DOWN_COOLDOWN_MS = 60_000
-const downHosts = new Map<string, number>()
-
-function hostKey(url: string): string {
-  try { return new URL(url).origin } catch { return url }
-}
-
-export function markRemoteHostDown(url: string, at: number = Date.now()): void {
-  const key = hostKey(url)
-  if (!downHosts.has(key)) {
-    logger.warning(
-      `[plur:remote-store] ${key} failed at the network level — fast-failing every store on this host for ${HOST_DOWN_COOLDOWN_MS / 1000}s`,
-    )
-  }
-  downHosts.set(key, at)
-}
-
-/** Milliseconds of cooldown remaining for this URL's host; 0 = host is not marked down. */
-export function remoteHostDownRemainingMs(url: string, now: number = Date.now()): number {
-  const at = downHosts.get(hostKey(url))
-  if (at === undefined) return 0
-  const remaining = HOST_DOWN_COOLDOWN_MS - (now - at)
-  if (remaining <= 0) {
-    downHosts.delete(hostKey(url))
-    return 0
-  }
-  return remaining
-}
-
-/** A network-level SUCCESS against the host clears its down mark — the recovery half of the breaker. */
-export function clearRemoteHostDown(url: string): void {
-  downHosts.delete(hostKey(url))
-}
-
-/** Test seam. */
-export function _resetRemoteHostBreaker(): void {
-  downHosts.clear()
-}
 
 /**
  * Fields whose ABSENCE is more permissive than any present value, so salvage must
@@ -139,153 +85,8 @@ const NEVER_STRIP = new Set(['visibility', 'pinned', 'commitment'])
 /** Per-process dedupe for salvage warnings: one line per (store, field-set), on BOTH read paths. */
 const warnedSalvages = new Set<string>()
 
-/**
- * Thrown when a bounded request misses its deadline, at ANY phase.
- *
- * A distinct type rather than a message: `existsById()` has to re-word a
- * timeout in its own terms, and matching on the text of another function's
- * error is the kind of coupling that breaks silently when the wording changes.
- */
-export class RemoteTimeoutError extends Error {
-  constructor(url: string, ms: number) {
-    super(`request to ${url} timed out after ${ms}ms`)
-    this.name = 'RemoteTimeoutError'
-  }
-}
-
-/**
- * The CALLER's budget ran out, not the remote's.
- *
- * Distinct from {@link RemoteTimeoutError} on purpose: a request cut because a
- * hook had 1.5s left says nothing about whether the host is reachable, so it
- * must not mark the host down or feed the circuit breaker.
- */
-export class RemoteAbortedError extends Error {
-  constructor(url: string) {
-    super(`request to ${url} was cut at the caller's time budget`)
-    this.name = 'RemoteAbortedError'
-  }
-}
-
-/**
- * A write was asked to send an engram whose stored visibility is `private`.
- * Nothing was sent. Not a server answer and not retryable: the row stays on
- * this machine until the user chooses to share it.
- */
-export class PrivateEngramNotSentError extends Error {
-  constructor(id: string, reason: string = STORED_PRIVATE_REASON) {
-    super(`Engram ${id} was not sent: ${reason}, so it stays on this machine.`)
-    this.name = 'PrivateEngramNotSentError'
-  }
-}
-
-/**
- * Text from a local file store was about to go to a server. Nothing was sent:
- * such a row belongs to that file, whatever id it shares with a server's.
- */
-export class FileStoreEngramNotSentError extends Error {
-  constructor(id: string) {
-    super(`Engram ${id} was not sent: it belongs to a local file store, not to this server.`)
-    this.name = 'FileStoreEngramNotSentError'
-  }
-}
-
-/** A draft was about to go to a server that does not say it takes drafts. Nothing was sent. */
-export class DraftNotAcceptedError extends Error {
-  constructor(id: string, url: string) {
-    super(`Engram ${id} was not sent: it is a draft waiting for review, and ${safeOrigin(url)} does not take drafts. Approve it first.`)
-    this.name = 'DraftNotAcceptedError'
-  }
-}
-
-/**
- * A row the loader read from a `stores[].path` file: stamped with a store, and
- * not as a server's. With `stores`, the stamp must name a configured file store.
- */
-export function isFileStoreRow(row: unknown, stores?: ReadonlyArray<{ path?: string; scope?: string }>): boolean {
-  const r = row as { _storeScope?: unknown; _fromRemoteStore?: unknown } | null | undefined
-  return typeof r?._storeScope === 'string' && r._fromRemoteStore !== true
-    && (!stores || stores.some(s => !!s.path && s.scope === r._storeScope))
-}
-
-/** The last gate before the wire, for every request that carries a memory's text. */
-function assertMaySend(row: { id?: unknown; visibility?: unknown; readers?: unknown }, scope: string): void {
-  const stays = staysHere(row)
-  if (stays) throw new PrivateEngramNotSentError(String(row.id), stays.reason)
-  // A stamp naming this store's own scope is no evidence of a file; the engine, which knows the config, decides that one.
-  if (isFileStoreRow(row) && (row as { _storeScope?: unknown })._storeScope !== scope) throw new FileStoreEngramNotSentError(String(row.id))
-}
-
 /** PATCH fields that say nothing about a memory's content. */
 const PATCH_STATE_FIELDS: ReadonlySet<string> = new Set(['pinned', 'status'])
-
-/**
- * The remote answered a write with a non-2xx status.
- *
- * The status is carried as a field so the outbox can record it and
- * tell a refusal (403) from a transient failure (503) without parsing prose.
- */
-export class RemoteHttpError extends Error {
-  readonly status: number
-  /**
-   * @param code the body's own `error` code, read before the body was shortened for display.
-   */
-  constructor(status: number, message: string, readonly code?: string) {
-    super(message)
-    this.name = 'RemoteHttpError'
-    this.status = status
-  }
-}
-
-/** The server answered 2xx with an unusable answer (an invalid id). */
-export class RemoteProtocolError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'RemoteProtocolError'
-  }
-}
-
-/**
- * A remote store whose token comes from an environment variable (`token_env`)
- * that is unset or empty where PLUR runs. Thrown before any request is
- * made, so no unauthenticated call reaches the server. The
- * message names the variable to set and never suggests writing the token into
- * config.yaml — that would undo the reference.
- */
-export class TokenEnvUnsetError extends Error {
-  readonly code = 'token_env_unset'
-  constructor(readonly variable: string, readonly scope: string) {
-    super(tokenEnvUnsetMessage(variable, scope))
-    this.name = 'TokenEnvUnsetError'
-  }
-}
-
-/** The one wording for an unset `token_env` variable, on every surface. */
-export function tokenEnvUnsetMessage(variable: string, scope: string): string {
-  return `the token for ${scope} comes from the environment variable ${variable}, which is unset or empty where PLUR runs — ` +
-    `set ${variable} there and run again (PLUR stores only the variable's name, never the token)`
-}
-
-/**
- * The doctor's check detail for a store whose `token_env` variable is unset —
- * one wording for `plur doctor` and `plur_doctor`.
- */
-export function tokenEnvUnsetDetail(variable: string, scope: string): string {
-  return `NO TOKEN — ${tokenEnvUnsetMessage(variable, scope)}. Team-scoped writes are queuing to the outbox.`
-}
-
-/**
- * The doctor's fix for that store, on both doctors. A running editor or MCP
- * server keeps the environment it started with, so it must be restarted to
- * see the variable.
- */
-export function tokenEnvUnsetFix(url: string, variable: string): string {
-  return `Remote ${url}: set the environment variable ${variable} where PLUR runs (your shell profile, or the env of the editor's MCP server), ` +
-    'then restart the editor or its MCP server so it picks the variable up. Queued engrams flush on the next session start, or run `plur outbox --flush`.'
-}
-
-/** Finds the variable named by {@link tokenEnvUnsetMessage} in recorded error text. */
-export const TOKEN_ENV_UNSET_RE = /environment variable (\S+), which is unset or empty/
 
 // security audit 2026-11-06: remote store bodies are read under a byte cap (a page, any other response).
 const MAX_REMOTE_PAGE_BYTES = 4 * 1024 * 1024
@@ -347,10 +148,6 @@ interface BoundedResponse {
   /** A non-2xx body's `error` code and `id`, read from the raw body. */
   readonly code?: string
   readonly errorId?: string
-}
-
-export function outOfScopeMessage(url: string, rows: number): string {
-  return `[plur:remote-store] ${safeOrigin(url)} sent ${rows} row(s) outside the scopes asked for — DROPPED.`
 }
 
 /** A server-assigned engram id this client accepts. */
@@ -509,75 +306,6 @@ export function salvageRemoteRow(
     }
   }
   return { data: second.data as Record<string, unknown>, salvagedFields }
-}
-
-/**
- * Capability a server advertises in `GET /api/v1/me` → `capabilities[]` when it
- * honours `source` on `POST /engrams/:id/feedback`.
- */
-export const FEEDBACK_SOURCE_CAPABILITY = 'feedback.source'
-
-/**
- * Capability a server advertises when it takes a save with `commitment: draft`
- * into its review queue, and gives it to nobody else before it is approved.
- */
-export const DRAFT_CAPABILITY = 'commitment.draft'
-
-/** Host grammar for server-supplied strings. */
-const HOST_RE = /^[a-z0-9.-]+(:\d{1,5})?$/
-/** A bracketed IPv6 literal with an optional port, e.g. `[2001:db8::1]:8443`. */
-const IPV6_HOST_RE = /^(\[[0-9a-f:.]+\])(?::(\d{1,5}))?$/
-
-/**
- * A server-supplied host: a name or IPv4 address (HOST_RE), or a bracketed
- * IPv6 literal in the canonical form the URL parser prints, with an optional
- * port in range. No userinfo, path or other characters can pass.
- */
-export function isSafeHost(h: string): boolean {
-  if (HOST_RE.test(h)) return true
-  const m = IPV6_HOST_RE.exec(h)
-  if (!m) return false
-  if (m[2] !== undefined && Number(m[2]) > 65535) return false
-  try {
-    return new URL(`http://${m[1]}/`).hostname === m[1]
-  } catch {
-    return false
-  }
-}
-/** Path grammar for server-supplied project paths.
- *  Each segment must start with a word char to prevent path traversal (e.g. `..`). */
-const PATH_RE = /^[\w][\w.-]*(\/[\w][\w.-]*)*$/
-/** ISO-8601 date or date-time. `Date.parse` alone also accepts '1', '2026' and 'March 7, 2026'. */
-const ISO_8601_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?$/
-
-/**
- * The resolved fields returned by GET /api/v1/me.
- * Older servers omit some fields; see per-field comments for the absent values.
- */
-export interface MeResponse {
-  username: string
-  org_id: string
-  role: string
-  scopes: string[]
-  scope_metadata: ScopeMetadata[]
-  capabilities: string[]
-  /** 'absent' when the server sent no field (older server). */
-  scopes_status: 'ok' | 'not_synced' | 'absent'
-  /** 'absent' when the server sent no field (older server). */
-  scope_metadata_status: 'ok' | 'unavailable' | 'absent'
-  /** undefined = field absent; null = GitLab not configured. */
-  gitlab_host: string | null | undefined
-  /** Only entries whose key is in `scopes` and whose value passes the path grammar. */
-  project_paths: Record<string, string>
-  /** undefined = absent = unknown; null = no expiry; string = ISO-8601. */
-  key_expires_at: string | null | undefined
-  /**
-   * True when the body's `scopes` was missing, null, not an array, or an array
-   * with a member that failed the grammar: `scopes` above is then not the
-   * server's list, and discovery treats the answer as degraded (keeps a
-   * non-empty cache). Absent/false = an explicit, valid array (`[]` included).
-   */
-  scopes_malformed?: boolean
 }
 
 /**
@@ -910,136 +638,10 @@ export class RemoteStore {
       const code = r.code === 'scope_lookup_failed' && r.status !== 503 ? undefined : r.code
       throw new RemoteHttpError(r.status, `Remote /me failed: ${r.status}`, code)
     }
-    // A 200 whose JSON body is not an object (a string, number, array or null) is
-    // read as an older server that sent no fields — never a TypeError from `in`.
-    const body = (r.json !== null && typeof r.json === 'object' && !Array.isArray(r.json)
-      ? r.json : {}) as Record<string, unknown>
-    // Values dropped at this boundary, as `field: reason` — never the value.
-    const dropped: string[] = []
-    // Optional, additive. Older servers omit it → []. Same safe-grammar
-    // filter as scope names: nothing malformed enters from a hostile remote.
-    const capabilities = Array.isArray(body['capabilities'])
-      ? (body['capabilities'] as unknown[]).filter((c): c is string => typeof c === 'string' && /^[\w.:-]{1,64}$/.test(c))
-      : []
-    CAPABILITY_CACHE.set(this.capabilityKey(), Promise.resolve(capabilities))
-    KNOWN_CAPABILITIES.set(this.capabilityKey(), capabilities)
-    const rawScopes = body['scopes']
-    const scopes = Array.isArray(rawScopes)
-      // Validate every /me scope to a safe grammar at the trust boundary:
-      //  - a non-string element would later throw in isSharedScope's
-      //    `scope.startsWith(...)` BEFORE the per-scope try/catch — drop non-strings.
-      //  - scope names render verbatim into the session-start guide (the
-      //    agent's directive surface); a name carrying newlines/control chars is a
-      //    prompt-injection channel — require `[\w:./-]+` (allows group:org/team,
-      //    user:*, etc.) so nothing malformed enters from a hostile/MITM remote.
-      ? (rawScopes as unknown[]).filter((s): s is string => typeof s === 'string' && /^[\w:./-]+$/.test(s))
-      : []
-    // Only an explicit array whose every member passed is the server's list.
-    // Missing/null/non-array or a dropped member must not read as an
-    // authoritative [] that clears a cache.
-    const scopes_malformed = !Array.isArray(rawScopes) || scopes.length !== (rawScopes as unknown[]).length
-    if (scopes_malformed && rawScopes !== undefined) dropped.push(Array.isArray(rawScopes) ? `scopes: ${(rawScopes as unknown[]).length - scopes.length} invalid` : 'scopes: not a list')
-
-    // scopes_status — unknown values → 'absent' (forward-compat)
-    const rawScopesStatus = body['scopes_status']
-    const scopes_status: MeResponse['scopes_status'] =
-      rawScopesStatus === 'ok' || rawScopesStatus === 'not_synced' ? rawScopesStatus : 'absent'
-
-    // scope_metadata_status — unknown values → 'absent'
-    const rawScopeMetadataStatus = body['scope_metadata_status']
-    const scope_metadata_status: MeResponse['scope_metadata_status'] =
-      rawScopeMetadataStatus === 'ok' || rawScopeMetadataStatus === 'unavailable'
-        ? rawScopeMetadataStatus : 'absent'
-
-    // gitlab_host — must pass host grammar; null stays null; absent → undefined
-    const rawGitlabHost = body['gitlab_host']
-    const gitlab_host: MeResponse['gitlab_host'] =
-      rawGitlabHost === null ? null
-      : typeof rawGitlabHost === 'string' && isSafeHost(rawGitlabHost) ? rawGitlabHost
-      : undefined
-    if (rawGitlabHost !== undefined && gitlab_host === undefined) dropped.push('gitlab_host: invalid')
-
-    // project_paths — only entries whose key is in scopes AND whose value
-    // passes the path grammar; an absent field yields {}
-    const project_paths: Record<string, string> = {}
-    const rawPaths = body['project_paths']
-    if (rawPaths !== null && typeof rawPaths === 'object') {
-      let notGranted = 0
-      let badPath = 0
-      for (const [k, v] of Object.entries(rawPaths as Record<string, unknown>)) {
-        if (!scopes.includes(k)) notGranted++
-        else if (typeof v !== 'string' || !PATH_RE.test(v)) badPath++
-        else project_paths[k] = v
-      }
-      if (notGranted) dropped.push(`project_paths: ${notGranted} not-granted`)
-      if (badPath) dropped.push(`project_paths: ${badPath} invalid`)
-    }
-
-    // key_expires_at — absent → undefined (unknown); null → null (no expiry);
-    // a string that is not valid ISO-8601 → undefined
-    const rawKeyExpiry = body['key_expires_at']
-    const key_expires_at: MeResponse['key_expires_at'] =
-      !('key_expires_at' in body) ? undefined
-      : rawKeyExpiry === null ? null
-      : typeof rawKeyExpiry === 'string' && ISO_8601_RE.test(rawKeyExpiry) && !isNaN(Date.parse(rawKeyExpiry)) ? rawKeyExpiry
-      : undefined
-    if (rawKeyExpiry !== undefined && key_expires_at === undefined) dropped.push('key_expires_at: invalid')
-    if (dropped.length) {
-      logger.warning(`[plur:remote-store] ${safeOrigin(this.url)} sent /me fields that do not conform (${dropped.join('; ')}) — DROPPED.`)
-    }
-
-    return {
-      username: typeof body['username'] === 'string' ? body['username'] : '',
-      org_id:   typeof body['org_id'] === 'string' ? body['org_id'] : '',
-      role:     typeof body['role'] === 'string' ? body['role'] : '',
-      scopes,
-      capabilities,
-      scopes_status,
-      scope_metadata_status,
-      gitlab_host,
-      project_paths,
-      key_expires_at,
-      ...(scopes_malformed ? { scopes_malformed: true } : {}),
-      // Self-describing scope metadata served by the enterprise
-      // `scopes` table. Validate each entry through the SAME ScopeMetadataSchema
-      // the local config path uses — a hostile/old remote can send anything, so
-      // drop entries that don't parse (and any whose `scope` isn't in the
-      // authorized set, so a remote can't smuggle metadata for an unrelated
-      // scope into discovery). Absent/empty → [] (older servers).
-      // A dropped entry must SAY SO: `rankScopes` skips entries with empty
-      // covers, so a server/client shape mismatch would silently disable
-      // covers-based auto-routing and send every unscoped write to the
-      // personal `unscoped_default`. The authorized-set drop stays quiet: that
-      // one is a deliberate refusal, not an unexpected shape.
-      scope_metadata: Array.isArray(body['scope_metadata'])
-        ? (body['scope_metadata'] as unknown[]).flatMap((m) => {
-            const parsed = ScopeMetadataSchema.safeParse(m)
-            if (!parsed.success) {
-              // Log PATHS and CODES only, never server-controlled values:
-              // a Zod message can embed the received value, and a crafted one
-              // could carry control chars to forge log lines.
-              const why = parsed.error.issues
-                .map(i => `${i.path.join('.') || '(root)'}: ${i.code}`)
-                .join('; ')
-              // Named only when it is a scope this answer granted: any other
-              // text is the server's and could carry anything, the bearer key
-              // included.
-              const rawScope = (m as { scope?: unknown } | null)?.scope
-              const safeScope = typeof rawScope === 'string' && scopes.includes(rawScope)
-                ? rawScope.replace(/[^\w:./-]/g, '?').slice(0, 64)
-                : '<a scope not granted>'
-              logger.warning(
-                `[plur:remote-store] ${safeOrigin(this.url)} sent scope metadata for "${safeScope}" that does not conform ` +
-                `(${why}) — DROPPED. That scope cannot participate in covers-based auto-routing until the ` +
-                `server sends a conforming shape, so unscoped writes may fall back to the personal default.`,
-              )
-              return []
-            }
-            if (!scopes.includes(parsed.data.scope)) return []
-            return [parsed.data]
-          })
-        : [],
-    }
+    const parsed = parseMeResponse(r.json, this.url)
+    CAPABILITY_CACHE.set(this.capabilityKey(), Promise.resolve(parsed.capabilities))
+    KNOWN_CAPABILITIES.set(this.capabilityKey(), parsed.capabilities)
+    return parsed
   }
 
   /**

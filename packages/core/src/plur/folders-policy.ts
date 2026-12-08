@@ -25,6 +25,7 @@ import { Plur } from '../index.js'
 import { PinDeniedError, type PinActor } from '../pin-policy.js'
 import { logger } from '../logger.js'
 import { canonicalize } from '../project-config.js'
+import { hasRestrictedReaders } from '../readers.js'
 import {
     RemoteOnlyWriteError,
     type RemoteOnlyBinding,
@@ -32,10 +33,12 @@ import {
 } from '../remote-only.js'
 import { formatServerSessionLine, type ServerSessionState } from '../save-destination.js'
 import type { Engram } from '../schemas/engram.js'
+import { isLocalOnlyScope } from '../scope-target.js'
 import { isScopeWithin, isSharedScope } from '../scope-util.js'
 import { resolveScopeTarget } from '../store-resolver.js'
 import { isQueuedForFolder } from '../store/remote-only-store-guard.js'
-import { normalizeEndpointUrl } from '../store/remote-store.js'
+import { normalizeEndpointUrl, type RemoteStore } from '../store/remote-store.js'
+import type { LearnContext } from '../types.js'
 import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import {
     coveringTrustedAncestor as _coveringTrustedAncestor,
@@ -45,6 +48,27 @@ import {
     untrustDirectory as _untrustDirectory,
 } from '../trust.js'
 import { isEnterpriseServerEntry, isPlainObject, isUnder, REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
+
+/**
+ * A history event's `data` with only metadata kept (remote-only): numbers,
+ * booleans and null; strings only under keys that hold ids, scopes, states
+ * or kinds; arrays of such strings under those keys. Anything else is left
+ * out, so a new free-text field is never recorded by default.
+ */
+export function metadataOnly(data: Record<string, unknown>): Record<string, unknown> {
+  const SAFE = /^(id|ids|engram_id|engram_ids|.*_id|.*_ids|scope|scopes|.*_scope|.*_scopes|store|stores|signal|status|.*_status|state|kind|type|mode|event|operation|op|hash|.*_hash)$/
+  // `source` is an enum-like tag on most events ('inject', 'session_start'),
+  // but free text on some: kept only when it is one token.
+  const TOKEN = /^[A-Za-z0-9_.:-]{1,64}$/
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(data ?? {})) {
+    if (v === null || typeof v === 'number' || typeof v === 'boolean') out[k] = v
+    else if (SAFE.test(k) && typeof v === 'string' && v.length <= 200 && !/[\r\n]/.test(v)) out[k] = v
+    else if (k === 'source' && typeof v === 'string' && TOKEN.test(v)) out[k] = v
+    else if (SAFE.test(k) && Array.isArray(v) && v.every(x => typeof x === 'string' && x.length <= 200 && !/[\r\n]/.test(x))) out[k] = v
+  }
+  return out
+}
 
 export interface FoldersPolicyMethods {
   /** Whether this instance ran (and would re-run) cwd store discovery. */
@@ -225,6 +249,40 @@ export interface FoldersPolicyMethods {
    * the command that adds them (`plur folders set <folder> --on`).
    */
   skippedProjectStores(cwd?: string): Array<{ path: string; folder: string }>
+
+  /**
+   * remote-only: whether a walk over url stores for a BARE id may contact
+   * the store serving `scope` — only the folder's own team store. An explicit
+   * team scope is checked by its caller instead.
+   */
+  /** @internal */
+  _remoteOnlyWalkAllows(scope: string, requested?: string): boolean
+
+  /**
+   * remote-only: true only when the host positively holds the row the id names
+   * and that row is in a deliverable team scope. Unknown —
+   * a failed probe, or a row the host says it holds but does not hand over —
+   * is false, as is a personal row.
+   */
+  /** @internal */
+  _remoteRowOwnedByTeam(driver: RemoteStore, serverId: string): Promise<boolean>
+
+  /**
+   * The ONE rule for "a deliverable team scope": a
+   * shared, non-personal, non-local-family scope with a writable url store in
+   * the config. Used by the store guard, the queue hold, learn routing in a
+   * remote-only folder, the flush, and the remote walks while bound.
+   */
+  /** @internal */
+  _isDeliverableTeamScope(scope: string): boolean
+
+  /**
+   * The write context a remote-only instance accepts for `context`, with the
+   * folder's team scope filled in when none is given. Throws
+   * RemoteOnlyWriteError for anything that would stay on this machine.
+   */
+  /** @internal */
+  _remoteOnlyContext<T extends LearnContext>(context: T | undefined): T | undefined
 }
 
 export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
@@ -620,5 +678,66 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
       out.push({ path: candidate, folder: dir })
     }
     return out
+  },
+
+  _remoteOnlyWalkAllows(scope: string, requested?: string): boolean {
+    const ro = this._remoteOnly
+    if (!ro || ro.blocked) return false
+    // The scope the caller named, when it is a deliverable team scope (its
+    // rows are checked by _remoteOnlyRefuseLocalRow); else the folder's own.
+    const allowed = requested && this._isDeliverableTeamScope(requested) ? requested : ro.scope
+    if (!allowed || !this._isDeliverableTeamScope(scope)) return false
+    if (scope === allowed) return true
+    const target = resolveScopeTarget(allowed, this.config.stores ?? [])
+    return target.kind === 'remote' && target.entry?.scope === scope
+  },
+
+  async _remoteRowOwnedByTeam(driver: RemoteStore, serverId: string): Promise<boolean> {
+    try {
+      const ownership = driver.probeById
+        ? await driver.probeById(serverId, { signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS) })
+        : 'assumed'
+      if (ownership === 'unknown' || ownership === 'absent') return false
+      const row = await driver.getById(serverId)
+      return !!row && this._isDeliverableTeamScope(row.scope)
+    } catch {
+      return false
+    }
+  },
+
+  _isDeliverableTeamScope(scope: string): boolean {
+    if (!scope || !isSharedScope(scope)) return false
+    const stores = this.config.stores ?? []
+    if (isLocalOnlyScope(scope, stores)) return false
+    if (scope.toLowerCase().startsWith('user:')) return false
+    // Where a write goes is the shared resolver's answer: one writable
+    // server for exactly this scope. A scope two servers claim (`conflict`) or
+    // one not granted (`unauthorized`) is not deliverable.
+    const target = resolveScopeTarget(scope, stores)
+    return target.kind === 'remote' && target.writable
+  },
+
+  _remoteOnlyContext<T extends LearnContext>(context: T | undefined): T | undefined {
+    const ro = this._remoteOnly
+    if (!ro) return context
+    this.reloadConfigIfChanged()
+    const requested = context?.scope ?? undefined
+    const refuse = (why: RemoteOnlyRefusal): never => { throw this._remoteOnlyError(why, requested) }
+    // An unreadable map / unresolvable folder writes NOTHING, an explicit team
+    // scope included.
+    if (ro.blocked) refuse('blocked')
+    if (context?.visibility === 'private' || hasRestrictedReaders(context)) refuse('private')
+    const target = requested ?? ro.scope
+    if (!target) refuse('no-scope')
+    // A scope two servers claim is refused by the shared resolver's own error,
+    // before any remote-only reason.
+    this._refuseScopeConflict(target!)
+    if (requested !== undefined && requested !== ro.scope) {
+      if (!isSharedScope(requested)) refuse('personal-scope')
+      if (!this._isDeliverableTeamScope(requested)) refuse('local-only-scope')
+    } else if (!this._isDeliverableTeamScope(target!)) {
+      refuse('no-store')
+    }
+    return { ...(context ?? {}), scope: target! } as T
   },
 }

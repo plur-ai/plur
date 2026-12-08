@@ -11,6 +11,10 @@ facade; `learn()` and `flushOutbox()` share `reconcileDeliveredRow` for merge-ba
 cancellation handling, and `outbox-claims.ts` preserves the exact `O_EXCL` claim/takeover
 protocol without altering any modelled branch.
 
+Checked against 0.25.1 structural slim-down (wave 3): still holds. `plur/outbox.ts`
+re-exports `queueRetireRemote`, `stillQueued`, and `stillQueuedFor` from
+`outbox-push.ts` (replacing forwarding wrappers on `Plur`); no write-path branch changed.
+
 Models, branch for branch, the parts of the write path the WritePath cluster
 covers. Each section names the code it mirrors. Payloads (statements, ids,
 content scanners, config) are abstracted: theorems quantify over them.

@@ -225,6 +225,241 @@ anchors:
     kind: guarantee
     rule: A backup failure never makes the triggering write fail, and a store that fails the gate is reported.
     none: no test makes the snapshot itself throw and checks the write still succeeds
+  packages/core/src/device-sign-in.ts#urlOpener:
+    kind: guarantee
+    rule: On Windows a URL is opened with rundll32, never cmd /c start, so it is not split at &.
+    tests:
+      - packages/cli/test/windows-codex-1604-audit.test.ts::uses rundll32 url.dll,FileProtocolHandler on Windows
+  packages/core/src/engram-ids.ts#engramIdDatePrefix:
+    kind: guarantee
+    rule: New local ids are always minted in the full-date form; the legacy compact form is read but never minted.
+    tests:
+      - packages/core/test/engrams.test.ts::mints canonical full-date IDs (ENG-YYYY-MM-DD-NNN)
+  packages/core/src/engram-ids.ts#generateEngramId:
+    kind: guarantee
+    rule: A new id never reuses one minted earlier, even after the memory holding it was compacted away.
+    tests:
+      - packages/core/test/engram-id-reuse.test.ts::a compacted id is not handed to the next engram
+      - packages/core/test/engram-id-reuse.test.ts::is purely additive — extra ids can only raise the suffix
+  packages/core/src/engram-ids.ts#legacyStorePrefix:
+    kind: guarantee
+    rule: The legacy three-letter store prefix is only read, never used to mint a new id.
+    none: no test checks that no new id carries the legacy prefix
+  packages/core/src/engram-ids.ts#m:
+    kind: note
+    why: A warning to callers not to strip prefixes blindly with the permissive pattern.
+  packages/core/src/engram-ids.ts#matchLegacyPackId:
+    kind: guarantee
+    rule: >-
+      An earlier-form pack id resolves only when exactly one pack row answers to it; a current id always wins, and an id
+      two packs share names neither.
+    tests:
+      - packages/core/test/pack-legacy-id-and-stale-copy.test.ts::an earlier id two packs answer to names neither
+      - >-
+        packages/core/test/pack-legacy-id-and-stale-copy.test.ts::a slug-form pack keeps its id, which the earlier
+        scheme already gave it
+  packages/core/src/engram-ids.ts#namespaceEngramId:
+    kind: guarantee
+    rule: "Namespacing an id is idempotent: an already-namespaced or legacy-prefixed id is not wrapped twice."
+    tests:
+      - >-
+        packages/core/test/store-prefix-unique.test.ts::namespaceEngramId is idempotent and upgrades an old-form id of
+        the same scope
+  packages/core/src/engram-ids.ts#namespacePackEngrams:
+    kind: guarantee
+    rule: >-
+      Pack rows are handed out under pack ids with references inside the pack rewritten to match, and the pack file
+      itself is never modified.
+    tests:
+      - >-
+        packages/core/test/pack-id-distinct-from-own.test.ts::a pack whose rule was corrected inside the pack delivers
+        only the correction
+    promises:
+      - PCK-3
+  packages/core/src/engram-ids.ts#packEngramId:
+    kind: guarantee
+    rule: >-
+      A pack row is never handed out under the same id as one of my own memories, and two packs shipping one id stay
+      distinct.
+    tests:
+      - >-
+        packages/core/test/pack-id-distinct-from-own.test.ts::a pack row carrying my memory id is injected under a pack
+        id, not mine
+      - packages/core/test/pack-id-distinct-from-own.test.ts::two packs shipping the same id stay distinct
+    promises:
+      - PCK-4
+  packages/core/src/engram-ids.ts#packIdSlug:
+    kind: guarantee
+    rule: Two different pack names never produce the same pack id part.
+    tests:
+      - >-
+        packages/core/test/pack-id-distinct-from-own.test.ts::two pack names that normalise to the same slug still get
+        distinct ids
+  packages/core/src/engram-ids.ts#parseNamespacedId:
+    kind: guarantee
+    rule: A bare id or a pack id is never mistaken for a store-namespaced id.
+    tests:
+      - packages/core/test/store-prefix.test.ts::does not mangle server, cold, or pack engram shapes
+  packages/core/src/engram-ids.ts#storePrefix:
+    kind: guarantee
+    rule: Scopes that share the first three letters still get different store prefixes.
+    tests:
+      - packages/core/test/store-prefix-unique.test.ts::two team scopes of one org get different prefixes
+      - packages/core/test/store-prefix-unique.test.ts::no collisions across a realistic set of scopes
+  packages/core/src/engrams.ts#YamlStoreState:
+    kind: guarantee
+    rule: >-
+      Loading a store never writes history; an id rename found at load is recorded by the next write that puts the new
+      id on disk.
+    tests:
+      - >-
+        packages/core/test/formal-audit-persist-renames.test.ts::a read-only load writes no history, however often it
+        runs
+      - >-
+        packages/core/test/formal-audit-persist-renames.test.ts::the rename is recorded once, by the write that puts the
+        new id on disk
+  packages/core/src/folder-match.ts#FolderEntry:
+    kind: guarantee
+    rule: A folder entry marked literal is never read as a glob, even when its name contains * or ?.
+    tests:
+      - packages/core/test/folders.test.ts::records a folder named proj? literally, so its siblings stay unmapped
+  packages/core/src/folder-match.ts#applied:
+    kind: guarantee
+    rule: >-
+      An entry that names a folder only by another spelling (as typed, through a symlink, or in another case) never
+      contributes its trust grant or scope.
+    tests:
+      - >-
+        packages/core/test/folders.test.ts::a merge never activates the grant or scope of an entry spelled through a
+        symlink
+  packages/core/src/folder-match.ts#couldMean:
+    kind: guarantee
+    rule: A relative off or remote-only entry keeps memory off wherever it could have been meant, from every working folder.
+    tests:
+      - "packages/core/test/folder-relative-entry-1376.test.ts::a relative %s (%s) keeps memory off there from every working folder, whatever else turns it on"
+  packages/core/src/folder-match.ts#entryForms:
+    kind: guarantee
+    rule: >-
+      A stored folder entry is never resolved on disk, so a symlink planted after the decision cannot redirect it;
+      folding case never drops an off match.
+    tests:
+      - >-
+        packages/core/test/folders.test.ts::a symlinked path resolves to the same entry, and a symlink swapped in later
+        is not trusted
+      - packages/core/test/folders.test.ts::an `off` entry spelled in another case covers the folder
+  packages/core/src/folder-match.ts#findEntryIndex:
+    kind: guarantee
+    rule: >-
+      On a case-insensitive filesystem an edit or removal finds an entry recorded in another letter case instead of
+      adding a second one, without resolving the path on disk.
+    tests:
+      - packages/core/test/folders.test.ts::set and rm find an entry recorded in another case, and set replaces it
+  packages/core/src/folder-match.ts#namesSameFolder:
+    kind: guarantee
+    rule: >-
+      Revoking a trust grant removes every spelling of that folder's grant but never a sibling folder's that differs
+      only in case.
+    tests:
+      - packages/core/test/folders.test.ts::line that differs only in case (case-sensitive filesystem)
+      - >-
+        packages/core/test/folders.test.ts::untrust removes a ~-spelled trust.yaml line (the map matcher, not string
+        equality)
+  packages/core/src/folder-match.ts#same:
+    kind: guarantee
+    rule: >-
+      Letter case is never folded blindly: on a case-sensitive volume revoking one folder does not remove a sibling's
+      entry that differs only in case.
+    tests:
+      - packages/core/test/folders.test.ts::line that differs only in case (case-sensitive filesystem)
+  packages/core/src/folder-match.ts#sameFolderIgnoringCase:
+    kind: guarantee
+    rule: >-
+      Two spellings differing only in case are treated as one folder only when they are the same directory entry; links
+      are never followed and any error means no match.
+    tests:
+      - >-
+        packages/core/test/folders.test.ts::a sibling folder that differs only in case keeps its own entry
+        (case-sensitive filesystem)
+  packages/core/src/folder-nonces.ts#FOLDER_NONCE_TTL_MS:
+    kind: note
+    why: Defines a nonce lifetime; 'never reports its end' describes the case it covers.
+  packages/core/src/folder-nonces.ts#hostFolderNonces:
+    kind: guarantee
+    rule: >-
+      A host's outstanding nonces are reused only for the same process id and start time, so a reused process id never
+      matches, and the lookup consumes nothing.
+    tests:
+      - >-
+        packages/core/test/folder-lows-1562.test.ts::the same pid with another start time is another process: nothing to
+        reuse
+    lean:
+      - PlurSpec/FolderRules.lean:no_start_no_match
+      - PlurSpec/FolderRules.lean:match_same_pid_close
+      - PlurSpec/FolderRules.lean:reused_pid_far_start
+  packages/core/src/folder-nonces.ts#issueFolderNonceUnlocked:
+    kind: note
+    why: Explains the order of cleanup when issuing a nonce.
+  packages/core/src/folder-nonces.ts#lockHeld:
+    kind: guarantee
+    rule: >-
+      Every read-modify-write of the folder map, legacy trust list and nonce files is serialised under one lock, so
+      parallel edits never lose writes.
+    tests:
+      - >-
+        packages/core/test/formal-folder-rules-writes.test.ts::parallel folder-map writes from several processes lose
+        none
+  packages/core/src/folder-nonces.ts#nonces:
+    kind: guarantee
+    rule: A malformed record in one nonce file never makes another session's folder answer fail.
+    tests:
+      - >-
+        packages/core/test/folder-nonce-sweep.test.ts::a file with a null or garbage record does not make another
+        session
+  packages/core/src/folder-nonces.ts#sweepFolderNonces:
+    kind: guarantee
+    rule: Only nonce files none of whose nonces could still be redeemed are swept; an unreadable file is judged by its age.
+    tests:
+      - packages/core/test/folder-nonce-sweep.test.ts::a file with one live nonce among expired ones is kept
+      - >-
+        packages/core/test/folder-nonce-sweep.test.ts::an unreadable file is swept by its age on disk, a fresh one is
+        left
+  packages/core/src/folder-nonces.ts#verifyFolderNonce:
+    kind: guarantee
+    rule: >-
+      A nonce that is unknown, expired, or issued for a different folder or answer is refused, a failed write never
+      burns it, and a record with no bound answer authorises nothing.
+    tests:
+      - packages/core/test/folders.test.ts::a missing or stale nonce is refused and nothing is written
+      - packages/core/test/folders.test.ts::a nonce record with no bound answer authorises nothing
+    lean:
+      - PlurSpec/FolderRules.lean:verify_binds
+      - PlurSpec/FolderRules.lean:unbound_record_authorises_nothing
+      - PlurSpec/FolderRules.lean:failed_write_keeps_nonce
+  packages/core/src/history-analytics.ts#TAIL_BYTES:
+    kind: note
+    why: States that the tail window is a heuristic, not a guarantee.
+  packages/core/src/history-analytics.ts#evTime:
+    kind: guarantee
+    rule: The injection duplicate check never drops a real record because of an unparseable or future timestamp.
+    tests:
+      - packages/core/test/injection-dedup.test.ts::treats an unparseable timestamp as OUT of the window
+      - packages/core/test/injection-dedup.test.ts::treats a future timestamp as OUT of the window
+  packages/core/src/history-analytics.ts#generateInjectionId:
+    kind: guarantee
+    rule: An injection record holds memory ids only, never their statements, and no injection outcome is ever synthesised.
+    tests:
+      - packages/core/test/co-injection-fields.test.ts::still records ids and query_hash
+    promises:
+      - PROOF-2
+  packages/core/src/history-analytics.ts#readCoInjections:
+    kind: guarantee
+    rule: >-
+      Reading injection records never throws; unknown sources become unknown, and non-string ids and malformed
+      timestamps are dropped.
+    tests:
+      - packages/core/test/co-injection-fields.test.ts::coerces an unrecognised source to "unknown"
+      - packages/core/test/co-injection-fields.test.ts::drops non-string ids so they can never reach a renderer
+      - packages/core/test/co-injection-fields.test.ts::drops a Date.parse-lenient timestamp carrying a control char
   packages/core/src/restore.ts#plan:
     kind: guarantee
     rule: A restore runs under the store lock and replaces the store atomically, refusing a backup that does not verify.
@@ -578,27 +813,6 @@ anchors:
       - packages/core/test/unreadable-store-guard.test.ts::the engrams SURVIVE a write attempt against a corrupted store
     promises:
       - DUR-3
-  packages/core/src/engrams.ts#HeldFile:
-    kind: note
-    why: Type documentation for records held back from a commit; no rule of its own.
-  packages/core/src/engrams.ts#HeldRecoveryUnreadableError:
-    kind: note
-    why: Names an error type; 'cannot be read' describes when it is thrown.
-  packages/core/src/engrams.ts#PendingRename:
-    kind: guarantee
-    rule: >-
-      Loading a store never writes history; an id rename found at load is recorded by the next write that puts the new
-      id on disk.
-    tests:
-      - >-
-        packages/core/test/formal-audit-persist-renames.test.ts::a read-only load writes no history, however often it
-        runs
-      - >-
-        packages/core/test/formal-audit-persist-renames.test.ts::the rename is recorded once, by the write that puts the
-        new id on disk
-  packages/core/src/engrams.ts#SYNC_HELD_RENAME_REASON:
-    kind: note
-    why: A history reason label; 'never-pushed' describes the record, not a rule.
   packages/core/src/engrams.ts#assertShrinkAllowed:
     kind: guarantee
     rule: >-
@@ -631,11 +845,6 @@ anchors:
       - >-
         packages/core/test/store-corruption-guard.test.ts::counts records exactly without parsing, including multi-line
         scalars
-  packages/core/src/engrams.ts#engramIdDatePrefix:
-    kind: guarantee
-    rule: New local ids are always minted in the full-date form; the legacy compact form is read but never minted.
-    tests:
-      - packages/core/test/engrams.test.ts::mints canonical full-date IDs (ENG-YYYY-MM-DD-NNN)
   packages/core/src/engrams.ts#engramStoreEntries:
     kind: guarantee
     rule: A store whose engrams key has no value is refused as unreadable, not loaded as empty.
@@ -643,20 +852,6 @@ anchors:
       - packages/core/test/store-corruption-guard.test.ts::refuses a null engrams key
     promises:
       - DUR-3
-  packages/core/src/engrams.ts#generateEngramId:
-    kind: guarantee
-    rule: A new id never reuses one minted earlier, even after the memory holding it was compacted away.
-    tests:
-      - packages/core/test/engram-id-reuse.test.ts::a compacted id is not handed to the next engram
-      - packages/core/test/engram-id-reuse.test.ts::is purely additive — extra ids can only raise the suffix
-  packages/core/src/engrams.ts#isTransientPackDir:
-    kind: guarantee
-    rule: A staging or displaced copy left behind by a pack install is never treated as a pack.
-    tests:
-      - >-
-        packages/core/test/pack-integrity-v2.test.ts::staging and displaced copies left by an install are not treated as
-        packs
-      - packages/core/test/pack-registry-dir.test.ts::a leftover staging copy does not make the legacy row ambiguous
   packages/core/src/engrams.ts#judgeShrink:
     kind: guarantee
     rule: >-
@@ -671,78 +866,6 @@ anchors:
         erode the store below half
     promises:
       - DUR-4
-  packages/core/src/engrams.ts#legacyStorePrefix:
-    kind: guarantee
-    rule: The legacy three-letter store prefix is only read, never used to mint a new id.
-    none: no test checks that no new id carries the legacy prefix
-  packages/core/src/engrams.ts#m:
-    kind: note
-    why: A warning to callers not to strip prefixes blindly with the permissive pattern.
-  packages/core/src/engrams.ts#matchLegacyPackId:
-    kind: guarantee
-    rule: >-
-      An earlier-form pack id resolves only when exactly one pack row answers to it; a current id always wins, and an id
-      two packs share names neither.
-    tests:
-      - packages/core/test/pack-legacy-id-and-stale-copy.test.ts::an earlier id two packs answer to names neither
-      - >-
-        packages/core/test/pack-legacy-id-and-stale-copy.test.ts::a slug-form pack keeps its id, which the earlier
-        scheme already gave it
-  packages/core/src/engrams.ts#mergeHeldRecords:
-    kind: guarantee
-    rule: >-
-      A held, never-pushed record whose id a pulled record carries with different content is kept under a fresh id, and
-      an identical one is not added twice.
-    lean:
-      - PlurSpec/R2Persist.lean:restore_both_reachable
-      - PlurSpec/Persistence.lean:r2_rekey_no_loss
-    tests:
-      - >-
-        packages/core/test/sync-steps.test.ts::a write before that sync keeps them once
-    promises:
-      - SYN-5
-  packages/core/src/engrams.ts#namespaceEngramId:
-    kind: guarantee
-    rule: "Namespacing an id is idempotent: an already-namespaced or legacy-prefixed id is not wrapped twice."
-    tests:
-      - >-
-        packages/core/test/store-prefix-unique.test.ts::namespaceEngramId is idempotent and upgrades an old-form id of
-        the same scope
-  packages/core/src/engrams.ts#namespacePackEngrams:
-    kind: guarantee
-    rule: >-
-      Pack rows are handed out under pack ids with references inside the pack rewritten to match, and the pack file
-      itself is never modified.
-    tests:
-      - >-
-        packages/core/test/pack-id-distinct-from-own.test.ts::a pack whose rule was corrected inside the pack delivers
-        only the correction
-    promises:
-      - PCK-3
-  packages/core/src/engrams.ts#packEngramId:
-    kind: guarantee
-    rule: >-
-      A pack row is never handed out under the same id as one of my own memories, and two packs shipping one id stay
-      distinct.
-    tests:
-      - >-
-        packages/core/test/pack-id-distinct-from-own.test.ts::a pack row carrying my memory id is injected under a pack
-        id, not mine
-      - packages/core/test/pack-id-distinct-from-own.test.ts::two packs shipping the same id stay distinct
-    promises:
-      - PCK-4
-  packages/core/src/engrams.ts#packIdSlug:
-    kind: guarantee
-    rule: Two different pack names never produce the same pack id part.
-    tests:
-      - >-
-        packages/core/test/pack-id-distinct-from-own.test.ts::two pack names that normalise to the same slug still get
-        distinct ids
-  packages/core/src/engrams.ts#parseNamespacedId:
-    kind: guarantee
-    rule: A bare id or a pack id is never mistaken for a store-namespaced id.
-    tests:
-      - packages/core/test/store-prefix.test.ts::does not mangle server, cold, or pack engram shapes
   packages/core/src/engrams.ts#parseRecordArrayFile:
     kind: guarantee
     rule: >-
@@ -785,12 +908,6 @@ anchors:
       - packages/core/test/store-corruption-guard.test.ts::refuses a write of an empty array over a populated store
     promises:
       - DUR-4
-  packages/core/src/engrams.ts#storePrefix:
-    kind: guarantee
-    rule: Scopes that share the first three letters still get different store prefixes.
-    tests:
-      - packages/core/test/store-prefix-unique.test.ts::two team scopes of one org get different prefixes
-      - packages/core/test/store-prefix-unique.test.ts::no collisions across a realistic set of scopes
   packages/core/src/episodes.ts#captureEpisode:
     kind: guarantee
     rule: episodes.yaml is never written with a wider file mode than the store's engrams.yaml.
@@ -1125,14 +1242,6 @@ anchors:
       - >-
         packages/core/test/folder-remote-only.test.ts::recall and inject dial the folder scope and read packs, never the
         personal local store
-  packages/core/src/folders.ts#FOLDER_NONCE_TTL_MS:
-    kind: note
-    why: Defines a nonce lifetime; 'never reports its end' describes the case it covers.
-  packages/core/src/folders.ts#FolderEntry:
-    kind: guarantee
-    rule: A folder entry marked literal is never read as a glob, even when its name contains * or ?.
-    tests:
-      - packages/core/test/folders.test.ts::records a folder named proj? literally, so its siblings stay unmapped
   packages/core/src/folders.ts#FolderMapFault:
     kind: note
     why: Type documentation; 'cannot be used' describes the fault.
@@ -1160,11 +1269,6 @@ anchors:
       - OFF-3
     lean:
       - PlurSpec/FolderRules.lean:malformed_never_on
-  packages/core/src/folders.ts#couldMean:
-    kind: guarantee
-    rule: A relative off or remote-only entry keeps memory off wherever it could have been meant, from every working folder.
-    tests:
-      - "packages/core/test/folder-relative-entry-1376.test.ts::a relative %s (%s) keeps memory off there from every working folder, whatever else turns it on"
   packages/core/src/folders.ts#WithheldServers:
     kind: guarantee
     rule: >-
@@ -1204,15 +1308,6 @@ anchors:
       - >-
         packages/core/test/folders.test.ts::refuses $HOME, a symlink to it, an ancestor and the filesystem root; nothing
         is written
-  packages/core/src/folders.ts#applied:
-    kind: guarantee
-    rule: >-
-      An entry that names a folder only by another spelling (as typed, through a symlink, or in another case) never
-      contributes its trust grant or scope.
-    tests:
-      - >-
-        packages/core/test/folders.test.ts::a merge never activates the grant or scope of an entry spelled through a
-        symlink
   packages/core/src/folders.ts#appliedEntries:
     kind: guarantee
     rule: >-
@@ -1220,21 +1315,6 @@ anchors:
       one first.
     tests:
       - packages/core/test/folders.test.ts::a merge that sets no scope keeps the scope the resolver applied
-  packages/core/src/folders.ts#editedMapText:
-    kind: note
-    why: >-
-      Describes when a targeted edit falls back to writing the whole map; 'cannot be done safely' describes the fallback
-      condition.
-  packages/core/src/folders.ts#entryForms:
-    kind: guarantee
-    rule: >-
-      A stored folder entry is never resolved on disk, so a symlink planted after the decision cannot redirect it;
-      folding case never drops an off match.
-    tests:
-      - >-
-        packages/core/test/folders.test.ts::a symlinked path resolves to the same entry, and a symlink swapped in later
-        is not trusted
-      - packages/core/test/folders.test.ts::an `off` entry spelled in another case covers the folder
   packages/core/src/folders.ts#error:
     kind: guarantee
     rule: >-
@@ -1244,13 +1324,6 @@ anchors:
       - packages/core/test/folder-map-repair-invariant.test.ts::folderMapProblem, the resolver and repair agree
     promises:
       - OFF-3
-  packages/core/src/folders.ts#findEntryIndex:
-    kind: guarantee
-    rule: >-
-      On a case-insensitive filesystem an edit or removal finds an entry recorded in another letter case instead of
-      adding a second one, without resolving the path on disk.
-    tests:
-      - packages/core/test/folders.test.ts::set and rm find an entry recorded in another case, and set replaces it
   packages/core/src/folders.ts#folderMapProblem:
     kind: guarantee
     rule: >-
@@ -1281,22 +1354,6 @@ anchors:
       - PlurSpec/GitFolder.lean:home_requires_decision
     tests:
       - packages/core/test/folder-safety-1588.test.ts::a working folder outside any repository does not walk above HOME
-  packages/core/src/folders.ts#hostFolderNonces:
-    kind: guarantee
-    rule: >-
-      A host's outstanding nonces are reused only for the same process id and start time, so a reused process id never
-      matches, and the lookup consumes nothing.
-    tests:
-      - >-
-        packages/core/test/folder-lows-1562.test.ts::the same pid with another start time is another process: nothing to
-        reuse
-    lean:
-      - PlurSpec/FolderRules.lean:no_start_no_match
-      - PlurSpec/FolderRules.lean:match_same_pid_close
-      - PlurSpec/FolderRules.lean:reused_pid_far_start
-  packages/core/src/folders.ts#issueFolderNonceUnlocked:
-    kind: note
-    why: Explains the order of cleanup when issuing a nonce.
   packages/core/src/folders.ts#load:
     kind: guarantee
     rule: Importing legacy trust entries never overwrites a folder map another writer created meanwhile.
@@ -1311,15 +1368,6 @@ anchors:
       nothing.
     tests:
       - packages/core/test/folders.test.ts::a malformed file is empty with one warning, never a throw
-  packages/core/src/folders.ts#lockHeld:
-    kind: guarantee
-    rule: >-
-      Every read-modify-write of the folder map, legacy trust list and nonce files is serialised under one lock, so
-      parallel edits never lose writes.
-    tests:
-      - >-
-        packages/core/test/formal-folder-rules-writes.test.ts::parallel folder-map writes from several processes lose
-        none
   'packages/core/src/folders.ts#{ map, source }':
     kind: guarantee
     rule: A refused or failed folder-map write never consumes the nonce.
@@ -1345,23 +1393,6 @@ anchors:
         remote-only back into local memory
     lean:
       - PlurSpec/FolderRules.lean:remote_only_kept
-  packages/core/src/folders.ts#namesSameFolder:
-    kind: guarantee
-    rule: >-
-      Revoking a trust grant removes every spelling of that folder's grant but never a sibling folder's that differs
-      only in case.
-    tests:
-      - packages/core/test/folders.test.ts::line that differs only in case (case-sensitive filesystem)
-      - >-
-        packages/core/test/folders.test.ts::untrust removes a ~-spelled trust.yaml line (the map matcher, not string
-        equality)
-  packages/core/src/folders.ts#nonces:
-    kind: guarantee
-    rule: A malformed record in one nonce file never makes another session's folder answer fail.
-    tests:
-      - >-
-        packages/core/test/folder-nonce-sweep.test.ts::a file with a null or garbage record does not make another
-        session
   packages/core/src/folders.ts#readLegacyTrustEntries:
     kind: guarantee
     rule: Reading the legacy trust list never writes it.
@@ -1458,22 +1489,6 @@ anchors:
       - PlurSpec/FolderRules.lean:untrusted_asks
       - PlurSpec/FolderRules.lean:explicit_ask_kept
       - PlurSpec/FolderRules.lean:home_keeps_asking
-  packages/core/src/folders.ts#same:
-    kind: guarantee
-    rule: >-
-      Letter case is never folded blindly: on a case-sensitive volume revoking one folder does not remove a sibling's
-      entry that differs only in case.
-    tests:
-      - packages/core/test/folders.test.ts::line that differs only in case (case-sensitive filesystem)
-  packages/core/src/folders.ts#sameFolderIgnoringCase:
-    kind: guarantee
-    rule: >-
-      Two spellings differing only in case are treated as one folder only when they are the same directory entry; links
-      are never followed and any error means no match.
-    tests:
-      - >-
-        packages/core/test/folders.test.ts::a sibling folder that differs only in case keeps its own entry
-        (case-sensitive filesystem)
   packages/core/src/folders.ts#setFolderEntryUnlocked:
     kind: guarantee
     rule: >-
@@ -1501,26 +1516,6 @@ anchors:
   packages/core/src/folders.ts#surgicalMapText:
     kind: note
     why: Describes a byte-preserving edit with a safe fallback; the hard-rule wording is incidental.
-  packages/core/src/folders.ts#sweepFolderNonces:
-    kind: guarantee
-    rule: Only nonce files none of whose nonces could still be redeemed are swept; an unreadable file is judged by its age.
-    tests:
-      - packages/core/test/folder-nonce-sweep.test.ts::a file with one live nonce among expired ones is kept
-      - >-
-        packages/core/test/folder-nonce-sweep.test.ts::an unreadable file is swept by its age on disk, a fresh one is
-        left
-  packages/core/src/folders.ts#verifyFolderNonce:
-    kind: guarantee
-    rule: >-
-      A nonce that is unknown, expired, or issued for a different folder or answer is refused, a failed write never
-      burns it, and a record with no bound answer authorises nothing.
-    tests:
-      - packages/core/test/folders.test.ts::a missing or stale nonce is refused and nothing is written
-      - packages/core/test/folders.test.ts::a nonce record with no bound answer authorises nothing
-    lean:
-      - PlurSpec/FolderRules.lean:verify_binds
-      - PlurSpec/FolderRules.lean:unbound_record_authorises_nothing
-      - PlurSpec/FolderRules.lean:failed_write_keeps_nonce
   packages/core/src/folders.ts#where:
     kind: guarantee
     rule: >-
@@ -1617,9 +1612,6 @@ anchors:
       - PlurSpec/Provenance.lean:walk_only_gaps
     promises:
       - PROOF-1
-  packages/core/src/history.ts#TAIL_BYTES:
-    kind: note
-    why: States that the tail window is a heuristic, not a guarantee.
   packages/core/src/history.ts#TAIL_WINDOW:
     kind: guarantee
     rule: >-
@@ -1740,19 +1732,6 @@ anchors:
       - >-
         packages/core/test/verify-review-0.23.test.ts::emitCheckpoint returns event_hash null when the history line
         could not be written
-  packages/core/src/history.ts#evTime:
-    kind: guarantee
-    rule: The injection duplicate check never drops a real record because of an unparseable or future timestamp.
-    tests:
-      - packages/core/test/injection-dedup.test.ts::treats an unparseable timestamp as OUT of the window
-      - packages/core/test/injection-dedup.test.ts::treats a future timestamp as OUT of the window
-  packages/core/src/history.ts#generateInjectionId:
-    kind: guarantee
-    rule: An injection record holds memory ids only, never their statements, and no injection outcome is ever synthesised.
-    tests:
-      - packages/core/test/co-injection-fields.test.ts::still records ids and query_hash
-    promises:
-      - PROOF-2
   packages/core/src/history.ts#hashEngramsFile:
     kind: note
     why: >-
@@ -1778,15 +1757,6 @@ anchors:
       feedback do not break verification.
     tests:
       - packages/core/test/verify-review-0.23.test.ts::the learn alone is ordinary use
-  packages/core/src/history.ts#readCoInjections:
-    kind: guarantee
-    rule: >-
-      Reading injection records never throws; unknown sources become unknown, and non-string ids and malformed
-      timestamps are dropped.
-    tests:
-      - packages/core/test/co-injection-fields.test.ts::coerces an unrecognised source to "unknown"
-      - packages/core/test/co-injection-fields.test.ts::drops non-string ids so they can never reach a renderer
-      - packages/core/test/co-injection-fields.test.ts::drops a Date.parse-lenient timestamp carrying a control char
   packages/core/src/history.ts#readRekeyedPairs:
     kind: note
     why: Describes a one-pass performance shape; 'cannot be a rekey' names a filter.

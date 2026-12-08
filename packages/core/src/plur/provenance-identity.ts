@@ -1,3 +1,4 @@
+import { metadataOnly } from './folders-policy.js'
 import { appendHistory, type HistoryEvent as HistoryEventType } from '../history.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
@@ -134,7 +135,7 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
     // scopes, counts, flags and enum-like values, never a statement, preview,
     // reason or message.
     if (this._activeBinding() && (event as any).data) {
-      event = { ...(event as any), data: Plur._metadataOnly((event as any).data) } as HistoryEventType
+      event = { ...(event as any), data: metadataOnly((event as any).data) } as HistoryEventType
     }
     if (!event.actor) {
       event.actor = {

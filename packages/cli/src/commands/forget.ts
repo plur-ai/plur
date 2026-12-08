@@ -141,7 +141,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     // or missing ids. Nothing is caught here, so a retire that happened is never
     // reported as a failure, nor a failure as a retire. No statement to echo on
     // this path, so the report names the target and, if given, the scope.
-    const { warnings } = await withLockedConfirmation(ownerConfirmed => plur.forget(target, reason, { force: true, ownerConfirmed, ...(scope ? { scope } : {}) }))
+    const { warnings } = await withLockedConfirmation(ownerConfirmed => plur.forget(target, reason, { force: true, ownerConfirmed, ...(scope ? { store: scope } : {}) }))
     if (shouldOutputJson(flags)) {
       outputJson({ success: true, retired: { id: target, ...(scope ? { scope } : {}) }, ...withWarnings(warnings) })
     } else {
@@ -179,7 +179,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     // force: explicit user-facing forget — full retirement, not a
     // ref-count decrement (see the direct-ID branch above). `scope` here can
     // only be `primary` (guarded above) and is passed through, not dropped.
-    const { warnings } = await withLockedConfirmation(ownerConfirmed => plur.forget(matches[0].id, reason, { force: true, ownerConfirmed, ...(scope ? { scope } : {}) }))
+    const { warnings } = await withLockedConfirmation(ownerConfirmed => plur.forget(matches[0].id, reason, { force: true, ownerConfirmed, ...(scope ? { store: scope } : {}) }))
     if (shouldOutputJson(flags)) {
       outputJson({ success: true, retired: { id: matches[0].id, statement: matches[0].statement }, ...withWarnings(warnings) })
     } else {

@@ -1,7 +1,7 @@
 import { unsentContent } from '../unsent-content.js'
 import { staysHere } from '../may-leave.js'
 import { closestByWords } from '../fts.js'
-import { ExtensionRefusedError } from '../extensions/refused.js'
+import { ExtensionRefusedError } from '../extensions/report.js'
 import { OWN_READ } from './serve-pass.js'
 import { extensionWriter, heldBy, heldDraft } from './write-pass.js'
 import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'

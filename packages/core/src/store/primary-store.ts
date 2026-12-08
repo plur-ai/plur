@@ -170,7 +170,6 @@ export interface PrimaryStore {
 }
 
 /**
- * @deprecated Use {@link PrimaryStore}. This is an alias for it, kept because
- * the name is used across `packages/core/src` and by out-of-tree consumers.
+ * @deprecated Removed in 0.26. Use {@link PrimaryStore}.
  */
 export type AsyncPrimaryStore = PrimaryStore

@@ -4,7 +4,7 @@ import { editMoves, endMove, forgetMove, holdsMove, readMoves, removeSent, touch
 import { lacksContent, movedContent, unsentContent } from '../unsent-content.js'
 import { addRemoval, removalOf, sameServer, textHash, withdrawSent, withoutContent, type QueuedWrite, type Removal } from '../outbox-write.js'
 import { heldBy } from './write-pass.js'
-import { ExtensionRefusedError } from '../extensions/refused.js'
+import { ExtensionRefusedError } from '../extensions/report.js'
 import type { WritePass } from './write-pass.js'
 import { randomUUID } from 'crypto'
 import { computeContentHash, legacyContentHash, sameContent } from '../content-hash.js'
@@ -26,6 +26,25 @@ import { type MutationOutcome, type RescopeOptions, type RescopeResult } from '.
 import { SCOPE_MATCH_THRESHOLD, decideAutoRoute, rankScopes } from '../scope-routing.js'
 import { parseNamespacedId } from '../engrams.js'
 import { isOwnerLocked, lockedForgetError, lockedMemoryError } from '../locked.js'
+
+/**
+ * The in-place half of a local rescope: rewrite `scope` and stamp
+ * `structured_data._rescoped`. Returns the new `structured_data` (also set
+ * on the row) so the caller can apply its own outbox handling. Shared by
+ * `_rescopeOne` and the journalled plan apply.
+ */
+function rewriteScopeInPlace(t: Engram, target: string, now: string): Record<string, unknown> {
+  const from = t.scope
+  t.scope = target
+  const tsd = (t as any).structured_data
+  const nextSd: Record<string, unknown> = {
+    ...(tsd && typeof tsd === 'object' && !Array.isArray(tsd) ? tsd : {}),
+    _rescoped: { from_scope: from, at: now },
+  }
+  ;(t as any).structured_data = nextSd
+  return nextSd
+}
+
 /** The local half of one engram's rescope, made later with the others. */
 export interface RescopeStep {
   id: string
@@ -1040,7 +1059,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         lockedMeanwhile = lockedRefusal(t)
         if (lockedMeanwhile) return false
         const from = t.scope
-        const nextSd = Plur._rewriteScopeInPlace(t, target, now)
+        const nextSd = rewriteScopeInPlace(t, target, now)
         // CANCEL any pending delivery to the store we are moving away from: a
         // queued `_outbox` entry would later deliver to the old store and silently
         // revert the rescope. Dropping is right on this branch only — `route ===
@@ -1303,7 +1322,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         hasChanges: r => r.moves.length > 0,
         stage: (tx, r) => {
           for (const { item, row } of r.moves) {
-            Plur._rewriteScopeInPlace(row, item.to_scope, now)
+            rewriteScopeInPlace(row, item.to_scope, now)
             tx.put(row)
           }
         },

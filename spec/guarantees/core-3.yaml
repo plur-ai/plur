@@ -12,6 +12,56 @@ anchors:
       Forgetting by content changes nothing without confirmed ids, retires only those, and keeps a fingerprint of the value, not the value.
     tests:
       - packages/core/test/forget-matching.test.ts
+  packages/core/src/storage-pg-shared.ts#buildPgFilterClause:
+    kind: guarantee
+    rule: >-
+      the Postgres scope filter passes every personal-family scope and admits a scope only exactly or on a real
+      delimiter, never a string-prefix sibling
+    tests:
+      - >-
+        packages/core/test/postgres-bm25-pushdown.test.ts::does no hierarchy expansion — an allow-list is exact
+        membership
+      - >-
+        packages/core/test/scope-pushdown.test.ts::each grant appends one segment-aware containment triple to the
+        visibility clause
+      - "packages/core/test/formal-backend-scopes-case.test.ts::Postgres clause run on a real Postgres engine: "
+    lean:
+      - PlurSpec/BackendScopes.lean:pg_agrees
+      - PlurSpec/BackendScopes.lean:like_esc_prefix
+  packages/core/src/storage-pg-shared.ts#clause:
+    kind: guarantee
+    rule: >-
+      the shared Postgres/PGLite scope filter never admits a string-prefix sibling, and mounted grants never widen the
+      permitted-scope allow-list
+    tests:
+      - "packages/core/test/pglite-scope-pushdown.test.ts::SECURITY: grants never widen the scopes authorization allow-list"
+      - "packages/core/test/pglite-adapter.test.ts::#402 personal-family scopes (local, user:*) pass a project recall — not just global"
+      - "packages/core/test/formal-backend-scopes-case.test.ts::PGLite adapter: "
+      - packages/core/test/scope-pushdown.test.ts::grants never touch the scopes authorization clause
+      - "packages/core/test/formal-backend-scopes-case.test.ts::Postgres clause run on a real Postgres engine: "
+    lean:
+      - PlurSpec/BackendScopes.lean:pg_agrees
+      - PlurSpec/BackendScopes.lean:like_esc_prefix
+  packages/core/src/storage-pg-shared.ts#parsePgEngramRow:
+    kind: guarantee
+    rule: a PGLite row that fails validation is returned as stored, never silently dropped
+    none: the normalisation test covers valid rows only; no test feeds an unparseable row
+  packages/core/src/store-expand.ts#mergeSensitivityForWriteback:
+    kind: guarantee
+    rule: >-
+      writing config back keeps sensitivity categories this version does not know, unless the server policy was just
+      synced
+    lean:
+      - PlurSpec/StoreEntry.lean:ordinary_keeps_forbid
+      - PlurSpec/StoreEntry.lean:authoritative_replaces
+      - PlurSpec/StoreEntry.lean:fwd_category_survives
+    tests:
+      - >-
+        packages/core/test/server-entry-writeback-identity.test.ts::an unrelated writeback keeps unknown forbid
+        categories and nested keys in scope_settings
+      - >-
+        packages/core/test/server-entry-writeback-identity.test.ts::an authoritative server update lands in forbid inside
+        scope_settings, as a union
   packages/core/src/suppression-store.ts#MarkSchema:
     kind: guarantee
     rule: >-
@@ -44,6 +94,28 @@ anchors:
       Memories for different readers are never merged by consolidation.
     tests:
       - packages/core/test/readers.test.ts::consolidation keeps memories for different people apart
+  packages/core/src/sync-held.ts#HeldFile:
+    kind: note
+    why: Type documentation for records held back from a commit; no rule of its own.
+  packages/core/src/sync-held.ts#HeldRecoveryUnreadableError:
+    kind: note
+    why: Names an error type; 'cannot be read' describes when it is thrown.
+  packages/core/src/sync-held.ts#SYNC_HELD_RENAME_REASON:
+    kind: note
+    why: A history reason label; 'never-pushed' describes the record, not a rule.
+  packages/core/src/sync-held.ts#mergeHeldRecords:
+    kind: guarantee
+    rule: >-
+      A held, never-pushed record whose id a pulled record carries with different content is kept under a fresh id, and
+      an identical one is not added twice.
+    lean:
+      - PlurSpec/R2Persist.lean:restore_both_reachable
+      - PlurSpec/Persistence.lean:r2_rekey_no_loss
+    tests:
+      - >-
+        packages/core/test/sync-steps.test.ts::a write before that sync keeps them once
+    promises:
+      - SYN-5
   packages/core/src/write-gate.ts#WritePolicy:
     kind: guarantee
     rule: >-
@@ -384,22 +456,6 @@ anchors:
       - >-
         packages/core/test/seen-on-server-store.test.ts::forget after a 401 is not broken by a damaged record (no
         RangeError)
-  packages/core/src/sensitivity-writeback.ts#mergeSensitivityForWriteback:
-    kind: guarantee
-    rule: >-
-      writing config back keeps sensitivity categories this version does not know, unless the server policy was just
-      synced
-    lean:
-      - PlurSpec/StoreEntry.lean:ordinary_keeps_forbid
-      - PlurSpec/StoreEntry.lean:authoritative_replaces
-      - PlurSpec/StoreEntry.lean:fwd_category_survives
-    tests:
-      - >-
-        packages/core/test/server-entry-writeback-identity.test.ts::an unrelated writeback keeps unknown forbid
-        categories and nested keys in scope_settings
-      - >-
-        packages/core/test/server-entry-writeback-identity.test.ts::an authoritative server update lands in forbid inside
-        scope_settings, as a union
   packages/core/src/serve-rule.ts#compileServe:
     kind: guarantee
     rule: >-
@@ -754,20 +810,6 @@ anchors:
       - >-
         packages/core/test/pglite-duplicate-ids.test.ts::syncFromYaml keeps both copies: the first under its id, the
         later under a fresh id
-  packages/core/src/storage-pglite.ts#clause:
-    kind: guarantee
-    rule: the PGLite scope filter never admits a string-prefix sibling, and mounted grants never widen the allow-list
-    tests:
-      - >-
-        packages/core/test/pglite-scope-pushdown.test.ts::SECURITY: grants never widen the scopes authorization
-        allow-list
-      - >-
-        packages/core/test/pglite-adapter.test.ts::#402 personal-family scopes (local, user:*) pass a project recall —
-        not just global
-      - "packages/core/test/formal-backend-scopes-case.test.ts::PGLite adapter: "
-    lean:
-      - PlurSpec/BackendScopes.lean:pg_agrees
-      - PlurSpec/BackendScopes.lean:like_esc_prefix
   packages/core/src/storage-pglite.ts#engrams:
     kind: guarantee
     rule: a queued remote-only save is never copied into the PGLite index
@@ -781,10 +823,6 @@ anchors:
   packages/core/src/storage-pglite.ts#PGLiteAdapter.initSchema:
     kind: note
     why: explains that the added column migration is additive and safe to run on every open
-  packages/core/src/storage-pglite.ts#PGLiteAdapter.parseRow:
-    kind: guarantee
-    rule: a PGLite row that fails validation is returned as stored, never silently dropped
-    none: the normalisation test covers valid rows only; no test feeds an unparseable row
   packages/core/src/storage-pglite.ts#PGLiteAdapter.reindex:
     kind: guarantee
     rule: >-
@@ -823,30 +861,6 @@ anchors:
     rule: every scope restriction is applied inside the vector query, never to the returned rows
     tests:
       - packages/core/test/postgres-bm25-pushdown.test.ts::searchVector applies the restriction inside the k-NN query
-  packages/core/src/storage-postgres.ts#buildFilterClause:
-    kind: guarantee
-    rule: >-
-      the Postgres scope filter passes every personal-family scope and admits a scope only exactly or on a real
-      delimiter, never a string-prefix sibling
-    tests:
-      - >-
-        packages/core/test/postgres-bm25-pushdown.test.ts::does no hierarchy expansion — an allow-list is exact
-        membership
-      - >-
-        packages/core/test/scope-pushdown.test.ts::each grant appends one segment-aware containment triple to the
-        visibility clause
-      - "packages/core/test/formal-backend-scopes-case.test.ts::Postgres clause run on a real Postgres engine: "
-    lean:
-      - PlurSpec/BackendScopes.lean:pg_agrees
-      - PlurSpec/BackendScopes.lean:like_esc_prefix
-  packages/core/src/storage-postgres.ts#clause:
-    kind: guarantee
-    rule: mounted-scope grants never widen the Postgres permitted-scope clause
-    tests:
-      - packages/core/test/scope-pushdown.test.ts::grants never touch the scopes authorization clause
-      - "packages/core/test/formal-backend-scopes-case.test.ts::Postgres clause run on a real Postgres engine: "
-    lean:
-      - PlurSpec/BackendScopes.lean:pg_agrees
   packages/core/src/storage-postgres.ts#DEFAULT_POSTGRES_SCHEMA:
     kind: note
     why: explains why the default schema has its own name instead of public

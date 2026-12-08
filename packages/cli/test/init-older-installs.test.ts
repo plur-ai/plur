@@ -8,9 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { SHIPPED_PLUR_SECTIONS } from '@plur-ai/core'
 import { buildClaudeHooks } from '@plur-ai/gateway/harness'
-import { _mergeClaudeHooks, PLUR_INSTRUCTIONS_MARKER, writePlurSection } from '../src/commands/init.js'
+import { _mergeClaudeHooks, CLAUDE_MD_SECTION, PLUR_INSTRUCTIONS_MARKER, writePlurSection } from '../src/commands/init.js'
 
 type Entry = { matcher?: string; hooks: Array<Record<string, unknown>> }
 type Hooks = Record<string, Entry[]>
@@ -118,7 +117,7 @@ describe('instruction sections an older version left', () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'plur-section-')); path = join(dir, 'CLAUDE.md') })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-  const section = SHIPPED_PLUR_SECTIONS.find(s => s.includes(PLUR_INSTRUCTIONS_MARKER) && s.includes('A PreToolUse guard enforces'))!
+  const section = CLAUDE_MD_SECTION
   const write = (input: string) => { writeFileSync(path, input); return { status: writePlurSection(path, section, '# CLAUDE.md'), text: readFileSync(path, 'utf8') } }
   const headings = (md: string) => (md.replace(/^\uFEFF/, '').match(/^## PLUR Memory[ \t]*\r?$/gm) ?? []).length
   const VIA_MCP = readFileSync(join(__dirname, '..', '..', 'mcp', 'test', 'fixtures', 'mcp-claude-md-section-pre-v4.md'), 'utf8')

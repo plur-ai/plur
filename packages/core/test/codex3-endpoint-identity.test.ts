@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
+import { stillQueuedFor } from '../src/plur/outbox.js'
 import { Plur } from '../src/index.js'
 import { normalizeEndpointUrl } from '../src/store/remote-store.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../src/store-resolver.js'
@@ -99,16 +100,14 @@ describe('store-expand identity', () => {
 })
 
 describe('outbox target matching', () => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const stillQueuedFor = (Plur as any)._stillQueuedFor.bind(Plur) as (e: unknown, t: { url: string; scope: string }) => boolean
   const queued = (target_url: string) => ({ id: 'ENG-1', structured_data: { _outbox: { target_url, target_scope: SCOPE, queued_at: '2026-10-17T00:00:00Z' } } })
 
   it.each(EQUIVALENT)('a row queued for %s is still queued for the plain url', (u) => {
-    expect(stillQueuedFor(queued(u), { url: BASE, scope: SCOPE })).toBe(true)
+    expect(stillQueuedFor(queued(u) as any, { url: BASE, scope: SCOPE })).toBe(true)
   })
 
   it.each(DIFFERENT)('a row queued for %s is not queued for the plain url', (u) => {
-    expect(stillQueuedFor(queued(u), { url: BASE, scope: SCOPE })).toBe(false)
+    expect(stillQueuedFor(queued(u) as any, { url: BASE, scope: SCOPE })).toBe(false)
   })
 })
 

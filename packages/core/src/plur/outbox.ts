@@ -35,7 +35,7 @@ import {
   type PendingRemovalInfo,
 } from '../outbox-flush.js'
 import { NEEDS_ACTION_RETRY_MS, summarizeOutbox, type OutboxSummary } from '../outbox-health.js'
-import { noteRows, stillQueued, type RowsSeen } from '../outbox-push.js'
+import { noteRows, queueRetireRemote, stillQueued, stillQueuedFor, type RowsSeen } from '../outbox-push.js'
 import { outboxFileProblem, waitingRows } from '../outbox-store.js'
 import { sameServer, type QueuedWrite, type WireEdges } from '../outbox-write.js'
 import type { StoreEntry } from '../schemas/config.js'
@@ -51,6 +51,7 @@ import type { UploadLocalResult } from '../types.js'
 import { isStoredPrivate } from '../visibility.js'
 import { queuedOutboxKeys } from './helpers.js'
 
+export { queueRetireRemote, stillQueued, stillQueuedFor }
 export type { RowsSeen }
 
 export interface OutboxMethods {

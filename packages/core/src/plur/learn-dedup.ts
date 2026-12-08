@@ -1,5 +1,5 @@
 import { computeContentHash, findSameContent, sameContent } from '../content-hash.js'
-import { ExtensionRefusedError } from '../extensions/refused.js'
+import { ExtensionRefusedError } from '../extensions/report.js'
 import type { WritePass } from './write-pass.js'
 import { AUTO_LOCK_REASON_PREFIX, isOwnerLocked } from '../locked.js'
 import { engramIdDatePrefix, generateEngramId } from '../engrams.js'

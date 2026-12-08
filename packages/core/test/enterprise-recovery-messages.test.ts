@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { enterpriseRecoveryHint } from '../src/enterprise.js'
+import { enterpriseRecoveryHint } from '../src/save-destination.js'
 import { doctorRemoteRemediation, hookRemoteHeaderLine, mcpRemoteWarningLine } from '../src/remote-recall.js'
 
 const host = 'https://plur.example.com'

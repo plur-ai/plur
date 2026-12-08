@@ -2,7 +2,7 @@
  * What extensions returned and did during one operation: the value that
  * becomes `result.extensions`.
  */
-import { isPlainObject } from '../plain-object.js'
+import { isPlainObject } from '../canonical-json.js'
 import type { ExtensionReport, ExtensionReportEntry, ExtensionsResult } from './types.js'
 
 /** The most data one extension may return for one call: 8 KB of JSON. */
@@ -92,5 +92,14 @@ export class OperationReport {
     if (labelled) report.labels = this.labels
     out.report = report
     return out as ExtensionsResult
+  }
+}
+
+/** A save or a search an extension refused. `extension` names it; the message gives its reason. */
+export class ExtensionRefusedError extends Error {
+  readonly code = 'extension_refused'
+  constructor(readonly extension: string, readonly what: 'save' | 'search', reason: string, readonly extensions?: ExtensionsResult) {
+    super(reason.includes(`"${extension}"`) ? `${what === 'save' ? 'Not saved' : 'Not searched'}: ${reason}` : `${what === 'save' ? 'Not saved' : 'Not searched'}: extension "${extension}" refused it: ${reason}`)
+    this.name = 'ExtensionRefusedError'
   }
 }

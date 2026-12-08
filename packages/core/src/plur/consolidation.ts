@@ -1,7 +1,7 @@
 import { dropForgottenQuotes } from '../forgotten-quotes.js'
 import { redactPlanFiles } from '../plan-files.js'
 import { dropProfileOf } from '../profile.js'
-import { ExtensionRefusedError } from '../extensions/refused.js'
+import { ExtensionRefusedError } from '../extensions/report.js'
 import { updateOperation } from './write-pass.js'
 import { isLockedMemoryError, isOwnerLocked, lockedForgetError, meaningChange, type OwnerConfirmedOption } from '../locked.js'
 import * as fs from 'fs'

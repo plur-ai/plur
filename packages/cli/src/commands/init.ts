@@ -235,7 +235,7 @@ const MEMORY_FOOTER_RULE =
   'Only count/list ids you actually saw this turn; never invent an id. ' +
   'Give details only if the user asks.'
 
-const CLAUDE_MD_SECTION = `## PLUR Memory
+export const CLAUDE_MD_SECTION = `## PLUR Memory
 
 You have persistent memory via PLUR. Corrections, preferences, and conventions persist across sessions as engrams.
 
