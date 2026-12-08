@@ -27,7 +27,7 @@ import { installBundledPacks } from '../lib/bundled-packs.js'
 import { inNpxCache, resolveCliEntrypoint, resolveMcpEntrypoint } from '../lib/entrypoints.js'
 import { unsafeComponentUnder } from '../lib/no-follow-write.js'
 import {
-  claimSemanticSearchNotice, semanticSearchProblem, readConfig, isDirectoryTrusted, trustCommand, resolveFolderPolicy, loadFolderMap, setFolderEntry, folderMapPath, canonicalize,
+  claimSemanticSearchNotice, semanticSearchProblem, readConfig, isDirectoryTrusted, trustCommand, canonicalize,
   upsertInstructionSection, isShippedText, hasStandaloneMarker, writeWithBackup, pruneBackups, backupFile, registerClaudeUserMcp,
   SHIPPED_PLUR_SECTIONS, SHIPPED_CURSOR_RULES,
 } from '@plur-ai/core'
@@ -35,7 +35,6 @@ import {
   hookCommandPrefix,
   posixLauncher,
   isPlurHookSpec,
-  isThisMachinesPlurHookSpec,
   claudeHookSpec,
   windowsHookCommand,
   resolveShortPath,
@@ -44,6 +43,11 @@ import {
   nextRecordedEntries,
   type StringHookHost,
 } from '../lib/hook-command.js'
+import {
+  hasPlurNestedHooks,
+  mergeNestedHooks,
+  readJsonObjectForWrite,
+} from '../lib/hook-config-io.js'
 import { spawnResolved } from '../lib/command-spawn.js'
 import { resolveCodexBinary, codexTomlSnippet, type CodexBinary } from '../lib/codex-binary.js'
 import {
@@ -51,11 +55,9 @@ import {
   findMcpJsEntry,
   claudeDesktopConfigPath,
   claudeCodeUserConfigPath,
-  hasPlurMcp,
   mergePlurMcp,
   healPlurMcpEntry,
-  readConfigForWrite,
-  writeConfig,
+  installJsonMcpServer,
   cursorProjectMcpConfigPath,
   cursorProjectHooksConfigPath,
   cursorRulesPath,
@@ -104,8 +106,7 @@ import {
  * Flags: --global (default: hooks in ~/.claude/settings.json) | --project (hooks, CLAUDE.md and AGENTS.md in this
  * folder); --claude | --no-claude (default: when Claude Code is found; --global and --project ask for it too);
  * --desktop, --cursor, --codex, --antigravity|--agy, --opencode (each with --no-…; auto-detected otherwise);
- * --no-embedder (skip the embedding library; search is keyword only); --no-prompt; --domain X / --scope Y (write .plur.yaml). Run in a repo whose .claude/settings.json carries PLUR's
- * hooks, it moves them to user settings and records the repo as `on` in the folder map.
+ * --no-embedder (skip the embedding library; search is keyword only); --no-prompt; --domain X / --scope Y (write .plur.yaml).
  */
 
 interface Settings {
@@ -117,80 +118,29 @@ interface Settings {
 
 
 
-// ── Hook shim installation ──────────────────────────────────────────────────
-// Instead of using `npx @plur-ai/cli hook-*` (slow, races on version bumps),
-// plur init creates a local shim at ~/.plur/bin/plur-hook that calls
-// `node <resolved-path-to-dist/index.js>` directly.
+// ── Local shim installation (plur-hook + plur-mcp) ──────────────────────────
+// Instead of `npx @plur-ai/{cli,mcp}@latest` (slow, races on publish),
+// `plur init` creates local shims under ~/.plur/bin/ that run `node <entry>` directly.
 
-function shimPath(): string {
-  const name = platform() === 'win32' ? 'plur-hook.cmd' : 'plur-hook'
-  return join(homedir(), '.plur', 'bin', name)
-}
-
-function installHookBinary(): { shimPath: string; status: string } {
+function installShim(kind: 'hook' | 'mcp'): { shimPath: string; status: string } {
   const binDir = join(homedir(), '.plur', 'bin')
   mkdirSync(binDir, { recursive: true })
 
-  const entrypoint = resolveCliEntrypoint()
+  const base = kind === 'hook' ? 'plur-hook' : 'plur-mcp'
+  const target = join(binDir, platform() === 'win32' ? `${base}.cmd` : base)
+  const metaPath = join(binDir, `${base}.meta.json`)
   const nodeBin = process.execPath
 
-  if (!existsSync(entrypoint)) {
-    return { shimPath: '', status: `error: CLI entrypoint not found at ${entrypoint}` }
-  }
-
-  const target = shimPath()
-
-  if (platform() === 'win32') {
-    writeFileSync(target, windowsLauncher(nodeBin, entrypoint))
-  } else {
-    writeFileSync(target, posixLauncher(nodeBin, entrypoint,
-      // Run through npx: its cache may be cleaned, and the hooks must outlive that.
-      inNpxCache(entrypoint) ? `npx -y @plur-ai/cli@${CLI_VERSION}` : undefined), { mode: 0o755 })
-    try { chmodSync(target, 0o755) } catch { /* masked umask fallback */ }
-  }
-
-  // Metadata for doctor diagnostics, plus the history of CLI js entries PLUR
-  // has recorded: an exec-form hook is claimed as PLUR's only when it names
-  // one of them, and keeping earlier ones lets re-init replace hooks an earlier
-  // install location wrote. Written before the hook merge, which reads it.
-  const metaPath = join(binDir, 'plur-hook.meta.json')
-  let previous: unknown = null
-  try { previous = JSON.parse(readFileSync(metaPath, 'utf8')) } catch { /* first install or unreadable */ }
-  const meta = {
-    entrypoint,
-    entrypoints: nextRecordedEntries(previous, entrypoint),
-    node: nodeBin,
-    installed: new Date().toISOString(),
-  }
-  writeFileSync(metaPath, JSON.stringify(meta, null, 2) + '\n')
-
-  return { shimPath: target, status: 'installed' }
-}
-
-// ─── MCP shim ───────────────────────────────────────────────────────────────
-// A local shim ~/.plur/bin/plur-mcp runs `node <resolved-mcp-entry>` directly, because `npx -y @plur-ai/mcp@latest`
-// on every session races the npx cache update on publish (ENOTEMPTY) and loses PLUR until the cache is wiped.
-// Tool configs record the shim, which follows a global upgrade at the same path, or an exact npx pin that every
-// `plur init` moves to its own version.
-
-function mcpShimPath(): string {
-  const name = platform() === 'win32' ? 'plur-mcp.cmd' : 'plur-mcp'
-  return join(homedir(), '.plur', 'bin', name)
-}
-
-function installMcpBinary(): { shimPath: string; status: string } {
-  const binDir = join(homedir(), '.plur', 'bin')
-  mkdirSync(binDir, { recursive: true })
-
-  const entrypoint = resolveMcpEntrypoint()
-  const nodeBin = process.execPath
-
-  const target = mcpShimPath()
-  if (!entrypoint || inNpxCache(entrypoint)) {
+  const entrypoint = kind === 'hook' ? resolveCliEntrypoint() : resolveMcpEntrypoint()
+  if (kind === 'hook') {
+    if (!entrypoint || !existsSync(entrypoint)) {
+      return { shimPath: '', status: `error: CLI entrypoint not found at ${entrypoint}` }
+    }
+  } else if (!entrypoint || inNpxCache(entrypoint)) {
     // Run through npx: an editor must not depend on a file in npx's cache, so
     // it gets the pinned npx entry, unless an installed server is already
     // recorded. A launcher whose server is gone would only shadow that entry.
-    if (findMcpJsEntry() === null) for (const f of [target, join(binDir, 'plur-mcp.meta.json')]) rmSync(f, { force: true })
+    if (findMcpJsEntry() === null) for (const f of [target, metaPath]) rmSync(f, { force: true })
     return entrypoint
       ? { shimPath: '', status: 'not installed (run through npx; `npm install -g @plur-ai/plur` and `plur init` start it faster)' }
       : { shimPath: '', status: 'skipped: the MCP server is not installed alongside the CLI' }
@@ -199,12 +149,19 @@ function installMcpBinary(): { shimPath: string; status: string } {
   if (platform() === 'win32') {
     writeFileSync(target, windowsLauncher(nodeBin, entrypoint))
   } else {
-    writeFileSync(target, posixLauncher(nodeBin, entrypoint), { mode: 0o755 })
+    const fallback = kind === 'hook' && inNpxCache(entrypoint) ? `npx -y @plur-ai/cli@${CLI_VERSION}` : undefined
+    writeFileSync(target, posixLauncher(nodeBin, entrypoint, fallback), { mode: 0o755 })
     try { chmodSync(target, 0o755) } catch { /* masked umask fallback */ }
   }
 
-  const meta = { entrypoint, node: nodeBin, installed: new Date().toISOString() }
-  writeFileSync(join(binDir, 'plur-mcp.meta.json'), JSON.stringify(meta, null, 2) + '\n')
+  let extra: Record<string, unknown> = {}
+  if (kind === 'hook') {
+    let previous: unknown = null
+    try { previous = JSON.parse(readFileSync(metaPath, 'utf8')) } catch { /* first install or unreadable */ }
+    extra = { entrypoints: nextRecordedEntries(previous, entrypoint) }
+  }
+  const meta = { entrypoint, ...extra, node: nodeBin, installed: new Date().toISOString() }
+  writeFileSync(metaPath, JSON.stringify(meta, null, 2) + '\n')
 
   return { shimPath: target, status: 'installed' }
 }
@@ -544,112 +501,6 @@ function findSettingsPath(_flags: GlobalFlags, args: string[]): string {
   return join(homedir(), '.claude', 'settings.json')
 }
 
-/**
- * Re-running init in a repo whose `.claude/settings.json` carries PLUR's hooks: remove them (user settings carry
- * them) and record the repo `on` in folders.yaml. Returns a status line, or null when nothing to migrate.
- * - Only PLUR's hooks are removed; MCP entry, user hooks and other settings stay. The `on` entry has no scope.
- * - A folder whose untrusted .plur.yaml requests scope/domain/remote gets no entry, so the trust question still asks.
- * - Existing or `off` map entries are kept; if the map cannot be written, the repo file is left alone too.
- * - Policy is read after this run's `.plur.yaml` is written. Failures report `FAILED (…)`, saying whether the map
- *   was already written.
- */
-function migrateRepoHooks(flags: GlobalFlags, userPath: string): string | null {
-  const folder = process.cwd()
-  const repoPath = join(folder, '.claude', 'settings.json')
-  // The same file under another spelling (a symlinked tmp or home, e.g.
-  // /var vs /private/var on macOS) is user settings, never a repo to migrate.
-  if (!existsSync(repoPath) || repoPath === userPath ||
-      canonicalize(repoPath) === canonicalize(userPath)) return null
-  const { settings, ok, raw, unreadable } = loadSettingsForWrite(repoPath)
-  if (unreadable) return `left ${repoPath} alone: it cannot be read (${unreadable}); PLUR's hooks may be in both files`
-  if (!ok) return `left ${repoPath} alone: it is not a JSON object`
-  const shapeProblem = hooksShapeProblem(settings.hooks)
-  if (shapeProblem) return `left ${repoPath} alone: ${shapeProblem}`
-  if (!hasPlurHooks(settings)) return null
-
-  const root = plurRoot(flags)
-  const stillThere = `PLUR's hooks are still in ${repoPath} as well as in user settings`
-  let recorded: string
-  let mapWritten = false
-  try {
-    const target = canonicalize(folder)
-    const policy = resolveFolderPolicy(folder, { root })
-    if (policy.mode === 'off') {
-      recorded = 'the folder map has it off, left as is'
-    } else if (policy.reason === 'untrusted-plur-yaml') {
-      // An `on` entry would count as a decision: the question that offers to
-      // trust the .plur.yaml (and so keep its scope) would never run. Leave
-      // the map alone. Since the owner decision of 2026-11-14 the folder is
-      // already on without the file's settings, and the trust question rides
-      // with the memories on the next prompt.
-      const wanted = policy.requested?.scope ? ` for scope ${policy.requested.scope}` : ''
-      recorded = `not recorded in the folder map: its .plur.yaml asks${wanted} and is not trusted, ` +
-        'so memory stays on without its settings and the next prompt asks whether to trust it'
-    } else if (loadFolderMap(root).folders.some(e => e.path === folder || canonicalize(e.path) === target)) {
-      recorded = 'the folder map already has it, left as is'
-    } else if (!repoHooksAreThisMachines(settings) || repoFileIsTracked(folder, repoPath) !== false) {
-      // security audit 2026-11-06 (#1588): a hook a repository ships is not the user's decision; the folder question asks.
-      // Only git's positive "untracked in this work tree" is evidence a local init wrote the file (not a checkout = unknown).
-      recorded = 'not recorded in the folder map: its PLUR hooks may have come with the repository ' +
-        '(they do not name this machine\'s own plur-hook, or the file is committed to git, or git cannot tell); ' +
-        'the folder question asks on the next prompt'
-    } else {
-      setFolderEntry(root, folder, { mode: 'on' }, { configuredScopes: [] })
-      mapWritten = true
-      recorded = `recorded as on in ${folderMapPath(root)}`
-    }
-  } catch (err: unknown) {
-    return `FAILED (could not record the folder in the folder map: ${(err as Error)?.message ?? err}) — ` +
-      `${stillThere}; fix it and re-run \`plur init\``
-  }
-
-  const stripped = stripPlurHooks(settings)
-  if (stripped.hooks && Object.keys(stripped.hooks).length === 0) delete stripped.hooks
-  try {
-    writeSettings(repoPath, stripped, raw)
-  } catch (err: unknown) {
-    const map = mapWritten
-      ? `the folder was already recorded as on in ${folderMapPath(root)}, so re-running only moves the hooks`
-      : 'the folder map was not changed'
-    return `FAILED (${(err as Error)?.message ?? 'unknown error'}) — ${stillThere}; ${map}; ` +
-      'fix it and re-run `plur init`'
-  }
-  return `moved PLUR's hooks from ${repoPath} to user settings (its MCP entry and other settings kept); ${recorded}`
-}
-
-function loadSettings(path: string): Settings {
-  if (!existsSync(path)) return {}
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'))
-  } catch {
-    return {}
-  }
-}
-
-/**
- * The write-intent twin of loadSettings: a caller that intends to WRITE must
- * not read an unparseable file as {}. settings.json holds the user's
- * permissions, env, other hooks and servers, and writing {} back would
- * clobber them. A missing file is a fresh install; a file that exists but
- * does not parse to an object is the user's damaged-but-recoverable data.
- */
-function loadSettingsForWrite(path: string): { settings: Settings; ok: boolean; raw: string | null; unreadable?: string } {
-  if (!existsSync(path)) return { settings: {}, ok: true, raw: null }
-  let text: string
-  try {
-    text = readFileSync(path, 'utf8')
-  } catch (err) {
-    return { settings: {}, ok: false, raw: null, unreadable: (err as NodeJS.ErrnoException).code ?? (err as Error).message }
-  }
-  try {
-    const parsed: unknown = JSON.parse(text)
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return { settings: parsed as Settings, ok: true, raw: text }
-    }
-  } catch { /* fall through to the refusal */ }
-  return { settings: {}, ok: false, raw: text }
-}
-
 function settingsRefusal(path: string, unreadable?: string): string {
   if (unreadable) return `skipped — ${path} cannot be read (${unreadable}). Fix it, then re-run \`plur init\``
   return `skipped — ${path} exists but is not a JSON object; writing would discard your other settings (permissions, hooks, servers). Fix it by hand, then re-run \`plur init\``
@@ -664,115 +515,33 @@ function hooksShapeRefusal(path: string, problem: string, harness: string, rerun
   return `skipped — in ${path}, ${problem}; ${hooksShapeExpectation(problem, harness, flat)}. Fix it by hand, then re-run \`${rerun}\``
 }
 
-function isPlurHook(entry: HookEntry): boolean {
-  // PLUR's launcher (shim, npx fallback, or the Windows exec form) plus any
-  // hook-* — see isPlurHookSpec.
-  return (entry?.hooks ?? []).some(isPlurHookSpec)
-}
-
-/**
- * Is the repo settings file committed to git? An older local `plur init` wrote
- * `.claude/settings.json` as an untracked local file; a cloned repository can
- * only deliver files it commits. So a tracked file came with the repository,
- * and even a hook naming this home's own plur-hook (the path can be guessed)
- * is not the user's decision (security audit 2026-11-06). `false` only when git
- * positively reports the file untracked in a real work tree; `null` when that
- * cannot be told (no git, a folder that is not a repository such as an archive
- * or copied tree, git refusing it), which is no evidence the user wrote it.
- */
+/** Whether `file` is tracked by git inside `folder` (used by `plur doctor`). */
 export function repoFileIsTracked(folder: string, file: string): boolean | null {
   return gitFileTracked(folder, file)
 }
 
-/** Every PLUR hook in `settings` is bound to this machine's own install (see isThisMachinesPlurHookSpec). */
-function repoHooksAreThisMachines(settings: Settings): boolean {
-  const specs = Object.values(settings.hooks ?? {}).flatMap(entries => (entries ?? []).flatMap(e => e?.hooks ?? []))
-    .filter(isPlurHookSpec)
-  return specs.length > 0 && specs.every(isThisMachinesPlurHookSpec)
-}
-
 function hasPlurHooks(settings: Settings): boolean {
-  const hooks = settings.hooks ?? {}
-  for (const entries of Object.values(hooks)) {
-    if ((entries ?? []).some(isPlurHook)) return true
-  }
-  return false
-}
-
-/**
- * Remove PLUR's own hooks, hook by hook. An entry that also holds a user's
- * hook keeps it (with its matcher); only an entry left with no hooks is
- * dropped, so the user's hook is never deleted alongside a PLUR one.
- */
-function stripPlurHooks(settings: Settings): Settings {
-  const hooks = { ...(settings.hooks ?? {}) }
-  for (const [event, entries] of Object.entries(hooks)) {
-    const kept: HookEntry[] = []
-    for (const e of entries ?? []) {
-      if (!isPlurHook(e)) { kept.push(e); continue }
-      const specs = (e.hooks ?? []).filter((h) => !isPlurHookSpec(h))
-      if (specs.length > 0) kept.push({ ...e, hooks: specs })
-    }
-    if (kept.length > 0) {
-      hooks[event] = kept
-    } else {
-      delete hooks[event]
-    }
-  }
-  return { ...settings, hooks }
+  return hasPlurNestedHooks(settings.hooks, isPlurHookSpec)
 }
 
 function mergeHooks(settings: Settings, hooksMap: Record<string, HookEntry[]>): Settings {
   // Strip old plur hooks first so init is idempotent (upgrade-safe)
-  const clean = stripPlurHooks(settings)
-  const hooks = { ...(clean.hooks ?? {}) }
-
-  for (const [event, newEntries] of Object.entries(hooksMap)) {
-    const existing = hooks[event] ?? []
-    hooks[event] = [...existing, ...newEntries]
-  }
-
-  return { ...clean, hooks }
+  return { ...settings, hooks: mergeNestedHooks(settings.hooks, hooksMap, isPlurHookSpec) }
 }
 
 /**
  * Register the plur MCP server at user scope in `~/.claude.json` (what `claude mcp add --scope user` writes),
- * directly and keeping every other key. An entry in a file Claude Code never reads, `~/.claude/settings.json` or
- * `~/.claude/mcp.json` (older versions wrote both), is moved here unless one exists already, then removed. Changes are
- * backed up first; a file edited concurrently is left alone (writeWithBackup); an unparseable `~/.claude.json` is
- * refused. Nothing to change writes nothing.
+ * directly and keeping every other key. Changes are backed up first; a file edited concurrently is left alone
+ * (writeWithBackup); an unparseable `~/.claude.json` is refused. Nothing to change writes nothing.
  */
-function installClaudeCodeMcp(settingsPath: string): { ok: boolean; status: string } {
-  const old = [settingsPath, join(dirname(settingsPath), 'mcp.json')].flatMap(path => {
-    const raw = existsSync(path) ? readFileSync(path, 'utf8') : null
-    const { config, ok } = readConfigForWrite(path)
-    const servers = ok ? config.mcpServers : undefined
-    const entry = servers && typeof servers === 'object' && !Array.isArray(servers) ? (servers as Record<string, unknown>).plur : undefined
-    return entry === undefined ? [] : [{ path, raw, config, servers: servers as Record<string, unknown>, entry }]
-  })
-
+function installClaudeCodeMcp(): { ok: boolean; status: string } {
   // Concurrent-save re-apply, BOM, symlink, non-object mcpServers, backup pruning: see core.
   const r = registerClaudeUserMcp({
     userPath: claudeCodeUserConfigPath(),
     entry: () => buildMcpServerEntry() as unknown as Record<string, unknown>,
     heal: (config) => healPlurMcpEntry(config),
-    legacyEntry: old[0]?.entry,
-    legacyPath: old[0]?.path,
   })
-  let status = r.message
-  // An old entry stays until the new one is in place.
-  if (r.ok) for (const { path, raw, config, servers } of old) {
-    const { plur: _moved, ...rest } = servers
-    const next: Record<string, unknown> = { ...config, mcpServers: rest }
-    if (Object.keys(rest).length === 0) delete next.mcpServers
-    try {
-      const backup = writeWithBackup(path, JSON.stringify(next, null, 2) + '\n', raw)
-      status += `; removed the unused entry from ${path}${backup ? ` (backup: ${backup})` : ''}`
-    } catch (err) {
-      status += `; could not remove the unused entry from ${path} (${(err as Error).message}) — Claude Code ignores it, remove it by hand`
-    }
-  }
-  return { ok: r.ok, status }
+  return { ok: r.ok, status: r.message }
 }
 
 /**
@@ -789,24 +558,7 @@ function installDesktopMcp(args: string[]): string {
     return 'not installed (Claude Desktop not detected — pass --desktop to force)'
   }
 
-  const { config, ok } = readConfigForWrite(desktopPath)
-  if (!ok) {
-    return `skipped — ${desktopPath} exists but is not valid JSON; writing would discard your other MCP servers. Fix it by hand, then re-run \`plur init\``
-  }
-  if (hasPlurMcp(config)) {
-    // "Exists" is not "correct": heal an @latest/stale-pin npx entry init
-    // itself wrote, or the npx cache race stays armed through every re-run.
-    const healed = healPlurMcpEntry(config)
-    if (healed) {
-      writeConfig(desktopPath, config)
-      return `${healed} in ${desktopPath}`
-    }
-    return `already registered in ${desktopPath}`
-  }
-
-  mergePlurMcp(config)
-  writeConfig(desktopPath, config)
-  return `registered in ${desktopPath}`
+  return installJsonMcpServer(desktopPath, { rerunCmd: 'plur init', includePathInStatus: true })
 }
 
 /** What `plur init --cursor` adds to a project's .gitignore: the rule files the hooks rewrite. */
@@ -831,63 +583,17 @@ function installCursor(cmd: string, root: string): string {
       `PLUR does not write through links a project ships. Replace it with a real one, then re-run \`plur init --cursor\``
   }
 
-  // Same refusal as the hooks leg below: an unparseable file must not be
-  // "read as {}" and written back.
-  const { config: mcpConfig, ok: mcpParses } = readConfigForWrite(mcpPath)
-  const mcpAlready = hasPlurMcp(mcpConfig)
-  let mcpStatus: string
-  if (!mcpParses) {
-    mcpStatus = `skipped — ${mcpPath} exists but is not valid JSON; writing would discard your other MCP servers. Fix it by hand, then re-run \`plur init --cursor\``
-  } else if (!mcpAlready) {
-    mergePlurMcp(mcpConfig, { env: { PLUR_TOOL_PROFILE: 'cursor' } })
-    writeConfig(mcpPath, mcpConfig)
-    mcpStatus = 'registered'
-  } else {
-    // A pre-existing "plur" entry (hand-added, or copied from a
-    // .claude/settings.json config) may lack the cursor tool-profile env:
-    // hasPlurMcp only checks that the entry EXISTS. Without the env Cursor would
-    // run PLUR in the full tool profile while init reported "already
-    // registered". Heal the npx pin and patch the env in when it's missing or
-    // wrong.
-    const healed = healPlurMcpEntry(mcpConfig, { env: { PLUR_TOOL_PROFILE: 'cursor' } })
-    const servers = (mcpConfig.mcpServers ?? {}) as Record<string, { env?: Record<string, string> }>
-    const existing = servers.plur
-    if (existing?.env?.PLUR_TOOL_PROFILE !== 'cursor') {
-      servers.plur = { ...existing, env: { ...(existing?.env ?? {}), PLUR_TOOL_PROFILE: 'cursor' } }
-      mcpConfig.mcpServers = servers
-      writeConfig(mcpPath, mcpConfig)
-      mcpStatus = healed
-        ? `${healed} (and set PLUR_TOOL_PROFILE=cursor)`
-        : 'patched (added missing PLUR_TOOL_PROFILE=cursor to an existing entry)'
-    } else if (healed) {
-      writeConfig(mcpPath, mcpConfig)
-      mcpStatus = healed
-    } else {
-      mcpStatus = 'already registered'
-    }
-  }
+  const mcpStatus = installJsonMcpServer(mcpPath, {
+    rerunCmd: 'plur init --cursor',
+    env: { PLUR_TOOL_PROFILE: 'cursor' },
+    requiredEnv: { PLUR_TOOL_PROFILE: 'cursor' },
+  })
 
-  // readCursorHooksConfig treats unparseable JSON as an empty config — a
-  // safe default for READING, but writing that empty config back below would
-  // silently destroy a user's hand-edited-but-malformed hooks.json (including
-  // any non-plur entries in it). Detect the malformed case here and refuse to
-  // touch the file instead.
+  // Refuse a malformed hooks.json rather than coercing to empty and clobbering user entries.
+  const hooksRead = readJsonObjectForWrite(hooksPath)
+  const hooksShape = hooksRead.ok ? flatHooksShapeProblem(hooksRead.data.hooks) : null
   let hooksStatus: string
-  const hooksFileExists = existsSync(hooksPath)
-  let hooksFileUsable = true
-  let hooksShape: string | null = null
-  if (hooksFileExists) {
-    // Parse AND shape: valid-JSON-wrong-shape ([...], "text", 42) flattens to
-    // an empty config and the write-back would destroy the user's file just as
-    // surely as a parse error.
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(hooksPath, 'utf8'))
-      hooksFileUsable = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      // A `hooks` section the merge cannot walk is skipped the same way (#1897).
-      if (hooksFileUsable) hooksShape = flatHooksShapeProblem((parsed as Record<string, unknown>).hooks)
-    } catch { hooksFileUsable = false }
-  }
-  if (hooksFileExists && !hooksFileUsable) {
+  if (!hooksRead.ok) {
     hooksStatus = `skipped — ${hooksPath} exists but is not a JSON object; fix it by hand, then re-run \`plur init --cursor\``
   } else if (hooksShape) {
     hooksStatus = hooksShapeRefusal(hooksPath, hooksShape, 'Cursor', 'plur init --cursor', true)
@@ -1040,28 +746,11 @@ function installCodexMcp(root: string, keepLaunch: boolean): string {
 function installCodex(cmd: string, root: string, keepLaunch: boolean, project: boolean, env: NodeJS.ProcessEnv = process.env): string {
   const hooksPath = codexHooksConfigPath(env)
 
-  // Same refusal as the Cursor path: readCodexHooksConfig() treats
-  // unparseable JSON as empty (a safe default for READING), but writing that
-  // back would destroy a hand-edited-but-malformed hooks.json along with any
-  // non-plur entries in it.
+  const hooksRead = readJsonObjectForWrite(hooksPath)
+  const shape = hooksRead.ok ? hooksShapeProblem(hooksRead.data.hooks) : null
   let hooksStatus: string
   let hooksWritten = false
-  const exists = existsSync(hooksPath)
-  // Parse AND shape check: `12345`, `"text"` and `[...]` are valid JSON that
-  // readCodexHooksConfig flattens to an empty config — writing that back would
-  // destroy whatever the user had, while a parse-only guard waves it through.
-  // Wrong shape gets the same refusal as wrong syntax.
-  let usable = true
-  let shape: string | null = null
-  if (exists) {
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(hooksPath, 'utf8'))
-      usable = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      // A `hooks` section the merge cannot walk is skipped the same way (#1897).
-      if (usable) shape = hooksShapeProblem((parsed as Record<string, unknown>).hooks)
-    } catch { usable = false }
-  }
-  if (exists && !usable) {
+  if (!hooksRead.ok) {
     hooksStatus = `skipped — ${hooksPath} exists but is not a JSON object; fix it by hand, then re-run \`plur init --codex\``
   } else if (shape) {
     hooksStatus = hooksShapeRefusal(hooksPath, shape, 'Codex', 'plur init --codex')
@@ -1132,20 +821,9 @@ function shouldSetupAntigravity(args: string[]): boolean {
 function installAntigravity(cmd: string, project: boolean): string {
   const hooksPath = agyHooksConfigPath()
 
-  // Same malformed-file refusal as the Cursor and Codex paths: reading treats
-  // unparseable JSON as empty, but WRITING that back would destroy a user's
-  // hand-edited-but-broken hooks.json along with every non-plur hook set in it.
+  const hooksRead = readJsonObjectForWrite(hooksPath)
   let hooksStatus: string
-  const exists = existsSync(hooksPath)
-  // Same parse-AND-shape refusal as the Codex leg.
-  let usable = true
-  if (exists) {
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(hooksPath, 'utf8'))
-      usable = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-    } catch { usable = false }
-  }
-  if (exists && !usable) {
+  if (!hooksRead.ok) {
     hooksStatus = `skipped — ${hooksPath} exists but is not a JSON object; fix it by hand, then re-run \`plur init --antigravity\``
   } else {
     const existing = readAgyHooksConfig(hooksPath)
@@ -1156,30 +834,9 @@ function installAntigravity(cmd: string, project: boolean): string {
     hooksStatus = had ? hooksStatusFor(before, after, had) : `installed (hook set "${AGY_HOOK_SET_NAME}")`
   }
 
-  // MCP: agy's mcp_config.json uses the same { mcpServers: {...} } shape as
-  // Claude Desktop, so the shared helpers apply unchanged. agy's docs say env
-  // vars must be declared explicitly in the entry — buildMcpServerEntry's
-  // shim needs none, so the default entry is sufficient.
+  // MCP: agy's mcp_config.json uses the same { mcpServers: {...} } shape as Claude Desktop / Cursor.
   const mcpPath = agyMcpConfigPath()
-  // Same refusal as the hooks leg above: a file that exists but does not
-  // parse is the user's damaged-but-recoverable data, not an empty config.
-  const { config: mcpConfig, ok: mcpParses } = readConfigForWrite(mcpPath)
-  let mcpStatus: string
-  if (!mcpParses) {
-    mcpStatus = `skipped — ${mcpPath} exists but is not valid JSON; writing would discard your other MCP servers. Fix it by hand, then re-run \`plur init --antigravity\``
-  } else if (hasPlurMcp(mcpConfig)) {
-    const healed = healPlurMcpEntry(mcpConfig)
-    if (healed) {
-      writeConfig(mcpPath, mcpConfig)
-      mcpStatus = healed
-    } else {
-      mcpStatus = 'already registered'
-    }
-  } else {
-    mergePlurMcp(mcpConfig)
-    writeConfig(mcpPath, mcpConfig)
-    mcpStatus = 'registered'
-  }
+  const mcpStatus = installJsonMcpServer(mcpPath, { rerunCmd: 'plur init --antigravity' })
 
   // Rules: agy loads AGENTS.md via directory walk-up, the same file the Codex
   // leg writes with --project, so both harnesses share one instruction block.
@@ -1260,7 +917,8 @@ function writeSettings(path: string, settings: Settings, expected: string | null
 function installClaudeHooks(
   path: string, hooksMap: Record<string, HookEntry[]>, root: string, also?: (settings: Settings) => void,
 ): { status: string; ok: boolean } {
-  const { settings: loaded, ok, raw, unreadable } = loadSettingsForWrite(path)
+  const { data, ok, raw, unreadable } = readJsonObjectForWrite(path)
+  const loaded = data as Settings
   if (!ok) return { status: settingsRefusal(path, unreadable), ok: false }
   const shape = hooksShapeProblem(loaded.hooks)
   if (shape) return { status: hooksShapeRefusal(path, shape, 'Claude Code', 'plur init'), ok: false }
@@ -1458,7 +1116,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   if (project || shouldSetupCursor(args)) recordInitProject(process.cwd())
 
   // Install local hook shim FIRST — hook commands depend on it
-  const shim = installHookBinary()
+  const shim = installShim('hook')
   // Fallback PINNED, never floating: an unpinned spec re-resolves on every
   // publish and races the npx cache rewrite that SIGKILLs whatever pages in a
   // native binary mid-rewrite.
@@ -1493,8 +1151,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     stringCmd: claudeString?.command,
   }, sub, ...extra)
 
-  // Install local MCP shim (see "MCP shim" above)
-  const mcpShim = installMcpBinary()
+  // Install local MCP shim (see "Local shim installation" above)
+  const mcpShim = installShim('mcp')
 
   const PLUR_HOOKS_ENFORCEMENT = buildEnforcementHooks(hookLaunch)
   const PLUR_HOOKS_INJECTION = buildInjectionHooks(hookLaunch)
@@ -1506,7 +1164,6 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   let injectionHooksStatus = ''
   let enforcementHooksStatus = ''
-  let repoMigration: string | null = null
 
   if (!claude) {
     // Nothing of Claude Code is written.
@@ -1517,25 +1174,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const r = installClaudeHooks(enforcementPath, mergeHookMaps(PLUR_HOOKS_ENFORCEMENT, PLUR_HOOKS_INJECTION), plurRoot(flags))
     injectionHooksStatus = r.status
     enforcementHooksStatus = r.status
-    // Only once user settings carry the hooks: a repo with project-placed
-    // hooks hands its PLUR hooks over, so none runs twice. Contained like the
-    // other legs: a failure here (a read-only repo file) is reported, and init
-    // still does the rest.
-    if (r.ok) {
-      try {
-        repoMigration = migrateRepoHooks(flags, enforcementPath)
-      } catch (err: unknown) {
-        repoMigration = `FAILED (${(err as Error)?.message ?? 'unknown error'}) — PLUR's hooks are still in ` +
-          `${join(process.cwd(), '.claude', 'settings.json')} as well as in user settings; fix it and re-run \`plur init\``
-      }
-    }
   } else {
     // Enforcement at global, injection at project (or wherever findSettingsPath chose)
     enforcementHooksStatus = installClaudeHooks(enforcementPath, PLUR_HOOKS_ENFORCEMENT, plurRoot(flags)).status
     // Claude Code does not launch an MCP server from settings.json; the entry
-    // in the project file is kept because it is this repo's PLUR project marker
-    // (resolveFolderPolicy / isPlurConfigured). The server Claude Code launches
-    // is the ~/.claude.json one.
+    // in the project file is kept because it is this repo's PLUR project marker.
+    // The server Claude Code launches is the ~/.claude.json one.
     injectionHooksStatus = installClaudeHooks(injectionPath, PLUR_HOOKS_INJECTION, plurRoot(flags), (settings) => {
       if (!mergePlurMcp(settings as Record<string, unknown>)) healPlurMcpEntry(settings as Record<string, unknown>)
     }).status
@@ -1546,7 +1190,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   let mcpStatus = ''
   let mcpOk = true
   if (claude) try {
-    const r = installClaudeCodeMcp(enforcementPath)
+    const r = installClaudeCodeMcp()
     mcpStatus = r.status
     mcpOk = r.ok
   } catch (err: unknown) {
@@ -1639,7 +1283,6 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     outputInfo(`Enforcement file: ${enforcementPath}`, flags)
     if (!samePath) outputInfo(`Injection file:   ${injectionPath}`, flags)
   }
-  if (repoMigration) outputInfo(`This repo:        ${repoMigration}`, flags)
   outputInfo(`Claude Desktop:   ${desktopStatus}`, flags)
   outputInfo(codexStatus, flags)
   outputInfo(agyStatus, flags)

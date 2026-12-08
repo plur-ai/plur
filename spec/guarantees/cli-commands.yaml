@@ -152,12 +152,12 @@ anchors:
     rule: The embedder probe refuses to run unless doctor started it.
     tests:
       - packages/cli/test/embedder-probe.test.ts::refuses to run when called directly (no PLUR_INTERNAL_PROBE env var)
-  packages/cli/src/commands/feedback.ts#FLAGS_WITH_VALUES:
+  packages/cli/src/commands/feedback.ts#FLAG_SPEC:
     kind: guarantee
     rule: plur feedback refuses a flag it does not accept instead of silently dropping it.
     tests:
       - "packages/cli/test/save-deadline-outbox.test.ts::6: feedback refuses an unknown flag and a stray extra argument"
-  packages/cli/src/commands/feedback.ts#id:
+  packages/cli/src/commands/feedback.ts#run:
     kind: guarantee
     rule: >-
       plur feedback refuses an id that names both a local and a remote memory unless --scope picks one, and refuses an
@@ -662,22 +662,7 @@ anchors:
     kind: guarantee
     rule: Every import goes through the normal save path, so duplicate and secret checks apply; nothing is appended raw.
     none: no test runs plur import against the duplicate or secret checks
-  "packages/cli/src/commands/init.ts#{ config: mcpConfig, ok: mcpParses }":
-    kind: guarantee
-    rule: An unparseable Cursor mcp.json is refused, never read as empty and written back.
-    none: no test runs init --cursor against a malformed mcp.json
-  packages/cli/src/commands/init.ts#repoFileIsTracked:
-    kind: guarantee
-    rule: >-
-      Only git's positive untracked answer in a real work tree counts as a file the user wrote; when git cannot tell
-      (not a checkout, an invalid .git, no git), the file counts as repository content and init records no decision.
-    tests:
-      - "packages/cli/test/audit-024-f6-init-nongit.test.ts::not a git checkout: no folder-map entry and no adopted store"
-      - "packages/cli/test/audit-024-f6-init-nongit.test.ts::not a git checkout, inside the home folder: no folder-map entry and no adopted store"
-      - "packages/cli/test/audit-024-f6-init-nongit.test.ts::a .git that is not a valid repository gives no evidence either"
-      - "packages/cli/test/audit-024-f6-init-nongit.test.ts::git not available: no folder-map entry"
-      - "packages/cli/test/audit-024-f6-init-nongit.test.ts::control: an untracked settings file in a real git work tree is still recorded as on"
-  packages/cli/src/commands/init.ts#clean:
+  packages/cli/src/commands/init.ts#mergeHooks:
     kind: guarantee
     rule: Running init again does not duplicate PLUR's hooks.
     tests:
@@ -692,7 +677,7 @@ anchors:
     rule: A failure in one editor's install leg never aborts the others or hides the rest of the report.
     tests:
       - packages/cli/test/init-skills.test.ts::does not abort the rest of init when the skills leg actually fails
-  packages/cli/src/commands/init.ts#hooksStatus:
+  packages/cli/src/commands/init.ts#hooksRead:
     kind: guarantee
     rule: A malformed Cursor hooks.json is refused, never overwritten.
     tests:
@@ -707,15 +692,13 @@ anchors:
   packages/cli/src/commands/init.ts#installClaudeCodeMcp:
     kind: guarantee
     rule: >-
-      The MCP server is registered in ~/.claude.json keeping every other key; an old settings.json entry is moved after
-      a backup; an unparseable ~/.claude.json is refused untouched.
+      The MCP server is registered in ~/.claude.json keeping every other key; an unparseable ~/.claude.json is refused
+      untouched.
     tests:
       - >-
-        packages/cli/test/init-claude-user-mcp-1561.test.ts::moves an old settings.json entry to ~/.claude.json with its
-        env and extra keys, after a backup
-      - >-
-        packages/cli/test/init-claude-user-mcp-1561.test.ts::an unparseable ~/.claude.json is refused: neither it nor
-        the old settings entry is touched
+        packages/cli/test/init-claude-user-mcp-1561.test.ts::keeps everything else in an existing ~/.claude.json, and
+        its file mode
+      - packages/cli/test/init-claude-user-mcp-1561.test.ts::an unparseable ~/.claude.json is refused untouched
   packages/cli/src/commands/init.ts#installCursor:
     kind: guarantee
     rule: >-
@@ -746,16 +729,6 @@ anchors:
     kind: guarantee
     rule: A refused ~/.claude.json never aborts the rest of the install.
     none: no test checks that the other legs complete after the Claude Code MCP leg is refused
-  packages/cli/src/commands/init.ts#migrateRepoHooks:
-    kind: guarantee
-    rule: >-
-      Migrating a repo removes only PLUR's hooks from it, never the user's settings, and user settings reached through
-      another spelling are never treated as a repo.
-    tests:
-      - packages/cli/test/init-user-settings-1467.test.ts::moves the hooks to user settings, removes only PLUR
-      - >-
-        packages/cli/test/init-user-settings-1467.test.ts::run from $HOME spelled through a symlink: user settings are
-        not mistaken for a repo file
   packages/cli/src/commands/init.ts#npxCmd:
     kind: guarantee
     rule: The npx fallback entry is always pinned to this version, never floating.
@@ -797,13 +770,6 @@ anchors:
     rule: An unwritable skills directory never aborts the hooks and MCP registration.
     tests:
       - packages/cli/test/init-skills.test.ts::does not abort the rest of init when the skills leg actually fails
-  packages/cli/src/commands/init.ts#stripPlurHooks:
-    kind: guarantee
-    rule: Removing PLUR's hooks never deletes a user's hook that shares an entry with one.
-    tests:
-      - >-
-        packages/cli/test/init-windows-1267.test.ts::removes only PLUR hooks from an entry and keeps hooks PLUR did not
-        write
   packages/cli/src/commands/init.ts#installAgentsMd:
     kind: guarantee
     rule: >-
@@ -820,15 +786,6 @@ anchors:
     rule: Telemetry is asked once; a non-interactive install is never opted in without consent.
     tests:
       - packages/cli/test/init-telemetry.test.ts::non-interactive install writes enabled:false, never enabled:true
-  packages/cli/src/commands/init.ts#wanted:
-    kind: guarantee
-    rule: >-
-      A folder whose untrusted .plur.yaml requests a scope gets no folder-map entry from init, so the trust question
-      still asks.
-    tests:
-      - >-
-        packages/cli/test/init-user-settings-1467.test.ts::an untrusted .plur.yaml that asks for a scope: hooks move, no
-        map entry
   packages/cli/src/commands/init.ts#writePlurSection:
     kind: guarantee
     rule: A PLUR section the user wrote or edited is never replaced; only a text PLUR shipped is upgraded.
@@ -883,7 +840,7 @@ anchors:
       - >-
         packages/cli/test/save-deadline-outbox.test.ts::2a: a team save against a hanging server is queued in the
         outbox, exit 0, bounded
-  packages/cli/src/commands/learn.ts#FLAGS_WITH_VALUES:
+  packages/cli/src/commands/learn.ts#FLAG_SPEC:
     kind: guarantee
     rule: plur learn refuses a flag it does not accept instead of dropping it.
     tests:
@@ -1357,7 +1314,7 @@ anchors:
     rule: never fails the status.
     tests:
       - packages/cli/test/consolidate-cli.test.ts
-  packages/cli/src/commands/init.ts#installMcpBinary:
+  packages/cli/src/commands/init.ts#installShim:
     kind: guarantee
     rule: >-
       An init run through npx never registers a server in npx's cache; editors get the pinned npx entry, or an installed

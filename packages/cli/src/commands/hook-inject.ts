@@ -178,9 +178,8 @@ function emitContextConfirmed(hookEventName: string, additionalContext: string):
 
 const REMINDER_INTERVAL_MS = 10 * 60 * 1000 // 10 minutes
 
-import { claimHookDegradationLines, DEFAULT_INJECTION_BUDGET, type Plur } from '@plur-ai/core'
+import { claimHookDegradationLines, DEFAULT_INJECTION_BUDGET, hookSessionKey, hookSessionKeys, type Plur } from '@plur-ai/core'
 import { resolveProjectRemote, projectRemoteRefusalNotice, projectRemoteWithheldNotice, type ProjectRemote } from '../lib/project-remote.js'
-import { hookSessionKey, hookSessionKeys } from '../lib/session-key.js'
 
 /**
  * Logs the per-host outcomes of the recall leg inside `injectHybrid` (which

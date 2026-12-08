@@ -7,7 +7,7 @@
 export { deviceSignIn, DEVICE_KEY_RE } from './commands/login.js'
 export { countUploadCandidates } from './commands/upload.js'
 export { CLI_VERSION } from './version.js'
-export { urlOpener } from './lib/open-url.js'
+export { urlOpener } from '@plur-ai/core'
 export { readCodexEntry, codexMcpEnvironment, patchCodexEntry } from './codex-config.js'
 export { unambiguousJsonc } from './opencode-config.js'
 export { parseJsonc } from './lib/jsonc.js'

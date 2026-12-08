@@ -15,10 +15,10 @@ import {
   FEEDBACK_SOURCE_CAPABILITY,
   EMPTY_LOCK_GRACE_MS,
   lockFile,
+  safeSessionKey,
   type RatedEngram,
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
-import { safeSessionKey } from './session-key.js'
 import { ensureSessionDir, sessionDirSafeToSweep, cleanupStaleSessionFiles } from './codex-hook-io.js'
 
 /**

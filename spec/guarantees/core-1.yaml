@@ -1354,6 +1354,9 @@ anchors:
       - PlurSpec/GitFolder.lean:home_requires_decision
     tests:
       - packages/core/test/folder-safety-1588.test.ts::a working folder outside any repository does not walk above HOME
+      - >-
+        packages/cli/test/folders.test.ts::detects project markers while ignoring global ~/.claude/settings.json and
+        parent markers above .git
   packages/core/src/folders.ts#load:
     kind: guarantee
     rule: Importing legacy trust entries never overwrites a folder map another writer created meanwhile.

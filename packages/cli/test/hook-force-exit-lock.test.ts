@@ -176,7 +176,7 @@ describe('the shared exit wait (#1343)', () => {
 
   it('the Claude Code watchdog, waiting for its lock, still exits before the harness kills the hook', async () => {
     const { HOOK_CEILING_DEFAULT_MS, WATCHDOG_LOCK_WAIT_MS } = await import('../src/commands/hook-inject.js')
-    const { CLAUDE_INJECT_TIMEOUT_S } = await import('../src/lib/claude-inject-budget.js')
+    const { CLAUDE_INJECT_TIMEOUT_S } = await import('@plur-ai/gateway/harness')
     expect(HOOK_CEILING_DEFAULT_MS + WATCHDOG_LOCK_WAIT_MS).toBeLessThanOrEqual(CLAUDE_INJECT_TIMEOUT_S * 1000 - 2_000)
   })
 })

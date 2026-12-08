@@ -5,7 +5,7 @@ import { homedir } from 'os'
 import { parseTOML, getStaticTOMLValue, type AST } from 'toml-eslint-parser'
 import yaml from 'js-yaml'
 import { olderOrEqual, parseSemver as version, writeWithBackup } from '@plur-ai/core'
-import { codexConfigTomlPath, findMcpJsEntry, isOwnWin32CmdShimCommand, isPlurLaunch, MCP_JS_ENTRY, type McpServerEntry } from './mcp-config.js'
+import { codexConfigTomlPath, findMcpJsEntry, isOwnWin32CmdShimCommand, isPlurLaunch, MCP_JS_ENTRY, plurNpxPin, type McpServerEntry } from './mcp-config.js'
 export { olderOrEqual }
 
 export interface CodexEntry extends McpServerEntry {
@@ -59,21 +59,11 @@ export function readCodexEntry(text: string): CodexEntry | null {
 export function codexLaunchKind(entry: CodexEntry, cliVersion: string): 'upgrade' | 'current' | 'newer' | 'custom' {
   if (entry.url || typeof entry.command !== 'string') return 'custom'
   const args = entry.args ?? []
-  let spec: string | undefined
-  if (/(^|[/\\])npx(?:\.cmd|\.exe)?$/i.test(entry.command)) {
-    if (args.length === 1) spec = args[0]
-    else if (args.length === 2 && ['-y', '--yes'].includes(args[0])) spec = args[1]
-  } else if (/(^|[/\\])cmd(?:\.exe)?$/i.test(entry.command)) {
-    if (args.length === 4 && args[0] === '/c' && args[1] === 'npx' && args[2] === '-y') spec = args[3]
-  } else if (entry.command === '/bin/sh' && args.length === 2 && args[0] === '-lc') {
-    spec = /^\s*(?:exec\s+)?npx\s+(?:-y\s+)?(@plur-ai\/mcp(?:@[^\s]+)?)\s*$/.exec(args[1])?.[1]
-  }
-  if (spec) {
-    if (spec === '@plur-ai/mcp' || spec === '@plur-ai/mcp@latest') return 'upgrade'
-    const pin = /^@plur-ai\/mcp@(.+)$/.exec(spec)?.[1]
-    if (pin && version(pin)) return olderOrEqual(pin, cliVersion) ? 'upgrade' : 'newer'
-    return 'custom'
-  }
+  const normalizedCmd = /(^|[/\\])npx(?:\.cmd|\.exe)?$/i.test(entry.command) ? 'npx'
+    : /(^|[/\\])cmd(?:\.exe)?$/i.test(entry.command) ? 'cmd.exe'
+    : entry.command
+  const pin = plurNpxPin({ command: normalizedCmd, args })
+  if (pin !== null) return pin === 'latest' || olderOrEqual(pin, cliVersion) ? 'upgrade' : 'newer'
   const normalized = entry.command.replace(/\\/g, '/')
   const bin = join(homedir(), '.plur', 'bin', 'plur-mcp').replace(/\\/g, '/')
   if (args.length === 0 && (normalized === bin || isOwnWin32CmdShimCommand(entry.command))) return 'current'

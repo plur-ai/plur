@@ -20,7 +20,7 @@ import { commandSpawn, cmdExeSpawn } from '../src/lib/command-spawn.js'
 import { resolveCodexBinary, codexInstalled, codexTomlSnippet } from '../src/lib/codex-binary.js'
 import { claudeVersionOutput, resolveShortPath } from '../src/lib/hook-command.js'
 import { embeddingNetworkHint } from '../src/commands/doctor.js'
-import { urlOpener } from '../src/lib/open-url.js'
+import { urlOpener } from '@plur-ai/core'
 
 
 describe('L1: cmd.exe line', () => {

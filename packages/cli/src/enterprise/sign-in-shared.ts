@@ -7,7 +7,7 @@
  */
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { authenticatedFetch, currentWindowsAccount, redactToken, RemoteConfigurationError, type OwnerOnlyExec, type PersonalScopeTakenError, type ScopeHolder } from '@plur-ai/core'
+import { authenticatedFetch, currentWindowsAccount, redactToken, redactTokenDeep, RemoteConfigurationError, type OwnerOnlyExec, type PersonalScopeTakenError, type ScopeHolder } from '@plur-ai/core'
 import { backupWriter } from './backup.js'
 
 // The origin rule and the JSON reader belong to the device sign-in client in
@@ -144,4 +144,18 @@ export function redactConsoleWith(key: string): () => void {
     console[m] = (...args: unknown[]) => orig(...args.map(a => (typeof a === 'string' ? redactToken(a, key) : a)))
   })
   return () => { methods.forEach((m, i) => { console[m] = saved[i] }) }
+}
+
+/** Scrub every form of every known token from `text`. */
+export function scrubAll(text: string, tokens: Array<string | undefined>): string {
+  let out = String(text)
+  for (const t of tokens) if (t) out = redactToken(out, t)
+  return out
+}
+
+/** Deep copy of `value` with every form of every known token scrubbed. */
+export function scrubDeep<T>(value: T, tokens: Array<string | undefined>): T {
+  let out = value
+  for (const t of tokens) if (t) out = redactTokenDeep(out, t)
+  return out
 }

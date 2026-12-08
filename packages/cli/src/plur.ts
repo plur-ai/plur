@@ -1,44 +1,13 @@
 import { CLI_VERSION } from './version.js'
 import { plurRoot, Plur, commandFolderPolicy, commandFolders, folderMapProblem, resolveFolderPolicy, AGENT_ENV_MARKERS, agentEnvironmentMarker, ownerTerminalState, type LlmFunction, type ProjectConfig } from '@plur-ai/core'
+import { editDistance, expandEqualsFlags, GLOBAL_FLAGS } from './lib/parse-flags.js'
 import type { OutputOptions } from './output.js'
+
+export { expandEqualsFlags }
 
 export interface GlobalFlags extends OutputOptions {
   path?: string
   fast?: boolean
-}
-
-/** Parse global flags from argv, return remaining positional args + flags. */
-/**
- * Split `--flag=value` into `--flag` and `value` for every command at once
- * (parsers expect a separate value and would silently drop it). Only the first
- * `=` splits; positional arguments and the `--` separator pass through.
- */
-export function expandEqualsFlags(argv: string[]): string[] {
-  const out: string[] = []
-  let seenSeparator = false
-  for (const arg of argv) {
-    if (arg === '--') { seenSeparator = true; out.push(arg); continue }
-    const m = seenSeparator ? null : /^(--[A-Za-z][A-Za-z0-9-]*)=([\s\S]*)$/.exec(arg)
-    if (m) { out.push(m[1], m[2]) } else { out.push(arg) }
-  }
-  return out
-}
-
-/** Long flags every command understands. */
-const GLOBAL_NAMES = ['--json', '--quiet', '--fast', '--path', '--help', '--version']
-
-/** Edit distance, for catching a near miss like `--pathh`. */
-function editDistance(a: string, b: string): number {
-  const rows = Array.from({ length: a.length + 1 }, (_, i) =>
-    Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)))
-  for (let i = 1; i <= a.length; i++) {
-    for (let j = 1; j <= b.length; j++) {
-      rows[i][j] = a[i - 1] === b[j - 1]
-        ? rows[i - 1][j - 1]
-        : 1 + Math.min(rows[i - 1][j], rows[i][j - 1], rows[i - 1][j - 1])
-    }
-  }
-  return rows[a.length][b.length]
 }
 
 export function parseGlobalFlags(rawArgv: string[]): {
@@ -85,7 +54,7 @@ export function parseGlobalFlags(rawArgv: string[]): {
       // declares, so the distance must be tight enough that no declared flag
       // falls inside it; test/known-flags.test.ts sweeps every flag literal in
       // this package against this check.
-      if (/^--[A-Za-z]/.test(arg) && !GLOBAL_NAMES.includes(arg) && editDistance(arg, '--path') <= 1) {
+      if (/^--[A-Za-z]/.test(arg) && !(GLOBAL_FLAGS as readonly string[]).includes(arg) && editDistance(arg, '--path') <= 1) {
         error = error ?? `Unrecognised flag ${arg} — did you mean --path? `
           + 'Left as it is, this command would run against your default store rather than the one you named.'
       }

@@ -9,12 +9,29 @@ import { requireOwner } from '../lib/owner-gate.js'
 import { nonceSession } from './folders.js'
 import { resolveProjectRemote, projectRemoteWithheldNotice } from '../lib/project-remote.js'
 import { readStdin } from '../lib/stdin.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+import { scrubAll, scrubDeep } from '../enterprise/sign-in-shared.js'
 import {
   plurRoot,
   AddRemoteStoreError, FolderMapError, canonicalize, coversHomeOrRoot, findProjectConfigPath, folderMapProblem, readProjectConfigFromPath,
   normalizeEndpointUrl, redactToken, redactTokenDeep, type FolderPolicy, type OwnerTerminalPass,
   authenticatedFetch, RemoteConfigurationError,
 } from '@plur-ai/core'
+
+export const FLAG_SPEC = {
+  help: { flag: '--help', aliases: ['-h'], kind: 'boolean' },
+  verify: { flag: '--verify', kind: 'boolean' },
+  noGitignore: { flag: '--no-gitignore', kind: 'boolean' },
+  url: { flag: '--url', kind: 'string' },
+  token: { flag: '--token', kind: 'string', allowDashValue: true },
+  tokenEnv: { flag: '--token-env', kind: 'string' },
+  scope: { flag: '--scope', kind: 'string' },
+  scopes: { flag: '--scopes', kind: 'string' },
+  nonce: { flag: '--nonce', kind: 'string' },
+  session: { flag: '--session', kind: 'string' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 /**
  * `plur remote`: the one way to connect a folder to a team store.
@@ -71,48 +88,24 @@ interface Parsed {
 }
 
 function parseArgs(args: string[]): Parsed | { error: string } {
-  const out: Parsed = {}
-  const VALUE_FLAGS = new Set(['--url', '--token', '--token-env', '--scope', '--scopes', '--nonce', '--session'])
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]
-    if (a === '--help' || a === '-h') { out.help = true; continue }
-    if (a === '--verify') { out.verify = true; continue }
-    // Accepted for init-remote compatibility; nothing is written to the
-    // folder, so there is no .gitignore to skip.
-    if (a === '--no-gitignore') continue
-    if (VALUE_FLAGS.has(a)) {
-      const next = args[i + 1]
-      const ok = next !== undefined && (!next.startsWith('--') || (a === '--token' && next === '-'))
-      if (!ok || next === undefined) {
-        return { error: `${a} requires a value (got ${next === undefined ? 'nothing' : `another flag: ${next}`})` }
-      }
-      i++
-      if (a === '--url') out.url = next
-      if (a === '--token') out.token = next
-      if (a === '--token-env') out.tokenEnv = next
-      if (a === '--scope') out.scope = next
-      if (a === '--scopes') out.scopes = next.split(',').map(s => s.trim()).filter(Boolean)
-      if (a === '--nonce') out.nonce = next
-      if (a === '--session') out.session = next
-      continue
-    }
-    return { error: `Unknown argument ${a}` }
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.error) {
+    return { error: `${parsed.errorFlag} requires a value (got ${parsed.errorRaw === undefined ? 'nothing' : `another flag: ${parsed.errorRaw}`})` }
   }
-  return out
-}
-
-/** Scrub every form of every known token from `text`. */
-function scrubAll(text: string, tokens: Array<string | undefined>): string {
-  let out = String(text)
-  for (const t of tokens) if (t) out = redactToken(out, t)
-  return out
-}
-
-/** Deep copy of `value` with every form of every known token scrubbed. */
-function scrubDeep<T>(value: T, tokens: Array<string | undefined>): T {
-  let out = value
-  for (const t of tokens) if (t) out = redactTokenDeep(out, t)
-  return out
+  const bad = parsed.unknown[0] ?? parsed.positionals[0]
+  if (bad !== undefined) return { error: `Unknown argument ${bad}` }
+  const v = parsed.values
+  return {
+    ...(v.help ? { help: true } : {}),
+    ...(v.verify ? { verify: true } : {}),
+    ...(v.url !== undefined ? { url: v.url } : {}),
+    ...(v.token !== undefined ? { token: v.token } : {}),
+    ...(v.tokenEnv !== undefined ? { tokenEnv: v.tokenEnv } : {}),
+    ...(v.scope !== undefined ? { scope: v.scope } : {}),
+    ...(v.scopes !== undefined ? { scopes: v.scopes.split(',').map(s => s.trim()).filter(Boolean) } : {}),
+    ...(v.nonce !== undefined ? { nonce: v.nonce } : {}),
+    ...(v.session !== undefined ? { session: v.session } : {}),
+  }
 }
 
 interface LegacyRemote {

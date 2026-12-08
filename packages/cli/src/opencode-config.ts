@@ -1,8 +1,8 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'fs'
 import { isAbsolute, join } from 'path'
 import { homedir, platform } from 'os'
-import { atomicWrite, credentialFileMode, olderOrEqual } from '@plur-ai/core'
-import { buildMcpServerEntry, findMcpJsEntry, findMcpShim, isOwnWin32NodeEntry, isPlurLaunch, isPathResolvedCommand, missingNodeEntryPaths } from './mcp-config.js'
+import { atomicWrite, credentialFileMode, olderOrEqual, parseSemver } from '@plur-ai/core'
+import { buildMcpServerEntry, findMcpJsEntry, findMcpShim, isOwnWin32NodeEntry, isPlurLaunch, isPathResolvedCommand, missingNodeEntryPaths, sameWin32Path } from './mcp-config.js'
 import { parseJsonc } from './lib/jsonc.js'
 import { applyEdits, modify, parseTree, type Node as JsonNode, type JSONPath, type ParseError } from 'jsonc-parser'
 import opencodePackage from '../../opencode/package.json'
@@ -85,14 +85,11 @@ export const CURRENT_OPENCODE_PLUGIN_VERSION = opencodePackage.version
 /** Tags, ranges and unpinned entries remain the user's choice. */
 function upgradePluginSpec(spec: unknown): unknown {
   if (typeof spec !== 'string' || !spec.startsWith(PLUGIN + '@')) return spec
-  const parse = (v: string) => /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v)
-  const old = parse(spec.slice(PLUGIN.length + 1)), current = parse(CURRENT_OPENCODE_PLUGIN_VERSION)
-  if (!old || !current) return spec
-  for (let i = 1; i <= 3; i++) {
-    if (Number(old[i]) < Number(current[i])) return PLUGIN + '@' + CURRENT_OPENCODE_PLUGIN_VERSION
-    if (Number(old[i]) > Number(current[i])) return spec
-  }
-  return old[4] && !current[4] ? PLUGIN + '@' + CURRENT_OPENCODE_PLUGIN_VERSION : spec
+  const old = spec.slice(PLUGIN.length + 1)
+  if (!parseSemver(old) || !parseSemver(CURRENT_OPENCODE_PLUGIN_VERSION)) return spec
+  return olderOrEqual(old, CURRENT_OPENCODE_PLUGIN_VERSION) && !olderOrEqual(CURRENT_OPENCODE_PLUGIN_VERSION, old)
+    ? `${PLUGIN}@${CURRENT_OPENCODE_PLUGIN_VERSION}`
+    : spec
 }
 
 /**
@@ -302,12 +299,6 @@ function isOwnLegacyNpxEntry(entry: unknown): entry is Record<string, unknown> {
 /** The entry's argv is exactly `expected`. */
 function sameCommand(cmd: unknown, expected: string[]): boolean {
   return Array.isArray(cmd) && cmd.length === expected.length && cmd.every((c, i) => c === expected[i])
-}
-
-/** Windows paths compare without regard to slash style, quotes or case. */
-function sameWin32Path(a: string, b: string): boolean {
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/"/g, '').toLowerCase()
-  return norm(a) === norm(b)
 }
 
 /**

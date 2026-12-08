@@ -58,7 +58,7 @@ if (args[0] === '--') {
     : "`--` goes after the command, not before it: plur <command> -- <value>. Run 'plur --help' for usage.")
 }
 const command = args[0]
-const commandArgs = separatedArgs(command, args.slice(1))
+const rawCommandArgs = args.slice(1)
 
 const COMMANDS: Record<string, string> = {
   learn: './commands/learn.js',
@@ -184,12 +184,12 @@ async function drainPendingIndexWork(): Promise<void> {
  * any `-…` token as one of their own flags, so a value that begins with `-`
  * after `--` is refused rather than silently read as a flag.
  */
-function separatedArgs(cmd: string | undefined, rest: string[]): string[] {
+function separatedArgs(cmd: string | undefined, rest: string[], handlesSeparator = false): string[] {
   const SEPARATOR_AWARE = new Set([
-    'learn', 'recall', 'inject', 'forget', 'capture', 'timeline', 'similarity-search', 'ingest',
+    'recall', 'inject', 'capture', 'timeline', 'similarity-search',
   ])
   const at = rest.indexOf('--')
-  if (!cmd || at === -1 || SEPARATOR_AWARE.has(cmd) || cmd.startsWith('hook-')) return rest
+  if (!cmd || at === -1 || handlesSeparator || SEPARATOR_AWARE.has(cmd) || cmd.startsWith('hook-')) return rest
   const values = rest.slice(at + 1)
   const dashed = values.find(v => v.startsWith('-'))
   if (dashed !== undefined) {
@@ -206,10 +206,11 @@ if (!command || !COMMANDS[command]) {
 if (command.startsWith('hook-')) setCliActor('agent')
 
 // The folder decision, before the command is loaded (lib/command-access.ts).
-refuseWhereMemoryIsOff(command, commandArgs, flags)
+refuseWhereMemoryIsOff(command, rawCommandArgs, flags)
 
 try {
   const mod = await import(COMMANDS[command])
+  const commandArgs = separatedArgs(command, rawCommandArgs, Boolean(mod.FLAG_SPEC))
   // A hook takes whatever its editor passes.
   if (!command.startsWith('hook-')) {
     const { flags: known, values } = flagsOf(command, mod)

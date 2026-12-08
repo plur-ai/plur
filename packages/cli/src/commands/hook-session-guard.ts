@@ -2,7 +2,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { type GlobalFlags } from '../plur.js'
 import { hookFolderOn, payloadDir } from '../lib/folder-gate.js'
-import { safeSessionKey } from '../lib/session-key.js'
+import { safeSessionKey } from '@plur-ai/core'
 import { ensureSessionDir, ownFileExists, ticketCounter } from '../lib/codex-hook-io.js'
 import { readHookPayload } from '../lib/stdin.js'
 

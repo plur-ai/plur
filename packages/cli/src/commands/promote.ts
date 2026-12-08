@@ -1,5 +1,6 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputInfo, exit } from '../output.js'
+export { FLAG_SPEC, FLAGS, FLAGS_WITH_VALUES } from './rescope.js'
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // `plur promote <id> --to <scope>` is a scope MOVE, not candidate activation —

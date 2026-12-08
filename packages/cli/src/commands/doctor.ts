@@ -28,8 +28,8 @@ import { hasPlurCursorHooks, readCursorHooksConfig } from '../cursor-hooks.js'
 import { isPlurHookCommand, isPlurHookSpec } from '../lib/hook-command.js'
 import { hasPlurCodexHooks, readCodexHooksConfig } from '../codex-hooks.js'
 import { hasPlurAgyHooks, readAgyHooksConfig } from '../antigravity-hooks.js'
-import { flatHooksShapeProblem, hooksShapeProblem } from '@plur-ai/gateway/harness'
-import { codexHome, missingNodeEntryPaths, readCodexPlurMcpCommand, isOwnWin32CmdShimCommand } from '../mcp-config.js'
+import { CLAUDE_INJECT_TIMEOUT_S, flatHooksShapeProblem, hooksShapeProblem } from '@plur-ai/gateway/harness'
+import { codexHome, missingNodeEntryPaths, isOwnWin32CmdShimCommand } from '../mcp-config.js'
 import { opencodeConfigDir, opencodeConfigPath, readOpencodeConfig, PLUR_OPENCODE_PLUGIN } from '../opencode-config.js'
 import { formatPinOverflowLine } from '@plur-ai/core'
 import { invalidOverhaulConfigKeys } from '@plur-ai/core'
@@ -37,7 +37,7 @@ import { spawnSync } from 'child_process'
 import { toolCallRecording } from './hook-observe.js'
 import { inspectExtensions, perSaveRecordsProblem } from '@plur-ai/core'
 import yaml from 'js-yaml'
-import { doubleHookWarnings, execHookWarnings, type InstallWarning } from '../lib/install-checks.js'
+import { execHookWarnings, type InstallWarning } from '../lib/install-checks.js'
 import { suppressionProblem, UPDATE_COMMAND, embedderHome, embeddingLibrary, describeHeldClaims, type HeldServerClaims, computeContentHash, detectPlurStorage, loadEngrams, resolveBackendTier, loadConfig, describeNeedsAction, describeHeld, groupNeedsActionByReason, nextStepCommands, nextStepProse, classifyStoreDuplicates, legacyScopeEntries, servedScopes, isScopeWithin, decodeJwtExpiry, normalizeEndpointUrl, ENTERPRISE_SETUP_COMMAND, folderMapProblem, tokenFromEnv, tokenEnvUnsetDetail, tokenEnvUnsetFix, offlineByEnv, windowsSystemRoot, npmLatest, describeLeftovers, inspectStoreUpkeep, type StoreUpkeep } from '@plur-ai/core'
 import { plurRoot } from '../lib/folder-gate.js'
 import { hookInstallInterrupted, readHookInstalls, readHookRuns, type HookTool } from '../lib/hook-runs.js'
@@ -46,7 +46,6 @@ import { repairAdvice, repairCommandFor } from './folders.js'
 import { repoFileIsTracked } from './init.js'
 import { codexInstalled } from '../lib/codex-binary.js'
 import { commandSpawn } from '../lib/command-spawn.js'
-import { CLAUDE_INJECT_TIMEOUT_S } from '../lib/claude-inject-budget.js'
 
 /**
  * plur doctor — diagnose a Claude Code / Claude Desktop / Cursor installation.
@@ -538,34 +537,13 @@ function hasStaleNpxMcp(config: Record<string, unknown>): boolean {
   return argsBlob.includes('npx') && argsBlob.includes('@plur-ai/mcp')
 }
 
-/** Mirror of validateHookShim() for the MCP shim. */
-function validateMcpShim(): HookShimReport {
-  const name = platform() === 'win32' ? 'plur-mcp.cmd' : 'plur-mcp'
-  const path = join(homedir(), '.plur', 'bin', name)
+function validateShim(kind: 'hook' | 'mcp'): HookShimReport {
+  const base = kind === 'mcp' ? 'plur-mcp' : 'plur-hook'
+  const path = join(homedir(), '.plur', 'bin', platform() === 'win32' ? `${base}.cmd` : base)
 
   if (!existsSync(path)) {
-    return { valid: false, shimPath: path, error: 'shim not found — run `plur init` to create it (requires @plur-ai/mcp installed alongside CLI)' }
-  }
-
-  const content = readFileSync(path, 'utf-8')
-  const match = content.match(/"([^"]+index\.js)"/)
-  if (!match) {
-    return { valid: false, shimPath: path, error: 'shim has unexpected format' }
-  }
-
-  if (!existsSync(match[1])) {
-    return { valid: false, shimPath: path, error: `entrypoint missing: ${match[1]} — run \`plur init\` to fix` }
-  }
-
-  return { valid: true, shimPath: path }
-}
-
-function validateHookShim(): HookShimReport {
-  const name = platform() === 'win32' ? 'plur-hook.cmd' : 'plur-hook'
-  const path = join(homedir(), '.plur', 'bin', name)
-
-  if (!existsSync(path)) {
-    return { valid: false, shimPath: path, error: 'shim not found — run `plur init` to create it' }
+    const suffix = kind === 'mcp' ? ' (requires @plur-ai/mcp installed alongside CLI)' : ''
+    return { valid: false, shimPath: path, error: `shim not found — run \`plur init\` to create it${suffix}` }
   }
 
   const content = readFileSync(path, 'utf-8')
@@ -1915,8 +1893,8 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
     if (missing.length > 0) brokenNodeMcp.push({ label: c.label, path: c.path, missing })
   }
 
-  const hookShim = validateHookShim()
-  const mcpShim = validateMcpShim()
+  const hookShim = validateShim('hook')
+  const mcpShim = validateShim('mcp')
 
   // Cursor-specific health, computed from Cursor's OWN two config files only
   // — not folded into hooksInstalled/mcpRegistered's cross-config `.some()`,
@@ -1966,8 +1944,8 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
   let codexCmdShimMcp = false
   if (codexTomlReport?.exists && codexTomlReport.hasPlurMcp) {
     try {
-      const command = readCodexPlurMcpCommand(readFileSync(codexTomlReport.path, 'utf8'))
-      codexCmdShimMcp = command !== null && isOwnWin32CmdShimCommand(command)
+      const entry = readCodexEntry(readFileSync(codexTomlReport.path, 'utf8'))
+      codexCmdShimMcp = typeof entry?.command === 'string' && isOwnWin32CmdShimCommand(entry.command)
     } catch { /* unreadable — nothing to flag */ }
   }
   const codexWired = Boolean(
@@ -1983,7 +1961,6 @@ function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<Doctor
   const userSettings = join(homedir(), '.claude', 'settings.json'), projectSettings = join(process.cwd(), '.claude', 'settings.json')
   const installWarnings: InstallWarning[] = [
     ...execHookWarnings([userSettings, projectSettings]),
-    ...doubleHookWarnings(userSettings, projectSettings),
     ...(windowsHookFallback.includes('Antigravity') ? [{
       result: 'warn' as const, check: 'antigravity-hooks' as const, broken: true,
       detail: 'Antigravity\'s hooks will not run: the PLUR hook path needs quotes, and cmd /C takes none',

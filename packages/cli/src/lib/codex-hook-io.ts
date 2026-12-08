@@ -2,9 +2,8 @@ import { readFileSync, mkdirSync, writeFileSync, existsSync, statSync, lstatSync
 import { randomBytes } from 'crypto'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { safeSessionKey } from './session-key.js'
 import { exitWhenStoreIdle, EXIT_LOCK_WAIT_MS } from './store-lock-exit.js'
-import { withDeadline, DEADLINE_MISSED, ensurePrivateDir, isPrivateDir, sweepSessionFiles } from '@plur-ai/core'
+import { withDeadline, DEADLINE_MISSED, ensurePrivateDir, isPrivateDir, sweepSessionFiles, safeSessionKey } from '@plur-ai/core'
 
 /**
  * Shared stdin-reading and sentinel helpers for the four hook-codex-* commands.

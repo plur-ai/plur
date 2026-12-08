@@ -11,12 +11,10 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
-import { checkOwnerTerminal, issueFolderNonce, setFolderEntry, findPlurMarker, safeSessionKey as coreSafeSessionKey } from '@plur-ai/core'
-import { isPlurConfigured } from '../src/lib/plur-configured.js'
+import { checkOwnerTerminal, issueFolderNonce, setFolderEntry, findPlurMarker } from '@plur-ai/core'
 import { ownerShellEnv } from './owner-shell-env.js'
 import { spawnSync, spawn } from 'child_process'
 import yaml from 'js-yaml'
-import { safeSessionKey } from '../src/lib/session-key.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 const hasPythonPty = process.platform !== 'win32' &&
@@ -329,32 +327,25 @@ describe('the owner check for a folder decision (#1347)', () => {
   })
 })
 
-describe('core copies agree with the CLI originals (#1347)', () => {
-  it('safeSessionKey', () => {
-    for (const id of ['abc-123_X', '../../PWNED', '', 'a:b|c\u0000d', '550e8400-e29b-41d4-a716-446655440000']) {
-      expect(coreSafeSessionKey(id)).toBe(safeSessionKey(id))
-    }
-  })
-
-  it('findPlurMarker is non-null exactly when isPlurConfigured is true', () => {
-    const base = realpathSync(mkdtempSync(join(tmpdir(), 'plur-marker-parity-')))
+describe('findPlurMarker project boundary rules (#247, #1347, #1588)', () => {
+  it('detects project markers while ignoring global ~/.claude/settings.json and parent markers above .git', () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'plur-marker-boundary-')))
     try {
       const home = join(base, 'home')
-      const cases: string[] = []
-      const mk = (p: string) => { mkdirSync(p, { recursive: true }); cases.push(p); return p }
+      const mk = (p: string) => { mkdirSync(p, { recursive: true }); return p }
       mk(home)
       const plain = mk(join(home, 'plain', 'deep'))
       const yamlDir = mk(join(home, 'y'))
       writeFileSync(join(yamlDir, '.plur.yaml'), 'scope: project:y\n')
-      mk(join(yamlDir, 'nested'))
+      const yamlNested = mk(join(yamlDir, 'nested'))
       const mcp = mk(join(home, 'm'))
       writeFileSync(join(mcp, '.mcp.json'), JSON.stringify({ mcpServers: { plur: {} } }))
       const other = mk(join(home, 'o'))
       writeFileSync(join(other, '.mcp.json'), JSON.stringify({ mcpServers: { other: {} } }))
       const cl = mk(join(home, 'c', '.claude'))
       writeFileSync(join(cl, 'settings.local.json'), JSON.stringify({ mcpServers: { plur: {} } }))
-      mk(join(home, 'c', 'x'))
-      // Home's own settings only count when the walk starts at home.
+      const clNested = mk(join(home, 'c', 'x'))
+      // Home's own settings only count when the walk starts at home (#247).
       mkdirSync(join(home, '.claude'), { recursive: true })
       writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ mcpServers: { plur: {} } }))
       // A marker above a repository does not reach into it (#1588).
@@ -362,17 +353,20 @@ describe('core copies agree with the CLI originals (#1347)', () => {
       writeFileSync(join(ws, '.mcp.json'), JSON.stringify({ mcpServers: { plur: {} } }))
       const repo = mk(join(ws, 'repo'))
       mkdirSync(join(repo, '.git'))
-      mk(join(repo, 'src'))
+      const repoSrc = mk(join(repo, 'src'))
       const inRepo = mk(join(ws, 'own'))
       mkdirSync(join(inRepo, '.git'))
       writeFileSync(join(inRepo, '.plur.yaml'), 'domain: own\n')
-      mk(join(inRepo, 'lib'))
-      expect(isPlurConfigured(join(repo, 'src'), home)).toBe(false)
-      expect(isPlurConfigured(join(inRepo, 'lib'), home)).toBe(true)
-      void plain
-      for (const c of cases) {
-        expect(findPlurMarker(c, home) !== null, c).toBe(isPlurConfigured(c, home))
-      }
+      const inRepoLib = mk(join(inRepo, 'lib'))
+
+      expect(findPlurMarker(home, home)).toBe('mcp-config')
+      expect(findPlurMarker(plain, home)).toBeNull()
+      expect(findPlurMarker(yamlNested, home)).toBe('plur-yaml')
+      expect(findPlurMarker(mcp, home)).toBe('mcp-config')
+      expect(findPlurMarker(other, home)).toBeNull()
+      expect(findPlurMarker(clNested, home)).toBe('mcp-config')
+      expect(findPlurMarker(repoSrc, home)).toBeNull()
+      expect(findPlurMarker(inRepoLib, home)).toBe('plur-yaml')
     } finally {
       rmSync(base, { recursive: true, force: true })
     }

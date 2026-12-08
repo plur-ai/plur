@@ -412,16 +412,30 @@ anchors:
       - >-
         packages/cli/test/init-cursor-symlink-write.test.ts::does not merge into a JSON file a .cursor/mcp.json symlink
         points at
-  packages/cli/src/lib/plur-configured.ts#isPlurConfigured:
+  packages/cli/src/lib/hook-config-io.ts#readJsonObjectForWrite:
     kind: guarantee
-    rule: Project detection never counts a plur entry in the global settings as configuring a project.
+    rule: An existing hook/settings JSON file that cannot be read or does not parse to an object is refused rather than overwritten.
+    tests:
+      - packages/cli/test/init-cursor.test.ts::refuses to overwrite a malformed .cursor/hooks.json
+      - packages/cli/test/config-clobber-1059.test.ts::leaves the file byte-identical and reports the refusal
+  packages/cli/src/lib/hook-config-io.ts#stripPlurNestedHooks:
+    kind: guarantee
+    rule: Removing PLUR's hooks never deletes a user's hook that shares an entry with one.
     tests:
       - >-
-        packages/cli/test/plur-configured.test.ts::returns false when only global ~/.claude/settings.json has a plur
-        server
-      - >-
-        packages/cli/test/plur-configured.test.ts::returns false when only global settings has a plur server, project
-        NESTED under home
+        packages/cli/test/init-windows-1267.test.ts::removes only PLUR hooks from an entry and keeps hooks PLUR did not
+        write
+  packages/cli/src/lib/hook-config-io.ts#mergeNestedHooks:
+    kind: guarantee
+    rule: Merging PLUR's nested hooks is idempotent and does not duplicate existing entries.
+    tests:
+      - packages/cli/test/init.test.ts::is idempotent — re-running does not duplicate hooks or mcp entries
+  packages/cli/src/lib/parse-flags.ts#parseFlags:
+    kind: guarantee
+    rule: Declarative flag parsing never throws; missing values and invalid numbers are reported via the returned error.
+    tests:
+      - packages/cli/test/every-command-flags.test.ts::refuses an unknown flag, names it and the help, and does nothing
+      - packages/cli/test/known-flags.test.ts::exits non-zero on an unknown flag instead of succeeding
   packages/cli/src/lib/project-remote.ts#(module):
     kind: note
     why: Points to the core module that holds the fail-closed gate; this file only re-exports it.

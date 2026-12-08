@@ -1,16 +1,28 @@
 import { confirmOwner, isForgetNeedsOwnerError, plurCommand } from '@plur-ai/core'
 import { withLockedConfirmation } from '../lib/locked-confirm.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 
 /**
  * Flags this command accepts. `forget` RETIRES a memory, so the dispatcher
  * `exit(1)`s on any unlisted flag rather than going ahead with a silent
- * misunderstanding. Every flag the parser below handles must be listed here.
+ * misunderstanding.
  */
-export const FLAGS_WITH_VALUES = ['--reason', '--store', '--scope', '--matching', '--ids', '--lift']
+export const FLAG_SPEC = {
+  search: { flag: '--search', kind: 'boolean' },
+  reason: { flag: '--reason', kind: 'string' },
+  force: { flag: '--force', kind: 'boolean' },
+  store: { flag: '--store', kind: 'string' },
+  scope: { flag: '--scope', kind: 'string' },
+  matching: { flag: '--matching', kind: 'string' },
+  ids: { flag: '--ids', kind: 'string' },
+  all: { flag: '--all', kind: 'boolean' },
+  suppressions: { flag: '--suppressions', kind: 'boolean' },
+  lift: { flag: '--lift', kind: 'string' },
+} as const satisfies FlagSpec
 
-export const FLAGS = ['--search', '--reason', '--force', '--store', '--scope', '--matching', '--ids', '--all', '--suppressions', '--lift']
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 /** `warnings` only when there are any, so an ordinary retire prints what it always did. */
 const withWarnings = (w: string[]): { warnings?: string[] } => w.length > 0 ? { warnings: w } : {}
@@ -23,17 +35,16 @@ const USAGE = `Usage: plur forget <id-or-search> [--search] [--reason <reason>] 
        plur forget --suppressions | --lift <id>                show, or lift, what is refused`
 
 /** Forget by content, and the list it leaves. */
-async function runByContent(args: string[], flags: GlobalFlags): Promise<void> {
-  const value = (flag: string): string | undefined => { const i = args.indexOf(flag); return i === -1 ? undefined : args[i + 1] }
+async function runByContent(v: ReturnType<typeof parseFlags<typeof FLAG_SPEC>>['values'], flags: GlobalFlags): Promise<void> {
   const json = shouldOutputJson(flags)
-  if (args.includes('--suppressions')) {
+  if (v.suppressions) {
     const list = createPlur(flags, { readonly: true }).suppressions()
     if (json) return outputJson({ suppressions: list, count: list.length })
     if (list.length === 0) return outputText('Nothing was forgotten by content.')
     for (const s of list) outputText(`${s.id}  ${s.status}  ${s.created_at.slice(0, 10)}  ${s.forgotten.length} forgotten, ${s.kept.length} kept`)
     return
   }
-  const lift = value('--lift')
+  const lift = v.lift
   if (lift !== undefined) {
     const plur = createPlur(flags)
     const answer = await confirmOwner({
@@ -46,12 +57,12 @@ async function runByContent(args: string[], flags: GlobalFlags): Promise<void> {
     const lifted = plur.liftSuppression(lift)
     return json ? outputJson({ success: true, lifted }) : outputInfo(`Lifted ${lift}. What was forgotten stays forgotten; it can be saved again.`, flags)
   }
-  const matching = value('--matching')
+  const matching = v.matching
   if (!matching) exit(1, USAGE)
   const plur = createPlur(flags)
-  const listed = value('--ids')?.split(',').map(s => s.trim()).filter(Boolean)
+  const listed = v.ids?.split(',').map(s => s.trim()).filter(Boolean)
   const preview = await plur.forgetMatching(matching)
-  const ids = args.includes('--all') ? preview.matches.filter(m => m.match === 'exact').map(m => m.id) : listed
+  const ids = v.all ? preview.matches.filter(m => m.match === 'exact').map(m => m.id) : listed
   if (ids === undefined) {
     if (json) return outputJson({ dry_run: true, matches: preview.matches, count: preview.matches.length, effect: preview.effect })
     for (const m of preview.matches) outputText(`${m.match.padEnd(5)}  ${m.id}  ${m.statement}${m.locked ? ' [locked]' : ''}`)
@@ -77,35 +88,25 @@ async function runByContent(args: string[], flags: GlobalFlags): Promise<void> {
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  if (args.some(a => ['--matching', '--suppressions', '--lift'].includes(a))) return await runByContent(args, flags)
+  let scope: string | undefined
+  const parsed = parseFlags(args, FLAG_SPEC, {
+    onValue: (key, flag, raw) => {
+      if (key !== 'store' && key !== 'scope') return
+      if (raw.trim() === '') return `${flag} requires a value\n${USAGE}`
+      if (scope !== undefined && scope !== raw) return `--store and --scope name two different stores. Pass --store only.\n${USAGE}`
+      scope = raw
+    },
+  })
+  if (parsed.errorFlag === '--store' || parsed.errorFlag === '--scope') {
+    exit(1, parsed.error!.includes('name two different') ? parsed.error! : `${parsed.errorFlag} requires a value\n${USAGE}`)
+  }
+  const v = parsed.values
+  if (v.matching !== undefined || v.suppressions || v.lift !== undefined) return await runByContent(v, flags)
   const plur = createPlur(flags)
 
-  let target = ''
-  let reason: string | undefined
-  let scope: string | undefined
-  let isSearch = false
-
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--reason' && i + 1 < args.length) { reason = args[++i]; i++ }
-    else if (arg === '--store' || arg === '--scope') {
-      // A dangling `--scope` must not become the target or be dropped: an
-      // operator who typed it meant to disambiguate, and silently forgetting
-      // that is how a scope-targeted retire turns into a first-match-wins one.
-      if (i + 1 >= args.length || args[i + 1].trim() === '') exit(1, `${arg} requires a value\n${USAGE}`)
-      if (scope !== undefined && scope !== args[i + 1]) exit(1, `--store and --scope name two different stores. Pass --store only.\n${USAGE}`)
-      scope = args[++i]; i++
-    }
-    else if (arg === '--search') { isSearch = true; i++ }
-    // Every forget from the command line is a full one; the flag is accepted and changes nothing.
-    else if (arg === '--force') i++
-    // `--` ends flag parsing: the next token is the target, verbatim, even when
-    // it starts with `-`.
-    else if (arg === '--') { if (!target && i + 1 < args.length) target = args[i + 1]; break }
-    else if (!target) { target = arg; i++ }
-    else { i++ }
-  }
+  const target = parsed.positionals[0] ?? ''
+  const reason = v.reason
+  const isSearch = v.search
 
   if (!target) {
     exit(1, USAGE)

@@ -450,10 +450,9 @@ describe('plur init', () => {
   })
 
   it('migration: re-init replaces npx-based MCP entry with local shim (#234)', () => {
-    const settingsPath = join(home, '.claude', 'settings.json')
-    mkdirSync(join(home, '.claude'), { recursive: true })
+    const userConfigPath = join(home, '.claude.json')
     writeFileSync(
-      settingsPath,
+      userConfigPath,
       JSON.stringify({
         mcpServers: {
           plur: { command: '/bin/sh', args: ['-lc', 'exec npx -y @plur-ai/mcp@latest'] },
@@ -462,8 +461,6 @@ describe('plur init', () => {
     )
 
     runInit()
-    // #1561: the old settings.json entry is moved to ~/.claude.json, then healed.
-    expect(readSettings().mcpServers?.plur).toBeUndefined()
     const plurMcp = readUserConfig().mcpServers?.plur
     expect(plurMcp).toBeDefined()
 

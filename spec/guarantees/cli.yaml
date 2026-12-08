@@ -96,7 +96,7 @@ anchors:
     kind: guarantee
     rule: A command that produced correct output does not exit non-zero because background index work failed.
     none: no test makes the index drain fail and checks the exit code
-  packages/cli/src/known-flags.ts#LLM:
+  packages/cli/src/known-flags.ts#(module):
     kind: guarantee
     rule: Every command but the hooks refuses a flag it does not understand, and a flag without its value, instead of silently skipping it.
     tests:
@@ -181,9 +181,13 @@ anchors:
       node are never rewritten.
     tests:
       - packages/cli/test/path-resolved-node-1302.test.ts::a bare node is never rewritten
-  packages/cli/src/mcp-config.ts#readCodexPlurMcpCommand:
-    kind: note
-    why: "A usage constraint for maintainers: this lenient reader is for detection only, not for deciding removal."
+  packages/cli/src/mcp-config.ts#installJsonMcpServer:
+    kind: guarantee
+    rule: An unparseable editor MCP JSON config is refused untouched, never coerced to empty and overwritten.
+    tests:
+      - >-
+        packages/cli/test/config-clobber-1059.test.ts::leaves the file byte-identical and says so, instead of clobbering
+        it
   packages/cli/src/mcp-config.ts#readConfigForWrite:
     kind: guarantee
     rule: A config file that exists but does not parse to an object is refused, never overwritten.

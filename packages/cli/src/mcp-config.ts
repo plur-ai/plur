@@ -476,63 +476,8 @@ export function isOwnWin32CmdShimCommand(command: string): boolean {
   return command.replace(/\\/g, '/').replace(/"/g, '').toLowerCase().endsWith('/.plur/bin/plur-mcp.cmd')
 }
 
-/**
- * The `command` of the `[mcp_servers.plur]` table in Codex's config.toml, or
- * null. Lenient where `readCodexPlurMcpEntry` is strict: other keys,
- * subtables and multi-line arrays in the table are ignored. For detection
- * only (doctor's `codexCmdShimMcp`, init's refusal message), never to decide
- * that an entry is safe to remove and re-add.
- */
-export function readCodexPlurMcpCommand(toml: string): string | null {
-  const lines = toml.split(/\r?\n/)
-  const start = lines.findIndex((l) => /^\s*\[mcp_servers\.plur\]\s*(#.*)?$/.test(l))
-  if (start === -1) return null
-  for (const line of lines.slice(start + 1)) {
-    if (/^\s*\[/.test(line)) break
-    const m = /^\s*command\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')/.exec(line)
-    if (m) return m[2] !== undefined ? m[2] : m[1].replace(/\\(["\\])/g, '$1')
-  }
-  return null
-}
-
-/**
- * The `[mcp_servers.plur]` table in Codex's config.toml, as a launch entry. A narrow
- * reader, not a TOML parser: exact header only, `command` plus a single-line `args`
- * array, basic (`\\`, `\"`) and literal strings. Anything else returns null ("not
- * PLUR's entry") — incl. any other key, inline `env`, a `mcp_servers.plur.*`
- * subtable, or multi-line `args` — because healing via `codex mcp remove`/`add`
- * would drop those settings (a lost `PLUR_PATH` silently moves the user's memory).
- */
-export function readCodexPlurMcpEntry(toml: string): McpServerEntry | null {
-  const lines = toml.split(/\r?\n/)
-  const start = lines.findIndex((l) => /^\s*\[mcp_servers\.plur\]\s*(#.*)?$/.test(l))
-  if (start === -1) return null
-  if (lines.some((l) => /^\s*\[\[?\s*mcp_servers\.plur\./.test(l))) return null
-  const STRING = /"((?:[^"\\]|\\.)*)"|'([^']*)'/g
-  let command: string | null = null
-  let args: string[] = []
-  for (const line of lines.slice(start + 1)) {
-    if (/^\s*\[/.test(line)) break
-    if (/^\s*(#.*)?$/.test(line)) continue
-    const kv = /^\s*(command|args)\s*=\s*(.*)$/.exec(line)
-    if (!kv) return null
-    // Everything outside the strings must be the expected punctuation: one
-    // string for command, a closed `[...]` for args, then an optional comment.
-    const rest = kv[2].replace(STRING, '""')
-    const shape = kv[1] === 'command' ? /^""\s*(#.*)?$/ : /^\[\s*(""\s*,\s*)*(""\s*)?\]\s*(#.*)?$/
-    if (!shape.test(rest)) return null
-    const values: string[] = []
-    for (const m of kv[2].matchAll(STRING)) {
-      values.push(m[2] !== undefined ? m[2] : m[1].replace(/\\(["\\])/g, '$1'))
-    }
-    if (kv[1] === 'command') command = values[0] ?? null
-    else args = values
-  }
-  return command ? { command, args } : null
-}
-
-/** Windows paths compare without regard to slash style or case. */
-function sameWin32Path(a: string, b: string): boolean {
+/** Windows paths compare without regard to slash style, quotes or case. */
+export function sameWin32Path(a: string, b: string): boolean {
   const norm = (p: string) => p.replace(/\\/g, '/').replace(/"/g, '').toLowerCase()
   return norm(a) === norm(b)
 }
@@ -617,6 +562,55 @@ export function isPlurLaunch(entry: { command?: unknown; args?: unknown }): bool
     return MCP_JS_ENTRY.test(script) || (recorded !== null && norm(recorded) === script)
   }
   return plurNpxPin({ command: entry.command, args: args as string[] }) !== null
+}
+
+/**
+ * Register or heal the `plur` MCP server entry in a standard
+ * `{ mcpServers: { plur: ... } }` JSON file (Claude Desktop, Cursor, Antigravity).
+ * Refuses unparseable/non-object files untouched.
+ */
+export function installJsonMcpServer(
+  path: string,
+  opts: {
+    rerunCmd: string
+    env?: Record<string, string>
+    /** Env key/value pairs that must also be present on a pre-existing `plur` entry. */
+    requiredEnv?: Record<string, string>
+    /** Append ` in <path>` to non-error status messages. */
+    includePathInStatus?: boolean
+  },
+): string {
+  const { config, ok } = readConfigForWrite(path)
+  if (!ok) {
+    return `skipped — ${path} exists but is not valid JSON; writing would discard your other MCP servers. Fix it by hand, then re-run \`${opts.rerunCmd}\``
+  }
+  const suffix = opts.includePathInStatus ? ` in ${path}` : ''
+  const entryOpts = opts.env ? { env: opts.env } : undefined
+  if (!hasPlurMcp(config)) {
+    mergePlurMcp(config, entryOpts)
+    writeConfig(path, config)
+    return `registered${suffix}`
+  }
+  const healed = healPlurMcpEntry(config, entryOpts)
+  const servers = (config.mcpServers ?? {}) as Record<string, { env?: Record<string, string> }>
+  const existing = servers.plur
+  const missingEntries = Object.entries(opts.requiredEnv ?? {})
+    .filter(([k, v]) => existing?.env?.[k] !== v)
+  if (missingEntries.length > 0) {
+    const patch = Object.fromEntries(missingEntries)
+    servers.plur = { ...existing, env: { ...(existing?.env ?? {}), ...patch } }
+    config.mcpServers = servers
+    writeConfig(path, config)
+    const desc = missingEntries.map(([k, v]) => `${k}=${v}`).join(', ')
+    return healed
+      ? `${healed} (and set ${desc})${suffix}`
+      : `patched (added missing ${desc} to an existing entry)${suffix}`
+  }
+  if (healed) {
+    writeConfig(path, config)
+    return `${healed}${suffix}`
+  }
+  return `already registered${suffix}`
 }
 
 /** The MCP server's js entry as npm installs it: in @plur-ai/plur, or in the older @plur-ai/mcp. Forward slashes. */
