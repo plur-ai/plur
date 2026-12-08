@@ -6,11 +6,10 @@ import { randomUUID, randomBytes } from 'crypto'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { checkpointRoot } from './hook-learn-check.js'
 import { hookFolderPolicy, payloadDir, sessionSettings, folderAskOnce, untrustedPlurYamlAsk, createAskPlur, bindHookFolder, remoteOnlyLines } from '../lib/folder-gate.js'
-import { memoryOffNotice, plurRoot, linkSession, sweepSessionFiles, SESSION_FILE_MAX_AGE_MS, skippedStoreNotice, semanticSearchNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED } from '@plur-ai/core'
+import { memoryOffNotice, plurRoot, linkSession, sweepSessionFiles, SESSION_FILE_MAX_AGE_MS, skippedStoreNotice, semanticSearchNotice, formatPinOverflowLine, formatPendingPinRequestsLine, semanticModelState, withDeadline, DEADLINE_MISSED, detectCorrectionPrompt } from '@plur-ai/core'
 import type { FolderPolicy } from '@plur-ai/core'
 import { injectWithFallback, hybridEnabled, effectiveInjectMode, type Injectable, type InjectOutcome, type InjectFallbackHooks } from '../lib/codex-hook-io.js'
 import { exitWhenStoreIdle, EXIT_LOCK_WAIT_MS } from '../lib/store-lock-exit.js'
-import { correctionReminder } from './hook-correction-detect.js'
 import { recordInjected } from '../lib/auto-rate.js'
 import { recordHookRun, recordHookNote, type HookNote } from '../lib/hook-runs.js'
 import { cachedServerLines } from '../lib/server-session.js'
@@ -122,9 +121,30 @@ function sessionKey(input: Record<string, unknown>): string {
 let stopping = false
 
 /**
- * The `hook-correction-detect` reminder for this prompt, or null.
- * Folded into this hook's UserPromptSubmit output instead of registering a
- * second process per prompt; only a UserPromptSubmit payload has a prompt.
+ * The reminder text for a correction-shaped prompt, or null. Folded into
+ * `hook-inject`'s UserPromptSubmit output so no second per-prompt process is
+ * needed. None with PLUR_INSTRUCTIONS=neutral (the directory plugin): that text
+ * tells Claude what to do.
+ */
+export function correctionReminder(prompt: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.PLUR_INSTRUCTIONS === 'neutral') return null
+  const result = detectCorrectionPrompt(prompt)
+  if (!result.matched) return null
+  return (
+    'CORRECTION SIGNAL DETECTED in user message. Phrase(s) matched: ' +
+    result.patterns.map(p => `"${p}"`).join(', ') + '\n\n' +
+    'BEFORE you continue this task, consider whether the user just stated a ' +
+    'durable rule, preference, or correction. If yes, call plur_learn NOW ' +
+    'with the rule + rationale, then proceed. Acknowledging in prose is not ' +
+    'enough — that lesson disappears with context-window compression.\n\n' +
+    'Skip if the matched phrase is not actually corrective in this context ' +
+    '(e.g. "actually" used as filler, "from now on" used in a non-rule sense).'
+  )
+}
+
+/**
+ * The correction reminder for this prompt, or null.
+ * Only a UserPromptSubmit payload carries a prompt.
  */
 function promptCorrection(input: Record<string, unknown>): string | null {
   if (claudeHookEventName(input, { rehydrate: false, event: null }) !== 'UserPromptSubmit') return null

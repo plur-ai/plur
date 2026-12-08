@@ -330,10 +330,6 @@ anchors:
   packages/cli/src/commands/hook-codex-session-start.ts#run:
     kind: note
     why: "Explains why the hook is synchronous: Codex delivers async hook context late or never."
-  packages/cli/src/commands/hook-correction-detect.ts#(module):
-    kind: guarantee
-    rule: The correction hook only adds a reminder; it never blocks the prompt or saves anything itself.
-    none: no test asserts the hook emits no block decision and writes nothing
   packages/cli/src/commands/hook-cursor-guard.ts#MAX_BLOCKS_BEFORE_FALLBACK:
     kind: guarantee
     rule: The Cursor guard emits a deny or nothing, never an allow, and after one nudge it marks the session started.

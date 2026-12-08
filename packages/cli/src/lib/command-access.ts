@@ -48,7 +48,7 @@ export const COMMAND_ACCESS: Readonly<Record<string, CommandAccess>> = {
   // editor hooks
   'hook-inject': 'hook', 'hook-observe': 'hook', 'hook-learn-check': 'hook', 'hook-session-guard': 'hook',
   'hook-session-end': 'hook', 'hook-session-mark': 'hook', 'hook-session-remind': 'hook', 'hook-session-resume': 'hook',
-  'hook-correction-detect': 'hook', 'hook-revert-detect': 'hook', 'hook-auto-rate': 'hook',
+  'hook-auto-rate': 'hook',
   'hook-cursor-session-start': 'hook', 'hook-cursor-guard': 'hook', 'hook-cursor-post-tool': 'hook', 'hook-cursor-stop': 'hook',
   'hook-codex-session-start': 'hook', 'hook-codex-inject': 'hook', 'hook-codex-guard': 'hook',
   'hook-codex-post-tool': 'hook', 'hook-codex-session-end': 'hook',

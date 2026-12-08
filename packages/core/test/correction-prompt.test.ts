@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { detectCorrection } from '../src/commands/hook-correction-detect.js'
+import { detectCorrectionPrompt as detectCorrection } from '../src/correction.js'
 
 describe('correction detection', () => {
   describe('matches obvious corrections', () => {

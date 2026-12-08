@@ -131,8 +131,6 @@ const COMMANDS: Record<string, string> = {
   'hook-session-mark': './commands/hook-session-mark.js',
   'hook-session-remind': './commands/hook-session-remind.js',
   'hook-session-resume': './commands/hook-session-resume.js',
-  'hook-correction-detect': './commands/hook-correction-detect.js',
-  'hook-revert-detect': './commands/hook-revert-detect.js',
   'hook-cursor-session-start': './commands/hook-cursor-session-start.js',
   'hook-cursor-guard': './commands/hook-cursor-guard.js',
   'hook-cursor-post-tool': './commands/hook-cursor-post-tool.js',

@@ -113,7 +113,7 @@ describe('plugins/plur meets the directory checks', () => {
 
   it('adds no text that tells Claude what to do after a correction (#1871)', async () => {
     expect(readFileSync(join(PLUGIN, 'scripts', 'run-hook.sh'), 'utf-8')).toContain('PLUR_INSTRUCTIONS=neutral')
-    const { correctionReminder } = await import('../../cli/src/commands/hook-correction-detect.js')
+    const { correctionReminder } = await import('../../cli/src/commands/hook-inject.js')
     const prompt = 'no, from now on always use pnpm'
     expect(correctionReminder(prompt, {})).toContain('CORRECTION SIGNAL')
     expect(correctionReminder(prompt, { PLUR_INSTRUCTIONS: 'neutral' })).toBeNull()

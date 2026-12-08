@@ -315,7 +315,6 @@ models:
     covers:
       - packages/mcp/src/tools.ts
       - packages/hermes/plur_hermes/bridge.py
-      - packages/migrate/src/scan.ts
       - packages/claw/src/setup.ts
       - packages/claw/src/context-engine.ts
       - packages/opencode/src/index.ts
