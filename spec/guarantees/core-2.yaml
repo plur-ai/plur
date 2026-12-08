@@ -497,7 +497,7 @@ anchors:
         write: not superseded, the new one is a draft, review opened
     promises:
       - LRN-9
-  packages/core/src/learn-async.ts#top:
+  packages/core/src/learn-async.ts#rankNearDuplicates:
     kind: guarantee
     rule: Similarity is only reported; however close a candidate is, it never stops a save.
     tests:
@@ -1283,10 +1283,6 @@ anchors:
     rule: A memory that was retired or replaced is never reported as complete.
     tests:
       - packages/core/test/provenance-supersession.test.ts::never reports a replaced memory as complete
-  packages/core/src/query-expansion.ts#parseVariants:
-    kind: guarantee
-    rule: Query expansion always searches with the original query as well as any variants.
-    none: no test checks that the original query is kept among the variants
   packages/core/src/receipt-io.ts#events:
     kind: guarantee
     rule: Even for a windowed receipt the whole history is read, so the all-time earliest retrieval is reported.
@@ -1390,7 +1386,7 @@ anchors:
       - >-
         packages/core/test/recall-deadline-1586-audit.test.ts::after CLIENT_SLOW_STREAK_LIMIT in a row, further ones
         count as host timeouts and open the breaker
-  packages/core/src/remote-recall.ts#CLIENT_SLOW_STREAK_LIMIT:
+  packages/core/src/remote-health.ts#CLIENT_SLOW_STREAK_LIMIT:
     kind: guarantee
     rule: >-
       After a fixed number of slow-client timeouts in a row, further ones count against the server, and any answer from
@@ -1400,7 +1396,7 @@ anchors:
         packages/core/test/recall-deadline-1586-audit.test.ts::after CLIENT_SLOW_STREAK_LIMIT in a row, further ones
         count as host timeouts and open the breaker
       - packages/core/test/recall-deadline-1586-audit.test.ts::an answer from the host resets the streak
-  packages/core/src/remote-recall.ts#HOOK_HEADER_REPEAT_MS:
+  packages/core/src/remote-health.ts#HOOK_HEADER_REPEAT_MS:
     kind: guarantee
     rule: The same server state is printed into a prompt header again at most once per repeat window.
     tests:
@@ -1422,14 +1418,14 @@ anchors:
       - >-
         packages/core/test/remote-recall.test.ts::honors the absolute credit ceiling — a starved process still
         terminates
-  packages/core/src/remote-recall.ts#PRINT_FIELDS:
+  packages/core/src/remote-health.ts#PRINT_FIELDS:
     kind: guarantee
     rule: A recall never overwrites the record of which degradation header was last printed.
     tests:
       - packages/core/test/remote-recall.test.ts::a remoteRecall persist does not erase a concurrent hook-header claim
     lean:
       - PlurSpec/RemoteHealth.lean:skip_never_written
-  packages/core/src/remote-recall.ts#PROBE_CLEARABLE_STATES:
+  packages/core/src/remote-health.ts#PROBE_CLEARABLE_STATES:
     kind: guarantee
     rule: >-
       A successful identity probe clears only network failures, never an unsupported, rate-limited or authorization
@@ -1437,7 +1433,7 @@ anchors:
     tests:
       - packages/core/test/remote-recall.test.ts::a successful /me probe clears a cached network-class failure
       - packages/core/test/remote-recall.test.ts::a successful probe does NOT clear an endpoint-support failure
-  packages/core/src/remote-recall.ts#RATE_LIMIT_MAX_COOLDOWN_MS:
+  packages/core/src/remote-health.ts#RATE_LIMIT_MAX_COOLDOWN_MS:
     kind: guarantee
     rule: A server's Retry-After is honoured for at most one hour.
     lean:
@@ -1460,10 +1456,10 @@ anchors:
       - >-
         packages/core/test/remote-recall-query-redaction.test.ts::reports a withheld query in the remote report, with
         the categories and not the text
-  packages/core/src/remote-recall.ts#RemoteStoreStatusEntry:
+  packages/core/src/remote-health.ts#RemoteStoreStatusEntry:
     kind: note
     why: Instructs renderers not to present an old observation as the server's current state.
-  packages/core/src/remote-recall.ts#TokenHealth:
+  packages/core/src/remote-health.ts#TokenHealth:
     kind: guarantee
     rule: >-
       Each token's health is tracked on its own, so one token's events never reset or rate-limit another, and the token
@@ -1482,7 +1478,7 @@ anchors:
       - >-
         packages/core/test/formal-remote-health-breaker.test.ts::one token's 403s and 429 leave another token's record
         untouched
-  packages/core/src/remote-recall.ts#UNSUPPORTED_TTL_MS:
+  packages/core/src/remote-health.ts#UNSUPPORTED_TTL_MS:
     kind: guarantee
     rule: A 404 marks a server unsupported for a bounded time, not for the life of the process.
     tests:
@@ -1495,7 +1491,7 @@ anchors:
     rule: When a server recovers, the printed marker is reset so the next degradation prints again.
     tests:
       - packages/core/test/remote-recall.test.ts::recovery to ok resets the marker so a recurrence prints again
-  packages/core/src/remote-recall.ts#claimHalfOpenTrial:
+  packages/core/src/remote-health.ts#claimHalfOpenTrial:
     kind: guarantee
     rule: Only one process dials a server's trial request after a cooldown, and if the lock cannot be taken none does.
     tests:
@@ -1530,14 +1526,14 @@ anchors:
     rule: Cooldown and unsupported states never print a line into a prompt header.
     tests:
       - packages/core/test/remote-recall.test.ts::skipped_cooldown and unsupported never print
-  packages/core/src/remote-recall.ts#isHostInCooldown:
+  packages/core/src/remote-health.ts#isHostInCooldown:
     kind: guarantee
     rule: Unreadable server health state never blocks a write.
     tests:
       - >-
         packages/core/test/outbox-circuit-breaker.test.ts::never throws on unreadable health state — it is an
         optimisation, not a gate
-  packages/core/src/remote-recall.ts#persistHostChanges:
+  packages/core/src/remote-health.ts#persistHostChanges:
     kind: guarantee
     rule: >-
       Saving server health writes only the fields this call changed, against the current file under the lock, so
@@ -1559,7 +1555,7 @@ anchors:
     rule: A server row without tags cannot make scoring throw.
     tests:
       - packages/core/test/formal-remote-health-breaker.test.ts::a server row without tags is given an empty tag list
-  packages/core/src/remote-recall.ts#readApplyWrite:
+  packages/core/src/remote-health.ts#readApplyWrite:
     kind: guarantee
     rule: A server's health record time never moves backwards.
     lean:
@@ -1568,7 +1564,7 @@ anchors:
       - >-
         packages/core/test/formal-remote-health-breaker.test.ts::a record time never moves backwards when an older
         observation is saved
-  packages/core/src/remote-recall.ts#recordWriteOutcome:
+  packages/core/src/remote-health.ts#recordWriteOutcome:
     kind: guarantee
     rule: Write failures open the same per-server breaker that recall uses, and a write success clears it.
     tests:
@@ -1610,26 +1606,26 @@ anchors:
       - >-
         packages/core/test/formal-r2-coreb-ingestion.test.ts::is idempotent on an id that already carries the store
         prefix
-  packages/core/src/remote-recall.ts#tokenHealthKey:
+  packages/core/src/remote-health.ts#tokenHealthKey:
     kind: guarantee
     rule: The health file never holds a credential; tokens are stored only as a truncated hash.
     tests:
       - packages/core/test/formal-r2-coreb-health.test.ts::never persists a token in the health file
-  packages/core/src/remote-recall.ts#update:
+  packages/core/src/remote-health.ts#update:
     kind: guarantee
     rule: A write outcome is applied to the server's current health entry under the lock, never to an earlier snapshot.
     tests:
       - >-
         packages/core/test/formal-remote-health-breaker.test.ts::a write outcome is applied to the entry as it is now,
         not an earlier read
-  packages/core/src/remote-recall.ts#withRemoteHealthLock:
+  packages/core/src/remote-health.ts#withRemoteHealthLock:
     kind: guarantee
     rule: If the health-file lock cannot be taken, the work runs unlocked rather than failing recall or dropping a header.
     tests:
       - >-
         packages/core/test/formal-remote-health-breaker.test.ts::with the health-file lock held, recall still answers
         and the header is still claimed
-  packages/core/src/remote-recall.ts#writeRemoteHealth:
+  packages/core/src/remote-health.ts#writeRemoteHealth:
     kind: guarantee
     rule: Health state is written atomically under a unique temporary name, and a failed write never breaks recall.
     tests:

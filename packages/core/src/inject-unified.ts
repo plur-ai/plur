@@ -45,7 +45,7 @@ import {
   type InjectionContext, type InternalInjectionResult, type ScoredEngram, type WireEngram, type ExpiryConfig, type OmittedPinned,
   isInjectVisible, automaticGate, currentGate, pinAlwaysLoads, diversityCaps, type LoadContext,
   isSupersededEngram, getPackMetadata, stripAssociations, stripScoring, splitWireSections, estimateTokens,
-  fillTokenBudget, hardPinnedReserve, pinnedHardCap, DEFAULT_PINNED_HARD_RATIO, PINNED_TOKEN_BUDGET_RATIO,
+  dedupeOmitted, fillTokenBudget, hardPinnedReserve, pinnedHardCap, DEFAULT_PINNED_HARD_RATIO, PINNED_TOKEN_BUDGET_RATIO,
   DEFAULT_MAX_TOKENS, DEFAULT_GRACE_DAYS, EMBEDDING_RELEVANCE_FLOOR,
 } from './inject.js'
 
@@ -431,7 +431,7 @@ export function packUnified(
     constraints,
     consider: demoted,
     tokens_used: { directives: spent, consider: 0 },
-    omitted_pinned: dedupe(pinPass.omitted_pinned, selected),
+    omitted_pinned: dedupeOmitted(pinPass.omitted_pinned, selected),
     relevance,
     task_count: taskCount,
     task_ids: taskIds,
@@ -467,12 +467,6 @@ function isUnaskedTwin(candidate: Set<string>, taken: Set<string>, prompt: Set<s
 /** {@link isUnaskedTwin} on texts, for callers that check a ranking (tests, tools). */
 export function isUnaskedNearCopy(candidate: string, taken: string, prompt: string): boolean {
   return isUnaskedTwin(wordsOf(candidate), wordsOf(taken), wordsOf(prompt))
-}
-
-function dedupe(all: OmittedPinned[], selected: ScoredEngram[]): OmittedPinned[] {
-  const chosen = new Set(selected.map(e => e.id))
-  const seen = new Set<string>()
-  return all.filter(o => !chosen.has(o.id) && !seen.has(o.id) && (seen.add(o.id), true))
 }
 
 /**

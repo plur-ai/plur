@@ -10,13 +10,13 @@ import { randomUUID } from 'crypto'
 import { computeContentHash } from '../content-hash.js'
 import { engramIdDatePrefix, generateEngramId, namespaceEngramId } from '../engrams.js'
 import { buildTemporal, resolveValidity, type ResolvedValidity } from '../expiry.js'
-import { searchTextFrom } from '../fts.js'
 import { type GitScopeOutcome } from '../git-origin.js'
 import { Plur } from '../index.js'
 import { learnContextContent } from '../content-fields.js'
 import { isHardPinned } from '../inject.js'
 import { logger } from '../logger.js'
 import { classifyOutboxFailure, recordedFailureKind } from '../outbox-health.js'
+import { launchImmediateOutboxPush, type RowsSeen } from '../outbox-push.js'
 import {
     tokenHealthKey
 } from '../remote-recall.js'
@@ -26,9 +26,8 @@ import type { Engram } from '../schemas/engram.js'
 import { type ScopeSource } from '../scope-routing.js'
 import { isSharedScope } from '../scope-util.js'
 import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
-import type { RowsSeen } from './outbox.js'
-import { correctsDelivered, freezeBody, holdsMarkedRow, markSend, recordAttempt, textHash, unmarkSend, withdrawUnheard, type QueuedWrite } from '../outbox-write.js'
-import { classifyRemoteFailure, FAILURE_POLICY, mayHaveStored } from '../remote-failure.js'
+import { freezeBody, markSend, recordAttempt, type QueuedWrite, type WireEdges } from '../outbox-write.js'
+import { classifyRemoteFailure, FAILURE_POLICY } from '../remote-failure.js'
 import { DRAFT_CAPABILITY, DraftNotAcceptedError, normalizeEndpointUrl, RemoteAbortedError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
 import { autoSummary } from '../summary.js'
 import type { TensionPair } from '../tensions.js'
@@ -46,7 +45,55 @@ import { type LearnDelivery, type LearnRoutedOptions, type OutboxReasonCode, typ
 import { KIND_TO_MEMORY_CLASS, validateLearnStructuredData } from '../enrich.js'
 import { buildPinRequest } from '../pin-policy.js'
 import { scopeArg } from '../shell.js'
+export interface PreparedLearnWrite {
+  statement: string
+  context: LearnContext | undefined
+  scope: string
+  guarded: Awaited<ReturnType<Plur['_guardSensitiveScope']>>
+  validity: ResolvedValidity
+}
+
+/** Stamp guard/routing markers (`_demoted`, `_routed`, `_routeRefused`) onto an engram in place. */
+function stampLearnMarkers(
+  engram: Engram,
+  guarded: Pick<PreparedLearnWrite['guarded'], 'demotion' | 'routed' | 'refusedShared'>,
+  includeDemotion = true,
+): void {
+  const patch: Record<string, unknown> = {}
+  if (includeDemotion && guarded.demotion) patch._demoted = guarded.demotion
+  if (guarded.routed) patch._routed = guarded.routed
+  if (guarded.refusedShared) patch._routeRefused = guarded.refusedShared
+  if (Object.keys(patch).length > 0) {
+    ;(engram as any).structured_data = { ...((engram as any).structured_data ?? {}), ...patch }
+  }
+}
+
+/** Adjust a `supersedes_unless_locked` context when any target was locked or un-supersedeable. */
+function applySupersedeAdjustments(
+  context: LearnContext,
+  wantedCount: number,
+  keep: string[],
+  linkOnly: string[],
+  lockedSeen: boolean,
+): LearnContext {
+  if (keep.length === wantedCount) return context
+  return {
+    ...context,
+    supersedes: keep,
+    ...(linkOnly.length ? { related: [...new Set([...(context.related ?? []), ...linkOnly])] } : {}),
+    ...(lockedSeen ? { commitment: 'draft' as const } : {}),
+  }
+}
+
 export interface LearnMethods {
+  /** Shared write preparation (writability, attribution, write gate, sensitive-scope guard, conflict check, validity). */
+  /** @internal */
+  _prepareLearnWrite(fn: 'learn' | 'learnRouted', statement: string, context?: LearnContext): Promise<PreparedLearnWrite>
+
+  /** Prepare an outbox `QueuedWrite` + wired supersedes edges for either `learn()` or `_commitRemoteRouted()`. */
+  /** @internal */
+  _prepareQueuedWrite(engram: Engram, targetUrl: string, scope: string, now: string, rows: readonly Engram[], includeRemoteOnlyMeta?: boolean): { write: QueuedWrite; edges: WireEdges; pushKey: string }
+
   /** Refuse a save that names a locked memory in `supersedes`, unless the owner confirmed it. */
   /** @internal */
   _refuseLockedSupersede(ids: readonly string[], rows: Engram[], options?: OwnerConfirmedOption): void
@@ -155,6 +202,40 @@ export interface LearnMethods {
 }
 
 export const learnMethods: LearnMethods & ThisType<Plur> = {
+  async _prepareLearnWrite(fn: 'learn' | 'learnRouted', statement: string, context?: LearnContext): Promise<PreparedLearnWrite> {
+    this._assertWritable()
+    context = this._withRuntimeAttribution(context)
+    // The write gate runs first; an extension's write hook attaches after it and sees normalised text.
+    ;({ statement, context } = this._validateLearnInput(fn, statement, context))
+    const guarded = await this._guardSensitiveScope(statement, context)
+    const scope = guarded.scope
+    this._refuseScopeConflict(scope)
+    context = guarded.context
+    // Resolve validity up-front (pure) so malformed valid_from/valid_until fail fast.
+    const validity = resolveValidity(statement, context)
+    return { statement, context, scope, guarded, validity }
+  },
+
+  _prepareQueuedWrite(engram: Engram, targetUrl: string, scope: string, now: string, rows: readonly Engram[], includeRemoteOnlyMeta = false): { write: QueuedWrite; edges: WireEdges; pushKey: string } {
+    // Each queued write's idempotency key is random, minted once and persisted, never derived from an id.
+    const pushKey = randomUUID()
+    const write: QueuedWrite = {
+      target_url: targetUrl,
+      target_scope: scope,
+      queued_at: now,
+      last_attempt: now,
+      attempt_count: 0,
+      last_error: '',
+      idempotency_key: pushKey,
+      ...(includeRemoteOnlyMeta && this._remoteOnly ? { remote_only: true, remote_only_folder: this._remoteOnly.folder } : {}),
+    }
+    const edges = this._wireSupersedes(engram, targetUrl, rows, { keepUnknown: true })
+    if (edges.kept.length > 0) write.server_edges = edges.kept
+    if (edges.waits_for) write.waits_for = edges.waits_for
+    else { freezeBody(write, engram, targetUrl, edges); markSend(write) }
+    return { write, edges, pushKey }
+  },
+
   _refuseLockedSupersede(ids: readonly string[], rows: Engram[], options?: OwnerConfirmedOption): void {
     if (options?.ownerConfirmed === true) return
     for (const id of ids) {
@@ -165,17 +246,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
   },
 
   async learn(statement: string, context?: LearnContext, options?: OwnerConfirmedOption): Promise<Engram> {
-    this._assertWritable()
-    context = this._withRuntimeAttribution(context)
-    // The write gate runs first; an extension's write hook attaches after it and sees normalised text.
-    ;({ statement, context } = this._validateLearnInput('learn', statement, context))
-    const guarded = await this._guardSensitiveScope(statement, context)
-    this._refuseScopeConflict(guarded.scope)
-    context = guarded.context
-    // Resolve the validity window up-front (pure) so malformed
-    // valid_from/valid_until fail fast — even when the write would dedup
-    // into an existing engram below.
-    const validity = resolveValidity(statement, context)
+    const prepared = await this._prepareLearnWrite('learn', statement, context)
+    ;({ statement, context } = prepared)
+    const { guarded, validity } = prepared
     const pass = await this._writePass(context)
     // A draft goes only to a server that takes drafts. Asked before the lock.
     if (context?.commitment === 'draft' && context.visibility !== 'private') await this._takesDrafts(this._resolveRemoteStoreForScope(guarded.scope))
@@ -288,14 +361,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           }
           linkOnly.push(t)
         }
-        if (keep.length !== wanted.length) {
-          context = {
-            ...context,
-            supersedes: keep,
-            ...(linkOnly.length ? { related: [...new Set([...(context.related ?? []), ...linkOnly])] } : {}),
-            ...(lockedSeen ? { commitment: 'draft' as const } : {}),
-          }
-        }
+        context = applySupersedeAdjustments(context, wanted.length, keep, linkOnly, lockedSeen)
       }
 
       const id = canDelegate
@@ -319,35 +385,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       // will be committed, and inside the lock the write commits under.
       await this._assertHardTierFits(engram)
 
-      // Stamp the demotion marker so the plur_learn MCP
-      // response can tell the agent its engram was held back from the shared scope
-      // it asked for. Set only on a direct learn() whose own guard demoted.
-      if (guarded.demotion) {
-        ;(engram as any).structured_data = {
-          ...((engram as any).structured_data ?? {}),
-          _demoted: guarded.demotion,
-        }
-      }
-
-      // Stamp the auto-route marker so the plur_learn MCP
-      // response can tell the agent its genuinely-unscoped write was routed to a
-      // covers-matched scope by suggestScope (not chosen by the caller).
-      // Mirrors _demoted; both can be present when an auto-routed shared scope
-      // was then demoted for sensitive content.
-      if (guarded.routed) {
-        ;(engram as any).structured_data = {
-          ...((engram as any).structured_data ?? {}),
-          _routed: guarded.routed,
-        }
-      }
-      // A shared scope matched and was refused. Stamped the same
-      // way and only when present, so a caller can report what did NOT happen.
-      if (guarded.refusedShared) {
-        ;(engram as any).structured_data = {
-          ...((engram as any).structured_data ?? {}),
-          _routeRefused: guarded.refusedShared,
-        }
-      }
+      stampLearnMarkers(engram, guarded, true)
 
       // Extensions are asked here: after dedup, on the row as it will be
       // stored, and before anything is written. A refusal throws.
@@ -384,47 +422,20 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         if (this._remoteOnly) throw held ? this._heldNeedsLocalStore(held) : new DraftNotAcceptedError(engram.id, remoteDriver.endpointUrl)
         ;(engram as any).structured_data = { ...((engram as any).structured_data ?? {}), _awaitsReview: { scope } }
       } else if (remoteDriver) {
-        // Defensive lookup, for config drift between resolver-time and
-        // outbox-time. The target is the resolver's own writable entry, so it
-        // is the server the router dialled, never merely the first one listed.
         const storeEntry = this._remoteWriteEntry(scope)
         const attemptedTokenFp = storeEntry?.token ? tokenHealthKey(storeEntry.token) : undefined
-        // Idempotency key for this write: random, minted
-        // once, persisted on the outbox entry, never derived from an id.
-        const pushKey = randomUUID()
+        let pushKey: string
         let write: QueuedWrite | undefined
         if (!storeEntry) {
-          // Resolver gave us a driver (probably readonly), but we can't queue
-          // an outbox entry without a writable target. Skip outbox; the
-          // remote driver call below will surface the readonly error.
+          pushKey = randomUUID()
           logger.warning(`[plur:learn] remote driver resolved for scope=${scope} but no writable entry — skipping outbox`)
         } else {
-          write = {
-            target_url: storeEntry.url!,
-            target_scope: scope,
-            queued_at: now,
-            last_attempt: now,
-            attempt_count: 0,
-            last_error: '',
-            // One key per logical write, reused by every retry of it.
-            idempotency_key: pushKey,
-            // A save from a remote-only folder may only be delivered or
-            // deleted, never made a local row.
-            ...(this._remoteOnly ? { remote_only: true, remote_only_folder: this._remoteOnly.folder } : {}),
-          }
-          // The body is on the row before it is sent, like the key. A correction
-          // whose target has no id on the server yet waits for a flush.
-          const edges = this._wireSupersedes(engram, storeEntry.url!, canDelegate && context?.supersedes?.length ? await ps.loadByIds!(context.supersedes) : engrams, { keepUnknown: true })
-          if (edges.kept.length > 0) write.server_edges = edges.kept
-          if (edges.waits_for) write.waits_for = edges.waits_for
-          else { freezeBody(write, engram, storeEntry.url!, edges); markSend(write) }
+          const edgeRows = canDelegate && context?.supersedes?.length ? await ps.loadByIds!(context.supersedes) : engrams
+          const q = this._prepareQueuedWrite(engram, storeEntry.url!, scope, now, edgeRows, true)
+          write = q.write
+          pushKey = q.pushKey
           ;(engram as any).structured_data = { ...((engram as any).structured_data ?? {}), _outbox: write }
         }
-        // Incremental write: append the new engram; on a store without
-        // `append` this saves the corpus in hand, which already carries the
-        // superseded_by back-edges — so the second write below is skipped.
-        // Reverse edges in secondary stores, re-checked under that
-        // store's lock; undone if the new row cannot be written.
         const undoSecondary = await this._landSecondarySupersedes(engram, secondarySupersedes)
         try { await this._appendEngram(engrams, engram) } catch (err) { await undoSecondary(); throw err }
         if (this._primaryStore.append) {
@@ -433,141 +444,21 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         await this._syncIndex()
         for (const m of this._dropQuotes(engram.relations?.supersedes ?? [])) logger.warning(`[plur] learn: ${m}`)
 
-        const body = write?.body
         const rowsSeen: RowsSeen = { stamp: this._engramsFileStamp(), keys: new Map([[engram.id, pushKey]]), leaving: new Map() }
-        // Fire-and-forget push, started only after the local write commits (a transactional store would otherwise
-        // hand over a dead connection). Push failure and local cleanup failure are caught SEPARATELY, so a cleanup
-        // error is never recorded as a failed push (that would duplicate on retry). The trailing `.catch()` is
-        // load-bearing: an unhandled rejection would terminate the host process.
-        if (!write?.waits_for) this._afterStoreCommit(() => {
-          this._outboxInFlight.add(engram.id)
-          void (async () => {
-            // One pusher per entry: a flush that started between the local write
-            // and this push does not POST it too.
-            if (this._claimOutboxEntry(engram.id, () => pushKey).status === 'busy') {
-              await this._editQueuedWrite(engram.id, pushKey, unmarkSend)
-              return
-            }
-            // Forgotten, moved, marked private or given readers since the save: not sent.
-            if (write && (!(await this._outboxRowStillQueued(engram.id, pushKey, rowsSeen)) || staysHere(rowsSeen.leaving.get(engram.id)))) {
-              await this._editQueuedWrite(engram.id, pushKey, unmarkSend)
-              this._releaseOutboxClaim(engram.id)
-              return
-            }
-            let pushed = false
-            // Keep the id the server assigned — if a forget/rescope
-            // cancels the delivery while this POST is on the wire, the accepted
-            // remote copy is queued for retirement by that id.
-            let serverId: string | undefined
-            let maybeTheirs = false
-            try {
-              const answer = await remoteDriver.appendAndGetServerId(engram, { idempotencyKey: pushKey, body })
-              serverId = answer.id
-              maybeTheirs = answer.deduplicated === true && !answer.by_key
-              this._noteSeenOnServer([{ id: serverId, scope: engram.scope }])
-              if (write) this._noteDelivered(engram.id, serverId, write.target_url, maybeTheirs)
-              pushed = true
-              this._countHeldSent(engram)
-              this._noteRemoteWriteSucceeded(remoteDriver.endpointUrl)
-            } catch (err) {
-              // The POST did not land. The in-flight claim is still held, and is
-              // released only by the `finally` below, AFTER this bookkeeping
-              // write: released before it, another writer could
-              // take the row in the gap and put its own POST on the wire.
-              // Already saved locally with outbox metadata — will be retried.
-              logger.warning(`[plur:outbox] immediate push failed for ${engram.id}, queued for retry: ${(err as Error).message}`)
-              await this._withStoreLock(this.paths.engrams, async () => {
-                // Targeted read: only this engram's outbox bookkeeping.
-                const fresh = await this._loadTargeted([engram.id])
-                const target = fresh.find(e => e.id === engram.id) as any
-                // An edit made meanwhile is another write, which was not attempted.
-                if (target?.structured_data?._outbox?.idempotency_key === pushKey) {
-                  recordAttempt(target.structured_data._outbox, classifyRemoteFailure(err), now, attemptedTokenFp, remoteDriver.endpointUrl)
-                  target.structured_data._outbox.last_error = (err as Error).message
-                  // Incremental write: only the outbox bookkeeping changed.
-                  await this._updateEngrams(fresh, [target as Engram])
-                } else if (target && write && mayHaveStored(classifyRemoteFailure(err))
-                  && withdrawUnheard(target, { url: write.target_url, scope, key: pushKey, text: textHash(engram.statement) }, now)) {
-                  await this._updateEngrams(fresh, [target as Engram])
-                }
-              })
-              this._releaseOutboxClaim(engram.id)
-              return
-            }
-
-            if (!pushed) return
-            // Remote has it. Remove the local copy — and if this fails, say so
-            // rather than re-queueing something already accepted.
-            try {
-              await this._withStoreLock(this.paths.engrams, async () => {
-                // NOT `_loadTargeted`: this REMOVES a row, and the only
-                // removal primitive `PrimaryStore` has is a whole-corpus save of
-                // the array without it. A one-row targeted read here would be a
-                // full replace by an empty array — the corpus, deleted. It stays
-                // a full load until there is a `remove`/`deleteMany` seam.
-                const fresh = await this._primaryStore.load()
-                const idx = fresh.findIndex(e => e.id === engram.id)
-                // Hand off only a row that is STILL queued FOR THIS STORE. A
-                // forget() or a local rescope that landed while the POST was in
-                // flight cancelled the delivery; an update or a rescope to
-                // another store RETARGETED it — the row still carries `_outbox`,
-                // but for a store that has not received it. Deleting the row in
-                // either case loses a decision; keep it and say so.
-                const pushedTarget = storeEntry ? { url: storeEntry.url!, scope } : undefined
-                if (idx !== -1 && pushedTarget && holdsMarkedRow(fresh[idx], { ...pushedTarget, id: serverId, key: pushKey, text: textHash(engram.statement), maybeTheirs }, now)) {
-                  await this._updateEngrams(fresh, [fresh[idx]])
-                  return
-                }
-                // Edited during the push: the edit stays queued, as a correction
-                // of the version the server just stored.
-                if (idx !== -1 && pushedTarget && (fresh[idx] as any).structured_data?._outbox?.idempotency_key !== pushKey
-                  && correctsDelivered(fresh[idx], { ...pushedTarget, id: serverId, key: pushKey, maybeTheirs })) {
-                  await this._updateEngrams(fresh, [fresh[idx]])
-                  return
-                }
-                if (idx !== -1 && !Plur._stillQueuedFor(fresh[idx], pushedTarget)) {
-                  const retargeted = Plur._stillQueued(fresh[idx])
-                  // Queue a durable "retire on remote" entry for the
-                  // copy the remote just accepted; flushOutbox() retries it (and,
-                  // for a retargeted row, before it delivers to the new store).
-                  const queuedRetire = serverId
-                    ? Plur._queueRetireRemote(fresh[idx], { url: pushedTarget?.url ?? '', scope, id: serverId, key: pushKey, text: textHash(engram.statement), maybeTheirs }, new Date().toISOString())
-                    : false
-                  if (queuedRetire) await this._updateEngrams(fresh, [fresh[idx]])
-                  logger.warning(
-                    `[plur:outbox] ${engram.id} reached the remote${serverId ? ` as ${serverId}` : ''} after its delivery `
-                    + (retargeted
-                      ? `was retargeted to another store during the push. The local record stays queued for the new store`
-                      : `was cancelled locally (forget/rescope during the push). The local record is kept`)
-                    + (queuedRetire
-                      ? `; the old copy is queued for retirement and the next flush retires it.`
-                      : `; the remote copy must be retired there.`),
-                  )
-                  return
-                }
-                if (idx !== -1) {
-                  fresh.splice(idx, 1)
-                  // Deliberate removal: the remote accepted this engram, so the
-                  // local copy is redundant by design (passes the shrink guard).
-                  await this._writeEngrams(this.paths.engrams, fresh, { allowShrink: true })
-                  await this._syncIndex()
-                }
-              })
-            } catch (err) {
-              // Retried by the next flush with the same key: a
-              // key-honouring server collapses it; one that ignores keys may
-              // hold one duplicate.
-              logger.warning(
-                `[plur:outbox] ${engram.id} was accepted by the remote but its local copy could not be removed: `
-                + `${(err as Error).message}. The next flush will retry it with the same idempotency key.`,
-              )
-            } finally {
-              this._releaseOutboxClaim(engram.id)
-            }
-          })().catch(err => {
-            logger.warning(`[plur:outbox] background push for ${engram.id} failed unexpectedly: ${(err as Error).message}`)
-          }).finally(() => { this._outboxInFlight.delete(engram.id) })
-        })
+        if (!write?.waits_for) {
+          launchImmediateOutboxPush(this, {
+            engram,
+            remoteDriver,
+            storeEntry,
+            scope,
+            pushKey,
+            write,
+            now,
+            body: write?.body,
+            attemptedTokenFp,
+            rowsSeen,
+          })
+        }
 
         this._appendHistory({
           event: 'engram_created',
@@ -617,12 +508,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       if (mine?.commitment === 'locked' || theirs?.commitment === 'locked') locked = true
       else (theirs === null ? link : keep).push(t)
     }
-    if (keep.length === context.supersedes!.length) return context
-    return {
-      ...context, supersedes: keep,
-      ...(link.length ? { related: [...new Set([...(context.related ?? []), ...link])] } : {}),
-      ...(locked ? { commitment: 'draft' as const } : {}),
-    }
+    return applySupersedeAdjustments(context, context.supersedes!.length, keep, link, locked)
   },
 
   async _takesDrafts(driver: RemoteStore | null, timeoutMs = 3_000): Promise<boolean> {
@@ -656,52 +542,25 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       if (context?.scope) candidates = candidates.filter(c => c.scope === context.scope)
       if (candidates.length === 0) return { mode: 'hash-only' }
 
-      const query = searchTextFrom({
-        statement,
-        domain: context?.domain,
-        tags: context?.tags,
-        rationale: context?.rationale,
-        source: context?.source,
-        dual_coding: context?.dual_coding as never,
-        knowledge_anchors: context?.knowledge_anchors as never,
-        structured_data: context?.structured_data,
-      })
       const { embeddingSearchWithScores } = await import('../embeddings.js')
-      // Dynamic, matching how learn-async is loaded elsewhere in this class —
-      // and imported rather than re-declared so both write paths observe at the
-      // same floor and the recorded distribution stays comparable.
-      const { NEAR_DUPLICATE_OBSERVATION_FLOOR } = await import('../learn-async.js')
+      const {
+        NEAR_DUPLICATE_OBSERVATION_FLOOR,
+        buildNearDuplicateQuery,
+        rankNearDuplicates,
+        buildNearDuplicateHistoryEvent,
+      } = await import('../learn-async.js')
+      const query = buildNearDuplicateQuery(statement, context)
       const scored = await embeddingSearchWithScores(candidates, query, candidates.length, this.paths.root)
       if (scored.length === 0) return { mode: 'lexical', near_duplicates: closestByWords(statement, candidates) }
 
-      // Carry the neighbour's own text, not just its id. Reporting id+score
-      // alone makes "read the neighbour first" an extra tool call, which tends
-      // not to get made.
-      const ranked = scored
-        .map(s => ({
-          id: s.engram.id,
-          score: s.score,
-          statement: s.engram.statement.length > 240
-            ? `${s.engram.statement.slice(0, 240)}…`
-            : s.engram.statement,
-        }))
-        .sort((a, b) => b.score - a.score)
-      const top = ranked[0]
-      if (top.score >= NEAR_DUPLICATE_OBSERVATION_FLOOR) {
+      const { top, topEntries } = rankNearDuplicates(
+        scored.map(s => ({ id: s.engram.id, score: s.score })),
+        candidates,
+        3,
+      )
+      if (top && top.score >= NEAR_DUPLICATE_OBSERVATION_FLOOR) {
         try {
-          this._appendHistory({
-            event: 'dedup_near_duplicate',
-            engram_id: top.id,
-            timestamp: this._now().toISOString(),
-            data: {
-              content_hash: computeContentHash(statement),
-              top_score: Number(top.score.toFixed(4)),
-              scope: context?.scope ?? null,
-              incoming_has_domain: Boolean(context?.domain),
-              incoming_has_rationale: Boolean(context?.rationale),
-              path: 'learn',
-            },
-          })
+          this._appendHistory(buildNearDuplicateHistoryEvent(top, statement, context, this._now().toISOString(), { path: 'learn' }))
         } catch { /* observation only */ }
       }
       // A near-paraphrase of the engram just written (same
@@ -717,7 +576,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           }
         } catch { /* queueing is best effort */ }
       }
-      return { mode: 'cosine', near_duplicates: ranked.slice(0, 3) }
+      return { mode: 'cosine', near_duplicates: topEntries }
     } catch (err) {
       logger.warning(`near-duplicate reporting without a model: ${err}`)
       return candidates.length > 0 ? { mode: 'lexical', near_duplicates: closestByWords(statement, candidates) } : { mode: 'hash-only' }
@@ -741,17 +600,9 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     if (!(Number.isFinite(remoteTimeoutMs) && remoteTimeoutMs > 0)) {
       throw new TypeError('plur.learnRouted: remoteTimeoutMs must be a positive number of milliseconds')
     }
-    this._assertWritable()
-    context = this._withRuntimeAttribution(context)
-    // The write gate runs first; an extension's write hook attaches after it and sees normalised text.
-    ;({ statement, context } = this._validateLearnInput('learnRouted', statement, context))
-    const guarded = await this._guardSensitiveScope(statement, context)
-    const scope = guarded.scope
-    this._refuseScopeConflict(scope)
-    context = guarded.context
-    // Fail fast on malformed valid_from/valid_until (pure validation),
-    // mirroring learn() — before dedup can short-circuit the write.
-    resolveValidity(statement, context)
+    const prepared = await this._prepareLearnWrite('learnRouted', statement, context)
+    ;({ statement, context } = prepared)
+    const { scope, guarded } = prepared
     const remoteDriver = this._resolveRemoteStoreForScope(scope)
     const attemptedToken = this._remoteWriteEntry(scope)?.token
     const attemptedTokenFp = attemptedToken ? tokenHealthKey(attemptedToken) : undefined
@@ -759,33 +610,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     // store, whichever method was called. Take the local route and let
     // learn() apply its private-engram branch.
     if (!remoteDriver || staysHere(context)) {
-      // Local route — sync learn() owns dedup, build, write, history. learn()'s
-      // own guard sees the already-demoted (local) context and no-ops, so the
-      // demotion marker is stamped here for the learnRouted-demoted case.
       const engram = await this.learn(statement, context, { ownerConfirmed: options?.ownerConfirmed })
-      if (guarded.demotion) {
-        ;(engram as any).structured_data = {
-          ...((engram as any).structured_data ?? {}),
-          _demoted: guarded.demotion,
-        }
-      }
-      // Mirror the demotion re-stamp for the auto-route marker,
-      // so an unscoped local-routed write surfaces its routing decision even if
-      // the inner learn() took a dedup/recurrence path that didn't stamp it.
-      if (guarded.routed) {
-        ;(engram as any).structured_data = {
-          ...((engram as any).structured_data ?? {}),
-          _routed: guarded.routed,
-        }
-      }
-      // A shared scope matched and was refused. Stamped the same
-      // way and only when present, so a caller can report what did NOT happen.
-      if (guarded.refusedShared) {
-        ;(engram as any).structured_data = {
-          ...((engram as any).structured_data ?? {}),
-          _routeRefused: guarded.refusedShared,
-        }
-      }
+      stampLearnMarkers(engram, guarded, true)
       return engram
     }
     // Remote route — dedup against the merged local+cached-remote view,
@@ -809,43 +635,21 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         return await this._recordDuplicate(hashMatch, engrams, scope, context, statement)
       })
     }
-    // Cross-scope recurrence does NOT absorb here: this is the remote
-    // route, and an explicit write to a team store must reach it
-    // (`_crossScopeRecurrenceApplies`). Only the same-scope match above
-    // absorbs a write. A cross-scope hit is still CREDITED.
+    // Cross-scope recurrence does NOT absorb on the remote route: an explicit
+    // write to a remote-backed scope must still be POSTed to its server.
+    // A cross-scope hit is credited before falling through to the remote write.
     const inferred = context?.claim_class === 'inferred'
     const { hit: crossMatch } = await this._crossScopeMatch(statement, allEngrams, scope, { creditOnly: true, inferred, heldBack: this._heldBack(context) })
     if (crossMatch && !inferred) {
-      // Decided BEFORE the recurrence is recorded, exactly as learn() does —
-      // recording can broaden `crossMatch` to global, and reading the flag
-      // afterwards would turn an absorbed save into a second team write.
-      const teamValidation = this._isTeamValidation(scope, crossMatch)
-      const credited = await this._withStoreLock(this.paths.engrams, async () => {
+      await this._withStoreLock(this.paths.engrams, async () => {
         const engrams = await this._primaryStore.load()
-        return await this._recordCrossScopeRecurrence(crossMatch, engrams, scope, context)
+        await this._recordCrossScopeRecurrence(crossMatch, engrams, scope, context)
       })
-      // A team validation of a non-shared engram does not stand in for the
-      // team write — fall through and POST the team copy. Nor does any
-      // cross-scope hit for a remote write scope (see above).
-      if (!teamValidation && this._crossScopeRecurrenceApplies(scope)) return credited
     }
     const now = this._now().toISOString()
     const pass = await this._writePass(context)
     let localPlaceholder = this._buildEngramShape(statement, scope, context, now, undefined, undefined, guarded.scopeSource)
-    // Stamp the auto-route marker on the remote-routed shape so
-    // the decision survives onto the server engram and into the MCP response.
-    if (guarded.routed) {
-      ;(localPlaceholder as any).structured_data = {
-        ...((localPlaceholder as any).structured_data ?? {}),
-        _routed: guarded.routed,
-      }
-    }
-    if (guarded.refusedShared) {
-      ;(localPlaceholder as any).structured_data = {
-        ...((localPlaceholder as any).structured_data ?? {}),
-        _routeRefused: guarded.refusedShared,
-      }
-    }
+    stampLearnMarkers(localPlaceholder, guarded, false)
     // Hard-tier cap on the remote route. The engram is built here and POSTed,
     // so this is a write path that produces a hard-tier engram exactly like
     // learn() — and so is the local fallback below. Both run under ONE hold of
@@ -893,18 +697,10 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
 
   async _commitRemoteRouted(localPlaceholder: Engram, remoteDriver: RemoteStore, scope: string, now: string, allEngrams: Engram[], unpersistableHit: Engram | null, lockHeld: boolean, remoteTimeoutMs?: number, attemptedTokenFp?: string): Promise<Engram> {
     let serverEngram: Engram
-    // Idempotency key for this write. The placeholder's id
-    // is `__pending__` on EVERY direct write, so it can never be the key: a
-    // server honouring the contract would collapse them all into the first.
-    const writeKey = randomUUID()
-    const write: QueuedWrite = {
-      target_url: remoteDriver.endpointUrl, target_scope: scope, queued_at: now, last_attempt: now,
-      attempt_count: 0, last_error: '', idempotency_key: writeKey,
-    }
-    const edges = this._wireSupersedes(localPlaceholder, remoteDriver.endpointUrl, allEngrams, { keepUnknown: true })
-    if (edges.kept.length > 0) write.server_edges = edges.kept
-          if (edges.waits_for) write.waits_for = edges.waits_for
-    else { freezeBody(write, localPlaceholder, remoteDriver.endpointUrl, edges); markSend(write) }
+    const queued = this._prepareQueuedWrite(localPlaceholder, remoteDriver.endpointUrl, scope, now, allEngrams)
+    const { write, edges } = queued
+    // Every direct team write always gets its own random idempotency key (never reused across writes).
+    const writeKey = queued.pushKey
     try {
       // Not attempted: the write it corrects has no id on the server yet.
       if (write.waits_for) throw new Error(`waits for ${write.waits_for}, which has not reached the server yet`)

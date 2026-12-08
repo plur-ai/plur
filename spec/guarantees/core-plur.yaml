@@ -1100,21 +1100,21 @@ anchors:
       - >-
         packages/core/test/remote-only-derived-copies.test.ts::the primary-store embedding pass pages past queued saves
         instead of stopping
-  packages/core/src/plur/outbox.ts#leftToOthers:
+  packages/core/src/outbox-flush.ts#leftToOthers:
     kind: guarantee
     rule: >-
       A queued row that another writer delivered or re-queued during this flush is left out of the merge-back, so a
       stale snapshot is never written over the current row.
     lean:
       - PlurSpec/Outbox.lean:requeued_write_preserved
-  packages/core/src/plur/outbox.ts#ob:
+  packages/core/src/outbox-flush.ts#ob:
     kind: guarantee
     rule: >-
       Failure bookkeeping from a flush attempt never restores an old key onto a row that was re-queued as a different
       write in the meantime.
     lean:
       - PlurSpec/Outbox.lean:new_write_keeps_bookkeeping
-  packages/core/src/plur/outbox.ts#OutboxMethods:
+  packages/core/src/outbox-claims.ts#(module):
     kind: guarantee
     rule: >-
       A queued write has at most one pusher at a time across processes (claims are decided by exclusive file creation),
@@ -1128,12 +1128,25 @@ anchors:
         of
     promises:
       - TEAM-3
-  packages/core/src/plur/outbox.ts#outboxMethods._claimOutboxEntry:
+  packages/core/src/outbox-claims.ts#claimOutboxEntry:
     kind: note
     why: >-
       Explains that a takeover marker which cannot be removed is harmless once the process exits; best-effort cleanup,
       not a rule.
-  packages/core/src/plur/outbox.ts#outboxMethods._flushOutboxClaimed:
+  packages/core/src/outbox-claims.ts#readOutboxIdMap:
+    kind: guarantee
+    rule: Reading the local-to-server id map is best-effort and never throws.
+    none: corrupt or missing id-map file falls back to empty map without error
+  packages/core/src/outbox-claims.ts#writeOutboxIdMap:
+    kind: guarantee
+    rule: Writing the local-to-server id map is best-effort and never throws.
+    none: unwritable id-map file is logged/ignored rather than failing flush
+  packages/core/src/outbox-push.ts#queueRetireRemote:
+    kind: guarantee
+    rule: Stamping a durable `_retireRemote` entry onto a row is idempotent.
+    tests:
+      - packages/core/test/outbox-withdrawn.test.ts
+  packages/core/src/outbox-flush.ts#flushOutboxClaimed:
     kind: guarantee
     rule: >-
       A flush never posts a row without its idempotency key already saved, holds a remote-only save rather than sending
@@ -1151,7 +1164,7 @@ anchors:
       - >-
         packages/core/test/inject-counter-and-flush-merge.test.ts::does not revert a change made to a queued engram
         while the flush ran
-  packages/core/src/plur/outbox.ts#outboxMethods._releaseOutboxClaim:
+  packages/core/src/outbox-claims.ts#releaseOutboxClaim:
     kind: guarantee
     rule: Only the writer that took a push claim can release it; another instance in the same process cannot remove it.
     tests:
@@ -1163,7 +1176,7 @@ anchors:
       - >-
         packages/core/test/outbox-withdrawn.test.ts::a memory the server already had (answered to a %s) is not replaced
         by a correction of ours
-  packages/core/src/plur/outbox.ts#patterns:
+  packages/core/src/outbox-flush.ts#patterns:
     kind: guarantee
     rule: >-
       A save from a remote-only folder whose content the target scope forbids is never demoted to a local row; it stays
@@ -1172,15 +1185,12 @@ anchors:
       - >-
         packages/core/test/folder-remote-only-guard.test.ts::a flush under a tightened policy keeps a remote-only save
         queued; it is never demoted to local
-  packages/core/src/plur/outbox.ts#pending:
+  packages/core/src/outbox-flush.ts#pending:
     kind: guarantee
     rule: The flush never pushes a retired memory, even when its outbox marker is still present.
     tests:
       - packages/core/test/outbox.test.ts::flushOutbox() skips retired engrams even when _outbox is present
-  packages/core/src/plur/outbox.ts#removeQuietly:
-    kind: note
-    why: Describes best-effort cleanup that runs after the outcome is decided; states no rule a caller depends on.
-  packages/core/src/plur/outbox.ts#routeFor:
+  packages/core/src/outbox-flush.ts#routeFor:
     kind: guarantee
     rule: A queued row whose scope no longer matches its target is held, never delivered under its scope to another store.
     lean:
@@ -1190,11 +1200,11 @@ anchors:
         packages/core/test/formal-writepath-outbox-scope.test.ts::updateEngram moving a queued row to another scope: the
         flush does not POST it to the old store
       - packages/core/test/formal-writepath-outbox-scope.test.ts::cross-scope recurrence broadening a queued row
-  packages/core/src/plur/outbox.ts#storeEntry:
+  packages/core/src/outbox-flush.ts#storeEntry:
     kind: guarantee
     rule: Outbox entries never store a token; the driver is resolved from the current config at flush time.
     none: no test inspects an outbox entry for a stored token
-  packages/core/src/plur/outbox.ts#target:
+  packages/core/src/outbox-flush.ts#target:
     kind: guarantee
     rule: A queued save whose scope two servers now claim is held, never pushed to whichever is listed first.
     lean:
@@ -1204,7 +1214,7 @@ anchors:
       - >-
         packages/core/test/routing-shared-resolver.test.ts::a queued save whose scope a second server now claims is not
         flushed to either
-  packages/core/src/plur/outbox.ts#edges:
+  packages/core/src/outbox-flush.ts#edges:
     kind: guarantee
     rule: >-
       A queued correction whose superseded target cannot be resolved is refused rather than pushed as a half-record; an

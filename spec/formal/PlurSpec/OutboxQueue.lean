@@ -10,8 +10,15 @@ Four questions about one memory on its way to a team server, each with its prope
    stored under our own key is ever corrected or removed.
 4. **Progress.** If the server eventually answers, the save is delivered or a person is told.
 
-Covers `outbox-store.ts`, `outbox-write.ts`, `remote-failure.ts`, `plur/outbox.ts` and the push in
-`plur/learn.ts`.
+Covers `outbox-store.ts`, `outbox-write.ts`, `remote-failure.ts`, `outbox-claims.ts`,
+`outbox-push.ts`, `outbox-flush.ts`, `plur/outbox.ts` and the push in `plur/learn.ts`.
+
+Checked against 0.25.1 structural slim-down (wave 2): still holds. `outbox-store.ts`
+restored `inSavedOrder()` in `compose()` so queued rows and primary rows preserve
+chronological save order; `plur/outbox.ts` was decomposed into `outbox-claims.ts`,
+`outbox-push.ts` (shared `reconcileDeliveredRow` + `launchImmediateOutboxPush`),
+`outbox-flush.ts`, and a thin facade with no change to move, delivery, withdrawal,
+or progress invariants.
 
 How the model reads the code: one memory, one target server, edits that change its text. Pushes
 do not overlap (`WritePath.claimed_at_most_once_across_processes`). Store writes are atomic and

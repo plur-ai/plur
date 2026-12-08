@@ -95,7 +95,6 @@ describe('search goes through the serving rule', () => {
         recallSemantic: o => plur.recallSemantic(Q, o),
         list: o => plur.list({ include_replaced: false, ...o }),
         similaritySearch: async o => (await plur.similaritySearch(Q, o)).map(r => r.engram),
-        recallAutoSearch: async o => (await plur.recallAutoSearch(Q, o)).results,
       }
       for (const [name, read] of Object.entries(ways)) {
         expect((await read()).map(e => e.id).sort(), name).toEqual(SERVED.filter(id => id !== OLD.id))

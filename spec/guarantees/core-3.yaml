@@ -246,16 +246,6 @@ anchors:
     why: >-
       defines which scope prefixes count as shared; the visibility and leak-guard rules are stated where they are
       applied
-  packages/core/src/search-orchestrator.ts#runHybrid:
-    kind: guarantee
-    rule: a search is labelled hybrid only when its semantic leg actually ran
-    lean:
-      - PlurSpec/R2Retrieval.lean:hybrid_label_truthful
-    tests:
-      - packages/core/test/formal-r2-retrieval-labels.test.ts::(a) a failed embedder is not reported as a hybrid search
-      - "packages/core/test/formal-r2-retrieval-labels.test.ts::(a) embeddings disabled by the user: also not hybrid"
-    promises:
-      - REC-3
   packages/core/src/secrets.ts#cutToBytes:
     kind: guarantee
     rule: cutting text to a byte limit never throws and always yields valid text

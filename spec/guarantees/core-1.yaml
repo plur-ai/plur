@@ -484,7 +484,7 @@ anchors:
     rule: No duplicate-check decision rewrites an existing memory; an update saves a new memory that supersedes the old.
     promises:
       - LRN-8
-  packages/core/src/embeddings.ts#CACHE_LOCK_OPTS:
+  packages/core/src/embedding-cache.ts#CACHE_LOCK_OPTS:
     kind: guarantee
     rule: An embedding-cache write waits at most a short bounded time for its lock and is skipped rather than waited out.
     none: no test holds the cache lock and checks the save is skipped promptly
@@ -505,14 +505,14 @@ anchors:
         step; no process spawned, no download
     promises:
       - REC-3
-  packages/core/src/embeddings.ts#appendEntries:
+  packages/core/src/embedding-cache.ts#appendEntries:
     kind: guarantee
     rule: A record appended to the embedding delta file is never swallowed by a line a killed process left unfinished.
     tests:
       - >-
         packages/core/test/recall-deadline-1586-round7.test.ts::a partial line, then an append: the appended record is
         recovered
-  packages/core/src/embeddings.ts#cacheProgress:
+  packages/core/src/embedding-cache.ts#cacheProgress:
     kind: guarantee
     rule: >-
       Vectors computed by a recall that hits its deadline are saved atomically before the reply, so each cut-off recall
@@ -521,21 +521,17 @@ anchors:
       - >-
         packages/core/test/recall-deadline-1586-round7.test.ts::many cut-off recalls: the delta is folded in once it
         passes the threshold
-  packages/core/src/embeddings.ts#deferFold:
+  packages/core/src/embedding-cache.ts#deferFold:
     kind: guarantee
     rule: The deferred embedding-cache fold never keeps a process alive.
     none: no test checks the fold timer is unref'd
-  packages/core/src/embeddings.ts#embeddingRanking:
+  packages/core/src/embeddings.ts#resolveEngramVectors:
     kind: guarantee
     rule: A queued remote-only save is never embedded or written to the embedding cache.
     tests:
       - >-
         packages/core/test/remote-only-derived-copies.test.ts::fillEmbeddingCache and embeddingSearch skip it, and the
         cache holds no entry for it
-  packages/core/src/embeddings.ts#embeddingSearchWithScores:
-    kind: guarantee
-    rule: A queued remote-only save is never embedded or written to the embedding cache.
-    none: no test exercises the scored embedding search with a queued remote-only save
   packages/core/src/embeddings.ts#fillEmbeddingCache:
     kind: guarantee
     rule: >-
@@ -552,7 +548,7 @@ anchors:
       - >-
         packages/core/test/recall-model-missing-1587.test.ts::starts at most one in-process load, and recall never waits
         for it
-  packages/core/src/embeddings.ts#mergeEmbeddingsIntoCache:
+  packages/core/src/embedding-cache.ts#mergeEmbeddingsIntoCache:
     kind: guarantee
     rule: An older delta record is never applied over an imported embedding vector.
     tests:
@@ -1816,7 +1812,7 @@ anchors:
     rule: A checkpoint is still written, unsigned, when the signing key cannot be read or signing fails.
     tests:
       - "packages/core/test/actor-keys.test.ts::signing failure is best-effort: unsigned checkpoint is written on error"
-  packages/core/src/remote-recall.ts#isLegacyRateLimitCooldown:
+  packages/core/src/remote-health.ts#isLegacyRateLimitCooldown:
     kind: guarantee
     rule: >-
       A breaker cooldown is never read as an older file's host-wide 429, whatever another token's 429 left in
@@ -1852,12 +1848,12 @@ anchors:
     rule: without it nothing is embedded and nothing is written, so a read-only caller (`plur status`) never loads the model.
     tests:
       - packages/core/test/embeddings-vector-sidecar.test.ts
-  packages/core/src/embeddings.ts#loadMainCache:
+  packages/core/src/embedding-cache.ts#loadMainCache:
     kind: guarantee
     rule: the sidecar carries the old stamp and is simply never matched.
     tests:
       - packages/core/test/embeddings-vector-sidecar.test.ts
-  packages/core/src/embeddings.ts#vectorSidecarPath:
+  packages/core/src/embedding-cache.ts#vectorSidecarPath:
     kind: guarantee
     rule: "Derived state: never synced, never the file of record, safe to delete."
     tests:

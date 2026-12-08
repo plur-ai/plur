@@ -27,11 +27,11 @@ import { normalizeEndpointUrl } from '../store/remote-store.js'
 import { withLock } from '../file-lock.js'
 import type { DegradedReason, InjectionResult, InjectOptions } from '../types.js'
 
-import { applyReranker, fuseLegs, type FusedHit, type RerankOptions } from '../hybrid-search.js'
+import { fuseLegs, type FusedHit, type RerankOptions } from '../hybrid-search.js'
 import { parseNamespacedId, type LoadedPack } from '../engrams.js'
 import { UNIFIED_RECALL_LIMIT, type RankedCandidate, type UnifiedPool, type UnifiedResult, buildInjectionQuery, buildUnifiedPool, injectionPoolSize, orderRecallCandidates, packUnified } from '../inject-unified.js'
-import { applyIntentRouting, isQueryRewriteDisabled, rewriteLexicalQuery } from '../intent/index.js'
-import { applyFeedbackOrder, scoresInOrder } from '../feedback-order.js'
+import { isQueryRewriteDisabled, rewriteLexicalQuery } from '../intent/index.js'
+import { scoresInOrder } from '../feedback-order.js'
 import { searchEngramsScored } from '../fts.js'
 import { withoutRemoteOnlyQueued } from '../remote-only-rows.js'
 import type { StorageAdapter } from '../storage-adapter.js'
@@ -1081,6 +1081,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     let keyword: Engram[] = []
     let meaningHits: SimilarityResult[] = []
     let ranked: Engram[] | undefined
+    let rankingScores: ReadonlyMap<string, number> = new Map()
     let degraded: StoreRanking['degraded']
     if (semantic) {
       let early: Engram[] | undefined
@@ -1105,6 +1106,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         return null
       } else if ('result' in answer.value!) {
         ranked = answer.value.result.engrams
+        rankingScores = answer.value.result.ranking?.scores ?? new Map()
       } else if (embedderStatus().available) {
         // The store could not answer by meaning though the embedder works:
         // the whole-store path, as recall takes it.
@@ -1114,16 +1116,16 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       // below; injectHybrid reports the embedder's state.
     }
     if (!ranked) {
-      keyword = await this._primaryKeywordLeg(store, lexical, size, restrict)
+      keyword = await this._primaryKeywordLeg(store, lexical, size, restrict, undefined, s => { rankingScores = s })
       ranked = keyword
     }
     // Recall's order on top of the fused list: intent routing, the reranker
-    // (under the injection's cap), then feedback.
+    // (under the injection's cap), then feedback with ranking scores preserved.
     const intent = this._resolveIntentProfile(query, options?.intentOverride)
-    if (intent) ranked = applyIntentRouting(ranked, intent.profile, this._now())
     const { rerank, rerankByText } = await cappedInjectionReranker(this, options, deadlineAt)
-    if (rerank) ranked = (await applyReranker(ranked, query, rerank)).engrams
-    ranked = applyFeedbackOrder(ranked, e => e)
+    ranked = (await this._postRankCandidates(ranked, query, ranked.length, {
+      intent, rerank, ranking: { pool: ranked, scores: rankingScores },
+    })).engrams
 
     const fused = new Map(fuseLegs(searchEngramsScored(keyword, lexical, keyword.length), meaningHits.map(m => m.engram), undefined, this._now()).map(f => [f.engram.id, f]))
     const byId = new Map<string, Engram>()

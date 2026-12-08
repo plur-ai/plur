@@ -407,21 +407,6 @@ export function buildAttribution(
 export const GET_BY_IDS_REMOTE_CAP = 20
 
 
-/**
- * Reciprocal-rank-fusion score of `id` across ranked lists — the same formula
- * (`Σ 1/(k + rank + 1)`, k = 60) `hybrid-search.ts` `rrfMerge` sums. Used by
- * the PGLite recall path to report its top score.
- */
-export function rrfScoreOf(id: string, lists: ReadonlyArray<ReadonlyArray<{ id: string }>>, k = 60): number {
-  let score = 0
-  for (const list of lists) {
-    const rank = list.findIndex(e => e.id === id)
-    if (rank >= 0) score += 1 / (k + rank + 1)
-  }
-  return score
-}
-
-
 /** Budget (ms) for ONE live collision probe. */
 export const REMOTE_PROBE_TIMEOUT_MS = 5_000
 

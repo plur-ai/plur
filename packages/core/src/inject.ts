@@ -515,6 +515,7 @@ export function isInjectVisible(
   return makeVisibilityPredicate(scopeFilter, grantedScopes)(engramScope)
 }
 
+/** @deprecated Removed in 0.26 — use unified injection mode. */
 export function scoreEngram(
   engram: Engram,
   promptLower: string,
@@ -658,10 +659,10 @@ export function hardPinnedReserve(scored: Array<ScoredEngram>, hardCap: number):
  * @param all - omissions from every pass, in pass order.
  * @param selected - the engrams that made the final set.
  */
-function dedupeOmitted(all: OmittedPinned[], selected: ScoredEngram[] = []): OmittedPinned[] {
-  return all
-    .filter((o, i, list) => list.findIndex(x => x.id === o.id) === i)
-    .filter(o => !selected.some(d => d.id === o.id))
+export function dedupeOmitted(all: OmittedPinned[], selected: ScoredEngram[] = []): OmittedPinned[] {
+  const chosen = new Set(selected.map(e => e.id))
+  const seen = new Set<string>()
+  return all.filter(o => !chosen.has(o.id) && !seen.has(o.id) && (seen.add(o.id), true))
 }
 
 export function fillTokenBudget(
@@ -830,6 +831,7 @@ export function splitWireSections(wireAll: WireEngram[]): { directives: WireEngr
 
 // --- Main injection function ---
 
+/** @deprecated Removed in 0.26 — use unified injection mode. */
 export function selectAndSpread(
   ctx: InjectionContext,
   personalEngrams: Engram[],

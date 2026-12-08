@@ -5,6 +5,12 @@ Checked against #1631 (config.yaml owner-only, 2026-10-18): still holds. index.t
 change swaps four `atomicWrite(this.paths.config, …)` calls for `writeConfigFile` (same
 content, same lock) and adds re-exports; no write-path branch changed.
 
+Checked against 0.25.1 structural slim-down (wave 2): still holds. `plur/outbox.ts` was
+decomposed into `outbox-claims.ts`, `outbox-push.ts`, `outbox-flush.ts`, and a thin
+facade; `learn()` and `flushOutbox()` share `reconcileDeliveredRow` for merge-back and
+cancellation handling, and `outbox-claims.ts` preserves the exact `O_EXCL` claim/takeover
+protocol without altering any modelled branch.
+
 Models, branch for branch, the parts of the write path the WritePath cluster
 covers. Each section names the code it mirrors. Payloads (statements, ids,
 content scanners, config) are abstracted: theorems quantify over them.

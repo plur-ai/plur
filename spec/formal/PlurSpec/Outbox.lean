@@ -5,6 +5,12 @@ Checked against #1631 (config.yaml owner-only, 2026-10-18): still holds. index.t
 change swaps the config.yaml writes for `writeConfigFile` (same content, same lock); no
 outbox, claim or breaker code changed.
 
+Checked against 0.25.1 structural slim-down (wave 2): still holds. Outbox logic moved from
+`plur/outbox.ts` into `outbox-claims.ts`, `outbox-push.ts`, and `outbox-flush.ts`, and
+per-host breaker state moved from `remote-recall.ts` into `remote-health.ts` (re-exported
+unchanged); every idempotency-key, claim-ownership, conflict-hold, and breaker transition
+is preserved identically.
+
 Models the outbox as merged on main by #1277 and carried into #1228 under
 owner decision C3 (2026-09-29): `flushOutbox` / `_flushOutboxClaimed`,
 learn()'s immediate push, the per-entry claims (`_claimOutboxEntry`,

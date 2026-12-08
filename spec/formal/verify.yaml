@@ -47,6 +47,9 @@ models:
       - packages/core/src/unsent-content.ts
       - packages/core/src/remote-failure.ts
       - packages/core/src/plur/outbox.ts
+      - packages/core/src/outbox-claims.ts
+      - packages/core/src/outbox-push.ts
+      - packages/core/src/outbox-flush.ts
   - model: PlurSpec/PrivateEgress.lean
     tier: enforced
     required_theorems:
@@ -180,6 +183,9 @@ models:
       - PlurSpec.WritePath.claimed_at_most_once_across_processes
     covers:
       - packages/core/src/plur/outbox.ts
+      - packages/core/src/outbox-claims.ts
+      - packages/core/src/outbox-push.ts
+      - packages/core/src/outbox-flush.ts
       - packages/core/src/store-resolver.ts
       - packages/core/src/session-scopes.ts
       - packages/core/src/write-gate.ts
@@ -190,6 +196,9 @@ models:
       - PlurSpec.Outbox.dequeued_only_when_stored
     covers:
       - packages/core/src/plur/outbox.ts
+      - packages/core/src/outbox-claims.ts
+      - packages/core/src/outbox-push.ts
+      - packages/core/src/outbox-flush.ts
       - packages/core/src/outbox-health.ts
       - packages/core/src/outbox-order.ts
   - model: PlurSpec/ScopeInject.lean
@@ -271,6 +280,7 @@ models:
   - model: PlurSpec/R2CoreB.lean
     covers:
       - packages/core/src/remote-recall.ts
+      - packages/core/src/remote-health.ts
       - packages/core/src/store/remote-store.ts
       - packages/core/src/tensions.ts
       - packages/core/src/git-origin.ts
@@ -280,10 +290,9 @@ models:
       - packages/core/src/telemetry-counters.ts
       - packages/core/src/telemetry-flush.ts
       - packages/core/src/intent/rewrite.ts
-      - packages/core/src/search-orchestrator.ts
-      - packages/core/src/query-expansion.ts
       - packages/core/src/capsule.ts
       - packages/core/src/embeddings.ts
+      - packages/core/src/embedding-cache.ts
       - packages/core/src/hybrid-search.ts
       - packages/core/src/importers/engine.ts
   - model: PlurSpec/R2Persist.lean
@@ -525,6 +534,7 @@ models:
   - model: PlurSpec/RemoteHealth.lean
     covers:
       - packages/core/src/remote-recall.ts
+      - packages/core/src/remote-health.ts
       - packages/core/src/store/remote-store.ts
       - packages/core/src/seen-on-server.ts
       - packages/core/src/plur/remote-results.ts

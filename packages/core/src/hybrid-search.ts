@@ -168,13 +168,49 @@ export interface FusedHit {
 }
 
 /** Plain RRF score of one id across ranked lists (what `topScore` reports). */
-function rrfScoreOf(id: string, resultSets: Engram[][], k = 60): number {
+export function rrfScoreOf(id: string, resultSets: ReadonlyArray<ReadonlyArray<{ id: string }>>, k = 60): number {
   let score = 0
   for (const results of resultSets) {
     const rank = results.findIndex(e => e.id === id)
     if (rank >= 0) score += 1 / (k + rank + 1)
   }
   return score
+}
+
+/**
+ * Shared RRF fusion, pre-rerank `topScore` capture, `onFused` notification,
+ * optional cross-encoder rerank, and `HybridSearchResult` assembly for
+ * store-backed hybrid recall paths (PGLite and primary-query adapters).
+ */
+export async function assembleRrfHybridResult(args: {
+  query: string
+  limit: number
+  keywordLeg: ReadonlyArray<{ engram: Engram; score?: number }>
+  meaningLeg: ReadonlyArray<{ engram: Engram; score?: number }>
+  closeness: ReadonlyMap<string, number>
+  mode: HybridSearchResult['mode']
+  rerank?: RerankOptions
+  onFused?: (r: HybridSearchResult) => void
+}): Promise<HybridSearchResult> {
+  const fused = rrfMergeScored([args.keywordLeg, args.meaningLeg])
+  const merged = fused.map(f => f.engram)
+  const topScore = merged.length > 0
+    ? rrfScoreOf(merged[0].id, [args.keywordLeg.map(h => h.engram), args.meaningLeg.map(h => h.engram)])
+    : null
+  args.onFused?.({ engrams: merged.slice(0, args.limit), mode: args.mode, embedderError: null, topScore, reranked: 0 })
+  const reranked = await applyReranker(merged, args.query, args.rerank)
+  return {
+    engrams: reranked.engrams.slice(0, args.limit),
+    mode: args.mode,
+    embedderError: null,
+    topScore,
+    reranked: reranked.count,
+    ranking: {
+      pool: reranked.engrams,
+      scores: new Map(fused.map(f => [f.engram.id, f.score])),
+      closeness: args.closeness,
+    },
+  }
 }
 
 /**

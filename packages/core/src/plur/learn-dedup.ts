@@ -80,10 +80,6 @@ export interface LearnDedupMethods {
   /** @internal */
   _promoteTeamCopy(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined, twin: Engram | null): Promise<Engram>
 
-  /** The store capability set `learn()` delegates on — see there. */
-  /** @internal */
-  _canDelegateLearn(): boolean
-
   /**
    * An active `global` engram in the primary store with `hit`'s text. Asked
    * of the store when it has the seam, so this never
@@ -325,7 +321,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
 
     const now = this._now().toISOString()
     const ps = this._primaryStore
-    const id = this._canDelegateLearn()
+    const id = this._learnCanDelegate()
       ? await ps.nextEngramId!(engramIdDatePrefix(this._now()))
       : generateEngramId(engrams, this._mintedTodayIds(), this._now())
     this._rememberMintedId(id)
@@ -381,15 +377,10 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     }
   },
 
-  _canDelegateLearn(): boolean {
-    const ps = this._primaryStore
-    return Boolean(ps.findActiveByContentHash && ps.nextEngramId && ps.append && ps.updateMany && ps.loadByIds)
-  },
-
   async _findGlobalTwin(hit: Engram, engrams: Engram[]): Promise<Engram | null> {
     const same = sameContent(hit.statement)
     if (!same) return null
-    if (this._canDelegateLearn()) {
+    if (this._learnCanDelegate()) {
       const ps = this._primaryStore
       return await findSameContent((hash, at) => ps.findActiveByContentHash!(hash, at), hit.statement, 'global')
     }

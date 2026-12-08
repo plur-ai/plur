@@ -1295,29 +1295,28 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       return { moves, why }
     }
 
-    const primary = await this._loadCached(this.paths.engrams)
-    const index = new Map(primary.map(e => [e.id, e]))
-    const preview = decide(id => index.get(id), () => primary)
-    if (preview.moves.length === 0) {
-      return { change: null, applied: [], refused: [...refused, ...preview.why] }
-    }
-
-    let inLock: ReturnType<typeof decide> = { moves: [], why: [] }
-    const change = await this.beginChange('rescope.apply', { plan_created_at: plan.created_at, limit: options.limit ?? null })
-      .apply(tx => {
-        inLock = decide(id => tx.get(id), () => tx.all())
-        for (const { item, row } of inLock.moves) {
-          Plur._rewriteScopeInPlace(row, item.to_scope, now)
-          tx.put(row)
-        }
-      })
-    const applied = inLock.moves.map(({ item }) => ({ id: item.id, from_scope: item.from_scope, to_scope: item.to_scope }))
+    const { change, result } = await this._applyPreviewedChange(
+      'rescope.apply',
+      { plan_created_at: plan.created_at, limit: options.limit ?? null },
+      {
+        decide,
+        hasChanges: r => r.moves.length > 0,
+        stage: (tx, r) => {
+          for (const { item, row } of r.moves) {
+            Plur._rewriteScopeInPlace(row, item.to_scope, now)
+            tx.put(row)
+          }
+        },
+      },
+    )
+    if (!change) return { change: null, applied: [], refused: [...refused, ...result.why] }
+    const applied = result.moves.map(({ item }) => ({ id: item.id, from_scope: item.from_scope, to_scope: item.to_scope }))
     for (const a of applied) {
       this._appendHistory({
         event: 'engram_rescoped', engram_id: a.id, timestamp: now,
         data: { from_scope: a.from_scope, to_scope: a.to_scope, new_id: a.id, routed_to: 'local', change_id: change.id },
       })
     }
-    return { change, applied, refused: [...refused, ...inLock.why] }
+    return { change, applied, refused: [...refused, ...result.why] }
   },
 }

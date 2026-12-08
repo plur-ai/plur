@@ -9,12 +9,6 @@
  *   store entry whose scope equals it exactly, never another user's and never wider; no context → zero calls. `dial: always|never` per store and `PLUR_REMOTE_RECALL=off` override.
  */
 
-import { makeStoreDir } from './store-access.js'
-import { atomicWrite } from './atomic-write.js'
-import * as fs from 'fs'
-import { plurRoot } from './plur-home.js'
-import { createHash } from 'crypto'
-import { join, dirname } from 'path'
 import { z } from 'zod'
 import type { Engram } from './schemas/engram.js'
 import { authenticatedFetch, RemoteConfigurationError, RemoteRequestError } from './store/authenticated-fetch.js'
@@ -23,7 +17,25 @@ import { isScopeWithin, isSharedScope } from './scope-util.js'
 import { namespaceEngramId } from './engrams.js'
 import { logger } from './logger.js'
 import { enterpriseRecoveryHint } from './enterprise.js'
-import { withLock } from './file-lock.js'
+import {
+  BREAKER_COOLDOWN_MS, BREAKER_FAILURE_THRESHOLD, BREAKER_HALF_OPEN_AFTER_MS,
+  CLIENT_SLOW_STREAK_LIMIT, HOOK_HEADER_REPEAT_MS, PROBE_CLEARABLE_STATES,
+  RATE_LIMIT_DEFAULT_COOLDOWN_MS, RATE_LIMIT_MAX_COOLDOWN_MS, REMOTE_STATUS_TTL_MS,
+  UNSUPPORTED_TTL_MS,
+  claimHalfOpenTrial, cooldownOpenedAt, isHostInCooldown, isLegacyRateLimitCooldown,
+  persistHostChanges, readRemoteHealth, recordWriteOutcome, remoteHealthPath,
+  tokenHealthKey, withRemoteHealthLock, writeRemoteHealth,
+  type HostHealth, type RemoteHealthFile, type RemoteHostState, type RemoteStoreStatusEntry, type TokenHealth,
+} from './remote-health.js'
+
+export {
+  BREAKER_COOLDOWN_MS, BREAKER_FAILURE_THRESHOLD, BREAKER_HALF_OPEN_AFTER_MS,
+  CLIENT_SLOW_STREAK_LIMIT, HOOK_HEADER_REPEAT_MS, PROBE_CLEARABLE_STATES,
+  RATE_LIMIT_DEFAULT_COOLDOWN_MS, RATE_LIMIT_MAX_COOLDOWN_MS, REMOTE_STATUS_TTL_MS,
+  UNSUPPORTED_TTL_MS,
+  isHostInCooldown, readRemoteHealth, recordWriteOutcome, remoteHealthPath, tokenHealthKey,
+  type HostHealth, type RemoteHealthFile, type RemoteHostState, type RemoteStoreStatusEntry, type TokenHealth,
+}
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -53,20 +65,6 @@ export const DEFAULT_REMOTE_RECALL_TIMEOUT_MS = 2000
  *  `PLUR_REMOTE_RECALL_TIMEOUT_MS` wins. */
 export const WARM_REMOTE_RECALL_TIMEOUT_MS = 5000
 
-/** Consecutive network-class failures (timeout/unreachable/5xx/bad body)
- *  before the circuit breaker opens for {@link BREAKER_COOLDOWN_MS}. */
-export const BREAKER_FAILURE_THRESHOLD = 3
-export const BREAKER_COOLDOWN_MS = 5 * 60 * 1000
-
-/**
- * How long an open breaker waits before it lets ONE trial read through, so a
- * host that recovers soon after the breaker opens is not parked for the full
- * {@link BREAKER_COOLDOWN_MS}. One trial per cooldown, claimed
- * under the health-file lock so concurrent processes do not all dial at once. A
- * success closes the breaker; a network failure re-opens it for a full cooldown.
- */
-export const BREAKER_HALF_OPEN_AFTER_MS = 60 * 1000
-
 /**
  * End-to-end deadline for one recall call, covering the local pipeline and the
  * post-recall bookkeeping write (which can wait up to 180 s for the store
@@ -84,17 +82,6 @@ export const DEFAULT_RECALL_DEADLINE_MS = 10_000
  */
 export const RECALL_BOOKKEEPING_LOCK_WAIT_MS = 500
 
-/**
- * How many `client_slow` results in a row a host is given before further ones
- * count as host timeouts. A `client_slow` result is not the
- * host's fault on its own; but a process whose loop is blocked on EVERY call
- * would otherwise never open the breaker against a server that is really
- * dead, and would pay the full hard cap on each call. After this many in a
- * row the host has had its chances: the next one is evidence about it too.
- * Any answer from the host resets the run.
- */
-export const CLIENT_SLOW_STREAK_LIMIT = 3
-
 /** How long before a recall's deadline the remote leg aborts the requests
  *  still in flight, so their outcome is recorded before the reply. */
 const DEADLINE_ABORT_LEAD_MS = 25
@@ -109,21 +96,6 @@ export function resolveRecallDeadlineMs(
   if (typeof callerMs === 'number' && callerMs > 0) return callerMs
   return DEFAULT_RECALL_DEADLINE_MS
 }
-
-/** How long a 404 parks a host on `unsupported` — bounded, NOT process
- *  lifetime: a long-lived MCP server must not park a healthy host on the
- *  legacy path after one LB hiccup until restart. */
-export const UNSUPPORTED_TTL_MS = 10 * 60 * 1000
-
-/** 429 cooldown when the server sends no usable Retry-After. */
-export const RATE_LIMIT_DEFAULT_COOLDOWN_MS = 30 * 1000
-/** Upper bound on an honored Retry-After — a hostile/buggy header must not
- *  park a host for a day. */
-export const RATE_LIMIT_MAX_COOLDOWN_MS = 60 * 60 * 1000
-
-/** Hook-header suppression window: after printing (host, state), the same
- *  pair prints again at most once per this window (default 4h). */
-export const HOOK_HEADER_REPEAT_MS = 4 * 60 * 60 * 1000
 
 /** How often {@link startBudgetTimer} samples the event loop to tell elapsed
  *  time apart from time this process spent unable to service I/O. */
@@ -220,23 +192,6 @@ export function startBudgetTimer(
 }
 
 /**
- * How long a recorded per-host outcome may still be shown as CURRENT. A recall
- * that dials nothing leaves the old entry in place, so without this an early
- * failure would be reported for the life of the process. Aligned with
- * {@link BREAKER_COOLDOWN_MS}.
- */
-export const REMOTE_STATUS_TTL_MS = BREAKER_COOLDOWN_MS
-
-/**
- * States a successful non-recall interaction (e.g. the `/me` probe) genuinely
- * contradicts and may therefore clear: network-class only. `unsupported`,
- * `rate_limited` and authorization states must not be masked by a probe on a
- * different route — a silent failure is worse than a false alarm.
- */
-export const PROBE_CLEARABLE_STATES: ReadonlySet<RemoteHostState> =
-  new Set<RemoteHostState>(['timeout', 'unreachable', 'skipped_cooldown', 'client_slow'])
-
-/**
  * Wait for `p` until the epoch-ms `deadlineAt`. Never rejects: a
  * rejection reads as `{ done: true, error }`. The promise keeps running when
  * the deadline wins — callers that abandon it must not need its result.
@@ -285,22 +240,6 @@ export function resolveRemoteRecallTimeoutMs(
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-
-export type RemoteHostState =
-  | 'ok'
-  | 'timeout'
-  | 'unreachable'
-  | 'auth_expired'
-  | 'forbidden'
-  | 'rate_limited'
-  | 'unsupported'
-  | 'skipped_cooldown'
-  /** The request timed out because THIS process's event loop was
-   *  blocked (cold start, busy machine) — not counted against the host. */
-  | 'client_slow'
-  /** The store's address or key has to be changed here (plain http, a
-   *  redirect): `detail` says what. Not counted against the host. */
-  | 'misconfigured'
 
 /** One host's part in one recall call. */
 export interface RecallRemoteHostReport {
@@ -429,352 +368,6 @@ export interface RemoteRecallOptions {
    * request ignores its abort signal.
    */
   deadlineAt?: number
-}
-
-// ---------------------------------------------------------------------------
-// Persistent per-host health state
-// ---------------------------------------------------------------------------
-
-/**
- * Per-CREDENTIAL state. Recall dials per
- * (url, token), and two tokens on one url are two credentials with
- * independent validity and — the server limits per principal — independent
- * rate budgets. Keyed by {@link tokenHealthKey}, never by the token itself.
- */
-interface TokenHealth {
-  /** Consecutive 403s for THIS token — 2 required before `forbidden`. */
-  forbidden_count?: number
-  /** 429 Retry-After cooldown for THIS token (epoch ms). */
-  rate_limited_until?: number
-}
-
-interface HostHealth {
-  /** Consecutive network-class failures (timeout/unreachable/5xx/bad body).
-   *  Reachability is a fact about the HOST, shared by every token. */
-  failures?: number
-  /** Breaker open until (epoch ms) — `skipped_cooldown` while in force, for
-   *  every token. Set by the network breaker only; a 429 cools down the token
-   *  that earned it (`tokens[k].rate_limited_until`). An older file may still
-   *  carry a 429 cooldown here; it is honored until it expires. */
-  cooldown_until?: number
-  /** When the breaker cooldown opened (epoch ms), for the trial read. When
-   *  absent it is derived as `cooldown_until − cooldown`. */
-  cooldown_opened_at?: number
-  /** When this cooldown's one trial read was claimed (epoch ms). */
-  half_open_trial_at?: number
-  /** 404 TTL — `unsupported` while in force. */
-  unsupported_until?: number
-  /** Consecutive `client_slow` results; reset by any answer. */
-  client_slow_streak?: number
-  /** Legacy host-wide 403 streak, from before the per-token split. Ignored
-   *  and dropped on the next dial: a streak built from several tokens'
-   *  403s is not evidence that any one of them was revoked. */
-  forbidden_count?: number
-  /** Per-credential state, keyed by {@link tokenHealthKey}. */
-  tokens?: Record<string, TokenHealth>
-  last_state?: RemoteHostState
-  updated_at?: number
-  /** Hook-header suppression bookkeeping. */
-  printed_state?: string
-  printed_at?: number
-}
-
-interface RemoteHealthFile {
-  version: 1
-  hosts: Record<string, HostHealth>
-}
-
-/**
- * The key a token's state is persisted under in remote-health.json: a
- * truncated SHA-256, so the file never holds a credential. 64 bits is ample to
- * keep a handful of tokens per host apart; a collision would only merge two
- * tokens' advisory state.
- */
-export function tokenHealthKey(token: string): string {
-  return createHash('sha256').update(token, 'utf8').digest('hex').slice(0, 16)
-}
-
-/** Default health-file path. Honors PLUR_PATH like the rest of the CLI. */
-export function remoteHealthPath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(plurRoot(undefined, env), 'cache', 'remote-health.json')
-}
-
-export function readRemoteHealth(path: string): RemoteHealthFile {
-  try {
-    const raw = JSON.parse(fs.readFileSync(path, 'utf8'))
-    if (raw && typeof raw === 'object' && raw.version === 1 && raw.hosts && typeof raw.hosts === 'object') {
-      return raw as RemoteHealthFile
-    }
-  } catch { /* missing or corrupt → fresh state */ }
-  return { version: 1, hosts: {} }
-}
-
-/**
- * Atomic write: two concurrent one-shot hook processes must never
- * interleave partial writes.
- * Atomicity alone is not enough against LOST UPDATES — callers that mutate
- * state they read earlier must go through {@link persistHostChanges} or
- * {@link withRemoteHealthLock}, which re-read under the file lock.
- */
-function writeRemoteHealth(path: string, file: RemoteHealthFile): boolean {
-  try {
-    atomicWrite(path, JSON.stringify(file), { durable: false })
-    return true
-  } catch {
-    // health persistence is best-effort — never break recall
-    return false
-  }
-}
-
-/** Lock options for remote-health.json — the critical section is a
- *  read+merge+rename of a small JSON file (milliseconds), and withLock's
- *  retry delay is a synchronous busy-wait, so keep the worst-case wait small
- *  (25+50+100 = 175 ms) rather than the 3.1 s engrams.yaml default. */
-const HEALTH_LOCK_OPTS = { maxRetries: 3, baseDelay: 25 }
-
-/**
- * Run `fn` holding the remote-health.json file lock (the same
- * `withLock` used for engrams.yaml/config.yaml persistence). Health state is
- * ADVISORY — if the lock cannot be acquired, `fallback` runs unlocked rather
- * than failing recall or dropping a degradation header.
- */
-function withRemoteHealthLock<T>(statePath: string, fn: () => T, fallback: () => T): T {
-  try {
-    makeStoreDir(dirname(statePath))
-    return withLock(statePath, fn, HEALTH_LOCK_OPTS)
-  } catch {
-    return fallback()
-  }
-}
-
-/** Counters: a change is applied as a delta against the current file, so two
- *  processes' increments add up; a reset to 0 is applied as 0. */
-const COUNTER_FIELDS: ReadonlySet<string> = new Set(['failures', 'client_slow_streak', 'forbidden_count'])
-/** Never written by a recall — owned by {@link claimHookDegradationLines}. */
-const PRINT_FIELDS: ReadonlySet<string> = new Set(['printed_state', 'printed_at'])
-
-/** Apply the field changes `before → after` onto `target` (in place). */
-function applyFieldChanges(
-  target: Record<string, unknown>,
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
-  skip: ReadonlySet<string>,
-  /** Fields this call observed and must write even when its own value did not
-   *  change: the host answered, so `failures`, the
-   *  cooldown and `last_state` are what it saw — whatever another process
-   *  wrote meanwhile. */
-  forced: ReadonlySet<string> = new Set(),
-): boolean {
-  let changed = false
-  for (const k of new Set([...Object.keys(before), ...Object.keys(after), ...forced])) {
-    if (skip.has(k)) continue
-    const b = before[k]
-    const a = after[k]
-    if (forced.has(k)) {
-      if (target[k] === a) continue
-      changed = true
-      if (a === undefined) delete target[k]; else target[k] = a
-      continue
-    }
-    if (b === a) continue
-    changed = true
-    if (a === undefined) { delete target[k]; continue }
-    if (COUNTER_FIELDS.has(k) && typeof a === 'number' && a !== 0) {
-      const base = typeof target[k] === 'number' ? target[k] as number : 0
-      target[k] = Math.max(0, base + a - (typeof b === 'number' ? b : 0))
-      continue
-    }
-    target[k] = a
-  }
-  return changed
-}
-
-/**
- * Persist only the fields this call CHANGED about each host, against the
- * current file under the lock; counters apply as deltas. Writing whole entries
- * would erase concurrent updates (trial claims, cooldown clears, another
- * token's 429). Never write `printed_state`/`printed_at`: a recall does not own
- * them, and clobbering a {@link claimHookDegradationLines} claim double-prints.
- */
-function persistHostChanges(
-  statePath: string,
-  changes: Array<{ key: string; before: HostHealth; after: HostHealth; forced?: ReadonlySet<string> }>,
-): void {
-  if (changes.length === 0) return
-  const readApplyWrite = (): void => {
-    const current = readRemoteHealth(statePath)
-    let dirty = false
-    for (const { key, before, after, forced } of changes) {
-      const cur: HostHealth = { ...(current.hosts[key] ?? {}) }
-      // A success this call saw is older than what the file now says about the host (another process recorded failures or
-      // opened the breaker after it — e.g. while a slower host of this same
-      // call was still pending). The newer record wins: this call's host-level
-      // fields are not written; per-token state still is.
-      const staleSuccess = after.last_state === 'ok'
-        && typeof cur.updated_at === 'number' && typeof after.updated_at === 'number'
-        && cur.updated_at > after.updated_at
-      let changed = staleSuccess ? false : applyFieldChanges(
-        cur as Record<string, unknown>, before as Record<string, unknown>, after as Record<string, unknown>,
-        new Set([...PRINT_FIELDS, 'tokens']), forced,
-      )
-      // The record's time never moves backwards.
-      if (changed && typeof current.hosts[key]?.updated_at === 'number' && typeof cur.updated_at === 'number'
-        && cur.updated_at < current.hosts[key].updated_at!) {
-        cur.updated_at = current.hosts[key].updated_at
-      }
-      const bt = before.tokens ?? {}
-      const at = after.tokens ?? {}
-      for (const tk of new Set([...Object.keys(bt), ...Object.keys(at)])) {
-        const target: TokenHealth = { ...(cur.tokens?.[tk] ?? {}) }
-        if (applyFieldChanges(target as Record<string, unknown>, (bt[tk] ?? {}) as Record<string, unknown>,
-          (at[tk] ?? {}) as Record<string, unknown>, new Set())) {
-          cur.tokens = { ...(cur.tokens ?? {}), [tk]: target }
-          changed = true
-        }
-      }
-      if (changed) { current.hosts[key] = cur; dirty = true }
-    }
-    if (dirty) writeRemoteHealth(statePath, current)
-  }
-  // Unlocked fallback is the same field-level read-apply-write — still far
-  // narrower than a whole-entry overwrite when the lock is unavailable.
-  withRemoteHealthLock(statePath, readApplyWrite, readApplyWrite)
-}
-
-/**
- * Is the host-wide cooldown an older file's 429 rather than the network breaker?
- * The breaker always records `cooldown_opened_at`; an older file's 429 never did.
- * `last_state` alone cannot tell them apart: another token's 429 answered after
- * the breaker opened also leaves `rate_limited` there.
- */
-function isLegacyRateLimitCooldown(h: HostHealth): boolean {
-  return h.last_state === 'rate_limited' && h.cooldown_opened_at === undefined
-}
-
-/** When the current breaker cooldown opened. */
-function cooldownOpenedAt(h: HostHealth): number {
-  return h.cooldown_opened_at ?? ((h.cooldown_until ?? 0) - BREAKER_COOLDOWN_MS)
-}
-
-/**
- * Claim this cooldown's single trial read under the health-file lock
- * (re-reading inside it), so only one process dials.
- * - `trial`: claimed; dial it.
- * - `free`: cooldown already ended — dial normally; `current` resyncs the snapshot.
- * - `denied`: not due, already claimed, or the lock/persist failed (fails closed).
- */
-function claimHalfOpenTrial(
-  statePath: string, key: string, now: number,
-): { result: 'trial' | 'free' | 'denied'; current?: HostHealth } {
-  const claim = (): { result: 'trial' | 'free' | 'denied'; current?: HostHealth } => {
-    const cur = readRemoteHealth(statePath)
-    const ch: HostHealth = cur.hosts[key] ?? {}
-    if (!((ch.cooldown_until ?? 0) > now)) return { result: 'free', current: { ...ch } }
-    // A legacy host-wide 429 is honoured to its end (see remoteRecall).
-    if (isLegacyRateLimitCooldown(ch)) return { result: 'denied' }
-    const openedAt = cooldownOpenedAt(ch)
-    if (now - openedAt < BREAKER_HALF_OPEN_AFTER_MS) return { result: 'denied' }
-    if ((ch.half_open_trial_at ?? -Infinity) >= openedAt) return { result: 'denied' }
-    ch.half_open_trial_at = now
-    cur.hosts[key] = ch
-    return writeRemoteHealth(statePath, cur) ? { result: 'trial' } : { result: 'denied' }
-  }
-  return withRemoteHealthLock(statePath, claim, () => ({ result: 'denied' }))
-}
-
-/**
- * Is this host's breaker open right now?
- *
- * Shared by the recall leg and the WRITE leg, so `flushOutbox()` does not
- * spend a full-timeout attempt per queued engram on a host the read leg
- * already knows is down: one host, one opinion about whether it is reachable.
- */
-export function isHostInCooldown(
-  url: string,
-  now: number = Date.now(),
-  statePath: string = remoteHealthPath(),
-  /** The credential the caller will dial with. Without it only the host-wide
-   *  breaker is consulted; with it, that token's own 429 cooldown too (a 429
-   *  is per principal). */
-  token?: string,
-): { inCooldown: boolean; until?: number; reason?: 'breaker' | 'rate_limit' } {
-  try {
-    const health = readRemoteHealth(statePath)
-    const h = health.hosts[normalizeEndpointUrl(url)]
-    if (h?.cooldown_until && h.cooldown_until > now) {
-      // Host-wide `cooldown_until` is the network breaker; only an older file
-      // carries a 429 here (see isLegacyRateLimitCooldown). The skip decision is the same either way.
-      return {
-        inCooldown: true,
-        until: h.cooldown_until,
-        reason: isLegacyRateLimitCooldown(h) ? 'rate_limit' : 'breaker',
-      }
-    }
-    const th = token !== undefined ? h?.tokens?.[tokenHealthKey(token)] : undefined
-    if (th?.rate_limited_until && th.rate_limited_until > now) {
-      return { inCooldown: true, until: th.rate_limited_until, reason: 'rate_limit' }
-    }
-    return { inCooldown: false }
-  } catch {
-    // Health state is an optimisation. If it cannot be read, do NOT block the
-    // write — a corrupt cache file must not become an outage.
-    return { inCooldown: false }
-  }
-}
-
-/**
- * Record a WRITE-leg failure into the same per-host state the recall leg uses,
- * so a host that only ever fails on writes still opens its breaker.
- *
- * Mirrors the recall leg's accounting: count consecutive network-class
- * failures, open for {@link BREAKER_COOLDOWN_MS} at
- * {@link BREAKER_FAILURE_THRESHOLD}. A success clears the counter.
- */
-export function recordWriteOutcome(
-  url: string,
-  ok: boolean,
-  now: number = Date.now(),
-  statePath: string = remoteHealthPath(),
-): void {
-  try {
-    const key = normalizeEndpointUrl(url)
-    // Read-modify-write of the CURRENT entry under the lock: the change is
-    // made against what the file says now, never against an earlier snapshot.
-    const update = (): void => {
-      const health = readRemoteHealth(statePath)
-      const h: HostHealth = { ...(health.hosts[key] ?? {}) }
-      if (ok) {
-        h.failures = 0
-        // The host answered: a run of client_slow results is over.
-        h.client_slow_streak = 0
-        // A save proves the host reachable, which ends a network cooldown
-        // (timeout / unreachable). A host-wide 429 cooldown is the server's
-        // own instruction to back off, not a reachability guess: a save does
-        // not end it.
-        const rateLimited = isLegacyRateLimitCooldown(h) && (h.cooldown_until ?? 0) > now
-        if (!rateLimited) {
-          delete h.cooldown_until
-          delete h.cooldown_opened_at
-          delete h.half_open_trial_at
-          h.last_state = 'ok'
-        }
-      } else {
-        h.failures = (h.failures ?? 0) + 1
-        h.last_state = 'unreachable'
-        if (h.failures >= BREAKER_FAILURE_THRESHOLD) {
-          h.cooldown_until = now + BREAKER_COOLDOWN_MS
-          h.cooldown_opened_at = now
-          delete h.half_open_trial_at
-        }
-      }
-      h.updated_at = now
-      health.hosts[key] = h
-      writeRemoteHealth(statePath, health)
-    }
-    withRemoteHealthLock(statePath, update, update)
-  } catch {
-    // Same reasoning as above: never let health bookkeeping fail a write.
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1363,130 +956,103 @@ export async function remoteRecall(
 // Degradation string table (per state × per surface)
 // ---------------------------------------------------------------------------
 
-export interface RemoteStoreStatusEntry {
-  host: string
-  enterprise?: boolean
-  status: RemoteHostState
-  /** What to change, for `misconfigured`. */
-  detail?: string
-  dropped_scopes?: string[]
-  ms?: number
-  count?: number
-  /** When this outcome was observed (epoch ms). */
-  observed_at?: number
-  /** Age of the observation at the time the status was read (ms).
-   *  Renderers MUST NOT present a non-zero age as the host's state "now". */
-  age_ms?: number
+interface StatusMessageRenderers {
+  mcp: (o: RemoteStoreStatusEntry) => string
+  hook: (o: RemoteStoreStatusEntry) => string | null
+  doctor: (o: RemoteStoreStatusEntry) => string | null
 }
 
+const isEnterpriseAuthFailure = (o: RemoteStoreStatusEntry): boolean =>
+  Boolean(o.enterprise && (o.status === 'auth_expired' || o.status === 'forbidden'))
+
 /**
- * Agent-directed strings for MCP response surfaces: consequence + agent
- * action, because they enter model context ("Admin → Service accounts" is
- * not an agent action — the agent's action is to relay it). One line per
- * degraded host, joined by the caller.
- *
- * The re-auth string deliberately does NOT reference `plur login` — it
- * targets device-flow endpoints the enterprise server doesn't have, and the
- * token it writes has no consumers on the recall path.
+ * Declarative per-state degradation copy for all three surfaces:
+ * - `mcp`: agent-directed (consequence + relay action; omits `plur login`).
+ * - `hook`: human-directed prompt headers (`unsupported`, `skipped_cooldown`, and
+ *   `client_slow` return null so steady back-off states do not habituate the user).
+ * - `doctor`: human-directed remediation (cause + fix).
  */
+const REMOTE_STATUS_MESSAGES: Record<RemoteHostState, StatusMessageRenderers> = {
+  ok: {
+    mcp: o => o.dropped_scopes && o.dropped_scopes.length > 0
+      ? `${o.host}: scope(s) ${o.dropped_scopes.join(', ')} not granted to your key — results may be missing those team engrams; tell the user to ask an admin (Admin → Service accounts).`
+      : `${o.host}: ok`,
+    hook: o => o.dropped_scopes && o.dropped_scopes.length > 0
+      ? `[PLUR] ${o.host}: scope(s) ${o.dropped_scopes.join(', ')} not granted to your key — ask an admin (Admin → Service accounts).`
+      : null,
+    doctor: o => o.dropped_scopes && o.dropped_scopes.length > 0
+      ? `Remote ${o.host}: scope(s) ${o.dropped_scopes.join(', ')} not granted to your key — the server silently narrowed your recall. Ask an admin (Admin → Service accounts) to grant them.`
+      : null,
+  },
+  misconfigured: {
+    mcp: o => `${o.host}: ${o.detail ?? 'its address or key has to be changed'} — team engrams unavailable; serving local only; tell the user.`,
+    hook: o => `[PLUR] ${o.host}: ${o.detail ?? 'its address or key has to be changed'}.`,
+    doctor: o => `Remote ${o.host}: ${o.detail ?? 'its address or key has to be changed in config.yaml'}. Queued engrams stay queued until then.`,
+  },
+  timeout: {
+    mcp: o => `${o.host}: timed out — results may be missing team engrams; serving local only; do not retry; run plur_doctor for detail.`,
+    hook: o => `[PLUR] ${o.host}: timed out — team memory skipped this prompt (serving local only).`,
+    doctor: o => `Remote ${o.host}: live recall timed out — server slow or network path degraded. Check connectivity/VPN; raise PLUR_REMOTE_RECALL_TIMEOUT_MS if the host is genuinely slow.`,
+  },
+  unreachable: {
+    mcp: o => `${o.host}: unreachable — results may be missing team engrams; serving local only; do not retry; run plur_doctor for detail.`,
+    hook: o => `[PLUR] ${o.host}: unreachable — team memory skipped this prompt (serving local only).`,
+    doctor: o => `Remote ${o.host}: unreachable — check connectivity/VPN/DNS. Recall serves local results only until it recovers; writes queue in the outbox.`,
+  },
+  auth_expired: {
+    mcp: o => `${o.host}: token expired or revoked — team engrams unavailable; serving local only; tell the user to sign in at ${o.host}/auth and re-add the store via plur_stores_add.`,
+    hook: o => `[PLUR] ${o.host}: token expired or revoked — sign in at ${o.host}/auth and re-add via plur_stores_add.`,
+    doctor: o => `Remote ${o.host}: token expired or revoked — sign in at ${o.host}/auth and re-add the store via plur_stores_add (see the onboarding doc). Note: \`plur login\` does not work against enterprise servers.`,
+  },
+  forbidden: {
+    mcp: o => `${o.host}: access revoked (repeated 403) — team engrams unavailable; serving local only; tell the user to ask an admin (Admin → Service accounts) or re-add via plur_stores_add.`,
+    hook: o => `[PLUR] ${o.host}: access revoked — ask an admin (Admin → Service accounts), or sign in at ${o.host}/auth and re-add via plur_stores_add.`,
+    doctor: o => `Remote ${o.host}: two consecutive 403s — the token's access was revoked. Ask an admin (Admin → Service accounts), or sign in at ${o.host}/auth and re-add via plur_stores_add.`,
+  },
+  rate_limited: {
+    mcp: o => `${o.host}: rate limited — cooling down automatically; results may be missing team engrams this call; do not retry.`,
+    hook: o => `[PLUR] ${o.host}: rate limited — team memory cooling down, back shortly.`,
+    doctor: o => `Remote ${o.host}: server rate limit hit — the client honors Retry-After and cools down automatically. If persistent, ask the operator to raise the per-principal recall limit.`,
+  },
+  unsupported: {
+    mcp: o => `${o.host}: server has no live-recall endpoint (older server) — serving local only; team recall resumes automatically once the server is upgraded.`,
+    hook: () => null,
+    doctor: o => `Remote ${o.host}: no /api/v1/recall endpoint (older server) — live team recall is parked for ${Math.round(UNSUPPORTED_TTL_MS / 60000)} minutes at a time. Upgrade the enterprise server to enable server-authoritative recall. (An old server also cannot report scope narrowing — absence of a dropped-scopes warning from this host proves nothing.)`,
+  },
+  skipped_cooldown: {
+    mcp: o => `${o.host}: in cooldown after repeated failures — serving local only; dialing resumes automatically; run plur_doctor if this persists.`,
+    hook: () => null,
+    doctor: o => `Remote ${o.host}: circuit breaker open after ${BREAKER_FAILURE_THRESHOLD} consecutive failures — dialing paused ~${Math.round(BREAKER_COOLDOWN_MS / 60000)} minutes (one trial read after ~${Math.round(BREAKER_HALF_OPEN_AFTER_MS / 1000)} s), then retried automatically. Investigate reachability if this persists.`,
+  },
+  client_slow: {
+    mcp: o => `${o.host}: this client was too busy (slow start) to read the server's answer in time — results may be missing team engrams this call; the server is not at fault; retrying is fine.`,
+    hook: () => null,
+    doctor: o => `Remote ${o.host}: the last live recall ran out of time while this process was blocked (cold start or a busy machine), before the server had its full budget. Not counted against the server. If it recurs, the client is starting slowly; raise PLUR_REMOTE_RECALL_TIMEOUT_MS or warm the process first.`,
+  },
+}
+
+/** Agent-directed strings for MCP response surfaces. */
 export function mcpRemoteWarningLine(o: RemoteStoreStatusEntry): string {
-  const host = o.host
-  if (o.enterprise && (o.status === 'auth_expired' || o.status === 'forbidden')) {
-    return `${host}: credentials rejected — team engrams unavailable; tell the user to ${enterpriseRecoveryHint(host)}.`
+  if (isEnterpriseAuthFailure(o)) {
+    return `${o.host}: credentials rejected — team engrams unavailable; tell the user to ${enterpriseRecoveryHint(o.host)}.`
   }
-  switch (o.status) {
-    case 'ok':
-      return o.dropped_scopes && o.dropped_scopes.length > 0
-        ? `${host}: scope(s) ${o.dropped_scopes.join(', ')} not granted to your key — results may be missing those team engrams; tell the user to ask an admin (Admin → Service accounts).`
-        : `${host}: ok`
-    case 'misconfigured':
-      return `${host}: ${o.detail ?? 'its address or key has to be changed'} — team engrams unavailable; serving local only; tell the user.`
-    case 'timeout':
-      return `${host}: timed out — results may be missing team engrams; serving local only; do not retry; run plur_doctor for detail.`
-    case 'unreachable':
-      return `${host}: unreachable — results may be missing team engrams; serving local only; do not retry; run plur_doctor for detail.`
-    case 'auth_expired':
-      return `${host}: token expired or revoked — team engrams unavailable; serving local only; tell the user to sign in at ${host}/auth and re-add the store via plur_stores_add.`
-    case 'forbidden':
-      return `${host}: access revoked (repeated 403) — team engrams unavailable; serving local only; tell the user to ask an admin (Admin → Service accounts) or re-add via plur_stores_add.`
-    case 'rate_limited':
-      return `${host}: rate limited — cooling down automatically; results may be missing team engrams this call; do not retry.`
-    case 'unsupported':
-      return `${host}: server has no live-recall endpoint (older server) — serving local only; team recall resumes automatically once the server is upgraded.`
-    case 'skipped_cooldown':
-      return `${host}: in cooldown after repeated failures — serving local only; dialing resumes automatically; run plur_doctor if this persists.`
-    case 'client_slow':
-      return `${host}: this client was too busy (slow start) to read the server's answer in time — results may be missing team engrams this call; the server is not at fault; retrying is fine.`
-  }
+  return REMOTE_STATUS_MESSAGES[o.status].mcp(o)
 }
 
-/**
- * Human-directed hook-header lines. States `skipped_cooldown` and
- * `unsupported` NEVER print into a prompt header (they are steady, expected
- * back-off states — habituation camouflages new degradations). Returns null
- * for states that never print.
- */
+/** Human-directed hook-header lines. Returns null for states that never print. */
 export function hookRemoteHeaderLine(o: RemoteStoreStatusEntry): string | null {
-  const host = o.host
-  if (o.enterprise && (o.status === 'auth_expired' || o.status === 'forbidden')) {
-    return `[PLUR] ${host}: credentials rejected — ${enterpriseRecoveryHint(host)}.`
+  if (isEnterpriseAuthFailure(o)) {
+    return `[PLUR] ${o.host}: credentials rejected — ${enterpriseRecoveryHint(o.host)}.`
   }
-  switch (o.status) {
-    case 'ok':
-      return o.dropped_scopes && o.dropped_scopes.length > 0
-        ? `[PLUR] ${host}: scope(s) ${o.dropped_scopes.join(', ')} not granted to your key — ask an admin (Admin → Service accounts).`
-        : null
-    case 'misconfigured':
-      return `[PLUR] ${host}: ${o.detail ?? 'its address or key has to be changed'}.`
-    case 'timeout':
-      return `[PLUR] ${host}: timed out — team memory skipped this prompt (serving local only).`
-    case 'unreachable':
-      return `[PLUR] ${host}: unreachable — team memory skipped this prompt (serving local only).`
-    case 'auth_expired':
-      return `[PLUR] ${host}: token expired or revoked — sign in at ${host}/auth and re-add via plur_stores_add.`
-    case 'forbidden':
-      return `[PLUR] ${host}: access revoked — ask an admin (Admin → Service accounts), or sign in at ${host}/auth and re-add via plur_stores_add.`
-    case 'rate_limited':
-      return `[PLUR] ${host}: rate limited — team memory cooling down, back shortly.`
-    case 'unsupported':
-    case 'skipped_cooldown':
-    // A one-off local condition (cold start): printing it into every prompt
-    // header would habituate the user to warnings that are not about the server.
-    case 'client_slow':
-      return null
-  }
+  return REMOTE_STATUS_MESSAGES[o.status].hook(o)
 }
 
 /** Human-directed plur_doctor remediation strings (cause + human fix). */
 export function doctorRemoteRemediation(o: RemoteStoreStatusEntry): string | null {
-  const host = o.host
-  if (o.enterprise && (o.status === 'auth_expired' || o.status === 'forbidden')) {
-    return `Remote ${host}: credentials rejected — ${enterpriseRecoveryHint(host)}.`
+  if (isEnterpriseAuthFailure(o)) {
+    return `Remote ${o.host}: credentials rejected — ${enterpriseRecoveryHint(o.host)}.`
   }
-  switch (o.status) {
-    case 'ok':
-      return o.dropped_scopes && o.dropped_scopes.length > 0
-        ? `Remote ${host}: scope(s) ${o.dropped_scopes.join(', ')} not granted to your key — the server silently narrowed your recall. Ask an admin (Admin → Service accounts) to grant them.`
-        : null
-    case 'misconfigured':
-      return `Remote ${host}: ${o.detail ?? 'its address or key has to be changed in config.yaml'}. Queued engrams stay queued until then.`
-    case 'timeout':
-      return `Remote ${host}: live recall timed out — server slow or network path degraded. Check connectivity/VPN; raise PLUR_REMOTE_RECALL_TIMEOUT_MS if the host is genuinely slow.`
-    case 'unreachable':
-      return `Remote ${host}: unreachable — check connectivity/VPN/DNS. Recall serves local results only until it recovers; writes queue in the outbox.`
-    case 'auth_expired':
-      return `Remote ${host}: token expired or revoked — sign in at ${host}/auth and re-add the store via plur_stores_add (see the onboarding doc). Note: \`plur login\` does not work against enterprise servers.`
-    case 'forbidden':
-      return `Remote ${host}: two consecutive 403s — the token's access was revoked. Ask an admin (Admin → Service accounts), or sign in at ${host}/auth and re-add via plur_stores_add.`
-    case 'rate_limited':
-      return `Remote ${host}: server rate limit hit — the client honors Retry-After and cools down automatically. If persistent, ask the operator to raise the per-principal recall limit.`
-    case 'unsupported':
-      return `Remote ${host}: no /api/v1/recall endpoint (older server) — live team recall is parked for ${Math.round(UNSUPPORTED_TTL_MS / 60000)} minutes at a time. Upgrade the enterprise server to enable server-authoritative recall. (An old server also cannot report scope narrowing — absence of a dropped-scopes warning from this host proves nothing.)`
-    case 'skipped_cooldown':
-      return `Remote ${host}: circuit breaker open after ${BREAKER_FAILURE_THRESHOLD} consecutive failures — dialing paused ~${Math.round(BREAKER_COOLDOWN_MS / 60000)} minutes (one trial read after ~${Math.round(BREAKER_HALF_OPEN_AFTER_MS / 1000)} s), then retried automatically. Investigate reachability if this persists.`
-    case 'client_slow':
-      return `Remote ${host}: the last live recall ran out of time while this process was blocked (cold start or a busy machine), before the server had its full budget. Not counted against the server. If it recurs, the client is starting slowly; raise PLUR_REMOTE_RECALL_TIMEOUT_MS or warm the process first.`
-  }
+  return REMOTE_STATUS_MESSAGES[o.status].doctor(o)
 }
 
 /**

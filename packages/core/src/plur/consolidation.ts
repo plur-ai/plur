@@ -180,6 +180,23 @@ export interface ConsolidationMethods {
 
   /** @internal */
   _applyChange(id: string, kind: string, meta: Record<string, unknown>, fn: (tx: ChangeTx & { put(engram: Engram, index?: number): void }) => void | Promise<void>, options?: OwnerConfirmedOption): Promise<ChangeRecord>
+
+  /**
+   * Preview a plan against the cached primary corpus so a no-op skips taking
+   * the store lock, then re-evaluate and stage inside a journalled change
+   * transaction. Shared by plan-apply flows (`applyRescopePlan`, `applyEnrichmentPlan`).
+   */
+  /** @internal */
+  _applyPreviewedChange<T>(
+    kind: string,
+    meta: Record<string, unknown>,
+    plan: {
+      decide: (get: (id: string) => Engram | undefined, all: () => Engram[]) => T
+      hasChanges: (result: T) => boolean
+      stage: (tx: ChangeTx, result: T) => void
+    },
+    options?: OwnerConfirmedOption,
+  ): Promise<{ change: ChangeRecord | null; result: T }>
 }
 
 export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
@@ -196,6 +213,28 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
         return await this._applyChange(id, kind, meta, fn, options)
       },
     }
+  },
+
+  async _applyPreviewedChange<T>(
+    kind: string,
+    meta: Record<string, unknown>,
+    plan: {
+      decide: (get: (id: string) => Engram | undefined, all: () => Engram[]) => T
+      hasChanges: (result: T) => boolean
+      stage: (tx: ChangeTx, result: T) => void
+    },
+    options?: OwnerConfirmedOption,
+  ): Promise<{ change: ChangeRecord | null; result: T }> {
+    const primary = await this._loadCached(this.paths.engrams)
+    const index = new Map(primary.map(e => [e.id, e]))
+    const preview = plan.decide(id => index.get(id), () => primary)
+    if (!plan.hasChanges(preview)) return { change: null, result: preview }
+    let inLock!: T
+    const change = await this.beginChange(kind, meta, options).apply(tx => {
+      inLock = plan.decide(id => tx.get(id), () => tx.all())
+      plan.stage(tx, inLock)
+    })
+    return { change, result: inLock }
   },
 
   async undoChange(changeId: string, options: UndoChangeOptions = {}): Promise<ChangeRecord> {

@@ -83,7 +83,8 @@ import { ReadonlyStoreError, ReadonlyStoreGuard } from './store/readonly-store-g
 import { QueueHoldStore, RemoteOnlyStoreGuard } from './store/remote-only-store-guard.js'
 import { normalizeEndpointUrl, RemoteStore } from './store/remote-store.js'
 import { QueuedYamlStore } from './outbox-store.js'
-import { addRemoval, removalOf, type SentCopy } from './outbox-write.js'
+import { queueRetireRemote, stillQueued, stillQueuedFor } from './outbox-push.js'
+import { type SentCopy } from './outbox-write.js'
 import type {
     LearnContext
 } from './types.js'
@@ -222,7 +223,6 @@ export type { Receipt, ReceiptInput, ReceiptTopEntry } from './receipt.js'
 export { ScopeMetadataSchema, ScopeSensitivitySchema, SENSITIVITY_CATEGORIES, type ScopeMetadata, type ScopeSensitivity, type SensitivityCategory } from './schemas/scope-metadata.js'
 export { decideAutoRoute, rankScopes, SCOPE_MATCH_THRESHOLD, SUGGEST_DISPLAY_MIN_CONFIDENCE, WEIGHT_TAG, type AutoRouteDecision, type DecideAutoRouteOptions, type RankScopesOptions, type ScopeCandidate, type ScopeSignals, type ScopeSource } from './scope-routing.js'
 export { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, operatorScopeProblem, personalStoreEntry, readOperatorScope, STORELESS_SCOPE_FAMILIES } from './scope-target.js'
-export { recallAuto, type AutoSearchResult, type SearchStrategy } from './search-orchestrator.js'
 export { detectPromptInjection, detectSecrets, detectSensitive, scanRecord, sensitivityCategory } from './secrets.js'
 export { admitWrite, changeWarnings, MAX_STATEMENT_BYTES, refusalError, WriteRefusedError } from './write-gate.js'
 export type {
@@ -299,7 +299,6 @@ export { _appendEmbeddingCacheEntries, activeEmbedderDim, allowBackgroundModelLo
 // probe reranker health (plur_doctor) and surface non-engagement on recall.
 // _setCachedReranker/_resetRerankerCache are test seams for exercising
 // failure paths without downloading the real ~300 MB model.
-export { checkRerankerFit, type FitCheckEngram, type FitCheckResult } from './rerankers/fit-check.js'
 export {
     _resetRerankerCache, _setCachedReranker, classifyRerankerFailure, DEFAULT_RERANKER, getReranker, isRerankerOff, modelCacheFolder, RERANKER_NAMES, rerankerStatus, resetRerankerStatus, resolveRerankerName, type RerankerFailureKind, type RerankerName, type RerankerRuntimeStatus
 } from './rerankers/index.js'
@@ -1282,39 +1281,24 @@ export class Plur {
    * instead of overwritten.
    */
   /** @internal */ static _stillQueued(e: Engram | undefined): boolean {
-    return !!e && !!(e as any).structured_data?._outbox && e.status !== 'retired'
+    return stillQueued(e)
   }
 
   /**
-   * Still queued AND still queued for the store a push just went to. An update
-   * or a rescope can retarget `_outbox` to
-   * another store while the POST to the old one is on the wire; the fresh row
-   * then still carries `_outbox`, but for a store that has NOT received it.
-   * Only a row whose entry still names the same url and scope is handed off.
+   * Still queued AND still queued for the store a push just went to.
    */
   /** @internal */ static _stillQueuedFor(
     e: Engram | undefined,
     target: { url: string; scope: string } | undefined,
   ): boolean {
-    if (!target || !Plur._stillQueued(e)) return false
-    const ob = (e as any).structured_data._outbox as { target_url?: string; target_scope?: string }
-    return ob.target_scope === target.scope
-      && !!ob.target_url && normalizeEndpointUrl(ob.target_url) === normalizeEndpointUrl(target.url)
+    return stillQueuedFor(e, target)
   }
 
   /**
-   * Queue-retire: stamp a durable "retire on remote" entry on the
-   * local row — the copy a remote accepted AFTER a forget/rescope cancelled
-   * its delivery. `flushOutbox()` retries it like any other queued write, as a
-   * DELETE of `server_id` on the store at `target_url`/`target_scope`; it never
-   * POSTs, so it cannot resurrect anything. Idempotent: an entry for the same
-   * server id is left as it is. Returns whether the row changed. Mutates `row`.
+   * Stamp a durable `_retireRemote` entry on `row` (idempotent). Mutates `row`.
    */
   /** @internal */ static _queueRetireRemote(row: Engram, sent: SentCopy, now: string): boolean {
-    const sd = { ...(row as { structured_data?: Record<string, unknown> }).structured_data }
-    if (!addRemoval(sd, removalOf(sent), now)) return false
-    ;(row as { structured_data?: unknown }).structured_data = sd
-    return true
+    return queueRetireRemote(row, sent, now)
   }
 
   /**

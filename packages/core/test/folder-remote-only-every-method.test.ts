@@ -134,11 +134,10 @@ describe('every public Plur method in a remote-only folder', () => {
       learn: ['team fact one'], nearDuplicates: ['dentist PERSONALZEBRA'], learnRouted: ['team fact two'],
       deliveryOf: [personalRow], readIdFor: [personalRow], learnAsync: ['team fact three'],
       learnBatch: [[{ statement: 'team batch fact' }]],
-      recall: ['dentist PERSONALZEBRA'], recallAsync: ['dentist PERSONALZEBRA', { llm }], recallSemantic: ['dentist PERSONALZEBRA'],
+      recall: ['dentist PERSONALZEBRA'], recallSemantic: ['dentist PERSONALZEBRA'],
       recallHybrid: ['dentist PERSONALZEBRA'], recallHybridWithMeta: ['dentist PERSONALZEBRA'],
-      rerankerSelfEval: [], rerankerEvalStatus: [], checkRerankerFit: [], embedderStatus: [], resetEmbedder: [],
+      rerankerSelfEval: [], rerankerEvalStatus: [], embedderStatus: [], resetEmbedder: [],
       rerankerStatus: [], resetReranker: [], similaritySearch: ['dentist PERSONALZEBRA'],
-      recallExpanded: ['dentist PERSONALZEBRA', { llm }], recallAutoSearch: ['dentist PERSONALZEBRA'],
       getById: [pid], rowForChange: [pid], forgottenAmong: [[pid]], tensionsForDisplay: [[]], getByIds: [[pid, pinned.id, 'ENG-PMI-2026-10-01-050']], list: [], ready: [],
       remoteHealthStatePath: [], outboxIdMapPath: [], outboxClaimsDir: [], remoteStoreStatus: [], noteRemoteHostReachable: [baseUrl],
       remoteEndpointTokenConflicts: [], inject: ['dentist PERSONALZEBRA'], injectHybrid: ['dentist PERSONALZEBRA'],
@@ -209,7 +208,6 @@ describe('every public Plur method in a remote-only folder', () => {
     // fails the test: an error is not evidence that nothing leaked.
     const EXPECTED_ERRORS: Record<string, RegExp> = {
       rerankerSelfEval: /reranker|PLUR_RERANKER|off/i, // the reranker is off in this fixture
-      checkRerankerFit: /reranker|PLUR_RERANKER|off|embed/i,
       addRemoteStore: /fetch|connect|ECONNREFUSED|reach|token|failed/i, // points at a closed port on purpose
       registerScope: /not|unknown|authori|scope/i, // the stub /me does not grant that scope
       reportFailure: /not found/i, // the personal row it names is invisible here — the point of the test
