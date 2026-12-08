@@ -72,7 +72,7 @@ export const AUTO_CAPTURE_REMOTE_TIMEOUT_MS = 4_000
 /** Floor for a statement's deadline once the run's budget is spent. */
 const AUTO_CAPTURE_SPENT_MS = 1
 
-function fileFor(editor: AutoRateEditor, sessionId: string, kind: 'injected' | 'rated' | 'tries' | 'queue' | 'queue-ws' | 'worker'): string {
+function fileFor(editor: AutoRateEditor, sessionId: string, kind: 'injected' | 'rated' | 'tries' | 'queue' | 'worker'): string {
   return join(DIR, `${editor}-${safeSessionKey(sessionId)}.${kind}`)
 }
 
@@ -179,12 +179,7 @@ export function enqueueTurn(opts: { editor: AutoRateEditor; sessionId: string; r
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
       ...(opts.workspaceScope !== undefined ? { workspaceScope: opts.workspaceScope } : {}),
     } satisfies QueuedTurn) + '\n'
-    // A line carrying workspaceScope goes to its own file: an older worker
-    // still running after an upgrade reads only `.queue` and its
-    // `.queue.<pid>` batches, ignores the field, and would re-decide the scope
-    // from one folder, which can widen it.
-    const kind = opts.workspaceScope !== undefined ? 'queue-ws' : 'queue'
-    appendFileSync(fileFor(opts.editor, opts.sessionId, kind), line, { mode: 0o600 })
+    appendFileSync(fileFor(opts.editor, opts.sessionId, 'queue'), line, { mode: 0o600 })
     return true
   } catch {
     return false
@@ -198,11 +193,8 @@ export function enqueueTurn(opts: { editor: AutoRateEditor; sessionId: string; r
  */
 export function hasLeftoverBatches(editor: AutoRateEditor, sessionId: string): boolean {
   try {
-    const prefixes = (['queue', 'queue-ws'] as const).map(k => `${basename(fileFor(editor, sessionId, k))}.`)
-    // A pending `.queue-ws` counts too: an older worker that held the lock
-    // when it was queued never reads it.
-    if (existsSync(fileFor(editor, sessionId, 'queue-ws'))) return true
-    return readdirSync(DIR).some(f => prefixes.some(p => f.startsWith(p)))
+    const prefix = `${basename(fileFor(editor, sessionId, 'queue'))}.`
+    return readdirSync(DIR).some(f => f.startsWith(prefix))
   } catch {
     return false
   }
@@ -236,8 +228,6 @@ export function spawnWorker(editor: AutoRateEditor, sessionId: string, flags: Gl
 export const WORKER_CEILING_MS = parseInt(process.env.PLUR_AUTO_RATE_WORKER_CEILING_MS ?? '', 10) || 15 * 60_000
 /** A worker lock untouched this long, or owned by a dead pid, is abandoned. A worker touches it each turn. */
 const WORKER_STALE_MS = Math.max(15 * 60_000, WORKER_CEILING_MS)
-/** How long a worker waits for another worker's lock while a `.queue-ws` turn is pending (below the 15 min worker ceiling). */
-const LOCK_WAIT_MS = 14 * 60 * 1000
 
 function pidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false
@@ -245,21 +235,7 @@ function pidAlive(pid: number): boolean {
 }
 
 /** This process's worker-lock token: pid first, so a reader can check liveness. */
-// The `:qws` suffix marks a worker that drains `.queue-ws`; a worker of an
-// older version writes no such suffix. The leading pid is what every
-// version parses to tell a live owner from a dead one.
-const QWS_MARKER = ':qws'
-const WORKER_TOKEN = `${process.pid}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 10)}${QWS_MARKER}`
-
-/** True when the lock at `path` is held by a live worker of an older version (one that never reads `.queue-ws`). */
-function heldByOlderWorker(path: string): boolean {
-  try {
-    const observed = readFileSync(path, 'utf8')
-    return !observed.endsWith(QWS_MARKER) && pidAlive(parseInt(observed, 10))
-  } catch {
-    return false
-  }
-}
+const WORKER_TOKEN = `${process.pid}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 10)}`
 
 /**
  * Is a worker lock with these contents and mtime abandoned? Its owner's pid is
@@ -302,14 +278,11 @@ export async function runWorker(
   editor: AutoRateEditor,
   sessionId: string,
   flags: GlobalFlags,
-  opts: { waitForLockMs?: number } = {},
 ): Promise<AutoRateOutcome> {
   const total: AutoRateOutcome = { rated: [], captured: 0 }
   if (!ensureSessionDir(DIR)) return total
   const lock = fileFor(editor, sessionId, 'worker')
-  // Both queue files: `.queue` (other editors, and lines from older
-  // versions) and `.queue-ws` (lines carrying workspaceScope, see enqueueTurn).
-  const queues = [fileFor(editor, sessionId, 'queue'), fileFor(editor, sessionId, 'queue-ws')]
+  const queue = fileFor(editor, sessionId, 'queue')
   let plur: ReturnType<typeof createPlur> | null = null
   // Batches a killed worker renamed but never finished. Only ever read while
   // holding the lock, and the lock is only taken over from a dead or stale
@@ -319,34 +292,17 @@ export async function runWorker(
   const captureDeadline = Date.now() + AUTO_CAPTURE_REMOTE_TIMEOUT_MS
   const orphans = (): string[] => {
     try {
-      const prefixes = queues.map(q => `${basename(q)}.`)
-      return readdirSync(DIR).filter(f => prefixes.some(p => f.startsWith(p))).map(f => join(DIR, f))
+      const prefix = `${basename(queue)}.`
+      return readdirSync(DIR).filter(f => f.startsWith(prefix)).map(f => join(DIR, f))
     } catch { return [] }
   }
-  const pendingQueue = (): string | undefined => queues.find(q => existsSync(q))
-  // Across an upgrade the lock may belong to an older worker, which drains
-  // `.queue` but never `.queue-ws`. Only then, and only while a `.queue-ws`
-  // turn is pending, wait for the lock (bounded) instead of leaving: if that
-  // was the session's last turn, no later hook would start a worker for it. A
-  // current worker holding the lock drains `.queue-ws` itself, so this one
-  // leaves at once: in normal use every Cursor turn queues there, and waiters
-  // would pile up.
-  const waitUntil = Date.now() + (opts.waitForLockMs ?? LOCK_WAIT_MS)
-  const acquire = async (): Promise<boolean> => {
-    for (;;) {
-      if (acquireWorkerLock(lock)) return true
-      if (!existsSync(queues[1]) || !heldByOlderWorker(lock) || Date.now() >= waitUntil) return false
-      await new Promise(r => setTimeout(r, 250))
-    }
-  }
-  for (let round = 0; round < 10 && (pendingQueue() !== undefined || orphans().length > 0); round++) {
-    if (!(await acquire())) break
+  for (let round = 0; round < 10 && (existsSync(queue) || orphans().length > 0); round++) {
+    if (!acquireWorkerLock(lock)) break
     try {
       for (;;) {
         let batch = orphans()[0]
         if (!batch) {
-          const queue = pendingQueue()
-          if (!queue) break
+          if (!existsSync(queue)) break
           batch = `${queue}.${process.pid}`
           try { renameSync(queue, batch) } catch { break }
         }

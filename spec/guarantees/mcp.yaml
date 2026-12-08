@@ -610,9 +610,6 @@ anchors:
     kind: guarantee
     rule: Reading the outbox summary at session start is best-effort and never fails session start.
     none: no test makes the outbox summary throw
-  packages/mcp/src/tools.ts#partialDrop:
-    kind: note
-    why: Explains why partial drops are recorded whether or not an array parameter is involved.
   packages/mcp/src/tools.ts#projectConfig:
     kind: note
     why: Describes core's project-config discovery (stops at .git, ignores a home .plur.yaml); the rule lives in core.

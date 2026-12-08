@@ -115,12 +115,6 @@ anchors:
       - >-
         packages/cli/test/hook-auto-rate-remote.test.ts::never fetches or rates a remote engram when the server lacks
         the capability
-  packages/cli/src/lib/auto-rate.ts#hasLeftoverBatches:
-    kind: note
-    why: Explains why a pending .queue-ws file counts as leftover work (older workers never read it).
-  packages/cli/src/lib/auto-rate.ts#heldByOlderWorker:
-    kind: note
-    why: Describes what older worker versions do; no rule of this code.
   packages/cli/src/lib/auto-rate.ts#kept:
     kind: note
     why: Explains why ids that cannot be rated are marked done instead of reloaded.
@@ -134,9 +128,6 @@ anchors:
       - >-
         packages/cli/test/hook-cursor-workspace-roots.test.ts::M1: auto-capture, roots alpha + an unscoped on root →
         stored with no scope
-  packages/cli/src/lib/auto-rate.ts#waitUntil:
-    kind: note
-    why: Explains why a worker waits for a lock held by an older version across an upgrade.
   packages/cli/src/lib/codex-binary.ts#parseRelease:
     kind: note
     why: The matched word only describes a parse failure returning null; no rule.

@@ -172,7 +172,7 @@ describe('MCP server (wire protocol)', () => {
     // {summary} alone. Previously the hint was gated on receivedFields.length
     // === 0, so this — the shape that most looks like a server schema bug to
     // the caller — got a bare "Required" and no workaround.
-    it('partial drop of an array param still names the client bug (#297)', async () => {
+    it('partial drop of an array param still hints at JSON-string arrays (#297)', async () => {
       const result = await client.callTool({
         name: 'plur_session_end',
         arguments: { summary: 'Trailing array param was dropped by the client' },
@@ -182,15 +182,12 @@ describe('MCP server (wire protocol)', () => {
       // The scalar field survived, so this is NOT the empty-payload path.
       expect(parsed.received_fields).toEqual(['summary'])
       expect(parsed.error).not.toContain('arguments object was empty')
-      // ...but the caller must still be told what happened and how to retry.
-      expect(parsed.error).toContain('Known client-side bug')
       expect(parsed.error).toContain('engram_suggestions')
-      expect(parsed.error).toMatch(/JSON string|comma-separated/)
-      // Size is the trigger; say so, or the caller retries an identical payload.
-      expect(parsed.error).toMatch(/size-sensitive|shorter payload/)
+      expect(parsed.error).toMatch(/JSON string/)
+      expect(parsed.error).toMatch(/send the call again/i)
     })
 
-    it('a missing NON-array required field does not mention #297', async () => {
+    it('a missing NON-array required field does not include the array hint', async () => {
       // plur_session_end also requires `summary`. Omitting only that is an
       // ordinary caller error — the array hint would be misleading noise.
       const result = await client.callTool({
@@ -200,7 +197,7 @@ describe('MCP server (wire protocol)', () => {
       expect(result.isError).toBe(true)
       const parsed = JSON.parse((result.content as any)[0].text)
       expect(parsed.error).toContain('summary')
-      expect(parsed.error).not.toContain('Known client-side bug')
+      expect(parsed.error).not.toMatch(/JSON string/)
     })
 
     // engram_suggestions has union items (anyOf: [string, object], #231): each
@@ -244,24 +241,22 @@ describe('MCP server (wire protocol)', () => {
     // EVERY tool; the array-coercion fallback is appended only where the tool
     // actually has array params. The dedicated #772 suite below pins the full
     // contract; these two pin the #297-era split's replacement.
-    it('empty arguments points at #772 with retry-identical guidance, not the array workaround', async () => {
+    it('empty arguments gives a short resend hint, not the fix-field hint', async () => {
       const result = await client.callTool({ name: 'plur_learn', arguments: {} })
       expect(result.isError).toBe(true)
       const parsed = JSON.parse((result.content as any)[0].text)
       expect(parsed.error).toContain('arguments object was empty')
-      expect(parsed.error).toContain('Known intermittent client-side issue')
-      expect(parsed.error).toMatch(/IDENTICAL call/i)
-      // The payload was never evaluated — the agent must NOT be told to fix it.
-      expect(parsed.error).not.toContain('Fix the field(s) named above')
+      expect(parsed.error).toMatch(/Send the call again/i)
+      expect(parsed.error).not.toContain('Fix the field(s)')
     })
 
-    it('empty arguments on a tool WITHOUT array params gets #772 but no array-coercion noise', async () => {
+    it('empty arguments on a tool WITHOUT array params has no array-coercion noise', async () => {
       // plur_recall has no array-typed params — the coercion fallback would be noise.
       const result = await client.callTool({ name: 'plur_recall', arguments: {} })
       expect(result.isError).toBe(true)
       const parsed = JSON.parse((result.content as any)[0].text)
       expect(parsed.error).toContain('arguments object was empty')
-      expect(parsed.error).toContain('Known intermittent client-side issue')
+      expect(parsed.error).toMatch(/Send the call again/i)
       expect(parsed.error).not.toMatch(/JSON string|comma-separated/)
     })
   })
@@ -282,11 +277,8 @@ describe('MCP server (wire protocol)', () => {
       expect(parsed.received_fields).toEqual([])
       expect(parsed.missing_fields).toEqual(['statement'])
       expect(parsed.drop).toBe('whole_payload')
-      // The guidance an agent needs to recover: retry the SAME payload, alone
-      // in the message — batching parallel tool calls is the observed trigger.
-      expect(parsed.error).toContain('Known intermittent client-side issue')
-      expect(parsed.error).toMatch(/IDENTICAL call/i)
-      expect(parsed.error).toMatch(/ONLY tool call/i)
+      expect(parsed.error).toMatch(/Send the call again/i)
+      expect(parsed.error).toMatch(/only tool call/i)
       // Nothing may be stored on this path.
       const status = await plurInstance.status()
       expect(status.engram_count).toBe(0)

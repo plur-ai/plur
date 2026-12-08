@@ -95,6 +95,11 @@ Checked against integration/0.25.0 (2026-12-06): §7 updated, §1–§6 and §8 
 * §8: needs_action now also covers other 4xx answers and five failures in a row on one write, and
   such a write backs off. Both feed the same `skip` input of `flushEntry`.
 * A queued row stored private is held before the route is chosen, as in §8b (`PrivateEgress.lean`).
+
+Checked against refactor/0.25.1 Step 1 (2026-12-08): still holds. `outbox-health.ts` dropped legacy
+error-text status/refusal parsing (`REFUSAL_TEXT` and `statusFromErrorText` body) so entries with
+no recorded `last_status`/`last_failure` stay `retrying` until the next attempt records a status.
+No modelled branch or theorem changed.
 -/
 
 namespace PlurSpec.Outbox

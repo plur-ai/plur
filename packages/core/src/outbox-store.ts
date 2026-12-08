@@ -221,26 +221,6 @@ function cancelsDelivery(inStore: Engram, queued: Engram): boolean {
   return inStore.status === 'retired' || inStore.scope !== queued.scope || (staysHere(inStore) !== null && staysHere(queued) === null)
 }
 
-/**
- * The queued rows among the stored ones, each before the first row saved after
- * it: where they were while both lived in one file. Duplicate and recurrence
- * checks take the first match, so the order decides which memory is credited.
- */
-function inSavedOrder(stored: Engram[], waiting: Engram[]): Engram[] {
-  if (waiting.length === 0) return stored
-  const out: Engram[] = []
-  let left = waiting
-  for (const row of stored) {
-    const at = savedAt(row)
-    if (at !== undefined && left.length > 0) {
-      const earlier = left.filter(q => (savedAt(q) ?? at) < at)
-      if (earlier.length > 0) { out.push(...earlier); left = left.filter(q => !earlier.includes(q)) }
-    }
-    out.push(row)
-  }
-  return [...out, ...left]
-}
-
 interface Composed {
   rows: Engram[]
   queue: QueueFile
@@ -323,12 +303,10 @@ function compose(engramsPath: string): Composed {
   }
 
   const renamed = new Map(out.renames.map(r => [r.from, r.to]))
-  const waiting: Engram[] = []
   for (const { entry, row } of queued.values()) {
-    waiting.push(withMarkers({ ...row, id: renamed.get(entry.id) ?? entry.id }, { _outbox: markerFor(entry) }))
+    out.rows.push(withMarkers({ ...row, id: renamed.get(entry.id) ?? entry.id }, { _outbox: markerFor(entry) }))
     out.shown.add(`push:${entry.id}`)
   }
-  out.rows = inSavedOrder(out.rows, waiting)
   const retires = queue.entries.filter(e => e?.op === 'retire' && typeof e.id === 'string')
   if (retires.length > 0) {
     const at = new Map(out.rows.map((r, i) => [r.id, i]))

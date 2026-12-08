@@ -41,6 +41,10 @@ list, and a request that lands after its sender gave up or died and the look-up 
 outside it. So are a move, and a retirement by update, in a store that is not PLUR's own file
 store. A move to a team scope is in it too: its key is on record before the request
 (`move-record.ts`), and a withdrawal of a memory still in the store turns the record into a removal.
+
+Checked against refactor/0.25.1 Step 1 (2026-12-08): still holds. `outbox-store.ts` dropped
+`inSavedOrder` date-interleaving in `compose()` and appends queued rows after stored rows; the move,
+delivery, withdrawal and progress invariants do not depend on row ordering.
 -/
 
 namespace PlurSpec.OutboxQueue

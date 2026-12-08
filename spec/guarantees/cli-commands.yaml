@@ -304,8 +304,7 @@ anchors:
         packages/cli/test/formal-hook-counters-auto-rate.test.ts::when the worker cannot start, the turn is rated inline
         without waiting on a lock
       - >-
-        packages/cli/test/formal-hook-counters-auto-rate.test.ts::leaves at once even while a live older worker holds
-        the lock and a .queue-ws turn is pending
+        packages/cli/test/formal-hook-counters-auto-rate.test.ts::leaves at once while another live worker holds the lock
   packages/cli/src/commands/hook-codex-guard.ts#MAX_BLOCKS_BEFORE_FALLBACK:
     kind: guarantee
     rule: >-

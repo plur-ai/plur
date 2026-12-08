@@ -615,9 +615,6 @@ anchors:
       - >-
         packages/core/test/outbox-needs-action.test.ts::an explicit flush (force) retries it; only retry bookkeeping
         changes
-  packages/core/src/outbox-health.ts#REFUSAL_TEXT:
-    kind: note
-    why: Describes the text a server sends when it refuses a write; an assumption about the server.
   packages/core/src/outbox-order.ts#orderBySupersedes:
     kind: guarantee
     rule: >-

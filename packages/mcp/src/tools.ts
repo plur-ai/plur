@@ -453,34 +453,6 @@ function jsonSchemaPropToZod(prop: any): z.ZodTypeAny {
   return z.unknown()
 }
 
-/** The value-type names zod 3 used in "Expected X, received Y". */
-function receivedTypeName(value: unknown): string {
-  if (value === null) return 'null'
-  if (Array.isArray(value)) return 'array'
-  if (value instanceof Date) return 'date'
-  if (typeof value === 'number') return Number.isNaN(value) ? 'nan' : 'number'
-  return typeof value
-}
-
-/**
- * Tool-argument messages worded as zod 3 worded them, so the
- * `Invalid arguments: <path>: <message>` line clients and agents read (and
- * tests and logs match on) stays stable across zod versions. Covers the
- * issue kinds jsonSchemaPropToZod can produce; anything else falls through to
- * zod's own message.
- */
-const toolArgMessage = (issue: { code?: string; input?: unknown; expected?: unknown; values?: unknown[] }): string | undefined => {
-  if (issue.code === 'invalid_type') {
-    return issue.input === undefined ? 'Required' : `Expected ${String(issue.expected)}, received ${receivedTypeName(issue.input)}`
-  }
-  if (issue.code === 'invalid_value' && Array.isArray(issue.values)) {
-    const quote = (v: unknown) => (typeof v === 'string' ? `'${v}'` : String(v))
-    return `Invalid enum value. Expected ${issue.values.map(quote).join(' | ')}, received ${quote(issue.input)}`
-  }
-  if (issue.code === 'invalid_union') return 'Invalid input'
-  return undefined
-}
-
 /**
  * Validate raw tool-call arguments against a ToolDefinition's inputSchema.
  * Shared by the top-level CallToolRequestSchema handler (server.ts) and the
@@ -519,81 +491,32 @@ export function validateToolArgs(
     shape[key] = schema.required?.includes(key) ? field : field.optional()
   }
   // reportInput keeps each issue's input, which the missing-field check reads.
-  const parsed = z.object(shape).passthrough().safeParse(rawArgs, { error: toolArgMessage, reportInput: true })
+  const parsed = z.object(shape).passthrough().safeParse(rawArgs, { reportInput: true })
   if (!parsed.success) {
     const receivedFields = Object.keys(rawArgs)
     const details = parsed.error.issues.map(i => `${i.path.join('.') || 'root'}: ${i.message}`).join(', ')
-    const hasArrayParam = Object.values((schema.properties ?? {}) as Record<string, any>)
-      .some((p: any) => p?.type === 'array')
-
-    // Field NAMES the schema expected but that did not arrive at all.
     const missingFields = parsed.error.issues
       .filter((i) => i.code === 'invalid_type' && i.input === undefined)
       .map((i) => String(i.path[0] ?? ''))
       .filter((k: string) => k.length > 0)
-
-    // Two drop shapes. A PARTIAL drop discards trailing fields and correlates with arrays, so it keeps the array hint.
-    // A WHOLE-payload drop is not array-specific (it correlates with batched tool_use blocks) and is transient, so
-    // the guidance is "retry the identical payload alone in the message", not "reshape your arrays".
     const missingArrayParams = missingFields
       .filter((k: string) => (schema.properties as any)?.[k]?.type === 'array')
-
     const wholePayloadDrop = receivedFields.length === 0
-    // Any partial arrival is recorded, not only one missing an array param.
-    //
-    // Gating on `missingArrayParams.length > 0` would make every logged partial
-    // drop involve an array by construction, so the log could never test the
-    // array hypothesis. A scalar-only miss is usually an ordinary caller error
-    // rather than a client drop, so the two populations are separated by
-    // `missingArrayParams` on the record instead of by excluding one of them.
     const partialDrop = !wholePayloadDrop && missingFields.length > 0
-    // What gets RECORDED and what gets EXPLAINED are different questions.
-    // The array hint tells a caller to reshape array params, which is wrong
-    // advice for a scalar-only miss — that caller simply omitted a field. So
-    // the hint stays keyed on an array actually being missing, while the log
-    // records both populations.
-    const arrayShapedDrop = partialDrop && missingArrayParams.length > 0
-
-    let dropHint = ''
-    if (wholePayloadDrop) {
-      dropHint = ' Known intermittent client-side issue: some MCP ' +
-        'clients transiently drop the ENTIRE arguments payload — most often when several tool calls ' +
-        'are batched into a single message. Nothing was stored or evaluated. Retry the IDENTICAL ' +
-        'call with the full payload, as the ONLY tool call in that message — identical retries ' +
-        'typically succeed. If two identical retries fail the same way, the arguments really are ' +
-        'absent from your call — re-issue it with the intended fields.' +
-        (hasArrayParam
-          ? ' If retries keep failing specifically on array parameters, pass them as a JSON string ' +
-            '(e.g. tags: "[\\"a\\",\\"b\\"]") or a comma-separated string (tags: "a, b") — the server ' +
-            'coerces both back into arrays. (A list of free-text statements such as engram_suggestions ' +
-            'is not comma-split: send it as a JSON string; a bare string is one item.)'
-          : '')
-    } else if (arrayShapedDrop) {
-      dropHint = ' Known client-side bug: some MCP clients drop ' +
-        `array-typed parameters from a large arguments payload while keeping the earlier fields ` +
-        `(here: ${missingArrayParams.join(', ')}). This is size-sensitive — the same call often ` +
-        `succeeds with a shorter payload, so shrink the other fields (e.g. a briefer summary) as well. ` +
-        'Retry passing array parameters as a JSON string ' +
-        '(e.g. tags: "[\\"a\\",\\"b\\"]") or a comma-separated string (tags: "a, b") — the server coerces ' +
-        'both back into arrays. (A list of free-text statements such as engram_suggestions is not ' +
-        'comma-split: send it as a JSON string; a bare string is one item.)'
-    }
 
     const receivedNote = receivedFields.length > 0
       ? `Received fields: [${receivedFields.join(', ')}].`
       : 'Received no fields (the arguments object was empty).'
-    const disposition = wholePayloadDrop
-      ? 'The request reached the server but its arguments did not — do not abandon the call, and do ' +
-        'not rewrite the payload: it was never evaluated. Retry the IDENTICAL call; it usually ' +
-        'succeeds. If you issued several tool calls in one message, send them one per message — ' +
-        'batching is the strongest correlate of this drop.'
-      : 'The call reached the server — this is a malformed-arguments error, not a transport failure. ' +
-        'Fix the field(s) named above and retry; do not abandon the call.'
+    const hint = wholePayloadDrop
+      ? 'Send the call again with its full arguments (as the only tool call in the message).'
+      : partialDrop && missingArrayParams.length > 0
+        ? 'Fix the field(s) above and send the call again (not a transport failure; array parameters may also be passed as a JSON string).'
+        : 'Fix the field(s) above and send the call again (not a transport failure).'
     return {
       ok: false,
       missingArrayParams,
       errorPayload: {
-        error: `Invalid arguments: ${details}. ${receivedNote} ${disposition}${dropHint}`,
+        error: `Invalid arguments: ${details}. ${receivedNote} ${hint}`,
         success: false,
         received_fields: receivedFields,
         missing_fields: missingFields,

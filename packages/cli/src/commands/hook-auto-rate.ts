@@ -138,7 +138,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     if (!spawnWorker(editor, turn.sessionId, flags)) {
       // Inline, inside the editor's hook budget: never wait for another
       // worker's lock here (that worker, or the next turn's, drains it).
-      await runWorker(editor, turn.sessionId, flags, { waitForLockMs: 0 })
+      await runWorker(editor, turn.sessionId, flags)
     }
   })
 }
