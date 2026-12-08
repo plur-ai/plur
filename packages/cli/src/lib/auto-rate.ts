@@ -1,5 +1,5 @@
 import {
-  appendFileSync, readFileSync, openSync, fstatSync, readSync, closeSync, existsSync,
+  appendFileSync, readFileSync, openSync, closeSync, existsSync,
   renameSync, unlinkSync, readdirSync, writeSync, fsyncSync, utimesSync,
 } from 'fs'
 import { createHash } from 'crypto'
@@ -19,7 +19,9 @@ import {
   type RatedEngram,
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
-import { ensureSessionDir, sessionDirSafeToSweep, cleanupStaleSessionFiles } from './codex-hook-io.js'
+import { ensureSessionDir, sessionDirSafeToSweep, pidAlive } from './hook-runtime.js'
+import { cleanupStaleSessionFiles } from './codex-hook-io.js'
+import { readRegularSlice } from './hook-query.js'
 
 /**
  * Automatic rating of injected engrams at the end of a turn, shared by every editor (`plur hook-auto-rate`).
@@ -228,11 +230,6 @@ export function spawnWorker(editor: AutoRateEditor, sessionId: string, flags: Gl
 export const WORKER_CEILING_MS = parseInt(process.env.PLUR_AUTO_RATE_WORKER_CEILING_MS ?? '', 10) || 15 * 60_000
 /** A worker lock untouched this long, or owned by a dead pid, is abandoned. A worker touches it each turn. */
 const WORKER_STALE_MS = Math.max(15 * 60_000, WORKER_CEILING_MS)
-
-function pidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try { process.kill(pid, 0); return true } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM' }
-}
 
 /** This process's worker-lock token: pid first, so a reader can check liveness. */
 const WORKER_TOKEN = `${process.pid}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 10)}`
@@ -494,24 +491,11 @@ function sweep(): void {
  */
 export function agyReplySinceLastUser(transcriptPath: string): string {
   const CAP = 4 * 1024 * 1024
-  let raw = ''
-  try {
-    if (!transcriptPath || !existsSync(transcriptPath)) return ''
-    const fd = openSync(transcriptPath, 'r')
-    try {
-      const size = fstatSync(fd).size
-      const len = Math.min(size, CAP)
-      const buf = Buffer.alloc(len)
-      const n = readSync(fd, buf, 0, len, size - len)
-      raw = buf.subarray(0, n).toString('utf8')
-    } finally {
-      closeSync(fd)
-    }
-  } catch {
-    return ''
-  }
+  if (!transcriptPath) return ''
+  const slice = readRegularSlice(transcriptPath, CAP, true)
+  if (!slice || !slice.text) return ''
   let parts: string[] = []
-  for (const line of raw.split('\n')) {
+  for (const line of slice.text.split('\n')) {
     if (!line.trim()) continue
     try {
       const d = JSON.parse(line) as { type?: string; source?: string; content?: unknown }

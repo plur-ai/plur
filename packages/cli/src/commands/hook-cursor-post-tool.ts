@@ -2,7 +2,6 @@ import { statSync } from 'fs'
 import { type GlobalFlags } from '../plur.js'
 import { cursorHookFolder } from '../lib/folder-gate.js'
 import {
-  readStdinJson,
   cursorConversationId,
   isPlurSessionStartTool,
   lastReminderPath,
@@ -12,16 +11,13 @@ import {
   writeContextRule,
 } from '../lib/cursor-hook-io.js'
 import { cursorReminderRulePath } from '../mcp-config.js'
+import { runPostToolNudge } from '../lib/hook-guard.js'
 
 /**
- * plur hook-cursor-post-tool — Cursor `postToolUse` hook (fires reliably, even
- * in background agents). On plur_session_start (via isPlurSessionStartTool())
- * it marks the sentinel; otherwise it reminds about plur_learn every 10 minutes.
- * Cursor drops `additional_context`, so the PRIMARY channel is
- * `.cursor/rules/plur-reminder.mdc` via `writeContextRule()` — never the
- * session-context file (see `cursorReminderRulePath()`).
- * Input: JSON on stdin — { tool_name, tool_input, tool_output, conversation_id | session_id }
- * Output: JSON on stdout — { additional_context } or nothing (secondary channel)
+ * plur hook-cursor-post-tool — Cursor `postToolUse` hook.
+ * On plur_session_start it marks the sentinel; otherwise it reminds about
+ * plur_learn every 10 minutes via `.cursor/rules/plur-reminder.mdc` (never
+ * overwriting the session-context rule file) and `{ additional_context }`.
  */
 
 const REMINDER_INTERVAL_MS = 10 * 60 * 1000
@@ -41,25 +37,20 @@ function isReminderDue(conversationId: string): boolean {
 }
 
 export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
-  const input = readStdinJson()
-  // Silent unless the folder map says on.
-  const folder = cursorHookFolder(input, flags)
-  if (folder.policy.mode !== 'on' || !folder.dir) return
-  const dir = folder.dir
-  const conversationId = cursorConversationId(input)
-  if (!conversationId) return
-
-  const toolName = String(input.tool_name ?? '')
-
-  if (isPlurSessionStartTool(toolName)) {
-    markSessionStarted(conversationId)
-    return
-  }
-
-  if (!isSessionStarted(conversationId)) return // session not started — nothing to remind about yet
-  if (!isReminderDue(conversationId)) return
-
-  touchReminder(conversationId)
-  writeContextRule(REMINDER_TEXT, cursorReminderRulePath(dir))
-  process.stdout.write(JSON.stringify({ additional_context: REMINDER_TEXT }))
+  await runPostToolNudge({
+    resolveContext: (input, f) => {
+      const folder = cursorHookFolder(input, f)
+      return folder.policy.mode === 'on' && folder.dir ? folder.dir : null
+    },
+    sessionId: cursorConversationId,
+    isSessionStartTool: isPlurSessionStartTool,
+    markStarted: markSessionStarted,
+    isStarted: isSessionStarted,
+    isNudgeDue: isReminderDue,
+    emitNudge: (sid, dir) => {
+      touchReminder(sid)
+      writeContextRule(REMINDER_TEXT, cursorReminderRulePath(dir))
+      process.stdout.write(JSON.stringify({ additional_context: REMINDER_TEXT }))
+    },
+  }, flags)
 }

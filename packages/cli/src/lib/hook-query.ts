@@ -71,11 +71,17 @@ function openRegularFile(path: string): number | null {
 }
 
 /**
- * Read at most `max` bytes of a regular file — its head, or its tail when
- * `tail` — and whether the slice is shorter than the file. Null on any
- * failure; never throws.
+ * Read at most `max` bytes of a regular file as a Buffer — its head, or its
+ * tail when `tail` — along with the starting byte offset `base` and whether
+ * the slice is shorter than the file (`cut`). Uses `openRegularFile`
+ * (`O_NONBLOCK` + `fstat` regular-file check) so a FIFO or device can never
+ * block the hook. Null on any failure; never throws.
  */
-export function readRegularSlice(path: string, max: number, tail = false): { text: string; cut: boolean } | null {
+export function readRegularBufferSlice(
+  path: string,
+  max: number,
+  tail = false,
+): { buf: Buffer; base: number; cut: boolean } | null {
   let fd: number | null = null
   try {
     fd = openRegularFile(path)
@@ -83,14 +89,26 @@ export function readRegularSlice(path: string, max: number, tail = false): { tex
     const st = fstatSync(fd)
     if (!st.isFile()) return null
     const len = Math.min(max, st.size)
+    const base = tail ? st.size - len : 0
     const buf = Buffer.alloc(len)
-    const n = readSync(fd, buf, 0, len, tail ? st.size - len : 0)
-    return { text: buf.subarray(0, n).toString('utf8'), cut: len < st.size }
+    const n = readSync(fd, buf, 0, len, base)
+    return { buf: buf.subarray(0, n), base, cut: len < st.size }
   } catch {
     return null
   } finally {
     if (fd !== null) try { closeSync(fd) } catch { /* ignore */ }
   }
+}
+
+/**
+ * Read at most `max` bytes of a regular file — its head, or its tail when
+ * `tail` — and whether the slice is shorter than the file. Null on any
+ * failure; never throws.
+ */
+export function readRegularSlice(path: string, max: number, tail = false): { text: string; cut: boolean } | null {
+  const slice = readRegularBufferSlice(path, max, tail)
+  if (!slice) return null
+  return { text: slice.buf.toString('utf8'), cut: slice.cut }
 }
 
 /**

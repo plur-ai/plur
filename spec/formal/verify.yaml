@@ -112,6 +112,7 @@ models:
   - model: PlurSpec/LegacyProjectCleanup.lean
     covers:
       - packages/cli/src/lib/legacy-plur-yaml.ts
+      - packages/cli/src/lib/hook-recall.ts
       - packages/cli/src/commands/hook-inject.ts
       - packages/cli/src/commands/hook-codex-session-start.ts
       - packages/cli/src/commands/hook-cursor-session-start.ts
@@ -172,7 +173,18 @@ models:
       - packages/core/src/plur/types.ts
       - packages/core/src/store/remote-store.ts
       - packages/cli/src/commands/doctor.ts
+      - packages/cli/src/commands/doctor/types.ts
+      - packages/cli/src/commands/doctor/checks-install.ts
+      - packages/cli/src/commands/doctor/checks-store.ts
+      - packages/cli/src/commands/doctor/probes.ts
+      - packages/cli/src/commands/doctor/format.ts
+      - packages/cli/src/commands/doctor/report.ts
       - packages/cli/src/commands/init.ts
+      - packages/cli/src/commands/init/templates.ts
+      - packages/cli/src/commands/init/shims.ts
+      - packages/cli/src/commands/init/harnesses.ts
+      - packages/cli/src/commands/init/prompts.ts
+      - packages/cli/src/commands/init/run.ts
       - packages/cli/src/lib/hook-runs.ts
       - packages/mcp/src/tools.ts
       - packages/gateway/src/claude-hooks.ts
@@ -237,10 +249,23 @@ models:
       - packages/cli/src/commands/learn.ts
       - packages/cli/src/commands/scopes.ts
       - packages/cli/src/commands/doctor.ts
+      - packages/cli/src/commands/doctor/types.ts
+      - packages/cli/src/commands/doctor/checks-install.ts
+      - packages/cli/src/commands/doctor/checks-store.ts
+      - packages/cli/src/commands/doctor/probes.ts
+      - packages/cli/src/commands/doctor/format.ts
+      - packages/cli/src/commands/doctor/report.ts
       - packages/cli/src/plur.ts
       - packages/dsh/src/workspace-scope.ts
       - packages/mcp/src/tools.ts
       - packages/cli/src/commands/init.ts
+      - packages/cli/src/commands/init/templates.ts
+      - packages/cli/src/commands/init/shims.ts
+      - packages/cli/src/commands/init/harnesses.ts
+      - packages/cli/src/commands/init/prompts.ts
+      - packages/cli/src/commands/init/run.ts
+      - packages/cli/src/lib/hook-recall.ts
+      - packages/cli/src/lib/hook-guard.ts
       - packages/cli/src/commands/feedback.ts
       - packages/cli/src/commands/forget.ts
       - packages/cli/src/commands/init-remote.ts
@@ -320,12 +345,26 @@ models:
       - packages/cli/src/lib/codex-hook-io.ts
       - packages/cli/src/lib/cursor-hook-io.ts
       - packages/cli/src/lib/agy-hook-io.ts
+      - packages/cli/src/lib/hook-runtime.ts
+      - packages/cli/src/lib/hook-session-store.ts
+      - packages/cli/src/lib/hook-guard.ts
+      - packages/cli/src/lib/hook-lock.ts
+      - packages/cli/src/lib/deferred-wrapup.ts
+      - packages/cli/src/lib/embedding-warmup.ts
+      - packages/cli/src/lib/hook-event-plan.ts
+      - packages/cli/src/lib/hook-remote-log.ts
       - packages/cli/src/commands/hook-inject.ts
       - packages/cli/src/commands/hook-learn-check.ts
       - packages/cli/src/commands/hook-session-end.ts
       - packages/cli/src/commands/hook-session-guard.ts
       - packages/cli/src/commands/hook-agy-pre-invocation.ts
       - packages/cli/src/commands/doctor.ts
+      - packages/cli/src/commands/doctor/types.ts
+      - packages/cli/src/commands/doctor/checks-install.ts
+      - packages/cli/src/commands/doctor/checks-store.ts
+      - packages/cli/src/commands/doctor/probes.ts
+      - packages/cli/src/commands/doctor/format.ts
+      - packages/cli/src/commands/doctor/report.ts
       - packages/core/src/deadline.ts
       - packages/cli/src/lib/session-task.ts
       - packages/cli/src/lib/store-lock-exit.ts
@@ -452,6 +491,7 @@ models:
     covers:
       - packages/cli/src/lib/hook-runs.ts
       - packages/cli/src/lib/server-session.ts
+      - packages/cli/src/lib/hook-recall.ts
       - packages/cli/src/commands/hook-inject.ts
       - packages/cli/src/commands/hook-codex-session-start.ts
       - packages/cli/src/commands/hook-cursor-session-start.ts
@@ -542,6 +582,9 @@ models:
       - packages/cli/src/lib/codex-hook-io.ts
       - packages/cli/src/lib/cursor-hook-io.ts
       - packages/cli/src/lib/agy-hook-io.ts
+      - packages/cli/src/lib/hook-runtime.ts
+      - packages/cli/src/lib/hook-session-store.ts
+      - packages/cli/src/lib/hook-guard.ts
       - packages/cli/src/lib/auto-rate.ts
       - packages/cli/src/commands/hook-auto-rate.ts
       - packages/cli/src/commands/hook-learn-check.ts

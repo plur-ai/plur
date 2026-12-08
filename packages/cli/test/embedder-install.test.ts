@@ -127,6 +127,6 @@ describe('installEmbedder', () => {
   it('only plur init can start it: no hook, no other command, no server', () => {
     const src = join(__dirname, '..', 'src')
     const users = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.ts') && /embedder-install/.test(readFileSync(join(src, f), 'utf8')))
-    expect(users).toEqual([join('commands', 'init.ts')])
+    expect(users).toEqual([join('commands', 'init', 'run.ts')])
   })
 })

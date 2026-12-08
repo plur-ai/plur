@@ -1,10 +1,9 @@
-import { mkdirSync, writeFileSync, existsSync, statSync, lstatSync, readFileSync, readdirSync, unlinkSync } from 'fs'
+import { mkdirSync, writeFileSync, existsSync, lstatSync, readFileSync, unlinkSync } from 'fs'
 import { join, dirname } from 'path'
-import { tmpdir } from 'os'
 import { cursorContextRulePath, cursorReminderRulePath, cursorRulesIgnorePath } from '../mcp-config.js'
-import { safeSessionKey, sweepSessionFiles } from '@plur-ai/core'
 import { unsafeComponentUnder } from './no-follow-write.js'
-import { ensureSessionDir, sessionDirTrusted, ticketCounter, writeFileNoFollow } from './codex-hook-io.js'
+import { writeFileNoFollow } from './hook-runtime.js'
+import { createHookSessionStore } from './hook-session-store.js'
 
 /**
  * Shared stdin-reading and sentinel-path helpers for the four hook-cursor-* commands.
@@ -18,6 +17,8 @@ import { ensureSessionDir, sessionDirTrusted, ticketCounter, writeFileNoFollow }
 
 export { readHookPayload as readStdinJson } from './stdin.js'
 
+const cursorStore = createHookSessionStore('plur-cursor-sessions')
+
 /**
  * Cursor's hook payload envelope is not fully pinned down (the hooks API is
  * beta): some docs show `conversation_id` as the per-chat identifier, others
@@ -26,8 +27,6 @@ export { readHookPayload as readStdinJson } from './stdin.js'
 export function cursorConversationId(input: Record<string, unknown>): string {
   const id = String(input.conversation_id ?? input.session_id ?? '')
   if (!id) {
-    // With neither field present, every hook no-ops for the rest of its run.
-    // All four hooks resolve the id here, so one stderr line covers them all.
     process.stderr.write(
       '[plur] cursor hook: no conversation_id or session_id in hook payload — ' +
       'skipping (memory injection/enforcement inactive for this event). If this ' +
@@ -39,96 +38,67 @@ export function cursorConversationId(input: Record<string, unknown>): string {
 
 /**
  * Is this tool call `plur_session_start`? Shared by hook-cursor-guard.ts and
- * hook-cursor-post-tool.ts: two copies could drift and leave the guard and
- * the sentinel-writer disagreeing about whether a session started.
+ * hook-cursor-post-tool.ts.
  */
 export function isPlurSessionStartTool(toolName: string): boolean {
   return toolName === 'plur_session_start' || toolName.endsWith('__plur_session_start')
 }
 
-function cursorDir(): string {
-  return join(tmpdir(), 'plur-cursor-sessions')
-}
-
 /**
  * Is a sentinel for this conversation present in a directory we can trust?
- * A plain `existsSync(sentinelPath(id))` would let a sentinel planted behind
- * a symlinked or foreign `plur-cursor-sessions` switch the guard off and arm
- * the reminder writer.
  */
 export function isSessionStarted(conversationId: string): boolean {
-  const dir = sessionsDir()
-  return sessionDirTrusted(dir) && existsSync(join(dir, `${safeSessionKey(conversationId)}.marker`))
+  sessionsDir()
+  return cursorStore.isStarted(conversationId)
 }
 
 /** Reset the reminder timer — only in a vetted directory, never throws. */
 export function touchReminder(conversationId: string): void {
-  if (!ensureSessionDir(cursorDir())) return
+  if (!cursorStore.ensureDir()) return
   try { writeFileSync(lastReminderPath(conversationId), String(Date.now()), { mode: 0o600 }) } catch { /* fail open */ }
 }
 
 export function sessionsDir(): string {
-  const dir = cursorDir()
-  // ensureSessionDir (shared with the Codex/agy families) creates
-  // 0700 and vets symlink/ownership/mode; on refusal we still return the
-  // path — writers fail open individually — but never prune, because
-  // sweeping an untrusted directory is the deletion primitive the vetting
-  // exists to close.
-  if (ensureSessionDir(dir)) sweepSessionFiles(dir)
-  return dir
+  // ensureDir creates 0700 and vets symlink/ownership/mode; on refusal we still
+  // return the path — writers fail open individually — and never prune.
+  if (cursorStore.ensureDir()) cursorStore.sweep()
+  return cursorStore.dir()
 }
 
 export function sentinelPath(conversationId: string): string {
-  return join(sessionsDir(), `${safeSessionKey(conversationId)}.marker`)
+  sessionsDir()
+  return cursorStore.sentinelPath(conversationId)
 }
 
 export function lastReminderPath(conversationId: string): string {
-  return join(sessionsDir(), `${safeSessionKey(conversationId)}.reminded`)
+  sessionsDir()
+  return cursorStore.counterPath(conversationId, 'reminded')
 }
 
 export function stopCountPath(conversationId: string): string {
-  return join(sessionsDir(), `${safeSessionKey(conversationId)}.stopcount`)
+  sessionsDir()
+  return cursorStore.counterPath(conversationId, 'stopcount')
 }
 
 /**
- * Shared counter for hook-cursor-guard.ts (block count) and
- * hook-cursor-stop.ts (stop count). Each hook invocation is its own process;
- * ticketCounter hands every caller a distinct value, so racing events never
- * share a count or lose an increment.
+ * Shared counter for hook-cursor-guard.ts (block count) and hook-cursor-stop.ts
+ * (stop count). Written only in a vetted folder (never creates one); returns
+ * MAX_SAFE_INTEGER when untrusted or unwritable so callers fail open.
  */
 export function incrementCounter(path: string): number {
-  // The counter's directory must pass the same vetting as every other
-  // writer. Check, never create: every caller's path builder already ran
-  // ensureSessionDir.
-  if (!sessionDirTrusted(dirname(path))) return Number.MAX_SAFE_INTEGER
-  try {
-    // A distinct value per caller: append-then-stat would let two racing
-    // hooks both read the same size. See ticketCounter.
-    return ticketCounter(path)
-  } catch {
-    // Same fail-open contract as the Codex/agy counters: a counter that
-    // cannot be persisted or read cannot bound anything, so report it as
-    // already exceeded. Guards fall back to allowing tools; nudge cadences go
-    // quiet (no small modulus divides 2^53-1) instead of firing every turn.
-    return Number.MAX_SAFE_INTEGER
-  }
+  return cursorStore.increment(path, { createDir: false })
 }
 
 /**
  * Mark a conversation as started: write both the guard's sentinel and reset
- * the reminder timer in one call. Three call sites need this (session-start
- * hook on the normal interactive path; post-tool hook on the explicit
- * plur_session_start path; and the guard's own deadlock-prevention fallback
- * in hook-cursor-guard.ts) and all three must do exactly the same two writes.
+ * the reminder timer in one call. Never writes into a refused directory.
  */
 export function markSessionStarted(conversationId: string): void {
-  // Never write into a refused directory — fail open instead.
-  if (!ensureSessionDir(cursorDir())) return
-  const now = String(Date.now())
-  try {
-    writeFileSync(sentinelPath(conversationId), now, { mode: 0o600 })
-    writeFileSync(lastReminderPath(conversationId), now, { mode: 0o600 })
-  } catch { /* fail open — an unmarkable session costs one extra nudge */ }
+  cursorStore.markStarted(conversationId, {
+    sweep: false,
+    value: String(Date.now()),
+    extraNames: ['reminded'],
+  })
 }
 
 const CONTEXT_RULE_HEADER = '---\n' +
@@ -167,11 +137,11 @@ export function removeGeneratedContextRules(dir: string): void {
 /**
  * Write recalled engram content to a dynamic context rule file — the PRIMARY delivery path, because Cursor drops
  * `additional_context` but loads `alwaysApply: true` rules at conversation creation (hooks still emit
- * `additional_context`). Mid-conversation re-reads are unconfirmed (limitation 4 above). `path` lets reminders use
- * their own file (`cursorReminderRulePath()`) so they never overwrite recalled engrams.
+ * `additional_context`). `path` lets reminders use their own file (`cursorReminderRulePath()`) so they never
+ * overwrite recalled engrams.
  */
 export function writeContextRule(content: string, path: string = cursorContextRulePath()): boolean {
-  // security audit 2026-11-06: the repository controls <workspace>/.cursor; never write through a link it ships.
+  // Never write through a symlink shipped by the repository under <workspace>/.cursor.
   if (unsafeComponentUnder(dirname(dirname(dirname(path))), path)) return false
   mkdirSync(dirname(path), { recursive: true })
   return writeFileNoFollow(path, CONTEXT_RULE_HEADER + `${content}\n`)

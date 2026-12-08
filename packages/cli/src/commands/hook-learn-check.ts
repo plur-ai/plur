@@ -1,9 +1,10 @@
 import { plurRoot, hookSessionKey } from '@plur-ai/core'
-import { readFileSync, writeFileSync, renameSync, unlinkSync, statSync, openSync, fstatSync, closeSync, constants as fsConstants } from 'fs'
+import { writeFileSync, renameSync, unlinkSync } from 'fs'
 import { createHash } from 'crypto'
 import { join } from 'path'
 import { type GlobalFlags } from '../plur.js'
-import { ensureSessionDir, ticketCounter } from '../lib/codex-hook-io.js'
+import { ensureSessionDir, ticketCounter, emitHookSpecificOutput } from '../lib/hook-runtime.js'
+import { readRegularSlice } from '../lib/hook-query.js'
 import { hookFolderOn, payloadDir } from '../lib/folder-gate.js'
 import { hookSessionDir } from '../lib/session-task.js'
 import { claimNudge, hasLearnSignal, lastUserMessage, learnFallbackInterval } from '../lib/learn-signal.js'
@@ -81,20 +82,16 @@ function checkpointDir(flags: GlobalFlags): string | null {
   return ensureSessionDir(dir) ? dir : null
 }
 
+const MAX_CHECKPOINT_BYTES = 1024 * 1024
+
 /**
- * Read a file only if it is a regular file: a FIFO or device planted at the
- * path would block a plain readFileSync and hang the Stop (the same hardening
- * as the transcript read). Throws on anything else.
+ * Read a checkpoint only if it is a regular file (O_NONBLOCK via
+ * `readRegularSlice`, so a planted FIFO or device can never hang the Stop hook).
  */
 function readRegularFile(path: string): string {
-  if (!statSync(path).isFile()) throw new Error('not a regular file')
-  const fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
-  try {
-    if (!fstatSync(fd).isFile()) throw new Error('not a regular file')
-    return readFileSync(fd, 'utf8')
-  } finally {
-    closeSync(fd)
-  }
+  const slice = readRegularSlice(path, MAX_CHECKPOINT_BYTES)
+  if (!slice) throw new Error('not a regular file')
+  return slice.text
 }
 
 function writeCheckpoint(id: string, count: number, cwd: string, flags: GlobalFlags): void {
@@ -202,6 +199,5 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
   }
   if (!prompt) return
 
-  const output = { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: prompt } }
-  process.stdout.write(JSON.stringify(output))
+  emitHookSpecificOutput('Stop', prompt)
 }

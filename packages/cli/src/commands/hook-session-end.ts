@@ -6,6 +6,7 @@ import { createPlur } from '../plur.js'
 import { hookFolderPolicy, isWorkingMode, payloadDir } from '../lib/folder-gate.js'
 import { endSession, findCheckpoint, hookSessionKey, hookSessionKeys, plurRoot, type FolderPolicy } from '@plur-ai/core'
 import { flushOutboxForHook, HOOK_OUTBOX_BUDGET_MS } from '../lib/hook-outbox-flush.js'
+import { formatCheckpointDuration, formatCheckpointProject } from '../lib/deferred-wrapup.js'
 import { readHookPayload } from '../lib/stdin.js'
 
 /**
@@ -84,17 +85,9 @@ function closeSession(input: Record<string, unknown>, policy: FolderPolicy, root
 
   // Build a conservative, metadata-only summary — the same information the
   // deferred wrap-up reports, but captured as a durable episode.
-  const started = checkpoint.started_at ? new Date(checkpoint.started_at) : null
-  const ended = checkpoint.last_checkpoint ? new Date(checkpoint.last_checkpoint) : null
-  let durationStr = ''
-  if (started && ended && !isNaN(started.getTime()) && !isNaN(ended.getTime())) {
-    const durationMin = Math.max(0, Math.round((ended.getTime() - started.getTime()) / 60000))
-    durationStr = durationMin >= 60
-      ? `${Math.floor(durationMin / 60)}h ${durationMin % 60}m`
-      : `${durationMin}m`
-  }
+  const durationStr = formatCheckpointDuration(checkpoint.started_at, checkpoint.last_checkpoint)
   const cwd = payload.cwd || checkpoint.cwd || ''
-  const project = cwd ? cwd.split('/').slice(-2).join('/') : ''
+  const project = formatCheckpointProject(cwd)
   const reason = payload.reason ? ` (reason: ${payload.reason})` : ''
 
   const summary =
