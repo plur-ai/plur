@@ -177,11 +177,11 @@ export interface RoutingMethods {
   _rowInStore(row: { scope?: unknown } | null | undefined, entry: StoreEntry): boolean
 
   /**
-   * Asked before every change of a server's row. A bare id names no store, so
-   * the row it finds through `entry` can belong to a readonly store on the same
-   * server: then this throws, whichever store is listed first. False when the
-   * server does not show the row, so the caller goes on to the next store.
-   * `row`: the server's row, when the caller has read it.
+   * Asked before every change of a server's row. A row found through `entry`
+   * (whether by bare id, namespaced id, or explicit scope) can belong to a
+   * readonly store on the same server: then this throws, whichever store is
+   * listed first. False when the server does not show the row, so the caller
+   * goes on to the next store. `row`: the server's row, when already read.
    */
   /** @internal */
   _mayChangeRemoteRow(entry: StoreEntry, driver: RemoteStore, id: string, verb: string, row?: { scope?: unknown }): Promise<boolean>
@@ -391,10 +391,10 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
   },
 
   async _mayChangeRemoteRow(entry: StoreEntry, driver: RemoteStore, id: string, verb: string, row?: { scope?: unknown }): Promise<boolean> {
-    if (this._stripRemotePrefix(id, entry.scope) !== id) return true
     const readonly = (this.config.stores ?? []).filter(s => s.readonly === true && !!s.url && normalizeEndpointUrl(s.url) === normalizeEndpointUrl(entry.url!))
     if (readonly.length === 0) return true
-    const held = row ?? await driver.getById(id).catch(() => null)
+    const serverId = this._stripForScope(id, entry.scope)
+    const held = row ?? (typeof driver.getById === 'function' ? await driver.getById(serverId).catch(() => null) : null)
     if (!held) return false
     const scope = held.scope
     if (typeof scope === 'string' && readonly.some(s => isScopeWithin(scope, s.scope))) throw new Error(`Cannot ${verb} ${id}: it is in a readonly store`)

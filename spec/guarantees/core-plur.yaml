@@ -1970,6 +1970,18 @@ anchors:
   packages/core/src/plur/recall.ts#pglite:
     kind: note
     why: Explains a performance shortcut ('never needs the vector index'); states no rule of its own.
+  packages/core/src/plur/target-dispatch.ts#TargetDispatchMethods:
+    kind: guarantee
+    rule: >-
+      Explicit local-family or locally-resolved scopes never fall through to remote store walks, readonly URL stores
+      never receive pin PATCHes, and a scope two writable servers claim is refused before either is asked.
+    lean:
+      - PlurSpec/RoutingDiscovery.lean:lookup_refuses_conflict
+      - PlurSpec/RoutingDiscovery.lean:walk_exact
+    tests:
+      - packages/core/test/remote-mutation-auth-dispatch.test.ts
+      - packages/core/test/project-scope-routing.test.ts::setPinned is refused and no server is patched
+      - packages/core/test/project-scope-routing.test.ts::forget is refused and no server is asked to delete
   packages/core/src/plur/types.ts#RescopePlanItem:
     kind: guarantee
     rule: "`remote`: a team server holds the target — apply refuses it."

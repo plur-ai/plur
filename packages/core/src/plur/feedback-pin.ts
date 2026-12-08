@@ -10,7 +10,7 @@ import { Plur } from '../index.js'
 import { DEFAULT_PINNED_HARD_RATIO, estimateTokens, isHardPinned, pinnedHardCap } from '../inject.js'
 import { logger } from '../logger.js'
 import type { Engram } from '../schemas/engram.js'
-import { assertScopeNamesATarget, isLocalOnlyScope } from '../scope-target.js'
+import { isLocalOnlyScope } from '../scope-target.js'
 import { isScopeWithin } from '../scope-util.js'
 import { applyRepairedFields, refusalError, WriteRefusedError, type WriteAdmission } from '../write-gate.js'
 import { randomUUID } from 'crypto'
@@ -279,106 +279,80 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       !auto || await driver.hasCapability(FEEDBACK_SOURCE_CAPABILITY)
     const remoteOpts = auto ? { source: 'auto' as const } : undefined
 
-    if (scope !== undefined && (typeof scope !== 'string' || scope.trim() === '')) {
-      throw new TypeError('plur.feedback: scope must be a non-empty string')
-    }
-    // Pick up out-of-process config edits so a store registered after
-    // startup is not rejected as unknown by the validation below — mirrors
-    // rescope() and forget().
-    if (scope) this.reloadConfigIfChanged()
+    scope = this._validateExplicitScope(scope, 'plur.feedback')
 
     // Scope-targeted routing: when the caller knows which store the engram
     // lives in, route directly and skip the first-match-wins walk.
-    if (scope && scope !== 'primary') {
-      // The resolver's entry: exact match, and a scope two
-      // servers claim is refused before either is asked.
-      const entry = this._scopedUrlEntry(scope, 'nothing was rated')
-      if (entry) {
-        if (entry.readonly === true) throw new Error('Engram is in a readonly store')
-        const serverId = this._stripForScope(id, entry.scope)
-        const driver = this._getRemoteDriver({ url: entry.url!, token: entry.token, scope: entry.scope })
-        if (!(await remoteAccepts(driver))) refuseRemote(entry.scope ?? entry.url!)
-        const remoteEngram = await driver.getById(serverId)
-        if (!remoteEngram) throw new Error(`Engram "${id}" not found in store "${scope}"`)
-        await driver.feedback(serverId, signal, remoteOpts)
-        try {
-          this._appendHistory({
-            event: 'feedback_received',
-            engram_id: id,
-            timestamp: this._now().toISOString(),
-            data: { signal, routed_to: 'remote', scope, ...sourceData },
-          })
-        } catch (err) {
-          logger.warning(
-            `[plur] feedback on ${id} was applied remotely but its history record could not be written: ` +
-            `${(err as Error).message}. Do not retry — the signal is already counted.`,
-          )
-        }
-        linked()
-        return { warnings }
-      }
-      // No URL-backed store carries this scope. Falling through would skip the
-      // `if (!scope)` ambiguity guard below (`scope` is truthy), so a MISTYPED
-      // scope would silently restore first-match-wins. Validate that the scope
-      // names something, following rescope().
-      assertScopeNamesATarget(scope, this.config.stores ?? [], 'rate in', 'rate the LOCAL engram')
-    }
-
-    // A namespaced id acts on the one store it names.
-    if (!scope) id = await this._resolveNamespacedId(id, 'rate')
-
-    // Try primary engrams first
-    // Collision probe OUTSIDE the store lock, bounded per store —
-    // the same walk forget() runs, read the same way except that "cannot
-    // tell" goes ahead with a warning: a mis-targeted rating is recoverable.
-    // An automatic signal never waits on the network (a cold cache reads as
-    // no collision; it moves strength one step and never commitment).
-    let probedOutsideLock = false
-    if (!scope && this._hasUrlStore()) {
-      const pre = (await this._loadTargeted([id])).find(e => e.id === id)
-      if (pre) {
-        this._decideFeedbackProbes(id, await this._probeIdCollisions(id, { skipLive: auto }), warnings)
-        probedOutsideLock = true
-      }
-    }
-    const found = await this._withStoreLock(this.paths.engrams, async () => {
-      // Targeted read: rating one engram is a lookup by primary key,
-      // not a reason to materialise the corpus. A miss still means "not in the
-      // primary store" and still falls through to the secondary stores below.
-      const engrams = await this._loadTargeted([id])
-      const engram = engrams.find(e => e.id === id)
-      if (!engram) return false
-
-      // Ambiguity guard: without a scope, refuse when the bare id also exists remotely —
-      // a wrong-target write looks like a correct one. Peek the cache first, probe live only
-      // when it is cold. Unlike forget(), an unreachable store only warns: a mis-targeted
-      // rating is recoverable. Only rows that appeared since the pre-lock probe are probed here.
-      if (!scope && !probedOutsideLock) {
-        this._decideFeedbackProbes(id, await this._probeIdCollisions(id, { skipLive: auto }), warnings)
-      }
-
-      applyFeedbackSignal(engram, signal, this._now().toISOString().slice(0, 10), applyOpts)
-
-      // Incremental write: only the rated engram changed.
-      await this._updateEngrams(engrams, [engram])
-      await this._syncIndex()
-      // The counter has already changed on disk. Rejecting the call on a history
-      // failure would make a retry apply the signal a SECOND time, so log and
-      // continue: the mutation committed.
+    // Exact match, and a scope two servers claim is refused before either is asked.
+    const entry = this._resolveScopedRemoteTarget(scope, {
+      outcome: 'nothing was rated',
+      action: 'rate in',
+      localAction: 'rate the LOCAL engram',
+    })
+    if (entry) {
+      if (entry.readonly === true) throw new Error('Engram is in a readonly store')
+      const handle = this._openRemoteTarget(entry, id, { explicitScope: true })
+      if (!(await remoteAccepts(handle.driver))) refuseRemote(entry.scope ?? entry.url!)
+      const remoteEngram = await handle.getRow()
+      if (!remoteEngram) throw new Error(`Engram "${id}" not found in store "${scope}"`)
+      // Enforce store-scope membership and same-host readonly protection before rating.
+      const access = await handle.checkRowAccess('rate', { eagerRow: true })
+      if (access !== 'ok') throw new Error(`Engram "${id}" not found in store "${scope}"`)
+      await handle.driver.feedback(handle.serverId, signal, remoteOpts)
       try {
         this._appendHistory({
           event: 'feedback_received',
           engram_id: id,
           timestamp: this._now().toISOString(),
-          data: { signal, ...sourceData },
+          data: { signal, routed_to: 'remote', scope, ...sourceData },
         })
       } catch (err) {
         logger.warning(
-          `[plur] feedback on ${id} was applied but its history record could not be written: ` +
+          `[plur] feedback on ${id} was applied remotely but its history record could not be written: ` +
           `${(err as Error).message}. Do not retry — the signal is already counted.`,
         )
       }
-      return true
+      linked()
+      return { warnings }
+    }
+
+    // A namespaced id acts on the one store it names.
+    if (!scope) id = await this._resolveNamespacedId(id, 'rate')
+
+    // Collision probe OUTSIDE the store lock, bounded per store.
+    // An automatic signal never waits on the network (a cold cache reads as
+    // no collision; it moves strength one step and never commitment).
+    const probedOutsideLock = await this._probePrimaryCollisionBeforeLock(id, {
+      targetScope: scope,
+      skipLive: auto,
+      decide: probes => this._decideFeedbackProbes(id, probes, warnings),
+    })
+    // Ambiguity guard: without a scope, refuse when the bare id also exists remotely.
+    const found = await this._mutatePrimaryRow(id, async ({ engram }) => {
+      if (!scope && !probedOutsideLock) {
+        this._decideFeedbackProbes(id, await this._probeIdCollisions(id, { skipLive: auto }), warnings)
+      }
+      applyFeedbackSignal(engram, signal, this._now().toISOString().slice(0, 10), applyOpts)
+      return {
+        write: true,
+        result: true,
+        afterWrite: () => {
+          // The counter has already changed on disk; log and continue on history failure.
+          try {
+            this._appendHistory({
+              event: 'feedback_received',
+              engram_id: id,
+              timestamp: this._now().toISOString(),
+              data: { signal, ...sourceData },
+            })
+          } catch (err) {
+            logger.warning(
+              `[plur] feedback on ${id} was applied but its history record could not be written: ` +
+              `${(err as Error).message}. Do not retry — the signal is already counted.`,
+            )
+          }
+        },
+      }
     })
 
     if (found) {
@@ -391,89 +365,39 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       throw new Error(`Engram "${id}" not found in primary store`)
     }
 
-    // Try configured stores (namespaced IDs)
-    const storeInfo = await this._findEngramStore(id)
-    if (storeInfo && storeInfo.path !== this.paths.engrams) {
-      if (storeInfo.readonly) {
-        throw new Error('Engram is in a readonly store')
-      }
-      // Under the SECONDARY store's own lock, as on the primary store: without
-      // it two processes rating the same team engram could both load, increment
-      // and write back, losing one increment, and a whole-file replace would
-      // delete anything the other process added in between.
-      // Returns whether the engram was found and handled here; a miss falls
-      // through to the remote-store search below.
-      const handled = await this._withStoreLock(storeInfo.path, async () => {
-      // Must load fresh (not cached) since we're about to mutate and write back
-      const storeEngrams = await this._storeAt(storeInfo.path).load()
-      const engram = storeEngrams.find(e => e.id === storeInfo.originalId)
-      if (engram) {
+    // Try configured secondary file stores (namespaced IDs) under their own lock.
+    const handledSecondary = await this._mutateSecondaryRow(id, {
+      readonlyError: 'Engram is in a readonly store',
+      mutate: ({ engram }) => {
         applyFeedbackSignal(engram, signal, this._now().toISOString().slice(0, 10), applyOpts)
-        await this._writeEngrams(storeInfo.path, storeEngrams)
-        await this._syncIndex()
-        linked()
-        return true
-      }
-      return false
-      })
-      if (handled) return { warnings }
-    }
+        return 'mutated'
+      },
+      afterWrite: () => linked(),
+    })
+    if (handledSecondary) return { warnings }
 
-    // Check remote stores — the engram may live on an enterprise server.
-    //
-    // Same local-only guard as forget()'s: `feedback(id, signal, 'primary')`
-    // on an id absent locally must not rate a REMOTE engram.
-    // An explicit scope the resolver keeps local (a path store, or the local
-    // store a personal scope selects) is local too.
-    if (scope && (isLocalOnlyScope(scope, this.config.stores ?? [])
-      || resolveScopeTarget(scope, this.config.stores ?? []).kind === 'local')) {
-      throw new Error(
-        `Engram not found in the local store: ${id} (scope: "${scope}"). `
-        + `That scope names a local target, so no remote store was searched. `
-        + `Omit scope to search everywhere, or pass the remote scope to target it directly.`,
-      )
-    }
-    // The ID may be prefixed (ENG-GPL-...) from _loadAllEngrams namespacing.
-    // Strip the prefix before querying the remote server.
+    // Same local-only guard as forget(): an explicit local-family or locally-resolved
+    // scope never falls through to remote stores.
+    this._assertScopeAllowsRemoteWalk(id, scope)
+
     /** Stores this walk could not reach — so "not found" can say so. */
     const unverifiedStores: string[] = []
-    for (const entry of (this.config.stores ?? [])) {
-      if (!entry.url) continue
-      // remote-only: a personal or non-team url store is out of reach.
-      if (this._remoteOnly && !this._remoteOnlyWalkAllows(entry.scope, scope)) continue
-      // An explicit scope names its store exactly: the walk never
-      // rates a row of a store that does not claim that scope.
-      if (scope && entry.scope !== scope) continue
-      const serverId = this._stripRemotePrefix(id, entry.scope)
-      // A bare id names no store: one this folder sends nothing to on its own is not asked.
-      if (!scope && serverId === id && this._withholdsServer(entry.url)) continue
-      // Automatic feedback: a server that does not advertise
-      // `feedback.source` is skipped before any engram lookup is spent on it.
-      if (auto && !(await remoteAccepts(this._getRemoteDriver({ url: entry.url, token: entry.token, scope: entry.scope })))) continue
+    for (const handle of this._remoteWalkCandidates(id, { targetScope: scope, includeReadonly: true })) {
+      const { entry, driver, serverId } = handle
+      // Automatic feedback skips servers that do not advertise `feedback.source`.
+      if (auto && !(await remoteAccepts(driver))) continue
       if (entry.readonly === true) {
-        const roDriver = this._getRemoteDriver({ url: entry.url, token: entry.token, scope: entry.scope })
-        const roFound = await roDriver.getById(serverId)
+        const roFound = await handle.getRow()
         if (roFound && this._rowInStore(roFound, entry)) throw new Error('Engram is in a readonly store')
         continue
       }
-      const driver = this._getRemoteDriver({ url: entry.url, token: entry.token, scope: entry.scope })
-      // The team store's host may also hold personal rows under the same token:
-      // act on a bare id only when its row there is in a team scope.
-      if (this._remoteOnly && !(await this._remoteRowOwnedByTeam(driver, this._stripRemotePrefix(id, entry.scope)))) continue
-      // OWNERSHIP is decided by `existsById`, not `getById`: `getById` returns
-      // null on a timeout, 5xx or auth rejection as well as a genuine 404, so it
-      // cannot tell "this store does not have it" from "could not ask". Deciding
-      // which store owns an id is deciding whether to act.
+      if (this._remoteOnly && !(await handle.isTeamOwned())) continue
+      // Ownership is decided by `existsById` so timeouts/5xx/auth rejections are
+      // recorded in `unverifiedStores` instead of silently looking absent.
       let owns: boolean
       try {
-        // Bounded like the collision probe: a hanging store
-        // costs seconds, not the driver's 30 s, per store.
         owns = await driver.existsById(serverId, { signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS) })
       } catch (err) {
-        // Could not tell. Feedback's established policy is to proceed rather
-        // than refuse — a mis-targeted rating is recoverable and rating is a
-        // hot path — but the store is COUNTED, so the message below cannot
-        // claim knowledge this walk does not have.
         unverifiedStores.push(entry.scope ?? entry.url!)
         logger.warning(
           `[plur] could not reach "${entry.scope ?? entry.url}" while looking for ${id} `
@@ -482,29 +406,26 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         continue
       }
       if (!owns) continue
-      const found = await driver.getById(serverId)
-      // Another store's row on the same server is not this store's to rate.
-      if (found && !this._rowInStore(found, entry)) continue
-      if (found && !scope) await this._mayChangeRemoteRow(entry, driver, id, 'rate', found)
-      if (found) {
-        await driver.feedback(serverId, signal, remoteOpts)
-        // Same reasoning as the local path: the remote already counted it.
-        try {
-          this._appendHistory({
-            event: 'feedback_received',
-            engram_id: id,
-            timestamp: this._now().toISOString(),
-            data: { signal, routed_to: 'remote', ...sourceData },
-          })
-        } catch (err) {
-          logger.warning(
-            `[plur] feedback on ${id} was applied remotely but its history record could not be ` +
-            `written: ${(err as Error).message}. Do not retry — the signal is already counted.`,
-          )
-        }
-        linked()
-        return { warnings }
+      const foundRemote = await handle.getRow()
+      if (!foundRemote) continue
+      const access = await handle.checkRowAccess('rate', { eagerRow: true })
+      if (access !== 'ok') continue
+      await driver.feedback(serverId, signal, remoteOpts)
+      try {
+        this._appendHistory({
+          event: 'feedback_received',
+          engram_id: id,
+          timestamp: this._now().toISOString(),
+          data: { signal, routed_to: 'remote', ...sourceData },
+        })
+      } catch (err) {
+        logger.warning(
+          `[plur] feedback on ${id} was applied remotely but its history record could not be ` +
+          `written: ${(err as Error).message}. Do not retry — the signal is already counted.`,
+        )
       }
+      linked()
+      return { warnings }
     }
 
     // Search pack engrams by scanning pack directories
@@ -692,67 +613,45 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     }
     const pass = await this._writePass({ actor: options?.actor })
     // Local primary first.
-    const localResult = await this._withStoreLock(this.paths.engrams, async () => {
-      // Targeted read: resolving one engram by id.
-      const engrams = await this._loadTargeted([updated.id])
-      const idx = engrams.findIndex(e => e.id === updated.id)
-      if (idx === -1) return null
-      const recordBefore = `${engrams[idx].status ?? 'active'}:${computeRecordHashV1(engrams[idx])}`
+    const localResult = await this._mutatePrimaryRow(updated.id, async ({ engram: existing }) => {
+      const recordBefore = `${existing.status ?? 'active'}:${computeRecordHashV1(existing)}`
       // A row still queued for a remote store that moves into a personal scope
       // takes the spelling a fresh write would (`_canonicalPersonalScope`, as
       // in learn), BEFORE the leak guard, so the guard scans the scope the
       // delivery is retargeted to.
-      const storedRow = engrams[idx] as any
+      const storedRow = existing as any
       if (storedRow.structured_data?._outbox && storedRow.status !== 'retired'
         && typeof updated.scope === 'string' && updated.scope !== storedRow.scope) {
         const canonical = this._canonicalPersonalScope(updated.scope)
         if (canonical !== updated.scope) updated = { ...updated, scope: canonical }
       }
-      // Ambiguity guard. Ids are minted per store, so a team row the server
-      // returned with a bare id (learnRouted's result, say) can share that id with
-      // an unrelated local row, and local-first matching would write the team
-      // content over it. Refused only on evidence of such a twin — checked before
-      // the lock (live probe) or, for a row that appeared since, here without the
-      // network. A plain scope move of a local engram with no twin goes through.
-      if (!scopeMoveChecked && this._isScopeMoveIntoRemote(engrams[idx].scope, updated.scope)) {
-        // No network under the lock: clear the move only when every store's
-        // fresh cache positively answers "absent".
+      // Ambiguity guard: refuse on evidence of a remote twin. Checked before
+      // the lock (live probe) or, for a row that appeared since, here without
+      // the network.
+      if (!scopeMoveChecked && this._isScopeMoveIntoRemote(existing.scope, updated.scope)) {
         const unchecked = (this.config.stores ?? []).find(e => !!e.url
           && this._remoteCacheAnswer(e, this._stripRemotePrefix(updated.id, e.scope)) !== 'absent')
         const twin = this._cachedTwinEvidence(updated.id)
           ?? (unchecked ? `remote scope "${unchecked.scope ?? unchecked.url}" could not be checked for an engram with this id` : null)
-        if (twin) throw this._scopeMoveRefusal(updated, engrams[idx].scope, twin)
+        if (twin) throw this._scopeMoveRefusal(updated, existing.scope, twin)
       }
-      // The write gate, before anything else reads the new text. An
-      // extension's write hook attaches after it and sees normalised text.
-      updated = this._admitUpdate(updated, engrams[idx])
-      // A locked memory is reworded, moved, unlocked or retired only with the
-      // owner's confirmation, and an update cannot make another memory replace one.
+      updated = this._admitUpdate(updated, existing)
       if (options?.ownerConfirmed !== true) {
-        const change = isOwnerLocked(engrams[idx]) ? meaningChange(engrams[idx], updated) : null
+        const change = isOwnerLocked(existing) ? meaningChange(existing, updated) : null
         if (change) throw lockedForgetError(updated.id, `changing its ${change}`, this.paths.root)
-        const had = engrams[idx].relations?.supersedes ?? []
+        const had = existing.relations?.supersedes ?? []
         const replaces = (updated.relations?.supersedes ?? []).filter(id => !had.includes(id))
         if (replaces.length > 0) this._refuseLockedSupersede(replaces, await this._loadTargeted(replaces), options)
       }
-      // Leak guard: local-resident → demote a sensitive update in place.
-      // Scans context fields too, not just the statement.
       const demote = this._guardExplicitUpdate(updated.statement, updated.scope, false, this._engramContextFields(updated))
-      // Stamp `updated_at` on the mutation path, not only on creation and
-      // retirement; otherwise it equals `created_at` for edited engrams and reads
-      // as authoritative.
       let toWrite = { ...(demote ? { ...updated, ...demote } : updated), updated_at: this._now().toISOString() }
-      // Agent pinning: an update that turns the row into a pin
-      // follows `pinning.agents` like learn does. Re-writing a row that is
-      // already pinned is not a new pin and is never restricted.
-      // A stronger pin on a row that is already pinned (higher priority,
-      // hard tier) follows the same policy; a pin request cannot carry
-      // it, so a restricted caller is refused.
-      if (isPinEscalation(engrams[idx], toWrite)) {
+      // Agent pinning: an update that turns the row into a pin follows `pinning.agents`.
+      // Re-writing a row that is already pinned is not a new pin and is never restricted.
+      if (isPinEscalation(existing, toWrite)) {
         const decision = this._pinDecisionFor(options?.actor)
         if (decision !== 'allow') throw pinEscalationDenied(toWrite.id, 'update', decision)
       }
-      if (isPinTransition(engrams[idx], toWrite)) {
+      if (isPinTransition(existing, toWrite)) {
         const decision = this._pinDecisionFor(options?.actor)
         if (decision === 'deny') throw new PinDeniedError(toWrite.id, 'update')
         if (decision === 'request') {
@@ -763,54 +662,42 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           }))
         }
       }
-      // A whole-engram update can set `pinned` and `pinned_tier` — a write path
-      // that can produce a hard-tier engram, so it passes the same cap. Checked
-      // before the queued-scope reconcile so a refused update has no side effects.
       await this._assertHardTierFits(toWrite)
-      const retiresNow = isRemoval(engrams[idx], toWrite)
-      // A memory that is no longer a draft is no longer held.
+      const retiresNow = isRemoval(existing, toWrite)
       if (heldBy(toWrite) && toWrite.commitment !== 'draft') {
         const { _held, ...rest } = (toWrite as any).structured_data
         toWrite = { ...toWrite, structured_data: rest } as typeof toWrite
       }
-      // Extensions are asked about the row as it will be stored; not about
-      // taking one away. A row still waiting to be sent has no held form:
-      // the queue would send it. Nor has one the owner locked: a draft is not locked.
-      const operation = updateOperation(engrams[idx], toWrite)
-      if (pass && !retiresNow) toWrite = await pass.ask(operation, toWrite, { hold: !(toWrite as any).structured_data?._outbox && !storedRow.structured_data?._outbox && !isOwnerLocked(engrams[idx]) }) as typeof toWrite
-      this._reconcileQueuedScope(engrams[idx], toWrite)
-      engrams[idx] = toWrite
-      // Incremental write: only the updated engram row changed.
-      await this._updateEngrams(engrams, [toWrite])
-      await this._syncIndex()
-      // Every removal is explicit: an update that retires a row is a removal and
-      // leaves the same trace forget() does (e.g. `plur_validate_meta` retiring a
-      // failing meta-engram). Nothing when the row was already retired or its
-      // status did not change.
-      if (retiresNow) {
-        try {
-          this._appendHistory({
-            event: 'engram_retired',
-            engram_id: toWrite.id,
-            timestamp: toWrite.updated_at,
-            data: { reason: null, via: 'update' },
-          })
-        } catch { /* history is an audit trail, never a gate on the write */ }
-      } else if (`${toWrite.status ?? 'active'}:${computeRecordHashV1(toWrite)}` !== recordBefore) {
-        // A content edit through PLUR is recorded, so `plur verify` can tell it
-        // from an edit made behind PLUR's back. Ids only; an update that moves only
-        // usage counters writes nothing.
-        try {
-          this._appendHistory({
-            event: 'engram_updated',
-            engram_id: toWrite.id,
-            timestamp: toWrite.updated_at,
-            data: { via: 'update' },
-          })
-        } catch { /* history is an audit trail, never a gate on the write */ }
+      const operation = updateOperation(existing, toWrite)
+      if (pass && !retiresNow) toWrite = await pass.ask(operation, toWrite, { hold: !(toWrite as any).structured_data?._outbox && !storedRow.structured_data?._outbox && !isOwnerLocked(existing) }) as typeof toWrite
+      this._reconcileQueuedScope(existing, toWrite)
+      return {
+        write: true,
+        replacement: toWrite,
+        result: toWrite,
+        afterWrite: () => {
+          if (retiresNow) {
+            try {
+              this._appendHistory({
+                event: 'engram_retired',
+                engram_id: toWrite.id,
+                timestamp: toWrite.updated_at,
+                data: { reason: null, via: 'update' },
+              })
+            } catch { /* history is an audit trail, never a gate on the write */ }
+          } else if (`${toWrite.status ?? 'active'}:${computeRecordHashV1(toWrite)}` !== recordBefore) {
+            try {
+              this._appendHistory({
+                event: 'engram_updated',
+                engram_id: toWrite.id,
+                timestamp: toWrite.updated_at,
+                data: { via: 'update' },
+              })
+            } catch { /* history is an audit trail, never a gate on the write */ }
+          }
+          pass?.committed(retiresNow ? 'forget' : operation, toWrite)
+        },
       }
-      pass?.committed(retiresNow ? 'forget' : operation, toWrite)
-      return toWrite
     })
     if (localResult) {
       if (localResult.status === 'retired' && !this._remoteOnly) for (const m of await this._dropForgottenText(localResult)) logger.warning(`[plur] update: ${m}`)
@@ -819,12 +706,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
 
     // Remote routing: awaited and reported — never fire-and-forget (a failure must not
     // read as success, a rejection must not crash the server, a 404 is not `true`).
-    // A NAMESPACED id names its store(s): only those are candidates and a refusal is
-    // thrown as-is. A BARE id walks every store, returning null/false rather than a fake
-    // success (set-pinned-remote.test.ts). Shared short prefixes are disambiguated on the
-    // full store scope; an unmatched hint keeps `namedBy`.
     const writableRemotes = (this.config.stores ?? []).filter(e => !!e.url && e.readonly !== true &&
-      // remote-only: team stores only.
       (!this._remoteOnly || this._isDeliverableTeamScope(e.scope)))
     let namedBy = writableRemotes.filter(e => this._stripRemotePrefix(updated.id, e.scope) !== updated.id)
     if (namedBy.length > 1) {
@@ -834,95 +716,68 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       if (byStamp.length > 0) namedBy = byStamp
       else if (byScope.length > 0) namedBy = byScope
     }
-    // An id namespaced to a configured store that is not among the writable
-    // url stores — a readonly store, or a path store — is not theirs to patch;
-    // walking them all would send another store's row content to whichever
-    // writable server answered for the stripped id.
     const ns = parseNamespacedId(updated.id, true)
     if (namedBy.length === 0 && ns
       && (this.config.stores ?? []).some(e => typeof e.scope === 'string' && storePrefix(e.scope) === ns.prefix)) {
       return null
     }
-    // remote-only: a bare id is sent only to the
-    // store(s) serving the row's own scope, never first to another team
-    // server that merely might hold the id.
+    // remote-only: a bare id is sent only to the store serving the row's own
+    // scope, never first to another team server that merely might hold the id.
     const walk = namedBy.length > 0 || !this._activeBinding()
       ? (namedBy.length > 0 ? namedBy : writableRemotes)
       : (() => {
-          // The one store the shared resolver names for the row's scope, never
-          // a parent-scope server that merely contains it.
           const target = typeof updated.scope === 'string' ? resolveScopeTarget(updated.scope, this.config.stores ?? []) : null
           const named = target && target.kind === 'remote' && target.writable ? target.entry : undefined
           return named ? writableRemotes.filter(e => e.url === named.url && e.scope === named.scope) : []
         })()
-    // The write gate. No local row to compare with, so the row is judged
-    // whole, as a change of text. Only the size rule is deferred: a row whose
-    // statement is unchanged on the server is not a text update (below).
     if (walk.length > 0 && hasRestrictedReaders(updated)) throw new Error(`Cannot update ${updated.id} on a team server: ${READERS_STAY_REASON}.`)
     const remoteGate: WriteAdmission | null = walk.length > 0
       ? this.admitWrite({ operation: 'update', caller: 'plur.updateEngram', statement: updated.statement, fields: this._engramContextFields(updated) })
       : null
     if (remoteGate && !remoteGate.ok && remoteGate.code !== 'too_long') throw refusalError(remoteGate)
     if (remoteGate?.ok && remoteGate.statement !== updated.statement) updated = { ...updated, statement: remoteGate.statement! }
-    // A row of a local file store is not a server's, whatever its bare id is.
     if (isFileStoreRow(updated, this.config.stores ?? [])) return null
     let asked = false
     for (const entry of walk) {
-      // Leak guard: remote-resident, explicit update → THROW on a
-      // forbidden hit (no coherent demotion for a remote engram).
-      // Scans context fields too, not just the statement.
       this._guardExplicitUpdate(updated.statement, entry.scope, true, this._engramContextFields(updated))
-      const serverId = this._stripRemotePrefix(updated.id, entry.scope)
-      const driver = this._getRemoteDriver({ url: entry.url!, token: entry.token, scope: entry.scope })
-      if (!(await this._mayChangeRemoteRow(entry, driver, updated.id, 'update'))) continue
+      const handle = this._openRemoteTarget(entry, updated.id)
+      const { driver, serverId, isNamespaced } = handle
+      if ((await handle.checkRowAccess('update')) !== 'ok') continue
       if (remoteGate && !remoteGate.ok) {
         // Over the size limit: allowed only when the server already holds
-        // exactly this statement, which makes the update a pin or a status
-        // change. Anything else, or a server that cannot say, is refused.
-        const held = await driver.getById(serverId).catch(() => null)
+        // exactly this statement (a pin or a status change); anything else, or
+        // a server that cannot say, is refused.
+        const held = await handle.getRow()
         if (!held || (held as { statement?: unknown }).statement !== updated.statement) throw refusalError(remoteGate)
       }
-      // remote-only: the row the id names on this host must be in a team
-      // scope; the host can also hold personal rows.
-      if (this._activeBinding() && !(await this._remoteRowOwnedByTeam(driver, serverId))) continue
-      // PATCH a focused subset — a full-engram PATCH would require strict
-      // schema mirroring on the server. Send the fields most commonly mutated by
-      // the callers (setPinned, promote, reportFailure).
+      if (this._activeBinding() && !(await handle.isTeamOwned())) continue
       try {
-        // Every removal is explicit and traced: a patch
-        // that sets `retired` reads the previous status first, so the history
-        // records a real transition only. `getById` answers null for both a
-        // 404 and an unreachable store, so null or a throw is "unknown" — then
-        // the event is still written, flagged, rather than dropped.
-        // Agent pinning on a team-store row: the PATCH carries
-        // only pinned/status/statement, so a pin request cannot ride along.
-        // A restricted caller's NEW pin is refused rather than lost — and so
-        // is one whose prior state cannot be read (a 404, an unreachable
-        // store or an error): only a row the server says is already pinned
-        // may carry `pinned: true` from a restricted caller (fail closed).
+        // Agent pinning on a team-store row: a restricted caller's NEW pin is
+        // refused rather than lost, and so is one whose prior state cannot be
+        // read (fail closed).
         if (updated.pinned === true && this._pinDecisionFor(options?.actor) !== 'allow') {
-          const prior = await driver.getById(serverId).catch(() => null)
+          const prior = await handle.getRow()
           if (!prior || (prior as { pinned?: unknown }).pinned !== true) throw this._remotePinRefusal(updated.id, 'update')
         }
         let previous: { status?: string } | null | undefined
         if (updated.status === 'retired' || isOwnerLocked(updated)) {
-          try { previous = await driver.getById(serverId) } catch { previous = null }
+          previous = await handle.getRow()
         }
         if (options?.ownerConfirmed !== true && previous && isOwnerLocked(previous)
           && (updated.status === 'retired' || updated.statement !== (previous as { statement?: string }).statement)) {
           throw lockedForgetError(updated.id, updated.status === 'retired' ? 'retiring it' : 'changing its statement', this.paths.root, entry.scope)
         }
-        // The text of a private row is not sent. A pin or a status change is,
-        // when the server's own memory has that text already.
         let sendsText = true
         if (staysHere(updated)) {
-          const held = await driver.getById(serverId)
+          const held = await handle.getRow()
           if (!held) continue
           if (held.statement !== updated.statement) throw new PrivateEngramNotSentError(updated.id)
           sendsText = false
         }
-        // Asked once, before the first request. A server's row is changed in
-        // part, so the change cannot be held there.
+        if (handle.hasFetchedRow()) {
+          const fetched = await handle.getRow()
+          if (fetched && !this._rowInStore(fetched, entry)) continue
+        }
         if (pass && !asked && updated.status !== 'retired') await pass.ask('update', updated, { hold: false })
         asked = true
         const patched = await driver.patch(serverId, {
@@ -930,7 +785,6 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
           status: updated.status,
           ...(sendsText ? { statement: updated.statement } : {}),
         }, updated)
-        // `null` is a 404 — this remote does not hold it, so keep looking.
         if (patched) {
           if (updated.status === 'retired' && previous?.status !== 'retired') {
             try {
@@ -950,7 +804,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         }
       } catch (err) {
         // A pin refusal is the answer, never "try the next store".
-        if (serverId !== updated.id || err instanceof PinDeniedError || err instanceof WriteRefusedError || err instanceof PrivateEngramNotSentError || isLockedMemoryError(err) || err instanceof ExtensionRefusedError) throw err
+        if (isNamespaced || err instanceof PinDeniedError || err instanceof WriteRefusedError || err instanceof PrivateEngramNotSentError || isLockedMemoryError(err) || err instanceof ExtensionRefusedError) throw err
         continue
       }
     }
@@ -1057,102 +911,47 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
     this._assertWritable()
     const pinPolicy = pinned === true ? this._pinDecisionFor(options?.actor) : 'allow'
     await this._remoteOnlyRefuseLocalRow(id, 'Pinning', options?.scope)
-    // Which store holds it. Ids are minted per store, so a bare id can name
-    // a local engram AND an unrelated remote one; pinning local-first without a
-    // check could change the wrong engram silently.
-    // `scope: "primary"` = the local row only; a url store's scope = that
-    // store only; omitted = local first, refused when the id is ambiguous.
-    const targetScope = options?.scope
-    if (targetScope !== undefined && (typeof targetScope !== 'string' || targetScope.trim() === '')) {
-      throw new TypeError('plur.setPinned: scope must be a non-empty string')
-    }
-    if (targetScope) this.reloadConfigIfChanged()
-    // The resolver's entry over the stores a pin can write to: a readonly
-    // store never receives the PATCH, so it does not compete, and a scope two
-    // WRITABLE servers claim is refused before either is asked.
-    const scopedEntry = targetScope && targetScope !== 'primary'
-      ? this._pinTargetEntry(targetScope, `nothing was ${pinned ? 'pinned' : 'unpinned'}`)
-      : undefined
-    if (targetScope && targetScope !== 'primary' && !scopedEntry) {
-      throw new Error(`Cannot pin in scope "${targetScope}": no writable url store is registered for it. Use scope "primary" for the local engram.`)
-    }
+    const targetScope = this._validateExplicitScope(options?.scope, 'plur.setPinned')
+    // The resolver's entry over writable stores: a readonly store never receives
+    // the PATCH, and a scope two writable servers claim is refused before either is asked.
+    const scopedEntry = this._resolveScopedRemoteTarget(targetScope, {
+      outcome: `nothing was ${pinned ? 'pinned' : 'unpinned'}`,
+      action: 'pin in',
+      localAction: 'pin the LOCAL engram',
+      pinOnly: true,
+    })
     // A namespaced id pins in the one store it names —
     // never through another writable store that shares its old prefix.
     if (!targetScope) id = await this._resolveNamespacedId(id, pinned ? 'pin' : 'unpin')
-    if (!targetScope && this._hasUrlStore()) {
-      const pre = (await this._loadTargeted([id])).find(e => e.id === id)
-      if (pre) {
-        for (const p of await this._probeIdCollisions(id)) {
-          if (p.outcome === 'present') {
-            throw new Error(
-              `Ambiguous engram ID "${id}": exists in both the local store and remote scope "${p.scope}", so it was `
-              + `not ${pinned ? 'pinned' : 'unpinned'}. Pass scope: "primary" for the local engram, or the namespaced id `
-              + `${namespaceEngramId(this._stripRemotePrefix(id, p.scope), p.scope)} (or scope: "${p.scope}") for the remote one.`,
-            )
-          }
-          if (p.outcome === 'auth_rejected') {
-            const evidence = this._idSeenRemotely(id)
-            if (evidence) throw this._rejectedTokenRefusal(p, id, evidence, pinned ? 'pin' : 'unpin', `pass scope: "primary"`)
-            logger.warning(`[plur] ${this._rejectedTokenWarning(p, id, pinned ? 'pinned' : 'unpinned')}`)
-          }
-          if (p.outcome === 'unreachable') {
-            logger.warning(`[plur] remote scope "${p.scope}" could not be reached to rule out another engram with id ${id} `
-              + `(${p.detail ?? 'no answer'}) — ${pinned ? 'pinning' : 'unpinning'} the LOCAL engram unverified.`)
-          }
-        }
-      }
-    }
+    await this._probePrimaryCollisionBeforeLock(id, {
+      targetScope,
+      decide: probes => this._decidePinProbes(id, pinned, probes),
+    })
     const pass = await this._writePass({ actor: options?.actor })
     // Local primary first (skipped when a remote scope was named).
-    const localResult = scopedEntry ? null : await this._withStoreLock(this.paths.engrams, async () => {
-      // Targeted read: resolving one engram by id.
-      const engrams = await this._loadTargeted([id])
-      const idx = engrams.findIndex(e => e.id === id)
-      if (idx === -1) return null
-      const e = engrams[idx]
-      // Agent pinning: a NEW pin by a restricted caller is
-      // refused (deny) or recorded as a request for the owner (request).
+    const localResult = scopedEntry ? null : await this._mutatePrimaryRow(id, async ({ engram: e }) => {
       if (pinned === true && e.pinned !== true && pinPolicy !== 'allow') {
         if (pinPolicy === 'deny') throw new PinDeniedError(e.id, 'pin')
         const asked = asPinRequested({ ...e, updated_at: this._now().toISOString() } as Engram,
           buildPinRequest(options?.actor ?? this._defaultActor, 'pin', { reason: options?.reason, requested_at: this._now().toISOString() }))
         if (pass) await pass.ask('pin', asked)
-        engrams[idx] = asked
-        await this._updateEngrams(engrams, [asked])
-        await this._syncIndex()
-        pass?.committed('pin', asked)
-        return asked
+        return { write: true, replacement: asked, result: asked, afterWrite: () => { pass?.committed('pin', asked) } }
       }
-      // Pinning is a mutation, so it moves `updated_at`.
-      // A pin (or unpin) settles any pending request for it.
       const updated: Engram = {
         ...(e.pinned !== true ? withoutPinRequest(e as unknown as Record<string, unknown>) as unknown as Engram : e),
         pinned: pinned === true ? true : undefined,
         updated_at: this._now().toISOString(),
       }
-      // Pinned two-tier model: an unpin clears the tier and the priority with
-      // the flag. They describe a pin; left behind, a later re-pin would
-      // silently restore hard-tier membership without the cap ever being
-      // consulted.
       if (pinned !== true) {
         delete (updated as { pinned_tier?: unknown }).pinned_tier
         delete (updated as { pinned_priority?: unknown }).pinned_priority
       }
-      // A re-pin of an engram that still carries `pinned_tier: 'hard'` (written
-      // before unpin cleared it, or by another path) is a hard-tier write.
       await this._assertHardTierFits(updated)
       if (pass) await pass.ask('pin', updated)
-      engrams[idx] = updated
-      // Incremental write: only the (un)pinned engram row changed.
-      await this._updateEngrams(engrams, [updated])
-      await this._syncIndex()
-      pass?.committed('pin', updated)
-      return updated
+      return { write: true, replacement: updated, result: updated, afterWrite: () => { pass?.committed('pin', updated) } }
     })
     if (localResult) return localResult
     if (targetScope === 'primary') return null
-    // A team-store row cannot carry a pin request (the PATCH sends `pinned`
-    // only), so a restricted caller's pin there is refused, not lost.
     if (pinPolicy !== 'allow') throw this._remotePinRefusal(id, 'pin')
 
     let remotePatched: {
@@ -1160,45 +959,23 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
       /** Whether the engram was pinned BEFORE this call; null when unknown. */
       priorPinned: boolean | null
     } | null = null
-    // Remote routing. Strip the namespace prefix
-    // before sending the server the unprefixed ID it knows about. Same
-    // refusal rule as `_updateEngramReturning`: a namespaced id names ONE
-    // store, so its refusal is thrown; a bare id keeps walking and reports
-    // null rather than a success that did not happen.
-    for (const entry of (scopedEntry ? [scopedEntry] : (this.config.stores ?? []))) {
-      if (!entry.url || entry.readonly === true) continue
-      // remote-only: a personal or non-team url store is out of reach.
-      if (this._remoteOnly && !(scopedEntry ? this._isDeliverableTeamScope(entry.scope) : this._remoteOnlyWalkAllows(entry.scope))) continue
-      const serverId = scopedEntry ? this._stripForScope(id, entry.scope) : this._stripRemotePrefix(id, entry.scope)
-      // A bare id names no store: one this folder sends nothing to on its own is not asked.
-      if (!scopedEntry && serverId === id && this._withholdsServer(entry.url)) continue
-      const driver = this._getRemoteDriver({ url: entry.url, token: entry.token, scope: entry.scope })
-      // The team store's host may also hold personal rows under the same token:
-      // act on a bare id only when its row there is in a team scope.
-      if (this._remoteOnly && !(await this._remoteRowOwnedByTeam(driver, this._stripRemotePrefix(id, entry.scope)))) continue
-      // A bare id must be this store's row: a readonly store's row must not be pinned here.
-      if (!scopedEntry && serverId === id) {
-        const current = typeof driver.getById === 'function'
-          ? await driver.getById(serverId).catch(() => null)
-          : null
-        if (current && !this._rowInStore(current, entry)) continue
-        if (!(await this._mayChangeRemoteRow(entry, driver, id, pinned ? 'pin' : 'unpin', current ?? undefined))) continue
-      }
+    // Remote routing: enforce store-scope membership and same-host readonly
+    // protection on BOTH explicit-scope and walk paths before sending PATCH.
+    for (const handle of this._remoteWalkCandidates(id, { targetScope, explicitEntry: scopedEntry, includeReadonly: false })) {
+      const { entry, driver, serverId, isNamespaced } = handle
+      if (this._remoteOnly && !(await handle.isTeamOwned())) continue
+      const access = await handle.checkRowAccess(pinned ? 'pin' : 'unpin', { eagerRow: true })
+      if (access !== 'ok') continue
       try {
-        // Awaited; the server's engram is returned and a refusal reaches the `catch`.
-        // Send the BOOLEAN, including `false`: a PATCH omits `undefined`, so an unpin would
-        // change nothing. Record the prior pin state first (cache, else one GET; pins only)
-        // so a refused pin reverts correctly and pinning it again goes through.
         let priorPinned: boolean | null = null
         if (pinned === true) {
           const cachedRow = ((driver as unknown as { cache?: { engrams?: Engram[] } | null }).cache?.engrams ?? [])
             .find(e => e.id === serverId)
-          const prior = cachedRow ?? (typeof driver.getById === 'function' ? await driver.getById(serverId) : null)
+          const prior = (await handle.getRow()) ?? cachedRow ?? null
           priorPinned = prior ? (prior as { pinned?: boolean }).pinned === true : null
         }
         if (pass) {
-          // Extensions are asked about the memory, so it has to be read first.
-          const row = await driver.getById(serverId)
+          const row = await handle.getRow()
           if (!row) continue
           await pass.ask('pin', { ...row, pinned: pinned || undefined } as Engram)
         }
@@ -1207,7 +984,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
         remotePatched = { patched, driver, serverId, scope: entry.scope, priorPinned }
         break
       } catch (err) {
-        if (serverId !== id || scopedEntry || err instanceof ExtensionRefusedError) throw err
+        if (isNamespaced || scopedEntry || err instanceof ExtensionRefusedError) throw err
         continue
       }
     }

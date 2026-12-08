@@ -379,16 +379,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
       engram.updated_at = this._now().toISOString()
       if (!engram.rationale) engram.rationale = `Retired: ${reason}`
     }
-    const foundInPrimary = await this._withStoreLock(this.paths.engrams, async () => {
-      const engrams = await this._primaryStore.load()
-      const engram = engrams.find(e => e.id === id)
-      if (!engram) return null
-      // A save queued from a remote-only folder is delivered or forgotten,
-      // never retired into a permanent local row.
-      if (Plur._isRemoteOnlyQueued(engram)) throw this._queuedStaysRemote(engram)
-      stamp(engram)
-      await this._writeEngrams(this.paths.engrams, engrams)
-      await this._syncIndex()
+    const recordRetired = (engram: Engram): void => {
       this._appendHistory({
         event: 'engram_retired',
         engram_id: id,
@@ -396,42 +387,30 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
         data: { reason },
       })
       pass?.committed('forget', engram)
-      return engram
-    })
+    }
+    const foundInPrimary = await this._mutatePrimaryRow(id, ({ engram }) => {
+      // A save queued from a remote-only folder is delivered or forgotten,
+      // never retired into a permanent local row.
+      if (Plur._isRemoteOnlyQueued(engram)) throw this._queuedStaysRemote(engram)
+      stamp(engram)
+      return { write: true, result: engram, afterWrite: () => recordRetired(engram) }
+    }, { loadAll: true })
     if (foundInPrimary) {
       for (const m of await this._dropForgottenText(foundInPrimary)) logger.warning(`[plur] tension: ${m}`)
       return true
     }
 
-    // Secondary local stores (namespaced ids) — mirrors forget()'s branch.
-    const storeInfo = await this._findEngramStore(id)
-    if (storeInfo && storeInfo.path !== this.paths.engrams) {
-      if (storeInfo.readonly) throw new Error('Cannot retire engram from readonly store')
-      // Under the secondary store's own lock, load included — same reasoning as
-      // `forget()`'s branch, which this one mirrors. Tension resolution retires
-      // the losing engram, so an unlocked whole-file replace here could delete a
-      // concurrent writer's engrams while resolving a contradiction between two
-      // others.
-      const handled = await this._withStoreLock(storeInfo.path, async () => {
-        const storeEngrams = await this._storeAt(storeInfo.path).load()
-        const engram = storeEngrams.find(e => e.id === storeInfo.originalId)
-        if (!engram) return false
+    const handledSecondary = await this._mutateSecondaryRow(id, {
+      readonlyError: 'Cannot retire engram from readonly store',
+      mutate: ({ engram }) => {
         stamp(engram)
-        await this._writeEngrams(storeInfo.path, storeEngrams)
-        await this._syncIndex()
-        this._appendHistory({
-          event: 'engram_retired',
-          engram_id: id,
-          timestamp: this._now().toISOString(),
-          data: { reason },
-        })
-        pass?.committed('forget', engram)
-        return true
-      })
-      if (handled) {
-        for (const m of this._dropQuotes([id])) logger.warning(`[plur] tension: ${m}`)
-        return true
-      }
+        return 'mutated'
+      },
+      afterWrite: (engram) => recordRetired(engram),
+    })
+    if (handledSecondary) {
+      for (const m of this._dropQuotes([id])) logger.warning(`[plur] tension: ${m}`)
+      return true
     }
     return false
   },

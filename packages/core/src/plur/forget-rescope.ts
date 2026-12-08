@@ -14,15 +14,13 @@ import { logger } from '../logger.js'
 import { classifyOutboxFailure } from '../outbox-health.js'
 import { classifyRemoteFailure, isAuthFailure, mayHaveStored } from '../remote-failure.js'
 import type { Engram } from '../schemas/engram.js'
-import { assertScopeNamesATarget, isLocalOnlyScope, isStorelessScope, STORELESS_SCOPE_FAMILIES } from '../scope-target.js'
+import { isStorelessScope, STORELESS_SCOPE_FAMILIES } from '../scope-target.js'
 import { isSharedScope } from '../scope-util.js'
 import { safeOrigin } from '../store-expand.js'
-import { resolveScopeTarget } from '../store-resolver.js'
 import { hasRestrictedReaders } from '../readers.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
 import type { UploadLocalResult } from '../types.js'
-import { REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 import { type MutationOutcome, type RescopeOptions, type RescopeResult } from './types.js'
 
 import { SCOPE_MATCH_THRESHOLD, decideAutoRoute, rankScopes } from '../scope-routing.js'
@@ -289,261 +287,137 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     }
     const warnings: string[] = []
 
-    // Scope-targeted routing. Ids are minted PER STORE, so one bare id can name
-    // several unrelated engrams; resolving primary-first and retiring whichever
-    // came back could destroy the wrong engram.
-    //
-    // Same shape as the feedback disambiguation: `scope` routes directly, and
-    // an unqualified id that resolves in more than one place is an error.
-    // `forget` is destructive, so refusing beats guessing by a wider margin
-    // here than it does for feedback.
-    const targetScope = options?.scope
-    if (targetScope !== undefined && (typeof targetScope !== 'string' || targetScope.trim() === '')) {
-      throw new TypeError('plur.forget: scope must be a non-empty string')
-    }
-    // Pick up out-of-process config edits so a store registered after startup
-    // is a valid target without a restart (mirrors rescope()). A stale
-    // in-memory config would make the validation below reject a scope that is
-    // in fact configured.
-    if (targetScope) this.reloadConfigIfChanged()
-    if (targetScope && targetScope !== 'primary') {
-      // Resolver lookup: exact match, and a scope two servers claim is refused
-      // before either is asked to delete.
-      const entry = this._scopedUrlEntry(targetScope, 'nothing was retired')
-      if (entry) {
-        if (entry.readonly === true) throw new Error('Cannot retire engram from readonly store')
-        const serverId = this._stripForScope(id, entry.scope)
-        const driver = this._getRemoteDriver({ url: entry.url!, token: entry.token, scope: entry.scope })
-        const remoteEngram = await driver.getById(serverId)
-        // `getById` answers null both for a 404 and for a server that did not
-        // answer; only the first is absence.
-        if (!remoteEngram) {
-          const ownership = driver.probeById
-            ? await driver.probeById(serverId, { signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS) }) : 'absent'
-          if (ownership !== 'absent') {
-            throw new Error(
-              `Cannot reach "${targetScope}" to retire "${id}" — nothing was retired. `
-              + `The token may be expired or the server unavailable; retry once access is restored.`,
-            )
-          }
-          throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
-        }
-        // Another store's row on the same server, a read-only one's perhaps.
-        if (!this._rowInStore(remoteEngram, entry)) throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
-        refuseLocked(remoteEngram)
-        const removed = await driver.remove(serverId)
-        if (removed) told?.('forget', remoteEngram)
-        if (!removed) {
+    // Scope-targeted routing: explicit `scope` routes directly; unqualified ids
+    // are disambiguated below rather than guessed.
+    const targetScope = this._validateExplicitScope(options?.scope, 'plur.forget')
+    // Resolver lookup: exact match, and a scope two servers claim is refused
+    // before either is asked to delete.
+    const entry = this._resolveScopedRemoteTarget(targetScope, {
+      outcome: 'nothing was retired',
+      action: 'retire from',
+      localAction: 'retire the LOCAL engram',
+    })
+    if (entry) {
+      if (entry.readonly === true) throw new Error('Cannot retire engram from readonly store')
+      const handle = this._openRemoteTarget(entry, id, { explicitScope: true })
+      const remoteEngram = await handle.getRow()
+      // `getById` answers null both for a 404 and for a server that did not
+      // answer; only the first is absence.
+      if (!remoteEngram) {
+        const ownership = typeof handle.driver.probeById === 'function' ? await handle.probeOwnership() : 'absent'
+        if (ownership !== 'absent') {
           throw new Error(
-            `Engram ${id} exists in ${targetScope} but the server refused to retire it — it was NOT removed. `
-            + `Check that the token has delete rights for that scope.`,
+            `Cannot reach "${targetScope}" to retire "${id}" — nothing was retired. `
+            + `The token may be expired or the server unavailable; retry once access is restored.`,
           )
         }
-        this._appendHistory({
-          event: 'engram_retired',
-          engram_id: id,
-          timestamp: this._now().toISOString(),
-          data: { reason: reason ?? null, routed_to: 'remote', scope: targetScope },
-        })
-        return { warnings }
+        throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
       }
-      // No URL-backed store carries this scope. Because `targetScope` is
-      // truthy, the `if (!targetScope)` ambiguity guard below is skipped, so a
-      // MISTYPED scope would silently disable the guard and restore
-      // first-match-wins on exactly the id the guard exists to refuse.
-      //
-      // So validate that the scope names something before trusting it as a
-      // disambiguation signal. Same rule and same wording as rescope(): a scope
-      // that reaches neither a local family nor a configured store is a caller
-      // error, not a hint.
-      assertScopeNamesATarget(
-        targetScope, this.config.stores ?? [], 'retire from', 'retire the LOCAL engram',
-      )
-      // Past this point the scope names a local-family or non-URL store, so it
-      // is a genuine disambiguation signal and the ambiguity guard is
-      // deliberately skipped: the caller has already said which side they mean.
+      // Enforce both store-scope membership and same-host readonly protection.
+      const access = await handle.checkRowAccess('retire', { eagerRow: true })
+      if (access !== 'ok') throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
+      refuseLocked(remoteEngram)
+      const removed = await handle.driver.remove(handle.serverId)
+      if (removed) told?.('forget', remoteEngram)
+      if (!removed) {
+        throw new Error(
+          `Engram ${id} exists in ${targetScope} but the server refused to retire it — it was NOT removed. `
+          + `Check that the token has delete rights for that scope.`,
+        )
+      }
+      this._appendHistory({
+        event: 'engram_retired',
+        engram_id: id,
+        timestamp: this._now().toISOString(),
+        data: { reason: reason ?? null, routed_to: 'remote', scope: targetScope },
+      })
+      return { warnings }
     }
 
-    // A namespaced id retires in the one store it names: an old-form id shared
-    // by several stores is resolved, or refused.
+    // A namespaced id retires in the one store it names.
     if (!targetScope) id = await this._resolveNamespacedId(id, 'retire')
 
-    // Check primary first.
-    // Reference-counted retirement: decrement write_count; only physically
-    // retire when it reaches 0. forget() called N times on an engram with
-    // write_count=N retires it; called fewer times, the engram stays active
-    // with a lower count. options.force=true retires immediately.
-    // The collision probe runs OUTSIDE the store lock, so a hanging remote
-    // cannot hold the lock every other writer needs; each probe is bounded.
-    // Only for a bare id with no scope that names a live local row.
-    let probedOutsideLock = false
-    // No url store, nothing to probe, and no extra read.
-    if (!targetScope && this._hasUrlStore()) {
-      const pre = (await this._loadTargeted([id])).find(e => e.id === id)
-      if (pre && pre.status !== 'retired') {
-        this._decideForgetProbes(id, await this._probeIdCollisions(id), warnings)
-        probedOutsideLock = true
-      }
-    }
+    // Collision probe runs outside the store lock so a hanging remote cannot
+    // block other local writers.
+    const probedOutsideLock = await this._probePrimaryCollisionBeforeLock(id, {
+      targetScope,
+      onlyIf: row => row.status !== 'retired',
+      decide: probes => this._decideForgetProbes(id, probes, warnings),
+    })
     const logForget = (before: number, after: number, more: Record<string, unknown> = {}) => this._appendHistory({
       event: after === 0 ? 'engram_retired' : 'engram_decremented',
       engram_id: id,
       timestamp: this._now().toISOString(),
       data: { reason: reason ?? null, write_count_before: before, write_count_after: after, ...more },
     })
-    const foundInPrimary = await this._withStoreLock(this.paths.engrams, async () => {
-      // Targeted read: a miss still means "not in the primary store"
-      // and still falls through to the secondary stores below.
-      const engrams = await this._loadTargeted([id])
-      const engram = engrams.find(e => e.id === id)
-      if (!engram) return false
-
-      // Ambiguity guard, past the not-found return: only an id that resolves in
-      // more than one place is ambiguous; remote-only ids route straight through.
-      // A cold cache must not downgrade to first-match-wins: fall back to a
-      // bounded live lookup, and refuse if it cannot complete (scope: "primary"
-      // skips this). Normally probed before the lock (`probedOutsideLock`); here
-      // only for a row that appeared in between.
+    // Reference-counted retirement in primary: already-retired writes no second
+    // retirement event, a cold cache never downgrades the ambiguity guard, and
+    // any pending outbox push is cancelled so it cannot be resurrected remotely.
+    const foundInPrimary = await this._mutatePrimaryRow(id, async ({ engram }) => {
       if (!targetScope && !probedOutsideLock && engram.status !== 'retired') {
         this._decideForgetProbes(id, await this._probeIdCollisions(id), warnings)
       }
-
-      // Already retired: nothing to do. An explicitly-scoped forget skips the
-      // MCP layer's prior getById, so without this a second scoped forget would
-      // rewrite the row and append a SECOND `engram_retired` event. History is
-      // the audit trail for a destructive irreversible operation; it must not
-      // record a retirement that did not happen.
-      if (engram.status === 'retired') return true
+      if (engram.status === 'retired') return { write: false, result: true }
       refuseLocked(engram)
-
       const { before, after } = countForget(engram, options?.force, reason, this._now())
-      if (after === 0) {
-        // Cancel any pending outbox push: a retired engram must not be
-        // resurrected on the remote by a queued flush. Strip _outbox now so
-        // flushOutbox() never attempts to push this engram.
-        if ((engram as any).structured_data?._outbox) {
-          const sd = { ...((engram as any).structured_data as Record<string, unknown>) }
-          // A send nobody heard back from may be on the server: that copy goes too.
-          withdrawSent(sd, sd._outbox as QueuedWrite, this._now().toISOString())
-          delete sd._outbox
-          ;(engram as any).structured_data = Object.keys(sd).length > 0 ? sd : undefined
-        }
+      if (after === 0 && (engram as any).structured_data?._outbox) {
+        const sd = { ...((engram as any).structured_data as Record<string, unknown>) }
+        withdrawSent(sd, sd._outbox as QueuedWrite, this._now().toISOString())
+        delete sd._outbox
+        ;(engram as any).structured_data = Object.keys(sd).length > 0 ? sd : undefined
       }
-
-      // Incremental write: retirement is a status flip on one row. The engram
-      // is soft-retired in place, never deleted, so this is an update, not a
-      // removal.
-      await this._updateEngrams(engrams, [engram])
-      await this._syncIndex()
-      told?.(after === 0 ? 'forget' : 'update', engram)
-      logForget(before, after)
-      return true
+      return {
+        write: true,
+        result: true,
+        afterWrite: () => {
+          told?.(after === 0 ? 'forget' : 'update', engram)
+          logForget(before, after)
+        },
+      }
     })
-
     if (foundInPrimary) return { warnings }
 
-    // Check stores for namespaced IDs, with the same write-count decrement as
-    // the primary store.
-    const storeInfo = await this._findEngramStore(id)
-    if (storeInfo && storeInfo.path !== this.paths.engrams) {
-      if (storeInfo.readonly) {
-        throw new Error('Cannot retire engram from readonly store')
-      }
-      // Under the SECONDARY store's own lock, with the load INSIDE it.
-      //
-      // `_writeEngrams` replaces the whole file, so an unlocked read-modify-write
-      // would let two processes retiring different engrams in one team store
-      // delete every engram the other had added in between. Loading first and
-      // locking only the write leaves the same race, just narrower.
-      //
-      // Keyed on `storeInfo.path`, which the guard above proves is not
-      // `this.paths.engrams`, so this cannot deadlock against a primary lock.
-      const handled = await this._withStoreLock(storeInfo.path, async () => {
-        const storeEngrams = await this._storeAt(storeInfo.path).load()
-        const engram = storeEngrams.find(e => e.id === storeInfo.originalId)
-        if (!engram) return false
-        // Already retired: nothing to do, as in the primary store.
-        if (engram.status === 'retired') return true
+    // Secondary file stores (namespaced IDs), with the same write-count decrement.
+    let secondaryCounts: { before: number; after: number } | null = null
+    const handledSecondary = await this._mutateSecondaryRow(id, {
+      readonlyError: 'Cannot retire engram from readonly store',
+      mutate: ({ engram }) => {
+        if (engram.status === 'retired') return 'noop'
         refuseLocked(engram)
-        const { before, after } = countForget(engram, options?.force, reason, this._now())
-        await this._writeEngrams(storeInfo.path, storeEngrams)
-        await this._syncIndex()
-        told?.(after === 0 ? 'forget' : 'update', { ...engram, id, _storeScope: this.config.stores?.find(s => s.path === storeInfo.path)?.scope } as Engram)
-        logForget(before, after, { routed_to: 'secondary-store' })
-        return true
-      })
-      // Not found in the secondary store: fall through to the remote search.
-      if (handled) return { warnings }
-    }
+        secondaryCounts = countForget(engram, options?.force, reason, this._now())
+        return 'mutated'
+      },
+      afterWrite: (engram, storeInfo) => {
+        const counts = secondaryCounts!
+        told?.(counts.after === 0 ? 'forget' : 'update', { ...engram, id, _storeScope: this.config.stores?.find(s => s.path === storeInfo.path)?.scope } as Engram)
+        logForget(counts.before, counts.after, { routed_to: 'secondary-store' })
+      },
+    })
+    if (handledSecondary) return { warnings }
 
-    // Check remote stores: the engram may live on an enterprise server.
-    //
-    // An explicit LOCAL-family scope (`primary`, `local`, `global`,
-    // `project:*`) is a local-only request. Falling through to the remote walk
-    // would retire a remote engram the caller just said they did not mean. The
-    // predicate is shared with `feedback` so the two cannot drift.
-    // Stores are passed, so a `project:*` scope a URL store claims EXACTLY (the
-    // resolver) is NOT local-only and reaches it; one a store only contains
-    // stays local, as its writes do. An explicit scope the resolver keeps local
-    // (a path store, or the local store a personal scope selects) is local too.
-    if (targetScope && (isLocalOnlyScope(targetScope, this.config.stores ?? [])
-      || resolveScopeTarget(targetScope, this.config.stores ?? []).kind === 'local')) {
-      throw new Error(
-        `Engram not found in the local store: ${id} (scope: "${targetScope}"). `
-        + `That scope names a local target, so no remote store was searched. `
-        + `Omit scope to search everywhere, or pass the remote scope to target it directly.`,
-      )
-    }
+    // An explicit local-family or locally-resolved scope never falls through to
+    // the remote walk.
+    this._assertScopeAllowsRemoteWalk(id, targetScope)
 
-    // Strip store prefix before querying remote.
     let refusedBy: string | null = null
     /** Stores this walk could not reach, so "not found" cannot claim absence
      *  it never verified. Recorded, NOT thrown on: a degraded fleet must not
      *  stop a retire. */
     const unreachedStores: string[] = []
-    // Deferred throw for unreachable stores whose prefix matched the id.
-    // storePrefix() is a lossy 3-char derivation: two distinct scopes can produce
-    // the same prefix, so a prefix match does not prove this store is the unique
-    // owner. Throwing immediately would abort the walk and prevent a later
-    // reachable store (same prefix, actual owner) from retiring the engram.
-    // Record and defer: fire only after the walk completes without a retirement.
     const unreachedNamed: string[] = []
-    for (const entry of (this.config.stores ?? [])) {
-      if (!entry.url) continue
-      // Remote-only mode: a personal or non-team url store is out of reach.
-      if (this._remoteOnly && !this._remoteOnlyWalkAllows(entry.scope, options?.scope)) continue
-      // An explicit scope names its store exactly: the walk never
-      // retires a row of a store that does not claim that scope.
-      if (targetScope && entry.scope !== targetScope) continue
-      const serverId = this._stripRemotePrefix(id, entry.scope)
-      // A bare id names no store: one this folder sends nothing to on its own is not asked.
-      if (!targetScope && serverId === id && this._withholdsServer(entry.url)) continue
+    for (const handle of this._remoteWalkCandidates(id, { targetScope, includeReadonly: true })) {
+      const { entry, driver, serverId, isNamespaced } = handle
       if (entry.readonly === true) {
-        // Check if the engram exists here before throwing, so readonly
-        // errors are specific ("cannot retire from readonly") not generic.
-        const roDriver = this._getRemoteDriver({ url: entry.url, token: entry.token, scope: entry.scope })
-        const roFound = await roDriver.getById(serverId)
+        const roFound = await handle.getRow()
         if (roFound && this._rowInStore(roFound, entry)) throw new Error('Cannot retire engram from readonly store')
         continue
       }
-      const driver = this._getRemoteDriver({ url: entry.url, token: entry.token, scope: entry.scope })
-      // The team store's host may also hold personal rows under the same token:
-      // act on a bare id only when its row there is in a team scope.
-      if (this._remoteOnly && !(await this._remoteRowOwnedByTeam(driver, this._stripRemotePrefix(id, entry.scope)))) continue
-      // Tri-state ownership: `getById` cannot tell "absent" from "did not
-      // answer", and an unreachable remote must not be claimed absent.
-      // Bare IDs: the walk CONTINUES on `unknown` (a degraded fleet must not stop
-      // a retire); the store is recorded for the final message. Namespaced IDs:
-      // prefixes are lossy, so record the error and fire it only if the walk
-      // ends without a retirement. A driver without `probeById` stays two-state.
-      const ownership: 'owned' | 'absent' | 'unknown' = driver.probeById
-        // Bounded like the collision probe.
-        ? await driver.probeById(serverId, { signal: AbortSignal.timeout(REMOTE_PROBE_TIMEOUT_MS) })
-        : ((await driver.getById(serverId)) ? 'owned' : 'absent')
+      if (this._remoteOnly && !(await handle.isTeamOwned())) continue
+      // Tri-state ownership: an unreachable remote must not be claimed absent;
+      // bare IDs continue and record the store, namespaced IDs defer throwing.
+      const ownership = await handle.probeOwnership()
       if (ownership === 'unknown') {
-        const isNamespaced = id !== serverId
         if (isNamespaced) {
-          // Record and continue; do not throw yet.
           unreachedNamed.push(entry.scope ?? entry.url!)
           continue
         }
@@ -555,48 +429,37 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         continue
       }
       if (ownership === 'absent') continue
-      const found = await driver.getById(serverId)
-      // Another store's row on the same server is not this store's to retire.
-      if (found && !this._rowInStore(found, entry)) continue
-      if (found && !targetScope) await this._mayChangeRemoteRow(entry, driver, id, 'retire', found)
-      // Remote-only mode: a team store's host can also hold personal rows under
-      // the same token; only a row in a team scope is retired from the folder.
-      if (found && this._remoteOnly && !this._isDeliverableTeamScope(found.scope)) continue
-      if (found) {
-        refuseLocked(found)
-        const removed = await driver.remove(serverId)
-        if (removed) {
-          told?.('forget', found)
-          this._appendHistory({
-            event: 'engram_retired',
-            engram_id: id,
-            timestamp: this._now().toISOString(),
-            data: { reason: reason ?? null, routed_to: 'remote' },
-          })
-          // A namespaced id names its store: the others do not matter.
-          const unreached = serverId !== id ? unreachedNamed : unreachedStores
-          if (unreached.length > 0) {
-            warnings.push(`Retired in ${entry.scope ?? entry.url}. ${unreached.map(u => `"${u}"`).join(' and ')} could not be reached, so a memory with this id there, if any, was not looked at.`)
-          }
-          return { warnings }
+      const found = await handle.getRow()
+      if (!found) continue
+      const access = await handle.checkRowAccess('retire', { eagerRow: true })
+      if (access !== 'ok') continue
+      if (this._remoteOnly && !this._isDeliverableTeamScope(found.scope)) continue
+      refuseLocked(found)
+      const removed = await driver.remove(serverId)
+      if (removed) {
+        told?.('forget', found)
+        this._appendHistory({
+          event: 'engram_retired',
+          engram_id: id,
+          timestamp: this._now().toISOString(),
+          data: { reason: reason ?? null, routed_to: 'remote' },
+        })
+        const unreached = isNamespaced ? unreachedNamed : unreachedStores
+        if (unreached.length > 0) {
+          warnings.push(`Retired in ${entry.scope ?? entry.url}. ${unreached.map(u => `"${u}"`).join(' and ')} could not be reached, so a memory with this id there, if any, was not looked at.`)
         }
-        // Found it, and the server declined to remove it. Remember where, so
-        // the error below can say what actually happened.
-        refusedBy = entry.scope ?? 'a remote store'
+        return { warnings }
       }
+      refusedBy = entry.scope ?? 'a remote store'
     }
 
-    // A refused DELETE is not a missing engram and must not be reported as one:
-    // a user told their engram does not exist stops looking, and it is still
-    // there.
+    // A refused DELETE is not a missing engram and must not be reported as one.
     if (refusedBy) {
       throw new Error(
         `Engram ${id} exists in ${refusedBy} but the server refused to retire it — it was NOT removed. `
         + `Check that the token has delete rights for that scope.`,
       )
     }
-    // Sits above "Engram not found" because "cannot reach" is actionable (the
-    // engram may exist) while "not found" falsely claims absence.
     if (unreachedNamed.length > 0) {
       throw new Error(
         `Cannot reach ${unreachedNamed.map(u => `"${u}"`).join(' or ')} to retire "${id}" — `
@@ -604,8 +467,6 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         + `Retry once access is restored, or pass scope: "${unreachedNamed[0]}" to target that store directly.`,
       )
     }
-    // Still "Engram not found" (callers and tests depend on that phrase),
-    // but never a bare claim of absence when a store could not be reached.
     throw new Error(
       unreachedStores.length > 0
         ? `Engram not found: ${id} — but ${unreachedStores.length} store(s) could not be reached `
