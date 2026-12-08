@@ -7,13 +7,13 @@
     "url": "https://github.com/plur-ai/plur",
     "source": "github"
   },
-  "version": "0.24.1",
+  "version": "0.25.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@plur-ai/plur",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "packageArguments": [
         {
           "type": "positional",
