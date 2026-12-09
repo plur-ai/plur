@@ -213,6 +213,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         session: options?.session_id,
         remote: options?.remote,
         remote_timeout_ms: options?.remote_timeout_ms,
+        trigger: options?.trigger,
       }, deadlineAt)
       const { result: remoteResult, report } = await this._awaitRemote(remotePromise, deadlineAt)
       const remote = this._remoteInjectCandidates(remoteResult, local)
@@ -271,6 +272,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       remote: options?.remote,
       remote_timeout_ms: options?.remote_timeout_ms,
       remote_project: options?.remote_project,
+      trigger: options?.trigger,
     }, deadlineAt)
     // Use actual cosine similarity scores as boosts so the 0.5 threshold in
     // selectAndSpread is meaningful; rank-based boosts would give the top

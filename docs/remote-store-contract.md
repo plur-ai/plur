@@ -82,6 +82,43 @@ doctor requires a session-start run after that time. Changed hooks need a
 new run. Missing evidence prompts a new session; Codex also needs `/hooks` and
 explicit trust. MCP doctor checks the engine/server, not editor hook trust.
 
+---
+
+## `POST /api/v1/recall` — what triggered the read
+
+Every recall the client sends to a team server carries two request headers
+(#1973), so a server can tell automatic memory (a hook) from an agent's tool
+call and from a person at a terminal:
+
+| Header | Value |
+|---|---|
+| `X-Plur-Client` | `plur-core/<version>`, or `plur-core` when the version is not known |
+| `X-Plur-Source` | one value from the fixed list below; absent when the caller named no trigger |
+
+The fixed list for `X-Plur-Source`:
+
+| Value | Sent by |
+|---|---|
+| `hook:prompt` | a hook that runs when the user sends a prompt (the Claude Code first-prompt injection, the Codex and Antigravity prompt hooks) |
+| `hook:session-start` | a hook that runs when a session starts or resumes (Claude Code after compaction, the Codex and Cursor session-start hooks) |
+| `hook:event` | the other event hooks: a skill, an agent, plan mode, a subagent |
+| `tool` | the agent called a tool: `plur_recall`, `plur_inject`, `plur_session_start` |
+| `cli` | a person typed `plur recall` or `plur inject` |
+
+The client never sends a value outside this list. A tool call never sends a
+`hook:` value. A read with no `X-Plur-Source` (an older client, a library caller
+that named no trigger, or a plugin that does not set one yet) should be counted
+as "any source", never as a hook or a tool call. Programs that run `plur recall`
+or `plur inject` on someone's behalf (bridges to other agents) report `cli`.
+
+**Privacy.** The headers say only what triggered the request and which client
+version sent it. They carry nothing about the query, the folder, the project or
+the user; the query is in the body as before, and the user is the token. They
+are not written to the local store.
+
+A server that does not know the headers ignores them: the request body is
+unchanged.
+
 # Remote store: retried writes
 
 How the client retries a write to a team store, and what a server does to make

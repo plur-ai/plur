@@ -69,8 +69,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // The *WithMeta forms: same results, plus what the server leg did on this
   // call and whether the results are complete.
   const meta = flags.fast
-    ? await plur.recallWithMeta(query, { limit, scope, domain, tags, session, remote, remote_timeout_ms, include_replaced, requester: takeRequester(args), ...hintsOption(hints) })
-    : await plur.recallHybridWithMeta(query, { limit, scope, domain, tags, session, remote, remote_timeout_ms, include_replaced, requester: takeRequester(args), ...hintsOption(hints) })
+    ? await plur.recallWithMeta(query, { limit, scope, domain, tags, session, remote, remote_timeout_ms, include_replaced, trigger: 'cli', requester: takeRequester(args), ...hintsOption(hints) })
+    : await plur.recallHybridWithMeta(query, { limit, scope, domain, tags, session, remote, remote_timeout_ms, include_replaced, trigger: 'cli', requester: takeRequester(args), ...hintsOption(hints) })
   // recallHybrid() slices to the limit; recall() does not.
   const engrams = flags.fast ? meta.engrams : meta.engrams.slice(0, limit ?? 20)
   const hybrid = meta as { mode?: string; degraded_reason?: string; embedderError?: string | null }

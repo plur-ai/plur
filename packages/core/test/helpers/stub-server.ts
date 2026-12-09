@@ -202,6 +202,8 @@ export class StubServer {
   recallCalls = 0
   /** Last POST /api/v1/recall request body (assert scopes/query/timeout_ms). */
   lastRecallBody: Record<string, unknown> | null = null
+  /** Last POST /api/v1/recall request headers, lower-cased names (assert X-Plur-Source, #1973). */
+  lastRecallHeaders: Record<string, string | string[] | undefined> | null = null
 
   // --- POST /api/v1/auth/device + /api/v1/auth/token (device sign-in, RFC 8628) ---
   // Mirrors enterprise src/device/api-router.ts and store.ts: unauthenticated,
@@ -363,6 +365,7 @@ export class StubServer {
     this.recallBare = false
     this.recallEnvelope = {}
     this.recallCalls = 0
+    this.lastRecallHeaders = null
     this.lastRecallBody = null
     this.lastAppendBody = null
     this.feedbackBodies = []
@@ -497,6 +500,7 @@ export class StubServer {
     // client failure table.
     if (method === 'POST' && path === '/api/v1/recall') {
       this.recallCalls++
+      this.lastRecallHeaders = { ...req.headers }
       this.readBody(req, (body) => {
         this.lastRecallBody = body
         const respond = () => {

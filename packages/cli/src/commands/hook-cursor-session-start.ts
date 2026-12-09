@@ -91,7 +91,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     // (`alwaysApply`) and in the conversation's initial system context, which
     // this hook writes; whether Cursor's summary keeps those is Cursor's.
     // The budget is config.yaml `injection_budget`, as in every harness.
-    const injectOpts = { budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET, include_pinned: true, ...(projectConfig.scope ? { scope: projectConfig.scope } : {}) }
+    const injectOpts = { budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET, include_pinned: true, trigger: 'hook:session-start' as const, ...(projectConfig.scope ? { scope: projectConfig.scope } : {}) }
 
     // NOT hybrid, and therefore NOT remote — see the BM25-only note in this
     // file's header. This hook is bounded at 10s, and hybrid loads the BGE
