@@ -218,11 +218,13 @@ describe('every RemoteStore request is bounded', () => {
     // The reason this is a helper and not six call-site fixes: a rule enforced
     // by convention at N sites holds at N-1 of them. Asserted against the
     // source so a seventh bare `fetch` fails here rather than in production.
-    const src = readFileSync(join(__dirname, '..', 'src', 'store', 'remote-store.ts'), 'utf8')
+    const remoteFiles = ['remote-store.ts', 'remote-pagination.ts', 'remote-me.ts', 'remote-errors.ts']
+    const src = remoteFiles.map(f => readFileSync(join(__dirname, '..', 'src', 'store', f), 'utf8')).join('\n')
     const bare = [...src.matchAll(/await (?:authenticatedFetch|fetch)\(/g)]
-    // Exactly TWO, and now the comment and the number agree. This said "exactly
-    // two" while naming three and asserting <= 3, and the exemption it granted
-    // was wrong: `load`'s pager does read its body inside its own timer,
+    // Exactly TWO across the remote-store modules, and now the comment and the
+    // number agree. This said "exactly two" while naming three and asserting
+    // <= 3, and the exemption it granted was wrong: `load`'s pager (now in
+    // `remote-pagination.ts`) does read its body inside its own timer,
     // `existsById` did not (#1155). It now uses the shared helper, so the third
     // exemption is gone rather than documented.
     //

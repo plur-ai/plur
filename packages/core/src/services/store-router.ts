@@ -64,13 +64,18 @@ export class StoreRouterService {
     })
   }
 
-  resolveRemoteStoreForScope(scope: string, stores: readonly StoreEntry[]): RemoteStore | null {
+  resolveRemoteStoreForScope(
+    scope: string,
+    stores: readonly StoreEntry[],
+    getDriver?: (entry: { url: string; token?: string; scope: string }) => RemoteStore,
+  ): RemoteStore | null {
     // A scope two servers claim is refused, never sent to whichever is listed first.
     const target = resolveScopeTarget(scope, stores)
     if (target.kind === 'conflict') throw new ScopeConflictError(scope, target.servers)
     if (target.kind !== 'remote' || !target.writable) return null
     const { entry } = target
-    return this.getRemoteDriver({ url: entry.url!, token: entry.token, scope: entry.scope }, stores)
+    const driverEntry = { url: entry.url!, token: entry.token, scope: entry.scope }
+    return getDriver ? getDriver(driverEntry) : this.getRemoteDriver(driverEntry, stores)
   }
 
   refuseScopeConflict(scope: string, stores: readonly StoreEntry[]): void {

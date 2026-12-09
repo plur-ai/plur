@@ -46,7 +46,11 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
   },
 
   _resolveRemoteStoreForScope(scope: string): RemoteStore | null {
-    return this._runtime.storeRouter.resolveRemoteStoreForScope(scope, this.config.stores ?? [])
+    return this._runtime.storeRouter.resolveRemoteStoreForScope(
+      scope,
+      this.config.stores ?? [],
+      entry => this._getRemoteDriver(entry),
+    )
   },
 
   _refuseScopeConflict(scope: string): void {
