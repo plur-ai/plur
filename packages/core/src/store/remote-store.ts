@@ -1,12 +1,10 @@
 import { isPlainObject } from '../canonical-json.js'
 import { staysHere } from '../may-leave.js'
 import { createHash } from 'crypto'
-import { z } from 'zod'
-import { ActivationSchema, type Engram } from '../schemas/engram.js'
+import type { Engram } from '../schemas/engram.js'
 import { logger } from '../logger.js'
-import { normalizeEngramInput } from '../normalize-engram.js'
+import { internalMetaOf } from '../internal-meta.js'
 import type { ScopeSource } from '../scope-routing.js'
-import { isScopeWithin } from '../scope-util.js'
 import { redactToken } from '../redact-token.js'
 import { authenticatedFetch, RemoteConfigurationError, RemoteRequestError, safeOrigin } from './authenticated-fetch.js'
 import {
@@ -20,6 +18,11 @@ import {
 import {
   DRAFT_CAPABILITY, FEEDBACK_SOURCE_CAPABILITY, isSafeHost, parseMeResponse, type MeResponse,
 } from './remote-me.js'
+import {
+  errorBodyFields, isServerId, LOAD_FETCH_TIMEOUT_MS, loadRemotePages, MAX_REMOTE_PAGE_BYTES,
+  MAX_REMOTE_STORE_RESPONSE_BYTES, nestValidity, readBodyCapped, readJsonCapped,
+  RemoteRowSchema, reshapeRemoteRow, salvageRemoteRow,
+} from './remote-pagination.js'
 
 export {
   RemoteRequestError, safeOrigin,
@@ -30,6 +33,7 @@ export {
   TokenEnvUnsetError, tokenEnvUnsetDetail, tokenEnvUnsetFix, tokenEnvUnsetMessage,
   _resetRemoteHostBreaker,
   DRAFT_CAPABILITY, FEEDBACK_SOURCE_CAPABILITY, isSafeHost, type MeResponse,
+  LOAD_FETCH_TIMEOUT_MS, nestValidity, readBodyCapped, RemoteRowSchema, salvageRemoteRow,
 }
 
 export interface WriteCheckResult { scope: string; writable: boolean; review_held: boolean; reason?: string }
@@ -37,100 +41,8 @@ export interface WriteCheckResult { scope: string; writable: boolean; review_hel
 /** The values `scope_source` may carry on the wire; anything else is omitted. */
 const SCOPE_SOURCES: ReadonlySet<string> = new Set<ScopeSource>(['explicit', 'session', 'default', 'routed'])
 
-/**
- * Lenient validation for semi-trusted remote rows: optional fields may be omitted,
- * but security-relevant fields are type-checked and broken rows rejected, so a
- * malicious remote cannot inject type-confused data into the injection pool.
- * `.passthrough()` keeps unmodeled fields. Exported so remote-recall.ts validates
- * /api/v1/recall rows through the SAME schema — one trust boundary.
- */
-export const RemoteRowSchema = z.object({
-  id: z.string().regex(/^(ENG|ABS|META)-[A-Za-z0-9-]+$/),
-  scope: z.string().min(1),
-  status: z.enum(['active', 'dormant', 'retired', 'candidate']),
-  statement: z.string().min(1),
-  type: z.enum(['behavioral', 'terminological', 'procedural', 'architectural']).optional(),
-  pinned: z.boolean().optional(),
-  commitment: z.enum(['exploring', 'leaning', 'decided', 'locked', 'draft']).optional(),
-  visibility: z.enum(['private', 'public', 'template']).optional(),
-  // Fields rendered into agent context or used in arithmetic — type confusion
-  // here either throws at injection time (confidence_score.toFixed in
-  // formatLayer3) or feeds non-string data into the context. nullish() because
-  // servers may emit explicit nulls for absent values.
-  confidence_score: z.number().nullish(),
-  rationale: z.string().nullish(),
-  summary: z.string().nullish(),
-  domain: z.string().nullish(),
-  // security audit 2026-11-06: rendered by contraindicationLines, so a drifted type is stripped by salvage
-  contraindications: z.array(z.string()).nullish(),
-}).passthrough()
-
-// Timeout for each page fetch inside load(). Background loads are not on
-// the hot path — a degraded network that never delivers headers must still
-// eventually unblock the caller. 30 s is generous for a healthy
-// server while still keeping the process mortal on a blackholed route.
-export const LOAD_FETCH_TIMEOUT_MS = 30_000
-
-/**
- * Fields whose ABSENCE is more permissive than any present value, so salvage must
- * never strip them (that would turn a fail-closed check into fail-open):
- *   - `visibility`: the pack-export privacy gate; an unvalidated row must DROP.
- *   - `pinned`: stripping silently un-pins a team engram.
- *   - `commitment`: stripping turns a draft into an approved memory. (The other
- *     half, a replacement link, is checked by `replacementLinkReadable`.)
- * Other optional fields only remove content or privilege when absent.
- */
-const NEVER_STRIP = new Set(['visibility', 'pinned', 'commitment'])
-
-/** Per-process dedupe for salvage warnings: one line per (store, field-set), on BOTH read paths. */
-const warnedSalvages = new Set<string>()
-
 /** PATCH fields that say nothing about a memory's content. */
 const PATCH_STATE_FIELDS: ReadonlySet<string> = new Set(['pinned', 'status'])
-
-// security audit 2026-11-06: remote store bodies are read under a byte cap (a page, any other response).
-const MAX_REMOTE_PAGE_BYTES = 4 * 1024 * 1024
-const MAX_REMOTE_STORE_RESPONSE_BYTES = 1024 * 1024
-
-/**
- * Read a response body as text, refusing it (null) once it passes `cap`
- * bytes: an oversized content-length is refused before reading, and a stream
- * is counted and cancelled at the cap, so the excess is never buffered.
- * Shared by this store and the recall client (remote-recall.ts).
- */
-export async function readBodyCapped(res: Response, cap: number): Promise<string | null> {
-  const len = res.headers?.get('content-length')
-  if (len && parseInt(len, 10) > cap) return null
-  const body = (res as { body?: { getReader?: () => { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } } }).body
-  if (body && typeof body.getReader === 'function') {
-    const reader = body.getReader()
-    const chunks: Buffer[] = []
-    let total = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (value) {
-        total += value.byteLength
-        if (total > cap) {
-          try { await reader.cancel() } catch { /* already dead */ }
-          return null
-        }
-        chunks.push(Buffer.from(value))
-      }
-    }
-    return Buffer.concat(chunks).toString('utf8')
-  }
-  const text = await res.text()
-  return Buffer.byteLength(text, 'utf8') > cap ? null : text
-}
-
-/** {@link readBodyCapped} parsed as JSON (undefined when unparseable); a test double without a body stream uses its json(). */
-async function readJsonCapped(res: Response, cap: number): Promise<{ json: unknown } | null> {
-  if (typeof (res as { body?: { getReader?: unknown } | null }).body?.getReader !== 'function') return { json: await res.json().catch(() => undefined) }
-  const text = await readBodyCapped(res, cap)
-  if (text === null) return null
-  try { return { json: JSON.parse(text) } } catch { return { json: undefined } }
-}
 
 /**
  * A response whose body has already been read, inside the request deadline.
@@ -148,164 +60,6 @@ interface BoundedResponse {
   /** A non-2xx body's `error` code and `id`, read from the raw body. */
   readonly code?: string
   readonly errorId?: string
-}
-
-/** A server-assigned engram id this client accepts. */
-function isServerId(id: unknown): id is string {
-  return typeof id === 'string' && id.length > 0 && id.length <= 128 && /^[\w:./-]+$/.test(id)
-}
-
-/** The machine-readable part of an error body: parsed whole, not from the shortened display text. */
-function errorBodyFields(raw: string | null): { code?: string; errorId?: string } {
-  let body: unknown
-  try { body = JSON.parse(raw ?? '') } catch { return {} }
-  if (!isPlainObject(body)) return {}
-  return {
-    ...(typeof body.error === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(body.error) ? { code: body.error } : {}),
-    ...(isServerId(body.id) ? { errorId: body.id } : {}),
-  }
-}
-
-/**
- * Top-level `_`-prefixed keys are LOADER bookkeeping, never server data:
- * `_pack`, `_storeScope` and `_originalId` are stamped by the code that loads
- * a row and are read as the row's origin (tensions.ts `engramOrigin`, the
- * `withoutPacks` filter, injected-pack counting). Left in place, a
- * server-supplied `_pack` would let a remote writer give its row an installed
- * pack's origin and defeat the measured-under gate. Stripped here, at the one trust
- * boundary both remote legs share, so the loaders' own stamps are the only
- * markers a remote row can carry.
- */
-function withoutLoaderMarkers(candidate: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(candidate)) if (!k.startsWith('_')) out[k] = v
-  return out
-}
-
-const optString = (o: Record<string, unknown>, k: string): boolean => o[k] === undefined || typeof o[k] === 'string'
-
-/** Nested fields of a remote row whose items downstream code iterates as strings. */
-const STRING_ARRAY_FIELDS = ['tags', 'contraindications', 'source_patterns', 'episode_ids'] as const
-/** Nested fields whose items downstream code dereferences, with the shape each item must have. */
-const OBJECT_ARRAY_FIELDS: Record<string, (item: Record<string, unknown>) => boolean> = {
-  knowledge_anchors: a => typeof a.path === 'string' && optString(a, 'snippet') && optString(a, 'relevance') && optString(a, 'snippet_extracted_at'),
-  entities: e => typeof e.name === 'string' && optString(e, 'type') && optString(e, 'uri'),
-  associations: a => typeof a.target === 'string' && typeof a.target_type === 'string' && typeof a.type === 'string' && typeof a.strength === 'number',
-  sources: s => typeof s.scope === 'string',
-}
-/** Nested fields downstream code reads as objects. */
-const OBJECT_FIELDS = [
-  'relations', 'feedback_signals', 'structured_data', 'temporal', 'dual_coding', 'provenance', 'attribution',
-  'knowledge_type', 'usage', 'episodic', 'exchange', 'insight', 'measured_under', 'previous_version_ref',
-] as const
-
-/**
- * Security audit 2026-11 (finding 8): normalise the nested shape of a remote row.
- * Recall, keyword ranking and injection iterate these fields without guards, so one
- * row carrying `[null]` or a non-iterable value would throw for every reader of the
- * scope. A malformed ITEM is dropped; a field of the wrong container type is dropped;
- * the row itself is kept. Returns a new object; the input is not mutated.
- */
-function normalizeRemoteRowShape(candidate: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...candidate }
-  for (const k of STRING_ARRAY_FIELDS) {
-    if (!(k in out) || out[k] === undefined) continue
-    if (Array.isArray(out[k])) out[k] = (out[k] as unknown[]).filter(v => typeof v === 'string')
-    else if (out[k] !== null) delete out[k]
-  }
-  for (const [k, valid] of Object.entries(OBJECT_ARRAY_FIELDS)) {
-    if (!(k in out) || out[k] === undefined) continue
-    if (Array.isArray(out[k])) out[k] = (out[k] as unknown[]).filter(v => isPlainObject(v) && valid(v))
-    else delete out[k]
-  }
-  for (const k of OBJECT_FIELDS) {
-    if (!(k in out) || out[k] === undefined) continue
-    if (!isPlainObject(out[k])) { delete out[k]; continue }
-    if (k === 'relations') {
-      const rel: Record<string, unknown> = {}
-      for (const [rk, rv] of Object.entries(out[k] as Record<string, unknown>)) {
-        if (Array.isArray(rv)) rel[rk] = rv.filter(v => typeof v === 'string')
-      }
-      out[k] = rel
-    }
-  }
-  return out
-}
-
-/**
- * Can the row's replacement link be read? A malformed one must drop the row:
- * cleaned away, a replaced memory would come back as current. Absent and null
- * mean "not replaced".
- */
-function replacementLinkReadable(candidate: Record<string, unknown>): boolean {
-  const relations = candidate.relations
-  if (relations === undefined || relations === null) return true
-  if (!isPlainObject(relations)) return false
-  const links = relations.superseded_by
-  return links === undefined || links === null || (Array.isArray(links) && links.every(v => typeof v === 'string'))
-}
-
-/**
- * A server keeps the validity window FLAT in row data (valid_from /
- * valid_until), while every local consumer reads the nested `temporal` block.
- * Map flat → nested so a remote window drives local expiry, on the cached and
- * the live leg alike. Nested values win; only text is mapped. Changes `row`.
- */
-export function nestValidity(row: Record<string, unknown>, createdAt?: unknown): void {
-  const nested = isPlainObject(row.temporal) ? row.temporal : {}
-  const from = typeof row.valid_from === 'string' && typeof nested.valid_from !== 'string' ? row.valid_from : undefined
-  const until = typeof row.valid_until === 'string' && typeof nested.valid_until !== 'string' ? row.valid_until : undefined
-  if (from === undefined && until === undefined) return
-  row.temporal = {
-    ...nested,
-    // `temporal.learned_at` is required by the schema — prefer what the
-    // row carries, then the row's created_at, then "now" as a last resort.
-    learned_at: typeof nested.learned_at === 'string' ? nested.learned_at
-      : typeof createdAt === 'string' ? createdAt
-      : new Date().toISOString(),
-    ...(from !== undefined ? { valid_from: from } : {}),
-    ...(until !== undefined ? { valid_until: until } : {}),
-  }
-}
-
-/**
- * Validate a remote row against RemoteRowSchema, salvaging schema drift: on failure
- * strip exactly the top-level fields the issues name and re-parse ONCE, so an older
- * or newer server's drifted value does not hide the whole engram. A missing required
- * field still fails. Returns null if unusable. Shared by RemoteStore.reshape and
- * remote-recall's processHostRows.
- */
-export function salvageRemoteRow(
-  rawCandidate: Record<string, unknown>,
-  logContext?: { url: string; rowId?: unknown },
-): { data: Record<string, unknown>; salvagedFields: string[] } | null {
-  if (!replacementLinkReadable(rawCandidate)) return null
-  const candidate = normalizeRemoteRowShape(withoutLoaderMarkers(rawCandidate))
-  // An explicit null is "no commitment", not a drifted one.
-  if (candidate.commitment === null) delete candidate.commitment
-  const first = RemoteRowSchema.safeParse(candidate)
-  if (first.success) return { data: first.data as Record<string, unknown>, salvagedFields: [] }
-  const failing = [...new Set(first.error.issues.map(i => String(i.path[0] ?? '')).filter(Boolean))]
-  if (failing.length === 0) return null
-  if (failing.some(key => NEVER_STRIP.has(key))) return null // fail closed — see NEVER_STRIP
-  const slim: Record<string, unknown> = { ...candidate }
-  for (const key of failing) delete slim[key]
-  const second = RemoteRowSchema.safeParse(slim)
-  if (!second.success) return null
-  const salvagedFields = failing.sort()
-  if (logContext) {
-    const dedupeKey = `${logContext.url}|${salvagedFields.join(',')}`
-    if (!warnedSalvages.has(dedupeKey)) {
-      warnedSalvages.add(dedupeKey)
-      const safeId = String(logContext.rowId ?? '').replace(/[^\w:./-]/g, '?').slice(0, 64)
-      logger.warning(
-        `[plur:remote-store] ${safeOrigin(logContext.url)} serves engrams with drifted field(s) [${salvagedFields.join(',')}] this client ` +
-        `cannot validate (first seen id="${safeId}") — keeping the engrams WITHOUT those fields. ` +
-        `The server and client schemas need reconciling; recall is degraded, not blind.`,
-      )
-    }
-  }
-  return { data: second.data as Record<string, unknown>, salvagedFields }
 }
 
 /**
@@ -342,72 +96,47 @@ export function buildWireBody(engram: Engram, idempotencyKey?: string): string {
   // Transmit the full engram, not just the core four, so pins, validity
   // windows, supersedes etc. round-trip. Optional fields are included only
   // when set, so older servers that ignore unknown keys see no change.
-  const e = engram as any
-  // Canonical engrams carry the validity window nested under `temporal`
-  // (temporal.valid_from / temporal.valid_until) and supersession
-  // under `relations.supersedes` — the wire contract
-  // (POST /api/v1/engrams) takes them as FLAT top-level
-  // keys, so flatten here. Top-level reads are kept as a fallback for
-  // non-canonical shapes; they are always undefined on production engrams.
-  const valid_from  = e.temporal?.valid_from  ?? e.valid_from
-  const valid_until = e.temporal?.valid_until ?? e.valid_until
-  const supersedes  = Array.isArray(e.relations?.supersedes) && e.relations.supersedes.length > 0
-    ? e.relations.supersedes
-    : e.supersedes
-  // Who chose the scope. Stamped by learnRouted on the shape that crosses
-  // the wire; `structured_data` itself is not transmitted, so without this
-  // the server could not tell a scope the user typed from one the router
-  // picked out of `covers`. Omitted when absent rather than claiming
-  // `explicit` it cannot vouch for.
-  //
-  // `structured_data` is caller-settable on update, so the value is checked
-  // against the four `ScopeSource` values rather than trusted: anything else
-  // is omitted.
-  const rawScopeSource: unknown = e.structured_data?._scopeSource
+  const compat = engram as Engram & {
+    valid_from?: string
+    valid_until?: string
+    supersedes?: string[]
+    locked_reason?: string
+    source?: string
+    claim_class?: string
+  }
+  // Flat top-level fallbacks are always undefined on canonical production engrams.
+  const valid_from = engram.temporal?.valid_from ?? compat.valid_from
+  const valid_until = engram.temporal?.valid_until ?? compat.valid_until
+  const supersedes = Array.isArray(engram.relations?.supersedes) && engram.relations.supersedes.length > 0
+    ? engram.relations.supersedes
+    : compat.supersedes
+  const rawScopeSource: unknown = internalMetaOf(engram)?._scopeSource
   const scope_source = typeof rawScopeSource === 'string' && SCOPE_SOURCES.has(rawScopeSource)
     ? rawScopeSource
     : undefined
   return JSON.stringify({
-    // docs/remote-store-contract.md: the key is also recorded with the row,
-    // so a retry can find what an earlier, cut attempt stored.
     ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
-    statement: e.statement,
-    scope:     engram.scope,
-    domain:    e.domain,
-    type:      e.type,
+    statement: engram.statement,
+    scope: engram.scope,
+    domain: engram.domain,
+    type: engram.type,
     ...(scope_source != null ? { scope_source } : {}),
-    ...(Array.isArray(e.tags) && e.tags.length > 0 ? { tags: e.tags } : {}),
-    ...(e.pinned !== undefined            ? { pinned: e.pinned }             : {}),
-    ...(e.rationale != null               ? { rationale: e.rationale }       : {}),
-    ...(e.commitment !== undefined        ? { commitment: e.commitment }     : {}),
-    ...(valid_from != null                ? { valid_from }                   : {}),
-    ...(valid_until != null               ? { valid_until }                  : {}),
+    ...(Array.isArray(engram.tags) && engram.tags.length > 0 ? { tags: engram.tags } : {}),
+    ...(engram.pinned !== undefined ? { pinned: engram.pinned } : {}),
+    ...(engram.rationale != null ? { rationale: engram.rationale } : {}),
+    ...(engram.commitment !== undefined ? { commitment: engram.commitment } : {}),
+    ...(valid_from != null ? { valid_from } : {}),
+    ...(valid_until != null ? { valid_until } : {}),
     ...(Array.isArray(supersedes) && supersedes.length > 0 ? { supersedes } : {}),
-    ...(e.locked_reason != null           ? { locked_reason: e.locked_reason } : {}),
-    // Provenance rides the wire when present (e.g. a rescoped copy carries
-    // "rescoped from <original id>" in `source`). Additive — servers that
-    // don't model `source` ignore the field, and it is omitted when unset.
-    ...(e.source != null                  ? { source: e.source }             : {}),
-    // Carry provenance records so the receiving store can answer
-    // origin/chain/licence questions. Omitted when unset.
-    ...(e.provenance != null              ? { provenance: e.provenance }     : {}),
-    // The conditions a measurement was taken under, the material that
-    // supports it, and its worked example. `measured_under` matters most: a
-    // measured claim carries what makes it true (hardware, dataset, source,
-    // date); without it, a result that held on one machine arrives at a
-    // teammate as an unconditional fact.
-    ...(e.measured_under != null          ? { measured_under: e.measured_under } : {}),
-    ...(Array.isArray(e.knowledge_anchors) && e.knowledge_anchors.length > 0
-      ? { knowledge_anchors: e.knowledge_anchors } : {}),
-    ...(e.dual_coding != null             ? { dual_coding: e.dual_coding }   : {}),
-    // Who is answerable for the claim, and what kind of claim it is, so the
-    // receiving side can tell a person's statement from a model's inference
-    // (`inject.ts` marks `claim_class: 'inferred'` at layers 1 and 2).
-    //
-    // `license` needs no line here: it lands in `provenance.license`, and
-    // `provenance` is already above.
-    ...(e.attribution != null             ? { attribution: e.attribution }   : {}),
-    ...(e.claim_class != null             ? { claim_class: e.claim_class }   : {}),
+    ...(compat.locked_reason != null ? { locked_reason: compat.locked_reason } : {}),
+    ...(compat.source != null ? { source: compat.source } : {}),
+    ...(engram.provenance != null ? { provenance: engram.provenance } : {}),
+    ...(engram.measured_under != null ? { measured_under: engram.measured_under } : {}),
+    ...(Array.isArray(engram.knowledge_anchors) && engram.knowledge_anchors.length > 0
+      ? { knowledge_anchors: engram.knowledge_anchors } : {}),
+    ...(engram.dual_coding != null ? { dual_coding: engram.dual_coding } : {}),
+    ...(engram.attribution != null ? { attribution: engram.attribution } : {}),
+    ...(compat.claim_class != null ? { claim_class: compat.claim_class } : {}),
   })
 }
 
@@ -553,54 +282,9 @@ export class RemoteStore {
   }
 
 
-  /**
-   * Reshape a DB row {id, scope, status, data} into an Engram and validate it.
-   * Authoritative columns (id/scope/status) win over anything in `data`. Returns
-   * null (and logs) for malformed rows so callers can drop them.
-   */
-  private reshape(raw: { id?: unknown; scope?: unknown; status?: unknown; data?: unknown; created_at?: unknown }): Engram | null {
-    const d = raw.data && typeof raw.data === 'object' ? raw.data as Record<string, unknown> : {}
-    // Same field-compat rules as the YAML and Postgres loaders, so a row with
-    // a legacy `reference_count` arrives as `write_count` and read sites need
-    // no fallback.
-    const candidate = normalizeEngramInput({ ...d, id: raw.id, scope: raw.scope, status: raw.status })
-    // Schema-drift salvage (see salvageRemoteRow): keep an engram whose only
-    // problem is a drifted optional field, dropping just that field.
-    const salvaged = salvageRemoteRow(candidate as Record<string, unknown>, { url: this.url, rowId: raw.id })
-    if (!salvaged) {
-      // Do NOT echo server-controlled VALUES into the log. Zod messages can
-      // embed the received value, and a crafted id could carry newlines/control
-      // chars to forge log lines (log injection) or leak data. Log only the field
-      // PATHS + failure CODES, plus a sanitized, bounded id.
-      const reparse = RemoteRowSchema.safeParse(candidate)
-      const why = reparse.success ? 'unknown' : reparse.error.issues
-        .map(i => `${i.path.join('.') || '(root)'}: ${i.code}`).join('; ')
-      const safeId = String(raw.id ?? '').replace(/[^\w:./-]/g, '?').slice(0, 64)
-      logger.warning(`[plur:remote-store] ${safeOrigin(this.url)} returned a malformed engram (id="${safeId}") — dropped: ${why}`)
-      return null
-    }
-    const parsed = { data: salvaged.data }
-    const out = parsed.data as Record<string, unknown>
-    nestValidity(out, raw.created_at)
-    // Rows stored without `tags` or `activation` get what a local engram gets
-    // by default: inject walks `tags` and recall reads `activation`, so one
-    // such row would otherwise fail session start, inject and recall for
-    // every user of the scope.
-    if (!Array.isArray(out.tags) || !(out.tags as unknown[]).every(t => typeof t === 'string')) out.tags = []
-    if (!ActivationSchema.safeParse(out.activation).success) {
-      out.activation = {
-        retrieval_strength: 0.7,
-        storage_strength: 1.0,
-        frequency: 0,
-        last_accessed: (typeof raw.created_at === 'string' ? raw.created_at : new Date().toISOString()).slice(0, 10),
-      }
-    }
-    return out as unknown as Engram
-  }
-
   /** One row the server sent for `id`: usable, that row, and of a scope this token is configured for; else null. */
   private rowFor(id: string, raw: unknown): Engram | null {
-    const row = this.reshape(raw as { id?: unknown; scope?: unknown; status?: unknown; data?: unknown })
+    const row = reshapeRemoteRow(this.url, raw as { id?: unknown; scope?: unknown; status?: unknown; data?: unknown })
     if (!row || row.id !== id) return null
     if (row.scope === 'global' || !this.opts.acceptsScope || this.opts.acceptsScope(row.scope)) return row
     logger.warning(outOfScopeMessage(this.url, 1))
@@ -663,6 +347,10 @@ export class RemoteStore {
    * ttlMs; in-flight calls deduplicate to avoid thundering-herd on
    * the remote when 5 things ask for engrams at once.
    */
+  /**
+   * Load all engrams visible to this token at this scope (cached up to ttlMs).
+   * A remote page with more rows than requested is refused and not cached.
+   */
   async load(): Promise<Engram[]> {
     // Before the page loop, whose catch would read a missing token as a dead host.
     this.assertToken()
@@ -672,116 +360,19 @@ export class RemoteStore {
 
     this.inFlight = (async () => {
       try {
-        // Page through results — the server caps at 200/page.
-        const all: Engram[] = []
-        let outOfScope = 0
-        let offset = 0
-        const limit = 200
-        const maxPages = 50  // hard cap to avoid runaway loops
-        // Only cache a result set from a clean (complete) pagination run.
-        // A mid-pagination abort/error must not overwrite a prior good cache
-        // with a partial view.
-        let paginationComplete = false
-        for (let i = 0; i < maxPages; i++) {
-          // Several entries on one dead host must cost ONE timeout per
-          // process, not one each — fast-fail to the prior cache during cooldown.
-          if (remoteHostDownRemainingMs(this.url) > 0) break
-          const u = `${this.apiBase}/engrams?scope=${encodeURIComponent(this.scope)}&limit=${limit}&offset=${offset}`
-          const ctrl = new AbortController()
-          const t = setTimeout(() => ctrl.abort(), LOAD_FETCH_TIMEOUT_MS)
-          try {
-            let r: Response
-            try {
-              r = await authenticatedFetch(u, { headers: this.headers(), signal: ctrl.signal })
-            } catch (err) {
-              if (err instanceof RemoteConfigurationError || err instanceof RemoteRequestError) {
-                logger.warning(`[plur:remote-store] ${this.scope}: ${err.message}`)
-                break
-              }
-              // Network-level failure (fetch only throws on those + our abort):
-              // mark the host so sibling stores skip their own timeouts.
-              markRemoteHostDown(this.url)
-              const msg = (err as Error).name === 'AbortError'
-                ? `page fetch timed out after ${LOAD_FETCH_TIMEOUT_MS}ms`
-                : (err as Error).message
-              console.error(`[plur:remote-store] ${safeOrigin(this.url)} load page failed: ${msg}`)
-              break
-            }
-            clearRemoteHostDown(this.url) // answered — alive, whatever the status
-            if (!r.ok) {
-              // 403 (no read access) and 404 (scope doesn't exist) are stable
-              // states: the scope genuinely has nothing for us. Cache [] so we
-              // don't spam the server on every TTL expiry.
-              // 5xx are transient — don't cache the partial/empty result; fall
-              // back to the prior good cache so recall stays useful.
-              if (r.status === 403 || r.status === 404) {
-                paginationComplete = true
-              } else if (r.status >= 500) {
-                console.error(`[plur:remote-store] ${safeOrigin(this.url)} returned ${r.status} loading scope ${this.scope}`)
-              }
-              break
-            }
-            // The host ANSWERED. From here on nothing marks it down: HTTP
-            // responses never trip the breaker. An unreadable or malformed
-            // body ends pagination as incomplete (prior cache kept), the same
-            // as fetchBounded treats a bad body. A body stalled past the
-            // deadline is reported as a timeout, still without a mark.
-            let body: unknown
-            try {
-              const capped = await readJsonCapped(r, MAX_REMOTE_PAGE_BYTES)
-              if (capped === null) {
-                console.error(`[plur:remote-store] ${safeOrigin(this.url)} returned a page over ${MAX_REMOTE_PAGE_BYTES} bytes loading scope ${this.scope}; refused`)
-                break
-              }
-              if (capped.json === undefined) throw new Error('unparseable page')
-              body = capped.json
-            } catch {
-              const why = ctrl.signal.aborted
-                ? `a page body that stalled past ${LOAD_FETCH_TIMEOUT_MS}ms`
-                : 'an unreadable (non-JSON) page body'
-              console.error(`[plur:remote-store] ${safeOrigin(this.url)} returned ${why} loading scope ${this.scope}`)
-              break
-            }
-            const page = body as { rows?: unknown; total_count?: unknown } | null
-            if (!page || typeof page !== 'object' || !Array.isArray(page.rows)) {
-              console.error(`[plur:remote-store] ${safeOrigin(this.url)} returned a malformed page (no rows array) loading scope ${this.scope}`)
-              break
-            }
-            const rows = page.rows as any[]
-            // security audit 2026-11-06: more rows than requested is refused, so maxPages * limit bounds the cache
-            if (rows.length > limit) {
-              console.error(`[plur:remote-store] ${safeOrigin(this.url)} returned a malformed page (${rows.length} rows, limit ${limit}) loading scope ${this.scope}`)
-              break
-            }
-            // Server returns DB rows shaped {id, scope, status, data, created_at, updated_at}
-            // — the engram contents live in row.data. Reshape + validate; drop malformed.
-            for (const row of rows) {
-              const e = row && typeof row === 'object' ? this.reshape(row) : null
-              if (e && e.scope !== 'global' && !isScopeWithin(e.scope, this.scope)) outOfScope++
-              else if (e) all.push(e)
-            }
-            const total = typeof page.total_count === 'number' ? page.total_count : Infinity
-            if (all.length >= total || rows.length < limit) {
-              paginationComplete = true
-              break
-            }
-            offset += limit
-          } finally {
-            clearTimeout(t)
-          }
-        }
-        if (outOfScope > 0) logger.warning(outOfScopeMessage(this.url, outOfScope))
-        if (paginationComplete) {
+        const { engrams: all, complete } = await loadRemotePages({
+          url: this.url,
+          apiBase: this.apiBase,
+          scope: this.scope,
+          headers: () => this.headers(),
+        })
+        if (complete) {
           this.cache = { ts: Date.now(), engrams: all }
           return all
         }
-        // Incomplete pagination (transient error / abort): preserve the prior
-        // good cache and return it so callers keep seeing valid engrams. Fall
-        // back to the partial set only if there is no prior cache at all.
         return this.cache?.engrams ?? all
       } catch (err) {
         console.error(`[plur:remote-store] ${safeOrigin(this.url)} load failed: ${(err as Error).message}`)
-        // Don't poison the cache on failure — let the next call retry.
         return this.cache?.engrams ?? []
       } finally {
         this.inFlight = null
@@ -894,7 +485,7 @@ export class RemoteStore {
       this.cache = null
       return { id, review_required: true, ...(data.deduplicated === true ? { deduplicated: true as const } : {}) }
     }
-    const stored = { ...(engram as any), id } as Engram
+    const stored: Engram = { ...engram, id }
     if (this.cache) {
       this.cache.engrams.push(stored)
     } else {
@@ -1108,7 +699,7 @@ export class RemoteStore {
     this.cache = null
     // Server returns {engram: {id, scope, status, data: {...}, ...}}; reshape
     // to top-level Engram (same as load() does for rows[]).
-    const body = (r.json ?? null) as { engram?: { id: string; scope: string; status: string; data?: any } } | null
+    const body = (r.json ?? null) as { engram?: { id: string; scope: string; status: string; data?: unknown } } | null
     const reshaped = body?.engram ? this.rowFor(id, body.engram) : null
     if (reshaped) return reshaped
     // 2xx but the echoed row was missing or failed validation. Returning

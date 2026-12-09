@@ -308,7 +308,7 @@ anchors:
       - >-
         packages/core/test/formal-backend-scopes-guard.test.ts::allIds lists every id, hidden rows included, and nothing
         else
-  packages/core/src/store/remote-store.ts#body:
+  packages/core/src/store/remote-pagination.ts#body:
     kind: guarantee
     rule: >-
       Once a remote host answers a page request, an unreadable, malformed or stalled response body never trips the
@@ -335,7 +335,7 @@ anchors:
       - >-
         packages/core/test/remote-host-breaker.test.ts::fetchBounded PROBES during an open cooldown instead of
         fast-failing
-  packages/core/src/store/remote-store.ts#LOAD_FETCH_TIMEOUT_MS:
+  packages/core/src/store/remote-pagination.ts#LOAD_FETCH_TIMEOUT_MS:
     kind: guarantee
     rule: A page fetch that never receives headers is cut after a fixed timeout.
     tests:
@@ -345,12 +345,12 @@ anchors:
       - >-
         packages/core/test/formal-remote-health-store.test.ts::a bounded request that never answers throws
         RemoteTimeoutError after LOAD_FETCH_TIMEOUT_MS
-  packages/core/src/store/remote-store.ts#NEVER_STRIP:
+  packages/core/src/store/remote-pagination.ts#NEVER_STRIP:
     kind: guarantee
     rule: Salvaging a drifted remote row never strips visibility or pinned; such a row is dropped instead.
     tests:
       - packages/core/test/remote-host-breaker.test.ts::fails CLOSED on privacy/privilege fields
-  packages/core/src/store/remote-store.ts#paginationComplete:
+  packages/core/src/store/remote-pagination.ts#paginationComplete:
     kind: guarantee
     rule: An interrupted pagination never replaces a previous good cache with a partial one.
     tests:
@@ -361,7 +361,7 @@ anchors:
     rule: The idempotency key is never derived from the engram id, and no key means no header.
     tests:
       - packages/core/test/outbox-flush-budget.test.ts::sends an idempotency key that is NOT the local engram id
-  packages/core/src/store/remote-store.ts#readBodyCapped:
+  packages/core/src/store/remote-pagination.ts#readBodyCapped:
     kind: guarantee
     rule: >-
       A remote response body over its byte cap is refused: an oversized content-length before reading, a stream
@@ -403,7 +403,7 @@ anchors:
   packages/core/src/store/remote-store.ts#valid_from:
     kind: note
     why: "A fact about data shape: production engrams never carry the flat fields this fallback reads."
-  packages/core/src/store/remote-store.ts#withoutLoaderMarkers:
+  packages/core/src/store/remote-pagination.ts#withoutLoaderMarkers:
     kind: guarantee
     rule: A remote row can never carry loader markers such as _pack; they are stripped when it is loaded.
     lean:

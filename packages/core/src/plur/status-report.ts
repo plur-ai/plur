@@ -7,6 +7,7 @@ import { queryTimeline } from '../episodes.js'
 import { normalizeIsoDate } from '../expiry.js'
 import { countInjectionEvents, generateEventId, historyQuotes, readHistoryForEngram, withoutForgottenText } from '../history.js'
 import { Plur } from '../index.js'
+import { isFromRemoteStore, storeScopeOf } from '../internal-meta.js'
 import { refusalError } from '../write-gate.js'
 import { logger } from '../logger.js'
 import { type OutboxSummary } from '../outbox-health.js'
@@ -18,8 +19,8 @@ import type { Episode } from '../schemas/episode.js'
 import { inspectStoreUpkeep } from '../store-upkeep.js'
 import { engramDate } from '../tensions.js'
 import type {
-    LearnContext,
-    LlmFunction
+  LearnContext,
+  LlmFunction,
 } from '../types.js'
 import { type ReportFailureResult, type StatusResult } from './types.js'
 import { suppressionProblem } from '../suppression-store.js'
@@ -99,28 +100,11 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
     return ids
   },
 
+  // A store failure during reportFailure is always logged, never swallowed as if the model declined.
   async reportFailure(engramId: string, failureContext: string, llm?: LlmFunction): Promise<ReportFailureResult> {
     this._assertWritable()
-    // A namespaced id evolves the engram in the one store it names.
-    engramId = await this._resolveNamespacedId(engramId, 'evolve')
-    const engram = await this.getById(engramId)
-    if (!engram || engram.status === 'retired') throw new Error(`Engram not found: ${engramId}`)
-
-    // Only procedural engrams can evolve
-    const memClass = (engram as any).knowledge_type?.memory_class
-    if (memClass !== 'procedural' && engram.type !== 'procedural') {
-      throw new Error(`Only procedural engrams can evolve. This engram has type=${engram.type}, memory_class=${memClass}`)
-    }
-
-    // Rate limiting: max 3 revisions per procedure per 24h
-    const history = readHistoryForEngram(this.paths.root, engramId)
-    const dayAgo = new Date(this._now().getTime() - 24 * 60 * 60 * 1000).toISOString()
-    const recentEvolutions = history.filter(
-      e => e.event === 'procedure_evolved' && e.timestamp > dayAgo
-    )
-    if (recentEvolutions.length >= 3) {
-      throw new Error(`Rate limit: engram ${engramId} has been evolved ${recentEvolutions.length} times in the last 24h (max 3)`)
-    }
+    const { resolvedId, engram, recentCount } = await validateFailureTarget(this, engramId)
+    engramId = resolvedId
 
     // The failure text is kept in the timeline and in the history, so it goes
     // through the write gate first: normalised, and refused when it holds a
@@ -129,232 +113,38 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
       operation: 'timeline', caller: 'plur.reportFailure', fields: { summary: failureContext },
     }).fields!.summary as string
 
-    // Create failure episode
     const episode = this.capture(`Failure report for ${engramId}: ${failureContext}`, {
       tags: ['failure', 'procedure-evolution'],
     })
-    const linkEpisode = () => this._withStoreLock(this.paths.engrams, async () => {
-      const engrams = await this._primaryStore.load()
-      const raw = engrams.find(e => e.id === engramId) as any
-      if (!raw) return
-      if (!raw.episode_ids) raw.episode_ids = []
-      raw.episode_ids.push(episode.id)
-      await this._writeEngrams(this.paths.engrams, engrams)
-      await this._syncIndex()
-    })
+    const linkEpisode = () => linkFailureEpisode(this, engramId, episode.id)
 
-    // Log the failure event
-    const failureEventId = generateEventId()
     this._appendHistory({
       event: 'failure_reported',
       engram_id: engramId,
       timestamp: this._now().toISOString(),
-      data: { failure_context: failureContext, episode_id: episode.id, event_id: failureEventId },
+      data: { failure_context: failureContext, episode_id: episode.id, event_id: generateEventId() },
     })
 
-    // Try to evolve the procedure with LLM
-    let evolved = false
-    // Set when the write gate refuses the rewritten text. The failure report
-    // is still linked below; then the refusal is thrown, so the caller learns
-    // why the procedure was not rewritten.
+    // When the write gate refuses the rewritten text, the failure report is still linked and the refusal is always thrown.
     let refusal: Error | null = null
-    // A locked procedure is not reworded by a failure report; the report is
-    // still linked to it below.
     if (isOwnerLocked(engram)) {
       logger.warning(`[plur] ${engramId} is locked, so the failure report was recorded without rewriting it.`)
       llm = undefined
     }
+
     if (llm) {
-      try {
-        const prompt = `You are improving a procedural memory based on a failure report.
-
-Current procedure: "${engram.statement}"
-Failure report: "${failureContext}"
-${recentEvolutions.length > 0 ? `\nPrevious revisions in last 24h: ${recentEvolutions.length}` : ''}
-
-Generate an improved version of the procedure that prevents this failure. Return ONLY the improved procedure statement, nothing else.`
-
-        const reply = await llm(prompt)
-        // The write gate judges the rewritten text like any other change of
-        // a memory's text. An extension's write hook attaches after it.
-        const admission = reply && reply.trim().length > 0
-          ? this.admitWrite({ operation: 'failure_report', caller: 'plur.reportFailure', statement: reply })
-          : null
-        if (admission && !admission.ok) refusal = refusalError(admission)
-        const improved = admission?.ok ? admission.statement! : ''
-        if (improved.length > 0) {
-          const pass = await this._writePass()
-          const eventId = generateEventId()
-          const now = this._now().toISOString()
-
-          // Try local primary first.
-          const localResult = await this._withStoreLock(this.paths.engrams, async () => {
-            const engrams = await this._primaryStore.load()
-            const idx = engrams.findIndex(e => e.id === engramId)
-            if (idx === -1) return null
-
-            const raw = engrams[idx] as any
-            // A save queued from a remote-only folder is not evolved: it is
-            // delivered or forgotten as it was saved.
-            if (isOwnerLocked(raw)) return { engram: engrams[idx], episode, evolved: false }
-            if (Plur._isRemoteOnlyQueued(raw)) {
-              logger.warning(`[plur] ${engramId} is a save queued from a remote-only folder; procedure evolution skips it until it is delivered.`)
-              return { engram: engrams[idx], episode, evolved: false }
-            }
-            const oldStatement = raw.statement
-            const oldVersion = raw.engram_version ?? 1
-
-            raw.statement = improved
-            // The hash MUST follow the statement. the duplicate check matches on
-            // `content_hash`, so an engram whose hash still describes its
-            // PRE-evolution text becomes an attractor: a later write matching
-            // that old text hash-matches this engram, which now says something
-            // else, and `_recordDuplicate` silently absorbs the write into it.
-            raw.content_hash = computeContentHash(raw.statement)
-            // Leak guard: the LLM-improved statement can introduce
-            // sensitive content. This is a local write, so demotion is coherent:
-            // hold it back from the shared scope by demoting to local/private.
-            const localOffending = this._admitWrite({
-              operation: 'failure_report', caller: 'plur.reportFailure', statement: improved, scope: raw.scope ?? 'global',
-            }).offending
-            if (localOffending.length > 0) {
-              const patterns = [...new Set(localOffending.map(h => h.pattern))].join(', ')
-              logger.warning(
-                `[plur] sensitive content (${patterns}) held back from shared scope "${raw.scope}" — ` +
-                `demoted to local/private so it is not written to a shared store. ` +
-                `Re-scope deliberately if this is a false positive.`,
-              )
-              raw.scope = 'local'
-              raw.visibility = 'private'
-            }
-            raw.engram_version = oldVersion + 1
-            raw.previous_version_ref = { event_id: eventId, changed_at: now }
-            if (!raw.episode_ids) raw.episode_ids = []
-            raw.episode_ids.push(episode.id)
-            // PLUR rewrites the procedure here, so a hold has nothing to hold
-            // back but the version in use: it counts as a no.
-            if (pass) await pass.ask('update', raw as Engram, { hold: false })
-
-            await this._writeEngrams(this.paths.engrams, engrams)
-            await this._syncIndex()
-            pass?.committed('update', raw as Engram)
-
-            this._appendHistory({
-              event: 'procedure_evolved',
-              engram_id: engramId,
-              timestamp: now,
-              data: {
-                event_id: eventId,
-                old_statement: oldStatement,
-                new_statement: improved,
-                old_version: oldVersion,
-                new_version: oldVersion + 1,
-                failure_context: failureContext,
-                failure_episode_id: episode.id,
-              },
-            })
-
-            evolved = true
-            return { engram: engrams[idx], episode, evolved }
-          })
-          if (localResult) return localResult
-
-          // A procedure of a local file store is nobody's on a server: its text
-          // is not offered to one. The failure is still linked below.
-          if (isFileStoreRow(engram, this.config.stores ?? [])) return { engram, episode, evolved: false }
-          // Remote routing: the engram lives on a remote store. PATCH the new
-          // statement; history stays local.
-          let blockedRemote = false
-          for (const entry of (this.config.stores ?? [])) {
-            if (!entry.url || entry.readonly === true) continue
-            // Only the store the row was loaded from is asked.
-            if ((engram as { _storeScope?: unknown })._storeScope !== entry.scope) continue
-            // remote-only: a personal or non-team url store is out of reach.
-            if (this._remoteOnly && !this._remoteOnlyWalkAllows(entry.scope)) continue
-            // Leak guard: this is an AUTONOMOUS push to a shared/remote
-            // store — there is no coherent demotion (we can't silently re-scope
-            // someone else's remote engram). If the improved statement carries
-            // content this scope forbids, SKIP the push entirely and warn. Never
-            // throw: reportFailure is a background flow and must not crash.
-            const remoteOffending = this._admitWrite({
-              operation: 'failure_report', caller: 'plur.reportFailure', statement: improved, scope: entry.scope,
-            }).offending
-            if (remoteOffending.length > 0) {
-              const patterns = [...new Set(remoteOffending.map(h => h.pattern))].join(', ')
-              logger.warning(
-                `[plur] sensitive content (${patterns}) blocked from remote shared scope "${entry.scope}" — ` +
-                `procedure evolution NOT pushed. The remote engram is unchanged.`,
-              )
-              blockedRemote = true
-              continue
-            }
-            const serverId = this._stripRemotePrefix(engramId, entry.scope)
-            const driver = this._getRemoteDriver({ url: entry.url, token: entry.token, scope: entry.scope })
-            // The team store's host may also hold personal rows under the same token:
-            // act on a bare id only when its row there is in a team scope.
-            if (this._remoteOnly && !(await this._remoteRowOwnedByTeam(driver, this._stripRemotePrefix(engramId, entry.scope)))) continue
-            const held = await driver.getById(serverId)
-            if (!held || !this._rowInStore(held, entry)) continue
-            if (!(await this._mayChangeRemoteRow(entry, driver, engramId, 'evolve', held))) continue
-            if (pass) await pass.ask('update', { ...engram, statement: improved }, { hold: false })
-            const patched = await driver.patch(serverId, { statement: improved }, engram)
-            if (patched) {
-              pass?.committed('update', patched)
-              this._appendHistory({
-                event: 'procedure_evolved',
-                engram_id: engramId,
-                timestamp: now,
-                data: {
-                  event_id: eventId,
-                  old_statement: engram.statement,
-                  new_statement: improved,
-                  old_version: (engram as any).engram_version ?? 1,
-                  new_version: ((engram as any).engram_version ?? 1) + 1,
-                  failure_context: failureContext,
-                  failure_episode_id: episode.id,
-                  routed_to: 'remote',
-                },
-              })
-              evolved = true
-              return { engram: patched, episode, evolved }
-            }
-          }
-          // Leak guard: every candidate remote was skipped because the
-          // improved statement was sensitive for its scope. The remote engram is
-          // intentionally left unchanged — report a not-evolved/blocked outcome
-          // (the failure episode is still linked below) instead of throwing.
-          if (blockedRemote) {
-            await linkEpisode()
-            return { engram, episode, evolved: false, blocked: true }
-          }
-          // Neither local nor remote had it — defensive fallback (should not
-          // happen since getById succeeded at top of function).
-          throw new Error(`Engram not found in any store: ${engramId}`)
-        }
-      } catch (err) {
-        // The `try` above spans the LLM call AND the local/remote writes that
-        // follow it, so a genuine store failure lands here too. Log it rather
-        // than swallow it: a write that failed must not look like a model that
-        // declined.
-        //
-        // Not rethrown: this path's contract is best-effort evolution, and the
-        // fallback below still links the failure episode. An extension's
-        // refusal is told to the caller after that, like the write gate's.
-        if (err instanceof ExtensionRefusedError) refusal = err
-        logger.warning(
-          `[plur] reportFailure: could not evolve ${engramId} — ${(err as Error).message}. `
-          + `Falling back to linking the failure episode without rewriting.`,
-        )
-      }
+      const outcome = await attemptProcedureEvolution(this, {
+        engramId, engram, failureContext, recentCount, episode, llm, linkEpisode,
+      })
+      if (outcome.result) return outcome.result
+      if (outcome.refusal) refusal = outcome.refusal
     }
 
-    // Fallback: link failure episode to engram without rewriting
     await linkEpisode()
-
     if (refusal) throw refusal
 
     const updated = await this.getById(engramId)
-    return { engram: updated ?? engram, episode, evolved }
+    return { engram: updated ?? engram, episode, evolved: false }
   },
 
   async status(options?: { created_after?: string; domain?: string }): Promise<StatusResult> {
@@ -409,10 +199,7 @@ Generate an improved version of the procedure that prevents this failure. Return
       }
       active = active.filter(e => { const d = engramDate(e); return d !== undefined && d >= cutoff })
     }
-    const lockedCount = active.filter(e => (e as any).commitment === 'locked').length
-    // tension_count counts UNRESOLVED persisted tension records — the
-    // LLM-validated detector's output — not relations.conflicts, which holds
-    // only unvalidated importer heuristics.
+    const lockedCount = active.filter(e => e.commitment === 'locked').length
     const unresolvedTensions = readOr(
       'tensions',
       () => this.listTensions({ status: ['detected', 'confirmed'] }).length,
@@ -420,15 +207,12 @@ Generate an improved version of the procedure that prevents this failure. Return
     )
 
     // Count engrams with version > 1
-    const versionedCount = engrams.filter(e => {
-      const raw = e as any
-      return (raw.engram_version ?? 1) > 1
-    }).length
+    const versionedCount = engrams.filter(e => (e.engram_version ?? 1) > 1).length
 
     // Rows served from a remote store's in-process cache are counted apart:
     // they appear only once the cache is warm, so mixing them into a "local"
     // number made it depend on what else this process had done.
-    const remoteCached = active.filter(e => (e as any)._fromRemoteStore === true).length
+    const remoteCached = active.filter(e => isFromRemoteStore(e)).length
 
     return {
       engram_count: active.length - remoteCached,
@@ -457,7 +241,7 @@ Generate an improved version of the procedure that prevents this failure. Return
         const held = this.heldServerClaims()
         return held.length ? { held_server_claims: held } : {}
       })(),
-      history_events: readOr('history', () => countInjectionEvents(this.paths.root), undefined as any),
+      history_events: readOr<StatusResult['history_events']>('history', () => countInjectionEvents(this.paths.root), undefined),
       ...(this._primaryStore.kind === 'yaml' && !this._remoteOnly
         ? { upkeep: readOr('upkeep', () => inspectStoreUpkeep(this._primaryStore.location ?? this.paths.engrams, this.paths.config), undefined) } : {}),
       ...(this._lastIndexError ? { index_error: this._lastIndexError } : {}),
@@ -509,4 +293,232 @@ Generate an improved version of the procedure that prevents this failure. Return
 
     return gatherReceipt(this.paths.root, ownIds, packIds, externalPrefixes, { ...options, statements })
   },
+}
+
+// ---------------------------------------------------------------------------
+// reportFailure decomposition helpers
+// ---------------------------------------------------------------------------
+
+async function validateFailureTarget(
+  plur: Plur,
+  engramId: string,
+): Promise<{ resolvedId: string; engram: Engram; recentCount: number }> {
+  const resolvedId = await plur._resolveNamespacedId(engramId, 'evolve')
+  const engram = await plur.getById(resolvedId)
+  if (!engram || engram.status === 'retired') throw new Error(`Engram not found: ${resolvedId}`)
+
+  const memClass = engram.knowledge_type?.memory_class
+  if (memClass !== 'procedural' && engram.type !== 'procedural') {
+    throw new Error(`Only procedural engrams can evolve. This engram has type=${engram.type}, memory_class=${memClass}`)
+  }
+
+  const history = readHistoryForEngram(plur.paths.root, resolvedId)
+  const dayAgo = new Date(plur._now().getTime() - 24 * 60 * 60 * 1000).toISOString()
+  const recentCount = history.filter(e => e.event === 'procedure_evolved' && e.timestamp > dayAgo).length
+  if (recentCount >= 3) {
+    throw new Error(`Rate limit: engram ${resolvedId} has been evolved ${recentCount} times in the last 24h (max 3)`)
+  }
+  return { resolvedId, engram, recentCount }
+}
+
+async function linkFailureEpisode(plur: Plur, engramId: string, episodeId: string): Promise<void> {
+  await plur._withStoreLock(plur.paths.engrams, async () => {
+    const engrams = await plur._primaryStore.load()
+    const raw = engrams.find(e => e.id === engramId)
+    if (!raw) return
+    if (!raw.episode_ids) raw.episode_ids = []
+    raw.episode_ids.push(episodeId)
+    await plur._writeEngrams(plur.paths.engrams, engrams)
+    await plur._syncIndex()
+  })
+}
+
+async function evolveLocalProcedure(
+  plur: Plur,
+  params: {
+    engramId: string
+    improved: string
+    episode: Episode
+    failureContext: string
+    eventId: string
+    now: string
+    pass: Awaited<ReturnType<Plur['_writePass']>>
+  },
+): Promise<ReportFailureResult | null> {
+  const { engramId, improved, episode, failureContext, eventId, now, pass } = params
+  return plur._withStoreLock(plur.paths.engrams, async () => {
+    const engrams = await plur._primaryStore.load()
+    const idx = engrams.findIndex(e => e.id === engramId)
+    if (idx === -1) return null
+
+    const raw = engrams[idx]
+    if (isOwnerLocked(raw)) return { engram: raw, episode, evolved: false }
+    if (Plur._isRemoteOnlyQueued(raw)) {
+      logger.warning(`[plur] ${engramId} is a save queued from a remote-only folder; procedure evolution skips it until it is delivered.`)
+      return { engram: raw, episode, evolved: false }
+    }
+    const oldStatement = raw.statement
+    const oldVersion = raw.engram_version ?? 1
+
+    raw.statement = improved
+    raw.content_hash = computeContentHash(raw.statement)
+    const localOffending = plur._admitWrite({
+      operation: 'failure_report', caller: 'plur.reportFailure', statement: improved, scope: raw.scope ?? 'global',
+    }).offending
+    if (localOffending.length > 0) {
+      const patterns = [...new Set(localOffending.map(h => h.pattern))].join(', ')
+      logger.warning(
+        `[plur] sensitive content (${patterns}) held back from shared scope "${raw.scope}" — ` +
+        `demoted to local/private so it is not written to a shared store. ` +
+        `Re-scope deliberately if this is a false positive.`,
+      )
+      raw.scope = 'local'
+      raw.visibility = 'private'
+    }
+    raw.engram_version = oldVersion + 1
+    raw.previous_version_ref = { event_id: eventId, changed_at: now }
+    if (!raw.episode_ids) raw.episode_ids = []
+    raw.episode_ids.push(episode.id)
+    if (pass) await pass.ask('update', raw, { hold: false })
+
+    await plur._writeEngrams(plur.paths.engrams, engrams)
+    await plur._syncIndex()
+    pass?.committed('update', raw)
+
+    plur._appendHistory({
+      event: 'procedure_evolved',
+      engram_id: engramId,
+      timestamp: now,
+      data: {
+        event_id: eventId,
+        old_statement: oldStatement,
+        new_statement: improved,
+        old_version: oldVersion,
+        new_version: oldVersion + 1,
+        failure_context: failureContext,
+        failure_episode_id: episode.id,
+      },
+    })
+    return { engram: raw, episode, evolved: true }
+  })
+}
+
+async function evolveRemoteProcedure(
+  plur: Plur,
+  params: {
+    engram: Engram
+    engramId: string
+    improved: string
+    episode: Episode
+    failureContext: string
+    eventId: string
+    now: string
+    pass: Awaited<ReturnType<Plur['_writePass']>>
+  },
+): Promise<{ result: ReportFailureResult } | { blockedRemote: true } | null> {
+  const { engram, engramId, improved, episode, failureContext, eventId, now, pass } = params
+  let blockedRemote = false
+  for (const entry of (plur.config.stores ?? [])) {
+    if (!entry.url || entry.readonly === true) continue
+    if (storeScopeOf(engram) !== entry.scope) continue
+    if (plur._remoteOnly && !plur._remoteOnlyWalkAllows(entry.scope)) continue
+    // Leak guard: sensitive content is never pushed to a remote shared scope — skip and warn without throwing.
+    const remoteOffending = plur._admitWrite({
+      operation: 'failure_report', caller: 'plur.reportFailure', statement: improved, scope: entry.scope,
+    }).offending
+    if (remoteOffending.length > 0) {
+      const patterns = [...new Set(remoteOffending.map(h => h.pattern))].join(', ')
+      logger.warning(
+        `[plur] sensitive content (${patterns}) blocked from remote shared scope "${entry.scope}" — ` +
+        `procedure evolution NOT pushed. The remote engram is unchanged.`,
+      )
+      blockedRemote = true
+      continue
+    }
+    const serverId = plur._stripRemotePrefix(engramId, entry.scope)
+    const driver = plur._getRemoteDriver({ url: entry.url, token: entry.token, scope: entry.scope })
+    if (plur._remoteOnly && !(await plur._remoteRowOwnedByTeam(driver, serverId))) continue
+    const held = await driver.getById(serverId)
+    if (!held || !plur._rowInStore(held, entry)) continue
+    if (!(await plur._mayChangeRemoteRow(entry, driver, engramId, 'evolve', held))) continue
+    if (pass) await pass.ask('update', { ...engram, statement: improved }, { hold: false })
+    const patched = await driver.patch(serverId, { statement: improved }, engram)
+    if (patched) {
+      pass?.committed('update', patched)
+      plur._appendHistory({
+        event: 'procedure_evolved',
+        engram_id: engramId,
+        timestamp: now,
+        data: {
+          event_id: eventId,
+          old_statement: engram.statement,
+          new_statement: improved,
+          old_version: engram.engram_version ?? 1,
+          new_version: (engram.engram_version ?? 1) + 1,
+          failure_context: failureContext,
+          failure_episode_id: episode.id,
+          routed_to: 'remote',
+        },
+      })
+      return { result: { engram: patched, episode, evolved: true } }
+    }
+  }
+  return blockedRemote ? { blockedRemote: true } : null
+}
+
+async function attemptProcedureEvolution(
+  plur: Plur,
+  params: {
+    engramId: string
+    engram: Engram
+    failureContext: string
+    recentCount: number
+    episode: Episode
+    llm: LlmFunction
+    linkEpisode: () => Promise<void>
+  },
+): Promise<{ result?: ReportFailureResult; refusal?: Error }> {
+  const { engramId, engram, failureContext, recentCount, episode, llm, linkEpisode } = params
+  let refusal: Error | undefined
+  try {
+    const prompt = `You are improving a procedural memory based on a failure report.
+
+Current procedure: "${engram.statement}"
+Failure report: "${failureContext}"
+${recentCount > 0 ? `\nPrevious revisions in last 24h: ${recentCount}` : ''}
+
+Generate an improved version of the procedure that prevents this failure. Return ONLY the improved procedure statement, nothing else.`
+
+    const reply = await llm(prompt)
+    const admission = reply && reply.trim().length > 0
+      ? plur.admitWrite({ operation: 'failure_report', caller: 'plur.reportFailure', statement: reply })
+      : null
+    if (admission && !admission.ok) refusal = refusalError(admission)
+    const improved = admission?.ok ? admission.statement! : ''
+    if (improved.length === 0) return { refusal }
+
+    const pass = await plur._writePass()
+    const eventId = generateEventId()
+    const now = plur._now().toISOString()
+
+    const localResult = await evolveLocalProcedure(plur, { engramId, improved, episode, failureContext, eventId, now, pass })
+    if (localResult) return { result: localResult }
+
+    if (isFileStoreRow(engram, plur.config.stores ?? [])) return { result: { engram, episode, evolved: false } }
+
+    const remoteOutcome = await evolveRemoteProcedure(plur, { engram, engramId, improved, episode, failureContext, eventId, now, pass })
+    if (remoteOutcome && 'result' in remoteOutcome) return { result: remoteOutcome.result }
+    if (remoteOutcome && 'blockedRemote' in remoteOutcome) {
+      await linkEpisode()
+      return { result: { engram, episode, evolved: false, blocked: true } }
+    }
+    throw new Error(`Engram not found in any store: ${engramId}`)
+  } catch (err) {
+    if (err instanceof ExtensionRefusedError) refusal = err
+    logger.warning(
+      `[plur] reportFailure: could not evolve ${engramId} — ${(err as Error).message}. `
+      + `Falling back to linking the failure episode without rewriting.`,
+    )
+    return { refusal }
+  }
 }

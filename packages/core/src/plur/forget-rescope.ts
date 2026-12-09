@@ -1,65 +1,56 @@
-import { namedStore, type StoreOption } from './feedback-pin.js'
-import { staysHere, type Stays } from '../may-leave.js'
-import { editMoves, endMove, forgetMove, holdsMove, readMoves, removeSent, touchMoves, type MoveSend } from '../move-record.js'
-import { lacksContent, movedContent, unsentContent } from '../unsent-content.js'
-import { addRemoval, removalOf, sameServer, textHash, withdrawSent, withoutContent, type QueuedWrite, type Removal } from '../outbox-write.js'
-import { heldBy } from './write-pass.js'
-import { ExtensionRefusedError } from '../extensions/report.js'
-import type { WritePass } from './write-pass.js'
 import { randomUUID } from 'crypto'
 import { computeContentHash, legacyContentHash, sameContent } from '../content-hash.js'
-import { Plur } from '../index.js'
-import type { RescopeApplyResult, RescopePlan, RescopePlanItem } from './types.js'
-import { logger } from '../logger.js'
-import { classifyOutboxFailure } from '../outbox-health.js'
-import { classifyRemoteFailure, isAuthFailure, mayHaveStored } from '../remote-failure.js'
-import type { Engram } from '../schemas/engram.js'
-import { isStorelessScope, STORELESS_SCOPE_FAMILIES } from '../scope-target.js'
-import { isSharedScope } from '../scope-util.js'
-import { safeOrigin } from '../store-expand.js'
-import { hasRestrictedReaders } from '../readers.js'
-import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
-import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
-import type { UploadLocalResult } from '../types.js'
-import { type MutationOutcome, type RescopeOptions, type RescopeResult, type UploadCandidate } from './types.js'
-
-import { SCOPE_MATCH_THRESHOLD, decideAutoRoute, rankScopes } from '../scope-routing.js'
 import { parseNamespacedId } from '../engrams.js'
+import { ExtensionRefusedError } from '../extensions/report.js'
+import { Plur } from '../index.js'
+import {
+  cloneInternalMeta,
+  internalMetaOf,
+  isFromRemoteStore,
+  serverIdOf,
+  setInternalMeta,
+  writeCountOf,
+  type InternalStructuredData,
+} from '../internal-meta.js'
 import { isOwnerLocked, lockedForgetError, lockedMemoryError } from '../locked.js'
+import { logger } from '../logger.js'
+import { staysHere } from '../may-leave.js'
+import { forgetMove, readMoves, removeSent, touchMoves, type MoveSend } from '../move-record.js'
+import { classifyOutboxFailure } from '../outbox-health.js'
+import { withdrawSent, withoutContent } from '../outbox-write.js'
+import { hasRestrictedReaders } from '../readers.js'
+import {
+  copyPending,
+  finishRescopeBatch,
+  recordRescopeMoves,
+  rescopeOne,
+  resolveRescopeRoute,
+  retireRescopedSource,
+  rewriteScopeInPlace,
+  type MovedInBatch,
+  type RescopeStep,
+} from '../rescope/move.js'
+import type { StoreEntry } from '../schemas/config.js'
+import type { Engram } from '../schemas/engram.js'
+import { SCOPE_MATCH_THRESHOLD, decideAutoRoute, rankScopes } from '../scope-routing.js'
+import { isSharedScope } from '../scope-util.js'
+import { normalizeEndpointUrl, type RemoteStore } from '../store/remote-store.js'
+import type { UploadLocalResult } from '../types.js'
+import { unsentContent } from '../unsent-content.js'
+import { isStoredPrivate } from '../visibility.js'
+import { namedStore, type StoreOption } from './feedback-pin.js'
+import type {
+  MutationOutcome,
+  RescopeApplyResult,
+  RescopeOptions,
+  RescopePlan,
+  RescopePlanItem,
+  RescopeResult,
+  UploadCandidate,
+} from './types.js'
+import { heldBy, type WritePass } from './write-pass.js'
 
-/**
- * The in-place half of a local rescope: rewrite `scope` and stamp
- * `structured_data._rescoped`. Returns the new `structured_data` (also set
- * on the row) so the caller can apply its own outbox handling. Shared by
- * `_rescopeOne` and the journalled plan apply.
- */
-function rewriteScopeInPlace(t: Engram, target: string, now: string): Record<string, unknown> {
-  const from = t.scope
-  t.scope = target
-  const tsd = (t as any).structured_data
-  const nextSd: Record<string, unknown> = {
-    ...(tsd && typeof tsd === 'object' && !Array.isArray(tsd) ? tsd : {}),
-    _rescoped: { from_scope: from, at: now },
-  }
-  ;(t as any).structured_data = nextSd
-  return nextSd
-}
-
-/** The local half of one engram's rescope, made later with the others. */
-export interface RescopeStep {
-  id: string
-  /** A request went out for it, so its move record is settled by this step. */
-  sent?: true
-  /** Only once this other engram of the batch has moved: this one is its duplicate. */
-  after?: string
-  /** Change the row as it is now, under the store lock. False: leave it. */
-  change(row: Engram): boolean | Promise<boolean>
-  /** The result, once the write is done (`landed`) or has failed (`error`). */
-  done(landed: boolean, error?: Error): RescopeResult
-}
-
-/** An engram this batch already moved to the target. */
-export interface MovedInBatch { id: string; statement: string; newId: string; row: Engram }
+export type { RescopeStep, MovedInBatch } from '../rescope/move.js'
 
 export interface ForgetOptions extends StoreOption {
   /** Recorded in the history and on the memory. */
@@ -118,13 +109,7 @@ export interface ForgetRescopeMethods {
 
 /** One forget of `engram`: one save fewer, or with `force` none left. At none it is retired, in place. */
 function countForget(engram: Engram, force: boolean | undefined, reason: string | undefined, now: Date): { before: number; after: number } {
-  // Legacy engrams may lack `write_count`. The parse-time migration in
-  // engrams.ts covers local YAML, but NOT rows reshaped from a remote store
-  // (RemoteRowSchema is passthrough), so a server row may still carry the
-  // old `reference_count` key. Read the old name before falling back to the
-  // sources-length heuristic, so legacy cross-store dups don't get
-  // prematurely retired.
-  const before: number = engram.write_count ?? (engram as any).reference_count ?? Math.max(1, ((engram as any).sources?.length ?? 1))
+  const before = writeCountOf(engram)
   const after = force ? 0 : Math.max(0, before - 1)
   engram.write_count = after
   if (after === 0) {
@@ -135,14 +120,247 @@ function countForget(engram: Engram, force: boolean | undefined, reason: string 
   return { before, after }
 }
 
-/** Is a copy of this memory in `scope` on a server still to be removed? */
-function removalPending(row: Engram, scope: string): boolean {
-  let r = (row as { structured_data?: { _retireRemote?: Removal } }).structured_data?._retireRemote
-  while (r && r.target_scope !== scope) r = r.then
-  return r !== undefined
+async function forgetInterruptedMove(
+  plur: Plur,
+  id: string,
+  reason: string | undefined,
+  options: { scope?: string } | undefined,
+): Promise<boolean> {
+  if (plur._remoteOnly || !readMoves(plur.paths.root)[id] || (options?.scope && plur._isRemoteBackedScope(options.scope))) {
+    return false
+  }
+  return plur._withStoreLock(plur.paths.engrams, async () => {
+    const corpus = await plur._primaryStore.load()
+    const sends = readMoves(plur.paths.root)[id] ?? []
+    if (sends.length === 0 || corpus.some(e => e.id === id)) return false
+    const now = plur._now().toISOString()
+    const row = { ...plur._buildEngramShape('(moved, then forgotten)', sends[0].from, undefined, now), id, status: 'retired' } as Engram
+    setInternalMeta(row, undefined)
+    removeSent(row, sends, now)
+    await plur._appendEngram(corpus, row)
+    forgetMove(plur.paths.root, id, sends.map(m => m.key))
+    plur._appendHistory({ event: 'engram_retired', engram_id: id, timestamp: now, data: { reason: reason ?? null, routed_to: 'interrupted-move' } })
+    return true
+  })
 }
-const copyPending = (id: string, scope: string): string =>
-  `${id} stays here: an earlier copy may already be at "${scope}" and has to be removed first. Run \`plur outbox --flush\`, then move it again.`
+
+async function forgetQueuedRemoteOnly(
+  plur: Plur,
+  id: string,
+  options: { scope?: string } | undefined,
+  refuseLocked: (row: unknown) => void,
+  told?: (operation: 'forget' | 'update', row: Engram) => void,
+): Promise<boolean> {
+  const queued = (await plur._basePrimaryStore.loadCached()).find(e => e.id === id)
+  const localForget = !options?.scope || !plur._isRemoteBackedScope(options.scope) || options.scope === queued?.scope
+  if (queued && Plur._isRemoteOnlyQueued(queued) && localForget) {
+    await plur._withStoreLock(plur.paths.engrams, async () => {
+      const fresh = await plur._basePrimaryStore.load()
+      const gone = fresh.find(e => e.id === id)
+      refuseLocked(gone)
+      if (!gone) return
+      const goneSd = internalMetaOf(gone)
+      const sd: InternalStructuredData = { ...(goneSd?._retireRemote ? { _retireRemote: goneSd._retireRemote } : {}) }
+      if (goneSd?._outbox) withdrawSent(sd, goneSd._outbox, plur._now().toISOString())
+      const kept = fresh.flatMap(e => e.id !== id ? [e] : !sd._retireRemote ? [] : [withoutContent({ ...e, structured_data: sd }, '(forgotten)')])
+      await plur._basePrimaryStore.save(kept, { allowShrink: true })
+      await plur._syncIndex()
+      told?.('forget', gone)
+    })
+    plur._appendHistory({
+      event: 'engram_retired', engram_id: id, timestamp: plur._now().toISOString(),
+      data: { deleted_queued_remote_only: true },
+    })
+    return true
+  }
+  await plur._remoteOnlyRefuseLocalRow(id, 'Forgetting', options?.scope)
+  return false
+}
+
+async function forgetExplicitRemote(
+  plur: Plur,
+  entry: StoreEntry,
+  targetScope: string,
+  id: string,
+  reason: string | undefined,
+  refuseLocked: (row: unknown) => void,
+  told?: (operation: 'forget' | 'update', row: Engram) => void,
+): Promise<void> {
+  if (entry.readonly === true) throw new Error('Cannot retire engram from readonly store')
+  const handle = plur._openRemoteTarget(entry, id, { explicitScope: true })
+  const remoteEngram = await handle.getRow()
+  if (!remoteEngram) {
+    // The forget walk never claims an unanswered store holds no such memory.
+    const ownership = typeof handle.driver.probeById === 'function' ? await handle.probeOwnership() : 'absent'
+    if (ownership !== 'absent') {
+      throw new Error(
+        `Cannot reach "${targetScope}" to retire "${id}" — nothing was retired. `
+        + `The token may be expired or the server unavailable; retry once access is restored.`,
+      )
+    }
+    throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
+  }
+  const access = await handle.checkRowAccess('retire', { eagerRow: true })
+  if (access !== 'ok') throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
+  refuseLocked(remoteEngram)
+  const removed = await handle.driver.remove(handle.serverId)
+  if (removed) told?.('forget', remoteEngram)
+  if (!removed) {
+    throw new Error(
+      `Engram ${id} exists in ${targetScope} but the server refused to retire it — it was NOT removed. `
+      + `Check that the token has delete rights for that scope.`,
+    )
+  }
+  plur._appendHistory({
+    event: 'engram_retired',
+    engram_id: id,
+    timestamp: plur._now().toISOString(),
+    data: { reason: reason ?? null, routed_to: 'remote', scope: targetScope },
+  })
+}
+
+async function forgetRemoteWalk(
+  plur: Plur,
+  id: string,
+  targetScope: string | undefined,
+  reason: string | undefined,
+  warnings: string[],
+  refuseLocked: (row: unknown) => void,
+  told?: (operation: 'forget' | 'update', row: Engram) => void,
+): Promise<MutationOutcome> {
+  let refusedBy: string | null = null
+  // A forget with unreachable stores never reports plain absence, and continues retiring elsewhere.
+  const unreachedStores: string[] = []
+  const unreachedNamed: string[] = []
+
+  for (const handle of plur._remoteWalkCandidates(id, { targetScope, includeReadonly: true })) {
+    const { entry, driver, serverId, isNamespaced } = handle
+    if (entry.readonly === true) {
+      const roFound = await handle.getRow()
+      if (roFound && plur._rowInStore(roFound, entry)) throw new Error('Cannot retire engram from readonly store')
+      continue
+    }
+    if (plur._remoteOnly && !(await handle.isTeamOwned())) continue
+    const ownership = await handle.probeOwnership()
+    if (ownership === 'unknown') {
+      if (isNamespaced) { unreachedNamed.push(entry.scope ?? entry.url!); continue }
+      unreachedStores.push(entry.scope ?? entry.url!)
+      logger.warning(`[plur] could not reach "${entry.scope ?? entry.url}" while looking for ${id} — it may hold this engram.`)
+      continue
+    }
+    if (ownership === 'absent') continue
+    const found = await handle.getRow()
+    if (!found) continue
+    const access = await handle.checkRowAccess('retire', { eagerRow: true })
+    if (access !== 'ok') continue
+    if (plur._remoteOnly && !plur._isDeliverableTeamScope(found.scope)) continue
+    refuseLocked(found)
+    const removed = await driver.remove(serverId)
+    if (removed) {
+      told?.('forget', found)
+      plur._appendHistory({
+        event: 'engram_retired',
+        engram_id: id,
+        timestamp: plur._now().toISOString(),
+        data: { reason: reason ?? null, routed_to: 'remote' },
+      })
+      const unreached = isNamespaced ? unreachedNamed : unreachedStores
+      if (unreached.length > 0) {
+        warnings.push(`Retired in ${entry.scope ?? entry.url}. ${unreached.map(u => `"${u}"`).join(' and ')} could not be reached, so a memory with this id there, if any, was not looked at.`)
+      }
+      return { warnings }
+    }
+    refusedBy = entry.scope ?? 'a remote store'
+  }
+
+  if (refusedBy) {
+    throw new Error(
+      `Engram ${id} exists in ${refusedBy} but the server refused to retire it — it was NOT removed. `
+      + `Check that the token has delete rights for that scope.`,
+    )
+  }
+  if (unreachedNamed.length > 0) {
+    throw new Error(
+      `Cannot reach ${unreachedNamed.map(u => `"${u}"`).join(' or ')} to retire "${id}" — `
+      + `the token may be expired or the server unavailable. `
+      + `Retry once access is restored, or pass scope: "${unreachedNamed[0]}" to target that store directly.`,
+    )
+  }
+  throw new Error(
+    unreachedStores.length > 0
+      ? `Engram not found: ${id} — but ${unreachedStores.length} store(s) could not be reached `
+        + `(${unreachedStores.join(', ')}). This is "not found where I could look", not `
+        + `"does not exist". Retry, or pass scope explicitly to target a store directly.`
+      : `Engram not found: ${id}`,
+  )
+}
+
+async function prepareUploadCandidate(
+  plur: Plur,
+  id: string,
+  opts: { dryRun?: boolean; includePrivate?: boolean } | undefined,
+  pass: WritePass | null,
+  results: Map<string, UploadLocalResult>,
+  selected: Set<string>,
+): Promise<void> {
+  await plur._withStoreLock(plur.paths.engrams, async () => {
+    plur.reloadConfigIfChanged()
+    const corpus = await plur._primaryStore.load()
+    const row = corpus.find(e => e.id === id)
+    if (!row || row.status !== 'active' || Plur._isRemoteOnlyQueued(row)) throw new Error('No active local upload candidate with this id')
+    const existingServerId = serverIdOf(row)
+    if (existingServerId) { results.set(id, { id, outcome: 'already_on_server', new_id: existingServerId }); return }
+
+    const stays = staysHere(row)
+    if (stays?.why === 'readers') {
+      results.set(id, { id, outcome: 'failed', error: `Not sent: ${stays.reason}`, ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
+    }
+    const storedPrivate = stays !== null
+    if (storedPrivate && opts?.includePrivate !== true) {
+      results.set(id, { id, outcome: 'skipped_private', ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
+    }
+    if (row.commitment === 'draft' && heldBy(row) !== undefined) {
+      results.set(id, { id, outcome: 'failed', error: `The extension "${heldBy(row)}" holds this for the owner's review. The owner runs this in a terminal: plur extensions release ${id}` }); return
+    }
+    const left = unsentContent(plur._withoutExtensionSlots(row))
+    if (left.length > 0) {
+      results.set(id, { id, outcome: 'failed', error: `Not sent: a team server does not take this part of it: ${left.join(', ')}. It stays here.`, ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
+    }
+    const entry = plur._remoteWriteEntry(row.scope)
+    if (!entry) throw new Error('This memory has no unambiguous writable server destination')
+    const sd = cloneInternalMeta(row)
+    const pending = sd._outbox
+    if (pending && (pending.target_scope !== row.scope || normalizeEndpointUrl(pending.target_url) !== normalizeEndpointUrl(entry.url!))) {
+      throw new Error('This memory is queued for a different destination; resolve its queue first')
+    }
+    const fields = plur._engramContextFields(row)
+    const hits = plur._offendingHitsForScope(fields ? `${row.statement}\n${JSON.stringify(fields)}` : row.statement, row.scope)
+    if (hits.length) {
+      results.set(id, { id, outcome: 'demoted_secret', ...(opts?.dryRun ? { dry_run: true as const } : {}) })
+      if (!opts?.dryRun) {
+        sd._demoted = { from: row.scope, to: 'local', patterns: [...new Set(hits.map(h => h.pattern))] }
+        delete sd._outbox; row.scope = 'local'; row.visibility = 'private'; setInternalMeta(row, sd)
+        await plur._updateEngrams(corpus, [row]); await plur._syncIndex()
+      }
+      return
+    }
+    if (opts?.dryRun) { results.set(id, { id, outcome: 'sent', dry_run: true }); return }
+    if (pass) {
+      try { await pass.ask('update', row, { hold: false }) } catch (err) {
+        if (!(err instanceof ExtensionRefusedError)) throw err
+        results.set(id, { id, outcome: 'failed', error: err.message }); return
+      }
+    }
+    sd._outbox = pending ?? {
+      target_url: entry.url!, target_scope: row.scope, queued_at: new Date().toISOString(),
+      last_attempt: '', attempt_count: 0, last_error: '', idempotency_key: randomUUID(),
+    }
+    setInternalMeta(row, sd)
+    if (storedPrivate) delete row.visibility
+    await plur._updateEngrams(corpus, [row])
+    selected.add(id)
+  })
+}
 
 export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
   async forget(id: string, reasonOrOptions?: string | ForgetOptions, more?: ForgetOptions): Promise<MutationOutcome> {
@@ -150,16 +368,11 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const reason = typeof reasonOrOptions === 'string' ? reasonOrOptions : given?.reason
     const scope = namedStore(given, 'plur.forget')
     const options = { force: given?.force, ownerConfirmed: given?.ownerConfirmed, ...(scope !== undefined ? { scope } : {}) }
-    // Extensions are told about a forget and cannot stop one: whatever
-    // happens to them, the memory is forgotten.
     let pass: WritePass | null = null
     try { pass = await this._writePass() } catch (err) { logger.warning(`[plur] extensions are not told about forgetting ${id}: ${(err as Error).message}`) }
     const outcome = await this._forget(id, reason, options, (operation, row) => {
-      // A memory saved more than once and forgotten once is still there, with a lower count.
       pass?.committed(operation, operation === 'forget' ? { ...row, status: 'retired' } : row)
     })
-    // A row forget retired or deleted in the local store is redacted from the
-    // change journal; one still active (write_count above zero) is not.
     if (!this._remoteOnly && !this._readonly && !parseNamespacedId(id)) {
       let left: string[]
       try {
@@ -167,129 +380,38 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
         if (row && row.status !== 'retired') return outcome
         left = await this._dropForgottenText(row ?? { id, statement: '' })
       } catch (err) { left = [`the change journal was not checked for ${id}: ${(err as Error).message}`] }
-      // The row is forgotten, but its content may still sit in those files:
-      // the caller is told, not only the log.
       for (const message of left) logger.warning(`[plur] forget: ${message}`)
       if (left.length > 0) return { ...outcome, warnings: [...outcome.warnings, ...left] }
     } else if (!this._remoteOnly && !this._readonly) {
-      // In another store. One still active there (saved several times) keeps its quotes.
       const row = await this.rowForChange(id).catch(() => null)
       if (!row || row.status === 'retired') for (const message of this._dropQuotes([id])) logger.warning(`[plur] forget: ${message}`)
     }
     return outcome
   },
 
+  // Forget refuses ambiguous/unverifiable targets and never reports a refused or unreachable store as absent.
   async _forget(id: string, reason: string | undefined, options: { force?: boolean; scope?: string; ownerConfirmed?: boolean } | undefined, told?: (operation: 'forget' | 'update', row: Engram) => void): Promise<MutationOutcome> {
     this._assertWritable()
     const refuseLocked = (row: unknown): void => {
       if (options?.ownerConfirmed !== true && isOwnerLocked(row)) throw lockedForgetError(id, 'forgetting it', this.paths.root, options?.scope)
     }
-    // The source of an interrupted move, gone from this machine: a row without
-    // any text carries the removal of the copy the move may have left.
-    if (!this._remoteOnly && readMoves(this.paths.root)[id] && !(options?.scope && this._isRemoteBackedScope(options.scope))) {
-      const queued = await this._withStoreLock(this.paths.engrams, async () => {
-        const corpus = await this._primaryStore.load()
-        const sends = readMoves(this.paths.root)[id] ?? []
-        if (sends.length === 0 || corpus.some(e => e.id === id)) return false
-        const now = this._now().toISOString()
-        const row = { ...this._buildEngramShape('(moved, then forgotten)', sends[0].from, undefined, now), id, status: 'retired' } as Engram
-        ;(row as { structured_data?: unknown }).structured_data = undefined
-        removeSent(row, sends, now)
-        await this._appendEngram(corpus, row)
-        forgetMove(this.paths.root, id, sends.map(m => m.key))
-        this._appendHistory({ event: 'engram_retired', engram_id: id, timestamp: now, data: { reason: reason ?? null, routed_to: 'interrupted-move' } })
-        return true
-      })
-      if (queued) return { warnings: [] }
-    }
-    // Remote-only mode: a save queued from a remote-only folder is DELETED,
-    // not retired, since a retired row would keep its content on this
-    // machine. Any other row this store holds is refused while bound.
-    {
-      const queued = (await this._basePrimaryStore.loadCached()).find(e => e.id === id)
-      // Deleted whatever local scope the caller names; retiring would keep
-      // its content here.
-      const localForget = !options?.scope || !this._isRemoteBackedScope(options.scope) || options.scope === queued?.scope
-      if (queued && Plur._isRemoteOnlyQueued(queued) && localForget) {
-        await this._withStoreLock(this.paths.engrams, async () => {
-          // The unguarded store: the row may belong to another remote-only
-          // folder than the one this instance is bound to (if any).
-          const fresh = await this._basePrimaryStore.load()
-          refuseLocked(fresh.find(e => e.id === id))
-          const gone = fresh.find(e => e.id === id) as any
-          if (!gone) return
-          // Its content goes. What a server may hold of it still has to be
-          // removed there, so a row without any of the text carries that.
-          const sd: Record<string, unknown> = { ...(gone.structured_data?._retireRemote ? { _retireRemote: gone.structured_data._retireRemote } : {}) }
-          withdrawSent(sd, gone.structured_data._outbox, this._now().toISOString())
-          const kept = fresh.flatMap(e => e.id !== id ? [e] : !sd._retireRemote ? [] : [withoutContent({ ...e, structured_data: sd } as Engram, '(forgotten)')])
-          await this._basePrimaryStore.save(kept, { allowShrink: true })
-          await this._syncIndex()
-          told?.('forget', gone as Engram)
-        })
-        this._appendHistory({
-          event: 'engram_retired', engram_id: id, timestamp: this._now().toISOString(),
-          // No reason text: it can quote the save.
-          data: { deleted_queued_remote_only: true },
-        })
-        return { warnings: [] }
-      }
-      await this._remoteOnlyRefuseLocalRow(id, 'Forgetting', options?.scope)
-    }
-    const warnings: string[] = []
+    if (await forgetInterruptedMove(this, id, reason, options)) return { warnings: [] }
+    if (await forgetQueuedRemoteOnly(this, id, options, refuseLocked, told)) return { warnings: [] }
 
-    // Scope-targeted routing: explicit `scope` routes directly; unqualified ids
-    // are disambiguated below rather than guessed.
+    const warnings: string[] = []
     const targetScope = this._validateExplicitScope(options?.scope, 'plur.forget')
-    // Resolver lookup: exact match, and a scope two servers claim is refused
-    // before either is asked to delete.
+    // Forgetting under an explicit scope claimed by two servers is refused before either server is asked.
     const entry = this._resolveScopedRemoteTarget(targetScope, {
       outcome: 'nothing was retired',
       action: 'retire from',
       localAction: 'retire the LOCAL engram',
     })
     if (entry) {
-      if (entry.readonly === true) throw new Error('Cannot retire engram from readonly store')
-      const handle = this._openRemoteTarget(entry, id, { explicitScope: true })
-      const remoteEngram = await handle.getRow()
-      // `getById` answers null both for a 404 and for a server that did not
-      // answer; only the first is absence.
-      if (!remoteEngram) {
-        const ownership = typeof handle.driver.probeById === 'function' ? await handle.probeOwnership() : 'absent'
-        if (ownership !== 'absent') {
-          throw new Error(
-            `Cannot reach "${targetScope}" to retire "${id}" — nothing was retired. `
-            + `The token may be expired or the server unavailable; retry once access is restored.`,
-          )
-        }
-        throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
-      }
-      // Enforce both store-scope membership and same-host readonly protection.
-      const access = await handle.checkRowAccess('retire', { eagerRow: true })
-      if (access !== 'ok') throw new Error(`Engram "${id}" not found in store "${targetScope}"`)
-      refuseLocked(remoteEngram)
-      const removed = await handle.driver.remove(handle.serverId)
-      if (removed) told?.('forget', remoteEngram)
-      if (!removed) {
-        throw new Error(
-          `Engram ${id} exists in ${targetScope} but the server refused to retire it — it was NOT removed. `
-          + `Check that the token has delete rights for that scope.`,
-        )
-      }
-      this._appendHistory({
-        event: 'engram_retired',
-        engram_id: id,
-        timestamp: this._now().toISOString(),
-        data: { reason: reason ?? null, routed_to: 'remote', scope: targetScope },
-      })
+      await forgetExplicitRemote(this, entry, targetScope!, id, reason, refuseLocked, told)
       return { warnings }
     }
 
-    // A namespaced id retires in the one store it names.
     if (!targetScope) id = await this._resolveNamespacedId(id, 'retire')
-
-    // Collision probe runs outside the store lock so a hanging remote cannot
-    // block other local writers.
     const probedOutsideLock = await this._probePrimaryCollisionBeforeLock(id, {
       targetScope,
       onlyIf: row => row.status !== 'retired',
@@ -301,9 +423,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       timestamp: this._now().toISOString(),
       data: { reason: reason ?? null, write_count_before: before, write_count_after: after, ...more },
     })
-    // Reference-counted retirement in primary: already-retired writes no second
-    // retirement event, a cold cache never downgrades the ambiguity guard, and
-    // any pending outbox push is cancelled so it cannot be resurrected remotely.
+
+    // Forgetting an already retired memory never writes a second retirement; queued pushes are always cancelled.
     const foundInPrimary = await this._mutatePrimaryRow(id, async ({ engram }) => {
       if (!targetScope && !probedOutsideLock && engram.status !== 'retired') {
         this._decideForgetProbes(id, await this._probeIdCollisions(id), warnings)
@@ -311,11 +432,12 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       if (engram.status === 'retired') return { write: false, result: true }
       refuseLocked(engram)
       const { before, after } = countForget(engram, options?.force, reason, this._now())
-      if (after === 0 && (engram as any).structured_data?._outbox) {
-        const sd = { ...((engram as any).structured_data as Record<string, unknown>) }
-        withdrawSent(sd, sd._outbox as QueuedWrite, this._now().toISOString())
+      const ob = internalMetaOf(engram)?._outbox
+      if (after === 0 && ob) {
+        const sd = cloneInternalMeta(engram)
+        withdrawSent(sd, ob, this._now().toISOString())
         delete sd._outbox
-        ;(engram as any).structured_data = Object.keys(sd).length > 0 ? sd : undefined
+        setInternalMeta(engram, sd)
       }
       return {
         write: true,
@@ -328,7 +450,6 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     })
     if (foundInPrimary) return { warnings }
 
-    // Secondary file stores (namespaced IDs), with the same write-count decrement.
     let secondaryCounts: { before: number; after: number } | null = null
     const handledSecondary = await this._mutateSecondaryRow(id, {
       readonlyError: 'Cannot retire engram from readonly store',
@@ -346,165 +467,30 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     })
     if (handledSecondary) return { warnings }
 
-    // An explicit local-family or locally-resolved scope never falls through to
-    // the remote walk.
     this._assertScopeAllowsRemoteWalk(id, targetScope)
-
-    let refusedBy: string | null = null
-    /** Stores this walk could not reach, so "not found" cannot claim absence
-     *  it never verified. Recorded, NOT thrown on: a degraded fleet must not
-     *  stop a retire. */
-    const unreachedStores: string[] = []
-    const unreachedNamed: string[] = []
-    for (const handle of this._remoteWalkCandidates(id, { targetScope, includeReadonly: true })) {
-      const { entry, driver, serverId, isNamespaced } = handle
-      if (entry.readonly === true) {
-        const roFound = await handle.getRow()
-        if (roFound && this._rowInStore(roFound, entry)) throw new Error('Cannot retire engram from readonly store')
-        continue
-      }
-      if (this._remoteOnly && !(await handle.isTeamOwned())) continue
-      // Tri-state ownership: an unreachable remote must not be claimed absent;
-      // bare IDs continue and record the store, namespaced IDs defer throwing.
-      const ownership = await handle.probeOwnership()
-      if (ownership === 'unknown') {
-        if (isNamespaced) {
-          unreachedNamed.push(entry.scope ?? entry.url!)
-          continue
-        }
-        unreachedStores.push(entry.scope ?? entry.url!)
-        logger.warning(
-          `[plur] could not reach "${entry.scope ?? entry.url}" while looking for ${id} — `
-          + `it may hold this engram.`,
-        )
-        continue
-      }
-      if (ownership === 'absent') continue
-      const found = await handle.getRow()
-      if (!found) continue
-      const access = await handle.checkRowAccess('retire', { eagerRow: true })
-      if (access !== 'ok') continue
-      if (this._remoteOnly && !this._isDeliverableTeamScope(found.scope)) continue
-      refuseLocked(found)
-      const removed = await driver.remove(serverId)
-      if (removed) {
-        told?.('forget', found)
-        this._appendHistory({
-          event: 'engram_retired',
-          engram_id: id,
-          timestamp: this._now().toISOString(),
-          data: { reason: reason ?? null, routed_to: 'remote' },
-        })
-        const unreached = isNamespaced ? unreachedNamed : unreachedStores
-        if (unreached.length > 0) {
-          warnings.push(`Retired in ${entry.scope ?? entry.url}. ${unreached.map(u => `"${u}"`).join(' and ')} could not be reached, so a memory with this id there, if any, was not looked at.`)
-        }
-        return { warnings }
-      }
-      refusedBy = entry.scope ?? 'a remote store'
-    }
-
-    // A refused DELETE is not a missing engram and must not be reported as one.
-    if (refusedBy) {
-      throw new Error(
-        `Engram ${id} exists in ${refusedBy} but the server refused to retire it — it was NOT removed. `
-        + `Check that the token has delete rights for that scope.`,
-      )
-    }
-    if (unreachedNamed.length > 0) {
-      throw new Error(
-        `Cannot reach ${unreachedNamed.map(u => `"${u}"`).join(' or ')} to retire "${id}" — `
-        + `the token may be expired or the server unavailable. `
-        + `Retry once access is restored, or pass scope: "${unreachedNamed[0]}" to target that store directly.`,
-      )
-    }
-    throw new Error(
-      unreachedStores.length > 0
-        ? `Engram not found: ${id} — but ${unreachedStores.length} store(s) could not be reached `
-          + `(${unreachedStores.join(', ')}). This is "not found where I could look", not `
-          + `"does not exist". Retry, or pass scope explicitly to target a store directly.`
-        : `Engram not found: ${id}`,
-    )
+    return forgetRemoteWalk(this, id, targetScope, reason, warnings, refuseLocked, told)
   },
 
   async listUploadCandidates(authorizedScopes: string[]): Promise<UploadCandidate[]> {
     this._remoteOnlyRefuseLocalStore('Listing local upload candidates')
     const authorized = new Set(authorizedScopes)
     return (await this._loadCached(this.paths.engrams))
-      .filter(row => row.status === 'active' && !hasRestrictedReaders(row) && !(row as any).server_id && !(row as any)._fromRemoteStore && !Plur._isRemoteOnlyQueued(row))
-      // `private`: still listed, so the caller can say what it is holding
-      // back, but `uploadLocal` sends it only with `includePrivate`.
-      .map(row => ({ id: row.id, scope: row.scope, statement: row.statement, proposed: authorized.has(row.scope) ? row.scope : null,
-        ...(isStoredPrivate(row) ? { private: true as const } : {}) }))
+      .filter(row => row.status === 'active' && !hasRestrictedReaders(row) && !serverIdOf(row) && !isFromRemoteStore(row) && !Plur._isRemoteOnlyQueued(row))
+      .map(row => ({
+        id: row.id, scope: row.scope, statement: row.statement, proposed: authorized.has(row.scope) ? row.scope : null,
+        ...(isStoredPrivate(row) ? { private: true as const } : {}),
+      }))
   },
 
   async uploadLocal(ids: string[], opts?: { dryRun?: boolean; includePrivate?: boolean }): Promise<{ results: UploadLocalResult[] }> {
     this._assertWritable()
     this._remoteOnlyRefuseLocalStore('Uploading local memories')
-    const results = new Map<string, UploadLocalResult>(), selected = new Set<string>()
+    const results = new Map<string, UploadLocalResult>()
+    const selected = new Set<string>()
     const pass = await this._writePass()
     for (const id of new Set(ids)) {
       try {
-        await this._withStoreLock(this.paths.engrams, async () => {
-          this.reloadConfigIfChanged()
-          const corpus = await this._primaryStore.load(), row = corpus.find(e => e.id === id)
-          if (!row || row.status !== 'active' || Plur._isRemoteOnlyQueued(row)) throw new Error('No active local upload candidate with this id')
-          if ((row as any).server_id) {
-            results.set(id, { id, outcome: 'already_on_server', new_id: (row as any).server_id }); return
-          }
-          // A stored `private` is the user's mark or an older version's
-          // default; either way it is not sent unless this call says so.
-          // Decided before anything else about the row, and nothing is
-          // written: a pending delivery it may carry stays held by the flush.
-          const stays = staysHere(row)
-          if (stays?.why === 'readers') {
-            results.set(id, { id, outcome: 'failed', error: `Not sent: ${stays.reason}`, ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
-          }
-          const storedPrivate = stays !== null
-          if (storedPrivate && opts?.includePrivate !== true) {
-            results.set(id, { id, outcome: 'skipped_private', ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
-          }
-          if (row.commitment === 'draft' && heldBy(row) !== undefined) {
-            results.set(id, { id, outcome: 'failed', error: `The extension "${heldBy(row)}" holds this for the owner's review. The owner runs this in a terminal: plur extensions release ${id}` }); return
-          }
-          const left = unsentContent(this._withoutExtensionSlots(row))
-          if (left.length > 0) {
-            results.set(id, { id, outcome: 'failed', error: `Not sent: a team server does not take this part of it: ${left.join(', ')}. It stays here.`, ...(opts?.dryRun ? { dry_run: true as const } : {}) }); return
-          }
-          const entry = this._remoteWriteEntry(row.scope)
-          if (!entry) throw new Error('This memory has no unambiguous writable server destination')
-          const sd = { ...((row as any).structured_data ?? {}) }, pending = sd._outbox
-          if (pending && (pending.target_scope !== row.scope || normalizeEndpointUrl(pending.target_url) !== normalizeEndpointUrl(entry.url!))) {
-            throw new Error('This memory is queued for a different destination; resolve its queue first')
-          }
-          const fields = this._engramContextFields(row)
-          const hits = this._offendingHitsForScope(fields ? `${row.statement}\n${JSON.stringify(fields)}` : row.statement, row.scope)
-          if (hits.length) {
-            results.set(id, { id, outcome: 'demoted_secret', ...(opts?.dryRun ? { dry_run: true as const } : {}) })
-            if (!opts?.dryRun) {
-              sd._demoted = { from: row.scope, to: 'local', patterns: [...new Set(hits.map(h => h.pattern))] }
-              delete sd._outbox; row.scope = 'local'; row.visibility = 'private'; (row as any).structured_data = sd
-              await this._updateEngrams(corpus, [row]); await this._syncIndex()
-            }
-            return
-          }
-          if (opts?.dryRun) { results.set(id, { id, outcome: 'sent', dry_run: true }); return }
-          if (pass) {
-            try { await pass.ask('update', row, { hold: false }) } catch (err) {
-              if (!(err instanceof ExtensionRefusedError)) throw err
-              results.set(id, { id, outcome: 'failed', error: err.message }); return
-            }
-          }
-          sd._outbox = pending ?? { target_url: entry.url!, target_scope: row.scope, queued_at: new Date().toISOString(),
-            last_attempt: '', attempt_count: 0, last_error: '', idempotency_key: randomUUID() }
-          ;(row as any).structured_data = sd
-          // The caller chose to share it: the private mark comes off the row
-          // in the same write that queues it, so the copy the server gets and
-          // the row here agree, and the flush (which holds a stored-private
-          // row) delivers it.
-          if (storedPrivate) delete (row as any).visibility
-          await this._updateEngrams(corpus, [row]); selected.add(id)
-        })
+        await prepareUploadCandidate(this, id, opts, pass, results, selected)
       } catch {
         results.set(id, { id, outcome: 'failed', error: 'Could not prepare this memory; check the local store and its writable server destination' })
       }
@@ -514,19 +500,17 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       try {
         await this._runOutboxFlush({ force: true }, { ids: selected, results })
         remaining = await this._primaryStore.load()
-      }
-      catch {
-        // A server may have accepted a row before local merge-back failed.
-        // Retain its receipt id and report the incomplete operation honestly.
-        for (const id of selected) results.set(id, { ...results.get(id), id, outcome: 'failed',
-          error: 'Upload could not finish local bookkeeping; inspect the outbox before retrying' })
+      } catch {
+        for (const id of selected) {
+          results.set(id, { ...results.get(id), id, outcome: 'failed', error: 'Upload could not finish local bookkeeping; inspect the outbox before retrying' })
+        }
         return { results: [...new Set(ids)].map(id => results.get(id)!) }
       }
       for (const id of selected) {
-        const row = remaining.find(e => e.id === id), sd = (row as any)?.structured_data
+        const row = remaining.find(e => e.id === id)
+        const sd = internalMetaOf(row)
         if (results.has(id)) {
-          if (row) results.set(id, { ...results.get(id)!, outcome: 'failed',
-            error: 'The local memory changed during delivery; its accepted server copy is being reconciled through the outbox' })
+          if (row) results.set(id, { ...results.get(id)!, outcome: 'failed', error: 'The local memory changed during delivery; its accepted server copy is being reconciled through the outbox' })
           continue
         }
         if (sd?._demoted && !sd._outbox) results.set(id, { id, outcome: 'demoted_secret' })
@@ -537,10 +521,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     return { results: [...new Set(ids)].map(id => results.get(id)!) }
   },
 
+  // A save queued from a remote-only folder is never moved by rescope; a readonly target store is refused up front.
   async rescope(idOrIds: string | string[], targetScope: string, options?: RescopeOptions): Promise<{ results: RescopeResult[]; success: boolean }> {
-    // Public mutator: both routes mutate (the remote push retires the local
-    // source, the local route rewrites scope in place), so gate before any
-    // routing, like every other mutator.
     this._assertWritable()
     const ids = Array.isArray(idOrIds) ? idOrIds : [idOrIds]
     if (ids.length === 0) throw new TypeError('plur.rescope: provide at least one engram id')
@@ -548,13 +530,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       throw new TypeError('plur.rescope: target scope must be a non-empty string')
     }
     const target = targetScope.trim()
-    // Pick up out-of-process config edits so a store registered after
-    // startup is a valid target without a restart (mirrors _resolveUnscopedScope).
     this.reloadConfigIfChanged()
-    // Remote-only mode. Bound: only team rows move, and only to a team scope
-    // the user can write. Bound or not: a save queued from a remote-only folder
-    // is delivered or forgotten, never moved (a move retires or rewrites a
-    // local row, which would keep a copy here).
     {
       const primary = await this._loadCached(this.paths.engrams)
       for (const id of ids) {
@@ -567,14 +543,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       }
     }
 
-    // --- Resolve the target route ONCE, before touching any engram, so an
-    // invalid target fails the whole batch early. ---
     const { route, remoteDriver } = this._rescopeRoute(target)
-
     const opts = { dryRun: options?.dry_run === true, keepLocal: options?.keep_local === true, includePrivate: options?.include_private === true, ownerConfirmed: options?.ownerConfirmed === true }
-    // First everything that leaves the machine, one engram at a time; then one
-    // locked write for every local change (each write rewrites the whole store).
-    // Before that, the keys of what is about to be sent are recorded (move-record.ts).
     const results: Array<RescopeResult | RescopeStep> = []
     const moved: MovedInBatch[] = []
     const sends = route === 'remote' && !opts.dryRun ? await this._recordMoves(ids, target, remoteDriver!.endpointUrl, opts) : new Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>()
@@ -585,546 +555,29 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       const r = send?.unsettled ? { id, status: 'error' as const, to_scope: target, error: copyPending(id, target) }
         : await this._rescopeOne(id, target, route, remoteDriver, opts, moved, send)
       results.push(r)
-      // Not sent after all: its record goes. One of an earlier move, whose
-      // outcome is still unknown, stays unless this one ended it.
       if (send && ('change' in r ? !r.sent : !send.again)) forgetMove(this.paths.root, id, [send.key])
     }
     return await this._finishRescope(results)
   },
 
   async _recordMoves(ids: string[], target: string, url: string, opts: { keepLocal: boolean; includePrivate: boolean }): Promise<Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>> {
-    const sends = new Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>()
-    const rows = (await this._loadCached(this.paths.engrams)).filter(e => ids.includes(e.id) && e.status !== 'retired' && e.scope !== target)
-    const replaced = new Map<string, MoveSend[]>()
-    const record = (edit: Parameters<typeof editMoves>[1]): void => {
-      try { editMoves(this.paths.root, edit) } catch (err) { throw new Error(`Nothing was sent: the move could not be recorded. ${(err as Error).message}`) }
-    }
-    if (rows.length > 0) record(moves => {
-      for (const row of rows) {
-        const stays = staysHere(row)
-        if (stays && !(opts.includePrivate && stays.why === 'private')) continue
-        const content = textHash(movedContent(row))
-        const known = moves[row.id] ?? []
-        const same = known.find(m => m.scope === target && sameServer(m.url, url) && m.content === content && m.from === row.scope)
-        const { keep: _keep, ...before } = same ?? {} as Partial<MoveSend>
-        const send: MoveSend = { ...(same ? before as MoveSend : { url, scope: target, key: randomUUID(), text: textHash(row.statement), content, from: row.scope }), at: this._now().toISOString(), pid: process.pid, ...(opts.keepLocal ? { keep: true as const } : {}), ...(stays ? { opted: true as const } : {}) }
-        // An earlier version sent there is replaced; after a move, so is a copy sent elsewhere.
-        const old = known.filter(m => m !== same && (!opts.keepLocal || m.scope === target))
-        if (old.length > 0) replaced.set(row.id, old)
-        moves[row.id] = [...known.filter(m => m !== same), send]
-        // A copy there that is to be removed: the server could answer with that one.
-        const unsettled = removalPending(row, target) || old.some(m => m.scope === target)
-        sends.set(row.id, { ...send, again: same !== undefined, unsettled })
-      }
-    })
-    if (replaced.size > 0) {
-      await this._withStoreLock(this.paths.engrams, async () => {
-        const fresh = await this._loadTargeted([...replaced.keys()])
-        const changed = fresh.filter(e => replaced.has(e.id))
-        for (const row of changed) removeSent(row, replaced.get(row.id)!, this._now().toISOString())
-        await this._updateEngrams(fresh, changed)
-      })
-      for (const [id, old] of replaced) forgetMove(this.paths.root, id, old.map(m => m.key))
-    }
-    return sends
+    return recordRescopeMoves(this, ids, target, url, opts)
   },
 
   async _finishRescope(pending: Array<RescopeResult | RescopeStep>): Promise<{ results: RescopeResult[]; success: boolean }> {
-    const steps = pending.filter((r): r is RescopeStep => 'change' in r)
-    const changed = new Set<RescopeStep>()
-    let failed: Error | undefined
-    let retired: string[] = []
-    if (steps.length > 0) {
-      try {
-        await this._withStoreLock(this.paths.engrams, async () => {
-          // Targeted read: only the rows being moved.
-          const fresh = await this._loadTargeted(steps.map(s => s.id))
-          for (const step of steps) {
-            const at = fresh.findIndex(e => e.id === step.id)
-            if (at === -1) continue
-            if (step.after !== undefined && ![...changed].some(s => s.id === step.after)) continue
-            // On a copy: a change refused half-way leaves the row as it is.
-            const row = structuredClone(fresh[at])
-            if (!(await step.change(row))) continue
-            fresh[at] = row
-            changed.add(step)
-          }
-          if (changed.size === 0) return
-          await this._updateEngrams(fresh, fresh.filter(e => [...changed].some(s => s.id === e.id)))
-          retired = fresh.filter(e => e.status === 'retired' && [...changed].some(s => s.id === e.id)).map(e => e.id)
-          await this._syncIndex()
-        })
-      } catch (err) {
-        failed = err as Error
-        changed.clear()
-      }
-    }
-    const results = pending.map(r => 'change' in r ? r.done(changed.has(r), failed) : r)
-    if (retired.length > 0) for (const message of this._dropQuotes(retired)) logger.warning(`[plur] rescope: ${message}`)
-    return { results, success: results.every(r => r.status !== 'error') }
+    return finishRescopeBatch(this, pending)
   },
 
   async _rescopeOne(id: string, target: string, route: 'remote' | 'local', remoteDriver: RemoteStore | null, opts: { dryRun: boolean; keepLocal: boolean; includePrivate: boolean; ownerConfirmed: boolean }, moved: MovedInBatch[], send?: MoveSend): Promise<RescopeResult | RescopeStep> {
-    const action = route === 'remote' ? ('remote_push' as const) : ('local_rewrite' as const)
-    // The source must live in the local primary store: that is where stranded
-    // The source must live in the local primary store: that is where stranded
-    // wrong-scope engrams sit, and the only place this client can atomically
-    // retire from. A namespaced secondary/remote row gets a pointed error
-    // instead of a half-move.
-    const engrams = await this._loadCached(this.paths.engrams)
-    const source = engrams.find(e => e.id === id)
-    if (!source) {
-      const elsewhere = await this.rowForChange(id)
-      return {
-        id, status: 'error', action,
-        error: elsewhere
-          ? `Engram ${id} lives in a secondary/remote store (scope ${elsewhere.scope}) — rescope supports engrams in the local primary store`
-          : `Engram not found: ${id}`,
-      }
-    }
-    if (source.status === 'retired') {
-      return { id, status: 'error', action, from_scope: source.scope, error: `Cannot rescope retired engram ${id}` }
-    }
-    if (source.scope === target || moved.some(m => m.id === id)) {
-      return { id, status: 'noop', action, from_scope: source.scope, to_scope: target, new_id: id }
-    }
-    // A locked memory moves only with the owner's confirmation. A pushed copy
-    // that leaves the original in place changes nothing about it.
-    const lockedRefusal = (row: Engram): RescopeResult | null => {
-      if (opts.ownerConfirmed || !isOwnerLocked(row) || (route === 'remote' && opts.keepLocal)) return null
-      const error = lockedMemoryError(id, 'moving it to another scope', ['rescope', id, '--to', { scope: target }],
-        this.paths.root, 'plur rescope <id> --to <scope>').message
-      return { id, status: 'error', action, from_scope: row.scope, to_scope: target, refused_locked: true, error }
-    }
-    {
-      const refused = lockedRefusal(source)
-      if (refused) return refused
-    }
-
-    // Sensitivity guard: a target where content can leave the machine or be
-    // Sensitivity guard: a target where content can leave the machine or be
-    // read by others re-scans the FULL content (statement + context fields,
-    // the same surface as _guardExplicitUpdate). Explicit rescope BLOCKS on a
-    // hit: no silent demote.
-    const ctx = this._engramContextFields(source)
-    const scanText = ctx ? `${source.statement}\n${JSON.stringify(ctx)}` : source.statement
-    const offending = this._offendingHitsForScope(scanText, target)
-    if (offending.length > 0) {
-      const patterns = [...new Set(offending.map(h => h.pattern))].join(', ')
-      return {
-        id, status: 'error', action, from_scope: source.scope, to_scope: target,
-        error: `Blocked: sensitive content (${patterns}) must not reach shared scope "${target}". `
-          + `Remove the sensitive material (or allow the category via the scope's sensitivity policy) and retry.`,
-      }
-    }
-
-    // A stored `private` does not go to a server on a move either: it is the
-    // user's mark, or the default an earlier version wrote on every row, and
-    // nothing on the row tells them apart. Refused before the dedup check, so
-    // a private row is not retired against a server copy without the opt-in;
-    // a dry run answers the same and changes nothing.
-    const stays = route === 'remote' ? staysHere(source) : null
-    if (stays?.why === 'readers') {
-      return { id, status: 'error', action, from_scope: source.scope, to_scope: target, error: `Not sent: ${id} stays on this machine because ${stays.reason}.` }
-    }
-    if (stays && !opts.includePrivate) {
-      return {
-        id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,
-        error: `Not sent: ${id} stays on this machine because ${STORED_PRIVATE_REASON}. `
-          + `To send it to "${target}" anyway, repeat with include_private: true (CLI: --include-private).`,
-      }
-    }
-
-    // The server would have the memory without these parts, and the original
-    // would be retired: it stays. A copy (keep_local) loses nothing.
-    const left = route === 'remote' && !opts.keepLocal ? unsentContent(this._withoutExtensionSlots(source)) : []
-    if (left.length > 0) {
-      return { id, status: 'error', action, from_scope: source.scope, to_scope: target,
-        error: `Not moved: a team server does not take this part of ${id}: ${left.join(', ')}. It stays here. To send a copy without it and keep this one, repeat with keep_local: true (CLI: --keep-local).` }
-    }
-
-    // Dedup on target: identical content already AT the
-    // target scope is idempotent success — never a duplicate. _loadAllEngrams
-    // sees the primary store plus the cached remote view; for a cold remote
-    // cache the server's own content-hash dedup is the backstop.
-    const same = sameContent(source.statement)
-    const all = await this._loadAllEngrams()
-    // A url store's cached row counts only when a write to `target` goes to
-    // that url store. When the choice for a personal scope is local, the
-    // local copy is kept, as in learn's duplicate check.
-    const remoteCounts = this._isRemoteWriteScope(target)
-    // The same text is the same memory only if nothing this one says is missing there.
-    const lacks = (there: Engram): string[] => lacksContent(there, this._withoutExtensionSlots(source))
-    const existing = all.find(e =>
-      e.id !== id && e.status === 'active' && same?.(e) === true && e.scope === target && lacks(e).length === 0
-      && ((e as any)._fromRemoteStore !== true || remoteCounts))
-    const twin = existing ? undefined : moved.find(m => same?.({ statement: m.statement, content_hash: computeContentHash(m.statement) }) === true && lacks(m.row).length === 0)
-    if (existing || twin) {
-      const targetId = twin?.newId ?? ((existing as any)._originalId as string | undefined) ?? existing!.id
-      // The server id handed back is now this machine's knowledge of a server
-      // engram: record it, or a later 401 forget of an unrelated local engram
-      // with that bare id would not be refused.
-      if ((existing as any)?._fromRemoteStore === true) this._noteSeenOnServer([{ id: targetId, scope: target }])
-      const retire = route === 'local' || !opts.keepLocal
-      const deduped: RescopeResult = {
-        id, status: 'deduped', action, from_scope: source.scope, to_scope: target,
-        new_id: targetId,
-        ...(route === 'remote' ? { kept_local: opts.keepLocal } : {}),
-        ...(opts.dryRun ? { dry_run: true } : {}),
-      }
-      if (opts.dryRun || !retire) return deduped
-      const step = this._retireRescopedSource(id, target, targetId, error => error
-        ? { ...deduped, status: 'error', error: `The same text is already at "${target}" (${targetId}), but the local copy could not be retired: ${error.message}` }
-        : deduped, textHash(movedContent(source)))
-      if (!twin || route === 'remote') return step
-      return {
-        ...step, after: twin.id,
-        done: (landed, error) => landed || error ? step.done(landed, error)
-          : { ...deduped, status: 'error', error: `${twin.id}, which has the same text, was not moved, so ${id} was left as it is.` },
-      }
-    }
-
-    if (opts.dryRun) {
-      // A dry run has to disclose the queued delivery too, or it does not
-      // describe what the real call would do.
-      const pendingOutbox = route === 'local'
-        ? ((source as any).structured_data?._outbox as { target_url?: string; target_scope?: string } | undefined)
-        : undefined
-      return {
-        id, status: 'rescoped', action, from_scope: source.scope, to_scope: target,
-        ...(route === 'remote' ? { kept_local: opts.keepLocal } : { new_id: id }),
-        ...(pendingOutbox?.target_url
-          ? { cancelled_outbox: {
-              target_url: pendingOutbox.target_url,
-              target_scope: pendingOutbox.target_scope ?? source.scope,
-            } }
-          : {}),
-        dry_run: true,
-      }
-    }
-
-    const now = this._now().toISOString()
-    const pass = await this._writePass()
-    /** A move is asked about as the memory in its new scope; a hold counts as a no. */
-    const refusal = async (moved: Engram): Promise<RescopeResult | null> => {
-      try { await pass?.ask('update', moved, { hold: false }) } catch (err) {
-        if (!(err instanceof ExtensionRefusedError)) throw err
-        return { id, status: 'error', action, from_scope: source.scope, to_scope: target, error: err.message }
-      }
-      return null
-    }
-    if (route === 'remote') {
-      // Build the pushed copy: scope rewritten, provenance in `source` (rides
-      // the wire; see appendAndGetServerId) and in structured_data, with
-      // PLUR-internal bookkeeping keys (_outbox, _routed, …) stripped.
-      const provenance = `rescoped from ${id} (${source.scope})`
-      const copy: Engram = {
-        ...source,
-        scope: target,
-        source: source.source ? `${source.source} — ${provenance}` : provenance,
-      }
-      // Reached with a stored-private source only under `include_private`:
-      // the copy that leaves is no longer marked private.
-      if (isStoredPrivate(copy)) delete (copy as { visibility?: unknown }).visibility
-      const sd = (source as any).structured_data
-      const cleanSd = sd && typeof sd === 'object' && !Array.isArray(sd)
-        ? Object.fromEntries(Object.entries(sd as Record<string, unknown>).filter(([k]) => !k.startsWith('_')))
-        : {}
-      ;(copy as any).structured_data = {
-        ...cleanSd,
-        _rescoped_from: { id, scope: source.scope, at: now },
-      }
-      // The checks above read the row a while ago: what it says now counts.
-      const withdrawn = (row: Engram | undefined): Stays | null => {
-        const now = staysHere(row)
-        return now && !(now.why === 'private' && opts.includePrivate) ? now : null
-      }
-      const notMoved = (): RescopeResult => ({ id, status: 'error', action, from_scope: source.scope, to_scope: target, refused_private: true,
-        error: `Not moved: ${id} was marked private, or given named readers, while it was being moved, so it stays on this machine.` })
-      if (!send) return notMoved()
-      const notMoving = (): void => endMove(this.paths.root, id, send.key)
-      let serverId: string
-      let maybeTheirs = false
-      const refusedBy = await refusal(copy)
-      if (refusedBy) return refusedBy
-      // The last look before the request: what is sent is the memory as it is now.
-      const current = (await this._loadTargeted([id])).find(e => e.id === id)
-      if (current && withdrawn(current)) return notMoved()
-      if (!current || current.status === 'retired' || current.scope !== source.scope || textHash(movedContent(current)) !== send.content || textHash(movedContent(source)) !== send.content) {
-        return { id, status: 'error', action, from_scope: source.scope, to_scope: target,
-          error: `Nothing was sent: ${id} was changed, moved or forgotten while it was being moved. Run the move again if you still want it.` }
-      }
-      const lockedNow = lockedRefusal(current)
-      if (lockedNow) return lockedNow
-      try {
-        const answer = await remoteDriver!.appendAndGetServerId(copy, { idempotencyKey: send.key })
-        serverId = answer.id
-        maybeTheirs = !!answer.deduplicated && !answer.by_key
-        if (serverId) this._noteSeenOnServer([{ id: serverId, scope: target }])
-      } catch (err) {
-        // Atomic semantics: the push did not land, so the source stays exactly
-        // as it was. Deliberately NO outbox fallback: an explicit move reports
-        // failure instead of becoming a maybe-later.
-        const msg = (err as Error).message
-        const failure = classifyRemoteFailure(err)
-        // Nobody is moving it any more; what it left is listed in the outbox.
-        notMoving()
-        if (mayHaveStored(failure)) {
-          const unknown: RescopeResult = {
-            id, status: 'error', action, from_scope: source.scope, to_scope: target, outcome_unknown: true,
-            error: `The server did not answer, so it is not known whether ${id} reached "${target}". It is still here. `
-              + 'Run the same move again to settle it; forgetting it or marking it private removes the copy if there is one.',
-          }
-          return {
-            id, sent: true,
-            // Withdrawn while the request was under way: a removal settled then proves nothing.
-            change: row => {
-              if (holdsMove(this.paths.root, id, send.key)) return false
-              removeSent(row, [send], this._now().toISOString())
-              return true
-            },
-            done: () => unknown,
-          }
-        }
-        const authHint = isAuthFailure(failure)
-          ? ' The store token was refused (401/403) — re-authenticate and retry.'
-          : ''
-        return {
-          id, status: 'error', action, from_scope: source.scope, to_scope: target,
-          error: `Remote push failed — source engram left untouched: ${msg}.${authHint}`,
-        }
-      }
-      if (maybeTheirs && !opts.keepLocal) {
-        const there = await remoteDriver!.getById(serverId).catch(() => null)
-        if (!there) {
-          return { id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId, kept_local: true,
-            error: `The server says "${target}" already has this text (${serverId}), but that memory could not be read, so ${id} stays here.` }
-        }
-        const missing = lacks(there)
-        if (missing.length > 0) {
-          return { id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId, kept_local: true,
-            error: `"${target}" already has this text (${serverId}), but not all this memory says (${missing.join(', ')}), so ${id} stays here. Add that there, then forget ${id}.` }
-        }
-      }
-      moved.push({ id, statement: source.statement, newId: serverId, row: source })
-      const pushed = (): RescopeResult => {
-        this._appendHistory({
-          event: 'engram_rescoped',
-          engram_id: id,
-          timestamp: now,
-          data: { from_scope: source.scope, to_scope: target, new_id: serverId, routed_to: 'remote', kept_local: opts.keepLocal },
-        })
-        pass?.committed('update', { ...copy, id: serverId })
-        return {
-          id, status: 'rescoped', action, from_scope: source.scope, to_scope: target,
-          new_id: serverId, kept_local: opts.keepLocal,
-        }
-      }
-      // What the row says now decides: withdrawn meanwhile, it stays and the copy goes.
-      const settle = (step: RescopeStep): RescopeStep => {
-        let refused: RescopeResult | undefined
-        return {
-          id, sent: true,
-          change: async row => {
-            if (row.status !== 'retired' && !withdrawn(row)) return await step.change(row)
-            // Another process finished the same move.
-            if ((row as any).structured_data?._rescoped?.to_scope === target) return false
-            refused = row.status === 'retired'
-              ? { id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId, error: `Not moved: ${id} was forgotten while it was being moved.` } : notMoved()
-            const sd = { ...(row as any).structured_data }
-            addRemoval(sd, removalOf({ url: send.url, scope: target, id: serverId, key: send.key, text: send.text, maybeTheirs }), this._now().toISOString())
-            ;(row as any).structured_data = sd
-            return true
-          },
-          done: (landed, error) => {
-            // A store that could not be written keeps the record: moving again settles it.
-            // So does an edit made meanwhile: what is at the target is the old version.
-            const result = refused && landed ? refused : step.done(landed, error)
-            if (!error && (refused || result.status !== 'error')) forgetMove(this.paths.root, id, [send.key])
-            else notMoving()
-            return result
-          },
-        }
-      }
-      if (!opts.keepLocal) {
-        // The push LANDED: from here a failure must be reported per id with the
-        // server id, not thrown. Throwing would hide that a copy now exists at
-        // the target, so a retry would push it again.
-        return settle(this._retireRescopedSource(id, target, serverId, error => error
-          ? {
-            id, status: 'error', action, from_scope: source.scope, to_scope: target, new_id: serverId,
-            kept_local: opts.keepLocal,
-            error: `Pushed to "${target}" as ${serverId}, but the local source could not be retired: `
-              + `${error.message}. Both copies are now active; run the same move again to settle it.`,
-          }
-          : pushed(), send.content))
-      }
-      // A kept original the user just chose to share drops its private mark
-      // too, so both copies say the same thing. Best effort: the push landed,
-      // and a row still marked private only stays more guarded.
-      return settle({
-        id,
-        change: row => {
-          if (!isStoredPrivate(row)) return false
-          delete (row as { visibility?: unknown }).visibility
-          return true
-        },
-        done: (_landed, error) => {
-          if (error) logger.warning(`[plur] ${id} was sent to "${target}" but its local copy could not be updated: ${error.message}`)
-          return pushed()
-        },
-      })
-    }
-
-    // Local route: rewrite scope IN PLACE under the store lock, via the same
-    // incremental update path as updateEngram's local branch. Id, activation,
-    // feedback, relations and history all stay attached to the same row.
-    moved.push({ id, statement: source.statement, newId: id, row: source })
-    let cancelledOutbox: { target_url: string; target_scope: string } | undefined
-    let refusedMove: RescopeResult | null = null
-    let movedRow: Engram | undefined
-    let lockedMeanwhile: RescopeResult | null = null
-    return {
-      id,
-      change: async t => {
-        if (t.status === 'retired') return false
-        lockedMeanwhile = lockedRefusal(t)
-        if (lockedMeanwhile) return false
-        const from = t.scope
-        const nextSd = rewriteScopeInPlace(t, target, now)
-        // CANCEL any pending delivery to the store we are moving away from: a
-        // queued `_outbox` entry would later deliver to the old store and silently
-        // revert the rescope. Dropping is right on this branch only — `route ===
-        // 'local'` means the target is not URL-backed; the `remote` branch builds
-        // a fresh copy and retires the source, which flushOutbox skips.
-        const ob = nextSd._outbox as { target_url?: string; target_scope?: string } | undefined
-        if (ob?.target_url) {
-          cancelledOutbox = { target_url: ob.target_url, target_scope: ob.target_scope ?? from }
-          withdrawSent(nextSd, nextSd._outbox as QueuedWrite, this._now().toISOString())
-          delete nextSd._outbox
-        }
-        ;(t as any).structured_data = nextSd
-        refusedMove = await refusal(t)
-        if (refusedMove) return false
-        movedRow = t
-        return true
-      },
-      done: (landed, error) => {
-        if (refusedMove) return refusedMove
-        if (lockedMeanwhile) return lockedMeanwhile
-        if (!landed) {
-          return {
-            id, status: 'error', action, from_scope: source.scope, to_scope: target,
-            error: error
-              ? `The store could not be written, so ${id} was not moved: ${error.message}`
-              : `Engram ${id} changed underneath the rescope (retired or removed concurrently) — nothing written`,
-          }
-        }
-        this._appendHistory({
-          event: 'engram_rescoped',
-          engram_id: id,
-          timestamp: now,
-          data: {
-            from_scope: source.scope, to_scope: target, new_id: id, routed_to: 'local',
-            ...(cancelledOutbox ? { cancelled_outbox: cancelledOutbox } : {}),
-          },
-        })
-        if (movedRow) pass?.committed('update', movedRow)
-        if (cancelledOutbox) {
-          logger.warning(
-            `[plur] rescope of ${id} cancelled a pending delivery to ${safeOrigin(cancelledOutbox.target_url)} ` +
-            `(scope "${cancelledOutbox.target_scope}"). That queued write would have re-delivered the engram to the ` +
-            `store it was moved away from once the host recovered.`,
-          )
-        }
-        return {
-          id, status: 'rescoped', action, from_scope: source.scope, to_scope: target, new_id: id,
-          ...(cancelledOutbox ? { cancelled_outbox: cancelledOutbox } : {}),
-        }
-      },
-    }
+    return rescopeOne(this, id, target, route, remoteDriver, opts, moved, send)
   },
 
   _retireRescopedSource(id: string, toScope: string, newId: string, result: (error?: Error) => RescopeResult, content: string): RescopeStep {
-    const now = this._now().toISOString()
-    let edited = false
-    let pending = false
-    return {
-      id,
-      change: t => {
-        // Gone (compacted) or already retired by a concurrent forget while the
-        // push was in flight: nothing to retire here, and history must not
-        // record a retirement that did not happen.
-        if (t.status === 'retired') return false
-        // When in doubt, the original stays: the copy there may be the one to be removed.
-        pending = removalPending(t, toScope)
-        if (pending) return false
-        // Only what was moved is retired.
-        edited = textHash(movedContent(t)) !== content
-        if (edited) return false
-        t.status = 'retired'
-        t.updated_at = now
-        if (!t.rationale) t.rationale = `Retired: rescoped to ${toScope} as ${newId}`
-        const rel = t.relations ?? { broader: [], narrower: [], related: [], conflicts: [], supersedes: [], superseded_by: [] }
-        rel.superseded_by = rel.superseded_by ?? []
-        if (!rel.superseded_by.includes(newId)) rel.superseded_by.push(newId)
-        t.relations = rel
-        const tsd = (t as any).structured_data
-        ;(t as any).structured_data = {
-          ...(tsd && typeof tsd === 'object' && !Array.isArray(tsd) ? tsd : {}),
-          _rescoped: { to_scope: toScope, to_id: newId, at: now },
-        }
-        return true
-      },
-      done: (landed, error) => {
-        if (landed) {
-          this._appendHistory({
-            event: 'engram_retired',
-            engram_id: id,
-            timestamp: now,
-            data: { reason: `rescoped to ${toScope}`, rescoped_to: newId, routed_to: 'rescope' },
-          })
-        }
-        return result(error ?? (pending ? new Error(copyPending(id, toScope)) : edited ? new Error('it was edited while it was being moved') : undefined))
-      },
-    }
+    return retireRescopedSource(this, id, toScope, newId, result, content)
   },
 
   _rescopeRoute(target: string): { route: 'remote'; remoteDriver: RemoteStore } | { route: 'local'; remoteDriver: null } {
-    const remoteDriver = this._resolveRemoteStoreForScope(target)
-    const storeEntry = (this.config.stores ?? []).find(s => s.scope === target)
-    // Case-SENSITIVE on purpose, unlike `isSharedScope`'s case-folded prefix
-    // test. This is typo protection on an explicit move: the target is written
-    // verbatim as the row's scope (never normalised), and every reader matches
-    // scopes exactly (`global` in the inject/recall filters, `isScopeWithin`,
-    // the store `scope ===` lookups). Folding here would accept `Global` or
-    // `Project:app` as local-family and strand the row under a scope no filter
-    // recognises as global, while `isSharedScope` classes `Project:app` as
-    // SHARED. Refusing it with the "check for typos" error below fails loud.
-    // The one scope-name rule (#2003): `user:*` and `agent:*` are personal and
-    // learn already writes them here, so a rescope may move a row there too.
-    const isLocalFamily = isStorelessScope(target)
-    if (remoteDriver) {
-      return { route: 'remote', remoteDriver }
-    } else if (storeEntry?.url && storeEntry.readonly === true) {
-      // Authorization: same rule the learnRouted write path applies: a
-      // readonly entry never receives writes. Refuse rather than leave the
-      // engram stranded somewhere it can never sync from.
-      throw new Error(
-        `Cannot rescope to "${target}": the configured store for that scope is readonly for this client. `
-        + `Ask for write access or pick another scope.`,
-      )
-    } else if (isLocalFamily || storeEntry) {
-      return { route: 'local', remoteDriver: null }
-    } else {
-      const configured = (this.config.stores ?? []).map(s => s.scope)
-      throw new Error(
-        `Cannot rescope to "${target}": no configured store matches that scope. `
-        + `Valid targets: ${STORELESS_SCOPE_FAMILIES}`
-        + (configured.length ? `, or a configured store scope (${configured.join(', ')})` : '')
-        + `. Check for typos — an unmatched shared scope would never reach a team store.`,
-      )
-    }
+    return resolveRescopeRoute(this, target)
   },
 
   async planRescope(): Promise<RescopePlan> {
@@ -1173,6 +626,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     }
   },
 
+  // Applying a rescope plan refuses any item whose from_scope is not global.
   async applyRescopePlan(plan: RescopePlan, options: { limit?: number } = {}): Promise<RescopeApplyResult> {
     this._assertWritable()
     this._remoteOnlyRefuseLocalStore('Applying a rescope plan (run it outside the remote-only folder)')
@@ -1186,8 +640,6 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const local: RescopePlanItem[] = []
     const routes = new Map<string, string | null>()
     for (const item of plan.items) {
-      // The planner proposes global rows only; the plan is an editable file,
-      // so an item naming another source scope is refused, not trusted.
       if (item.from_scope !== 'global') {
         refused.push({ id: item.id, to_scope: item.to_scope, reason: `from_scope "${String(item.from_scope)}" is not global: a rescope plan only moves global engrams (use plur rescope ${item.id} --to ${item.to_scope} to move this one explicitly)` })
         continue
@@ -1205,8 +657,6 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     }
 
     const now = this._now().toISOString()
-    // Decide per row against a corpus; run once outside the lock (to skip an
-    // empty change) and again inside it (authoritative).
     const decide = (get: (id: string) => Engram | undefined, all: () => Engram[]) => {
       const moves: Array<{ item: RescopePlanItem; row: Engram }> = []
       const why: RescopeApplyResult['refused'] = []
@@ -1221,7 +671,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           no(lockedMemoryError(item.id, 'moving it to another scope', ['rescope', item.id, '--to', { scope: item.to_scope }], this.paths.root, 'plur rescope <id> --to <scope>').message); continue
         }
         if (row.scope !== item.from_scope) { no(`no longer ${item.from_scope} (now ${row.scope}) — changed since the plan`); continue }
-        if (Plur._isRemoteOnlyQueued(row) || (row as any).structured_data?._outbox) {
+        if (Plur._isRemoteOnlyQueued(row) || internalMetaOf(row)?._outbox) {
           no(`has a queued delivery to a team server, so it is not locally owned; use plur rescope ${item.id} --to ${item.to_scope}`); continue
         }
         const ctx = this._engramContextFields(row)
@@ -1233,10 +683,10 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           byHash = new Map()
           for (const e of all()) {
             if (e.status !== 'active') continue
-            const h = (e as any).content_hash as string | undefined
-            if (h) byHash.set(h, [...(byHash.get(h) ?? []), e])
+            if (e.content_hash) byHash.set(e.content_hash, [...(byHash.get(e.content_hash) ?? []), e])
           }
         }
+        // Rescoping a memory whose identical content already exists at the target always succeeds without duplicating.
         const same = sameContent(row.statement)
         const alike = same ? [computeContentHash(row.statement), legacyContentHash(row.statement)].flatMap(h => byHash!.get(h) ?? []) : []
         const twin = alike.find(e => e.id !== row.id && e.scope === item.to_scope && same!(e))

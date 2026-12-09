@@ -29,6 +29,12 @@ moved capability caching from module globals into `RemoteCapabilityCache` (runti
 when constructed via `EngineRuntime`, with a standalone fallback); `assertMaySend`, `staysHere`,
 and every visibility check before POST/PATCH are unchanged.
 
+Checked against 0.25.1 structural slim-down (wave 2a-3): still holds. `store/remote-store.ts`
+extracted read-only response reading, schema-drift row salvage/reshaping, and page loading
+into `store/remote-pagination.ts` and replaced `any` casts in `buildWireBody`/`appendAndGetServerId`/`patch`
+with typed accessors; `assertMaySend`, `staysHere`, and every visibility check before POST/PATCH
+are unchanged.
+
 How the model reads the code:
 * visibility is stored only when stated. `none` goes to the team server of its scope, and counts
   as private for a shared repository and a pack (`effectiveVisibility`);

@@ -1242,10 +1242,10 @@ anchors:
       - >-
         packages/core/test/folder-remote-only.test.ts::recall and inject dial the folder scope and read packs, never the
         personal local store
-  packages/core/src/folders.ts#FolderMapFault:
+  packages/core/src/folder-map-io.ts#FolderMapFault:
     kind: note
     why: Type documentation; 'cannot be used' describes the fault.
-  packages/core/src/folders.ts#FolderMapRepairResult:
+  packages/core/src/folder-map-io.ts#FolderMapRepairResult:
     kind: guarantee
     rule: >-
       A folder-map repair that needs a hand fix, cannot read the file, or finds the file changed since the dry run
@@ -1269,7 +1269,7 @@ anchors:
       - OFF-3
     lean:
       - PlurSpec/FolderRules.lean:malformed_never_on
-  packages/core/src/folders.ts#WithheldServers:
+  packages/core/src/folder-map-io.ts#WithheldServers:
     kind: guarantee
     rule: >-
       A company server that lists its repositories gets no request from a repository it does not list, dial always
@@ -1315,7 +1315,7 @@ anchors:
       one first.
     tests:
       - packages/core/test/folders.test.ts::a merge that sets no scope keeps the scope the resolver applied
-  packages/core/src/folders.ts#error:
+  packages/core/src/folder-map-io.ts#error:
     kind: guarantee
     rule: >-
       An empty folder map or one with an unknown top-level key is treated as broken by every reader, the same as the
@@ -1324,7 +1324,7 @@ anchors:
       - packages/core/test/folder-map-repair-invariant.test.ts::folderMapProblem, the resolver and repair agree
     promises:
       - OFF-3
-  packages/core/src/folders.ts#folderMapProblem:
+  packages/core/src/folder-map-io.ts#folderMapProblem:
     kind: guarantee
     rule: >-
       Checking the folder map never writes it, and an existing map that says nothing or has an unknown top-level key is
@@ -1357,14 +1357,14 @@ anchors:
       - >-
         packages/cli/test/folders.test.ts::detects project markers while ignoring global ~/.claude/settings.json and
         parent markers above .git
-  packages/core/src/folders.ts#load:
+  packages/core/src/folder-map-io.ts#loadFolderMapRaw:
     kind: guarantee
     rule: Importing legacy trust entries never overwrites a folder map another writer created meanwhile.
     tests:
       - >-
         packages/core/test/formal-folder-rules-writes.test.ts::importing trust.yaml never overwrites a map another
         writer created meanwhile
-  packages/core/src/folders.ts#loadFolderMap:
+  packages/core/src/folder-map-io.ts#loadFolderMap:
     kind: guarantee
     rule: >-
       Loading the folder map never throws; a malformed map is empty with one warning, and a read-only load writes
@@ -1396,14 +1396,14 @@ anchors:
         remote-only back into local memory
     lean:
       - PlurSpec/FolderRules.lean:remote_only_kept
-  packages/core/src/folders.ts#readLegacyTrustEntries:
+  packages/core/src/folder-map-io.ts#readLegacyTrustEntries:
     kind: guarantee
     rule: Reading the legacy trust list never writes it.
     tests:
       - >-
         packages/core/test/folders.test.ts::imports trust entries once, as trusted entries; trust.yaml is left
         byte-identical
-  packages/core/src/folders.ts#readMapText:
+  packages/core/src/folder-map-io.ts#readMapText:
     kind: guarantee
     rule: >-
       Only a genuinely missing folder map counts as absent; a dangling symlink or unsearchable parent is a map that
@@ -1442,7 +1442,7 @@ anchors:
         packages/core/test/folders.test.ts::rm removes the trust.yaml line of every matched trusted entry, applied
         and name-only
       - "packages/core/test/folders.test.ts::a revocation never adds to trust.yaml and leaves unrelated lines alone"
-  packages/core/src/folders.ts#removeLegacyTrustEntry:
+  packages/core/src/folder-map-io.ts#removeLegacyTrustEntry:
     kind: guarantee
     rule: >-
       A revoked grant is removed from the legacy trust list so an older reader cannot bring it back, and a failed write
@@ -1451,7 +1451,7 @@ anchors:
       - >-
         packages/core/test/folders.test.ts::folders rm of a trusted entry also removes its trust.yaml line; no
         re-import
-  packages/core/src/folders.ts#repairFolderMap:
+  packages/core/src/folder-map-io.ts#repairFolderMap:
     kind: guarantee
     rule: >-
       A folder-map repair applies only unambiguous fixes, backs up the original, writes atomically, and writes nothing
@@ -1504,7 +1504,7 @@ anchors:
       - packages/core/test/folders.test.ts::an ask-flow nonce works once, for its folder only
     lean:
       - PlurSpec/FolderRules.lean:nonce_single_use
-  packages/core/src/folders.ts#stem:
+  packages/core/src/folder-map-io.ts#stem:
     kind: guarantee
     rule: A folder-map repair backup never overwrites an earlier backup.
     tests:
@@ -1516,10 +1516,10 @@ anchors:
       stay local.
     tests:
       - packages/core/test/folders.test.ts::a shared scope needs a configured store; a personal one does not
-  packages/core/src/folders.ts#surgicalMapText:
+  packages/core/src/folder-map-io.ts#surgicalMapText:
     kind: note
     why: Describes a byte-preserving edit with a safe fallback; the hard-rule wording is incidental.
-  packages/core/src/folders.ts#where:
+  packages/core/src/folder-map-io.ts#where:
     kind: guarantee
     rule: >-
       When a broken folder map cannot be repaired automatically, the message says to fix it by hand instead of pointing
@@ -1663,7 +1663,7 @@ anchors:
     tests:
       - packages/core/test/chain-head-sidecar.test.ts::leaves no sidecar behind when the lock could not be taken
       - packages/core/test/history-chain.test.ts::history write failure does not propagate to caller (best-effort)
-  packages/core/src/history.ts#attestStore:
+  packages/core/src/history-attest.ts#attestStore:
     kind: guarantee
     rule: >-
       A store attestation takes its hash and count from one read and throws on a store it cannot parse, never attesting
@@ -1684,7 +1684,7 @@ anchors:
     rule: An event's hash never covers its own hash field.
     tests:
       - packages/core/test/history-chain.test.ts::produces same hash regardless of whether hash field is pre-set
-  packages/core/src/history.ts#countEngramsInStore:
+  packages/core/src/history-attest.ts#countEngramsInStore:
     kind: note
     why: A thin wrapper with advice to callers; 'always' wording is incidental.
   packages/core/src/history.ts#current:
@@ -1707,7 +1707,7 @@ anchors:
       onto it.
     tests:
       - packages/core/test/verify-review-0.23.test.ts::a fragment left by a dead writer is still dropped
-  packages/core/src/history.ts#CheckpointData:
+  packages/core/src/history-attest.ts#CheckpointData:
     kind: guarantee
     rule: >-
       A checkpoint accepts events that carry no hash only when the owner asked for it, and then exactly the number
@@ -1719,7 +1719,7 @@ anchors:
         that count
     promises:
       - PROOF-1
-  packages/core/src/history.ts#countUnchainedAfterChain:
+  packages/core/src/history-read.ts#countUnchainedAfterChain:
     kind: guarantee
     rule: >-
       Events with no hash are counted only after the first hashed event; an event before the chain began is never
@@ -1728,19 +1728,19 @@ anchors:
       - >-
         packages/core/test/verify-chain.test.ts::a checkpoint that accepts them by count clears the break, and only for
         that count
-  packages/core/src/history.ts#emitCheckpoint.event_hash:
+  packages/core/src/history-attest.ts#emitCheckpoint.event_hash:
     kind: guarantee
     rule: A checkpoint whose history line was not written returns no hash to anchor.
     tests:
       - >-
         packages/core/test/verify-review-0.23.test.ts::emitCheckpoint returns event_hash null when the history line
         could not be written
-  packages/core/src/history.ts#hashEngramsFile:
+  packages/core/src/history-attest.ts#hashEngramsFile:
     kind: note
     why: >-
       States where the function is called from (not the hot write path), a usage note rather than a rule this code
       enforces.
-  packages/core/src/history.ts#mintedIdsWithPrefix:
+  packages/core/src/history-read.ts#mintedIdsWithPrefix:
     kind: guarantee
     rule: An id freed by compaction is never reused, and reading the minted ids never throws.
     tests:
@@ -1753,24 +1753,24 @@ anchors:
       the tail.
     tests:
       - packages/core/test/history-chain.test.ts::a cache whose observation no longer holds is NOT served
-  packages/core/src/history.ts#parsed:
+  packages/core/src/history-attest.ts#parsed:
     kind: guarantee
     rule: >-
       The store hash covers each memory's id, status and record hash, never usage counters, so ordinary recall and
       feedback do not break verification.
     tests:
       - packages/core/test/verify-review-0.23.test.ts::the learn alone is ordinary use
-  packages/core/src/history.ts#readRekeyedPairs:
+  packages/core/src/history-read.ts#readRekeyedPairs:
     kind: note
     why: Describes a one-pass performance shape; 'cannot be a rekey' names a filter.
-  packages/core/src/history.ts#recordStoreSync:
+  packages/core/src/history-attest.ts#recordStoreSync:
     kind: guarantee
     rule: >-
       Memories changed by a sync pull are recorded by id, never content, so verify does not report them as edits behind
       PLUR's back.
     tests:
       - "packages/core/test/verify-review-0.23.test.ts::a numeric id changed by a pull is still named"
-  packages/core/src/history.ts#storeRecordMap:
+  packages/core/src/history-attest.ts#storeRecordMap:
     kind: note
     why: Describes a helper's return value; 'cannot be read' names when it is null.
   packages/core/src/history.ts#warnedHistoryPaths:
@@ -1780,7 +1780,7 @@ anchors:
     kind: guarantee
     rule: A chain-head sidecar write failure never fails the history append, and a reader never sees a half-written sidecar.
     none: no test makes the sidecar write fail or interrupts it
-  packages/core/src/history.ts#written:
+  packages/core/src/history-attest.ts#written:
     kind: guarantee
     rule: A checkpoint is still written, unsigned, when the signing key cannot be read or signing fails.
     tests:

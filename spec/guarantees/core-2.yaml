@@ -1064,7 +1064,7 @@ anchors:
       - >-
         packages/core/test/formal-r2-corea-provenance.test.ts::a remote-backed personal scope may leave; an unbacked one
         is withheld
-  packages/core/src/provenance.ts#ProvenanceSummary:
+  packages/core/src/provenance-summary.ts#ProvenanceSummary:
     kind: guarantee
     rule: "The summary's permission fields are plain data that fail closed: an unknown licence answers no, never null."
     tests:
@@ -1112,7 +1112,7 @@ anchors:
       An event is attributed to whoever caused it, so a memory retired by one person is not attributed to the person who
       stated it.
     none: no test checks attribution of an event whose actor differs from the asserter
-  packages/core/src/provenance.ts#fields.may_leave_this_machine:
+  packages/core/src/provenance-summary.ts#fields.may_leave_this_machine:
     kind: guarantee
     rule: When a record does not answer whether a memory may leave this machine, the summary answers no.
     lean:
@@ -1125,7 +1125,7 @@ anchors:
       - >-
         packages/core/test/formal-r2-corea-provenance.test.ts::a record with no scope, no visibility and no share answer
         does not report it may leave
-  packages/core/src/provenance.ts#fields.may_reuse_commercially:
+  packages/core/src/provenance-summary.ts#fields.may_reuse_commercially:
     kind: guarantee
     rule: When nothing establishes that commercial reuse is allowed, the summary answers no.
     tests:
@@ -1147,7 +1147,7 @@ anchors:
       - >-
         packages/core/test/formal-r2-corea-provenance.test.ts::withholds personal-family scopes (user:*, agent:*) that
         no remote store backs
-  packages/core/src/provenance.ts#recordedSource:
+  packages/core/src/provenance-summary.ts#recordedSource:
     kind: guarantee
     rule: >-
       A record that does not say where its licence came from is treated as not chosen, so the permission answers fail
@@ -1160,7 +1160,7 @@ anchors:
     kind: guarantee
     rule: A tool given alone is never recorded as the runtime or typed as an AI agent.
     none: no test checks how a tool without a runtime is recorded
-  packages/core/src/provenance.ts#summariseProvenance:
+  packages/core/src/provenance-summary.ts#summariseProvenance:
     kind: guarantee
     rule: >-
       Reuse permissions fail closed when the licence is unrecognised or nobody chose it, and a licence never answers
@@ -1170,7 +1170,7 @@ anchors:
         packages/core/test/provenance.test.ts::fails closed on the schema default, as it already did on an unknown
         licence
       - packages/core/test/provenance.test.ts::does not let the licence read as permission to share a private memory
-  packages/core/src/provenance.ts#summariseProvenance.complete:
+  packages/core/src/provenance-summary.ts#summariseProvenance.complete:
     kind: guarantee
     rule: A memory that was retired or replaced is never reported as complete.
     tests:
@@ -1375,7 +1375,7 @@ anchors:
     rule: A 404 marks a server unsupported for a bounded time, not for the life of the process.
     tests:
       - packages/core/test/remote-recall.test.ts::404 → unsupported for a TTL, not process lifetime
-  packages/core/src/remote-recall.ts#cancelOverall:
+  packages/core/src/remote-recall-dial.ts#cancelOverall:
     kind: note
     why: Explains why the request timer accounts for event-loop starvation.
   packages/core/src/remote-recall.ts#claim:
@@ -1406,7 +1406,7 @@ anchors:
         packages/core/test/remote-recall.test.ts::prints on first sight, suppresses the same state, prints again on
         state change
       - packages/core/test/remote-recall.test.ts::skipped_cooldown and unsupported never print
-  packages/core/src/remote-recall.ts#dialHost:
+  packages/core/src/remote-recall-dial.ts#dialRemoteHost:
     kind: guarantee
     rule: A single 403 is never read as a revoked token; it takes two in a row.
     tests:
@@ -1442,7 +1442,7 @@ anchors:
     rule: A plain healthy answer never prints a header; a healthy answer that narrowed scopes prints once like a state.
     tests:
       - packages/core/test/remote-recall.test.ts::ok with dropped_scopes prints the scope-narrowing line once
-  packages/core/src/remote-recall.ts#processHostRows:
+  packages/core/src/remote-recall-dial.ts#processHostRows:
     kind: guarantee
     rule: A server row without tags cannot make scoring throw.
     tests:
