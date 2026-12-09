@@ -14,6 +14,19 @@ import { tmpdir } from 'os'
 import { spawn } from 'child_process'
 import { builtCliPath } from './helpers/built-cli.js'
 import { StubServer } from '../../core/test/helpers/stub-server.js'
+
+/**
+ * The headers of the last POST /api/v1/recall the stub received. Read from the
+ * stub's own HTTP server, so the shared helper stays as it is.
+ */
+let lastRecallHeaders: Record<string, string | string[] | undefined> | null = null
+function recordRecallHeaders(stub: StubServer): void {
+  const http = (stub as unknown as { server: import('http').Server | null }).server
+  if (!http) throw new Error('start the stub before recording its headers')
+  http.on('request', req => {
+    if (req.method === 'POST' && req.url?.split('?')[0] === '/api/v1/recall') lastRecallHeaders = { ...req.headers }
+  })
+}
 import { eventInjectOptions, sessionInjectTrigger } from '../src/commands/hook-inject.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
@@ -26,10 +39,11 @@ let dir: string
 let repo: string
 let env: NodeJS.ProcessEnv
 
-beforeAll(async () => { server = new StubServer(TOKEN); baseUrl = (await server.start()).url })
+beforeAll(async () => { server = new StubServer(TOKEN); baseUrl = (await server.start()).url; recordRecallHeaders(server) })
 afterAll(async () => { await server.stop() })
 beforeEach(() => {
   server.reset()
+  lastRecallHeaders = null
   server.recallRows = [{ id: 'ENG-2026-1209-001', scope: SCOPE, status: 'active', statement: 'deployment conventions require canary verification', score: 1 }]
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'plur-trigger-1973-')))
   mkdirSync(join(dir, 'tmp'), { recursive: true })
@@ -58,14 +72,14 @@ function run(args: string[], stdin = '', extra: NodeJS.ProcessEnv = {}): Promise
   })
 }
 
-const source = () => server.lastRecallHeaders?.['x-plur-source']
+const source = () => lastRecallHeaders?.['x-plur-source']
 
 describe('the hook names itself to the team server (#1973)', () => {
   it('first prompt: hook:prompt', async () => {
     const out = await run(['hook-inject'], JSON.stringify({ session_id: 'trigger-1', cwd: repo, prompt: 'what are the deployment conventions' }))
     expect(server.recallCalls, out).toBe(1)
     expect(source()).toBe('hook:prompt')
-    expect(String(server.lastRecallHeaders?.['x-plur-client'])).toMatch(/^plur-core/)
+    expect(String(lastRecallHeaders?.['x-plur-client'])).toMatch(/^plur-core/)
   }, 60_000)
 
   it('which trigger a session injection reports, by the event that fired', () => {
