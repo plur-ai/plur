@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { Plur } from '@plur-ai/core'
 import { StubServer } from '../../core/test/helpers/stub-server.js'
-import { PlurPlugin } from '../src/index.js'
 import { setupV2 } from '../src/v2.js'
 import { folderPolicy } from '../src/scope.js'
 
@@ -52,15 +51,7 @@ async function configure(kind: 'mapped' | 'unmatched' | 'unknown') {
     }],
   }))
 }
-async function turn(version: 'v1' | 'v2') {
-  if (version === 'v1') {
-    const plur = new Plur({ path: store, cwd: repo, autoDiscover: false })
-    closers.push(() => plur.close())
-    const hooks = await PlurPlugin({ directory: repo, worktree: repo, _plur: plur } as any)
-    await hooks['chat.message']!({ sessionID: 'fixture-session' } as any,
-      { message: { id: 'fixture-message' }, parts: [{ type: 'text', text: 'How are canary releases verified?' }] } as any)
-    return
-  }
+async function turn() {
   const hooks = new Map<string, (request: any) => Promise<void>>()
   const close = await setupV2({
     session: {
@@ -77,15 +68,13 @@ async function turn(version: 'v1' | 'v2') {
   closers.push(close)
   await hooks.get('context')!({ sessionID: 'fixture-session', system: [], messages: [], tools: {} })
 }
-for (const version of ['v1', 'v2'] as const) {
-  it.each(['mapped', 'unmatched', 'unknown'] as const)(`${version} admits %s Git routing before real remote recall`, async kind => {
-    await configure(kind)
-    await turn(version)
-    expect(stub.recallCalls).toBe(kind === 'mapped' ? 1 : 0)
-    expect(stub.appendCalls).toBe(0)
-    if (kind === 'unknown') expect(warnings.join('\n')).toMatch(/could not tell.*scope list is out of date/)
-  })
-}
+it.each(['mapped', 'unmatched', 'unknown'] as const)('v2 admits %s Git routing before real remote recall', async kind => {
+  await configure(kind)
+  await turn()
+  expect(stub.recallCalls).toBe(kind === 'mapped' ? 1 : 0)
+  expect(stub.appendCalls).toBe(0)
+  if (kind === 'unknown') expect(warnings.join('\n')).toMatch(/could not tell.*scope list is out of date/)
+})
 
 it('refuses memory if an adapter core cannot bind the decision', () => {
   const decision = folderPolicy({

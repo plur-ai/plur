@@ -392,7 +392,6 @@ models:
       - packages/claw/src/setup.ts
       - packages/claw/src/context-engine.ts
       - packages/opencode/src/index.ts
-      - packages/opencode/src/turn.ts
       - packages/ui/src/server.ts
       - packages/gateway/src/llm.ts
       - packages/core/src/deadline.ts
