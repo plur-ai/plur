@@ -9,9 +9,11 @@ export function extractMessageText(message: Pick<AgentMessage, 'content'> | unde
   const content = message?.content
   if (typeof content === 'string') return content
   if (Array.isArray(content)) {
-    return (content as any[])
-      .filter((block: any) => block?.type === 'text' && typeof block?.text === 'string')
-      .map((block: any) => block.text)
+    return content
+      .filter((block): block is { type: string; text: string } =>
+        typeof block === 'object' && block !== null && block.type === 'text' && typeof block.text === 'string',
+      )
+      .map(block => block.text)
       .join('\n')
   }
   return ''

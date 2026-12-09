@@ -42,7 +42,7 @@ anchors:
     rule: "A write is reported as done only when a loaded engine actually performed it."
     lean: ["PlurSpec/Adapters.lean:dsh_report_truthful"]
     tests: ["packages/dsh/test/formal-adapters-dsh.test.ts::with core unloadable, plur_learn does not say \"Stored.\" and counts nothing"]
-  packages/dsh/src/index.ts#apply:
+  packages/dsh/src/index.ts#registerPreStepRefresh:
     kind: guarantee
     rule: "Refreshing the memory block is not awaited, so a slow or wedged store never stalls the turn."
     tests: ["packages/dsh/test/integration.test.ts::a hung store does not stall the turn"]

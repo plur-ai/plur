@@ -62,7 +62,7 @@ class Plur:
         ``"--dry-run is required"``) is sent on stdin: in argv the CLI would read
         it as a flag.
         """
-        on_stdin = statement.startswith("-")
+        on_stdin = statement.lstrip().startswith("-")
         args = ["learn"] if on_stdin else ["learn", statement]
         args += _opt("--type", type) + _opt("--scope", scope) + _opt("--domain", domain)
         args += _opt("--source", source) + _opt("--rationale", rationale)
@@ -281,7 +281,7 @@ class Extensions:
     def call(self, name: str, operation: str, args: "dict[str, Any] | None" = None,
              timeout: float = 30) -> Any:
         """Ask an extension to do something it offers; returns its answer."""
-        if name.startswith("-") or operation.startswith("-"):
+        if name.lstrip().startswith("-") or operation.lstrip().startswith("-"):
             raise ValueError("an extension or operation name does not begin with '-'")
         return (self._client._run(["ext", name, operation, "--args", json.dumps(args or {})],
                                  timeout=max(self._client.timeout, timeout)) or {}).get("answer")

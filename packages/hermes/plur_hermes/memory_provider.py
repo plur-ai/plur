@@ -30,7 +30,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
-import os
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -38,12 +37,9 @@ from typing import Any, Dict, List, Optional
 from ._shared import (
     _FEEDBACK_MIN_CONFIDENCE,  # noqa: F401
     _PLUR_TOOL_SCHEMAS,
+    HermesSessionCoordinator,
     _detect_injection_signal,  # noqa: F401
     dispatch_tool,
-    extract_pending_engrams,
-    format_inject_block,
-    format_session_episode,
-    run_post_turn,
 )
 from .bridge import PlurBridge, PlurBridgeError, PlurNotFoundError
 
@@ -211,6 +207,9 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
         self._recall: Optional[tuple[str, int]] = None
         self._recall_generation = 0
         self._meta_pipeline: Any = None  # lazily created
+        self._coordinator = HermesSessionCoordinator(
+            self._get_bridge, log=logger, label="PLUR sync_turn:", wrap_xml=False,
+        )
 
     def _use_session(self, session_id: str) -> _SessionState:
         """The state of a session, now the current one. Call with the lock held."""
@@ -350,29 +349,21 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
             return ""
         session_key = session_id or self._session_id
         try:
-            bridge = self._get_bridge()
-            mode = os.environ.get("PLUR_INJECT_MODE", "fast")
-            fast = mode != "hybrid"
             # #2001: pins once per context — the block stays in the
             # conversation (Hermes replays the API-bound user message).
             with self._injected_lock:
                 state = self._use_session(session_key)
                 offer_pins = not state.pins_delivered
-            if offer_pins:
-                result = bridge.inject(query, fast=fast)
-            else:
-                result = bridge.inject(query, fast=fast, pins=False)
-            if result.get("count", 0) == 0:
+            turn = self._coordinator.inject_turn(query, offer_pins=offer_pins)
+            if turn is None:
                 return ""
+            result, block, _injected_ids, new_engrams, pins_delivered = turn
 
             # Cache injected engrams for post-turn feedback.
-            new_engrams = extract_pending_engrams(result)
             with self._injected_lock:
                 state.pending.extend(new_engrams)
 
-            block = format_inject_block(result)
-
-            if block and offer_pins and result.get("pins_delivered") is True:
+            if block and pins_delivered:
                 with self._injected_lock:
                     state.pins_delivered = True
 
@@ -434,24 +425,14 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
 
         # Bridge construction is inside a try so a malformed env var (e.g.
         # PLUR_BRIDGE_TIMEOUT=bad) cannot propagate into the host's turn loop.
-        try:
-            bridge = self._get_bridge()
-        except Exception as e:
-            logger.debug("PLUR sync_turn: bridge unavailable (non-fatal): %s", e)
-            return
-
         def _bump_learn_count() -> None:
             with self._injected_lock:
                 state.learn_count += 1
 
-        run_post_turn(
-            bridge,
-            response,
-            snapshot,
-            on_learn=_bump_learn_count,
-            log=logger,
-            label="PLUR sync_turn:",
-        )
+        try:
+            self._coordinator.complete_turn(response, snapshot, on_learn=_bump_learn_count)
+        except Exception as e:
+            logger.debug("PLUR sync_turn: bridge unavailable (non-fatal): %s", e)
 
     def on_session_end(self, messages: List[Dict[str, Any]]) -> None:
         """Capture a session episode when the session actually ends.
@@ -471,12 +452,7 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
             state = self._sessions.pop(sid, None) or _SessionState(self._platform, self._agent_context)
             self._session_id = next(reversed(self._sessions), "")
         self._clear_recall_for(sid)
-        try:
-            bridge = self._get_bridge()
-            summary = format_session_episode(sid, state.learn_count, state.platform)
-            bridge.capture(summary, agent="hermes", session=sid)
-        except Exception as e:
-            logger.debug("PLUR on_session_end: capture failed: %s", e)
+        self._coordinator.capture_session_end(sid, state.learn_count, state.platform)
 
     def get_tool_schemas(self) -> List[Dict[str, Any]]:
         """Return the PLUR tool schemas for MemoryManager injection."""

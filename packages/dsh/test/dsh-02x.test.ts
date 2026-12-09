@@ -4,7 +4,7 @@
  * devDependencies, the 0.2 line with DSH_HOST (see vitest.config.ts).
  */
 import { createRequire } from 'node:module'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -30,7 +30,7 @@ const semver = createRequire(import.meta.url)('semver') as {
 const root = join(import.meta.dirname, '..')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 
-const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix))
+const tmp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)))
 
 describe('defect 1: the peer ranges admit both host lines', () => {
   // dsh evaluates peers with includePrerelease (dsh-app-boot plugin-compatibility.ts).

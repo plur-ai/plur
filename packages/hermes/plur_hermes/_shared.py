@@ -6,6 +6,7 @@ import logging
 import os
 from typing import Any, Callable
 
+from ._schemas import _META_TOOLS, _PLUR_TOOL_SCHEMAS  # noqa: F401
 from .learner import extract_learning_patterns
 
 _shared_logger = logging.getLogger("plur_hermes")
@@ -54,317 +55,6 @@ def _detect_injection_signal(engram_text: str, response: str) -> tuple[str | Non
                 idx = response_lower.find(marker, idx + 1)
 
     return None, 0.0
-
-
-# 18 core tools, then the 4 meta-engram tools.
-_PLUR_TOOL_SCHEMAS: list[dict[str, Any]] = [
-    {
-        "name": "plur_learn",
-        "description": "Create a new engram — store a correction, preference, pattern, or decision",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "statement": {"type": "string", "description": "The knowledge assertion"},
-                "scope": {"type": "string", "description": "Target scope. Omit to let PLUR route it (auto-route rules, else the configured unscoped default)."},
-                "type": {
-                    "type": "string",
-                    "enum": ["behavioral", "terminological", "procedural", "architectural"],
-                    "default": "behavioral",
-                },
-                "domain": {"type": "string"},
-                "tags": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Classification tags",
-                },
-                "rationale": {"type": "string", "description": "Why this knowledge matters"},
-                "visibility": {
-                    "type": "string",
-                    "enum": ["private", "public", "template"],
-                    "description": "Who this memory is shared with beyond its scope. Omit it unless the user has said: with nothing set the memory is treated as private for packs and shared git sync, and a team-scope save still goes to its team store. An explicit \"private\" keeps a team-scope save on this machine and stops it being uploaded later.",
-                },
-                "knowledge_anchors": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "path": {"type": "string"},
-                            "relevance": {"type": "number"},
-                            "snippet": {"type": "string"},
-                        },
-                    },
-                    "description": "Related file references",
-                },
-                "dual_coding": {
-                    "type": "object",
-                    "properties": {
-                        "example": {"type": "string"},
-                        "analogy": {"type": "string"},
-                    },
-                    "description": "Concrete example and analogy",
-                },
-                "abstract": {"type": "string", "description": "One-line abstract"},
-                "derived_from": {
-                    "type": "string",
-                    "description": "Source engram ID this was derived from",
-                },
-                "force": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Skip duplicate detection and always create a new engram",
-                },
-            },
-            "required": ["statement"],
-        },
-    },
-    {
-        "name": "plur_recall",
-        "description": "Search engrams by topic",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string"},
-                "limit": {"type": "integer", "default": 10},
-                "fast": {"type": "boolean", "default": False},
-            },
-            "required": ["query"],
-        },
-    },
-    {
-        "name": "plur_inject",
-        "description": "Get relevant engrams for a task (three-tier output)",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "task": {"type": "string"},
-                "budget": {"type": "integer", "description": "Token budget; default: injection_budget in PLUR config.yaml"},
-                "fast": {"type": "boolean", "default": False},
-            },
-            "required": ["task"],
-        },
-    },
-    {
-        "name": "plur_list",
-        "description": "List all engrams with optional filtering",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "domain": {"type": "string"},
-                "type": {"type": "string"},
-                "scope": {"type": "string"},
-                "limit": {"type": "integer"},
-                "meta": {"type": "boolean", "default": False},
-            },
-        },
-    },
-    {
-        "name": "plur_forget",
-        "description": "Retire an engram by ID or search query",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "id": {"type": "string"},
-                "search": {
-                    "type": "string",
-                    "description": "Forget engrams matching this search query",
-                },
-                "reason": {"type": "string"},
-            },
-        },
-    },
-    {
-        "name": "plur_feedback",
-        "description": "Rate an engram (positive|negative|neutral) — supports single or batch mode",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "id": {"type": "string"},
-                "signal": {
-                    "type": "string",
-                    "enum": ["positive", "negative", "neutral"],
-                },
-                "batch": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "id": {"type": "string"},
-                            "signal": {"type": "string"},
-                        },
-                    },
-                    "description": "Batch feedback: list of {id, signal} pairs",
-                },
-            },
-        },
-    },
-    {
-        "name": "plur_capture",
-        "description": "Record an episode to the timeline",
-        "parameters": {
-            "type": "object",
-            "properties": {"summary": {"type": "string"}},
-            "required": ["summary"],
-        },
-    },
-    {
-        "name": "plur_timeline",
-        "description": "Query the episodic timeline",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string"},
-                "limit": {"type": "integer", "default": 20},
-            },
-        },
-    },
-    {
-        "name": "plur_status",
-        "description": "Check PLUR system health",
-        "parameters": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "plur_sync",
-        "description": "Cross-device sync via git",
-        "parameters": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "plur_packs_list",
-        "description": "List installed engram packs",
-        "parameters": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "plur_packs_install",
-        "description": "Install an engram pack",
-        "parameters": {
-            "type": "object",
-            "properties": {"source": {"type": "string"}},
-            "required": ["source"],
-        },
-    },
-    {
-        "name": "plur_ingest",
-        "description": "Extract and save engrams from content (text, logs, conversations)",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "content": {
-                    "type": "string",
-                    "description": "Text content to extract engrams from",
-                },
-                "source": {"type": "string", "description": "Source identifier"},
-                "extract_only": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "If true, extract but don't save",
-                },
-                "scope": {"type": "string"},
-                "domain": {"type": "string"},
-            },
-            "required": ["content"],
-        },
-    },
-    {
-        "name": "plur_packs_export",
-        "description": "Export engrams as a shareable pack",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"},
-                "domain": {"type": "string"},
-                "scope": {"type": "string"},
-            },
-            "required": ["name"],
-        },
-    },
-    {
-        "name": "plur_promote",
-        "description": "Promote an engram — increase its activation and priority",
-        "parameters": {
-            "type": "object",
-            "properties": {"id": {"type": "string"}},
-            "required": ["id"],
-        },
-    },
-    {
-        "name": "plur_stores_add",
-        "description": "Add a knowledge store path",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "scope": {"type": "string", "default": "global"},
-                "shared": {"type": "boolean", "default": False},
-                "readonly": {"type": "boolean", "default": False},
-            },
-            "required": ["path"],
-        },
-    },
-    {
-        "name": "plur_stores_list",
-        "description": "List configured knowledge stores",
-        "parameters": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "plur_similarity_search",
-        "description": (
-            "Search engrams by cosine similarity, returning scores. "
-            "Scores > 0.9 indicate duplicates, 0.7-0.9 related, < 0.7 new."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "description": "Search query"},
-                "limit": {"type": "integer", "default": 10},
-                "scope": {"type": "string"},
-            },
-            "required": ["query"],
-        },
-    },
-    # Meta-engram tools (4) — mirrors the standalone path's META_TOOL_SCHEMAS.
-    {
-        "name": "plur_extract_meta",
-        "description": "Start meta-engram extraction — distills cross-domain principles",
-        "parameters": {
-            "type": "object",
-            "properties": {"dry_run": {"type": "boolean", "default": False}},
-        },
-    },
-    {
-        "name": "plur_meta_submit_analysis",
-        "description": "Submit analysis responses for active meta-extraction pipeline",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "responses": {"type": "array", "items": {"type": "string"}},
-            },
-            "required": ["responses"],
-        },
-    },
-    {
-        "name": "plur_meta_engrams",
-        "description": "List meta-engrams — cross-domain principles",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "domain": {"type": "string"},
-                "min_confidence": {"type": "number"},
-            },
-        },
-    },
-    {
-        "name": "plur_validate_meta",
-        "description": "Test a meta-engram against a new domain",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "id": {"type": "string"},
-                "domain": {"type": "string"},
-            },
-            "required": ["id", "domain"],
-        },
-    },
-]
-_META_TOOLS = frozenset(s["name"] for s in _PLUR_TOOL_SCHEMAS[18:])
 
 
 def format_inject_block(result: dict[str, Any], *, wrap_xml: bool = False) -> str:
@@ -445,6 +135,172 @@ def format_session_episode(
     return " ".join(parts)
 
 
+class HermesSessionCoordinator:
+    """Shared session lifecycle operations for both hooks and MemoryProvider.
+
+    Unifies inject mode selection, pins-once delivery, post-turn auto-learn and
+    inferred feedback, and session-end episode capture so the standalone hook
+    path and the MemoryProvider path stay behaviorally identical.
+    """
+
+    def __init__(
+        self,
+        get_bridge: Callable[[], Any],
+        *,
+        log: logging.Logger = _shared_logger,
+        label: str = "PLUR",
+        wrap_xml: bool = False,
+    ) -> None:
+        self._get_bridge = get_bridge
+        self._log = log
+        self._label = label
+        self._wrap_xml = wrap_xml
+
+    def inject_turn(
+        self,
+        query: str,
+        *,
+        offer_pins: bool,
+    ) -> tuple[dict[str, Any], str, list[str], list[dict[str, Any]], bool] | None:
+        """Query the bridge for turn memories and return formatted payload metadata.
+
+        Returns ``(result, block, injected_ids, pending_engrams, pins_delivered)``
+        or ``None`` when there is nothing to inject.
+        """
+        bridge = self._get_bridge()
+        fast = os.environ.get("PLUR_INJECT_MODE", "fast") != "hybrid"
+        result = bridge.inject(query, fast=fast) if offer_pins else bridge.inject(query, fast=fast, pins=False)
+        if result.get("count", 0) == 0:
+            return None
+        injected_ids = result.get("injected_ids", [])
+        pending = extract_pending_engrams(result)
+        block = format_inject_block(result, wrap_xml=self._wrap_xml)
+        delivered = bool(offer_pins and result.get("pins_delivered") is True)
+        return result, block, injected_ids, pending, delivered
+
+    def complete_turn(
+        self,
+        response: str,
+        pending: list[dict[str, Any]],
+        *,
+        on_learn: Callable[[], None] | None = None,
+    ) -> None:
+        """Run auto-learn extraction and inferred feedback for a finished turn."""
+        bridge = self._get_bridge()
+        run_post_turn(
+            bridge,
+            response,
+            pending,
+            on_learn=on_learn,
+            log=self._log,
+            label=self._label,
+        )
+
+    def capture_session_end(
+        self,
+        session_id: str,
+        learn_count: int,
+        platform: str,
+        *,
+        interrupted: bool = False,
+    ) -> None:
+        """Record the session-end episode summary to the bridge timeline."""
+        try:
+            bridge = self._get_bridge()
+            summary = format_session_episode(session_id, learn_count, platform, interrupted=interrupted)
+            bridge.capture(summary, agent="hermes", session=session_id)
+        except Exception as e:
+            self._log.debug("%s session capture failed: %s", self._label, e)
+
+
+# -- Tool dispatch map --------------------------------------------------------
+
+_ToolHandler = Callable[[Any, dict[str, Any], Callable[[], Any], str], Any]
+
+
+def _handle_learn(bridge: Any, args: dict[str, Any], _meta: Callable[[], Any], _sid: str) -> Any:
+    return bridge.learn(
+        args["statement"],
+        # Omitted when the caller omits it (formal R2 #5): core's unscoped routing decides.
+        scope=args.get("scope"),
+        type=args.get("type", "behavioral"),
+        domain=args.get("domain"),
+        tags=args.get("tags"),
+        rationale=args.get("rationale"),
+        visibility=args.get("visibility"),
+        knowledge_anchors=args.get("knowledge_anchors"),
+        dual_coding=args.get("dual_coding"),
+        abstract=args.get("abstract"),
+        derived_from=args.get("derived_from"),
+        force=args.get("force", False),
+    )
+
+
+def _handle_feedback(bridge: Any, args: dict[str, Any], _meta: Callable[[], Any], _sid: str) -> Any:
+    batch = args.get("batch")
+    if batch:
+        return bridge.feedback(batch=[(item["id"], item["signal"]) for item in batch])
+    return bridge.feedback(args["id"], args["signal"])
+
+
+def _handle_packs_export(bridge: Any, args: dict[str, Any], _meta: Callable[[], Any], _sid: str) -> Any:
+    export_args = [args["name"]]
+    if args.get("domain"):
+        export_args.extend(["--domain", args["domain"]])
+    if args.get("scope"):
+        export_args.extend(["--scope", args["scope"]])
+    return bridge.call("packs", ["export"] + export_args)
+
+
+def _handle_validate_meta(_bridge: Any, args: dict[str, Any], _meta: Callable[[], Any], _sid: str) -> Any:
+    return {
+        "status": "prompts_ready",
+        "prompts": [
+            f"Test this meta-engram in the domain '{args['domain']}':\n"
+            f"ID: {args['id']}\n\n"
+            f"Does the principle hold? Return JSON: "
+            f"{{\"holds\": true/false, \"evidence\": \"...\", \"confidence\": <0-1>}}"
+        ],
+    }
+
+
+_TOOL_HANDLERS: dict[str, _ToolHandler] = {
+    "plur_learn": _handle_learn,
+    "plur_recall": lambda b, a, _m, _s: b.recall(a["query"], limit=a.get("limit", 10), fast=a.get("fast", False)),
+    "plur_inject": lambda b, a, _m, _s: b.inject(a["task"], budget=a.get("budget"), fast=a.get("fast", False)),
+    "plur_list": lambda b, a, _m, _s: b.list_engrams(
+        domain=a.get("domain"), type=a.get("type"), scope=a.get("scope"),
+        limit=a.get("limit"), meta=a.get("meta", False),
+    ),
+    "plur_forget": lambda b, a, _m, _s: b.forget(id=a.get("id"), reason=a.get("reason"), search=a.get("search")),
+    "plur_feedback": _handle_feedback,
+    "plur_capture": lambda b, a, _m, _s: b.capture(a["summary"]),
+    "plur_timeline": lambda b, a, _m, _s: b.timeline(query=a.get("query"), limit=a.get("limit", 20)),
+    "plur_status": lambda b, _a, _m, _s: b.status(),
+    "plur_sync": lambda b, _a, _m, _s: b.sync(),
+    "plur_ingest": lambda b, a, _m, _s: b.ingest(
+        a["content"], source=a.get("source"), extract_only=a.get("extract_only", False),
+        scope=a.get("scope"), domain=a.get("domain"),
+    ),
+    "plur_packs_list": lambda b, _a, _m, _s: b.packs_list(),
+    "plur_packs_install": lambda b, a, _m, _s: b.packs_install(a["source"]),
+    "plur_packs_export": _handle_packs_export,
+    "plur_promote": lambda b, a, _m, _s: b.promote(a["id"]),
+    "plur_stores_add": lambda b, a, _m, _s: b.stores_add(
+        a["path"], scope=a.get("scope", "global"),
+        shared=a.get("shared", False), readonly=a.get("readonly", False),
+    ),
+    "plur_stores_list": lambda b, _a, _m, _s: b.stores_list(),
+    "plur_similarity_search": lambda b, a, _m, _s: b.similarity_search(
+        a["query"], limit=a.get("limit", 10), scope=a.get("scope"),
+    ),
+    "plur_extract_meta": lambda _b, a, m, s: m().start_extraction(s, dry_run=a.get("dry_run", False)),
+    "plur_meta_submit_analysis": lambda _b, a, m, s: m().submit_analysis(s, a["responses"]),
+    "plur_meta_engrams": lambda b, a, _m, _s: b.list_engrams(meta=True, domain=a.get("domain")),
+    "plur_validate_meta": _handle_validate_meta,
+}
+
+
 def dispatch_tool(
     bridge: Any,
     tool_name: str,
@@ -454,98 +310,10 @@ def dispatch_tool(
     session_id: str = "default",
 ) -> Any:
     """Route any of the 22 PLUR tools to the bridge or meta-engram pipeline."""
-    if tool_name == "plur_learn":
-        return bridge.learn(
-            args["statement"],
-            # Omitted when the caller omits it (formal R2 #5): core's unscoped routing decides.
-            scope=args.get("scope"),
-            type=args.get("type", "behavioral"),
-            domain=args.get("domain"),
-            tags=args.get("tags"),
-            rationale=args.get("rationale"),
-            visibility=args.get("visibility"),
-            knowledge_anchors=args.get("knowledge_anchors"),
-            dual_coding=args.get("dual_coding"),
-            abstract=args.get("abstract"),
-            derived_from=args.get("derived_from"),
-            force=args.get("force", False),
-        )
-    if tool_name == "plur_recall":
-        return bridge.recall(args["query"], limit=args.get("limit", 10), fast=args.get("fast", False))
-    if tool_name == "plur_inject":
-        return bridge.inject(args["task"], budget=args.get("budget"), fast=args.get("fast", False))
-    if tool_name == "plur_list":
-        return bridge.list_engrams(
-            domain=args.get("domain"),
-            type=args.get("type"),
-            scope=args.get("scope"),
-            limit=args.get("limit"),
-            meta=args.get("meta", False),
-        )
-    if tool_name == "plur_forget":
-        return bridge.forget(id=args.get("id"), reason=args.get("reason"), search=args.get("search"))
-    if tool_name == "plur_feedback":
-        batch = args.get("batch")
-        if batch:
-            return bridge.feedback(batch=[(item["id"], item["signal"]) for item in batch])
-        return bridge.feedback(args["id"], args["signal"])
-    if tool_name == "plur_capture":
-        return bridge.capture(args["summary"])
-    if tool_name == "plur_timeline":
-        return bridge.timeline(query=args.get("query"), limit=args.get("limit", 20))
-    if tool_name == "plur_status":
-        return bridge.status()
-    if tool_name == "plur_sync":
-        return bridge.sync()
-    if tool_name == "plur_ingest":
-        return bridge.ingest(
-            args["content"],
-            source=args.get("source"),
-            extract_only=args.get("extract_only", False),
-            scope=args.get("scope"),
-            domain=args.get("domain"),
-        )
-    if tool_name == "plur_packs_list":
-        return bridge.packs_list()
-    if tool_name == "plur_packs_install":
-        return bridge.packs_install(args["source"])
-    if tool_name == "plur_packs_export":
-        export_args = [args["name"]]
-        if args.get("domain"):
-            export_args.extend(["--domain", args["domain"]])
-        if args.get("scope"):
-            export_args.extend(["--scope", args["scope"]])
-        return bridge.call("packs", ["export"] + export_args)
-    if tool_name == "plur_promote":
-        return bridge.promote(args["id"])
-    if tool_name == "plur_stores_add":
-        return bridge.stores_add(
-            args["path"],
-            scope=args.get("scope", "global"),
-            shared=args.get("shared", False),
-            readonly=args.get("readonly", False),
-        )
-    if tool_name == "plur_stores_list":
-        return bridge.stores_list()
-    if tool_name == "plur_similarity_search":
-        return bridge.similarity_search(args["query"], limit=args.get("limit", 10), scope=args.get("scope"))
-    if tool_name == "plur_extract_meta":
-        return get_meta_pipeline().start_extraction(session_id, dry_run=args.get("dry_run", False))
-    if tool_name == "plur_meta_submit_analysis":
-        return get_meta_pipeline().submit_analysis(session_id, args["responses"])
-    if tool_name == "plur_meta_engrams":
-        return bridge.list_engrams(meta=True, domain=args.get("domain"))
-    if tool_name == "plur_validate_meta":
-        return {
-            "status": "prompts_ready",
-            "prompts": [
-                f"Test this meta-engram in the domain '{args['domain']}':\n"
-                f"ID: {args['id']}\n\n"
-                f"Does the principle hold? Return JSON: "
-                f"{{\"holds\": true/false, \"evidence\": \"...\", \"confidence\": <0-1>}}"
-            ],
-        }
-    return {"error": f"Unknown tool: {tool_name}"}
+    handler = _TOOL_HANDLERS.get(tool_name)
+    if handler is None:
+        return {"error": f"Unknown tool: {tool_name}"}
+    return handler(bridge, args, get_meta_pipeline, session_id)
 
 
 def offer_provider(ctx: Any, bridge: Any) -> bool:

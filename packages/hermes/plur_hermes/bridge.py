@@ -1,8 +1,9 @@
 """Thin bridge to the PLUR CLI binary for Hermes Agent.
 
-Builds on ``plur_ai.bridge``'s canonical stdlib process-group runner, hint
-encoder, and folder-off parsing, adding Hermes-specific lock/timeout retry,
-LRU+TTL dedup caching, operator-scope pinning, and full CLI command coverage.
+Builds on ``plur_ai.bridge``'s canonical stdlib process-group runner, binary
+lookup, error extraction, lock retry, hint encoder, and folder-off parsing,
+adding Hermes-specific timeout retry, LRU+TTL dedup caching, operator-scope
+pinning, and full CLI command coverage.
 """
 from __future__ import annotations
 
@@ -10,8 +11,7 @@ import json
 import logging
 import os
 import random
-import re
-import shutil
+import shutil  # noqa: F401
 import subprocess
 import time
 from collections import OrderedDict
@@ -19,20 +19,26 @@ from typing import Any
 
 from plur_ai.bridge import (
     PlurError,
+    PlurLockError as _CoreLockError,
     PlurMemoryOffError as _CoreMemoryOffError,
     PlurNotInstalledError,
+    _LOCK_FAILURE_PATTERNS,  # noqa: F401
+    _LOCK_JITTER_FRACTION,  # noqa: F401
+    _LOCK_RETRY_DELAYS,
+    _NPX_CLI_VERSION,
+    _extract_cli_error_message,
     _flag_value as _core_flag_value,
     _hints,  # noqa: F401
+    _is_lock_failure,
+    _jittered_delay as _core_jittered_delay,
     _kill_process_group,  # noqa: F401
     _memory_off as _core_memory_off,
-    _run_in_process_group,  # noqa: F401
+    _run_in_process_group,
+    find_plur_binary,
+    run_with_lock_retry,
 )
 
 logger = logging.getLogger("plur_hermes.bridge")
-
-# npx-fallback CLI pin. release.sh rewrites this alongside pyproject.toml, and
-# check_version_sync.py enforces pin >= the published @plur-ai/cli.
-_NPX_CLI_VERSION = "0.24.1"
 
 _DEFAULT_DEDUP_CACHE_SIZE = 256
 # TTL (seconds) on dedup-cache entries — bounds staleness across long-lived
@@ -50,42 +56,16 @@ _NOT_FOUND_MSG = (
     f"PLUR CLI not found. Install: npm install -g @plur-ai/cli@{_NPX_CLI_VERSION}"
 )
 
-# Outer retry on lock-acquisition failures (CLI itself retries O_EXCL 5x).
-_LOCK_FAILURE_PATTERNS = (
-    re.compile(r"[Ff]ailed to acquire lock"),
-    re.compile(r"[Cc]ould not acquire .*lock"),
-    re.compile(r"[Ll]ock acquisition (?:failed|timed out)"),
+_HERMES_EXTRA_BINARY_PATHS = (
+    "~/.bun/bin/plur",
+    "/usr/local/bin/plur",
+    "~/.npm-global/bin/plur",
 )
-_LOCK_RETRY_DELAYS = (1.0, 2.0, 4.0)
-_LOCK_JITTER_FRACTION = 0.5
-
-
-def _is_lock_failure(text: str) -> bool:
-    """Detect lock-acquisition failures across known CLI phrasings."""
-    return any(p.search(text) for p in _LOCK_FAILURE_PATTERNS)
 
 
 def _jittered_delay(base: float) -> float:
     """Backoff delay with ±_LOCK_JITTER_FRACTION randomization."""
-    fuzz = base * _LOCK_JITTER_FRACTION
-    return base + random.uniform(-fuzz, fuzz)
-
-
-def _extract_cli_error_message(stderr: str, stdout: str) -> str:
-    """Pull a clean error message from CLI output, preferring structured JSON stdout."""
-    stdout_text = (stdout or "").strip()
-    stderr_text = (stderr or "").strip()
-
-    if stdout_text.startswith("{"):
-        try:
-            parsed = json.loads(stdout_text)
-            if isinstance(parsed, dict) and "error" in parsed:
-                err_val = parsed["error"]
-                return "" if err_val is None else str(err_val)
-        except json.JSONDecodeError:
-            pass
-
-    return stderr_text or stdout_text
+    return _core_jittered_delay(base, uniform=random.uniform)
 
 
 class PlurBridgeError(PlurError):
@@ -104,7 +84,7 @@ class PlurMemoryOffError(PlurBridgeError, _CoreMemoryOffError):
     """
 
 
-class PlurLockError(PlurBridgeError):
+class PlurLockError(PlurBridgeError, _CoreLockError):
     """Raised when the CLI cannot acquire the engram-store write lock."""
 
 
@@ -194,26 +174,17 @@ class PlurBridge:
         if self._binary:
             return self._binary
 
-        found = shutil.which("plur")
-        if found:
-            self._binary = found
-            return found
-
-        for path in [
-            os.path.expanduser("~/.bun/bin/plur"),
-            "/usr/local/bin/plur",
-            os.path.expanduser("~/.npm-global/bin/plur"),
-        ]:
-            if os.path.isfile(path) and os.access(path, os.X_OK):
-                self._binary = path
-                return path
-
-        npx = shutil.which("npx")
-        if npx:
-            self._binary = f"npx:@plur-ai/cli@{_NPX_CLI_VERSION}"
-            return self._binary
-
-        raise PlurNotFoundError(_NOT_FOUND_MSG)
+        cmd = find_plur_binary(
+            check_env=False,
+            extra_paths=_HERMES_EXTRA_BINARY_PATHS,
+            error_cls=PlurNotFoundError,
+            not_found_msg=_NOT_FOUND_MSG,
+        )
+        if len(cmd) >= 3 and os.path.basename(cmd[0]) == "npx":
+            self._binary = f"npx:{cmd[2]}"
+        else:
+            self._binary = cmd[0]
+        return self._binary
 
     def call(self, command: str, args: list[str] | None = None,
              timeout: int | None = None, retries: int = _DEFAULT_RETRIES,
@@ -252,28 +223,16 @@ class PlurBridge:
 
     def _call_with_lock_retry(self, cmd: list[str], command: str, timeout: int,
                               stdin: str | None = None) -> dict[str, Any]:
-        try:
-            return self._invoke_cli(cmd, command, timeout, stdin)
-        except PlurLockError as e:
-            if not self._retry_enabled:
-                raise
-            last_lock_error: PlurLockError = e
-
-        for attempt, base_delay in enumerate(_LOCK_RETRY_DELAYS, start=1):
-            delay = _jittered_delay(base_delay)
-            logger.warning(
-                "plur %s: lock contended, retrying in %.1fs (retry %d/%d)",
-                command, delay, attempt, len(_LOCK_RETRY_DELAYS),
-            )
-            time.sleep(delay)
-            try:
-                result = self._invoke_cli(cmd, command, timeout, stdin)
-                logger.info("plur %s: succeeded on retry #%d", command, attempt)
-                return result
-            except PlurLockError as e:
-                last_lock_error = e
-
-        raise last_lock_error
+        return run_with_lock_retry(
+            lambda: self._invoke_cli(cmd, command, timeout, stdin),
+            command=command,
+            retry_enabled=self._retry_enabled,
+            lock_error_cls=PlurLockError,
+            delays=_LOCK_RETRY_DELAYS,
+            log=logger,
+            sleep=lambda s: time.sleep(s),
+            uniform=lambda a, b: random.uniform(a, b),
+        )
 
     def _invoke_cli(self, cmd: list[str], command: str, timeout: int,
                     stdin: str | None = None) -> dict[str, Any]:
