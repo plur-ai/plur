@@ -1,14 +1,6 @@
 /**
- * Chain verification for the history log: prev/hash linkage and checkpoints.
- * - Detects every edit that does NOT recompute the chain (tampered content,
- *   broken link, deleted event, fork, dangling `prev`), and an event left
- *   without a hash after the chain began (`unchained_after_chain`).
- * - A history in which no event carries a hash has no chain: `cannot_verify`.
- * - Cannot detect a full recompute from the log alone; checkpoints pin a
- *   `chain_head` a rewrite cannot reproduce (`checkpoint_head_missing`).
- * - The result is never a bare bool: it names each break, fork and unprotected
- *   legacy range, and refusal is its own outcome
- *   (docs/design/failure-must-be-distinguishable.md).
+ * History log chain verification (`prev`/`hash` linkage, checkpoints, optional Ed25519 signatures).
+ * Reports every break, fork, and unprotected legacy range (never a bare boolean).
  */
 import * as fs from 'node:fs'
 import { join } from 'node:path'
@@ -74,39 +66,18 @@ export interface ChainVerifyResult {
   chain_head:         string | null
   total_events:       number
   verified_events:    number
-  /**
-   * Unchained events carrying no hash/prev, wherever they appear in the log.
-   * Before the first chained event they are plain legacy. After it they are an
-   * `unchained_after_chain` break unless a later checkpoint accepts them.
-   */
+  /** Unchained events without hash/prev (legacy before first chained event; break after unless accepted by a checkpoint). */
   unprotected_legacy: { from: number; to: number; count: number } | null
   breaks:             ChainBreak[]
-  /** Every recorded removal, oldest first. Content questions about these records cannot be answered from the store. */
+  /** Every recorded removal, oldest first. */
   removals:           RecordedRemoval[]
   forks:              ChainFork[]
   checkpoints_checked: number
-  /**
-   * An incomplete final line in the newest month file, if present.
-   *
-   * Reported rather than refused: it is a write that was still in flight (or a
-   * writer that crashed mid-flush), so the chain up to it is intact and the
-   * honest answer is "verified, and one append was in progress", not "cannot
-   * verify".
-   */
+  /** Incomplete final line in the newest month file (in-flight write; reported rather than refused). */
   torn_tail: { month: string; line: number } | null
-  /**
-   * Per-checkpoint signature results. Populated only when
-   * `verifyChain` is called with `{ verifySignatures: true }`.
-   * null means signatures were not checked.
-   */
+  /** Per-checkpoint signature verdicts when `verifySignatures: true`, else null. */
   signatures: SignatureResult[] | null
-  /**
-   * The store's content differs from what the newest checkpoint attested, and
-   * history records changes after that checkpoint that explain it (a learn, an
-   * edit, a retire). Ordinary use since the last checkpoint: reported, never
-   * a break. null when the store matches, or there is no checkpoint. A
-   * difference that history does NOT explain is a `store_hash_mismatch` break.
-   */
+  /** Store differs from newest checkpoint, explained by later history events (ordinary use, never a break). */
   store_changed_since_checkpoint?: { month: string; index: number; events_since: number } | null
 }
 
@@ -117,26 +88,17 @@ export type ChainVerifyOutcome =
 
 interface Scanned { month: string; index: number; event: HistoryEvent }
 
-/**
- * Every engram id a history event names: its own, and any id-shaped string
- * anywhere in its data, so event writers and verify share no field list that
- * could drift. Ids from sync pulls of stores with free-form ids are named in
- * `data.engram_ids`, read here verbatim.
- */
+/** Collect all engram IDs referenced by a history event. */
 function eventEngramIds(ev: HistoryEvent): string[] {
   const out: string[] = []
   if (typeof ev.engram_id === 'string' && ev.engram_id) out.push(ev.engram_id)
   const d = (ev.data ?? {}) as Record<string, unknown>
-  // Fields that name an engram are read verbatim, whatever the id's shape
-  // (rekeys and server ids need not look like ENG-…).
   for (const key of ID_FIELDS) {
     const v = d[key]
     if (typeof v === 'string') out.push(v)
     else if (Array.isArray(v)) for (const x of v) if (typeof x === 'string') out.push(x)
   }
-  // Anywhere else, only a value that IS an id counts, never an id mentioned
-  // inside free text such as a statement preview or a reason, which would let
-  // an event about one memory excuse an edit to another.
+  // Only values whose whole string is an engram ID count — never IDs inside free text.
   const walk = (v: unknown, depth: number): void => {
     if (depth > 6) return
     if (typeof v === 'string') { if (WHOLE_ENGRAM_ID.test(v)) out.push(v) }
@@ -161,35 +123,15 @@ const CONTENT_EVENTS: ReadonlySet<string> = new Set([
 
 const REMOVALS: Partial<Record<string, RecordedRemoval['kind']>> = { store_compacted: 'compacted', conflicts_purged: 'conflicts' }
 
-/**
- * Claims key for an event with no predecessor.
- *
- * Not a hash, and cannot be mistaken for one: every real key is 64 hex
- * characters. Genesis events must share a key so that two of them are visible
- * as a fork.
- */
+/** Sentinel claim key for genesis events (cannot be a 64-hex hash; surfaces duplicate genesis as a fork). */
 const GENESIS_CLAIM = '(genesis)'
 
-/** Options for `verifyChain`. */
 export interface VerifyChainOptions {
-  /**
-   * When true, verify Ed25519 signatures on checkpoint events against the
-   * store's `keys.yaml` registry. An unknown signer is a named
-   * `unknown_signer` result, not a chain break. An invalid signature IS a
-   * chain break (signature field reports it as `invalid`).
-   * Default: false (chain-only verification).
-   */
+  /** Verify Ed25519 checkpoint signatures against `keys.yaml` (`unknown_signer` is reported, `invalid` is a break). */
   verifySignatures?: boolean
 }
 
-/**
- * Verify the whole history chain for a store.
- *
- * Reads raw lines rather than going through `readHistory`, which silently
- * skips malformed lines. A verifier that skipped them would report a clean
- * chain over a file it could not fully read. A line that will not parse is a
- * refusal.
- */
+/** Verify the store's history chain from raw JSONL lines (refuses malformed lines except a torn final line; never verifies an unreadable store). */
 export function verifyChain(root: string, options?: VerifyChainOptions): ChainVerifyOutcome {
   const verifySignatures = options?.verifySignatures === true
   const months = listHistoryMonths(root)
@@ -221,11 +163,7 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
       try {
         event = JSON.parse(line) as HistoryEvent
       } catch (err) {
-        // A writer that crashed, or one still flushing, leaves the file's LAST
-        // line incomplete. That is an in-flight write, and refusing on it would
-        // make every concurrent append a spurious "cannot verify".
-        // A malformed line ANYWHERE ELSE cannot be explained that way and is
-        // real corruption.
+        // Tolerate an incomplete final line in the newest month (in-flight write); refuse malformed lines elsewhere.
         if (i === lastContentLine && month === months[months.length - 1]) {
           torn_tail = { month, line: i + 1 }
           continue
@@ -263,13 +201,7 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
     store_changed_since_checkpoint: null,
   }
 
-  // Unchained events carry neither hash nor prev: an "unprotected legacy
-  // range", reported wherever they appear and never silently upgraded.
-  //
-  // Before the first chained event they are a store's pre-chain history. After
-  // it they are a break (see the loop): an older PLUR writing to this store
-  // produces them, and so does an edit that deletes the hash fields, and the
-  // log cannot say which.
+  // Unchained events are reported as an unprotected legacy range (never silently upgraded or verified).
   const legacyIdx = scanned.map((s, i) => (s.event.hash === undefined ? i : -1)).filter(i => i >= 0)
   if (legacyIdx.length > 0) {
     result.unprotected_legacy = {
@@ -283,35 +215,17 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
   const prevClaims = new Map<string, Scanned[]>()
   let expectedPrev: string | null = null
   let sawFirstChained = false
-  // The chained event before a run of declared gaps. A writer that timed out
-  // on the lock appends its gap event unlocked, possibly after the lock holder
-  // read the tail but before it wrote, so the holder's event links to the
-  // event BEFORE the gap, correctly. The gap itself stays a `declared_gap`
-  // break; the holder's link is not a mismatch.
+  // Last chained hash before a declared-gap run, so a lock-holder linking past the gap is not a mismatch.
   let beforeGap: string | null | undefined
-  // Every chained event so far claimed no predecessor. Only then is a null
-  // prev a genesis claim (two writers racing on an empty store: a fork); after
-  // a real link it is a declared gap, not a second genesis.
   let allGenesisSoFar = true
-  // Events with no hash seen after the first chained one: every one so far,
-  // and those no checkpoint has accepted yet.
   let unchainedAfterChain = 0
   let unaccepted: Scanned[] = []
 
-  // Every event, in order. Unchained ones are skipped inside the loop because
-  // they can appear anywhere.
   for (let k = 0; k < scanned.length; k++) {
     const { month, index, event } = scanned[k]
     const id = event.engram_id || `(${event.event})`
 
-    // An unchained event is never a hash or link failure, and it does NOT
-    // advance `expectedPrev`: the next chained event's predecessor is the last
-    // CHAINED event, because that is what appendHistory's tail-seek would have
-    // found. When the tail-seek instead returned null the next event carries
-    // prev:null, which is reported as a declared_gap.
-    //
-    // After the chain began it is collected, and reported once below unless a
-    // checkpoint accepts it.
+    // Unchained events do not advance `expectedPrev`; post-chain ones become a break unless a checkpoint accepts them.
     if (event.hash === undefined) {
       if (sawFirstChained) { unchainedAfterChain++; unaccepted.push(scanned[k]) }
       continue
@@ -324,7 +238,6 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
         month, index, event_id: id, reason: 'hash_mismatch',
         expected: recorded, actual: recomputed,
       })
-      // Keep walking: the caller wants every break, not just the first.
     } else {
       result.verified_events++
     }
@@ -332,10 +245,6 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
     const prev = event.prev ?? null
     const linksPastGap = prev !== null && beforeGap !== undefined && prev === beforeGap
     if (sawFirstChained && prev !== expectedPrev && !linksPastGap) {
-      // A null prev mid-chain is what appendHistory writes when it cannot take
-      // the chain lock: a declared gap, not tampering. It gets its own reason
-      // code so an operator can tell a concurrency artifact from an edit;
-      // `prev_mismatch` is the reason a rewritten link produces.
       result.breaks.push({
         month, index, event_id: id,
         reason: prev === null ? 'declared_gap' : 'prev_mismatch',
@@ -343,10 +252,7 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
       })
     }
 
-    // Genesis is a claim too: two concurrent writers on an empty store both
-    // take the gap path and both write `prev: null`, which must be reported as
-    // a fork. Keyed under a sentinel that cannot collide with a hash (hashes
-    // are 64 hex characters).
+    // Track predecessor claims (including duplicate genesis) to detect forks.
     if (prev !== null || allGenesisSoFar) {
       const claimKey = prev ?? GENESIS_CLAIM
       const claims = prevClaims.get(claimKey) ?? []
@@ -438,15 +344,7 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
     })
   }
 
-  // The checkpoint attests the STORE: a store whose engrams.yaml was replaced
-  // wholesale, with the chain untouched, must not verify. Compare the NEWEST
-  // checkpoint only: older ones attest older states and are expected to differ.
-  //
-  // The store hash attests content only (attestStore), so recalls and
-  // feedback never move it. A difference is then either a change history
-  // records after the checkpoint (ordinary use, reported in
-  // `store_changed_since_checkpoint`) or one it does not, which is an edit
-  // made outside PLUR.
+  // Compare newest checkpoint against `engrams.yaml` (must not verify if replaced wholesale; usage counters never move the hash).
   const newestIdx = scanned.map(s => s.event.event).lastIndexOf('checkpoint')
   const newestCheckpoint = newestIdx >= 0 ? scanned[newestIdx] : undefined
   if (newestCheckpoint) {
@@ -503,19 +401,10 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
 
   result.torn_tail = torn_tail
 
-  // Signature verification. Performed AFTER chain verification so a
-  // caller that only wants chain integrity can skip the key-registry read.
-  //
-  // An unknown signer is a named `unknown_signer` result, not a chain break:
-  // the chain itself is intact, we just cannot verify the external attestation.
-  // An invalid signature IS a named failure in `signatures`, and also registers
-  // as a break so the exit code signals actionable failure.
+  // Optional Ed25519 signature verification on checkpoints (`invalid` adds a break; `unknown_signer` does not).
   if (verifySignatures) {
     for (const { month, index, event } of scanned) {
       if (event.event !== 'checkpoint') continue
-      // signer and signature are top-level HistoryEvent fields (excluded from
-      // canonical bytes). Older checkpoints stored signer in event.data, so
-      // fall back to that.
       const dataSigner = (event.data as { signer?: unknown }).signer
       const signer = typeof event.signer === 'string' ? event.signer
         : typeof dataSigner === 'string' ? dataSigner
@@ -526,16 +415,12 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
       if (sigB64 === null) {
         verdict = 'unsigned'
       } else if (signer === null) {
-        // Signature present but no signer field: treat as unknown.
         verdict = 'unknown_signer'
       } else {
         const pubKeyB64 = lookupPublicKey(root, signer)
         if (pubKeyB64 === null) {
           verdict = 'unknown_signer'
         } else {
-          // Verify the signature over the canonical bytes: the event as it was
-          // before `hash` and `signature` were added. canonicalEventBytes already
-          // excludes both.
           const canonical = canonicalEventBytes(event)
           verdict = verifySignature(canonical, sigB64, pubKeyB64) ? 'valid' : 'invalid'
         }
@@ -548,9 +433,6 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
       }
       result.signatures!.push(sigResult)
 
-      // An invalid signature is a break: the checkpoint can no longer be trusted
-      // as an external attestation. Unknown signer is NOT a break: it may just
-      // mean the key was not registered on this machine yet.
       if (verdict === 'invalid') {
         result.breaks.push({
           month, index, event_id: sigResult.event_id,
@@ -567,14 +449,7 @@ export function verifyChain(root: string, options?: VerifyChainOptions): ChainVe
   return { status: result.ok ? 'verified' : 'broken', result }
 }
 
-/**
- * The store's CANONICAL hash (canonical JSON of the parsed document — the
- * digest a checkpoint records; raw bytes vary by platform), or null when it
- * cannot be computed. An absent store is not a verification failure.
- *
- * @param engramsPath - absolute path to engrams.yaml.
- * @returns the canonical store hash, or null when absent or unparseable.
- */
+/** Canonical JSON hash of parsed `engrams.yaml`, or null when absent or cannot be computed. */
 export function hashStoreFile(engramsPath: string): string | null {
   try {
     return hashEngramsFile(engramsPath)

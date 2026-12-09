@@ -1,11 +1,4 @@
-/**
- * Reranker factory: one `RerankerAdapter` interface across models.
- *   PLUR_RERANKER=bge-reranker-v2-m3   # opt in to the local cross-encoder
- *   PLUR_RERANKER=off                  # explicit skip (default)
- * OFF by default: the BGE reranker adds latency per query and ~300 MB of
- * weights. Opt in via PLUR_RERANKER or `rerank: true` on recallHybrid/injectHybrid.
- * "off" is a real no-op adapter; `isRerankerOff()` lets recall skip the stage.
- */
+/** Reranker factory (`PLUR_RERANKER=bge-reranker-v2-m3 | ms-marco-minilm-l6 | off`; defaults to `off`). */
 import { logger } from '../logger.js'
 import { makeBgeRerankerV2M3Adapter, makeMsMarcoMiniLmL6Adapter } from './transformers-cross-encoder.js'
 import type { RerankerAdapter } from './types.js'
@@ -13,24 +6,11 @@ import type { RerankerAdapter } from './types.js'
 export type { RerankerAdapter } from './types.js'
 export { modelCacheFolder } from '../embedders/transformers-base.js'
 
-/**
- * All reranker names supported by the factory.
- *
- * Two tiers:
- *   - bge-reranker-v2-m3  quality tier — 568M multilingual, seconds/query on
- *     CPU. For offline/batch pipelines where quality dominates.
- *   - ms-marco-minilm-l6  tiny tier — 22.7M English cross-encoder, tens of
- *     ms/query on CPU. The hot-path candidate.
- */
+/** Supported rerankers: `bge-reranker-v2-m3` (568M multilingual), `ms-marco-minilm-l6` (22.7M English), or `off`. */
 export const RERANKER_NAMES = ['bge-reranker-v2-m3', 'ms-marco-minilm-l6', 'off'] as const
 export type RerankerName = typeof RERANKER_NAMES[number]
 
-/**
- * Default reranker when PLUR_RERANKER is unset.
- *
- * Opt-in posture: the default is "off" until benchmark evidence shows the
- * latency/memory cost is worth it on PLUR's typical recall workloads.
- */
+/** Default reranker when `PLUR_RERANKER` is unset (opt-in due to latency/memory). */
 export const DEFAULT_RERANKER: RerankerName = 'off'
 
 /** Sentinel name used by the off adapter. */
@@ -44,30 +24,14 @@ export function _resetRerankerCache(): void {
   adapterCache.clear()
 }
 
-/**
- * Seed the adapter cache with a stub. Test-only — lets MCP/CLI tests exercise
- * reranker failure paths without loading (or downloading) the real model.
- */
+/** Seed the adapter cache with a stub (test-only). */
 export function _setCachedReranker(name: RerankerName, adapter: RerankerAdapter): void {
   adapterCache.set(name, adapter)
 }
 
-// --- Runtime status tracking ---
-//
-// applyReranker catches load/score errors and falls back to RRF order so
-// recall always returns something, which would make non-engagement invisible
-// beyond a per-call logger.warning. This module-level tracker records what
-// the rerank stage actually did, so plur_doctor and the MCP recall path can
-// say "you asked for reranking and it is NOT happening" loudly, once.
+// Runtime status tracker: recall falls back to RRF on error so recall always returns; this exposes non-engagement to doctor/MCP.
 
-/**
- * Classification of a reranker failure:
- *   - `corrupt-cache`: the model downloaded but cannot be parsed (the classic
- *     symptom of a truncated/corrupt download, e.g. "Protobuf parsing
- *     failed"). Remediation is purge + re-download.
- *   - `unavailable`: everything else — network unreachable, model id not
- *     found, dependency resolution failure. Remediation is connectivity/setup.
- */
+/** `corrupt-cache` (truncated/unparseable download → purge & retry) or `unavailable` (network/setup). */
 export type RerankerFailureKind = 'corrupt-cache' | 'unavailable'
 
 /** Snapshot of what the rerank stage did in this process. */
@@ -102,12 +66,7 @@ export function recordRerankerEngaged(): void {
   runtimeStatus.engaged_count += 1
 }
 
-/**
- * Record a rerank failure. Returns the classification plus whether this
- * message is news (`firstFailure`) — callers log the first occurrence loudly
- * and demote repeats to debug, so a broken model warns once instead of
- * flooding one warning per query.
- */
+/** Record a rerank failure; `firstFailure` is true when the error message changed so callers warn once. */
 export function recordRerankerFailure(
   name: string,
   message: string,
@@ -126,11 +85,7 @@ export function resetRerankerStatus(): void {
   runtimeStatus = cleanStatus()
 }
 
-/**
- * Corrupt-model indicators. "Protobuf parsing failed" is the shape of a
- * truncated download; the rest are conservative synonyms for a damaged
- * on-disk artifact. Anything else is treated as `unavailable`.
- */
+/** Indicators of a damaged on-disk model cache (anything else classifies as `unavailable`). */
 const CORRUPT_RE = /protobuf parsing failed|corrupt|truncat|unexpected end of (?:file|data|input)|invalid model/i
 
 /** Classify a reranker failure message: corrupt-cache vs unavailable. */
@@ -138,14 +93,7 @@ export function classifyRerankerFailure(message: string): RerankerFailureKind {
   return CORRUPT_RE.test(message) ? 'corrupt-cache' : 'unavailable'
 }
 
-/**
- * The "off" adapter. Returns zero for every pair — the recall path treats
- * this as "no reranking happened" and falls back to the RRF order.
- *
- * `isRerankerOff(adapter)` distinguishes this sentinel from a real adapter
- * so the recall code can skip the loop entirely instead of paying for N
- * pointless zero-scores.
- */
+/** No-op sentinel adapter; `isRerankerOff()` lets recall skip scoring entirely. */
 const OFF_ADAPTER: RerankerAdapter = {
   name: OFF_NAME,
   modelId: '<off>',
@@ -184,12 +132,7 @@ function build(name: RerankerName): RerankerAdapter {
   }
 }
 
-/**
- * Resolve which reranker to use based on PLUR_RERANKER. Returns the default
- * (off) when unset; logs a single warning and falls back to default on
- * unknown values rather than throwing — the active reranker is determined
- * at process start and we don't want a typo in an env var to brick recall.
- */
+/** Resolve `PLUR_RERANKER` (defaults to `off`; warns once and falls back to default on unknown values). */
 let warnedUnknown = false
 export function resolveRerankerName(env: NodeJS.ProcessEnv = process.env): RerankerName {
   const raw = env.PLUR_RERANKER?.trim()

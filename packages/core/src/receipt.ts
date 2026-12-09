@@ -12,23 +12,9 @@ export interface ReceiptInput {
   now: Date
   /** Restrict to the last N days. Omit / 0 / NaN → all recorded history. */
   days?: number
-  /**
-   * ID prefixes of remote/team stores (e.g. "ENG-DF-"). A retrieved id that is
-   * not in the local store but carries one of these prefixes is an engram from
-   * a team store this local receipt does not scope — counted as `external`, not
-   * as `retired`, so an enterprise user is never told their team memory was
-   * deleted.
-   */
+  /** Remote/team ID prefixes (e.g. `ENG-DF-`) counted as `external` so team engrams are never reported as retired. */
   externalIdPrefixes?: string[]
-  /**
-   * Optional id → statement snippet map. When present, top entries carry a
-   * short, single-line snippet so "most relied on" is readable rather than a
-   * list of opaque ids. Snippets are sanitized (control chars stripped) since
-   * statements can come from third-party packs. The snippet DOES appear in the
-   * receipt's MCP result and thus reaches the calling agent — but only for the
-   * caller's own local engrams, which that agent already receives via injection,
-   * so it is not a new disclosure. Team/remote-store statements are never added.
-   */
+  /** Optional local id → statement map for sanitized top-entry snippets (remote-store statements are never added). */
   statements?: Record<string, string>
 }
 
@@ -56,16 +42,9 @@ export interface Receipt {
     engrams: number
     activation_rate: number
     retrievals: number
-    /**
-     * Distinct (engram, session) pairs over LOCAL stored engrams (own + packs).
-     * Equals taught_pairs + pack_pairs by construction. Retrievals of retired
-     * or team-store engrams are excluded here and surfaced separately
-     * (dormant.unavailable_but_retrieved, external_retrieved).
-     */
+    /** Distinct (engram, session) pairs over local stored engrams (`taught_pairs + pack_pairs`). */
     engram_session_pairs: number
-    /** Of those pairs, the ones for engrams the user taught (own store, not packs). */
     taught_pairs: number
-    /** Of those pairs, the ones for engrams from installed packs. */
     pack_pairs: number
   }
   /** Reuse over engrams that are BOTH retrieved and still stored. */
@@ -80,8 +59,7 @@ export interface Receipt {
   sources: Record<string, number>
   coverage: {
     source: 'co_injection' | 'none'
-    /** Earliest date ANY retrieval was logged (all-time), so windowed numbers
-     *  are never misread as lifetime. Null when nothing is logged. */
+    /** Earliest logged retrieval date (all-time) so windowed counts are never misread as lifetime, or null. */
     complete_from: string | null
     session_id_coverage: number
   }
@@ -94,22 +72,13 @@ export interface Receipt {
 const DAY_MS = 86_400_000
 const SNIPPET_MAX = 71
 
-// Strict ISO-8601 as produced by Date.prototype.toISOString — the only shape a
-// co_injection timestamp legitimately takes. Used instead of a bare Date.parse
-// check because Date.parse accepts control chars in a date and returns non-NaN.
+// Strict ISO-8601 (`toISOString()` shape); avoids lenient `Date.parse` accepting control chars.
 const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 
-// Recognized injection sources; anything else becomes 'unknown' so a source
-// value can never reach the `sources` tally as an arbitrary (possibly hostile)
-// key. Mirrors the coercion in history.ts readCoInjections — defense in depth
-// for direct computeReceipt callers that bypass the reader.
+// Recognized injection sources; unknown values coerce to `'unknown'` so hostile keys never enter `sources`.
 const KNOWN_SOURCES = new Set<string>(['session_start', 'inject', 'hook', 'unknown'])
 
-// Statement text can come from third-party packs, so strip characters that
-// could spoof terminal or MCP output, by Unicode category so the whole class is covered:
-//   - \p{Cc}: C0/C1 controls (ANSI escapes; tab/LF/CR collapse to a space anyway);
-//   - \p{Cf}: format characters (bidi controls, zero-width spacers, the Tags block).
-// ZWJ/ZWNJ are kept (meaningful in real scripts and emoji); U+2028/9 collapse as \s.
+// Strip C0/C1 control and Unicode format chars (keeping ZWJ/ZWNJ) to block terminal/MCP spoofing from untrusted packs.
 // eslint-disable-next-line no-control-regex
 const HOSTILE_CHARS = /[\p{Cc}\p{Cf}]/gu
 const KEEP_FORMAT = new Set(['\u200c', '\u200d']) // ZWNJ, ZWJ
@@ -119,22 +88,12 @@ function stripHostile(text: string): string {
   return text.replace(HOSTILE_CHARS, ch => (KEEP_FORMAT.has(ch) ? ch : ' '))
 }
 
-/**
- * Sanitize any string that appears in receipt output (statement OR id) so a
- * hostile value from an untrusted pack or a malformed history line cannot
- * spoof the terminal or smuggle an invisible instruction into the agent MCP
- * result. Ids are schema-constrained on the honest path; this is boundary
- * defense for the crafted-history case.
- */
+/** Sanitize any receipt display string (statement or id) against control/format-char spoofing. */
 function sanitizeDisplay(text: string): string {
   return stripHostile(text).replace(/\s+/g, ' ').trim()
 }
 
-/**
- * One-line, control-char-free, grapheme-safe snippet of an engram statement.
- * Strips control chars BEFORE collapsing whitespace so a removed control char
- * cannot fuse two words, and truncates on code points (never mid-surrogate).
- */
+/** Control-char-free single-line snippet truncated by code points (never mid-surrogate). */
 function sanitizeSnippet(text: string): string {
   const clean = sanitizeDisplay(text)
   const cp = Array.from(clean)
@@ -154,12 +113,7 @@ function cmpId(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
-/**
- * Build a memory receipt from counted facts only: no estimate, counterfactual or
- * monetary value (a retrieval's worth is not observable here). A "retrieval" is
- * one co_injection event, NOT how often the text was shown to the model (hooks
- * re-present an injection, which PLUR cannot observe).
- */
+/** Build a memory receipt from counted `co_injection` events only (no estimates or counterfactuals). */
 export function computeReceipt(input: ReceiptInput): Receipt {
   const { ownEngramIds, packEngramIds, events, now } = input
   const nowMs = now.getTime()
@@ -169,12 +123,7 @@ export function computeReceipt(input: ReceiptInput): Receipt {
   const packOnly = new Set([...packEngramIds].filter(id => !own.has(id)))
   const stored = new Set([...own, ...packOnly])
 
-  // Drop events whose timestamp is not strict ISO-8601, then clock-skewed
-  // (future) ones. The strict gate matters for security: window.from/to and
-  // coverage.complete_from are `timestamp.slice(0,10)` rendered raw, and V8's
-  // Date.parse is lenient enough to accept control chars inside a date and
-  // return non-NaN — so a crafted history line could otherwise smuggle ESC/CR/BS
-  // into the rendered output. co_injection timestamps are always toISOString().
+  // Drop non-ISO-8601 and future (clock-skewed) events; co_injection timestamps are always `toISOString()`.
   let skippedFuture = 0
   const sane = events.filter(e => {
     if (typeof e.timestamp !== 'string' || !ISO_TS.test(e.timestamp)) return false
@@ -207,9 +156,7 @@ export function computeReceipt(input: ReceiptInput): Receipt {
     const src = KNOWN_SOURCES.has(rawSrc) ? rawSrc : 'unknown'
     sources[src] = (sources[src] ?? 0) + 1
 
-    // An event without a session_id is its own anonymous session: it genuinely
-    // happened, and collapsing them all into one bucket would understate pairs.
-    // The index keeps buckets distinct; session_id_coverage flags the imprecision.
+    // Events without a session_id count as distinct anonymous sessions (`session_id_coverage` reports coverage).
     const sid = e.data.session_id ?? `__anon_${i}__`
     if (e.data.session_id) withSessionId++
     sessions.add(sid)
@@ -240,10 +187,7 @@ export function computeReceipt(input: ReceiptInput): Receipt {
   const taughtPairs = liveRetrieved.filter(id => own.has(id)).reduce((n, id) => n + pairsFor(id), 0)
   const packPairs = liveRetrieved.filter(id => packOnly.has(id)).reduce((n, id) => n + pairsFor(id), 0)
 
-  // top spans local (stored) + genuinely-gone engrams, so a heavily-used but
-  // since-retired engram stays visible; external team engrams are excluded from
-  // this local receipt's "most reused". reuse median/mean/max are stored-only,
-  // so max is always an upper bound on the live entries the reuse block describes.
+  // Top spans stored + retired engrams (excluding external); reuse stats are stored-only so `max` is always an upper bound on live entries.
   const snippet = (id: string): string | undefined => {
     const raw = input.statements?.[id]
     return raw === undefined ? undefined : sanitizeSnippet(raw)

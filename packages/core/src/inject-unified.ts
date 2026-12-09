@@ -1,38 +1,7 @@
 /**
- * Unified injection selection.
- *
- * Injection = an always-on slot (the pinned engrams, up to their share of
- * the budget) + recall's ranked list packed into what the pins leave. It
- * replaces the legacy selection's own keyword-overlap score, constraints floor
- * and spreading activation when `injection.mode: unified`.
- *
- * Order of work:
- *   1. One visibility predicate (`isInjectVisible`) and the delivery gates —
- *      active, not a draft, temporally valid, not in an on_request pack, not
- *      replaced by a deliverable engram — over the WHOLE visible store, before
- *      any search. Nothing hidden here can come back later.
- *   2. The always-on slot: pins, ordered origin → hard tier → priority, and
- *      for pins without a priority prohibitions first, then oldest first.
- *   3. Rank the rest with recall's search. `Plur` runs the very search
- *      `recallHybridWithMeta` runs (BM25 over the rewritten query and the
- *      meaning leg fused by RRF, intent routing, the reranker when
- *      configured) and hands its order to `orderRecallCandidates`; the pure
- *      `rankForInjection` here uses the same fusion (`fuseLegs`) over a
- *      caller-supplied meaning map. A superseded engram with no deliverable
- *      replacement takes ×0.3 here, before the cut.
- *   4. Prohibitions in the ranked top 50 with a keyword hit or a meaning
- *      similarity over `EMBEDDING_RELEVANCE_FLOOR` get up to
- *      `prohibition_ratio` of the budget (withheld, like the task list, when
- *      the relevance gate is set and nothing clears it), then the task list takes
- *      up to `recall_limit` of the ranking, packed in rank order into `maxTokens − pinned_spent − prohibitions`,
- *      skipping an engram that does not fit and continuing. Per-pack and
- *      per-domain diversity caps apply.
- *   5. Render into the three sections (directives, constraints, consider) by
- *      the same routing the legacy path uses, after selection.
- *
- * Pure: no store reads, no writes, no clock other than the validity check.
- * The search here writes nothing; `Plur._formatInjection` keeps
- * injection's own single set of writes.
+ * Pure unified injection selection (`injection.mode: unified`):
+ * visibility/delivery gates -> always-on pinned slot -> recall-ranked prohibitions and task list
+ * packed within token budget and diversity caps -> section routing (directives/constraints/consider).
  */
 import { applyFeedbackOrder } from './feedback-order.js'
 import type { Engram } from './schemas/engram.js'
@@ -52,10 +21,7 @@ import {
 /** Signals the relevance gate can be set on (`injection.min_relevance_signal`). */
 export type RelevanceSignalName = 'reranker' | 'rank_gap' | 'keyword' | 'cosine' | 'combined' | 'enrichment_kind'
 
-/**
- * Per-injection relevance signals, for an offline study to pick
- * a cut-off signal. Null when the signal did not exist on this call.
- */
+/** Per-injection relevance signals (null when a signal was unavailable on this call). */
 export interface RelevanceSignals {
   /** RRF fusion score of the top-ranked task candidate (after the ×0.3 re-rank). */
   top_fused: number | null
@@ -107,12 +73,7 @@ export const MIN_TOKENS_PER_MEMORY = 15
 /** Upper bound on the store candidate pool (#1913). */
 export const INJECTION_POOL_MAX = 500
 
-/**
- * How many candidates injection asks a primary query store's searches for
- * (#1913): enough memories to fill the whole budget at the smallest size a
- * memory renders at, and at least the depth prohibitions are taken from and
- * five times the task list, capped at {@link INJECTION_POOL_MAX}.
- */
+/** Store candidate pool size for injection queries, capped at {@link INJECTION_POOL_MAX}. */
 export function injectionPoolSize(budget: number, recallLimit: number): number {
   const byBudget = Math.ceil(Math.max(0, budget) / MIN_TOKENS_PER_MEMORY)
   return Math.min(INJECTION_POOL_MAX, Math.max(PROHIBITION_DEPTH, recallLimit * 5, byBudget))
@@ -138,11 +99,7 @@ export type UnifiedResult = InternalInjectionResult & {
   task_count: number
   /** The general task list's ids, in rank order. */
   task_ids: string[]
-  /**
-   * Set when a ranking call's meaning leg degraded (embedder failure, a
-   * deadline, the reranker cap): the injection reports `hybrid-degraded`
-   * with this error and reason instead of dropping it.
-   */
+  /** Present when the ranking meaning leg degraded (embedder failure, deadline, or reranker cap). */
   ranking_degraded?: { embedder_error: string; degraded_reason?: import('./types.js').DegradedReason }
 }
 
@@ -158,10 +115,7 @@ export interface UnifiedPool {
   replacedBy?: Map<string, string[]>
 }
 
-/**
- * Step 1: the gates over the whole visible store. The same gates,
- * in the same order, as the legacy loops in `selectAndSpread`.
- */
+/** Apply visibility, delivery, and replacement gates across personal engrams and active packs. */
 export function buildUnifiedPool(
   ctx: Pick<InjectionContext, 'prompt' | 'scope' | 'grantedScopes'>,
   personalEngrams: Engram[],
@@ -178,8 +132,6 @@ export function buildUnifiedPool(
   const visible: Engram[] = []
   const admit = (engram: Engram, packName?: string) => {
     if (engram.status !== 'active') return
-    // Visibility FIRST and once: an engram this injection cannot see is not a
-    // candidate for any slot, and no later step can revive it.
     if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return
     if (!mayLoad(engram)) return
     deliverable.set(engram.id, engram)
@@ -197,9 +149,6 @@ export function buildUnifiedPool(
   const replacedBy = new Map<string, string[]>()
   const decide = currentGate(nowMs, expiryMode, graceDays, deliverable, personalEngrams, config.load)
   for (const e of visible) {
-    // Replaced by an engram this session can deliver: not current, so not a
-    // candidate for any slot. Its replacements are kept so the ranking can put
-    // them in its place.
     const decision = decide(e)
     if (!decision.serve) {
       replacedBy.set(e.id, [...(decision.replacedBy ?? [])])
@@ -216,16 +165,7 @@ export function buildUnifiedPool(
   return { candidates, pins, penalised, replacedBy }
 }
 
-/**
- * Step 3: recall's ranking over the gated candidates, without bookkeeping.
- *
- * The keyword leg is BM25 over the lexically rewritten query (as recall's);
- * the meaning leg is `meaning` (id → similarity) when the caller ran the
- * meaning model. Fused as recall fuses them: RRF with each keyword hit
- * weighted by its query coverage. Leg depths follow recall's proportions for
- * a fetch of `depth` (keyword 3×, meaning 2×). The ×0.3 re-rank of
- * superseded-without-replacement candidates is applied before sorting.
- */
+/** Pure recall-style RRF ranking over gated candidates (BM25 + optional meaning map, ×0.3 superseded penalty). */
 export function rankForInjection(
   pool: Pick<UnifiedPool, 'candidates' | 'penalised'>,
   query: string,
@@ -244,25 +184,14 @@ export function rankForInjection(
       .sort((a, b) => b[1] - a[1])
       .slice(0, Math.min(candidates.length, depth * 2))
     : []
-  // The same fusion recall uses (hybrid-search `fuseLegs`).
   const out = fuseLegs(kw, meaningRanked.map(([id]) => byId.get(id)!), undefined, opts.now)
     .map((f): RankedCandidate => ({ engram: f.engram, fused: f.score, cosine: meaning?.get(f.engram.id) ?? null, keyword: f.keyword, coverage: f.coverage }))
   const ranked = out
   for (const c of ranked) if (pool.penalised.has(c.engram.id)) c.fused *= SUPERSEDED_PENALTY
-  // Stable: ties keep the keyword-then-meaning order they arrived in.
-  // Then feedback, as recall's ranking applies it (`_localHybridRanking`).
   return applyFeedbackOrder(ranked.sort((a, b) => b.fused - a.fused), c => c.engram)
 }
 
-/**
- * Recall's ranked ids (`order`, already routed and reranked by recall's own
- * search) as task candidates: ids the gates removed (not in the pool) drop
- * out, everything else keeps recall's order. A superseded candidate with no
- * deliverable replacement (`pool.penalised`) takes ×0.3 on its fused score
- * and moves down past the candidates that now outscore it, as legacy does.
- * `fused` carries each id's RRF score when the search reported it (else a
- * rank-derived one), `meaning` the raw cosine for the relevance signals.
- */
+/** Map recall-ranked IDs onto the gated pool, substituting replacements and applying the ×0.3 superseded penalty. */
 export function orderRecallCandidates(
   order: readonly string[],
   pool: Pick<UnifiedPool, 'candidates' | 'penalised' | 'replacedBy'>,
@@ -280,9 +209,7 @@ export function orderRecallCandidates(
   order.forEach((id, pos) => {
     const engram = byId.get(id)
     if (engram) { add(engram, fused.get(id), pos, id); return }
-    // A memory recall ranked but a deliverable one replaces: the replacement
-    // takes its place (and its score), so a correction found by the old
-    // wording is still delivered.
+    // Substitute deliverable replacements so corrections found via old wording still surface.
     for (const rid of pool.replacedBy?.get(id) ?? []) {
       const r = byId.get(rid)
       if (r) add(r, fused.get(rid) ?? fused.get(id), pos, rid)
@@ -295,8 +222,6 @@ export function orderRecallCandidates(
     if (pool.penalised.has(c.engram.id)) { c.fused *= SUPERSEDED_PENALTY; demoted.push({ c, from: kept.length }) }
     else kept.push(c)
   }
-  // Each demoted candidate goes before the first kept candidate, at or after
-  // its own place, that it still outscores; ties keep recall's order.
   const slot = (from: number, f: number) => { let at = from; while (at < kept.length && kept[at].fused >= f) at++; return at }
   const keyed = [
     ...kept.map((c, i) => ({ c, key: i, tie: 0 })),
@@ -354,10 +279,7 @@ export function packUnified(
   const recallLimit = Math.max(0, config.recall_limit ?? UNIFIED_RECALL_LIMIT)
   const prohibitionRatio = Math.min(1, Math.max(0, config.prohibition_ratio ?? UNIFIED_PROHIBITION_RATIO))
 
-  // ── 2. Always-on slot. fillTokenBudget orders pins by origin, hard tier and
-  // priority, then score; the score here encodes the default for pins with
-  // equal priority — pin-policy's comparePinTiebreak (prohibitions first,
-  // then oldest first, then id), the same order `plur pins` reports.
+  // ── 2. Always-on slot (ordered by origin, tier, priority, then `comparePinTiebreak`).
   const pinOrder = [...pool.pins].sort(comparePinTiebreak)
   const pinScored = pinOrder.map((e, i) => asScored(e, pinOrder.length - i))
   const ledger = {
@@ -409,10 +331,7 @@ export function packUnified(
     else if (v < gateThreshold) relevance.gated = true
   }
 
-  // ── 4a. Prohibition slice: relevance-based, from the ranked top 50.
-  // A prohibition the meaning leg merely ranked (every engram gets a rank
-  // there) is not relevant by that alone: it needs a keyword hit or a
-  // similarity over the legacy embedding floor.
+  // ── 4a. Prohibition slice from top 50 hits with keyword match or cosine > EMBEDDING_RELEVANCE_FLOOR.
   const relevant = (c: RankedCandidate) => c.keyword !== null || (c.cosine !== null && c.cosine > EMBEDDING_RELEVANCE_FLOOR)
   const prohibitions = relevance.gated ? [] : ranked.slice(0, PROHIBITION_DEPTH).filter(c => isProhibition(c.engram) && relevant(c))
   spent += pack(prohibitions, Math.floor(maxTokens * prohibitionRatio), Number.POSITIVE_INFINITY)
@@ -446,11 +365,7 @@ function wordsOf(text: string): Set<string> {
   return new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).map(w => w.slice(0, 5)))
 }
 
-/**
- * A candidate is an unasked twin of a memory already taken when the two are
- * near-copies, the prompt names a word only the taken one has, and names no
- * word only the candidate has: the task chose the other variant.
- */
+/** True when `candidate` is a near-copy of `taken` and the prompt explicitly singled out `taken`'s distinguishing word. */
 function isUnaskedTwin(candidate: Set<string>, taken: Set<string>, prompt: Set<string>): boolean {
   let shared = 0
   let takenOnlyAsked = false
@@ -469,11 +384,7 @@ export function isUnaskedNearCopy(candidate: string, taken: string, prompt: stri
   return isUnaskedTwin(wordsOf(candidate), wordsOf(taken), wordsOf(prompt))
 }
 
-/**
- * The whole unified selection in one synchronous call (no reranker): gates,
- * ranking, packing, rendering. `meaning` is the meaning model's similarity
- * per id, when it ran.
- */
+/** Synchronous unified selection (gates, ranking, packing, rendering) without reranker. */
 export function selectUnified(
   ctx: InjectionContext,
   personalEngrams: Engram[],
@@ -485,11 +396,7 @@ export function selectUnified(
   return rankAndPack(ctx, pool, config, meaning)
 }
 
-/**
- * Rank and pack, fetching deeper until the task list has `recall_limit`
- * survivors or the candidates run out. The gates ran before the search,
- * so only the diversity caps and the budget can skip a ranked candidate.
- */
+/** Rank and pack, widening depth until `recall_limit` candidates survive or the pool is exhausted. */
 export function rankAndPack(
   ctx: InjectionContext,
   pool: UnifiedPool,
@@ -504,10 +411,7 @@ export function rankAndPack(
     let scores: ReadonlyMap<string, number> | undefined
     if (rerank) ({ ranked, scores } = rerank(ranked))
     const res = packUnified(ctx, pool, ranked, config, scores)
-    // Both legs must have offered every candidate before the search stops:
-    // the keyword leg fetches 3× the depth but the meaning leg only 2×, so
-    // stopping on the keyword leg alone would never offer meaning-only
-    // candidates ranked past 2× the depth.
+    // Wait until both legs (keyword 3×, meaning 2×) have offered all candidates so meaning-only hits are never dropped early.
     const exhausted = (meaning && meaning.size > 0 ? depth * 2 : depth * 3) >= pool.candidates.length
     if (res.task_count >= limit || res.relevance.gated || exhausted) return res
     depth *= 4
@@ -517,12 +421,7 @@ export function rankAndPack(
 /** Cap on the extended query: enough for retrieval, bounded for embedding cost. */
 export const INJECTION_QUERY_MAX_CHARS = 2000
 
-/**
- * The query an injection searches with: the task, then each context part
- * the caller supplied (session task, scope label, branch, recent turns) that
- * is non-empty and not already contained, joined by newlines and capped.
- * Without context, the task unchanged.
- */
+/** Extend `task` with deduplicated non-empty context lines, capped at {@link INJECTION_QUERY_MAX_CHARS}. */
 export function buildInjectionQuery(task: string, context?: readonly unknown[]): string {
   if (!context || context.length === 0) return task
   const parts = [task]

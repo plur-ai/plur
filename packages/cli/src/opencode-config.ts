@@ -35,35 +35,19 @@ export interface WriteOpencodeConfigResult {
   mcpPlurCommand?: string[]
 }
 
-/**
- * True for a JSON *object* — not an array, not `null`, not a primitive.
- * Same shape test `readConfigForWrite` in `mcp-config.ts` uses to decide a
- * parsed config is safe to merge into and write back.
- */
+/** True for a plain JSON object (not null or an array). */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/**
- * The opencode config directory `plur init` writes into, resolved as opencode
- * does: `OPENCODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/opencode` (empty counts as
- * unset), else `~/.config/opencode` — so a custom location is never missed.
- * No per-project variant: one global store, one place to register it.
- */
+/** Resolve opencode's config dir (`OPENCODE_CONFIG_DIR` -> `XDG_CONFIG_HOME/opencode` -> `~/.config/opencode`) so custom dirs are never missed. */
 export function opencodeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.OPENCODE_CONFIG_DIR) return env.OPENCODE_CONFIG_DIR
   const xdgConfig = env.XDG_CONFIG_HOME || join(homedir(), '.config')
   return join(xdgConfig, 'opencode')
 }
 
-/**
- * The opencode config file `plur init --opencode` targets. opencode accepts
- * both `opencode.json` and `opencode.jsonc` (JSON-with-comments) as its
- * config file. If the user already has a `.jsonc` and no `.json`, target
- * THAT file — writing a second, competing `opencode.json` the user never
- * asked for would either be ignored or fork their config in two directions.
- * `.json` is the target when neither exists (a fresh install) or both do.
- */
+/** Target `opencode.jsonc` when only it exists (never creating a competing `opencode.json`), else `opencode.json`. */
 export function opencodeConfigPath(): string {
   const dir = opencodeConfigDir()
   const jsonPath = join(dir, 'opencode.json')
@@ -72,12 +56,7 @@ export function opencodeConfigPath(): string {
   return jsonPath
 }
 
-/**
- * The plugin package name `plur init --opencode` writes into `plugin: [...]`
- * and `plur doctor`'s opencode leg checks the resolvability of. Exported so
- * doctor never has to repeat this string as a second, driftable source of
- * truth (see `readOpencodeConfig` below).
- */
+/** Plugin package name shared by `plur init` and `plur doctor` (never duplicated). */
 export const PLUR_OPENCODE_PLUGIN = '@plur-ai/opencode'
 const PLUGIN = PLUR_OPENCODE_PLUGIN
 export const CURRENT_OPENCODE_PLUGIN_VERSION = opencodePackage.version
@@ -92,11 +71,7 @@ function upgradePluginSpec(spec: unknown): unknown {
     : spec
 }
 
-/**
- * A duplicate key makes offset edits ambiguous, even if JSON.parse accepts it:
- * JSON.parse (and opencode) keep the LAST occurrence while an offset edit
- * changes the FIRST. Also used by the enterprise legacy cleanup.
- */
+/** True when `text` parses cleanly as JSONC with no duplicate keys (offset edits would be ambiguous otherwise). */
 export function unambiguousJsonc(text: string): boolean {
   const errors: ParseError[] = []
   const tree = parseTree(text, errors, { allowTrailingComma: true })
@@ -110,15 +85,7 @@ export function unambiguousJsonc(text: string): boolean {
   return !!tree && errors.length === 0 && unique(tree)
 }
 
-/**
- * Is this `plugin: [...]` element PLUR's plugin, in any form opencode
- * accepts: the bare name, a version- or tag-pinned spec
- * (`@plur-ai/opencode@0.1.1`, `@plur-ai/opencode@latest`), or the tuple form
- * `["@plur-ai/opencode", { ...options }]`. Compared by package name, the way
- * opencode deduplicates plugins, so a user's pin or options are recognised
- * and never shadowed by a second, bare entry appended after them.
- * Another package (`@plur-ai/opencode-extra`) does not match.
- */
+/** True if `entry` names `@plur-ai/opencode` (bare, pinned, or tuple) so init never shadows a user entry. */
 export function isPlurOpencodePluginEntry(entry: unknown): boolean {
   const spec = pluginSpec(entry)
   if (typeof spec !== 'string') return false
@@ -165,51 +132,25 @@ function mcpLocation(cfg: Record<string, unknown>): { map: Record<string, unknow
   return { map: mcp, path: ['mcp'], native: false }
 }
 
-/**
- * A read-only snapshot of what an opencode config file currently declares for
- * PLUR — no writes, no side effects. Exists so `plur doctor`'s opencode leg
- * can report on the SAME file `writeOpencodeConfig` would write, using the
- * SAME shape rules, without duplicating them.
- */
+/** Read-only snapshot of PLUR declarations in an opencode config file (reading never modifies the file). */
 export interface OpencodeConfigSnapshot {
   /** Whether `configPath` exists on disk at all. */
   exists: boolean
-  /**
-   * False when the file exists but doctor cannot safely read PLUR's
-   * declarations out of it: invalid JSON even after JSONC comments and
-   * trailing commas are allowed, a top-level value that isn't a plain
-   * object, or an existing `plugin`/`mcp` field in the wrong shape. `true`
-   * when the file doesn't exist — there is nothing unsafe about "not there".
-   *
-   * JSONC comments and trailing commas are accepted. Reading never changes
-   * the document.
-   */
+  /** False when the file exists but is invalid JSONC or has invalid `plugin`/`mcp` shapes. */
   ok: boolean
-  /** `plugin` is an array containing `PLUR_OPENCODE_PLUGIN` in any form (`isPlurOpencodePluginEntry`). False when `ok` is false. */
+  /** `plugin` contains `PLUR_OPENCODE_PLUGIN` (false when `ok` is false). */
   pluginDeclared: boolean
   pluginDisabled?: boolean
-  /** Older exact pin and the upgrade init would apply; tags/newer pins are omitted. */
+  /** Older exact pin and target upgrade version; tags/newer pins omitted. */
   pluginUpgrade?: { from: string; to: string }
-  /** `mcp.plur` is present (any non-null value). False when `ok` is false. */
+  /** `mcp.plur` is present (false when `ok` is false). */
   mcpPlurDeclared: boolean
   mcpPlurDisabled?: boolean
-  /**
-   * The paths PLUR's own win32 node-form `mcp.plur` entry names that no
-   * longer exist (`missingNodeEntryPaths`): typically the version-specific
-   * node binary after a Node upgrade. Empty for a healthy entry, a
-   * PATH-resolved `node`, any entry that is not PLUR's node form, and off
-   * win32.
-   */
+  /** Missing paths in PLUR's Windows node-form `mcp.plur` entry (`missingNodeEntryPaths`). */
   mcpPlurMissingPaths: string[]
 }
 
-/**
- * Read what an opencode config currently declares for PLUR. Pure — never
- * writes, never throws. `configPath` is normally `opencodeConfigPath()`'s
- * result, but is taken as a parameter (rather than resolved internally) so a
- * caller that already resolved it once (as `plur doctor` does, alongside its
- * own directory-exists check) doesn't pay for it twice.
- */
+/** Read PLUR declarations from `configPath`; pure — never writes and never throws. */
 export function readOpencodeConfig(configPath: string): OpencodeConfigSnapshot {
   if (!existsSync(configPath)) {
     return { exists: false, ok: true, pluginDeclared: false, mcpPlurDeclared: false, mcpPlurMissingPaths: [] }
@@ -247,17 +188,7 @@ export function readOpencodeConfig(configPath: string): OpencodeConfigSnapshot {
   }
 }
 
-/**
- * The `mcp.plur.command` and local flag PLUR writes for opencode.
- *
- * Resolution order:
- * (1) js entry recorded by init (any platform) → [node, entry], local
- * (2) non-win32 shim at ~/.plur/bin/plur-mcp → [shim], local
- * (3) win32 → buildMcpServerEntry() (cmd.exe /c npx …), not local
- * (4) plain npx fallback, not local
- *
- * `local: true` means the entry launches an installed binary, not npx.
- */
+/** Resolve `mcp.plur.command` and whether it launches an installed local binary (js entry -> shim -> npx fallback). */
 export function opencodeMcpLaunch(cliVersion: string): { command: string[]; local: boolean } {
   const jsEntry = findMcpJsEntry()
   if (jsEntry) return { command: [process.execPath, jsEntry], local: true }
@@ -272,21 +203,12 @@ export function opencodeMcpLaunch(cliVersion: string): { command: string[]; loca
   return { command: ['npx', '-y', `@plur-ai/mcp@${cliVersion}`], local: false }
 }
 
-/**
- * The `mcp.plur.command` array PLUR writes for opencode (a single argv, not
- * `command` + `args` like the other hosts). Wrapper around `opencodeMcpLaunch`.
- */
+/** Wrapper returning `opencodeMcpLaunch(cliVersion).command`. */
 export function opencodeMcpCommand(cliVersion: string): string[] {
   return opencodeMcpLaunch(cliVersion).command
 }
 
-/**
- * Is this PLUR's legacy `mcp.plur` npx entry (`{ type: 'local', command:
- * ['npx', '-y', '@plur-ai/mcp@<version>'] }`)? Shell-less spawns on Windows
- * cannot resolve bare `npx`. As tight as `isOwnWin32CmdShimEntry`: exactly
- * those three elements with a pinned version, else it is the user's and never
- * touched. Extra fields are kept, since only `command` is replaced.
- */
+/** True only for PLUR's exact legacy pinned `npx` entry (`['npx', '-y', '@plur-ai/mcp@<ver>']`); user entries are never touched. */
 function isOwnLegacyNpxEntry(entry: unknown): entry is Record<string, unknown> {
   if (!isPlainObject(entry)) return false
   if (entry.type !== 'local') return false
@@ -301,62 +223,36 @@ function sameCommand(cmd: unknown, expected: string[]): boolean {
   return Array.isArray(cmd) && cmd.length === expected.length && cmd.every((c, i) => c === expected[i])
 }
 
-/**
- * The `command` to repair PLUR's own node-form `mcp.plur` entry to, or null.
- * On Windows the same rules as the Claude Code heal: only `[<node(.exe)>, <@plur-ai/mcp
- * js entry>]` (`isOwnWin32NodeEntry`), rewritten when a named path is gone or
- * the current node form names a different js entry. Never replaces a working
- * entry with npx, never rewrites a PATH-resolved `node`; other shapes are the user's.
- */
+/** Replacement command for a stale PLUR node-form `mcp.plur` entry, or null (never replaces working or PATH-resolved entries). */
 function staleOwnNodeCommand(entry: unknown, cliVersion: string): string[] | null {
   if (!isPlainObject(entry) || entry.type !== 'local') return null
   const cmd = entry.command
   if (!Array.isArray(cmd) || cmd.length !== 2 || typeof cmd[0] !== 'string' || typeof cmd[1] !== 'string') return null
   const asEntry = { command: cmd[0], args: [cmd[1]] }
   if (platform() !== 'win32') {
-    // The same entry is written on macOS and Linux. It is repaired there when
-    // what it names is gone: a move from @plur-ai/mcp to @plur-ai/plur, or a
-    // removed Node version.
     const gone = /\/node$/.test(cmd[0]) && isPlurLaunch(asEntry) && cmd.some(p => isAbsolute(p) && !existsSync(p))
     return gone ? opencodeMcpCommand(cliVersion) : null
   }
   if (!isOwnWin32NodeEntry(asEntry)) return null
-  // A bare `node` resolves through PATH and survives Node upgrades; PLUR
-  // never writes one, so it is the user's and is left alone.
   if (isPathResolvedCommand(cmd[0])) return null
   const now = opencodeMcpCommand(cliVersion)
   if (missingNodeEntryPaths(asEntry).length > 0) return now
-  // Only the js entry is compared, like the Claude Code heal
-  // (nodeEntryNeedsHealing): a different node binary that still exists is
-  // not stale, and replacing it whenever another install ran init would flip
-  // the entry between Node installs (nvm-windows, Volta) on every run.
   const nowIsNodeForm = now.length === 2 && isOwnWin32NodeEntry({ command: now[0], args: [now[1]] })
   if (nowIsNodeForm && !sameWin32Path(now[1], cmd[1])) return now
   return null
 }
 
-/**
- * Resolve the real path to write to. `atomicWrite`'s rename replaces a symlink
- * itself (orphaning its target), and dotfiles users symlink `opencode.json`, so
- * write to the symlink's real target. A path that does not exist yet has
- * nothing to resolve.
- */
+/** Resolve symlink targets so `atomicWrite` writes through instead of replacing the symlink. */
 function resolveWriteTarget(path: string): string {
   try {
     if (lstatSync(path).isSymbolicLink()) return realpathSync(path)
   } catch {
-    // Doesn't exist yet, or some other stat failure — write at the given path.
+    // Missing or unreadable — write at the given path.
   }
   return path
 }
 
-/**
- * Add PLUR to an opencode config, preserving everything else in it. See the
- * file-level docstring for how existing files are edited. `configPath` may
- * point at an `opencode.json` or an
- * `opencode.jsonc` file — whichever `opencodeConfigPath()` decided is the
- * user's real config.
- */
+/** Add or upgrade PLUR in `opencode.json[c]` via offset edits; an invalid or wrong-shape config is refused untouched. */
 export function writeOpencodeConfig(
   configPath: string,
   cliVersion: string,
@@ -378,16 +274,10 @@ export function writeOpencodeConfig(
     } catch {
       return { created: false, changed: false, ok: false, mcpPlurPreserved: false, mcpPlurUpgraded: false, mcpPlurRepaired: false, mcpPlurLocal: false }
     }
-    // Valid JSON, wrong shape (most commonly `[]`) — refuse rather than let
-    // every property set below land as a silently-dropped non-index prop.
     if (!isPlainObject(parsed)) return { created: false, changed: false, ok: false, mcpPlurPreserved: false, mcpPlurUpgraded: false, mcpPlurRepaired: false, mcpPlurLocal: false }
     cfg = parsed
   }
 
-  // Same refuse-don't-coerce stance for the two fields this function owns:
-  // a PRESENT value of the wrong shape is the user's data, not a blank slate
-  // to silently overwrite. `undefined` OR `null` is treated as "not set" for
-  // both fields and is not refused.
   if (!validContainers(cfg)) {
     return { created: false, changed: false, ok: false, mcpPlurPreserved: false, mcpPlurUpgraded: false, mcpPlurRepaired: false, mcpPlurLocal: false }
   }
@@ -421,13 +311,7 @@ export function writeOpencodeConfig(
   const location = mcpLocation(cfg)
   const mcp = location.map
   const mcpPath = location.path
-  // A PRESENT, non-null `mcp.plur` is left alone (it may carry a non-default
-  // PLUR_PATH or remote-store headers); PLUR's entry is written only when
-  // there is nothing there to lose. The exception is our own old npx entry:
-  // only its command is upgraded, keeping environment and all other fields.
-  // That happens whenever an installed binary is there to launch, and on
-  // win32 always: a bare `npx` cannot be spawned shell-less there, so the
-  // cmd.exe fallback is a repair too.
+  // Leave existing `mcp.plur` untouched except upgrading PLUR's own legacy npx command (always on win32).
   const launch = opencodeMcpLaunch(cliVersion)
   let mcpPlurUpgraded = false
   let mcpPlurRepinned: { from: string; to: string } | undefined
@@ -436,10 +320,6 @@ export function writeOpencodeConfig(
     mcpPlurUpgraded = true
     edits.push({ path: [...mcpPath, 'plur', 'command'], value: (mcp.plur as { command: string[] }).command })
   } else if (isOwnLegacyNpxEntry(mcp.plur)) {
-    // No installed MCP server to launch (macOS/Linux): npx stays, but the pin
-    // follows the CLI that ran init, so a global upgrade reaches opencode on
-    // the next `plur init`. Same rule as every other writer:
-    // an older pin moves, a newer pin is the user's and stays.
     const from = ((mcp.plur as { command: string[] }).command[2]).slice('@plur-ai/mcp@'.length)
     if (from !== cliVersion && olderOrEqual(from, cliVersion)) {
       mcp.plur = { ...mcp.plur, command: launch.command }
@@ -447,7 +327,6 @@ export function writeOpencodeConfig(
       edits.push({ path: [...mcpPath, 'plur', 'command'], value: launch.command })
     }
   }
-  // PLUR's own win32 node-form entry is repaired once it has gone stale.
   let mcpPlurRepaired = false
   const repaired = mcpPlurUpgraded ? null : staleOwnNodeCommand(mcp.plur, cliVersion)
   if (repaired) {
@@ -470,12 +349,6 @@ export function writeOpencodeConfig(
 
   const changed = JSON.stringify(cfg) !== before
   if (created || changed) {
-    // atomicWrite (write tmp → fsync → rename) instead of a direct
-    // writeFileSync: writeFileSync opens with O_TRUNC, destroying the
-    // existing config before a single byte of the new content is written —
-    // a crash, OOM, full disk, or suspend in that window loses a config that
-    // can carry many MCP server entries. resolveWriteTarget
-    // keeps this a write-through when configPath is itself a symlink.
     let output = created ? JSON.stringify(cfg, null, 2) + '\n' : source
     if (!created) for (const edit of edits) output = applyEdits(output, modify(output, edit.path, edit.value, {}))
     const target = resolveWriteTarget(configPath)
@@ -489,12 +362,7 @@ export function writeOpencodeConfig(
   }
 }
 
-/**
- * The `plur init` line describing what happened to `mcp.plur`, naming what
- * was actually written when the entry was rewritten: the node.exe launcher,
- * or the pinned `cmd.exe /c npx` fallback used when @plur-ai/mcp's js entry
- * cannot be resolved. Empty when there is nothing to say.
- */
+/** Status line for `plur init` describing what was written to `mcp.plur` (including `cmd.exe /c npx` when js entry cannot be resolved). */
 export function opencodeMcpNote(result: WriteOpencodeConfigResult): string {
   const written = result.mcpPlurCommand ?? []
   const form = written[0]?.toLowerCase() === 'cmd.exe'

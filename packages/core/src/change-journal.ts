@@ -1,58 +1,8 @@
 /**
- * Shared change journal.
- *
- * One primitive for every store operation that must be undoable — the pin
- * audit, consolidation, rescope and enrichment:
- *
- *   const change = plur.beginChange('consolidate.merge', { proposal })
- *   const record = await change.apply(tx => { tx.put(merged); tx.put(retired) })
- *   ...
- *   await plur.undoChange(record.id)
- *
- * What a change records: its id, kind and caller metadata, and for EVERY row
- * it touched a full before-snapshot (or `null` for a row it created) and the
- * after-state it wrote (or `null` for a row it removed). The apply runs under
- * the store write lock, so the before-snapshots are exactly what the change
- * replaced and two changes never interleave.
- *
- * What undo guarantees: it restores the before-snapshots atomically (one store
- * write, under the same lock), and it REFUSES — {@link ChangeConflictError},
- * naming the rows — when any touched row no longer holds what the change
- * wrote. A refused undo writes nothing. Undo is itself a journalled change
- * (kind `undo`, `meta.undoes`), so the journal is append-only and an undo
- * after a sync is a compensating write, never a rewrite of history.
- *
- * Storage: an append-only JSONL sidecar next to the store
- * (`<root>/changes.jsonl`), the same pattern as `history/*.jsonl`. The
- * engram rows themselves stay in YAML. The journal holds engram content
- * (including `scope: local` rows), so it is machine-local: it is not one of the
- * files `plur sync` stages.
- *
- * Retention. The journal must not keep content the store has let go of:
- *  - `forget` and `compact` redact the rows they retire or remove
- *    ({@link redactChangeJournal}): every snapshot of those rows becomes
- *    `{ id, _redacted: true }`, and an undo that would restore one refuses
- *    with {@link ChangeRedactedError}. Callers that remove content for other
- *    reasons (a secret found in a row) call `Plur.redactChangeJournal`.
- *  - Size-based rotation: before a change is begun, a journal over
- *    {@link changeJournalMaxBytes} (default 8 MiB, `PLUR_CHANGE_JOURNAL_MAX_BYTES`)
- *    becomes `changes.1.jsonl`, replacing the previous generation. Changes in
- *    a generation that was dropped can no longer be listed or undone.
- *
- * Each change writes two lines: `begun` (with the snapshots) BEFORE the store
- * write, and `committed` after it. A crash between the two leaves a `begun`
- * change whose undo compares the store against the recorded after-state, so it
- * either undoes a write that landed or refuses — it never guesses.
- *
- * Scope of support: the local YAML primary store only. Rows of secondary
- * stores, team (remote) stores and packs, and non-YAML primaries, are refused
- * with {@link ChangeJournalUnsupportedError}: these operations act on locally
- * owned scopes only.
- *
- * The store wiring (lock, load, write, index sync) lives on `Plur`
- * (`beginChange`, `undoChange`, `listChanges`, `getChange`); this module holds
- * the journal format, the folding of its lines into records, and the row
- * comparison undo uses.
+ * Append-only local change journal (`<root>/changes.jsonl`, YAML primary store only) for
+ * undoable bulk operations (consolidation, rescope, enrichment, pin audit).
+ * Apply runs under the store write lock so changes never interleave; undo restores
+ * before-snapshots atomically and refuses ({@link ChangeConflictError}) on drift or redaction.
  */
 import { makeStoreDir } from './store-access.js'
 import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs'
@@ -128,15 +78,7 @@ export interface ChangeTx {
   remove(id: string): void
 }
 
-/**
- * Handle returned by `beginChange`: apply it once.
- *
- * `fn` runs while the store lock is held. It must only read and stage through
- * `tx` — calling another `Plur` write method from inside it waits on the same
- * lock. Do slow work (model calls, network) before `apply`, never inside it.
- * The journal stages rows as given: write-path policy (the pin quota, the
- * sensitivity guard) is the caller's to apply before staging.
- */
+/** Handle from `beginChange`; `apply` runs under the store lock (do slow/network work before, never inside it). */
 export interface PendingChange {
   readonly id: string
   readonly kind: string
@@ -144,21 +86,10 @@ export interface PendingChange {
   apply(fn: (tx: ChangeTx) => void | Promise<void>): Promise<ChangeRecord>
 }
 
-/**
- * Pseudo-field naming the `co_accessed` entries of `associations`, which
- * recall adds and strengthens as bookkeeping. Ignoring it compares (and
- * restores) the other associations only and keeps the current co-access edges.
- */
+/** Pseudo-field representing recall's `co_accessed` edges in `associations`. */
 export const CO_ACCESS_FIELD = 'associations:co_accessed'
 
-/**
- * Top-level engram fields that ordinary use rewrites after any change: inject
- * counts (`injection_count`), recall activation and usage stats, feedback
- * (and the `commitment` step positive feedback takes),
- * re-learn counters and their provenance (`write_count`, `recurrence_count`,
- * `sources`), and recall's co-access edges ({@link CO_ACCESS_FIELD}). They are not content, so by default they never block an undo:
- * an engram injected once after a merge must still be undoable.
- */
+/** Non-content bookkeeping fields ignored by undo conflict checks by default so routine usage never blocks undo. */
 export const UNDO_BOOKKEEPING_FIELDS: readonly string[] = Object.freeze([
   'injection_count',
   'activation',
@@ -174,14 +105,7 @@ export const UNDO_BOOKKEEPING_FIELDS: readonly string[] = Object.freeze([
 
 /** Options for `undoChange`. */
 export interface UndoChangeOptions {
-  /**
-   * Top-level engram fields to leave out of the "changed since the apply"
-   * check. For a field that moved after the apply the CURRENT value is kept
-   * on restore (the bookkeeping that happened since is not lost); a field
-   * that did not move is restored to its before-value, so an undo with no
-   * drift is still exact. Default: {@link UNDO_BOOKKEEPING_FIELDS}. Pass `[]`
-   * to make every field count.
-   */
+  /** Fields ignored in conflict checks (current values kept if changed since apply; default {@link UNDO_BOOKKEEPING_FIELDS}). */
   ignoreFields?: readonly string[]
   /** The owner confirmed an undo that changes a locked memory; see locked.ts. */
   ownerConfirmed?: boolean
@@ -266,12 +190,7 @@ export function coAccessOnly(assocs: unknown): unknown[] {
   return Array.isArray(assocs) ? assocs.filter(a => (a as { type?: string })?.type === 'co_accessed') : []
 }
 
-/**
- * Apply the ignored fields to a row being restored to `before`: a field that
- * did not move since the change (`now` equals `after`) keeps its before-value,
- * so an undo with no drift is exact; a field that moved keeps its current
- * value, so bookkeeping made since the change is not lost.
- */
+/** Preserve post-change updates to ignored bookkeeping fields while restoring `before`. */
 export function carryIgnoredFields(
   restored: Record<string, unknown>,
   now: Record<string, unknown>,
@@ -352,12 +271,7 @@ function snapshotTexts(row: unknown): string[] {
   return [r.statement, r.rationale, r.structured_data?.body].filter((t): t is string => typeof t === 'string' && t.trim().length >= 8)
 }
 
-/**
- * Strip statement text from a begun line's meta: on a line that names a
- * redacted row the known statement keys go, and on every line any other
- * string (at any depth) that quotes a redacted row's text is removed.
- * Returns how many fields were removed.
- */
+/** Strip statement text from a begun line's meta (known keys + any string quoting redacted text). */
 function redactMeta(meta: Record<string, unknown>, texts: readonly string[], namesRedacted: boolean): number {
   let count = 0
   if (namesRedacted) {
@@ -398,41 +312,17 @@ export interface ChangeJournalRedaction {
 
 /** Options of {@link redactChangeJournalDetailed}. */
 export interface ChangeJournalRedactOptions {
-  /**
-   * True for a row the store still holds. Such a row is never pulled into the
-   * redaction as derived content: its content is in the store, and the owner
-   * forgets it on its own. Default: the store holds none of them.
-   */
+  /** True for rows still held in the store (never pulled into redaction as derived content). */
   held?: (id: string) => boolean
 }
 
-/**
- * Redact every snapshot of the given rows in the journal and its rotated
- * generation: `before`/`after` become `{ id, _redacted: true }`. Call
- * under the store lock. Returns how many snapshots, meta fields and torn
- * lines were redacted ({@link redactChangeJournalDetailed} for the split).
- */
+/** Redact snapshots, quoting meta, and torn lines for `ids` across both journal generations under lock. */
 export function redactChangeJournal(root: string, ids: Iterable<string>, options: ChangeJournalRedactOptions = {}): number {
   const r = redactChangeJournalDetailed(root, ids, options)
   return r.snapshots + r.meta_fields + r.torn_lines
 }
 
-/**
- * {@link redactChangeJournal} with the counts kept apart. Besides the row
- * snapshots it strips statement text from the meta of every begun line that
- * names a redacted row (a consolidation keeps `merged_statement` there), and
- * it drops every torn line: the reader skips such a line anyway, and one cut
- * inside a text can hold a row's content without its id. The tmp file
- * is removed when the rewrite fails.
- *
- * Derived rows (security audit 2026-11-27). A row a change CREATED alongside a
- * redacted row (a consolidation's merged row, built on a member) carries that
- * row's content. When the store no longer holds it (the consolidation was
- * undone), no command could ever redact it, so it joins the redaction: in
- * every line of both generations, repeated until the set stops growing. So
- * does a row the store no longer holds whose snapshot quotes a redacted row's
- * text, and any meta string, on any line, that quotes one.
- */
+/** Detailed variant of {@link redactChangeJournal}; also closes over unheld derived/quoting rows across both generations. */
 export function redactChangeJournalDetailed(root: string, ids: Iterable<string>, options: ChangeJournalRedactOptions = {}): ChangeJournalRedaction {
   const wanted = new Set(ids)
   const total: ChangeJournalRedaction = { snapshots: 0, meta_fields: 0, torn_lines: 0 }
@@ -527,21 +417,12 @@ export function redactChangeJournalDetailed(root: string, ids: Iterable<string>,
   return total
 }
 
-/**
- * Append the `committed` line of a change. `after` carries rows whose stored
- * form differs from the staged one (the loader's normalisation), so undo
- * compares against what is really on disk. `at` is when the change was
- * committed; the present moment when absent.
- */
+/** Append a `committed` line with optional normalized `after` snapshots. */
 export function journalCommit(root: string, id: string, after?: Record<string, Engram | null>, at: string = new Date().toISOString()): void {
   appendLine(root, { v: 1, state: 'committed', id, at, ...(after && Object.keys(after).length > 0 ? { after } : {}) })
 }
 
-/**
- * Read the journal and fold its lines into one record per change, oldest
- * first. A torn final line (a crash mid-append) is skipped; any other
- * malformed line is skipped too rather than hiding every change after it.
- */
+/** Fold rotated and active journal lines into chronological `ChangeRecord`s, skipping torn/malformed lines. */
 export function readChangeJournal(root: string): ChangeRecord[] {
   const texts: string[] = []
   for (const file of [CHANGE_JOURNAL_ROTATED_FILE, CHANGE_JOURNAL_FILE]) {

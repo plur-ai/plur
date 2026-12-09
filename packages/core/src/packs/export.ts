@@ -14,24 +14,13 @@ import { isBlockingPrivacyIssue, type PrivacyScanResult, sanitizePackEngrams, sc
 // --- Export ---
 
 export interface ExportOptions {
-  /**
-   * Write provenance records alongside the pack. **On by default.** A pack is
-   * the trust boundary, so its bill of materials travels inside the artifact.
-   * Deliberately independent of the `provenance.generate` config setting
-   * (per-engram records in your own store, default `never`). Pass `false` to opt out.
-   */
+  /** Write provenance records alongside the pack (on by default; independent of `provenance.generate`, default `never`). */
   provenance?: boolean
   name: string
   version: string
   description?: string
   creator?: string
-  /**
-   * The licence on the pack as a collection. **Required:** the one decision
-   * export will not make for the author. Falling back to the schema's
-   * `cc-by-sa-4.0` would ship a copyleft grant nobody chose; callers with no
-   * opinion should set `provenance.default_license` in config. `unlicensed` is
-   * accepted and says plainly that no grant is made (unlike omitting the field).
-   */
+  /** Collection licence (required unless `provenance.default_license` is configured; `'unlicensed'` accepted). */
   license?: string
   domain?: string
   scope?: string
@@ -87,12 +76,7 @@ export interface ExportResult {
 }
 
 
-/**
- * Reject a pack name that would escape its output directory (`../escape`) or
- * is not legal inside provenance identifiers (`engram:pack/<name>@<version>`).
- * Rejecting, not rewriting: a pack landing somewhere other than its name says
- * is worse than one that refuses to build.
- */
+/** Refuses pack names that escape the output directory or are illegal directory/provenance identifiers (never rewrites). */
 export function assertSafePackName(name: string): void {
   if (!name || !name.trim()) {
     throw new Error('A pack needs a name.')
@@ -130,13 +114,7 @@ export function exportPack(
   engrams: Engram[],
   outputDir: string,
   manifest: ExportOptions,
-  /**
-   * The licence configured as this user's default (`provenance.default_license`).
-   *
-   * Satisfies the requirement below, because it IS a choice, made once, in
-   * advance, rather than not at all. The `Plur` wrapper supplies it; a direct
-   * caller passes it or names a licence explicitly.
-   */
+  /** User's `provenance.default_license` config value, if set. */
   configuredLicense?: string,
   /** The extensions this PLUR home has known: their slots on a memory stay out of the pack. */
   extensionNames?: ReadonlySet<string>,
@@ -156,13 +134,7 @@ export function exportPack(
   // privacy scan judges what would really leave.
   engrams = engrams.map(e => withoutExtensionSlots(e, extensionNames))
 
-  // Refuse to guess the one field with legal weight.
-  //
-  // Every other unset field degrades to "not recorded", which a record can say
-  // honestly. A licence cannot: the schema supplies `cc-by-sa-4.0` on parse, so
-   // silence does not produce silence: it produces a copyleft grant, over other
-   // people's memories, to whoever receives the pack, attributed to an author who
-   // never agreed to it. Failing here is the only way not to do that quietly.
+  // Export refuses to run without an explicit or configured licence (never falls back to the schema default).
   const packLicense = manifest.license ?? configuredLicense
   if (!packLicense) {
     throw new Error(
@@ -202,39 +174,22 @@ export function exportPack(
   // Privacy scan: filter out problematic engrams
   const allPrivacy = scanPrivacy(engrams)
 
-  // A pack is a SHARED artifact, so exclude EVERY engram scanPrivacy flagged:
-  // not only secrets and private-tagged ones, but also PII (personal paths,
-  // emails, private IPs) and prompt-injection. The one issue that holds
-  // nothing back is `names_people`: an address in an identity field says who
-  // asserted the memory, which is what the field is for.
-  // The full scan is still returned in `privacy`, so the caller sees exactly
-  // which engrams were held back and why.
+  // Exclude all blocking privacy findings (secrets, private, PII, prompt-injection); `names_people` is non-blocking.
   const blockedIds = new Set(allPrivacy.issues.filter(isBlockingPrivacyIssue).map(i => i.engram_id))
   const safeEngrams = engrams.filter(e => !blockedIds.has(e.id))
 
-  // Derive match_terms from engram tags and domains
   const matchTerms = deriveMatchTerms(safeEngrams)
 
-  // Create output directory
   if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true })
 
-  // Write manifest as SKILL.md frontmatter.
-  //
-  // `metadata.provenance` is written BEFORE the integrity hash is computed, so
-  // the declaration is inside the hash even though the records it points at are
-  // not (the §5.5 hash covers the manifest and engrams.yaml only). That is the most
-  // a manifest can offer here: a reader learns the directory should be there
-  // without probing, and learns it from bytes that cannot be altered without
-  // breaking the pack's integrity value. It is still a producer's claim, so
-  // `readPackProvenance` verifies the directory rather than trusting the flag.
+  // `metadata.provenance` is written before hashing so the flag cannot be altered without breaking INTEGRITY (records themselves sit outside the hash).
   const shipsProvenance = manifest.provenance !== false
   const frontmatter = yaml.dump({
     name: manifest.name,
     version: manifest.version,
     description: manifest.description,
     creator: manifest.creator,
-    // Always present: export refuses to run without a chosen licence, so this
-    // can never be the schema default masquerading as a decision.
+    // Always present: export refuses to run without a chosen licence (never the schema default).
     license: packLicense,
     metadata: {
       injection_policy: 'on_match',
@@ -268,11 +223,7 @@ export function exportPack(
     if (cleaned.associations) {
       cleaned.associations = []
     }
-    // The same rule for every other identifier only our store can resolve
-    // (profile §2.2: "No identifiers only our store can resolve"):
-    // `derived_from`, the derivation `chain`, a `provenance.origin` of
-    // `session:<episode>`, `episode_ids` and `sources[].session_id` cannot be
-    // looked up by a recipient and would name our sessions to them.
+    // Strip store-local identifiers (profile §2.2) that cannot be resolved by recipients.
     cleaned.derived_from = null
     cleaned.episode_ids = []
     if (cleaned.sources?.length) {
@@ -280,8 +231,6 @@ export function exportPack(
     }
     if (cleaned.provenance) {
       const { origin, license } = cleaned.provenance
-      // A session origin means nothing outside this store; `direct` is what
-      // an engram with no recorded origin carries.
       cleaned.provenance = {
         origin: typeof origin === 'string' && !origin.startsWith('session:') ? origin : 'direct',
         chain: [],
@@ -289,12 +238,7 @@ export function exportPack(
         ...(license !== undefined ? { license } : {}),
       } as NonNullable<Engram['provenance']>
     }
-    // PLUR's own `structured_data` bookkeeping does not leave either.
-    // `PLUR_BOOKKEEPING_KEYS` is exempt from every sensitivity scan (it carries
-    // host topology legitimately), so it MUST be stripped from the export: it
-    // holds internal hosts, scope names and `_demoted.patterns`. One set decides
-    // both halves; user-set keys (even `_`-prefixed) are scanned and kept.
-    // A session named as the source, or under a key of the user's own, goes too.
+    // Strip PLUR bookkeeping keys and session references from `structured_data`/`source`.
     if (/^\s*session:/i.test(cleaned.source ?? '')) delete cleaned.source
     const userSd = withoutSessions(userStructuredData(cleaned.structured_data))
     if (userSd === undefined) delete (cleaned as { structured_data?: unknown }).structured_data
@@ -330,16 +274,7 @@ export function exportPack(
   const integrity = computePackIntegrity(outputDir)
   fs.writeFileSync(path.join(outputDir, 'INTEGRITY'), `${integrity}\n`)
 
-  // Provenance, written after the integrity hash so the pack record can
-  // carry it.
-  //
-  // The hash covers the manifest and engrams.yaml only, per the standard, so these
-  // files are NOT covered by it. The dependency therefore runs the other way:
-  // the record commits to the pack. Change the pack and the hash inside the
-  // record stops matching.
-  //
-  // Only engrams that survived the privacy scan appear. Provenance must never
-  // become a way to ship something the content path already refused.
+  // Written after INTEGRITY so pack.jsonld commits to the pack hash; only engrams that passed privacy scan appear (never ships refused engrams).
   const provenanceFiles: string[] = []
   if (shipsProvenance) {
     const provDir = path.join(outputDir, 'provenance')
@@ -358,18 +293,9 @@ export function exportPack(
     fs.writeFileSync(path.join(provDir, 'pack.jsonld'), serializeProvenanceRecord(packRecord))
     provenanceFiles.push(path.join('provenance', 'pack.jsonld'))
 
-    // The engrams a recipient of this pack CAN resolve: the ones in it. A
-    // record may name another member (this one revised that one); it may not
-    // name an engram that stays behind.
     const members = new Set(safeEngrams.map(e => e.id))
     for (const [i, engram] of exportEngrams.entries()) {
-      // Portable by default: a record that stands on its own, names no engram
-      // outside the pack, and carries no session identifier.
-      // A member with no licence of its own inherits the pack's, recorded as
-      // inheritance rather than as the engram's own choice: the assembler
-      // granted it, and may not hold rights over every engram in the pack.
-      // Its references are the original's: the record keeps those to members and
-      // counts the ones it leaves out, which the stripped row no longer has.
+      // Portable record: keeps only in-pack references (from pre-strip `safeEngrams`) and inherits `packLicense` when unset.
       const { relations, derived_from, provenance } = safeEngrams[i]!
       const record = buildProvenanceRecord({ ...engram, relations, derived_from, provenance }, [], {
         mode: 'portable',

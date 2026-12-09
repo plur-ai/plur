@@ -40,25 +40,14 @@ export interface ConfigFile {
   kind: 'claude-code' | 'claude-desktop' | 'cursor-hooks' | 'codex-hooks' | 'codex-toml' | 'agy-hooks' | 'claude-user'
 }
 
-/**
- * Locate the local MCP shim installed by `plur init`.
- * Returns the shim path if it exists, null otherwise.
- *
- * The shim at ~/.plur/bin/plur-mcp calls `node <mcp-dist>/index.js` directly,
- * avoiding the npx cache race (ENOTEMPTY) on @plur-ai/mcp version bumps.
- */
+/** Locate the local MCP shim (`~/.plur/bin/plur-mcp[.cmd]`) installed by `plur init`, or null. */
 export function findMcpShim(): string | null {
   const name = platform() === 'win32' ? 'plur-mcp.cmd' : 'plur-mcp'
   const path = join(homedir(), '.plur', 'bin', name)
   return existsSync(path) ? path : null
 }
 
-/**
- * The @plur-ai/mcp js entry `plur init` resolved when it installed the MCP
- * shim, read from `~/.plur/bin/plur-mcp.meta.json`. Null when the metadata is
- * missing or unreadable, or the file it names no longer exists (the package
- * was moved or uninstalled).
- */
+/** Return the `@plur-ai/mcp` JS entrypoint recorded in `plur-mcp.meta.json` if it still exists, else null. */
 export function findMcpJsEntry(): string | null {
   const recorded = recordedMcpJsEntry()
   return recorded && existsSync(recorded) ? recorded : null
@@ -74,43 +63,23 @@ function recordedMcpJsEntry(): string | null {
 }
 
 /**
- * Build the MCP server entry to register for the `plur` server.
- * - Preferred: the local shim ~/.plur/bin/plur-mcp from `plur init` (no npx races).
- * - Windows: `{ command: <node.exe>, args: [<@plur-ai/mcp js entry>] }` when resolvable,
- *   never the `.cmd` shim; else `cmd.exe /c npx ...`.
- * - Fallback elsewhere: npx via a login shell, so GUI-launched clients get the
- *   user's PATH (nvm/brew/volta/asdf).
+ * Build the `plur` MCP server entry: local shim on POSIX, `node.exe` + JS entrypoint on Windows
+ * (never the `.cmd` shim), else pinned `npx` (`cmd.exe /c npx` on Windows, `/bin/sh -lc` on POSIX).
  */
 export function buildMcpServerEntry(opts?: { env?: Record<string, string> }): McpServerEntry {
   if (platform() === 'win32') {
-    // Windows never gets the `.cmd` shim as a command: current Node refuses
-    // to spawn a `.cmd` directly (`spawn EINVAL`, the CVE-2024-27980
-    // hardening), and MCP clients spawn without a shell. The node binary plus
-    // @plur-ai/mcp's js entry (recorded by `plur init` in plur-mcp.meta.json)
-    // is launched directly instead. When that entry cannot be resolved, the
-    // pinned `cmd.exe /c npx` fallback below applies (cmd.exe is a real executable).
+    // Windows never launches the `.cmd` shim directly (Node spawn EINVAL); use node.exe + JS entry.
     const entrypoint = findMcpJsEntry()
     if (entrypoint) {
       return { command: process.execPath, args: [entrypoint], ...(opts?.env ? { env: opts.env } : {}) }
     }
   } else {
-    // Prefer the local shim if `plur init` has installed it.
     const shim = findMcpShim()
     if (shim) {
       return { command: shim, args: [], ...(opts?.env ? { env: opts.env } : {}) }
     }
   }
-  // npx fallback pins THIS CLI's version, never @latest. An @latest entry
-  // makes npx re-resolve on every publish and rewrite the cached native
-  // binaries (better_sqlite3.node) in place, and macOS kills any process that
-  // pages in a rewritten signed binary (SIGKILL "CODESIGNING Invalid Page").
-  // A pinned version's cache is immutable; upgrades happen when `plur init`
-  // rewrites the config to a new pin: every run moves an older-or-equal PLUR
-  // pin to this CLI's version (see plurNpxPin). Same convention as the
-  // hermes/python bridges' _NPX_CLI_VERSION pin.
-  // The constant is compile-time, but it reaches a /bin/sh -lc string, so a
-  // version that is not release-shaped is refused: it can be neither pinned
-  // safely nor replaced by @latest.
+  // Pin this CLI's exact release version, never @latest (avoids npx cache races / rewritten signed binaries).
   const version = /^\d+\.\d+\.\d+([.-][0-9A-Za-z.]+)?$/.test(CLI_VERSION) ? CLI_VERSION : null
   if (version === null) {
     throw new Error(`plur: cannot pin the npx MCP entry to CLI version ${JSON.stringify(CLI_VERSION)} (not a release version)`)
@@ -152,12 +121,7 @@ export function claudeCodeGlobalSettingsPath(): string {
   return join(homedir(), '.claude', 'settings.json')
 }
 
-/**
- * Claude Code's user config, `~/.claude.json` — where Claude Code reads
- * user-scoped MCP servers (`mcpServers`) and local-scoped ones
- * (`projects[<folder>].mcpServers`). It is what `claude mcp add --scope user`
- * writes. Claude Code does NOT read MCP servers from `~/.claude/settings.json`.
- */
+/** Claude Code's user config (`~/.claude.json`), where user- and project-scoped MCP servers live. */
 export function claudeCodeUserConfigPath(): string {
   return join(homedir(), '.claude.json')
 }
@@ -172,24 +136,12 @@ export function cursorProjectHooksConfigPath(cwd: string = process.cwd()): strin
   return join(cwd, '.cursor', 'hooks.json')
 }
 
-/**
- * Locate Codex's home directory. Honours `CODEX_HOME`, which Codex itself
- * reads — without this, `plur init --codex` would write into `~/.codex`
- * while a `CODEX_HOME`-using install looked somewhere else entirely.
- */
+/** Locate Codex's home directory (`CODEX_HOME` or `~/.codex`). */
 export function codexHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.CODEX_HOME || join(homedir(), '.codex')
 }
 
-/**
- * Locate Codex's hooks config.
- *
- * Codex accepts hooks from EITHER this file or a `[hooks]` table in
- * `config.toml`, and warns when both exist for the same layer. We own the
- * JSON file: no TOML dependency, the same nested shape the Claude Code hook
- * builders already emit, and PLUR's hooks stay out of the file the user
- * hand-edits for models and MCP servers.
- */
+/** Locate Codex's `hooks.json` (kept separate from hand-edited `config.toml`). */
 export function codexHooksConfigPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(codexHome(env), 'hooks.json')
 }
@@ -199,11 +151,7 @@ export function codexConfigTomlPath(env: NodeJS.ProcessEnv = process.env): strin
   return join(codexHome(env), 'config.toml')
 }
 
-/**
- * Antigravity CLI's global config directory. Everything agy loads globally
- * lives here: hooks.json, mcp_config.json, skills. (The CLI itself keeps
- * runtime state in ~/.gemini/antigravity-cli/, which we never write.)
- */
+/** Antigravity CLI's global config directory (PLUR never writes to `~/.gemini/antigravity-cli`). */
 export function agyConfigDir(): string {
   return join(homedir(), '.gemini', 'config')
 }
@@ -213,11 +161,7 @@ export function agyHooksConfigPath(): string {
   return join(agyConfigDir(), 'hooks.json')
 }
 
-/**
- * Antigravity's global MCP config. Same `{ mcpServers: { name: {...} } }`
- * shape as Claude Desktop / Cursor, so the existing hasPlurMcp/mergePlurMcp
- * helpers apply unchanged.
- */
+/** Antigravity's global MCP config (`{ mcpServers: { ... } }`). */
 export function agyMcpConfigPath(): string {
   return join(agyConfigDir(), 'mcp_config.json')
 }
@@ -227,25 +171,12 @@ export function cursorRulesPath(cwd: string = process.cwd()): string {
   return join(cwd, '.cursor', 'rules', 'plur-memory.mdc')
 }
 
-/**
- * Locate the DYNAMIC rules file the hook commands rewrite every session.
- * Cursor drops `additional_context` from `sessionStart` and `postToolUse`
- * (a race: the hook runs before the composer handle exists), so recalled
- * content is written into a `.cursor/rules/*.mdc` file instead, which Cursor's
- * rules engine reliably loads as an `alwaysApply: true` rule. Kept SEPARATE
- * from `cursorRulesPath()`'s static, install-time rule so the hooks rewriting
- * this one every session never clobber the human-authored one.
- */
+/** Per-session dynamic Cursor context rule (separate from `cursorRulesPath()` so hooks never clobber static rules). */
 export function cursorContextRulePath(cwd: string = process.cwd()): string {
   return join(cwd, '.cursor', 'rules', 'plur-context.mdc')
 }
 
-/**
- * Locate the separate reminder rule file `hook-cursor-post-tool.ts` rewrites
- * on its periodic nudge. It is its own file (also `alwaysApply: true`) so a
- * reminder never overwrites the recalled engram content
- * `hook-cursor-session-start.ts` writes to `cursorContextRulePath()`.
- */
+/** Separate Cursor reminder rule file so nudges never overwrite recalled memory in `cursorContextRulePath()`. */
 export function cursorReminderRulePath(cwd: string = process.cwd()): string {
   return join(cwd, '.cursor', 'rules', 'plur-reminder.mdc')
 }
@@ -287,15 +218,7 @@ export function knownConfigFiles(cwd: string = process.cwd()): ConfigFile[] {
   ]
 }
 
-/**
- * Read a JSON config file. Returns {} if missing or unparseable.
- *
- * For READ-ONLY consumers (doctor's checks) this coercion is the right
- * degradation. Any caller that intends to WRITE the config back must use
- * readConfigForWrite instead: writing through this function's {} turns "one
- * trailing comma" into "every other MCP server the user had registered is
- * silently destroyed".
- */
+/** Read a JSON config file for read-only consumers (returns `{}` if missing or unparseable). */
 export function readConfig(path: string): Record<string, unknown> {
   if (!existsSync(path)) return {}
   try {
@@ -311,14 +234,7 @@ export interface ConfigReadResult {
   ok: boolean
 }
 
-/**
- * Read a JSON config file that the caller intends to modify and write back.
- * A missing file is a fresh install (`ok: true`, empty config); a file that
- * exists but fails to parse — or parses to something other than an object —
- * is the user's damaged-but-recoverable data, and the only safe move is to
- * refuse the leg and tell them (`ok: false`). The hooks.json legs apply the
- * same refusal.
- */
+/** Read a JSON config before modifying: missing → `ok: true`; existing non-object or invalid JSON is refused (`ok: false`), never overwritten. */
 export function readConfigForWrite(path: string): ConfigReadResult {
   if (!existsSync(path)) return { config: {}, ok: true }
   try {
@@ -387,31 +303,12 @@ export function mergePlurMcp(config: Record<string, unknown>, opts?: { env?: Rec
   return true
 }
 
-/**
- * Heal an EXISTING plur entry that init itself wrote: only when it is recognizably
- * ours (an npx invocation of @plur-ai/mcp at `@latest`, untagged, or pinned to a
- * version older than or equal to this CLI — a newer pin and custom commands are
- * never touched) and differs from what we would write today (the shim, or this
- * CLI's pin). Re-pinning older pins is what makes a global upgrade reach every
- * tool config on the next `plur init`, the rule the Codex writer applies
- * (codexLaunchKind). On Windows also heals the `plur-mcp.cmd` entry and a
- * node-form entry whose node binary or js entry is gone or changed.
- * The existing env is kept when the caller supplies none.
- * Returns true when the entry was rewritten (caller persists the config).
- */
+/** Upgrade or heal an existing PLUR-owned MCP entry (custom commands and newer pins are never touched). */
 export function upgradePlurMcpEntry(config: Record<string, unknown>, opts?: { env?: Record<string, string> }): boolean {
   return healPlurMcpEntry(config, opts) !== null
 }
 
-/**
- * `upgradePlurMcpEntry`, returning init's status line for what was healed, or null:
- *   - `upgraded stale npx entry` — the @latest/bare npx entry;
- *   - `updated the npx pin <old> → <new>` / `replaced the pinned npx entry (<old>)
- *     with the installed MCP server` — an older PLUR pin;
- *   - `healed the old plur-mcp.cmd entry …` — Windows;
- *   - `repaired the node.exe entry …` — Windows, node binary or js entry gone/changed.
- * Windows lines also name what was written (node.exe launcher or pinned npx fallback).
- */
+/** Heal a PLUR-owned MCP entry (stale npx pin, Windows `.cmd` shim, or stale node.exe path), returning a status message or null. */
 export function healPlurMcpEntry(config: Record<string, unknown>, opts?: { env?: Record<string, string> }): string | null {
   const servers = (config.mcpServers ?? {}) as Record<string, McpServerEntry | undefined>
   const existing = servers.plur
@@ -427,16 +324,11 @@ export function healPlurMcpEntry(config: Record<string, unknown>, opts?: { env?:
   const recommended = buildMcpServerEntry(effectiveOpts)
   if (recommended.command === existing.command &&
       JSON.stringify(recommended.args) === JSON.stringify(existing.args ?? [])) return null
-  // Field-level MERGE, not object replacement: a user entry can carry keys we
-  // never modeled (type, cwd, timeout, disabled, envFile) that replacement
-  // would destroy. Only the launch triple changes hands.
+  // Field-level merge: update only launch fields and merge env so user-set keys are never lost.
   servers.plur = {
     ...existing,
     command: recommended.command,
     args: recommended.args,
-    // env is MERGED too: a caller-supplied env (the Cursor leg passes
-    // PLUR_TOOL_PROFILE) sets its keys, but the user's other keys —
-    // PLUR_PATH above all — are theirs.
     ...(recommended.env ? { env: { ...(existing.env ?? {}), ...recommended.env } } : {}),
   }
   config.mcpServers = servers as Record<string, unknown>
@@ -454,23 +346,12 @@ export function healPlurMcpEntry(config: Record<string, unknown>, opts?: { env?:
   return `repaired the node.exe entry (the node binary or @plur-ai/mcp path it named was stale); now ${now}`
 }
 
-/**
- * Is this PLUR's Windows `.cmd` MCP shim entry
- * (`~/.plur/bin/plur-mcp.cmd`, no args)? Current Node cannot spawn it
- * (`spawn EINVAL`), so re-running init heals it to the node.exe form.
- * Matches only our own shim path, in either slash style; any other command is
- * the user's and is never touched.
- */
+/** True only for PLUR's own Windows `~/.plur/bin/plur-mcp.cmd` entry (custom commands are never touched). */
 export function isOwnWin32CmdShimEntry(entry: McpServerEntry): boolean {
   return isOwnWin32CmdShimCommand(entry.command ?? '') && (entry.args ?? []).length === 0
 }
 
-/**
- * Is this command PLUR's old Windows `plur-mcp.cmd` shim? The detection half
- * of `isOwnWin32CmdShimEntry`, without the "nothing else in the entry" rule
- * that only the automatic heal needs: whatever else the entry carries, that
- * command cannot start (`spawn EINVAL`), so `plur doctor` flags it.
- */
+/** True when `command` targets PLUR's old Windows `plur-mcp.cmd` shim (used by `plur doctor`). */
 export function isOwnWin32CmdShimCommand(command: string): boolean {
   if (platform() !== 'win32') return false
   return command.replace(/\\/g, '/').replace(/"/g, '').toLowerCase().endsWith('/.plur/bin/plur-mcp.cmd')
@@ -482,15 +363,7 @@ export function sameWin32Path(a: string, b: string): boolean {
   return norm(a) === norm(b)
 }
 
-/**
- * Is this the Windows node-form MCP entry `plur init` writes:
- * `{ command: <node.exe>, args: [<@plur-ai/mcp js entry>] }`? Scoped as
- * tightly as isOwnWin32CmdShimEntry: the command must be a `node`/`node.exe`
- * binary and the single argument must be the js entry npm installs
- * ({@link MCP_JS_ENTRY}), or the exact entry plur-mcp.meta.json recorded (the workspace
- * layout). Anything else — extra args, another script, another launcher — is
- * the user's own entry and is never rewritten.
- */
+/** True only for PLUR's Windows `{ command: node, args: [<mcp js entry>] }` entry (user entries are never rewritten). */
 export function isOwnWin32NodeEntry(entry: McpServerEntry): boolean {
   if (platform() !== 'win32') return false
   const args = entry.args ?? []
@@ -503,39 +376,19 @@ export function isOwnWin32NodeEntry(entry: McpServerEntry): boolean {
   return recorded !== null && sameWin32Path(recorded, args[0])
 }
 
-/**
- * The paths a PLUR node-form entry names that no longer exist. The node
- * binary is version-specific (`process.execPath`), so a Node upgrade or a
- * version-manager switch removes it, and the @plur-ai/mcp entry goes with
- * an uninstall or a move. Empty for a healthy entry and for any entry that is
- * not PLUR's own node form.
- */
+/** Return missing binary/script paths in a PLUR Windows node-form entry (empty if healthy or not ours). */
 export function missingNodeEntryPaths(entry: McpServerEntry): string[] {
   if (!isOwnWin32NodeEntry(entry)) return []
-  // A bare `node` / `node.exe` is resolved through PATH at spawn time, so
-  // existsSync on it says nothing about whether it runs.
   const paths = isPathResolvedCommand(entry.command) ? [entry.args[0]] : [entry.command, entry.args[0]]
   return paths.filter((p) => !existsSync(p))
 }
 
-/**
- * A command with no path separator (`node`, `node.exe`) is looked up through
- * PATH when it is spawned. PLUR itself always writes an absolute node path
- * (`process.execPath`), so an entry naming a bare `node` was written by the
- * user: it keeps working across Node upgrades, and init must never pin it to
- * a version-specific path or replace it with the npx fallback.
- */
+/** True for bare PATH-resolved commands (`node`, `node.exe`); user-written, so init never pins or replaces them. */
 export function isPathResolvedCommand(command: string): boolean {
   return !/[\\/]/.test(command)
 }
 
-/**
- * Does PLUR's own node-form entry need rewriting? Yes when the node binary or
- * the js entry it names is gone, or when the js entry differs from the one
- * `plur init` resolved this run (plur-mcp.meta.json). A working entry is left
- * alone when nothing resolves now. A PATH-resolved `node` is the user's own
- * choice and is never rewritten.
- */
+/** True when PLUR's Windows node-form entry has missing or changed paths (working or PATH-resolved entries are never rewritten). */
 function nodeEntryNeedsHealing(entry: McpServerEntry): boolean {
   if (isPathResolvedCommand(entry.command)) return false
   if (missingNodeEntryPaths(entry).length > 0) return true

@@ -17,60 +17,31 @@ import { normalizeEndpointUrl } from './store/remote-store.js'
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Consecutive network-class failures (timeout/unreachable/5xx/bad body)
- *  before the circuit breaker opens for {@link BREAKER_COOLDOWN_MS}. */
+/** Consecutive network-class failures before the circuit breaker opens for {@link BREAKER_COOLDOWN_MS}. */
 export const BREAKER_FAILURE_THRESHOLD = 3
 export const BREAKER_COOLDOWN_MS = 5 * 60 * 1000
 
-/**
- * How long an open breaker waits before it lets ONE trial read through, so a
- * host that recovers soon after the breaker opens is not parked for the full
- * {@link BREAKER_COOLDOWN_MS}. One trial per cooldown, claimed
- * under the health-file lock so concurrent processes do not all dial at once. A
- * success closes the breaker; a network failure re-opens it for a full cooldown.
- */
+/** Delay before an open breaker allows one half-open trial read (claimed under lock). */
 export const BREAKER_HALF_OPEN_AFTER_MS = 60 * 1000
 
-/**
- * How many `client_slow` results in a row a host is given before further ones
- * count as host timeouts. A `client_slow` result is not the
- * host's fault on its own; but a process whose loop is blocked on EVERY call
- * would otherwise never open the breaker against a server that is really
- * dead, and would pay the full hard cap on each call. After this many in a
- * row the host has had its chances: the next one is evidence about it too.
- * Any answer from the host resets the run.
- */
+/** Consecutive `client_slow` timeouts before further ones count against the breaker (so a busy client does not never trip; reset on any reply). */
 export const CLIENT_SLOW_STREAK_LIMIT = 3
 
-/** How long a 404 parks a host on `unsupported` — bounded, NOT process
- *  lifetime: a long-lived MCP server must not park a healthy host on the
- *  legacy path after one LB hiccup until restart. */
+/** Bounded 404 TTL; long-lived processes must not park a healthy host on `unsupported` indefinitely. */
 export const UNSUPPORTED_TTL_MS = 10 * 60 * 1000
 
 /** 429 cooldown when the server sends no usable Retry-After. */
 export const RATE_LIMIT_DEFAULT_COOLDOWN_MS = 30 * 1000
-/** Upper bound on an honored Retry-After — a hostile/buggy header must not
- *  park a host for a day. */
+/** Cap on honored Retry-After (1h); a header must not park a host longer. */
 export const RATE_LIMIT_MAX_COOLDOWN_MS = 60 * 60 * 1000
 
-/** Hook-header suppression window: after printing (host, state), the same
- *  pair prints again at most once per this window (default 4h). */
+/** Same (host, state) prints in a hook header at most once per 4h window. */
 export const HOOK_HEADER_REPEAT_MS = 4 * 60 * 60 * 1000
 
-/**
- * How long a recorded per-host outcome may still be shown as CURRENT. A recall
- * that dials nothing leaves the old entry in place, so without this an early
- * failure would be reported for the life of the process. Aligned with
- * {@link BREAKER_COOLDOWN_MS}.
- */
+/** Max age for showing a recorded per-host outcome as current. */
 export const REMOTE_STATUS_TTL_MS = BREAKER_COOLDOWN_MS
 
-/**
- * States a successful non-recall interaction (e.g. the `/me` probe) genuinely
- * contradicts and may therefore clear: network-class only. `unsupported`,
- * `rate_limited` and authorization states must not be masked by a probe on a
- * different route — a silent failure is worse than a false alarm.
- */
+/** Network-class states cleared by a successful `/me` probe; `unsupported`, `rate_limited`, and auth states must not be cleared. */
 export const PROBE_CLEARABLE_STATES: ReadonlySet<RemoteHostState> =
   new Set<RemoteHostState>(['timeout', 'unreachable', 'skipped_cooldown', 'client_slow'])
 
@@ -110,12 +81,7 @@ export interface RemoteStoreStatusEntry {
   age_ms?: number
 }
 
-/**
- * Per-CREDENTIAL state. Recall dials per
- * (url, token), and two tokens on one url are two credentials with
- * independent validity and — the server limits per principal — independent
- * rate budgets. Keyed by {@link tokenHealthKey}, never by the token itself.
- */
+/** Per-credential health state keyed by {@link tokenHealthKey}, never by the raw token. */
 export interface TokenHealth {
   /** Consecutive 403s for THIS token — 2 required before `forbidden`. */
   forbidden_count?: number
@@ -124,16 +90,11 @@ export interface TokenHealth {
 }
 
 export interface HostHealth {
-  /** Consecutive network-class failures (timeout/unreachable/5xx/bad body).
-   *  Reachability is a fact about the HOST, shared by every token. */
+  /** Consecutive network-class failures (shared across tokens on the host). */
   failures?: number
-  /** Breaker open until (epoch ms) — `skipped_cooldown` while in force, for
-   *  every token. Set by the network breaker only; a 429 cools down the token
-   *  that earned it (`tokens[k].rate_limited_until`). An older file may still
-   *  carry a 429 cooldown here; it is honored until it expires. */
+  /** Breaker open-until epoch ms (or legacy host-wide 429 cooldown). */
   cooldown_until?: number
-  /** When the breaker cooldown opened (epoch ms), for the trial read. When
-   *  absent it is derived as `cooldown_until − cooldown`. */
+  /** Epoch ms when the breaker cooldown opened. */
   cooldown_opened_at?: number
   /** When this cooldown's one trial read was claimed (epoch ms). */
   half_open_trial_at?: number
@@ -141,9 +102,7 @@ export interface HostHealth {
   unsupported_until?: number
   /** Consecutive `client_slow` results; reset by any answer. */
   client_slow_streak?: number
-  /** Legacy host-wide 403 streak, from before the per-token split. Ignored
-   *  and dropped on the next dial: a streak built from several tokens'
-   *  403s is not evidence that any one of them was revoked. */
+  /** Legacy host-wide 403 streak; dropped on next dial. */
   forbidden_count?: number
   /** Per-credential state, keyed by {@link tokenHealthKey}. */
   tokens?: Record<string, TokenHealth>
@@ -163,12 +122,7 @@ export interface RemoteHealthFile {
 // File persistence & lock
 // ---------------------------------------------------------------------------
 
-/**
- * The key a token's state is persisted under in remote-health.json: a
- * truncated SHA-256, so the file never holds a credential. 64 bits is ample to
- * keep a handful of tokens per host apart; a collision would only merge two
- * tokens' advisory state.
- */
+/** Truncated SHA-256 (16 hex chars) so remote-health.json never holds raw credentials. */
 export function tokenHealthKey(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex').slice(0, 16)
 }
@@ -188,35 +142,20 @@ export function readRemoteHealth(path: string): RemoteHealthFile {
   return { version: 1, hosts: {} }
 }
 
-/**
- * Atomic write: two concurrent one-shot hook processes must never
- * interleave partial writes.
- * Atomicity alone is not enough against LOST UPDATES — callers that mutate
- * state they read earlier must go through {@link persistHostChanges} or
- * {@link withRemoteHealthLock}, which re-read under the file lock.
- */
+/** Atomic best-effort write (never breaks recall on error; use `persistHostChanges` for safe merges). */
 export function writeRemoteHealth(path: string, file: RemoteHealthFile): boolean {
   try {
     atomicWrite(path, JSON.stringify(file), { durable: false })
     return true
   } catch {
-    // health persistence is best-effort — never break recall
     return false
   }
 }
 
-/** Lock options for remote-health.json — the critical section is a
- *  read+merge+rename of a small JSON file (milliseconds), and withLock's
- *  retry delay is a synchronous busy-wait, so keep the worst-case wait small
- *  (25+50+100 = 175 ms) rather than the 3.1 s engrams.yaml default. */
+/** Short retry budget (175ms max) since `withLock` busy-waits synchronously. */
 const HEALTH_LOCK_OPTS = { maxRetries: 3, baseDelay: 25 }
 
-/**
- * Run `fn` holding the remote-health.json file lock (the same
- * `withLock` used for engrams.yaml/config.yaml persistence). Health state is
- * ADVISORY — if the lock cannot be acquired, `fallback` runs unlocked rather
- * than failing recall or dropping a degradation header.
- */
+/** Run `fn` under the health-file lock; if the lock cannot be acquired, run `fallback` unlocked. */
 export function withRemoteHealthLock<T>(statePath: string, fn: () => T, fallback: () => T): T {
   try {
     makeStoreDir(dirname(statePath))
@@ -272,13 +211,7 @@ function applyFieldChanges(
   return changed
 }
 
-/**
- * Persist only the fields this call CHANGED about each host, against the
- * current file under the lock; counters apply as deltas. Writing whole entries
- * would erase concurrent updates (trial claims, cooldown clears, another
- * token's 429). Never write `printed_state`/`printed_at`: a recall does not own
- * them, and clobbering a claim double-prints.
- */
+/** Merge only fields changed by this call under lock (counters as deltas; never overwrites `printed_*`). */
 export function persistHostChanges(
   statePath: string,
   changes: Array<{ key: string; before: HostHealth; after: HostHealth; forced?: ReadonlySet<string> }>,
@@ -289,10 +222,7 @@ export function persistHostChanges(
     let dirty = false
     for (const { key, before, after, forced } of changes) {
       const cur: HostHealth = { ...(current.hosts[key] ?? {}) }
-      // A success this call saw is older than what the file now says about the host (another process recorded failures or
-      // opened the breaker after it — e.g. while a slower host of this same
-      // call was still pending). The newer record wins: this call's host-level
-      // fields are not written; per-token state still is.
+      // Ignore stale host-level 'ok' if a newer record already landed (per-token state still merges).
       const staleSuccess = after.last_state === 'ok'
         && typeof cur.updated_at === 'number' && typeof after.updated_at === 'number'
         && cur.updated_at > after.updated_at
@@ -319,17 +249,10 @@ export function persistHostChanges(
     }
     if (dirty) writeRemoteHealth(statePath, current)
   }
-  // Unlocked fallback is the same field-level read-apply-write — still far
-  // narrower than a whole-entry overwrite when the lock is unavailable.
   withRemoteHealthLock(statePath, readApplyWrite, readApplyWrite)
 }
 
-/**
- * Is the host-wide cooldown an older file's 429 rather than the network breaker?
- * The breaker always records `cooldown_opened_at`; an older file's 429 never did.
- * `last_state` alone cannot tell them apart: another token's 429 answered after
- * the breaker opened also leaves `rate_limited` there.
- */
+/** True only for legacy host-wide 429 cooldowns (breaker always sets `cooldown_opened_at`, legacy 429 never did). */
 export function isLegacyRateLimitCooldown(h: HostHealth): boolean {
   return h.last_state === 'rate_limited' && h.cooldown_opened_at === undefined
 }
@@ -339,13 +262,7 @@ export function cooldownOpenedAt(h: HostHealth): number {
   return h.cooldown_opened_at ?? ((h.cooldown_until ?? 0) - BREAKER_COOLDOWN_MS)
 }
 
-/**
- * Claim this cooldown's single trial read under the health-file lock
- * (re-reading inside it), so only one process dials.
- * - `trial`: claimed; dial it.
- * - `free`: cooldown already ended — dial normally; `current` resyncs the snapshot.
- * - `denied`: not due, already claimed, or the lock/persist failed (fails closed).
- */
+/** Claim this cooldown's single half-open trial under lock (`trial`, `free`, or `denied`; fails closed if lock fails). */
 export function claimHalfOpenTrial(
   statePath: string, key: string, now: number,
 ): { result: 'trial' | 'free' | 'denied'; current?: HostHealth } {
@@ -353,7 +270,6 @@ export function claimHalfOpenTrial(
     const cur = readRemoteHealth(statePath)
     const ch: HostHealth = cur.hosts[key] ?? {}
     if (!((ch.cooldown_until ?? 0) > now)) return { result: 'free', current: { ...ch } }
-    // A legacy host-wide 429 is honoured to its end (see remoteRecall).
     if (isLegacyRateLimitCooldown(ch)) return { result: 'denied' }
     const openedAt = cooldownOpenedAt(ch)
     if (now - openedAt < BREAKER_HALF_OPEN_AFTER_MS) return { result: 'denied' }
@@ -365,28 +281,17 @@ export function claimHalfOpenTrial(
   return withRemoteHealthLock(statePath, claim, () => ({ result: 'denied' }))
 }
 
-/**
- * Is this host's breaker open right now?
- *
- * Shared by the recall leg and the WRITE leg, so `flushOutbox()` does not
- * spend a full-timeout attempt per queued engram on a host the read leg
- * already knows is down: one host, one opinion about whether it is reachable.
- */
+/** Check whether a host breaker (or token 429 cooldown when `token` is passed) is currently active. */
 export function isHostInCooldown(
   url: string,
   now: number = Date.now(),
   statePath: string = remoteHealthPath(),
-  /** The credential the caller will dial with. Without it only the host-wide
-   *  breaker is consulted; with it, that token's own 429 cooldown too (a 429
-   *  is per principal). */
   token?: string,
 ): { inCooldown: boolean; until?: number; reason?: 'breaker' | 'rate_limit' } {
   try {
     const health = readRemoteHealth(statePath)
     const h = health.hosts[normalizeEndpointUrl(url)]
     if (h?.cooldown_until && h.cooldown_until > now) {
-      // Host-wide `cooldown_until` is the network breaker; only an older file
-      // carries a 429 here (see isLegacyRateLimitCooldown). The skip decision is the same either way.
       return {
         inCooldown: true,
         until: h.cooldown_until,
@@ -399,20 +304,12 @@ export function isHostInCooldown(
     }
     return { inCooldown: false }
   } catch {
-    // Health state is an optimisation. If it cannot be read, do NOT block the
-    // write — a corrupt cache file must not become an outage.
+    // Unreadable health state must not block writes.
     return { inCooldown: false }
   }
 }
 
-/**
- * Record a WRITE-leg failure into the same per-host state the recall leg uses,
- * so a host that only ever fails on writes still opens its breaker.
- *
- * Mirrors the recall leg's accounting: count consecutive network-class
- * failures, open for {@link BREAKER_COOLDOWN_MS} at
- * {@link BREAKER_FAILURE_THRESHOLD}. A success clears the counter.
- */
+/** Record a write-leg outcome into the shared host breaker (opens even if a host only ever fails writes; success clears). */
 export function recordWriteOutcome(
   url: string,
   ok: boolean,
@@ -421,19 +318,14 @@ export function recordWriteOutcome(
 ): void {
   try {
     const key = normalizeEndpointUrl(url)
-    // Read-modify-write of the CURRENT entry under the lock: the change is
-    // made against what the file says now, never against an earlier snapshot.
+    // Apply under lock against current file state, never an earlier snapshot.
     const update = (): void => {
       const health = readRemoteHealth(statePath)
       const h: HostHealth = { ...(health.hosts[key] ?? {}) }
       if (ok) {
         h.failures = 0
-        // The host answered: a run of client_slow results is over.
         h.client_slow_streak = 0
-        // A save proves the host reachable, which ends a network cooldown
-        // (timeout / unreachable). A host-wide 429 cooldown is the server's
-        // own instruction to back off, not a reachability guess: a save does
-        // not end it.
+        // A write proves reachability, clearing network cooldowns but not a server-instructed legacy 429 cooldown.
         const rateLimited = isLegacyRateLimitCooldown(h) && (h.cooldown_until ?? 0) > now
         if (!rateLimited) {
           delete h.cooldown_until
@@ -456,6 +348,6 @@ export function recordWriteOutcome(
     }
     withRemoteHealthLock(statePath, update, update)
   } catch {
-    // Same reasoning as above: never let health bookkeeping fail a write.
+    // Never let health bookkeeping fail a write.
   }
 }

@@ -19,50 +19,14 @@ export {
   _setDeltaCompactBytes, _setFoldCostMsPerMb, _thresholdFoldCount,
 }
 
-/**
- * Embedding-based semantic search for engrams, via @huggingface/transformers (ONNX) through
- * the embedder factory (embedders/index.ts). Default BGE-small-en-v1.5 (384d);
- * PLUR_EMBEDDER=embedding-gemma, or opt-in `openai-3-large` (needs OPENAI_API_KEY).
- * Embeddings are cached per engram by content hash; the cache is stamped with embedder
- * name + dim and rebuilt on mismatch.
- */
-
-/**
- * Dimension of the DEFAULT embedder (bge-small → 384). Kept for backward
- * compatibility.
- *
- * NOTE: the embedder is pluggable via PLUR_EMBEDDER, so the dimension of
- * vectors this install actually produces is NOT fixed at this value —
- * bge-base / embedding-gemma are 768, openai-3-large is 3072. Any backend that
- * persists vectors MUST size its column to the **active** embedder's dim,
- * obtained from `activeEmbedderDim()` — NOT this constant. `EMBED_DIM` remains
- * only as the documented default; `activeEmbedderDim()` is the source of truth.
- */
+/** Default embedder dimension (bge-small = 384). Backends should query `activeEmbedderDim()`. */
 export const EMBED_DIM = 384
 
-// Lazy-loaded pipeline — only initialized when first needed
 let embedPipeline: any = null
 let lastLoadError: string | null = null
-// Allow callers to reset the cached failure state (e.g. after fixing model
-// download). Setting transformersUnavailable=true here is a soft signal —
-// getEmbedder() retries on every call until success.
 let transformersUnavailable = false
 
-// Opt-out: when true, getEmbedder() short-circuits to null without attempting
-// a model load. Configurable via PLUR_DISABLE_EMBEDDINGS env var (read at
-// import time) or PlurConfigSchema.embeddings.enabled=false (wired by Plur
-// constructor via setEmbeddingsEnabled). Default: enabled.
-
-/**
- * Parse the PLUR_DISABLE_EMBEDDINGS env var. Returns a human-readable
- * disabled-reason when the variable indicates opt-out, or null when
- * embeddings should remain enabled. Exported for unit testing — the
- * module-level capture happens once at import time and cannot be retested
- * from within the same process.
- *
- * Accepts truthy spellings: "1", "true", "yes" (case-insensitive). Any
- * other value (including unset, "0", "false", "") leaves embeddings enabled.
- */
+/** Parse `PLUR_DISABLE_EMBEDDINGS` (`1`/`true`/`yes` disable); exported for tests since import-time capture cannot be retested. */
 export function readDisabledFromEnv(env: Record<string, string | undefined>): string | null {
   const raw = env.PLUR_DISABLE_EMBEDDINGS
   if (!raw) return null
@@ -106,13 +70,7 @@ export function semanticSearchProblem(root?: string): string | null {
 
 let noticeSession: string | null = null
 
-/**
- * The line that tells the user semantic search is off because the embedding
- * library no longer comes with PLUR's packages: for the first session on this
- * machine that asks, and again in that session while this process lives, since
- * a host may rebuild its prompt several times before it answers. Null for
- * every other session, so one conversation per machine carries it.
- */
+/** One-per-machine notice when the semantic search library is missing; repeats within that claiming session. */
 export function semanticSearchNotice(sessionId: string): string | null {
   try {
     if (!sessionId || (noticeSession !== null && noticeSession !== sessionId) || !semanticSearchProblem()) return null
@@ -123,20 +81,11 @@ export function semanticSearchNotice(sessionId: string): string | null {
   } catch { return null }
 }
 
-/**
- * Toggle embeddings on/off at runtime.
- *
- * Called by the Plur constructor when config.embeddings.enabled is false, and
- * available to host code that needs to flip state for tests or runtime
- * overrides. The PLUR_DISABLE_EMBEDDINGS env var takes precedence at import
- * time; calling setEmbeddingsEnabled(true) after that env var is set will
- * still re-enable.
- */
+/** Toggle embeddings on/off at runtime (overrides import-time `PLUR_DISABLE_EMBEDDINGS`). */
 export function setEmbeddingsEnabled(enabled: boolean, reason?: string): void {
   embeddingsDisabled = !enabled
   disabledReason = enabled ? null : (reason ?? 'embeddings disabled by config')
   if (!enabled) {
-    // Drop any loaded pipeline so the model can be unloaded by the GC.
     embedPipeline = null
   }
 }
@@ -148,12 +97,7 @@ export function resetEmbedder(): void {
   embedPipeline = null
 }
 
-/**
- * Test-only: install a stub adapter as the active embedder so tests can
- * exercise the embed()/activeEmbedderDim() contracts without a
- * model load. Mirrors rerankers' `_setCachedReranker`. Production code
- * never calls this; pair with `resetEmbedder()` in afterEach.
- */
+/** Test-only: install a stub embedder adapter (production code never calls this; pair with `resetEmbedder()`). */
 export function _setCachedEmbedder(adapter: {
   name: string
   dim: number
@@ -170,12 +114,7 @@ export function _setCachedEmbedder(adapter: {
 async function getEmbedder() {
   if (embeddingsDisabled) return null
   if (embedPipeline) return embedPipeline
-  // Soft retry: even if a previous load failed, try again on every call.
-  // Loads are cheap once the model is cached; failures are rare and
-  // transient (network, sandbox restrictions on first download).
   try {
-    // Route through the embedder factory so PLUR_EMBEDDER controls which
-    // model is loaded. Default is bge-small when the env var is unset.
     const { getEmbedder: getAdapter, resolveEmbedderName } = await import('./embedders/index.js')
     const adapter = getAdapter(resolveEmbedderName())
     embedPipeline = adapter
@@ -189,14 +128,7 @@ async function getEmbedder() {
   }
 }
 
-/**
- * Can the semantic leg answer now?
- * - `ready`: loaded in this process.
- * - `cached`: on disk; loading is part of the recall, bounded by its deadline.
- * - `missing`: a recall never downloads it (keyword only; `plur doctor` downloads). An opted-in
- *   long-lived process ({@link allowBackgroundModelLoad}) loads once in the background.
- * - `unknown`: embeddings off or the embedder cannot say.
- */
+/** Check semantic leg availability (`ready`, `cached`, `missing`, `unknown`); a recall never downloads a missing model. */
 export async function semanticModelState(): Promise<'ready' | 'cached' | 'missing' | 'unknown'> {
   const embedder = await getEmbedder()
   if (!embedder) return 'unknown'
@@ -208,21 +140,13 @@ export async function semanticModelState(): Promise<'ready' | 'cached' | 'missin
   return 'missing'
 }
 
-/** Are the model's files on disk where a load would read them? Null when the
- *  embedder cannot say. The adapter checks weights, tokenizer, config and any
- *  external-data chunks, per file, in the cache it would use and under
- *  `localModelPath`. */
+/** True if the model files exist on disk, or null if the adapter cannot report. */
 async function modelPresent(embedder: { modelPresent?: () => Promise<boolean | null> }): Promise<boolean | null> {
   if (typeof embedder.modelPresent !== 'function') return null
   try { return await embedder.modelPresent() } catch { return null }
 }
 
-/**
- * The one download policy, for every path that loads the model: recall, injection, and the learn-time near-duplicate check and
- * auto-indexing. With downloads off (HF_HUB_OFFLINE, TRANSFORMERS_OFFLINE,
- * PLUR_MODEL_DOWNLOAD=off, allowRemoteModels=false) a model that is not on
- * disk is not loaded at all, so nothing is fetched.
- */
+/** Permit loading if already loaded, cached on disk, or downloads are enabled. */
 async function loadAllowed(embedder: { isLoaded?: () => boolean; modelPresent?: () => Promise<boolean | null> }): Promise<boolean> {
   if (typeof embedder.isLoaded === 'function' && embedder.isLoaded()) return true
   const present = await modelPresent(embedder)
@@ -234,12 +158,7 @@ let backgroundModelLoadAllowed_ = false
 let backgroundModelLoadStarted = false
 let backgroundModelLoadCount = 0
 
-/**
- * Let THIS process load (and, if needed, download) the model in the background
- * when a recall finds it missing. For long-lived processes only — the MCP
- * server, the opencode plugin. A short-lived CLI or hook process never calls
- * this, so it never downloads: it would be killed mid-download at exit.
- */
+/** Opt long-lived processes (MCP, opencode) into background model downloads; short-lived CLI/hooks never call this. */
 export function allowBackgroundModelLoad(allowed = true): void {
   backgroundModelLoadAllowed_ = allowed
 }
@@ -282,9 +201,7 @@ async function maybeStartBackgroundModelLoad(embedder: { embed: (t: string) => P
   void embedder.embed('warm up').catch(() => { /* reported by embedderStatus(); not retried */ })
 }
 
-/** Generate embedding for a text string. Returns the active embedder's native dim, or null if unavailable.
- *  Pass role='query' when embedding search terms; omit or pass 'passage' for stored engram text.
- *  Adapters that support asymmetric prefixes (EmbeddingGemma) use this to pick the correct space. */
+/** Embed text with the active adapter (`role: 'query'` for search terms, default `'passage'`), or null if unavailable. */
 export async function embed(text: string, role?: EmbedRole): Promise<Float32Array | null> {
   const embedder = await getEmbedder()
   if (!embedder) return null
@@ -292,8 +209,6 @@ export async function embed(text: string, role?: EmbedRole): Promise<Float32Arra
     lastLoadError = 'the embedding model is not on disk and downloads are off — run `plur doctor` with network access to download it'
     return null
   }
-  // An EmbedderAdapter has an .embed method; older test stubs store the raw
-  // transformers pipeline. Branch on shape so both work.
   if (typeof embedder.embed === 'function') {
     let vector: Float32Array | null
     try {
@@ -304,10 +219,7 @@ export async function embed(text: string, role?: EmbedRole): Promise<Float32Arra
       embedPipeline = null
       return null
     }
-    // Dimension-drift check: the adapter declares its dim; if the live model
-    // produces a different length, persisted vectors would silently corrupt.
-    // Throw OUTSIDE the catch so it surfaces — degrading this to null would
-    // hide the drift.
+    // Throw outside catch if adapter's declared dim disagrees with produced vector length.
     if (vector && typeof embedder.dim === 'number' && vector.length !== embedder.dim) {
       throw new Error(
         `Embedding dimension mismatch: embedder "${embedder.name}" declares ${embedder.dim} dims ` +
@@ -321,29 +233,17 @@ export async function embed(text: string, role?: EmbedRole): Promise<Float32Arra
   return new Float32Array(result.data)
 }
 
-/**
- * Get the active embedder's name+dim for cache stamping. Returns null when
- * embeddings are disabled or the embedder failed to load — callers should
- * skip cache writes in that case.
- */
+/** Active embedder name+dim for cache stamping, or null if disabled/unavailable. */
 async function getActiveEmbedderMeta(): Promise<{ name: string; dim: number } | null> {
   const embedder = await getEmbedder()
   if (!embedder) return null
   if (typeof embedder.name === 'string' && typeof embedder.dim === 'number') {
     return { name: embedder.name, dim: embedder.dim }
   }
-  // Raw transformers pipeline shape (only seen in older test stubs). Fall back to a sentinel that won't match any real
-  // adapter, so the cache invalidates conservatively.
   return { name: 'legacy-pipeline', dim: 0 }
 }
 
-/**
- * The dimension of vectors the ACTIVE embedder produces (per PLUR_EMBEDDER).
- * This — not the `EMBED_DIM` default constant — is the value an external store
- * must size its vector column to, so it never drifts from what core writes.
- * Returns null when embeddings are disabled or the embedder failed to
- * load (no vectors will be produced, so there is nothing to size to).
- */
+/** Active embedder vector dimension (external stores size vector columns to this, never `EMBED_DIM`), or null. */
 export async function activeEmbedderDim(): Promise<number | null> {
   const meta = await getActiveEmbedderMeta()
   return meta && meta.dim > 0 ? meta.dim : null
@@ -439,12 +339,7 @@ async function resolveEngramVectors(
   return { items, missing, added, aborted, embedder: activeMeta }
 }
 
-/**
- * Embed every engram the cache does not hold yet, saving as it goes. Run in the background, once, by a long-lived process that
- * opted in ({@link allowBackgroundModelLoad}) when a recall found the cache
- * incomplete. Stops at the first failure (model missing and downloads off,
- * load error); never retried. Returns how many vectors it added.
- */
+/** Background-embed all uncached engrams; stops at first failure, never retried, and never embeds queued remote-only saves. */
 export async function fillEmbeddingCache(engrams: Engram[], storagePath?: string): Promise<number> {
   const { added } = await resolveEngramVectors(engrams, storagePath, {
     embedMissing: true,
@@ -453,17 +348,7 @@ export async function fillEmbeddingCache(engrams: Engram[], storagePath?: string
   return added
 }
 
-/**
- * The stored vector of each engram, for whole-store passes (consolidation and
- * the store-health sample).
- *
- * Reads the embedding cache (the same vectors recall uses, keyed to the same
- * search text). With `embedMissing` the engrams the cache lacks are embedded
- * and saved as they go, exactly as {@link fillEmbeddingCache} does; without
- * it nothing is embedded and nothing is written, so a read-only caller
- * (`plur status`) never loads the model. `embedder` is null when embeddings
- * are off or the embedder could not be resolved.
- */
+/** Read cached vectors for whole-store passes; without `embedMissing`, read-only callers never load the model or write. */
 export async function engramVectors(
   engrams: Engram[],
   storagePath: string,
@@ -549,39 +434,23 @@ export async function embeddingRanking(
   storagePath?: string,
   opts?: EmbeddingSearchOptions,
 ): Promise<MeaningHit[]> {
-  // Embed the query, with the model's retrieval instruction when it has one
-  // (BGE v1.5). Ranking only: the scored variant below feeds similarity
-  // thresholds and keeps comparing texts as written.
   const prepared = await resolveQueryAndCandidates(engrams, await searchQueryText(query), storagePath, opts)
   if (!prepared) return []
   const { queryEmbedding, items } = prepared
-  // Rank by cosine after centring on the candidates' mean (see centredCosines).
   const scores = centredCosines(queryEmbedding, items.map(x => x.vector))
   const similarities = items.map((x, i) => ({ engram: x.engram, v: x.vector, score: scores[i] }))
   similarities.sort((a, b) => b.score - a.score)
   return similarities.slice(0, limit).map(s => ({ engram: s.engram, score: s.score, closeness: cosineSimilarity(queryEmbedding, s.v) }))
 }
 
-/**
- * The query text the ranking leg embeds: the active adapter's retrieval
- * instruction (if any) followed by the query. BGE v1.5 is trained to embed a
- * short search query with "Represent this sentence for searching relevant
- * passages: " in front and stored passages without it; skipping it leaves the
- * query in the passage space, where a question is matched to statements that
- * look like it rather than to ones that answer it.
- */
+/** Prefix `query` with the active embedder's retrieval instruction (e.g. BGE v1.5) for ranking. */
 async function searchQueryText(query: string): Promise<string> {
   const embedder = await getEmbedder()
   const instruction = embedder && typeof embedder.searchInstruction === 'string' ? embedder.searchInstruction : ''
   return instruction + query
 }
 
-/**
- * Cosine of the query with each vector after centring both on the candidates' mean
- * (Mu & Viswanath 2018, "All-but-the-Top"): removes the shared anisotropic component so
- * "typical-looking" memories do not outrank the answer. Changes order only; scored
- * threshold search keeps raw cosine. Cannot change order for one or two candidates.
- */
+/** Mean-centred cosine similarity (All-but-the-Top) to remove shared anisotropic bias during ranking. */
 function centredCosines(query: Float32Array, vectors: Float32Array[]): number[] {
   const n = vectors.length
   if (n === 0) return []
@@ -589,9 +458,7 @@ function centredCosines(query: Float32Array, vectors: Float32Array[]): number[] 
   const mean = new Float64Array(dim)
   for (const v of vectors) for (let i = 0; i < dim; i++) mean[i] += v[i]
   for (let i = 0; i < dim; i++) mean[i] /= n
-  // Centred vectors are no longer unit length, so this is a true cosine,
-  // expanded so no centred copy is allocated per candidate:
-  //   (q-m).(d-m) = q.d - q.m - d.m + m.m,   |x-m|^2 = x.x - 2 x.m + m.m
+  // Expanded centred dot/norm avoids allocating a centred copy per candidate.
   const dot = (a: ArrayLike<number>, b: ArrayLike<number>) => { let s = 0; for (let i = 0; i < dim; i++) s += a[i] * b[i]; return s }
   const mm = dot(mean, mean)
   const qm = dot(query, mean)
@@ -610,10 +477,7 @@ export interface SimilarityResult {
   score: number
 }
 
-/**
- * Semantic search using embeddings, returning scored results.
- * Identical to embeddingSearch but preserves cosine similarity scores.
- */
+/** Semantic search returning raw cosine similarity scores clamped to [0, 1]. */
 export async function embeddingSearchWithScores(
   engrams: Engram[],
   query: string,
@@ -624,9 +488,7 @@ export async function embeddingSearchWithScores(
   const prepared = await resolveQueryAndCandidates(engrams, query, storagePath, opts)
   if (!prepared) return []
   const { queryEmbedding, items } = prepared
-  // Clamp to [0, 1] — cosine on normalized embeddings is [-1, 1] but
-  // same-language text is practically always non-negative. Clamping ensures
-  // dedup thresholds (>0.9, 0.7-0.9) work as documented.
+  // Clamp to [0, 1] (same-language cosine is practically always non-negative) for dedup thresholds.
   const similarities = items.map(({ engram, vector }) => ({ engram, score: Math.max(0, Math.min(1, cosineSimilarity(queryEmbedding, vector))) }))
   similarities.sort((a, b) => b.score - a.score)
   return similarities.slice(0, limit)

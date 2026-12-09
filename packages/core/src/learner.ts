@@ -1,24 +1,12 @@
-/**
- * Learning-extraction heuristics shared by `@plur-ai/claw` and
- * `@plur-ai/opencode`, so both use exactly the same matching. Claw is a
- * shipped package: changes here change its behaviour.
- */
+/** Learning-extraction heuristics shared by `@plur-ai/claw` and `@plur-ai/opencode`. */
 
-/**
- * Minimal shape `extractLearnings` needs from a message. Structurally
- * compatible with claw's `AgentMessage` (`{ role: string; content: string;
- * [key: string]: unknown }`) and with any similarly-shaped message type, so
- * callers can pass their own message type without casting.
- */
+/** Minimal message shape required by `extractLearnings` (compatible with claw's `AgentMessage`). */
 export interface LearnableMessage {
   role: string
   content: unknown
 }
 
-/**
- * Extract text from message content, handling both string and array-of-blocks formats.
- * OpenClaw wraps messages as [{type: "text", text: "..."}] with metadata prepended.
- */
+/** Extract message text and strip OpenClaw untrusted-metadata wrapper prefixes. */
 function extractText(content: unknown): string {
   let text = ''
   if (typeof content === 'string') {
@@ -41,12 +29,7 @@ export interface LearnCandidate {
   confidence: number // 0-1, how confident we are this is a real learning
 }
 
-/**
- * Extract text from message content — handles string and array-of-blocks
- * formats. Deliberately distinct from `extractText` above: that one strips
- * OpenClaw's metadata-wrapper prefixes for the correction-pattern path; this
- * one returns the text verbatim for self-report extraction.
- */
+/** Extract verbatim message text (without stripping metadata wrappers) for self-report parsing. */
 function extractMessageText(message: LearnableMessage): string {
   const content = message.content
   if (typeof content === 'string') return content
@@ -59,28 +42,15 @@ function extractMessageText(message: LearnableMessage): string {
   return ''
 }
 
-/**
- * A bullet that is WHOLLY a bracketed placeholder is template scaffolding, never a learning:
- * `PLUR_MEMORY_INSTRUCTIONS` (memory-block.ts) contains such example bullets, and without
- * this filter any turn echoing that block would harvest them as engrams.
- */
+/** Bracketed template placeholders (e.g. from `PLUR_MEMORY_INSTRUCTIONS`) are never harvested as learnings. */
 const PLACEHOLDER_BULLET_RE = /^\[.+\]$/
 
 /**
- * The per-reply memory line (`Memory — recalled N · used: ENG-… · written: ENG-…`, or
- * `Memory — none`) in any common markup; it reports on the turn and is never a learning.
- * The WHOLE line must have the footer's shape, so "Memory: recalled 3 times faster…" stays a
- * learning. Mirrored exactly by `_MEMORY_LINE_RE` in packages/hermes/plur_hermes/learner.py;
- * both are tested on packages/core/test/fixtures/memory-line-cases.json. Whitespace is
- * `[ \t]` and a leading BOM is stripped, because JS and Python `\s` differ.
+ * Matches the per-reply memory footer (`Memory — recalled N · ...` or `Memory — none`), which is never a learning.
+ * Mirrored by `_MEMORY_LINE_RE` in `packages/hermes/plur_hermes/learner.py` (tested via `memory-line-cases.json`).
  */
 const ML_MARK = '[*_`]*'
-/**
- * Case-insensitive for ASCII letters only, written out (`[Mm][Ee]…`) rather
- * than with a flag: JavaScript's `i` and Python's IGNORECASE fold different
- * letters (Turkish İ and ı fold to I/i in Python only), so neither side uses a
- * flag and both stay identical.
- */
+/** ASCII-only case-insensitive pattern (avoids JS `/i` vs Python `IGNORECASE` folding differences). */
 const ci = (word: string) => [...word].map(ch => /[a-z]/i.test(ch) ? `[${ch.toUpperCase()}${ch.toLowerCase()}]` : ch).join('')
 const ML_ID = 'ENG-[A-Za-z0-9…-]*'
 const ML_IDS = `${ML_ID}(?:[ \\t]*,[ \\t]*${ML_ID})*`
@@ -101,19 +71,10 @@ export function isMemoryLine(line: string): boolean {
   return MEMORY_LINE_RE.test(line.replace(/^\uFEFF/, '').replace(/\r$/, ''))
 }
 
-/**
- * Extract self-reported learnings from a message.
- * Looks for the 🧠 I learned: section and parses bullet points.
- *
- * The caller decides which message to pass (claw passes only the last
- * assistant message) — this function does not filter by role.
- */
+/** Extract bullet points from a `🧠 I learned:` section (caller filters by role). */
 export function extractSelfReportedLearnings(message: LearnableMessage): string[] {
   const content = extractMessageText(message)
-  // Match the learning section: ---\n🧠 I learned:\n- item\n- item
-  // The per-reply memory line may follow the last bullet with no blank line,
-  // so it can land inside the block; it is filtered out below, line by line,
-  // so a real learning after it is never lost.
+  // Filter memory-footer lines below so a real learning after one is never lost.
   const match = content.match(/---\s*\n🧠 I learned:\s*\n([\s\S]*?)(?:\n---|\n\n[^-]|$)/)
   if (!match) return []
 
@@ -134,13 +95,7 @@ const DECISION_PATTERNS = [
 
 const PREFERENCE_PATTERNS = [
   { re: /(?:i prefer|i like)\s+(.+?)(?:\s+(?:for|over|instead|rather)\s+.+)?$/i, type: 'behavioral' as const, confidence: 0.6 },
-  // The whole match is captured, directive word included: `always`/`never`
-  // are polarity-bearing, and storing only the tail ("never commit the API
-  // key" -> "commit the API key") inverts the instruction. The directive word
-  // needs word boundaries ("Whenever" is not "never"), and a directly
-  // preceding negation is captured with it ("Don't always rerun…"). Negation
-  // covers every contracted form (`\w+n't`), the same forms typed without the
-  // apostrophe, and `cannot`; a word merely ending in -nt ("want") is not one.
+  // Capture the full directive (including preceding negation and `always`/`never`) so polarity is preserved.
   { re: /((?:\b(?:\w+n['\u2019]t|(?:do|does|did|ca|wo|sha|should|could|would|must|need|is|are|was|were|has|have|had|ai)nt|cannot|do not|not)\s+)?\b(?:always|never)\b\s+.+)/i, type: 'behavioral' as const, confidence: 0.7 },
   { re: /((?:you should|you must|don't|do not)\s+.+)/i, type: 'behavioral' as const, confidence: 0.6 },
   { re: /(?:your purpose is|you are)\s+(.{15,})/i, type: 'behavioral' as const, confidence: 0.6 },
@@ -150,16 +105,7 @@ const PREFERENCE_PATTERNS = [
 
 const CORRECTION_PATTERNS = [
   { re: /(?:no[,.]|actually[,.])\s+(.+)/i, type: 'behavioral' as const, confidence: 0.7 },
-  // Matches only the corrective "X, not Y" shape ("use pnpm, not npm"), which
-  // reliably has a comma directly before "not"; plain prohibitions ("is not
-  // allowed", "should not commit") do not, and storing a fragment of one
-  // would invert it. Refusing to match is always safe — the sentence simply
-  // yields no candidate. `isCorrection` accepts the no-comma phrasing too,
-  // because it only decides yes/no; this pattern also decides what text to
-  // store. The whole sentence is captured so the stored statement keeps both
-  // halves of the contrast. Tried from the start of a line only: a match from
-  // any later position is also one from there, and retrying from each took
-  // time that grew with the square of the length (#1619).
+  // Matches only comma-separated "X, not Y" contrasts from line start (linear-time; refusing a match is always safe).
   { re: /(^.+,\s+not\s+.+)/im, type: 'behavioral' as const, confidence: 0.8 },
 ]
 
@@ -169,23 +115,13 @@ const IDENTITY_PATTERNS = [
   { re: /(?:we are building|we built|I built)\s+(.{15,})/i, type: 'architectural' as const, confidence: 0.7 },
 ]
 
-// All pattern groups in priority order (most specific first).
-//
-// PREFERENCE_PATTERNS runs before CORRECTION_PATTERNS: its keyword anchors
-// (`never`, `always`, `you should`, `don't`, …) are the narrower shapes, and
-// the comma-based "X, not Y" is the broader net. Every polarity-bearing
-// pattern captures its full match, so order does not change what is stored,
-// but narrow-before-broad keeps a broad high-confidence pattern from claiming
-// a sentence a careful one should handle.
+// Priority order (narrowest first): PREFERENCE_PATTERNS (`never`/`always`) precedes broad CORRECTION_PATTERNS.
 const ALL_PATTERN_GROUPS = [IDENTITY_PATTERNS, DECISION_PATTERNS, PREFERENCE_PATTERNS, CORRECTION_PATTERNS]
 
 /** A longer sentence is pasted text, not a learning. */
 const MAX_SENTENCE_CHARS = 2000
 
-/**
- * Split a message into sentences for per-sentence pattern matching.
- * Handles periods, question marks, exclamation marks, and newlines as delimiters.
- */
+/** Split text into sentences bounded by MAX_SENTENCE_CHARS for per-sentence matching. */
 function splitSentences(text: string): string[] {
   return text
     .split(/(?<=[.!?])\s+|\n+/)
@@ -193,17 +129,7 @@ function splitSentences(text: string): string[] {
     .filter(s => s.length >= 10 && s.length <= MAX_SENTENCE_CHARS)
 }
 
-/**
- * Check if a single message contains a correction. Used for real-time
- * gating before extraction runs — claw's `ingest()` and
- * `@plur-ai/opencode`'s `learnFromUserText` both call this before running
- * `extractLearnings`, so a plain preference or decision doesn't get treated
- * as an urgent real-time write. Much tighter than the pattern groups below:
- * it requires an explicit correction shape ("no,", "actually,", "wrong", or
- * an "X, not Y" construction), not just any learning-shaped sentence.
- *
- * `packages/claw/src/learner.ts` re-exports this.
- */
+/** Real-time gate for explicit user corrections ("no,", "actually,", "wrong", or "X, not Y"). Re-exported by `@plur-ai/claw`. */
 export function isCorrection(message: LearnableMessage): boolean {
   if (message.role !== 'user') return false
   const content = extractText(message.content)
@@ -230,12 +156,7 @@ export function isCorrection(message: LearnableMessage): boolean {
   return false
 }
 
-/**
- * Extract learning candidates from messages.
- * Only processes user messages (role === 'user').
- * Splits long messages into sentences for per-sentence pattern matching.
- * Returns candidates — the caller decides whether to persist them.
- */
+/** Extract deduplicated learning candidates from user messages (caller decides whether to persist). */
 export function extractLearnings(messages: LearnableMessage[]): LearnCandidate[] {
   const candidates: LearnCandidate[] = []
   const seenStatements = new Set<string>()

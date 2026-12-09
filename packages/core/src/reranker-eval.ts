@@ -1,11 +1,6 @@
 /**
- * Per-store reranker eval gate: cross-encoders can hurt an out-of-domain store.
- *   1. Sample the store's engrams (seeded) and build a probe query from each.
- *   2. Rank the source in the RRF top-K without and with the cross-encoder.
- *   3. Compare MRR / Hit@1; systematic demotion means HARMFUL here.
- * Proves "not actively harmful", not benefit (keyword probes favour BM25).
- * ADVISORY: cached in `.reranker-eval.json`, read by plur_doctor, logged once on
- * enable; it never silently disables reranking.
+ * Per-store reranker self-eval: probes sampled engrams with and without the cross-encoder to detect
+ * systematic demotion (`harmful`). Advisory only (cached in `.reranker-eval.json`); never auto-disables reranking.
  */
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
@@ -53,57 +48,40 @@ export type RerankerEvalVerdict = 'beneficial' | 'neutral' | 'harmful' | 'insuff
 
 export interface RerankerEvalResult {
   version: 1
-  /** Adapter name evaluated (e.g. ms-marco-minilm-l6). */
   reranker: string
   model_id: string
-  /** ISO timestamp of the run — drives the staleness bound. */
   evaluated_at: string
-  /** Active engram count at eval time — drives the drift staleness check. */
   engram_count: number
-  /** Engrams with statements long enough to synthesize a probe from. */
   eligible_count: number
-  /** Probes attempted (min(eligible, sample option)). */
   sample_size: number
-  /** Probes where RRF retrieved the source in the top-K (the scored set). */
+  /** Probes where RRF retrieved the source in the top-K. */
   scored_probes: number
   seed: number
   top_k: number
-  /** Mean reciprocal rank of the source engram under RRF-only ordering. */
   rrf_mrr: number
-  /** Mean reciprocal rank of the source engram after cross-encoder rerank. */
   rerank_mrr: number
-  /** rerank_mrr - rrf_mrr. Negative = the reranker demotes known-relevant docs. */
+  /** `rerank_mrr - rrf_mrr` (negative means the reranker demotes relevant docs). */
   delta_mrr: number
   rrf_hit1: number
   rerank_hit1: number
-  /** Probes where the rerank improved the source's rank. */
   promotions: number
-  /** Probes where the rerank worsened the source's rank. */
   demotions: number
-  /** Mean cross-encoder scoring time per probe (ms) — advisory latency signal. */
   mean_rerank_ms: number
   verdict: RerankerEvalVerdict
 }
 
 export interface RerankerEvalOptions {
-  /** Max engrams sampled as probes. Default 20. */
+  /** Max engrams sampled as probes (default 20). */
   sample?: number
-  /** PRNG seed for sampling + query synthesis. Default 1337. */
+  /** PRNG seed for sampling and query synthesis (default 1337). */
   seed?: number
-  /** Candidate pool size per probe. Default 10 (the shipping hybrid window). */
+  /** Candidate pool size per probe (default 10). */
   topK?: number
-  /** Store root for the embeddings cache (same as hybridSearch's storagePath). */
+  /** Store root for the embeddings cache. */
   storagePath?: string
 }
 
-// ─── Probe query synthesis ───────────────────────────────────────────
-
-/**
- * Compact stopword list — enough to keep probe queries content-bearing.
- * Not exhaustive; a stopword that slips through only makes the probe easier
- * for BM25, which biases the gate toward "not harmful" (its conservative
- * direction).
- */
+/** Compact stopword set used to keep probe queries content-bearing. */
 const STOPWORDS = new Set([
   'the', 'a', 'an', 'and', 'or', 'but', 'if', 'then', 'else', 'when', 'while',
   'of', 'to', 'in', 'on', 'at', 'by', 'for', 'with', 'from', 'into', 'onto',
@@ -128,17 +106,7 @@ function seededShuffle<T>(items: T[], rand: () => number): T[] {
   return out
 }
 
-/**
- * Synthesize a deterministic probe query from an engram statement.
- *
- * Tokenizes, drops stopwords and sub-3-char tokens, dedupes, then draws up
- * to {@link MAX_QUERY_TOKENS} content words — seeded-sampled (not a plain
- * prefix) so probes exercise different parts of long statements — and joins
- * them in original statement order to keep some phrase structure.
- *
- * Returns null when the statement has fewer than {@link MIN_CONTENT_TOKENS}
- * distinct content words — too short to be a meaningful probe.
- */
+/** Synthesize a deterministic probe query of up to MAX_QUERY_TOKENS content words, or null if too short. */
 export function synthesizeProbeQuery(statement: string, seed: number): string | null {
   const tokens = (statement ?? '')
     .toLowerCase()
@@ -161,14 +129,7 @@ export function synthesizeProbeQuery(statement: string, seed: number): string | 
   return indices.map(i => unique[i]).join(' ')
 }
 
-// ─── The self-eval ───────────────────────────────────────────────────
-
-/**
- * Run the per-store reranker self-eval.
- *
- * Failures in the adapter PROPAGATE — an eval run is an explicit health
- * question and must not silently degrade the way the recall hot path does.
- */
+/** Run the per-store reranker self-eval; adapter errors propagate (must not silently degrade). */
 export async function runRerankerSelfEval(
   engrams: Engram[],
   adapter: RerankerAdapter,
@@ -275,10 +236,7 @@ export function rerankerEvalCachePath(storeRoot: string): string {
   return join(storeRoot, CACHE_FILENAME)
 }
 
-/**
- * Load the per-store eval cache: reranker name → last result. Corrupt or
- * missing files load as empty — the gate is advisory, never a crash source.
- */
+/** Load the per-store eval cache (reranker name → result); missing/corrupt files load empty and never throw. */
 export function loadRerankerEvalCache(storeRoot: string): Record<string, RerankerEvalResult> {
   const path = rerankerEvalCachePath(storeRoot)
   if (!existsSync(path)) return {}
@@ -299,11 +257,7 @@ export function saveRerankerEvalResult(storeRoot: string, result: RerankerEvalRe
   atomicWrite(rerankerEvalCachePath(storeRoot), JSON.stringify({ version: 1, evals }, null, 2), { durable: false })
 }
 
-/**
- * A cached verdict goes stale when it is older than the staleness bound or
- * the store's engram count drifted more than 20% since the eval ran — either
- * way the store may no longer look like what was measured.
- */
+/** True when a cached verdict exceeds the age bound or the store count drifted >20%. */
 export function isRerankerEvalStale(
   result: RerankerEvalResult,
   currentEngramCount: number,
@@ -315,15 +269,7 @@ export function isRerankerEvalStale(
   return Math.abs(currentEngramCount - result.engram_count) / base > RERANKER_EVAL_COUNT_DRIFT
 }
 
-// ─── Advisory (log/doctor — never an auto-disable) ───────────────────
-
-/**
- * Build the advisory message for a store+reranker pair, or null when there
- * is nothing to warn about (no cached eval, or verdict is not harmful).
- *
- * ADVISORY by design: the reranker stays enabled; this only makes the
- * measured harm visible so a human can decide to unset PLUR_RERANKER.
- */
+/** Build the advisory warning for a `harmful` cached verdict (advisory only; never auto-disables reranking). */
 export function rerankerEvalAdvisory(
   storeRoot: string,
   rerankerName: string,
@@ -343,11 +289,7 @@ export function rerankerEvalAdvisory(
   )
 }
 
-/**
- * Log the advisory (loud-once semantics live in the caller — Plur memoizes
- * per instance). Split from {@link rerankerEvalAdvisory} so tests can assert
- * on the message without capturing stderr.
- */
+/** Log the harmful-reranker advisory if present (caller memoizes loud-once). */
 export function logRerankerEvalAdvisory(
   storeRoot: string,
   rerankerName: string,

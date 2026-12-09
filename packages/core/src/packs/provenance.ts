@@ -4,70 +4,27 @@ import { MAX_PACK_FILE_BYTES } from './download.js'
 import { LICENSE_SOURCES, type LicenseSource } from '../provenance.js'
 import type { Engram } from '../schemas/engram.js'
 
-/**
- * Reading and summarising pack-shipped provenance records (split from packs.ts).
- */
-
-/**
- * What a pack claims about the origin of its contents, read BEFORE installing:
- * an indicator, then a summary, then the full document, each optional.
- * **These are claims, not proof.** Nothing in a pack is signed, so the reader is told
- * nobody has checked it — never show a reassuring tick on an unverified record.
- */
+/** Pack-shipped provenance summary (unverified producer claims; never presented as verified). */
 export interface PackProvenanceView {
-  /** Does the pack carry provenance at all? */
   present: boolean
-  /** Records found, and how many engrams they cover. */
   record_count: number
-  /**
-   * Record files that exist but could not be read as a provenance record:
-   * malformed JSON, a document with no `@graph` array, one too large to read.
-   * Counted rather than skipped: a record that promised to say where an
-   * engram came from and cannot be read is a finding, not an absence.
-   */
+  /** Existing record files that are malformed, missing `@graph`, or oversize (counted, not skipped). */
   unreadable_records: number
-  /**
-   * Records under `provenance/` whose file name is not the id of any engram the
-   * pack ships (profile §5.4.2). A record about something the recipient is not
-   * receiving is the signature of a pack assembled from a larger set, and it
-   * MUST be reported rather than skipped. Counted by name, never opened: what
-   * such a file says is about an engram that is not here.
-   */
+  /** `provenance/<id>.jsonld` files for engrams not shipped by this pack (counted by name, never opened). */
   orphan_records: number
-  /** Engrams in the pack with no record of their own. */
   engrams_without_record: number
-  /** Has any of this been cryptographically verified? Always false for now. */
+  /** Always false (packs are unsigned). */
   verified: boolean
-  /** Why `verified` is false, in words a reader can act on. */
   verification_note: string
-  /**
-   * Distinct licences the pack's engrams carry, most common first. `chosen`: did anybody
-   * decide this. `sources`: the four-state `engram:licenseSource` values seen (empty when
-   * absent). Closed set (profile §8.4): values outside `LICENSE_SOURCES` never appear here,
-   * so a stranger's free text is never surfaced as a typed fact.
-   */
+  /** Distinct licences carried by engrams; `sources` is closed to `LICENSE_SOURCES` (unknown values never appear). */
   licences: Array<{ name: string; count: number; chosen: boolean; sources: LicenseSource[] }>
-  /** Engrams naming somebody answerable, out of those with a record. */
   attributed_count: number
-  /** Distinct parties named as having asserted something. */
   asserted_by: string[]
-  /** The pack-level record, if one is present. */
   pack_record?: unknown
-  /** Anything a reader should weigh before installing. */
   notes: string[]
 }
 
-/**
- * Read the provenance a pack ships, without judging whether to believe it.
- *
- * `declared` is what the manifest claims in `metadata.provenance`. It is checked
- * against what is actually on disk rather than trusted: the flag is covered by
- * the pack's integrity hash, but the records it points at are not, so a pack can
- * declare provenance and ship none (corruption, a broken build, or somebody
- * stripping the directory after the fact). Saying so is the whole value of
- * having the flag; silently reporting "no provenance" for a pack that promised
- * some would hide exactly the case worth seeing.
- */
+/** Read and summarise a pack's `provenance/` directory against `declared` (`metadata.provenance`). */
 export function readPackProvenance(
   packDir: string,
   engrams: Engram[],
@@ -107,23 +64,13 @@ export function readPackProvenance(
       + 'by the integrity hash.')
   }
 
-  // The identifier comes from a file a stranger wrote. The schema constrains it
-  // to ^(ENG|ABS|META)-[A-Za-z0-9-]+$ and quarantines anything else before it
-  // gets here, so an id cannot climb out of this directory. Sanitise anyway:
-  // this builds a filesystem path from untrusted input, and if that validation
-  // is ever loosened or another caller skips it, the cost of being wrong is an
-  // arbitrary file read.
-  //
-  // Every value read below comes from a stranger's file, so nothing about its
-  // SHAPE is assumed either: a record is a plain object with an array `@graph`,
-  // and anything else (`{"@graph": {}}`, `{"@graph": [null]}`) is counted as
-  // unreadable rather than crashing preview or install.
+  // Sanitise untrusted filenames and validate plain-object JSON shape before reading.
   const readJson = (name: string): 'absent' | 'unreadable' | Record<string, unknown> => {
     const safe = name.replace(/[^A-Za-z0-9._-]/g, '_')
     const file = path.join(dir, safe)
     let stat: fs.Stats
     try { stat = fs.lstatSync(file) } catch { return 'absent' }
-    // A link is refused at the pack boundary; here it is simply not a record.
+    // A link is refused at the pack boundary; here non-files or oversize files count as unreadable.
     if (!stat.isFile() || stat.size > MAX_PACK_FILE_BYTES) return 'unreadable'
     try {
       const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -131,7 +78,6 @@ export function readPackProvenance(
       return parsed as Record<string, unknown>
     } catch { return 'unreadable' }
   }
-  /** The nodes of a record's graph: only the plain objects, or none at all. */
   const graphOf = (record: Record<string, unknown>): Array<Record<string, unknown>> | undefined => {
     const graph = record['@graph']
     if (!Array.isArray(graph)) return undefined
@@ -139,8 +85,6 @@ export function readPackProvenance(
   }
   const unreadable: string[] = []
 
-  // The pack record is handed back verbatim, so its shape is checked the same
-  // way: an object with an array graph, or it is unreadable.
   const packRead = readJson('pack.jsonld')
   const packRecord = typeof packRead === 'object' && graphOf(packRead) ? packRead : undefined
   if (packRecord) view.pack_record = packRecord
@@ -150,38 +94,25 @@ export function readPackProvenance(
   const parties = new Set<string>()
   let unrecognisedSources = 0
 
-  // Records that name an engram the pack does not ship (profile §5.4.2). The
-  // loop below opens a record per engram, so a record about anything else would
-  // never be opened at all. Counted from the directory listing by NAME only: a
-  // file called `<id>.jsonld` claims to be about `<id>`, and if `<id>` is not
-  // in the pack, that claim is the finding. Its contents are not read.
+  // Count orphan `<id>.jsonld` files by filename only (never opened).
   const shipped = new Set(engrams.map(e => `${e.id}.jsonld`))
   try {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isFile() || entry.name === 'pack.jsonld') continue
-      // A name outside this class is not a record, so it is neither an orphan
-      // nor read, which makes it invisible in the report. That is only safe
-      // while the engram id grammar (§3.3) cannot produce such a name; if ids
-      // ever admit a character outside `[A-Za-z0-9._-]`, this line starts
-      // hiding real records and must widen with it.
+      // Only names matching the engram id character class count as records.
       if (!/^[A-Za-z0-9._-]+\.jsonld$/.test(entry.name)) continue
       if (!shipped.has(entry.name)) view.orphan_records++
     }
-  } catch { /* an unlistable directory is reported below as one with no readable records */ }
+  } catch { /* unlistable directory reported below */ }
 
-  // By DISTINCT id, not per engram. A record is found by name (`<id>.jsonld`),
-  // so two engrams sharing an id name one file; reading it once per engram
-  // would count the same file twice and could drive `engrams_without_record`
-  // (a subtraction below) to zero or negative. §5.6.5 asks how many records
-  // were present; a file is one record however many engrams point at it.
+  // Iterate distinct ids so duplicate ids do not double-count a single `<id>.jsonld` file.
   const distinctIds = [...new Set(engrams.map(e => e.id))]
   for (const engramId of distinctIds) {
     const engram = engrams.find(e => e.id === engramId)!
     const name = `${engram.id}.jsonld`
     const record = readJson(name)
     if (record === 'absent') continue
-    // One bad record must not abort the reading of the rest: the per-record
-    // body is fenced so a crafted file counts as unreadable and nothing more.
+    // One bad record must not abort reading the rest.
     try {
       const graph = record === 'unreadable' ? undefined : graphOf(record)
       if (!graph) { unreadable.push(name); continue }
@@ -192,15 +123,8 @@ export function readPackProvenance(
 
       const licence = subject['engram:license']
       if (typeof licence === 'string') {
-        // Read the four-state `engram:licenseSource` (chosen, pack-inherited, configured
-        // default, schema default), not the boolean: the last two are different facts that
-        // `engram:licenseIsDefault` collapses. Falls back to the boolean when absent.
-        // Guarded: the record is a stranger's file, so unknown values are not passed through.
         const rawSource = subject['engram:licenseSource']
-        // Closed set, not merely a string (profile §8.4). A string outside the
-        // four values is a stranger's free text; it is counted, reported, and
-        // then treated exactly like a missing field, so the coarser boolean
-        // decides — never passed through to a typed surface.
+        // Closed set (profile §8.4): unknown values are counted and never passed through as typed values.
         const source = typeof rawSource === 'string' && LICENSE_SOURCES.has(rawSource as LicenseSource)
           ? rawSource as LicenseSource
           : undefined
@@ -253,13 +177,7 @@ export function readPackProvenance(
     )
   }
 
-  // Against DISTINCT ids, for the same reason the loop above runs over them:
-  // records are named by id, so a pack shipping two engrams under one id has
-  // one id that either has a record or does not. Subtracting from
-  // `engrams.length` could go negative, which is not a count of anything.
   view.engrams_without_record = distinctIds.length - view.record_count
-  // Said here, not above, because it depends on how many per-engram records
-  // turned up.
   if (!packRecord) {
     view.notes.push(view.record_count > 0
       ? 'There are records for individual engrams but none for the pack as a whole.'

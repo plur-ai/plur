@@ -43,8 +43,7 @@ export const RelationsSchema = z.object({
   narrower: z.array(z.string()).default([]),
   related: z.array(z.string()).default([]),
   conflicts: z.array(z.string()).default([]),
-  /** IDs of engrams this one intentionally replaces. An intentional
-   *  update is not a tension: the scanner skips supersedes-linked pairs. */
+  /** IDs of engrams this one intentionally replaces (skipped by tension scan). */
   supersedes: z.array(z.string()).default([]),
   /** Reverse edge of `supersedes`: IDs of engrams that replace this one. */
   superseded_by: z.array(z.string()).default([]),
@@ -58,13 +57,7 @@ export const ProvenanceSchema = z.object({
   license: z.string().default('cc-by-sa-4.0'),
 }).describe('Origin and signing chain. STABLE for origin/chain/license; signature is RESERVED (see ENGRAM-STANDARD-v1.md §7).')
 
-/**
- * Who is answerable for an engram. Every field is optional and omitted rather
- * than guessed. `asserted_by` is any address (local name, DID, process id).
- * With no identity configured the writer uses `UNIDENTIFIED`, distinguishing
- * "nobody identified" from "predates identity capture". The identity is NEVER
- * taken from the OS account (that would share a personal name by default).
- */
+/** Fallback `attribution.asserted_by` when no identity is configured (never taken from the OS account). */
 export const ATTRIBUTION_UNIDENTIFIED = 'unidentified'
 
 export const AttributionSchema = z.object({
@@ -95,16 +88,7 @@ export const ReadersSchema = z.object({
   roles: z.array(z.string().min(1)).optional(),
 }).describe('Who may read this engram inside its scope: its author, named principals and roles, or everyone in the scope. Absent means everyone in the scope. A reader that cannot interpret the value MUST NOT serve the engram. On a local store this is a filter, not access control.')
 
-/**
- * What kind of claim an engram is.
- *
- * A statement a person typed, a line a pattern scraped and a conclusion a model
- * inferred would otherwise be stored identically. This is the single most
- * useful field for a reader deciding how much weight to give a memory.
- *
- * The vocabulary is reused from the repository extraction tool rather than
- * invented, so the two agree.
- */
+/** Epistemic provenance of the claim; reused by the repository extractor. */
 export const ClaimClassSchema = z.enum([
   'observed',    // a plain record of something that happened
   'documented',  // taken from prose a human wrote
@@ -182,27 +166,15 @@ export const ExchangeMetadataSchema = z.object({
 })
 
 // === Memory-stream insight engrams ===
-//
-// An "insight engram" is a normal engram carrying an optional `insight` sub-object.
-// This is ORTHOGONAL to `type`: `type` stays the cognitive class
-// (behavioral/terminological/procedural/architectural), while `insight` records
-// that the engram was synthesized by the metacognition memory stream: its
-// synthesis origin, source grounding, serendipity, and downstream fate. The
-// "episodic insight buffer" is simply the set of engrams where `insight != null`.
-// Source citations reuse `knowledge_anchors[]`; lifecycle reuses
-// `status`/`activation` decay; gist consolidation reuses the meta-engram pipeline.
 
-/** Serendipity objective for connect/emerge/dream insights = unexpectedness × relevance
- *  (Kotkov et al., JCST 2020). Scored on existing embeddings + buffer novelty,
- *  NOT a learned link predictor. */
+/** Serendipity objective = unexpectedness × relevance (Kotkov et al., JCST 2020). */
 export const SerendipitySchema = z.object({
   unexpectedness: z.number().min(0).max(1),
   relevance: z.number().min(0).max(1),
   score: z.number().min(0).max(1),
 })
 
-/** Downstream fate of a surfaced insight: the substrate for the primary
- *  evaluation metric "insight acted-upon rate" (NOT engagement). */
+/** Downstream fate of a surfaced insight (substrate for acted-upon rate). */
 export const InsightFateSchema = z.enum([
   'surfaced',   // shown in a briefing; no downstream action yet
   'promoted',   // became a durable engram / zettel
@@ -213,20 +185,11 @@ export const InsightFateSchema = z.enum([
 ])
 
 export const InsightFieldSchema = z.object({
-  /** Which memory-stream operation produced this insight. Nightly arc:
-   *  `distill` (episode→insight synthesis) → `consolidate` (convergent gist
-   *  abstraction over the buffer) → `dream` (divergent REM-style recombination,
-   *  speculative, never auto-promoted). `connect`/`emerge`/`drift` are on-demand lenses. */
+  /** Synthesis operation: `distill`, `consolidate`, `dream` (speculative, never auto-promoted), or on-demand lenses. */
   operation: z.enum(['distill', 'consolidate', 'dream', 'connect', 'emerge', 'drift']),
   synthesized_at: z.string(),
 
-  /** Anti-hallucination grounding. Cited source notes live in the parent engram's
-   *  `knowledge_anchors[]`; this flags whether the claim was verified against those
-   *  snippets. `ungrounded` = couldn't cite sources → quarantined (`candidate`, never
-   *  surfaced). `speculative` = a `dream`: its recombined INPUTS are cited but its
-   *  CONCLUSION is an explicit hypothesis, surfaced only as inspiration, and (per the
-   *  promote-requires-grounding refine below) it must be re-grounded to `verified`
-   *  before it can be promoted to a durable engram. */
+  /** Grounding state: `ungrounded` is never surfaced; `speculative` dreams cannot be promoted until re-grounded to `verified`. */
   grounding: z.enum(['verified', 'unverified', 'ungrounded', 'speculative']).default('unverified'),
   /** The episode-log slice this insight was distilled from (evidence trail). */
   source_episode_ids: z.array(z.string()).default([]),
@@ -241,22 +204,12 @@ export const InsightFieldSchema = z.object({
   /** How many briefings have surfaced this insight (acted-upon-rate denominator). */
   surfaced_count: z.number().int().min(0).default(0),
 }).refine(
-  // Promote-requires-grounding: a dream is inspiration, not fact. A
-  // speculative/ungrounded insight can only become a durable promotion once it
-  // has been re-grounded in reality (grounding=verified).
   i => i.fate !== 'promoted' || i.grounding === 'verified',
   { message: 'A promoted insight must be grounded (grounding=verified); speculative dreams cannot be promoted until re-grounded.', path: ['grounding'] },
 )
 
-// === Convention: ETL extraction provenance ===
-// Extractors put `structured_data.extraction = { confidence (0-1, frozen),
-// source_commit, extractor_version }`. A convention in the extension bag, NOT
-// part of EngramSchema; the schema below validates it, `.passthrough()` keeps new fields.
-// Three distinct "confidence" values — never conflate (seeding one from another
-// corrupts the feedback loop):
-//   1. `extraction.confidence`: classifier score, frozen at write.
-//   2. `computeConfidence()` (src/confidence.ts): derived from feedback at read time.
-//   3. `episodic.confidence`: 1-10 subjective certainty.
+// ETL extraction provenance in `structured_data.extraction`.
+// Never seed `extraction.confidence` from feedback-derived `computeConfidence()` or `episodic.confidence`.
 export const ExtractionProvenanceSchema = z.object({
   confidence: z.number().min(0).max(1).optional()
     .describe('0-1 classifier confidence at extraction time. Frozen at write; distinct from feedback-derived computeConfidence() and from episodic.confidence.'),
@@ -269,16 +222,7 @@ export const ExtractionProvenanceSchema = z.object({
 
 export type ExtractionProvenance = z.infer<typeof ExtractionProvenanceSchema>
 
-/**
- * Read and validate the extraction-provenance convention from an engram.
- *
- * Returns the validated `structured_data.extraction` object, or `null` when it
- * is absent or malformed (wrong container type, wrong field types, confidence
- * out of [0,1]); malformed provenance is ignored gracefully, never thrown.
- *
- * Accepts any object with an optional `structured_data` field so it works with
- * Engram, WireEngram, or plain parsed YAML (same pattern as computeConfidence).
- */
+/** Read validated `structured_data.extraction`, or `null` if absent or malformed (never throws). */
 export function getExtractionProvenance(
   engram: { structured_data?: Record<string, unknown> | null },
 ): ExtractionProvenance | null {
@@ -288,12 +232,7 @@ export function getExtractionProvenance(
   return parsed.success ? parsed.data : null
 }
 
-// === Measurement context ===
-// The configuration a numeric/benchmark claim was measured under, so evidence
-// from configuration A is not asserted for B, and differing-condition
-// measurements are stored as refinements, not contradictions.
-// `.passthrough()` for forward compatibility; all fields optional (absent = unknown).
-
+// Measurement context for numeric/benchmark claims (all fields optional; absent = unknown).
 export const MeasuredUnderSchema = z.object({
   /** Model or system variant under which the measurement was taken (e.g. 'claude-opus-4', 'gpt-4o'). */
   model: z.string().optional(),
@@ -318,12 +257,7 @@ export const EngramSchema = z.object({
     .describe('Unique identifier. Class prefix ENG (concrete engram), ABS (abstraction), or META (meta-engram). Canonical concrete form: ENG-YYYY-MMDD-NNN; store-namespaced form: ENG-{PREFIX}-YYYY-MMDD-NNN.'),
   version: z.number().int().min(1).default(2)
     .describe('Schema-shape generation of this engram object (currently 2). Distinct from engram_version, which tracks content evolution.'),
-  // 'active' and 'retired' are the two states code paths assign (retire via
-  // forget/dedup/supersede). 'dormant' and 'candidate' are not assigned by any
-  // code: decay is a read-time property, not a materialized status, and
-  // 'candidate' is reserved. They stay in the enum so older stores that
-  // persisted status:'dormant' still load, and so the status filter accepts
-  // them; do not remove without a data migration.
+  // Only 'active' and 'retired' are assigned today; 'dormant'/'candidate' remain for legacy store compatibility.
   status: z.enum(['active', 'dormant', 'retired', 'candidate']).describe('Lifecycle state. Assigned values today are active/retired; dormant/candidate are legacy/reserved (see note above).'),
   consolidated: z.boolean().default(false)
     .describe('Whether this engram has been through consolidation (sleep-like batch reprocessing).'),
@@ -331,22 +265,11 @@ export const EngramSchema = z.object({
     .describe('Top-level classification of the knowledge.'),
   scope: z.string()
     .describe("Hierarchical namespace, e.g. 'global', 'project:my-app', 'group:plur/test'. Free-form string; ':' separates scope kind from path."),
-  // OPTIONAL, not defaulted: a stored value is one somebody stated. A default
-  // would write `private` onto every row and make "the user marked this
-  // private" indistinguishable from "nobody said anything". Read it through
-  // `effectiveVisibility()` (visibility.ts), where absent means private.
+  // Optional (not defaulted) so explicit `private` is distinguishable from unset; read via `effectiveVisibility()`.
   visibility: z.enum(['private', 'public', 'template']).optional()
     .describe("Sharing posture. Absent means private. 'private' engrams, and engrams with no visibility, MUST NOT be exported in packs."),
 
-  // Provenance timestamps.
-  //
-  // `sources[].stored_at` and `temporal.learned_at` are often absent, and the
-  // date in the ID is date-only, absent on non-canonical ids, and wrong for a
-  // store-namespaced or migrated engram, so these give a canonical time.
-  //
-  // Both OPTIONAL rather than defaulted: a default would stamp today's date
-  // onto every legacy engram at load time and destroy the provenance. Absent
-  // means genuinely unknown; the backfill sets what can be known.
+  // Canonical provenance timestamps (optional so legacy engrams are not stamped with today's date on load).
   created_at: z.string().optional()
     .describe('ISO 8601 timestamp of first mint. Immutable — never rewritten by an update. Absent on engrams written before this field existed and not recoverable from any other record.'),
   updated_at: z.string().optional()
@@ -419,9 +342,7 @@ export const EngramSchema = z.object({
   structured_data: z.record(z.string(), z.unknown()).optional()
     .describe('Extensible key-value data for domain-specific fields.'),
 
-  /** Memory-stream insight provenance. Orthogonal to
-   *  `type`. Present iff this engram was synthesized by the metacognition memory
-   *  stream; the episodic insight buffer is the set of engrams where this is set. */
+  /** Memory-stream insight provenance (orthogonal to `type`). */
   insight: InsightFieldSchema.optional(),
 
   /** Polarity classification: 'do' for directives, 'dont' for prohibitions, null for unclassified. */
@@ -436,21 +357,14 @@ export const EngramSchema = z.object({
   locked_reason: z.string().optional().describe('Why this engram was locked.'),
 
   // === Reference counting ===
-  /** Number of learn() write attempts that resolved to this engram.
-   * Incremented on every hash-dedup hit; decremented by forget().
-   * Engram physically retires only when this reaches 0.
-   * Formerly `reference_count`; a backfill runs on first parse of old stores. */
+  /** Same-scope `learn()` write count (engram retires when decremented to 0). */
   write_count: z.number().int().min(0).default(1)
     .describe('Number of learn() write attempts that resolved to this engram (same-scope re-learns). Engram retires only when this reaches 0. Renamed from reference_count.'),
 
-  /** Number of times this engram was selected into a session's injection context.
-   * Distinct from activation.frequency (which counts recall() retrieval events, not
-   * inject() selections). High injection_count + low feedback_signals.positive
-   * signals low efficacy. Incremented in the inject path. */
+  /** Number of `inject()` selections (distinct from `activation.frequency` recall count). */
   injection_count: z.number().int().min(0).default(0)
     .describe('Number of times this engram was injected into session context. Distinct from activation.frequency (recall events). Use with feedback_signals for efficacy auditing.'),
-  /** Provenance of each write attempt. One entry per write (including the
-   * first). Migrated old engrams without this field start with []. */
+  /** Write provenance entries (one per write attempt). */
   sources: z.array(z.object({
     scope: z.string(),
     session_id: z.string().nullable().default(null),
@@ -462,11 +376,7 @@ export const EngramSchema = z.object({
   })).default([]).describe('Provenance of each write attempt; one entry per write.'),
 
   // === Cross-scope recurrence ===
-  /** Number of times this engram's content was re-learned at a DIFFERENT
-   * scope than the original. Triggers auto-broadening + commitment
-   * escalation when threshold is crossed. Distinct from write_count
-   * (which counts re-learns in the SAME scope): recurrence_count is
-   * evidence of universal applicability, not just repetition. */
+  /** Cross-scope re-learn count; drives auto-broadening and commitment escalation. */
   recurrence_count: z.number().int().min(0).default(0)
     .describe('Number of times this content was re-learned at a DIFFERENT scope than the original. Evidence of universal applicability.'),
 
@@ -480,16 +390,7 @@ export const EngramSchema = z.object({
   // === Retrieval & injection fields ===
   summary: z.string().max(80).optional().describe('Short (<=80 char) injection-friendly summary.'),
 
-  /**
-   * Always-load flag. Pinned engrams bypass the term-hits gate in scoreEngram
-   * and are eligible for injection on every session start, regardless of
-   * keyword overlap with the user's task. Use sparingly: meta-rules,
-   * cross-cutting safety conventions, and core operating principles only.
-   * Pinned engrams still respect the token budget; they bypass per-pack and
-   * per-domain fairness caps in fillTokenBudget so always-load behavior is
-   * honored even if a single pack contributes many. Tier is controlled by
-   * pinned_tier; see pinned_tier and pinned_priority for budget semantics.
-   */
+  /** Always-load flag: eligible on every session start regardless of keyword overlap, within token budget. */
   pinned: z.boolean().optional()
     .describe(
       'Always-load flag. If true, this engram is eligible for injection every ' +
@@ -497,17 +398,7 @@ export const EngramSchema = z.object({
       'Use sparingly — see pinned_tier and pinned_priority for budget semantics.'
     ),
 
-  /**
-   * Tier within the pinned budget (pinned two-tier model). Only meaningful
-   * with `pinned: true`; cleared on unpin.
-   * "hard": a sub-cap inside the pinned quota (`injection.pinned_hard_ratio`
-   *         of it, default 0.5). Filled first within each origin. A write that
-   *         would grow the hard tier past its cap is rejected.
-   * "soft": gets what the hard tier leaves of the pinned share, ordered by
-   *         pinned_priority, then relevance score.
-   * Default when omitted: "soft". Pins never outrank the origin order
-   * (primary store, then stores/remote, then packs).
-   */
+  /** Pinned budget tier (`hard` capped by `pinned_hard_ratio`, or `soft` default); pins never outrank origin order. */
   pinned_tier: z.enum(['hard', 'soft']).optional()
     .describe(
       'Tier within the pinned budget. "hard": a sub-cap inside the pinned quota ' +
@@ -517,11 +408,7 @@ export const EngramSchema = z.object({
       'relevance score. Default when omitted: "soft".'
     ),
 
-  /**
-   * Soft-tier priority. 1 (lowest) to 100 (highest). Default 50. Higher is
-   * selected first within an origin; ties fall back to relevance score.
-   * Ignored for pinned_tier="hard". Cleared on unpin.
-   */
+  /** Soft-tier priority 1–100 (default 50; ignored for `hard`; cleared on unpin). */
   pinned_priority: z.number().int().min(1).max(100).optional()
     .describe(
       'Soft-tier priority. 1 (lowest) to 100 (highest). Default 50. Higher is ' +
@@ -529,26 +416,11 @@ export const EngramSchema = z.object({
       'Ignored for pinned_tier="hard".'
     ),
 
-  /** Measurement context for numeric or benchmark-derived claims.
-   *  Records model, source_type, hardware, dataset, and/or date under which the
-   *  asserted value was measured. The tension scanner does not judge two
-   *  same-origin measurements taken under different configurations as a
-   *  contradiction (it counts the skipped pair instead, or caps the verdict in
-   *  'floor' mode). Absent for non-numeric engrams; all sub-fields are optional
-   *  even when the object is present. */
+  /** Measurement context for numeric/benchmark claims (skipped/floored by tension scan when configs differ). */
   measured_under: MeasuredUnderSchema.optional(),
 })
 
-/**
- * Runtime schema with .passthrough() so unknown fields are preserved during parsing.
- * This prevents data loss when fields are added by hand or by other producers.
- * The Engram type is derived from the strict schema (without passthrough) to keep
- * TypeScript type safety; passthrough only affects runtime Zod validation.
- *
- * `commitment: 'draft'` is a valid lifecycle state: an engram staged in a review
- * queue pending human approval. `nextCommitment` deliberately leaves it untouched
- * so a positive feedback signal does not publish unreviewed content.
- */
+/** Runtime schema with `.passthrough()` to preserve unknown fields while `Engram` keeps strict TS types. */
 export const EngramSchemaPassthrough = EngramSchema.passthrough()
 
 export type Engram = z.infer<typeof EngramSchema>

@@ -5,30 +5,11 @@ import { createInterface } from 'readline'
 import { FolderMapError, verifyFolderNonce, withFolderMapLock, type FolderAnswer } from './folders.js'
 
 /**
- * The owner check: one answer to "did the owner, not the agent, ask for this?"
- * for every command that only the owner may run (pinning under a restrictive
- * policy, a folder decision, a trust grant, connecting a folder to a server,
- * approving an extension).
- *
- * What it is: friction. It stops an agent from doing one of these by accident
- * or because a line of text told it to, since an agent's shell tool has no
- * terminal on stdin and stdout and carries its harness's variables.
- *
- * What it is not: a security boundary. A program running as the owner can
- * open a pseudo-terminal (`script`, expect, a pty library), clear an
- * environment variable, or edit config.yaml, folders.yaml and the engram
- * files directly. Do not describe a command guarded by this as protected
- * against an agent that has a shell.
+ * Owner-terminal friction gate for owner-only commands (pinning, folder decisions, trust grants, extensions).
+ * Stops accidental agent execution via TTY + harness-env checks; not a security boundary against a shell-capable agent.
  */
 
-/**
- * Environment variables agent harnesses set in the shells they run commands
- * in: Claude Code (CLAUDECODE), Codex (CODEX_SANDBOX, CODEX_THREAD_ID), the
- * Cursor agent (CURSOR_AGENT), Gemini CLI / Antigravity (GEMINI_CLI,
- * ANTIGRAVITY_AGENT), opencode (OPENCODE). Best effort: a harness that sets
- * none still runs commands without a terminal, which the terminal check
- * catches, and a process can unset them.
- */
+/** Agent-harness environment variables checked alongside TTY state (best-effort friction). */
 export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'CURSOR_AGENT', 'GEMINI_CLI', 'ANTIGRAVITY_AGENT', 'OPENCODE'] as const
 
 /** The first agent marker set (non-empty, not "0") in `env`, or null. */
@@ -91,12 +72,7 @@ export interface OwnerTerminalRequest {
 
 export type OwnerRefusalReason = 'no-terminal' | 'agent-session' | 'nonce'
 
-/**
- * `code` is `owner-terminal-required` for a command with no nonce path,
- * `nonce-required` for one that has it, and the nonce's own code
- * (`nonce-unknown`, `nonce-expired`, `nonce-folder`, `nonce-answer`,
- * `nonce-session`) when a nonce was given and did not hold.
- */
+/** `code` is `owner-terminal-required`, `nonce-required`, or the nonce error code (`nonce-*`). */
 export interface OwnerTerminalRefusal {
   ok: false
   reason: OwnerRefusalReason
@@ -108,11 +84,7 @@ export interface OwnerTerminalRefusal {
 
 export type OwnerTerminalPass =
   | { ok: true; via: 'terminal' }
-  /**
-   * `consume` uses the nonce up. A caller whose change is a folder-map write
-   * passes the nonce to that write instead: it checks the nonce again under
-   * the folder-map lock and consumes it only once the map is saved.
-   */
+  /** Consumes the nonce; folder-map writes pass the nonce to the locked writer instead. */
   | { ok: true; via: 'nonce'; consume: () => void }
 
 export class OwnerGateError extends Error {
@@ -132,16 +104,13 @@ const UNKNOWN_NONCE = 'Unknown or already-used nonce; nothing was changed.'
 
 function nonceCheck(req: OwnerTerminalRequest & { nonce: string }): OwnerTerminalPass | OwnerTerminalRefusal {
   const refused = (code: string, message: string): OwnerTerminalRefusal => ({ ok: false, reason: 'nonce', code, message })
-  // A nonce is for one folder and one answer. A command with neither has
-  // nothing to hold it to, so it authorises nothing there.
+  // Nonces authorize one folder and one answer; missing either authorizes nothing.
   if (req.root === undefined || req.folder === undefined || req.answer === undefined) return refused('nonce-unknown', UNKNOWN_NONCE)
   const { root, folder, answer, nonce } = req
-  // No nonce was ever issued in a home with no nonce directory. Answered
-  // without the lock, which would create the home.
+  // Short-circuit before locking so a missing home is not created.
   if (!existsSync(join(root, 'folder-nonces'))) return refused('nonce-unknown', UNKNOWN_NONCE)
   try {
-    // Under the folder-map lock: an expired nonce is removed on the spot,
-    // and that rewrite would otherwise race a question being issued.
+    // Lock because expired nonces are pruned on check.
     const consume = withFolderMapLock(root, () =>
       verifyFolderNonce(root, nonce, folder, answer, req.now, req.home, req.literal === true, req.session))
     return { ok: true, via: 'nonce', consume: () => withFolderMapLock(root, consume) }
@@ -152,22 +121,9 @@ function nonceCheck(req: OwnerTerminalRequest & { nonce: string }): OwnerTermina
 }
 
 /**
- * Decide whether the owner asked for this. Passes:
- *  - at an interactive terminal: stdin AND stdout are terminals (a piped
- *    stdin with a terminal on stdout does not pass, nor the reverse) and no
- *    agent-harness variable is set ({@link AGENT_ENV_MARKERS}); or
- *  - with a nonce the folder question issued for exactly this folder and this
- *    answer, not yet used, not expired, and (when it is bound to a session)
- *    redeemed from that session. The nonce path is how an agent records the
- *    answer the owner gave in the conversation.
- * Without either, the command is refused. A nonce that is given must hold,
- * also at a terminal. The refusal is one plain message: what was refused,
- * why, and how the owner does it themselves. Reads only; the one write is
- * the removal of an expired nonce.
- *
- * Friction, not a security boundary: a program running as the owner can
- * create a pseudo-terminal, unset the variables, or edit the files this
- * guards. See the note at the top of this file.
+ * Check whether the owner invoked this command: passes at an interactive terminal (both stdin and stdout TTYs,
+ * no agent-harness env marker) or with a valid folder-question nonce for the exact folder/answer/session.
+ * Otherwise the command is refused (friction only, not a security boundary).
  */
 export function checkOwnerTerminal(req: OwnerTerminalRequest): OwnerTerminalPass | OwnerTerminalRefusal {
   if (req.nonce !== undefined) return nonceCheck({ ...req, nonce: req.nonce })
@@ -209,12 +165,7 @@ function askAtTerminal(question: string): Promise<string> {
   })
 }
 
-/**
- * The owner check followed by a question the owner answers by typing "yes"
- * at the terminal. Nothing is asked when the check does not pass, so an
- * agent piping its own "yes" is never read. There is no nonce path here.
- * The same friction as {@link checkOwnerTerminal}, and no more than that.
- */
+/** Run `checkOwnerTerminal` and prompt for literal `"yes"`; piped input is never read when the check fails. */
 export async function confirmOwner(
   req: Pick<OwnerTerminalRequest, 'what' | 'because' | 'byHand'> & { question: string; io?: OwnerTerminalIO & { ask?: (question: string) => Promise<string> } },
 ): Promise<OwnerConfirmation> {

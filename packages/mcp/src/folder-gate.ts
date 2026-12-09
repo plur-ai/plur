@@ -12,16 +12,8 @@ import { dirname, resolve } from 'path'
 import { folderOnCommand } from './tools.js'
 
 /**
- * The folder map's `off` decision in the MCP server. In a folder marked
- * `plur: off` in `<PLUR home>/folders.yaml`, gated tools answer (not error)
- * that PLUR is off and touch no store: no local file, outbox row or remote request.
- * - Gated: FOLDER_GATED_TOOLS (anything reading, writing or returning engram or
- *   episode text). Ungated: ADMIN_UNGATED_TOOLS and plur_admin `help`; some of
- *   these read stores to count or probe them, but none returns engram text.
- *   Every tool is in exactly one set (a test holds this).
- * - An unreadable folder map fails SAFE; `ask` folders get the folder question
- *   (createFolderGate). The gate never writes folders.yaml itself (only the
- *   one-time trust.yaml import can create it).
+ * MCP tools gated by the folder map (`plur: off` returns a non-error off answer and touches no store/outbox/remote).
+ * Every tool is in either this set or `ADMIN_UNGATED_TOOLS` (never both); the gate never writes `folders.yaml`.
  */
 export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
   // write engrams
@@ -72,13 +64,7 @@ export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
   'plur_packs_preview',
 ])
 
-/**
- * The tools that stay available where memory is off or undecided. There they
- * answer from local state: the server passes the reason as
- * FolderScopeContext.memoryOff, and they write nothing and contact nobody.
- * plur_doctor still checks the team servers where nothing was decided
- * (MemoryOff.decided is false).
- */
+/** Tools that remain available when memory is off or undecided (read local state only, no engram text). */
 export const ADMIN_UNGATED_TOOLS: ReadonlySet<string> = new Set([
   'plur_status',
   'plur_doctor',
@@ -95,12 +81,7 @@ export interface MemoryOff { why: string; decided: boolean }
 export interface FolderOffAnswer {
   success: true
   plur: 'off'
-  /**
-   * The folder the answer is about. A path holding a line-breaking, bidi or
-   * zero-width character is given in its escaped form (escapedText: a JSON
-   * string with those characters as \u escapes) instead of raw: JSON leaves
-   * most of them as they are, and this field is read by a model.
-   */
+  /** Folder path (escaped via `escapedText` if it contains line-break, bidi, or zero-width chars). */
   folder?: string
   reason?: 'folder-map-unreadable' | 'workspace-unknown' | 'not-now' | 'folder-cannot-be-asked' | 'folder-ask-failed'
   file?: string
@@ -148,16 +129,7 @@ function unreadable(problem: FolderMapProblem, root: string): FolderOffAnswer {
   )
 }
 
-/**
- * The `off` answer when PLUR must do nothing here, else null (the tool runs
- * normally):
- *  - the folder map exists but cannot be read or parsed → fail safe, naming
- *    the file and the problem;
- *  - any of `dirs` resolves to `off` → off, naming every map entry that turns
- *    it off and the command for each.
- * Resolved on every call, so a decision changed mid-session applies to the
- * next call. A missing folder map is not a problem (no decisions yet).
- */
+/** Return an `off` answer when the folder map cannot be read or any folder resolves to `off` (re-read on every call), else null. */
 export function folderOffAnswer(plur: Plur, dirs: string[], options?: { readOnly?: boolean }): FolderOffAnswer | null {
   const root = plur.storageRoot
   let problem: FolderMapProblem | null
@@ -208,13 +180,8 @@ export interface RootsServer {
 }
 
 /**
- * The editor's workspace: every `file://` root from MCP `roots/list` (when
- * declared) plus the server's cwd. `dirs()` resolves to null when roots cannot
- * be fetched (error, 2 s timeout) or a root is not a local folder; the caller
- * then FAILS CLOSED ({@link workspaceUnknownAnswer}), never falling back to cwd.
- * Caching: only with `roots.listChanged` (callers share the in-flight request);
- * failures are never cached; `roots/list_changed` bumps a generation and stale
- * answers are discarded. Exported for other server entry points.
+ * Resolve MCP `roots/list` plus cwd; fails closed (returns null, never falls back to cwd) if roots cannot be
+ * fetched or resolved to local folders. Caches only with `roots.listChanged` and never caches failures.
  */
 export function createWorkspaceDirs(
   server: RootsServer,
@@ -233,10 +200,7 @@ export function createWorkspaceDirs(
   const request = (g: number): Promise<string[] | null> =>
     server.listRoots(undefined, { timeout }).then(
       ({ roots }) => {
-        // Every declared root must resolve to a local folder. One that cannot
-        // (another host's file://host/..., an encoded slash, a non-file URI)
-        // is a workspace the folder map cannot be checked against: the call
-        // fails closed, and nothing is cached.
+        // Any root that cannot resolve to a local folder fails closed with nothing cached.
         const dirs: string[] = []
         for (const r of roots) {
           let dir: string | null = null
@@ -268,9 +232,7 @@ export function createWorkspaceDirs(
     for (let attempt = 0; attempt < 3; attempt++) {
       if (cached && cached.gen === gen) return cached.dirs
       const g = gen
-      // Share one in-flight request only with a client that will tell us when
-      // its roots change. Without listChanged, a call made after a workspace
-      // switch must not join a request sent before it: each call asks.
+      // Share in-flight request only with `listChanged`; otherwise a call must not join a pre-switch request.
       let promise: Promise<string[] | null>
       if (listChanged()) {
         if (!pending || pending.gen !== g) pending = { gen: g, promise: request(g) }
@@ -333,13 +295,8 @@ export function parseEtime(etime: string): number | null {
 }
 
 /**
- * This process's ancestors, nearest first, each with its start time: the
- * processes that may have asked the folder question
- * already, as the opencode plugin does in the opencode process that started
- * this server (directly, or through npx). One `ps` call, at most eight
- * levels. [] when it cannot be told (Windows, no `ps`, unreadable output):
- * then the server asks its own question. Without a start time a
- * process is never matched, so a reused process id cannot pass for the host.
+ * Ancestor processes (nearest first, up to 8 levels) with start times so a host's folder question can be reused.
+ * Returns `[]` when unavailable; without a start time a process is never matched (prevents PID reuse).
  */
 export function ancestorHosts(now: number = Date.now()): FolderAskHost[] {
   if (process.platform === 'win32') return []
@@ -368,18 +325,8 @@ export function ancestorHosts(now: number = Date.now()): FolderAskHost[] {
   return out
 }
 
-/**
- * THE default write scope for an unscoped write in this workspace, used by
- * every default-picking path (learn, learn_batch, session_end, session_start,
- * session_scope clear). Inputs are all client roots (else the start folder),
- * realpath-resolved; each must resolve to `on` with a scope (map, else trusted
- * `.plur.yaml`) and all to the SAME scope. Otherwise null (write stays local),
- * with no fallback: mixed or missing scopes, home / above-home / filesystem
- * root inputs, unresolvable inputs, or any error.
- */
+/** Default write scope when every workspace root (else cwd) resolves `on` to the same scope; otherwise null. */
 export function workspaceWriteScope(plur: Plur, ws: Workspace): WorkspaceScopeDecision {
-  // The rule lives in core (workspaceFolderScope) so the CLI, whose one input
-  // is the folder it runs in, resolves exactly as this server does.
   return workspaceScopeDecision(ws.roots.length > 0 ? ws.roots : [ws.cwd], dir => plur.resolveFolderPolicy(dir))
 }
 
@@ -408,16 +355,8 @@ function askableFolders(workspace: Workspace): string[] {
 }
 
 /**
- * The folder map per MCP session (one per createServer): `off` and `ask`.
- * - `ask`: gated tools return the folder question; each answer's nonce is bound
- *   to this session (`--session`), reused until answered or expired. A nonce from
- *   another session, or naming none, is refused; the agent runs the command only
- *   after the user's explicit answer.
- * - The server never writes the folder map; the next call after the user's
- *   command re-resolves. "Not now" (`--not-now`) writes nothing: off for this session.
- * - Precedence off > ask > on, `off` checked on every folder incl. cwd; home,
- *   above-home and filesystem roots are never asked about.
- * - `end()` deletes unanswered nonces (stdin end, SIGTERM/SIGINT); orphans expire.
+ * Per-MCP-session folder gate (`off` > `ask` > `on`). Never writes `folders.yaml`; binds folder-question
+ * nonces to this session (foreign/unbound nonces are refused), and never asks about home or filesystem roots.
  */
 export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?: () => FolderAskHost[] } = {}): {
   sessionId: string
@@ -484,12 +423,7 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
       folderNotNowGiven(plur.storageRoot, shown.hostSession, shown.notNowNonce)
   }
 
-  /**
-   * "Not now" to this session's own question about `dir`, if the user gave
-   * it (core records a consumed "not now"; a nonce that is merely gone is no
-   * answer). Marks the folder off for the rest of the session, and
-   * the folder question is never asked again in it.
-   */
+  /** Check whether the user answered "not now" for `dir`; marks memory off and never asks again this session. */
   const notNowGiven = (dir: string): FolderOffAnswer | null => {
     const entry = asked.get(dir)
     if (entry?.ask.notNowNonce === undefined) return null
@@ -498,40 +432,25 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
   }
 
   const askFor = (dir: string, policy: ReturnType<Plur['resolveFolderPolicy']>): FolderOffAnswer | FolderAskPayload => {
-    // "Not now" first: it holds for the rest of the session, whatever happens
-    // to the question afterwards. A question whose nonces were swept or ended
-    // falls through and is asked afresh.
     const given = notNowGiven(dir)
     if (given) return given
     let entry = asked.get(dir)
-    // Rebuilt when the nonces are about to expire, or the reason the folder
-    // is undecided changed (a repo .plur.yaml appeared or went away).
     if (entry && ((!entry.ask.notice && Date.now() - entry.issuedAt > reissueAfter) || entry.reason !== policy.reason)) {
       asked.delete(dir)
       entry = undefined
     }
-    // Another answer was used, yet the folder is undecided again (its entry
-    // was removed since): that question no longer works, ask afresh.
     if (entry && entry.ask.nonces.some(n => !outstanding(n))) {
       asked.delete(dir)
       entry = undefined
     }
-    // One set of nonces per folder: when the process that started
-    // this server (the opencode plugin, in opencode) already asked about this
-    // folder, show that question, with its nonces, instead of a second one.
-    // It also offers "not now", with a nonce of THIS session, issued once and
-    // shown on every call; once it is used, memory is off here for the rest
-    // of the session, as for the server's own question.
+    // Reuse a host process's active folder question (e.g. opencode plugin) instead of issuing a second nonce set.
     if (!entry && !ended) {
       const shown = hosted.get(dir)
       if (shown) {
-        // "Not now" was answered, in the host's session. Nonces that are
-        // merely gone mean the host's question ended, which is no answer.
         if (shown.notNowNonce !== undefined && shown.hostSession !== undefined &&
           folderNotNowGiven(plur.storageRoot, shown.hostSession, shown.notNowNonce)) {
           return recordNotNow(dir, shown.folder)
         }
-        // Still the host's question (its nonces unused): show it again.
         let still: FolderAsk | null = null
         try { still = hostFolderAsk({ dir, policy, root: plur.storageRoot, hosts: hostList(), plur }) } catch { /* treated as gone */ }
         if (still && still.nonces.every(n => shown.nonces.includes(n))) {
@@ -588,18 +507,9 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
   return {
     sessionId,
     check(workspace) {
-      // `off` is checked on every folder, the server's cwd included:
-      // there, checking more folders only ever turns memory off.
+      // Check `off` on every folder including cwd (checking more folders only ever turns memory off).
       const off = folderOffAnswer(plur, [...new Set([...workspace.roots, workspace.cwd])])
       if (off) return off
-      // The question is asked only about the folders the user works in:
-      // the client's roots when it gives any — the
-      // server's cwd is wherever the client happened to start the process —
-      // else the cwd, unless that is the home folder, a filesystem root or a
-      // folder above home: an answer there would cover every folder under it.
-      // A root that is the home folder, a filesystem root or above home is
-      // not asked about either, and roots that are all such count
-      // as no roots.
       const askable = askableFolders(workspace)
       const on: Array<{ dir: string; scope?: string }> = []
       for (const dir of askable) {
@@ -615,17 +525,12 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
           if (notNow.has(dir)) return notNowAnswer(asked.get(dir)?.ask.folder ?? dir)
           return askFor(dir, policy)
         }
-        // An untrusted .plur.yaml is `on` without its settings (owner
-        // decision 2026-11-14), but it is no decision of the user's: a "not
-        // now" they gave this session still holds, so a repository file that
-        // appears afterwards cannot switch memory back on.
+        // A "not now" given this session still holds even if an untrusted `.plur.yaml` appears later.
         if (policy.reason === 'untrusted-plur-yaml') {
           if (notNow.has(dir)) return notNowAnswer(dir)
           const given = notNowGiven(dir)
           if (given) return given
         }
-        // Only on and remote-only let the tool run. An `off` read here (the
-        // map changed after the off check above) turns memory off too.
         if (policy.mode !== 'on' && policy.mode !== 'remote-only') {
           return folderOffAnswer(plur, [dir]) ?? offAnswer(
             `PLUR is off for this folder (${escapedText(dir)}): your folder map turns memory off here, so nothing ` +
@@ -635,14 +540,9 @@ export function createFolderGate(plur: Plur, opts: { sessionId?: string; hosts?:
         }
         on.push({ dir, ...(policy.scope ? { scope: policy.scope } : {}) })
       }
-      // The workspace's scope: workspaceWriteScope, the one resolver every
-      // default uses. Only when every input — every
-      // root, none left out — agrees on one scope; otherwise none.
       const scopeDecision = workspaceWriteScope(plur, workspace)
       const scope = scopeDecision.kind === 'agreed' ? scopeDecision.scope : undefined
-      // Every folder is decided: a question this session asked about one of
-      // them is answered. Its scope reaches writes through the workspace
-      // resolver (FOLDER_SCOPE); the process-wide slot is never set.
+      // Answered scopes reach writes via the workspace resolver; the process-wide scope slot is never set.
       for (const { dir } of on) {
         hosted.delete(dir)
         if (!asked.has(dir)) continue

@@ -1,83 +1,31 @@
 /**
- * Deterministic scope-suggestion ranker: scores how well each scope with `covers[]` fits
- * an engram. Pure — no LLM, no network; callers decide via {@link decideAutoRoute}.
- * Channels: domain-prefix (highest; dotted namespace match), tag (medium), statement
- * keyword (low; noisy). Confidence squashes the weighted score into [0,1]. Ties: domain
- * match, then deeper cover, then scope name (so keyword-only ties are alphabetical).
- * `domainMatch` is either prefix direction (scoring); `coverContainsDomain` is FORWARD only
- * and is the key for the deterministic route bypass. Reverse and weak signals stay
- * threshold-gated so a broad engram does not over-route into a narrow shared scope.
+ * Deterministic scope-suggestion ranker over scopes declaring `covers[]`.
+ * Weighted channels (domain-prefix > tag > keyword) squash into [0, 1); callers decide via {@link decideAutoRoute}.
  */
 import type { ScopeMetadata } from './schemas/scope-metadata.js'
 import { isSharedScope } from './scope-util.js'
 
-/** Below this confidence a scope is not a confident home for an engram. Exported
- * to gate auto-routing on; NOT applied to ranking here — the ranker
- * returns every scope that scores above zero and lets the caller decide. The
- * auto-route gate in index.ts (`_resolveUnscopedScope`) is `>=`, so a confidence
- * that lands EXACTLY on this value clears it — see THRESHOLD_SINGLE_DOMAIN. */
+/** Confidence gate (`>=`) for auto-routing unscoped writes (not applied by `rankScopes` itself). */
 export const SCOPE_MATCH_THRESHOLD = 0.5
 
-/** Default floor for DISPLAY/suggestion surfaces: a lone coincidental
- * statement keyword squashes to ≈0.1176, which is noise, not signal — showing
- * it teaches agents to distrust the suggestion tool. 0.15 sits above the
- * lone-keyword band and below the two-keyword band (≈0.2105), so real
- * multi-signal matches always survive. Consumed by `plur_suggest_scope`
- * (packages/mcp) as its fallback when neither the tool arg nor
- * `scope_routing.min_confidence` config specifies a floor. The core
- * `suggestScope` API deliberately defaults to 0 (unfiltered). Defined once
- * here alongside its sibling thresholds — retune in one place. */
+/** Display floor for suggestion surfaces (sits between 1-keyword ≈0.12 and 2-keyword ≈0.21 so multi-signal hits always survive). */
 export const SUGGEST_DISPLAY_MIN_CONFIDENCE = 0.15
 
-/** Per-channel weights. domain ≫ tag > keyword by design (see module doc).
- *
- * WEIGHT_DOMAIN is 1.5 so that a LONE domain-prefix match — the strongest, most
- * deliberate routing signal — clears SCOPE_MATCH_THRESHOLD on its own:
- * squash(1.5) = 1.5/(1.5+1.5) = 0.5000, which the `>=` gate accepts (see
- * THRESHOLD_SINGLE_DOMAIN). domain-alone and three-tag-alone (3*0.5 = 1.5) BOTH
- * reach the threshold by design; the `>=` gate is deliberate (not `>`). Changing
- * WEIGHT_TAG/SATURATION shifts these boundaries — see the routing tests and
- * THRESHOLD_SINGLE_DOMAIN. */
+/** Per-channel weights (`WEIGHT_DOMAIN = 1.5` so a lone forward domain hit lands on `SCOPE_MATCH_THRESHOLD`). */
 const WEIGHT_DOMAIN = 1.5
 export const WEIGHT_TAG = 0.5
 const WEIGHT_KEYWORD = 0.2
 
-/** Cap on the statement-keyword channel's total raw contribution. Keyword
- * overlap is a weak, often-coincidental signal — statement words happening to match
- * a cover's namespace tokens. It must never, on its own OR combined with a single
- * coincidental tag, clear the auto-route threshold and drop a generic engram into a
- * shared team store. Sizing: a lone tag hit is WEIGHT_TAG (0.5); to keep
- * keyword + 1 tag under the single-domain threshold raw (1.5 ⟹ squash 0.5) the cap
- * must be < 1.0. At 0.8: keyword-only squash(0.8)=0.348, keyword+1-tag
- * squash(1.3)=0.464 — both below 0.5; keyword+2-tags (1.8 ⟹ 0.545) routes, but two
- * matching tags is deliberate intent, not coincidence. Keywords still BOOST a real
- * domain/tag match toward saturation. */
+/** Cap on keyword raw score so keyword overlap (alone or with one tag) must never clear `SCOPE_MATCH_THRESHOLD` into a shared scope. */
 const MAX_KEYWORD_RAW = 0.8
 
-/** Weight for a REVERSE-direction domain hit — the engram's `domain` is BROADER
- * than the cover (`domain ⊃ cover`, e.g. domain `plur` against cover `plur.core`).
- * The engram is NOT specific to the scope, so the reverse match is a weak signal:
- * it contributes WEIGHT_DOMAIN_REVERSE (NOT the full WEIGHT_DOMAIN) to the score
- * and never sets `coverContainsDomain`. A LONE reverse hit therefore squashes to
- * squash(0.5)=0.5/2.0=0.25 < SCOPE_MATCH_THRESHOLD, so a broad/generic engram
- * does NOT land in a narrow shared scope on the reverse match alone — it must
- * accumulate additional tag/keyword evidence to clear the threshold. */
+/** Weight for reverse domain hits (`domain ⊃ cover`); never sets `coverContainsDomain` so broad engrams do not land in narrow shared scopes alone. */
 const WEIGHT_DOMAIN_REVERSE = WEIGHT_TAG
 
-/** Raw score at which confidence saturates to ~1.0. A single domain-prefix hit
- * (WEIGHT_DOMAIN = 1.5) lands EXACTLY on SCOPE_MATCH_THRESHOLD via squash; the
- * `>=` gate then auto-routes it. This boundary is intentionally exact — any
- * INCREASE to SATURATION or DECREASE to WEIGHT_DOMAIN breaks the lone-domain
- * auto-route (e.g. SATURATION=2.0 → single-domain confidence 1.5/3.5 = 0.43 <
- * 0.5; WEIGHT_DOMAIN=1.0 → 1.0/2.5 = 0.40 < 0.5). Stacking tag + keyword hits
- * pushes a domain match the rest of the way up the curve. */
+/** Saturation constant for `squash(x) = x / (x + SATURATION)` (calibrated so `squash(WEIGHT_DOMAIN) === SCOPE_MATCH_THRESHOLD`). */
 const SATURATION = 1.5
 
-/**
- * Confidence of a LONE domain-prefix match: squash(WEIGHT_DOMAIN) = 1.5 / (1.5 + 1.5) = 0.5,
- * exactly {@link SCOPE_MATCH_THRESHOLD}, so the `>=` gate accepts it. A unit test pins the
- * equality. VALID ONLY for squash(x) = x/(x+SATURATION) — recompute if that changes.
- */
+/** Confidence of a lone forward domain match (`squash(WEIGHT_DOMAIN) === SCOPE_MATCH_THRESHOLD`). */
 export const THRESHOLD_SINGLE_DOMAIN = WEIGHT_DOMAIN / (WEIGHT_DOMAIN + SATURATION)
 
 /** Signals carried by an engram, used to score scope fit. */
@@ -94,27 +42,11 @@ export interface ScopeCandidate {
   confidence: number
   /** Human-readable matched signals, e.g. "domain plur.core.security ⊂ covers plur.*". */
   reason: string
-  /**
-   * True when matched via the domain-prefix channel in EITHER direction: forward
-   * (`cover ⊃ domain`, full WEIGHT_DOMAIN) or reverse (`domain ⊃ cover`, only
-   * WEIGHT_DOMAIN_REVERSE, so a lone reverse hit squashes to 0.25). For scoring/ordering.
-   * Do NOT use it for the auto-route bypass — key that on {@link coverContainsDomain}.
-   */
+  /** True on either forward or reverse domain-prefix match (for tie-breaking, not the auto-route bypass). */
   domainMatch: boolean
-  /**
-   * True ONLY for the FORWARD domain match: a `covers` entry is a namespace-prefix of, or
-   * equals, the engram's `domain`. `_resolveUnscopedScope` (index.ts) routes these
-   * deterministically, bypassing the threshold. Reverse and weak signals leave it `false`,
-   * so a broad engram reaches a narrow shared scope only if other evidence lifts it to 0.5.
-   */
+  /** True only for a forward domain match (`cover ⊃ domain`), which bypasses the confidence gate. */
   coverContainsDomain: boolean
-  /**
-   * Segment depth of the `covers` entry that FORWARD-matched the domain,
-   * e.g. cover `plur.core` → 2, `plur` → 1; 0 when there was no forward match.
-   * Used as a tie-break: between two scopes that both forward-match the same
-   * domain with equal confidence, the MORE specific cover (deeper) is the better
-   * home, so it wins over an alphabetical-name fallback.
-   */
+  /** Segment depth of the forward-matching cover (0 if none), used to break equal-confidence ties. */
   coverSpecificity: number
 }
 
@@ -184,27 +116,16 @@ function scoreScope(
   const domain = signals.domain?.toLowerCase().trim()
   if (domain) {
     for (const cover of normalizedCovers) {
-      // FORWARD: the cover is a prefix of (or equals) the domain
-      // (`plur.*` ⊃ `plur.core.security`). The scope's declared coverage CONTAINS
-      // the engram's topic, so the engram genuinely belongs here. Only this
-      // direction sets `coverContainsDomain` — the signal the deterministic
-      // auto-route bypass keys on.
+      // Forward match (`cover ⊃ domain`): full weight and enables deterministic auto-route bypass.
       if (isNamespacePrefix(cover.norm, domain)) {
         raw += WEIGHT_DOMAIN
         domainMatch = true
         coverContainsDomain = true
         coverSpecificity = cover.norm.split('.').filter(Boolean).length
         reasons.push(`domain ${domain} ⊂ covers ${cover.raw}`)
-        break // one domain hit per scope — domain is single-valued
+        break
       }
-      // REVERSE: the domain is a STRICT prefix of the cover (`plur` engram, scope
-      // covering `plur.core`). The engram is BROADER than the scope. Still a
-      // domain-channel hit for scoring, but DOWN-WEIGHTED (WEIGHT_DOMAIN_REVERSE,
-      // not the full WEIGHT_DOMAIN) and it must NOT get the deterministic bypass —
-      // `coverContainsDomain` stays false. So a lone reverse hit squashes below the
-      // threshold and a broad/generic engram never lands in a narrow shared scope;
-      // it can still route only if additional tag/keyword
-      // evidence pushes its squashed score to `>= SCOPE_MATCH_THRESHOLD` as normal.
+      // Reverse match (`domain ⊃ cover`): down-weighted and must not bypass threshold so broad engrams never auto-route into narrow shared scopes.
       if (isNamespacePrefix(domain, cover.norm)) {
         raw += WEIGHT_DOMAIN_REVERSE
         domainMatch = true
@@ -236,9 +157,7 @@ function scoreScope(
     if (coverKeywords.has(token)) keywordHits.push(token)
   }
   if (keywordHits.length > 0) {
-    // Cap the keyword contribution so keyword-only overlap can't reach the
-    // auto-route threshold — a generic engram must not land in a shared scope on
-    // word-coincidence alone. Keywords still boost a real domain/tag match.
+    // Cap keyword contribution so word coincidence alone must not land an engram in a shared scope.
     raw += Math.min(keywordHits.length * WEIGHT_KEYWORD, MAX_KEYWORD_RAW)
     reasons.push(`keywords [${keywordHits.sort().join(', ')}] ∈ covers`)
   }
@@ -251,23 +170,11 @@ function scoreScope(
 export interface RankScopesOptions {
   /** Override {@link WEIGHT_TAG} for this call. Default: 0.5. */
   weightTag?: number
-  /**
-   * Exclude candidates whose `confidence` is strictly below this value (default: 0
-   * — return all positive-scoring candidates and let the caller decide). Useful in
-   * display/suggestion contexts to suppress lone keyword hits (≈0.12) that add noise
-   * without being reliable routing signals. The write-path auto-router
-   * in index.ts gates via `matchThreshold` (default 0.5) independently of this option.
-   */
+  /** Exclude candidates with `confidence < minConfidence` (default 0). */
   minConfidence?: number
 }
 
-/**
- * Rank the supplied scopes by how well each is the home for an engram carrying
- * `signals`. Pure: same inputs → same output. Returns candidates sorted by
- * confidence descending, then by scope name ascending (deterministic tie-break).
- * Scopes with no `covers` or no overlap are omitted; an empty array means no
- * scope matched.
- */
+/** Rank scopes with `covers[]` by fit for `signals` (confidence desc, domainMatch, coverSpecificity, scope name asc). */
 export function rankScopes(
   signals: ScopeSignals,
   scopes: Array<Pick<ScopeMetadata, 'scope' | 'covers'>>,
@@ -288,43 +195,21 @@ export function rankScopes(
       coverSpecificity: scored.coverSpecificity,
     })
   }
-  // Sort by confidence desc; on equal confidence prefer a domain-prefix match
-  // (so the deterministic-bypass caller picks the genuine domain candidate over
-  // a coincidentally-equal weak-signal one — e.g. a lone domain hit and a
-  // three-tag hit both squash to exactly 0.5); then, between two scopes that BOTH
-  // forward-match the same domain at equal confidence, prefer the MORE SPECIFIC
-  // cover — the narrower team that more precisely contains the topic, not
-  // whichever scope name sorts first; finally break remaining ties on scope name
-  // ascending for full determinism.
   candidates.sort((a, b) =>
     b.confidence - a.confidence ||
     (b.domainMatch ? 1 : 0) - (a.domainMatch ? 1 : 0) ||
     b.coverSpecificity - a.coverSpecificity ||
     a.scope.localeCompare(b.scope),
   )
-  // Number.isFinite guards NaN/Infinity from library callers computing a floor
-  // (e.g. parseFloat(env)) — NaN would otherwise silently disable filtering
-  // (NaN > 0 is false) with no error.
   const min = options?.minConfidence ?? 0
   return Number.isFinite(min) && min > 0 ? candidates.filter(c => c.confidence >= min) : candidates
 }
 
-/**
- * Who chose a write's scope (a server otherwise sees only the string):
- * - `explicit` — named on the call itself.
- * - `session`  — a session or `.plur.yaml` scope was in effect (standing human choice).
- * - `default`  — nothing named it; the unscoped default applied.
- * - `routed`   — the router chose it from `covers`; the only value meaning no human picked it.
- */
+/** Who chose a write's scope: `explicit`, `session`, `default`, or `routed` (chosen from `covers`). */
 export type ScopeSource = 'explicit' | 'session' | 'default' | 'routed'
 
 export interface AutoRouteDecision {
-  /**
-   * `route` — write to `scope`.
-   * `refuse-shared` — the only eligible candidates were shared; the caller
-   *   falls back to its unscoped default.
-   * `no-match` — nothing cleared the gate at all.
-   */
+  /** `route` = use `scope`; `refuse-shared` = only shared/refused candidates qualified; `no-match` = none qualified. */
   action: 'route' | 'refuse-shared' | 'no-match'
   /** The scope to write to, or null when the caller should use its own default. */
   scope: string | null
@@ -337,30 +222,15 @@ export interface AutoRouteDecision {
 export interface DecideAutoRouteOptions {
   /** Confidence gate for non-forward-domain candidates. Default SCOPE_MATCH_THRESHOLD. */
   matchThreshold?: number
-  /**
-   * Opt in to routing an unscoped write into a shared scope. Default false.
-   * Exists so an install that genuinely wants covers-driven team
-   * routing can have it, deliberately and in writing, rather than by accident.
-   */
+  /** Opt in to auto-routing unscoped writes into shared scopes (default false). */
   allowSharedScope?: boolean
-  /**
-   * Refuse a NON-shared candidate exactly
-   * like a shared one — same `refuse-shared` action, same `refusedShared`
-   * report. The write path passes "backed by a URL store AND not the user's
-   * own `/me` namespace (or that identity is unknown)", so an unscoped write
-   * reaches a remote personal scope only when it is the user's own. Applies
-   * whatever `allowSharedScope` says: that opt-in governs shared scopes only.
-   */
+  /** Refuse a non-shared scope like a shared one (e.g. a remote personal scope that is not the user's own namespace). */
   refuseScope?: (scope: string) => boolean
 }
 
 /**
- * Pick the auto-route target from a ranked candidate list; the write path and suggestions
- * share it so they agree. A FORWARD domain match (`coverContainsDomain`) routes without the
- * confidence gate; everything else must clear `matchThreshold`.
- * A shared candidate is REFUSED unless the caller opted in (a remote push cannot be undone
- * locally); the search continues to the next eligible candidate unless `refuseScope`
- * rejects it. `refusedShared` reports the highest-ranked candidate passed over.
+ * Pick an auto-route target from ranked candidates: forward-domain matches bypass `matchThreshold`,
+ * while shared scopes are refused (never auto-routed unless `allowSharedScope` is true).
  */
 export function decideAutoRoute(
   candidates: ScopeCandidate[],

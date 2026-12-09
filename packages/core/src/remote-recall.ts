@@ -1,12 +1,8 @@
 /**
- * Server-authoritative remote recall: one live, timeout-bounded `POST {host}/api/v1/recall`
- * per (url, token) group, merged with local results. NO disk caching of remote engrams; unreachable → local-only + loud degradation.
- * - States: timeout/unreachable count toward the breaker (3 → 5 min skipped_cooldown); 401 auth_expired;
- *   two consecutive 403s forbidden (one is unreachable); 404 unsupported 10 min; 429 honours Retry-After; 422 is neutral.
- * - Breaker, cooldown and 404 TTL are per HOST; 403 streak and 429 per CREDENTIAL. Persisted under the
- *   file lock in `<root>/cache/remote-health.json` (hooks are one-shot); tokens only as truncated hashes.
- * - Dial only relevant scopes (see `Plur._remoteRecallHosts`): same org; a personal `user:` scope dials only the
- *   store entry whose scope equals it exactly, never another user's and never wider; no context → zero calls. `dial: always|never` per store and `PLUR_REMOTE_RECALL=off` override.
+ * Server-authoritative remote recall (`POST {host}/api/v1/recall`) per (url, token),
+ * merged with local results. Remote rows are never cached on disk; unreachable hosts
+ * degrade to local-only with explicit status. Health and breaker state persist under
+ * `<root>/cache/remote-health.json` (tokens hashed).
  */
 
 import { z } from 'zod'
@@ -41,49 +37,25 @@ export {
 // Constants
 // ---------------------------------------------------------------------------
 
-/**
- * Hard cap on the query text sent to a remote host — same privacy rationale
- * as the hook's task truncation (hook-inject.ts): retrieval only needs enough
- * signal to rank candidates; the rest is privacy bleed of pasted secrets or
- * proprietary content.
- */
+/** Hard cap on query text sent to a remote host (limits privacy bleed). */
 export const MAX_REMOTE_QUERY_CHARS = 1000
 
-/** Hard cap on a remote response body — prevents OOM/stall from a
- *  misconfigured or adversarial server returning multi-megabyte JSON. */
+/** Hard cap on a remote response body (prevents OOM/stall from huge JSON). */
 export const MAX_REMOTE_RESPONSE_BYTES = 128 * 1024
 
-/** Default per-call budget. MCP recall keeps this; the hook passes 1500 ms,
- *  session_start warm passes {@link WARM_REMOTE_RECALL_TIMEOUT_MS}.
- *  `PLUR_REMOTE_RECALL_TIMEOUT_MS` wins. */
+/** Default per-call remote timeout (`PLUR_REMOTE_RECALL_TIMEOUT_MS` overrides). */
 export const DEFAULT_REMOTE_RECALL_TIMEOUT_MS = 2000
 
-/** Warm-up budget for the first remote call a process makes: client
- *  cold-start work can push it past the normal budget while the server
- *  answers in milliseconds. Passed by MCP session_start and by the first
- *  remote recall in a `plur recall` process.
- *  `PLUR_REMOTE_RECALL_TIMEOUT_MS` wins. */
+/** Warm-up timeout for first remote call in a process (`PLUR_REMOTE_RECALL_TIMEOUT_MS` overrides). */
 export const WARM_REMOTE_RECALL_TIMEOUT_MS = 5000
 
-/**
- * End-to-end deadline for one recall call, covering the local pipeline and the
- * post-recall bookkeeping write (which can wait up to 180 s for the store
- * lock) as well as the remote leg. A recall returns
- * within this deadline with whatever is ready and says what is missing.
- * `PLUR_RECALL_DEADLINE_MS` overrides it.
- */
+/** End-to-end recall deadline covering local pipeline, remote leg, and bookkeeping (`PLUR_RECALL_DEADLINE_MS` overrides). */
 export const DEFAULT_RECALL_DEADLINE_MS = 10_000
 
-/**
- * How long a recall waits for the store lock before it skips its freshness
- * bookkeeping. The bookkeeping (frequency, last_accessed, co-access
- * edges) is not the answer to the read; a read must not queue behind a writer
- * for it. Uncontended, the lock is taken in milliseconds and nothing changes.
- */
+/** Max lock wait for freshness bookkeeping; reads must not queue behind writers. */
 export const RECALL_BOOKKEEPING_LOCK_WAIT_MS = 500
 
-/** How long before a recall's deadline the remote leg aborts the requests
- *  still in flight, so their outcome is recorded before the reply. */
+/** Lead time before deadline to abort in-flight remote requests so outcomes record cleanly. */
 const DEADLINE_ABORT_LEAD_MS = 25
 
 /** Resolve the effective recall deadline: env override → caller value → default. */
@@ -97,42 +69,19 @@ export function resolveRecallDeadlineMs(
   return DEFAULT_RECALL_DEADLINE_MS
 }
 
-/** How often {@link startBudgetTimer} samples the event loop to tell elapsed
- *  time apart from time this process spent unable to service I/O. */
+/** Event-loop sampling interval for {@link startBudgetTimer}. */
 export const BUDGET_TICK_MS = 50
 
-/**
- * Ceiling on the extra wall time a request may earn back from event-loop
- * starvation (see {@link startBudgetTimer}).
- *
- * Absolute rather than a multiple of the budget: the hook path runs inside a
- * user's prompt with a 1500 ms budget, and a multiplier would let a starved
- * process stretch that into something a human notices. Credit is only ever
- * earned while the loop is genuinely blocked — during which the caller is
- * already waiting on that local work — so the practical worst case is bounded
- * by the local work, not by this constant.
- */
+/** Cap on wall time credited for event-loop starvation (credit is only ever earned while blocked). */
 export const MAX_STARVATION_CREDIT_MS = 5000
 
-/**
- * {@link startBudgetTimer}: a timeout that counts time the request was actually
- * SERVICED. Local work (e.g. BGE embedder init) blocks the event loop, and a
- * plain timer would charge that to the host, so the breaker parks healthy
- * hosts on cold hook calls. Ticks every {@link BUDGET_TICK_MS}; late ticks are
- * credited back, capped by {@link MAX_STARVATION_CREDIT_MS}. Returns a cancel function.
- */
 /** Why a {@link startBudgetTimer} fired. */
 export interface BudgetExpiry {
   /** Extra wall time credited back because this process's loop was blocked. */
   creditMs: number
   /** Wall time since the timer started. */
   wallMs: number
-  /**
-   * True when the timer fired (at the wall-clock hard cap) BEFORE the request
-   * had its full serviced budget — the time was lost to this process's own
-   * blocked event loop, not to the host. Such a timeout is `client_slow` and
-   * is never counted against the host's breaker.
-   */
+  /** True when local event-loop blocking exhausted the wall cap before full service (`client_slow`, never counted against the breaker). */
   clientSlow: boolean
 }
 
@@ -247,30 +196,18 @@ export interface RecallRemoteHostReport {
   state: RemoteHostState
   ms: number
   count: number
-  /** The ids (namespaced, as in the results) of the rows THIS host returned,
-   *  listed before rows from several hosts are merged: one server's ids can
-   *  equal another's, and the merged results keep the first host's row. The
-   *  only per-host attribution a caller gets. */
+  /** Namespaced IDs returned by this host before cross-host dedup. */
   ids: string[]
   detail?: string
   /** Rows it sent from a scope it was not asked for; they were dropped. */
   out_of_scope?: number
 }
 
-/**
- * What the remote (server) leg did on ONE recall call. Unlike
- * `remote_stores` / {@link RemoteStoreStatusEntry}, which report the latest
- * outcome per host for the whole process, this describes this call only.
- * `state` is `ok` when every dialed host answered, the first non-ok host's
- * state otherwise, and `not_dialed` when no host was dialed (no store
- * configured or implicated, `remote: false`, or the kill-switch).
- */
+/** Per-call summary of the remote leg (`ok`, first non-ok host state, or `not_dialed`). */
 export interface RecallRemoteReport {
   state: RemoteHostState | 'not_dialed'
   hosts: RecallRemoteHostReport[]
-  /** Set when hosts were implicated but the query was kept on this machine
-   *  because it matched a category the dialed scopes forbid (state stays
-   *  `not_dialed`). Categories only, never the matched text. */
+  /** Set when sensitive-query filtering skipped dialing (categories only, never matched text). */
   skipped?: RecallRemoteSkip
 }
 
@@ -316,30 +253,20 @@ export interface HostRecallOutcome {
   detail?: string
 }
 
-/** One (url, token) endpoint group to dial, with the RELEVANT granted-scope
- *  subset (already dialing-filtered by the caller) and the store entries for
- *  deterministic row→entry namespacing (config order). */
+/** One (url, token) group to dial with its filtered scopes and config-order store entries. */
 export interface RemoteRecallHost {
   url: string
   token: string
   /** Scopes to request from this host — the dialed relevant subset. */
   scopes: string[]
-  /** Store entries (config order) backing those scopes — the caller passes
-   *  the DIALED entries only. Rows map to the FIRST dialed entry whose scope
-   *  contains the row's scope; `global` rows map to the first DIALED entry.
-   *  This is not what `_loadSecondaryAndPacks` does: that leg narrows a
-   *  `global` row into EVERY store entry whose load returned it, so a global
-   *  row has one load-leg id per such entry and the recall-leg id matches the
-   *  one for this host's first dialed entry. */
+  /** Dialed store entries in config order (rows map to the first matching entry; `global` maps to the first). */
   entries: Array<{ scope: string }>
 }
 
 export interface RemoteRecallResult {
-  /** Validated, scope-guarded, namespaced rows across all hosts (deduped by
-   *  namespaced id — first host wins, scores max-merged). */
+  /** Validated, scope-guarded, namespaced rows across all hosts (first host wins on ID collision; scores max-merged). */
   engrams: Engram[]
-  /** Per-namespaced-id relevance in [0,1]: the server's per-response score
-   *  when present, else rank-mapped within that host's accepted rows. */
+  /** Per-namespaced-id relevance in [0, 1] (server score or rank-mapped fallback). */
   scores: Map<string, number>
   outcomes: HostRecallOutcome[]
 }
@@ -347,8 +274,7 @@ export interface RemoteRecallResult {
 export interface RemoteRecallOptions {
   /** Total per-host budget (headers + body). */
   timeoutMs?: number
-  /** Connect-phase budget (until response headers). Must be shorter than the
-   *  total budget so a blackholed route fails fast. Default: 2/3 of total. */
+  /** Connect-phase budget (default 2/3 of `timeoutMs`). */
   connectTimeoutMs?: number
   limit?: number
   /** Health-state file path (default `<PLUR_PATH|~/.plur>/cache/remote-health.json`). */
@@ -356,17 +282,9 @@ export interface RemoteRecallOptions {
   now?: () => number
   fetchImpl?: typeof fetch
   env?: NodeJS.ProcessEnv
-  /** Starvation-credit ceiling for the budget timers (default
-   *  {@link MAX_STARVATION_CREDIT_MS}); a test seam. */
+  /** Starvation-credit ceiling for budget timers (test seam; default {@link MAX_STARVATION_CREDIT_MS}). */
   maxStarvationCreditMs?: number
-  /**
-   * The recall's end-to-end deadline (epoch ms). Requests still in
-   * flight are aborted just before it and reported `timeout` with detail
-   * `recall_deadline` — without counting against the host's breaker, since
-   * the recall's deadline is not the host's budget. Hosts that answered keep
-   * their rows and outcomes. The call resolves by this time even when a
-   * request ignores its abort signal.
-   */
+  /** End-to-end recall deadline (epoch ms); aborts in-flight requests without tripping the breaker. */
   deadlineAt?: number
 }
 
@@ -374,12 +292,7 @@ export interface RemoteRecallOptions {
 // Org extraction for the dialing rule
 // ---------------------------------------------------------------------------
 
-/**
- * The org segment of a SHARED scope: `project:plur/plur-ai/enterprise` →
- * `plur`; `group:acme/eng` → `acme`; `group:test` → `test`. Personal-family
- * scopes (and `public`, which has no org) → null. Lower-cased for comparison
- * (scope prefixes are case-folded elsewhere too; stored values untouched).
- */
+/** Lowercase org segment of a shared scope (`group:acme/eng` → `acme`), or null for personal/`public`. */
 export function scopeOrg(scope: string | undefined): string | null {
   if (!scope || !isSharedScope(scope)) return null
   const colon = scope.indexOf(':')
@@ -392,12 +305,7 @@ export function scopeOrg(scope: string | undefined): string | null {
 // Envelope validation
 // ---------------------------------------------------------------------------
 
-/**
- * Tolerant envelope. Old servers may
- * return a bare envelope without mode/vector/effective_scopes/dropped_scopes
- * — every field beyond `results` is optional, and unknown fields pass
- * through. A bare array body (defensively) coerces to `{results: [...]}`.
- */
+/** Tolerant recall envelope (unknown fields pass through; bare arrays coerce to `{ results }`). */
 const RecallEnvelopeSchema = z.object({
   results: z.array(z.unknown()).default([]),
   count: z.number().optional(),
@@ -417,14 +325,8 @@ function clamp01(n: number): number {
 }
 
 /**
- * Stamp a store row the way a store LOADER does: narrow `global` to the
- * store's scope, namespace the id (idempotently — `namespaceEngramId`), and
- * set the loader markers `_originalId` / `_storeScope`. Any `_`-prefixed key
- * the row itself carried is dropped first: loader markers are the loader's,
- * never the row's. The input is not mutated.
- *
- * Exported so both remote ingestion legs can share ONE rule; the recall leg
- * uses it below.
+ * Stamp a store row without mutating input: drop any row-supplied `_`-prefixed keys
+ * (loader markers are never the row's), narrow `global` to `storeScope`, and namespace ID.
  */
 export function stampStoreRow(e: Engram, storeScope: string): Engram {
   const cloned: Record<string, unknown> = {}
@@ -446,13 +348,8 @@ export interface ServerMarks { pinned?: true; pinned_tier?: string; commitment?:
 const SERVER_LINKS = ['supersedes', 'superseded_by', 'conflicts'] as const
 
 /**
- * A team server's row as it enters this machine's reads (live, cached, by id):
- * stamped, and without the authority only the owner gives.
- * - Its pin and lock move to `_serverMarks`; the row itself is an ordinary `decided` one.
- * - Its replacement and conflict links name rows of its own store: a bare id in
- *   them is the server's id, so it is put in the store's id form, which a
- *   memory of another store does not have.
- * The driver keeps the server's own values, which an update or a pin reads.
+ * Admit a remote server row into local reads: stamp it, demote server pins/locks into
+ * `_serverMarks`, namespace relation links to `storeScope`, and mark `_fromRemoteStore`.
  */
 export function admitServerRow(e: Engram, storeScope: string): Engram {
   const out = stampStoreRow(e, storeScope) as unknown as Record<string, unknown>
@@ -488,14 +385,7 @@ export function withoutShadowingRows(rows: Engram[], local: readonly Engram[] = 
   return taken.size === 0 ? rows : rows.filter(e => !fromServer(e) || !taken.has(e.id))
 }
 
-/**
- * Validate, scope-guard and namespace one host's rows, and derive scores
- * (server score, else rank-mapped). Rows must fall within a DIALED scope;
- * `global` rows are admitted and narrowed, as in `_loadSecondaryAndPacks`.
- * Row→entry mapping is deterministic (first dialed entry in config order), or
- * RRF dedup splits and feedback misroutes. Rows get `last_accessed = today`
- * and `retrieval_strength = server ?? 0.7` so they do not enter ranking mid-decay.
- */
+/** Validate, scope-guard, namespace, and score one host's rows (normalized activation, fresh `last_accessed`). */
 function processHostRows(
   rawRows: unknown[],
   host: RemoteRecallHost,
@@ -509,15 +399,10 @@ function processHostRows(
   for (const raw of rawRows) {
     if (!raw || typeof raw !== 'object') continue
     const r = raw as Record<string, unknown>
-    // Rows are top-level engrams per the recall envelope; tolerate the DB-row
-    // shape {id, scope, status, data} some surfaces emit (same reshape rule
-    // as RemoteStore: authoritative columns win over `data`).
+    // Tolerate DB-row shape `{ id, scope, status, data }` (authoritative columns win over `data`).
     const candidate = (r.data && typeof r.data === 'object' && !('statement' in r))
       ? { ...(r.data as Record<string, unknown>), id: r.id, scope: r.scope, status: r.status }
       : r
-    // Schema-drift salvage — same rule as RemoteStore.reshape (shared helper):
-    // an engram whose only problem is a drifted optional field stays in
-    // recall, minus that field, instead of silently vanishing.
     const salvaged = salvageRemoteRow(candidate as Record<string, unknown>, { url: host.url, rowId: (candidate as Record<string, unknown>).id })
     if (!salvaged) {
       const safeId = String((candidate as Record<string, unknown>).id ?? '').replace(/[^\w:./-]/g, '?').slice(0, 64)
@@ -526,7 +411,6 @@ function processHostRows(
     }
     nestValidity(salvaged.data, r.created_at)
     const e = salvaged.data as unknown as Engram
-    // Scope guard with explicit global admission.
     const entry = e.scope === 'global'
       ? dialedEntries[0]
       : dialedEntries.find(en => isScopeWithin(e.scope, en.scope))
@@ -536,14 +420,9 @@ function processHostRows(
       continue
     }
     const cloned = admitServerRow(e, entry.scope) as any
-    // The injection scorer iterates `tags` unguarded — a row without them
-    // must not throw at scoring time.
+    // Ensure `tags` is an array so scoring must not throw on a row without tags.
     if (!Array.isArray(cloned.tags)) cloned.tags = []
-    // Activation normalization — synthesized-fresh. The raw `...act` spread
-    // goes FIRST: spread after the type-guarded defaults, it would overwrite
-    // them with the very server values they guard (e.g. a string
-    // `storage_strength` reaching ranking arithmetic). Unmodelled keys still
-    // pass through.
+    // Spread `...act` first so type-guarded defaults win over malformed server values.
     const act = (cloned.activation && typeof cloned.activation === 'object') ? cloned.activation : {}
     cloned.activation = {
       ...act,
@@ -555,8 +434,6 @@ function processHostRows(
     const serverScore = typeof (r as any).score === 'number' && Number.isFinite((r as any).score)
       ? clamp01((r as any).score)
       : undefined
-    // The wire `score` is response metadata, not engram data — don't let it
-    // masquerade as an engram field downstream.
     delete cloned.score
     accepted.push({ engram: cloned as Engram, serverScore })
   }
@@ -566,8 +443,6 @@ function processHostRows(
   const engrams: Engram[] = []
   for (let i = 0; i < n; i++) {
     const { engram, serverScore } = accepted[i]
-    // Rank-mapped fallback when the server sent no score: top row → 1.0,
-    // monotonically decreasing, matching the server contract's shape.
     scores.set(engram.id, serverScore ?? (n - i) / n)
     engrams.push(engram)
   }
@@ -589,14 +464,8 @@ function parseRetryAfterMs(header: string | null, now: number): number | null {
 // ---------------------------------------------------------------------------
 
 /**
- * Dial every host in parallel (`Promise.allSettled`), each within its own
- * AbortController budget (connect-phase budget shorter than total), and
- * return validated/namespaced rows + per-host outcomes. Never throws; never
- * blocks past the budget (nor past `opts.deadlineAt`). Health state is read
- * once at entry; at exit only the fields this call changed, for the hosts it
- * dialed, are written — against the current file, under the file lock (see
- * {@link persistHostChanges}) — so concurrent processes don't lose each
- * other's updates.
+ * Dial hosts in parallel under per-host and overall deadline budgets, returning validated
+ * rows and outcomes. Never throws or exceeds budget; merges changed health fields under lock.
  */
 export async function remoteRecall(
   hosts: RemoteRecallHost[],
@@ -779,31 +648,25 @@ export async function remoteRecall(
       if (res.status === 403) {
         h.failures = 0
         th.forbidden_count = (th.forbidden_count ?? 0) + 1
-        // Require 2 CONSECUTIVE 403s before treating as revocation — a
-        // transient proxy 403 must not read as auth loss (server-side scope
-        // narrowing is silent-with-dropped_scopes, never 403).
+        // Require 2 consecutive 403s before marking forbidden (scope narrowing is never 403).
         if (th.forbidden_count >= 2) return finish('forbidden')
         return finish('unreachable', { detail: 'http_403_unconfirmed' })
       }
       if (res.status === 404) {
         h.failures = 0
-        th.forbidden_count = 0 // a non-403 breaks the consecutive-403 streak
+        th.forbidden_count = 0
         h.unsupported_until = now() + UNSUPPORTED_TTL_MS
         return finish('unsupported', { detail: 'http_404' })
       }
       if (res.status === 422) {
-        // The host answered that the REQUEST was invalid — a refusal, like
-        // 401/403/404, not a sign the host is down. Same rule as the write
-        // leg: it neither counts toward the per-host breaker nor resets it,
-        // so refused recalls cannot park queued writes to every scope on the host.
-        th.forbidden_count = 0 // a non-403 breaks the token's consecutive-403 streak
+        // Request refusal neither counts toward nor resets the host breaker.
+        th.forbidden_count = 0
         return finish('unreachable', { detail: 'http_422_refused' })
       }
       if (res.status === 429) {
         h.failures = 0
-        th.forbidden_count = 0 // a non-403 breaks the consecutive-403 streak
+        th.forbidden_count = 0
         const retryMs = parseRetryAfterMs(res.headers.get('retry-after'), now())
-        // Per principal: this token cools down, other tokens keep dialing.
         th.rate_limited_until = now() + Math.min(retryMs ?? RATE_LIMIT_DEFAULT_COOLDOWN_MS, RATE_LIMIT_MAX_COOLDOWN_MS)
         return finish('rate_limited')
       }
@@ -828,9 +691,6 @@ export async function remoteRecall(
       h.cooldown_until = 0
       delete h.cooldown_opened_at
       delete h.half_open_trial_at
-      // What this call saw: the host answered in full. Written even where the
-      // values look unchanged, so a cooldown another process opened while the
-      // request was in flight is closed.
       force(key, 'failures', 'cooldown_until', 'cooldown_opened_at', 'half_open_trial_at')
       const rows = processHostRows(envelope.data.results, host, today)
       const dropped = envelope.data.dropped_scopes
@@ -847,19 +707,11 @@ export async function remoteRecall(
       }
       const isAbort = err instanceof Error && err.name === 'AbortError'
       if (isAbort && !expiry && deadlineHit) {
-        // The RECALL's deadline, not this host's budget,
-        // stopped the request. No evidence about the host either way: the
-        // breaker neither counts nor resets, and a trial claim is released.
         if (trial) delete h.half_open_trial_at
         return finish('timeout', { detail: 'recall_deadline' })
       }
       if (isAbort && expiry?.clientSlow) {
-        // The budget ran out on this process's blocked event loop
-        // before the host had its serviced budget. Not the host's fault: the
-        // breaker neither counts nor resets, and a trial claim is released so
-        // the next call may try again — unless the run of such results is
-        // already longer than CLIENT_SLOW_STREAK_LIMIT: then the
-        // host has had its chances, and this counts as a timeout.
+        // Local loop starvation does not trip the breaker until past CLIENT_SLOW_STREAK_LIMIT.
         h.client_slow_streak = (h.client_slow_streak ?? 0) + 1
         if (h.client_slow_streak > CLIENT_SLOW_STREAK_LIMIT) return networkFailure('timeout', 'client_slow_streak')
         if (trial) delete h.half_open_trial_at

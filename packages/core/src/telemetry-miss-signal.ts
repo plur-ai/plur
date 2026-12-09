@@ -1,26 +1,7 @@
-// Failed-recall miss-signal: a hybrid recall with zero results or a top RRF score
-// below the floor is a demand signal. This module only EMITS the anonymized
-// miss (fire-and-forget POST); clustering happens downstream.
-// Privacy invariants (shared with telemetry-counters / telemetry-flush):
-//   1. Opt-in, default-off. Every public function short-circuits on
-//      !isTelemetryEnabled() BEFORE any network call. A default-off install
-//      makes zero network calls and writes zero files for miss-signals.
-//   2. Content-free AND identifier-free. The raw query NEVER leaves the process
-//      — we ship an HMAC-SHA-256 of the normalized query under a per-install
-//      key that never leaves this machine (security audit 2026-11-06).
-//      The scope is reduced to its KIND only (#312): 'project:acme-secret'
-//      becomes 'project', so a user's private project/client name in the scope
-//      path is never transmitted. The domain is reduced to its first dotted
-//      segment ('trading.client-foo' becomes 'trading' — the topic, which is the
-//      actual demand signal); a reason code and UTC date round out the payload. No query text, no engram text, no result bodies,
-//      no scope paths, no identity beyond the opaque install id.
-//   3. Never throws. On any failure (network, timeout, non-2xx) emit() resolves
-//      to false; the caller's recall path is never disturbed.
-//
-// Transport mirrors telemetry-flush's heartbeat: a single small JSON POST to a
-// documented endpoint, AbortController timeout, errors swallowed. Unlike the
-// daily counter heartbeat, a miss is emitted at the moment it happens (fire-
-// and-forget) because the signal is the event, not a daily aggregate.
+// Fire-and-forget anonymized miss-signal telemetry for zero-result / low-score hybrid recalls.
+// Privacy invariants: (1) opt-in default-off (`!isTelemetryEnabled()` short-circuits before I/O);
+// (2) content- and identifier-free — raw queries are HMAC-hashed locally with a key that never leaves the machine,
+// scopes reduce to kind only, and domains reduce to their first dotted segment; (3) never throws.
 
 import { postJson } from './telemetry-flush.js'
 import { createHmac } from 'node:crypto'
@@ -72,16 +53,10 @@ export type MissSignalPayload = {
   date: string
 }
 
-/** Recognized scope kinds. Anything else collapses to 'other' so no free-text
- *  label can ride along disguised as a kind. */
+/** Recognized scope kinds; unknown labels collapse to `'other'`. */
 const KNOWN_SCOPE_KINDS = ['global', 'local', 'project', 'group', 'space', 'user', 'org', 'team']
 
-/**
- * Reduce a scope label to its KIND, dropping the user-defined path.
- * 'project:acme-secret' → 'project'; 'global' → 'global'. The scope path has no
- * analytics value (only the kind matters for routing), but it can identify a
- * user's private projects or clients, so only the kind is transmitted.
- */
+/** Reduce a scope label to its kind only (`'project:foo'` → `'project'`), dropping private paths. */
 export function scopeType(scope: string | undefined | null): string | null {
   if (!scope) return null
   const kind = (scope.includes(':') ? scope.slice(0, scope.indexOf(':')) : scope).trim().toLowerCase()
@@ -91,11 +66,7 @@ export function scopeType(scope: string | undefined | null): string | null {
 const DEFAULT_ENDPOINT = 'https://plur.ai/v1/miss-signal'
 const DEFAULT_TIMEOUT_MS = 5000
 
-// Below this top RRF score a non-empty result is a miss (PLUR_MISS_SCORE_THRESHOLD
-// overrides). RRF rank r scores 1/(61 + r) per leg, summed over BM25 and
-// embeddings. 0.025 sits between 1/61 and 2/61: a top hit found by only one
-// leg is `low_score`; one found by both is a hit. Any value below 1/61 would
-// make `low_score` unreachable. In BM25-only mode every weak top hit is `low_score`.
+// RRF floor (sits between 1/61 and 2/61 so single-leg top hits classify as `low_score`); overridable via PLUR_MISS_SCORE_THRESHOLD.
 export const DEFAULT_MISS_SCORE_THRESHOLD = 0.025
 
 function resolveThreshold(env: NodeJS.ProcessEnv): number {
@@ -124,10 +95,7 @@ export function fingerprintQuery(query: string, key: string): string {
   return createHmac('sha256', key).update(normalized, 'utf8').digest('hex')
 }
 
-/**
- * Classify a recall result as a hit or a miss. Pure and gate-independent:
- * the telemetry gate is checked in emitMissSignal, so this stays unit-testable.
- */
+/** Classify a recall as a miss or hit (pure; telemetry opt-in is checked by `emitMissSignal`). */
 export function classifyMiss(
   input: Pick<MissSignalInput, 'resultCount' | 'topScore'>,
   threshold: number = DEFAULT_MISS_SCORE_THRESHOLD,
@@ -138,12 +106,7 @@ export function classifyMiss(
   return null
 }
 
-/**
- * Reduce a domain label to its FIRST dotted segment:
- * 'trading.client-foo.deal-42' → 'trading'. Domains are user-defined and can
- * carry private project/client names; the leading segment is the topic, which
- * is the demand signal. Absent or empty → null.
- */
+/** Reduce a domain to its first dotted segment (`'trading.client.deal'` → `'trading'`), or null. */
 export function domainHead(domain: string | undefined | null): string | null {
   if (!domain) return null
   const head = domain.split('.')[0].trim()
@@ -176,21 +139,12 @@ async function postMissSignal(
   return postJson(resolveEndpoint(opts, env), payload, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, opts.fetch ?? globalThis.fetch)
 }
 
-/**
- * Emit a failed-recall miss-signal if (a) telemetry is opted-in AND (b) the
- * recall classifies as a miss. Returns true only when a signal was actually
- * sent and acknowledged; false in every other case (opted-out, hit, or send
- * failure). Never throws.
- *
- * Fire-and-forget from the recall path: callers do `void emitMissSignal(...)`.
- */
+/** Emit an anonymized miss-signal if telemetry is opted in and the recall missed; returns true if acked, never throws. */
 export async function emitMissSignal(
   input: MissSignalInput,
   opts: MissSignalOpts = {},
 ): Promise<boolean> {
   const env = opts.env ?? process.env
-  // Privacy invariant 1: opted-out ⇒ no fingerprinting, no install-id read,
-  // no network. Short-circuit before touching anything.
   if (!isTelemetryEnabled({ env, configPath: opts.configPath })) return false
 
   const threshold = resolveThreshold(env)

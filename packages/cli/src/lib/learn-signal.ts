@@ -2,20 +2,11 @@ import { openSync, closeSync, writeSync, constants } from 'fs'
 import { readRegularSlice } from './hook-query.js'
 
 /**
- * Signal detection for the Stop-hook memory check (hook-learn-check), which
- * costs a forced turn: fires on a LAST typed message that is a correction,
- * preference, standing rule or decision-board answer, plus a fallback every
- * PLUR_LEARN_FALLBACK_INTERVAL-th Stop.
- * - Phrases are listed only in agent-addressed shapes ("narobe", "immer" alone are not).
- * - test/learn-signal-corpus.test.ts holds precision >= 85%, recall >= 71%.
- * - normaliseForSignal drops pasted/quoted/code/log text, keeps the last 4,000 chars.
+ * Stop-hook learn-signal detection (corrections, preferences, standing rules, decisions)
+ * in EN/SL/DE; normalizes away pasted code/logs/quotes before matching.
  */
 
-// Matching is diacritic-insensitive: Slovenian is often typed without
-// č/š/ž ("napacno" = "napačno"), so text and patterns are both folded to
-// their base letters. That also keeps plain ASCII `\b` and `\w` correct for
-// sl/de words, which is far cheaper than Unicode-aware boundaries: those
-// cost ~0.5 s per message, on a hook that runs on every Stop.
+// Fold diacritics to ASCII base letters so `\b`/`\w` work cheaply for SL/DE.
 export function fold(s: string): string {
   return s.normalize('NFD').replace(/\p{M}/gu, '')
 }
@@ -143,13 +134,7 @@ const SIGNALS: RegExp[] = [
   re(String.raw`\b(answers? to your questions|zu deinen fragen|glede (tvojih )?vprašanj|odgovori na vprašanja)\b`),
 ]
 
-/**
- * Rules stated as imperatives. Checked per sentence and skipped when that
- * sentence is scoped to the task at hand ("… here", "… today", "until …",
- * "tukaj", "danes", "zdaj", "heute"): then it is an instruction, not a rule.
- * Narrative ("Never seen this …", "Vedno ko zaženem …", "Nikoli nisem …",
- * "Immer wenn ich …", "Nikoli se ne zgodi …") is not imperative.
- */
+/** Imperative rules ("never/always + verb" etc.); skipped on task-scoped sentences. */
 const IMPERATIVE_RULES: RegExp[] = [
   // en: don't / do not / never / always + a base-form verb, at the start or after a clause break
   re(String.raw`(^|[,;]\s*)(please )?(don'?t|do not|never|always) (?!(worry|bother|mind|when|whenever|if|seen|been|had|have|got|did|i|it|we|the|a|this|that|so|again)\b)(?!\w+ed\b)(?!\w*[^s]s\b)\w`),
@@ -246,11 +231,7 @@ function typedText(raw: string): string | null {
   return t ? t : null
 }
 
-/**
- * What the human typed on a user line. null = not a human turn (tool output,
- * echoes only). '' = a human turn with no text (an image-only turn): it is
- * still the latest message, so an older correction is not reported as it.
- */
+/** Extract human-typed text from a user content payload (`''` for image-only, `null` for tool output/echoes). */
 function textOf(content: unknown): string | null {
   if (typeof content === 'string') return typedText(content)
   if (!Array.isArray(content)) return null
@@ -291,13 +272,8 @@ function failedToolIds(content: unknown, into: Set<string>): void {
 }
 
 /**
- * The last human-typed message in a Claude Code transcript (JSONL, the Stop
- * payload's `transcript_path`) and whether plur_learn was called after it.
- *   - skipped: isMeta, isSidechain, tool results, non-"human" origin.kind,
- *     promptSource "system", and command/notification echo lines
- *   - a compaction summary or compact_boundary line ends the search
- * Reads at most the trailing TRANSCRIPT_TAIL_BYTES of a regular file;
- * anything unreadable or unparseable is null, never an error.
+ * Read the last human-typed message from the trailing `TRANSCRIPT_TAIL_BYTES` of a Claude Code
+ * JSONL transcript and whether `plur_learn` succeeded after it; returns null, never an error, on failure.
  */
 export function lastUserMessage(transcriptPath: unknown): UserMessage | null {
   if (typeof transcriptPath !== 'string' || !transcriptPath) return null
@@ -338,13 +314,7 @@ export function lastUserMessage(transcriptPath: unknown): UserMessage | null {
   return null
 }
 
-/**
- * Claim the one nudge a message gets: create `markerPath` exclusively, never
- * following a symlink. true = this Stop owns the nudge. false = it was
- * already claimed (by an earlier or a racing Stop), or the marker cannot be
- * written — and an unwritable marker means "do not nudge", so a broken state
- * dir can never turn into a nudge on every Stop.
- */
+/** Exclusively create `markerPath` (never following symlinks) to claim a message's single nudge; unwritable returns false. */
 export function claimNudge(markerPath: string, content = ''): boolean {
   let fd: number | null = null
   try {
@@ -358,14 +328,7 @@ export function claimNudge(markerPath: string, content = ''): boolean {
   }
 }
 
-/**
- * Every Nth Stop without a signal still gets a check. 0 turns the fallback off.
- * Default 10: the signal list is deliberately narrow, so the fallback is
- * the only check for keyword-free corrections — every 10th response keeps
- * forced turns rare while still checking a typical working session several
- * times. It also lands on the same Stop as the checkpoint
- * (PLUR_CHECKPOINT_INTERVAL, default 10).
- */
+/** Fallback Stop-hook check interval (`PLUR_LEARN_FALLBACK_INTERVAL`, default 10, 0 disables). */
 export function learnFallbackInterval(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.PLUR_LEARN_FALLBACK_INTERVAL
   if (raw === undefined || raw === '') return 10

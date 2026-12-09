@@ -1,41 +1,7 @@
 /**
- * Who may pin an engram and how the pinned set fits its share
- * of the injection budget.
- *
- * ## The write policy
- *
- * `pinning.agents` (config) decides what happens when a write would turn an
- * engram from unpinned into pinned and the caller is not the owner:
- *
- *   - `allow`   (default) — today's behaviour: the pin is written.
- *   - `request` — the engram is written UNPINNED and carries
- *                 `structured_data.pin_request` ({@link PinRequest}) for the
- *                 owner to approve (`plur pins review`) or reject.
- *   - `deny`    — the write is refused with {@link PinDeniedError}. Nothing is
- *                 stored.
- *
- * The caller is an {@link PinActor}: `owner` (the CLI, a person at a
- * terminal) is never restricted; `agent` (the MCP server, hooks) and an
- * ABSENT actor (any embedder that did not say — claw, opencode, scripts) are
- * subject to the config. With the default config (`allow`) an absent actor is
- * exactly today's behaviour.
- *
- * The policy is enforced in core's write path, not in an adapter: `learn`,
- * `learnRouted` (and through them `learnAsync`, `learnBatch` and import),
- * `updateEngram`, `setPinned` and change-journal applies all consult it. Only
- * a TRANSITION to pinned, and a stronger pin on a row already pinned (a
- * higher priority or the hard tier, {@link isPinEscalation}; refused under
- * `request` too, since a request cannot carry it), are policed. Re-writing
- * a pinned engram without strengthening its pin, and unpinning, are not.
- *
- * Not affected (documented behaviour, unchanged): pins that arrive with rows
- * PLUR reads rather than writes — team stores (`stores:` path or url
- * entries, whose rows another client wrote) and installed packs. Their pins
- * load exactly as before. Because they load with their pins, REGISTERING a
- * new store (`addStore`, `addRemoteStore`) is refused under `request` and
- * `deny` for a caller the policy restricts; re-adding a registered store or
- * rotating its token is not. An undo of a journalled change restores the
- * before-snapshot as it was, pin included.
+ * Pinning write policy (`pinning.agents`: `allow` | `request` | `deny`) and pinned-budget fit reports.
+ * `owner` is never restricted; `deny` means the write is refused ({@link PinDeniedError}).
+ * Only transitions to pinned and pin escalations ({@link isPinEscalation}) are policed; unpinning and non-escalating rewrites are allowed.
  */
 import type { Engram } from './schemas/engram.js'
 import type { PlurConfig } from './schemas/config.js'
@@ -85,10 +51,7 @@ export class PinDeniedError extends Error {
   }
 }
 
-/**
- * The policy decision for a caller. `owner` is always allowed; `agent` and an
- * absent actor get `pinning.agents` (default `allow`).
- */
+/** Policy decision for a caller (`owner` is always allowed; `agent`/absent follow `pinning.agents`). */
 export function pinDecision(config: PlurConfig | undefined, actor: PinActor | undefined): PinDecision {
   if (actor === 'owner') return 'allow'
   return resolvePinningConfig(config).agents
@@ -119,11 +82,7 @@ export function buildPinRequest(
   }
 }
 
-/**
- * The row as a `request` decision stores it: unpinned (tier and priority
- * dropped, kept in the request instead), with `structured_data.pin_request`.
- * `prior` is the stored row, when there is one: its unpinned state is kept.
- */
+/** Strip pin fields and attach `structured_data.pin_request` for a `request` policy decision. */
 export function asPinRequested<T extends Record<string, unknown>>(row: T, request: PinRequest): T {
   const out: Record<string, unknown> = { ...row }
   delete out.pinned
@@ -152,12 +111,7 @@ export function isPinTransition(before: { pinned?: unknown } | null | undefined,
   return !!after && after.pinned === true && before?.pinned !== true
 }
 
-/**
- * True when a write keeps a row pinned but makes the pin stronger: a higher
- * effective priority, or a move to the hard tier. Under `request` or
- * `deny` that is refused for a restricted caller like a new pin; lowering a
- * pin, unpinning and a new pin ({@link isPinTransition}) are not escalations.
- */
+/** True when a write raises priority or promotes a pinned row to hard tier (is refused under `request`/`deny`). */
 export function isPinEscalation(
   before: { pinned?: unknown; pinned_tier?: unknown; pinned_priority?: unknown } | null | undefined,
   after: { pinned?: unknown; pinned_tier?: unknown; pinned_priority?: unknown } | null | undefined,
@@ -167,11 +121,7 @@ export function isPinEscalation(
   return effectivePinnedPriority(after) > effectivePinnedPriority(before)
 }
 
-/**
- * The refusal for a pin escalation by a restricted caller. A pin request
- * cannot carry it: the request record lives on unpinned rows only, so under
- * `request` it is refused as under `deny`, with the owner's command named.
- */
+/** Refusal error for a pin escalation (is refused under both `request` and `deny`, naming the owner's command). */
 export function pinEscalationDenied(id: string, via: string, agents: PinDecision): PinDeniedError {
   return new PinDeniedError(id, `${via}:escalate`,
     `Raising the priority or tier of a pin is reserved for the owner on this install (pinning.agents: ${agents}), so ${id} was not changed. `
@@ -203,12 +153,7 @@ export function isProhibition(e: { statement: string; polarity?: unknown }): boo
   return (e.polarity ?? classifyPolarity(e.statement)) === 'dont'
 }
 
-/**
- * Order of pins that tie on origin, tier and priority: prohibitions
- * first, then oldest first, then id. Exported so injection can adopt the same
- * order; the fit report uses it as the tiebreak a task's relevance score is
- * at injection time.
- */
+/** Tiebreak order for pins with equal origin, tier, and priority: prohibitions first, then oldest, then ID. */
 export function comparePinTiebreak(
   a: { id: string; statement: string; polarity?: unknown; created_at?: unknown },
   b: { id: string; statement: string; polarity?: unknown; created_at?: unknown },
@@ -265,14 +210,7 @@ export interface PinFitReport {
   entries: PinFitEntry[]
 }
 
-/**
- * Compute which pins fit the pinned share, by running the injection's own
- * selector (`fillTokenBudget`) over the pinned set alone. The share, the hard
- * cap and the ordering (origin, hard tier, priority) are therefore exactly
- * injection's; only the last tiebreak — a task's relevance score at
- * injection — is replaced by {@link comparePinTiebreak}, since a report has
- * no task.
- */
+/** Compute which pins fit the pinned budget share using `fillTokenBudget` with {@link comparePinTiebreak}. */
 export function computePinFitReport(
   pinned: readonly Engram[],
   opts: { budget: number; pinnedRatio?: number; hardRatio?: number },

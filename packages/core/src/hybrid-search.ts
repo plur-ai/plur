@@ -11,40 +11,18 @@ import { isRerankerOff, recordRerankerEngaged, recordRerankerFailure, modelCache
 /** Result of a hybrid search call with diagnostic metadata. */
 export interface HybridSearchResult {
   engrams: Engram[]
-  /**
-   * - "hybrid": both BM25 and embeddings contributed (full operation).
-   * - "hybrid-degraded": embeddings were configured to load but failed —
-   *   ran BM25-only as a fallback. Indicates a fault to surface to the user.
-   * - "bm25-only": embeddings are explicitly disabled (env var or
-   *   config.yaml); ran BM25 by design. Not a fault, no remediation needed.
-   */
+  /** `hybrid` (BM25 + embeddings), `hybrid-degraded` (embedder failed), or `bm25-only` (embeddings disabled). */
   mode: 'hybrid' | 'hybrid-degraded' | 'bm25-only'
   embedderError: string | null
-  /**
-   * RRF fusion score of the top-ranked result, or null when no engrams
-   * matched. Surfaced (not computed anew) so callers can apply a relevance
-   * threshold — e.g. the failed-recall miss-signal treats a low top score as
-   * a miss even when ≥1 engram came back.
-   *
-   * NOTE: this is the **pre-rerank** RRF fusion score — the miss-signal reasons
-   * about fusion strength, not the cross-encoder's reordering. Reranking
-   * reorders the returned engrams but does not change topScore.
-   */
+  /** Pre-rerank RRF score of the top result (or null if empty), used by miss-signal thresholds. */
   topScore: number | null
-  /**
-   * Number of candidates re-scored by the cross-encoder reranker, or 0
-   * when the reranker was off (default), unavailable, or the candidate pool was
-   * empty. Useful for benchmark + diagnostic reporting.
-   */
+  /** Number of candidates scored by the cross-encoder reranker (0 if skipped). */
   reranked?: number
-  /** What the remote (server) leg did on THIS call. Set by Plur's
-   *  recall paths; absent from the bare local search functions. */
+  /** Per-call remote leg report (set by Plur recall paths). */
   remote?: RecallRemoteReport
-  /** False when a leg that should have contributed did not: a dialed host
-   *  was not ok, or the local search was cut by the recall deadline. */
+  /** False if a dialed host failed or local search hit the deadline. */
   results_complete?: boolean
-  /** Present (false) only when the local search did not finish within the
-   *  recall deadline. */
+  /** False when local search hit the recall deadline. */
   local_complete?: boolean
   /** Why the semantic leg did not contribute, when it did not. */
   degraded_reason?: import('./types.js').DegradedReason
@@ -70,23 +48,11 @@ export interface RankingInfo {
 export interface RerankOptions {
   /** Adapter to use. When omitted or `isRerankerOff(adapter)` is true, skips. */
   reranker?: RerankerAdapter
-  /**
-   * How many top RRF candidates to feed into the cross-encoder. Larger K
-   * means more chances to surface a buried gem but more model passes. The
-   * cost is O(K) cross-encoder calls per query. Default 50.
-   */
+  /** Number of top RRF candidates passed to the cross-encoder (default 50). */
   topK?: number
 }
 
-/**
- * Reciprocal Rank Fusion (RRF) merges results from multiple search methods.
- *
- * RRF formula: score(d) = Σ 1 / (k + rank_i(d))
- * where k is a constant (typically 60) and rank_i is the rank in result list i.
- *
- * This gives high-ranked results from ANY method a boost, while naturally
- * handling the case where a result appears in multiple lists (scores add up).
- */
+/** Reciprocal Rank Fusion (`Σ 1 / (k + rank + 1)`), with tied leg scores sharing a rank. */
 function rrfMerge(resultSets: Engram[][], k = 60, legScores: ReadonlyArray<ReadonlyMap<string, number> | undefined> = []): Array<{ engram: Engram; score: number }> {
   const scores = new Map<string, { engram: Engram; score: number }>()
 
@@ -121,12 +87,7 @@ function sharedPlaces(scores: ReadonlyArray<number | undefined>): number[] {
   })
 }
 
-/**
- * Fuse the keyword and meaning legs: Reciprocal Rank Fusion with each keyword hit scaled
- * by its query coverage (IDF-weighted share of query words, `ftsScoreDetail`), so a hit
- * sharing one incidental word does not tie with the answer. With one leg, the keyword
- * order is returned as BM25 ranked it.
- */
+/** Fuse keyword and meaning legs via RRF, scaling keyword hits by query coverage. */
 export function fuseLegs(keyword: ScoredKeywordHit[], meaning: Engram[], k = 60, now?: Date, meaningScores?: ReadonlyMap<string, number>): FusedHit[] {
   const scores = new Map<string, FusedHit>()
   const entry = (engram: Engram): FusedHit => {
@@ -213,11 +174,7 @@ export async function assembleRrfHybridResult(args: {
   }
 }
 
-/**
- * RRF-merge result sets and return just the engrams (no scores). For callers
- * that fuse externally-ranked lists and don't need topScore — e.g. the PGLite
- * recall path fusing pgvector hits with BM25 before the rerank stage.
- */
+/** RRF-merge result sets and return engrams only. */
 export function rrfMergeEngrams(resultSets: Engram[][], k = 60): Engram[] {
   return rrfMerge(resultSets, k).map(s => s.engram)
 }
@@ -262,31 +219,23 @@ export async function hybridSearch(
   return result.engrams
 }
 
-/**
- * Same as hybridSearch but returns metadata about whether embeddings
- * actually contributed. Use this when you want to surface a
- * "hybrid-degraded" warning to users instead of silent fallback.
- */
+/** Hybrid search (BM25 + embeddings merged via RRF) returning full diagnostic metadata. */
 export async function hybridSearchWithMeta(
   engrams: Engram[],
   query: string,
   limit: number,
   storagePath?: string,
   rerank?: RerankOptions,
-  /** `signal`: the caller stopped waiting — the embedding
-   *  leg stops and does not save its cache. */
   opts?: EmbeddingSearchOptions & {
-    /** Called with the fused ranking before the optional rerank, so a caller
-     *  that stops waiting keeps it. */
+    /** Called with the fused ranking before optional reranking. */
     onFused?: (r: HybridSearchResult) => void
-    /** Called with the WHOLE fused list (scores included, past `limit`),
-     *  before the rerank. Injection packs from it. */
+    /** Called with the full fused list (past `limit`) before reranking. */
     onRanking?: (fused: FusedHit[]) => void
     /** False: keyword leg only, no embedder call (mode `bm25-only`). Default true. */
     semantic?: boolean
     /** Override the lexical query rewrite (default: on unless PLUR_QUERY_REWRITE disables it). */
     queryRewrite?: boolean
-    /** The instant fading is measured to when equal matches are ordered by strength; the present moment when absent. */
+    /** Reference timestamp for tie-breaking faded strength (default: now). */
     now?: Date
   },
 ): Promise<HybridSearchResult> {
@@ -299,10 +248,7 @@ export async function hybridSearchWithMeta(
   const bm25Limit = Math.min(engrams.length, exhaustive ? effectiveLimit * 5 : effectiveLimit * 3)
   const embLimit = Math.min(engrams.length, exhaustive ? effectiveLimit * 3 : effectiveLimit * 2)
 
-  // The LEXICAL leg gets the deterministically rewritten
-  // query (interrogative scaffolding + relative-temporal anchors stripped).
-  // The embedding leg and the reranker keep the original natural-language
-  // query — those models are trained on questions; BM25 is not.
+  // Rewrite query for BM25 only; embeddings and reranker keep the natural-language query.
   const rewrite = opts?.queryRewrite ?? !isQueryRewriteDisabled()
   const lexicalQuery = rewrite ? rewriteLexicalQuery(query) : query
   const semantic = opts?.semantic !== false
@@ -315,12 +261,6 @@ export async function hybridSearchWithMeta(
   const bm25Results = bm25Hits.map(h => h.engram)
 
   const status = embedderStatus()
-  // Three-way mode:
-  //   - bm25-only: user opted out (env var or config) — by design, not a fault.
-  //   - hybrid-degraded: embeddings were configured to load but failed.
-  //   - hybrid: both methods contributed.
-  // Empty embResults with no error means "no semantic neighbors above
-  // threshold", which is normal — don't flag as degraded.
   let mode: 'hybrid' | 'hybrid-degraded' | 'bm25-only'
   let embedderError: string | null = null
   if (status.disabled || !semantic) {
@@ -335,15 +275,9 @@ export async function hybridSearchWithMeta(
   const merged = fuseLegs(bm25Hits, embResults, undefined, opts?.now, new Map(meaningHits.map(h => [h.engram.id, h.score])))
   opts?.onRanking?.(merged)
   const ranked = merged.slice(0, effectiveLimit)
-  // topScore is the plain RRF fusion score of the top candidate (both legs
-  // counted in full, the scale the miss-signal threshold is set on), captured
-  // BEFORE the optional rerank stage — the miss-signal reasons about fusion
-  // strength, not the cross-encoder's reordering.
   const topScore = ranked.length > 0 ? rrfScoreOf(ranked[0].engram.id, [bm25Results, embResults]) : null
   opts?.onFused?.({ engrams: ranked.slice(0, limit).map(s => s.engram), mode, embedderError, topScore, reranked: 0 })
-  // Optional cross-encoder rerank: reorders the top-K by joint relevance.
-  // Off by default; on failure applyReranker logs + falls back to RRF order, so
-  // recall always returns something.
+  // Optional cross-encoder rerank; falls back to RRF order on error so recall always returns results.
   const reranked = await applyReranker(ranked.map(s => s.engram), query, rerank)
   return {
     engrams: reranked.engrams.slice(0, limit),
@@ -359,15 +293,7 @@ export async function hybridSearchWithMeta(
   }
 }
 
-/**
- * Internal: apply the cross-encoder reranker to the top-K of a fused list.
- *
- * - When no reranker is supplied (or the sentinel `off` adapter is supplied)
- *   returns the input order unchanged with count=0.
- * - When the reranker throws (model unavailable, network, etc.) logs a
- *   warning and falls back to the RRF order — recall should always return
- *   something, even when the optional rerank stage fails.
- */
+/** Apply optional cross-encoder reranker to top-K candidates; falls back to RRF order on failure so recall always returns results. */
 export async function applyReranker(
   candidates: Engram[],
   query: string,
@@ -387,8 +313,6 @@ export async function applyReranker(
     const scores = await rerank.reranker.scoreBatch(query, docs)
     if (scores.length !== head.length) {
       const message = `returned ${scores.length} scores for ${head.length} candidates`
-      // A mismatch is a non-engagement too — record it so doctor/recall
-      // can surface that results are RRF-only despite reranking being on.
       logRerankerFailure(rerank.reranker, message)
       return { engrams: candidates, count: 0 }
     }
@@ -404,13 +328,7 @@ export async function applyReranker(
   }
 }
 
-/**
- * Record a rerank failure and log it loud-once: the first occurrence
- * of a message logs at warning with the classification + remediation pointer;
- * repeats of the same message are demoted to debug so a broken model doesn't
- * flood one warning per query. The runtime tracker keeps the state that
- * plur_doctor and the MCP recall path surface.
- */
+/** Log first reranker failure at warning with remediation hint; demote repeats to debug. */
 function logRerankerFailure(reranker: RerankerAdapter, message: string): void {
   const rec = recordRerankerFailure(reranker.name, message)
   const base =
@@ -421,7 +339,6 @@ function logRerankerFailure(reranker: RerankerAdapter, message: string): void {
     return
   }
   const hint = rec.kind === 'corrupt-cache'
-    // security audit 2026-11-06: PLUR's own model cache, not the HF hub cache.
     ? ` Model cache looks corrupt (truncated download, see #340) — delete ${modelCacheFolder(reranker.modelId)} to force a clean re-download.`
     : ''
   logger.warning(`${base}${hint} Run plur_doctor for diagnosis. Repeats of this failure log at debug level.`)
