@@ -52,13 +52,19 @@ export interface EmbedderStatus {
 }
 
 /** Inspect embedder state without forcing a load. Used by `plur doctor`. */
-export function embedderStatus(): EmbedderStatus {
+export function embedderStatus(opts?: { disabled?: boolean; disabledReason?: string | null }): EmbedderStatus {
+  const disabled = embeddingsDisabled || opts?.disabled === true
+  const reason = embeddingsDisabled
+    ? disabledReason
+    : opts?.disabled === true
+      ? (opts.disabledReason ?? 'embeddings disabled in config.yaml (embeddings.enabled = false)')
+      : null
   return {
-    available: !embeddingsDisabled && !transformersUnavailable,
-    loaded: embedPipeline !== null,
+    available: !disabled && !transformersUnavailable,
+    loaded: !disabled && embedPipeline !== null,
     lastError: lastLoadError,
-    disabled: embeddingsDisabled,
-    disabledReason,
+    disabled,
+    disabledReason: reason,
   }
 }
 
@@ -79,6 +85,11 @@ export function semanticSearchNotice(sessionId: string): string | null {
     return '[PLUR] Tell the user, once in this conversation: PLUR memory is working, but search is by keyword only, ' +
       'because the semantic search library no longer comes with the package. To turn semantic search back on, run in a terminal: npx @plur-ai/plur init'
   } catch { return null }
+}
+
+/** Whether process-level embeddings are currently enabled. */
+export function isEmbeddingsEnabled(): boolean {
+  return !embeddingsDisabled
 }
 
 /** Toggle embeddings on/off at runtime (overrides import-time `PLUR_DISABLE_EMBEDDINGS`). */
@@ -340,7 +351,8 @@ async function resolveEngramVectors(
 }
 
 /** Background-embed all uncached engrams; stops at first failure, never retried, and never embeds queued remote-only saves. */
-export async function fillEmbeddingCache(engrams: Engram[], storagePath?: string): Promise<number> {
+export async function fillEmbeddingCache(engrams: Engram[], storagePath?: string, opts?: { disabled?: boolean }): Promise<number> {
+  if (opts?.disabled) return 0
   const { added } = await resolveEngramVectors(engrams, storagePath, {
     embedMissing: true,
     collectVectors: false,
@@ -352,8 +364,11 @@ export async function fillEmbeddingCache(engrams: Engram[], storagePath?: string
 export async function engramVectors(
   engrams: Engram[],
   storagePath: string,
-  opts: { embedMissing?: boolean } = {},
+  opts: { embedMissing?: boolean; disabled?: boolean } = {},
 ): Promise<{ vectors: Map<string, Float32Array>; missing: string[]; embedder: { name: string; dim: number } | null }> {
+  if (opts.disabled) {
+    return { vectors: new Map(), missing: withoutRemoteOnlyQueued(engrams).map(e => e.id), embedder: null }
+  }
   const { items, missing, embedder } = await resolveEngramVectors(engrams, storagePath, {
     embedMissing: Boolean(opts.embedMissing),
   })
@@ -383,6 +398,8 @@ export interface EmbeddingSearchOptions {
   /** Aborted when the caller stopped waiting (a recall past its deadline):
    *  the search embeds nothing more and does not save the cache. */
   signal?: AbortSignal
+  /** Disable embeddings for this call only (per-instance config.yaml setting). */
+  disabled?: boolean
 }
 
 /**
@@ -409,6 +426,7 @@ async function resolveQueryAndCandidates(
   storagePath?: string,
   opts?: EmbeddingSearchOptions,
 ): Promise<{ queryEmbedding: Float32Array; items: Array<{ engram: Engram; vector: Float32Array }> } | null> {
+  if (opts?.disabled) return null
   const clean = withoutRemoteOnlyQueued(engrams)
   if (clean.length === 0) return null
   const activeMeta = await getActiveEmbedderMeta()

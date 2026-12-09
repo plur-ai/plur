@@ -7,6 +7,8 @@ import { existsSync, readFileSync, lstatSync, realpathSync, writeFileSync } from
 import { basename, dirname, join, resolve } from 'path'
 import { homedir } from 'os'
 import yaml from 'js-yaml'
+import { walkUpToCeiling } from './fs-walk.js'
+import { PlurError } from './errors.js'
 import { checkFolderMapText, describeFolderMapIssues, planFolderMapRepair, type FolderMapIssue } from './folder-map-check.js'
 import { logger } from './logger.js'
 import { atomicWrite } from './atomic-write.js'
@@ -382,8 +384,8 @@ export function saveFolderMap(root: string, map: FolderMap, source?: MapSource):
 }
 
 /** folders.yaml was edited by hand between the read and the write of a change. */
-class FolderMapChanged extends Error {
-  constructor() { super('folders.yaml is being edited by something else; nothing was changed. Run the command again.') }
+class FolderMapChanged extends PlurError {
+  constructor() { super('folder_map_changed', 'folders.yaml is being edited by something else; nothing was changed. Run the command again.') }
 }
 
 /**
@@ -534,21 +536,13 @@ function markerIn(dir: string): 'mcp-config' | 'plur-yaml' | null {
  * repository does not decide for that repository.
  */
 export function findPlurMarker(cwd: string, home: string = homedir()): 'mcp-config' | 'plur-yaml' | null {
-  const start = canonicalize(cwd)
-  const homeResolved = canonicalize(home)
-  let dir = start
-  for (;;) {
-    const atHome = dir === homeResolved
-    if (!atHome || start === homeResolved) {
+  return walkUpToCeiling(cwd, (dir, { atCeiling, isStart }) => {
+    if (!atCeiling || isStart) {
       const found = markerIn(dir)
       if (found) return found
     }
-    if (atHome) return null
-    if (existsSync(join(dir, '.git'))) return null
-    const parent = dirname(dir)
-    if (parent === dir) return null
-    dir = parent
-  }
+    return undefined
+  }, { canonicalize: true, ceiling: home, includeCeiling: true, stopAboveCeiling: false, stopAtGitRoot: true }) ?? null
 }
 
 /**
@@ -662,11 +656,12 @@ function plainFolderBase(dir: string, root: string, home: string): string {
   // the same matching that chose the entry, so a `~` entry under a symlinked
   // home and a `**` in the middle of a pattern land on the folder they name.
   let base = target
-  for (;;) {
-    const parent = dirname(base)
-    if (parent === base || coversHomeOrRoot(parent, home) || !entryCovers(best, [parent], home, false)) break
-    base = parent
-  }
+  walkUpToCeiling(target, (candidate, { isStart }) => {
+    if (isStart) return undefined
+    if (coversHomeOrRoot(candidate, home) || !entryCovers(best, [candidate], home, false)) return true
+    base = candidate
+    return undefined
+  })
   return base
 }
 

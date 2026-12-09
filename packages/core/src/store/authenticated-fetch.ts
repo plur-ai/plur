@@ -5,6 +5,8 @@
  * sources for one that does not.
  */
 
+import { PlurError, type PlurErrorCode } from '../errors.js'
+
 /** True for a loopback host (as `URL.hostname` spells it), the only place http:// is allowed. */
 export function isLoopback(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
@@ -20,9 +22,9 @@ export function safeOrigin(url: string): string {
 }
 
 /** The store's address or key has to be changed by the owner; a retry cannot help and says nothing about the host. */
-export class RemoteConfigurationError extends Error {
-  constructor(message: string) {
-    super(message)
+export class RemoteConfigurationError extends PlurError {
+  constructor(message: string, code: PlurErrorCode = 'remote_configuration') {
+    super(code, message)
     this.name = 'RemoteConfigurationError'
   }
 }
@@ -33,9 +35,9 @@ export class RemoteConfigurationError extends Error {
  * about the host. The platform's own message quotes the header value, which is
  * the key, so it is left out.
  */
-export class RemoteRequestError extends Error {
+export class RemoteRequestError extends PlurError {
   constructor(url: string) {
-    super(`the request to ${safeOrigin(url)} could not be built: the configured key or address has characters HTTP does not allow`)
+    super('remote_request', `the request to ${safeOrigin(url)} could not be built: the configured key or address has characters HTTP does not allow`)
     this.name = 'RemoteRequestError'
   }
 }
@@ -43,7 +45,7 @@ export class RemoteRequestError extends Error {
 /** Plain http to another machine: the key would cross the network readable. Nothing was sent. */
 export class InsecureTransportError extends RemoteConfigurationError {
   constructor(url: string) {
-    super(insecureTransportMessage(url))
+    super(insecureTransportMessage(url), 'insecure_transport')
     this.name = 'InsecureTransportError'
   }
 }
@@ -55,7 +57,7 @@ export class RemoteRedirectError extends RemoteConfigurationError {
     let to = 'an address it did not name'
     try { if (location) to = new URL(location, url).origin } catch { /* not an address */ }
     super(`the team store ${from} redirects to ${to === from ? `another path on ${to}` : to}; PLUR does not follow it with your key. ` +
-      'If that is the right address, set it as the url of this store in config.yaml')
+      'If that is the right address, set it as the url of this store in config.yaml', 'remote_redirect')
     this.name = 'RemoteRedirectError'
   }
 }

@@ -2,8 +2,9 @@ import { writeFileSync, rmSync, readdirSync, existsSync } from 'fs'
 import { ensurePrivateDir, isOwnDir } from './private-dir.js'
 import { safeSessionKey, sharedSessionDir, sweepSessionFiles } from './session-files.js'
 import { createHash } from 'crypto'
-import { basename, dirname, join, resolve, sep } from 'path'
+import { basename, dirname, join, resolve } from 'path'
 import { homedir } from 'os'
+import { walkUpToCeiling } from './fs-walk.js'
 import { loadConfig } from './config.js'
 import { canonicalize, findProjectConfigPath } from './project-config.js'
 import { folderAnswerKey, hostFolderNonces, issueFolderNonce, type FolderAnswer, type FolderAskHost, type FolderPolicy } from './folders.js'
@@ -781,14 +782,9 @@ export function isFolderAskText(text: string): boolean {
  * the full lookup cheaply.
  */
 function anyProjectStoreFile(dir: string): boolean {
-  const home = canonicalize(homedir())
-  let cur = canonicalize(dir)
-  for (;;) {
-    if (cur === home || home.startsWith(cur.endsWith(sep) ? cur : cur + sep)) return false
-    if (existsSync(join(cur, '.plur', 'engrams.yaml'))) return true
-    if (existsSync(join(cur, '.git'))) return false
-    const parent = dirname(cur)
-    if (parent === cur) return false
-    cur = parent
-  }
+  return walkUpToCeiling(
+    dir,
+    cur => existsSync(join(cur, '.plur', 'engrams.yaml')) ? true : undefined,
+    { canonicalize: true, ceiling: homedir(), stopAtGitRoot: true },
+  ) ?? false
 }

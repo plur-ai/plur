@@ -7,7 +7,6 @@
  */
 import type { Plur } from '../index.js'
 import type { RankingInfo } from '../hybrid-search.js'
-import { embedderStatus } from '../embeddings.js'
 import { scoresInOrder } from '../feedback-order.js'
 import { generateInjectionId } from '../history.js'
 import { getPackMetadata, isInjectVisible } from '../inject.js'
@@ -131,7 +130,7 @@ export class ServePass {
   /** `mode` is the search's own report; an empty map counts only while the model works. */
   private embedderRan(closeness: ReadonlyMap<string, number> | undefined, mode?: string): boolean {
     if (closeness?.size) return true
-    return (mode === undefined ? closeness !== undefined : mode === 'hybrid') && embedderStatus().available
+    return (mode === undefined ? closeness !== undefined : mode === 'hybrid') && this.plur.embedderStatus().available
   }
 
   async afterServe(items: readonly ServedItem[], closeness: ReadonlyMap<string, number> | undefined, mode?: string): Promise<ExtensionContextBlock[]> {

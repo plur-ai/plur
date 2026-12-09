@@ -1128,14 +1128,14 @@ anchors:
       - >-
         packages/core/test/remote-only-derived-copies.test.ts::the primary-store embedding pass pages past queued saves
         instead of stopping
-  packages/core/src/outbox-flush.ts#leftToOthers:
+  packages/core/src/outbox/merge-back.ts#leftToOthers:
     kind: guarantee
     rule: >-
       A queued row that another writer delivered or re-queued during this flush is left out of the merge-back, so a
       stale snapshot is never written over the current row.
     lean:
       - PlurSpec/Outbox.lean:requeued_write_preserved
-  packages/core/src/outbox-flush.ts#ob:
+  packages/core/src/outbox/merge-back.ts#ob:
     kind: guarantee
     rule: >-
       Failure bookkeeping from a flush attempt never restores an old key onto a row that was re-queued as a different
@@ -1199,7 +1199,7 @@ anchors:
       - >-
         packages/core/test/outbox-withdrawn.test.ts::a memory the server already had (answered to a %s) is not replaced
         by a correction of ours
-  packages/core/src/outbox-flush.ts#patterns:
+  packages/core/src/outbox/push-pass.ts#patterns:
     kind: guarantee
     rule: >-
       A save from a remote-only folder whose content the target scope forbids is never demoted to a local row; it stays
@@ -1208,12 +1208,12 @@ anchors:
       - >-
         packages/core/test/folder-remote-only-guard.test.ts::a flush under a tightened policy keeps a remote-only save
         queued; it is never demoted to local
-  packages/core/src/outbox-flush.ts#pending:
+  packages/core/src/outbox/select.ts#pending:
     kind: guarantee
     rule: The flush never pushes a retired memory, even when its outbox marker is still present.
     tests:
       - packages/core/test/outbox.test.ts::flushOutbox() skips retired engrams even when _outbox is present
-  packages/core/src/outbox-flush.ts#routeFor:
+  packages/core/src/outbox/select.ts#routeFor:
     kind: guarantee
     rule: A queued row whose scope no longer matches its target is held, never delivered under its scope to another store.
     lean:
@@ -1223,11 +1223,11 @@ anchors:
         packages/core/test/formal-writepath-outbox-scope.test.ts::updateEngram moving a queued row to another scope: the
         flush does not POST it to the old store
       - packages/core/test/formal-writepath-outbox-scope.test.ts::cross-scope recurrence broadening a queued row
-  packages/core/src/outbox-flush.ts#storeEntry:
+  packages/core/src/outbox/select.ts#storeEntry:
     kind: guarantee
     rule: Outbox entries never store a token; the driver is resolved from the current config at flush time.
     none: no test inspects an outbox entry for a stored token
-  packages/core/src/outbox-flush.ts#target:
+  packages/core/src/outbox/select.ts#target:
     kind: guarantee
     rule: A queued save whose scope two servers now claim is held, never pushed to whichever is listed first.
     lean:
@@ -1237,7 +1237,7 @@ anchors:
       - >-
         packages/core/test/routing-shared-resolver.test.ts::a queued save whose scope a second server now claims is not
         flushed to either
-  packages/core/src/outbox-flush.ts#edges:
+  packages/core/src/outbox/push-pass.ts#edges:
     kind: guarantee
     rule: >-
       A queued correction whose superseded target cannot be resolved is refused rather than pushed as a half-record; an

@@ -21,6 +21,12 @@ so folder-scoped callers pass a fallback scope without mutating `this.scopes`; p
 remains explicit session scope > `defaultScope` > process default (and `NO_SESSION`
 never falls back to the process default). No modelled write-path branch changed.
 
+Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `outbox-flush.ts`
+was decomposed into `outbox/{types,inspect,select,retire-pass,push-pass,merge-back}.ts`
+preserving identical idempotency-key-before-POST, claim exclusion, and locked merge-back
+behaviour; `store-resolver.ts` and `write-gate.ts` changed only `ScopeConflictError` and
+`WriteRefusedError` to extend `PlurError`. No modelled write-path branch changed.
+
 Models, branch for branch, the parts of the write path the WritePath cluster
 covers. Each section names the code it mirrors. Payloads (statements, ids,
 content scanners, config) are abstracted: theorems quantify over them.

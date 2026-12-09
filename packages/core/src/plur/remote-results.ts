@@ -279,18 +279,18 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
   },
 
   _maybeFillEmbeddingCache(): void {
-    if (!backgroundModelLoadAllowed() || this._embeddingFillStarts > 0 || this._embeddingFillChecking) return
+    if (this._embeddingsDisabled || !backgroundModelLoadAllowed() || this._embeddingFillStarts > 0 || this._embeddingFillChecking) return
     this._embeddingFillChecking = true
     void (async () => {
       // Not for a remote embedder: it has no cold start,
       // and a fill would keep a host that exits on its own busy embedding the
       // whole store through a paid API. A cut-off recall still keeps what it
       // computed.
-      if (await activeEmbedderIsRemote()) return
+      if (this._embeddingsDisabled || await activeEmbedderIsRemote()) return
       if (this._embeddingFillStarts > 0) return
       this._embeddingFillStarts++
       const engrams = (await this._loadAllEngrams()).filter(e => e.status === 'active')
-      await fillEmbeddingCache(engrams, this.paths.root)
+      await fillEmbeddingCache(engrams, this.paths.root, { disabled: this._embeddingsDisabled })
     })().catch(err => logger.debug(`[plur] background embedding fill stopped: ${(err as Error).message}`))
       .finally(() => { this._embeddingFillChecking = false })
   },

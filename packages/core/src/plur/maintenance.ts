@@ -197,6 +197,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
   },
 
   async _autoEmbedNewEngrams(adapter: PGLiteAdapter): Promise<void> {
+    if (this._embeddingsDisabled) return
     try {
       const { embed } = await import('../embeddings.js')
       const indexedDim = await adapter.getVectorColumnDim()
@@ -247,8 +248,8 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
   async _autoEmbedPrimaryStore(adapter: StorageAdapter): Promise<void> {
     if (typeof adapter.listEngramsMissingEmbeddings !== 'function') return
     try {
-      const { embed, embedderStatus } = await import('../embeddings.js')
-      const status = embedderStatus()
+      const { embed } = await import('../embeddings.js')
+      const status = this.embedderStatus()
       if (status.disabled) {
         if (!this._primaryEmbedDisabledNoticeDone) {
           this._primaryEmbedDisabledNoticeDone = true

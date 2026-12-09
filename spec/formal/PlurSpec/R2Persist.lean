@@ -21,6 +21,10 @@ consolidated its six per-path module Maps/Sets into a single canonicalized-path
 recovery into `sync-held.ts` (re-exported from `engrams.ts`); duplicate-id resolution,
 load/save, rename-listener, and held-record invariants are unchanged.
 
+Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `store/async-lock.ts`,
+`engrams.ts`, and `sync-held.ts` changed only their custom error classes to extend
+`PlurError`; lock, duplicate-id, load/save, and held-record recovery logic is unchanged.
+
 Checked against commit af693450 (2026-09-27): storage-postgres.ts changed only `initSchema`'s
 unlock failure path (the init advisory lock; modelled by `Persistence.PgLock`). The save/dup-id
 paths these sections model (`resolveSaveBatch`, rename listeners) are untouched, so every

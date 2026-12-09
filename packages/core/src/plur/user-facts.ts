@@ -37,7 +37,7 @@ export const userFactsMethods: UserFactsMethods & ThisType<Plur> = {
     if (!(options?.user_facts ?? this.config.user_facts === true) || this._remoteOnly || !asksForAdvice(query)) return found
     const search = async (): Promise<Engram[]> => {
       const facts = (await this._filterEngrams({ ...options, domain: undefined })).filter(e => e.tags?.includes(USER_FACT_TAG))
-      const near = await embeddingSearch(facts, query, FACTS_PER_SEARCH, this.paths.root)
+      const near = await embeddingSearch(facts, query, FACTS_PER_SEARCH, this.paths.root, { disabled: this._embeddingsDisabled })
       const ranked = near.length > 0 ? near : searchEngrams(facts, query, FACTS_PER_SEARCH)
       // Without a meaning model nothing may match; then the newest facts stand in.
       return ranked.length > 0 ? ranked : facts.slice(-FACTS_PER_SEARCH).reverse()

@@ -4,7 +4,6 @@ import { type BackendSelection } from './backend-selection.js'
 import { resolveClock, systemClock, type Clock, type ClockOption } from './clock.js'
 import { configFileStamp, type ConfigIssue, type ConfigStatus } from './config.js'
 import { getEmbedder, resolveEmbedderName } from './embedders/index.js'
-import { setEmbeddingsEnabled } from './embeddings.js'
 import { extensionsSwitchedOff } from './extensions/loader.js'
 import type { HookRunner } from './extensions/runner.js'
 import type { ExtensionRegistration, ExtensionsResult, PlurExtension } from './extensions/types.js'
@@ -483,9 +482,9 @@ export class Plur {
     } else if (indexTier === 'sqlite' ? this.config.index !== false : this.config.index) {
       this.indexedStorage = new IndexedStorage(this.paths.engrams, this.paths.db, this.config.stores)
     }
-    if (this.config.embeddings?.enabled === false) {
-      setEmbeddingsEnabled(false, 'embeddings disabled in config.yaml (embeddings.enabled = false)')
-    }
+    // Per-instance embeddings setting is read via `this._embeddingsDisabled`
+    // rather than mutating process-global `setEmbeddingsEnabled`, so one store
+    // with `embeddings.enabled: false` never clobbers another `Plur` instance.
     // Clean-up of what interrupted processes left beside the local stores, then
     // a one-time auto-purge of tension false positives left by an older dedup
     // prompt that created conflicts, guarded by a sentinel file. A constructor
@@ -499,6 +498,11 @@ export class Plur {
 
   get storageRoot(): string {
     return this.paths.root
+  }
+
+  /** Whether this instance's config disables embeddings (without affecting other instances). */
+  /** @internal */ get _embeddingsDisabled(): boolean {
+    return this.config.embeddings?.enabled === false
   }
 
   /**

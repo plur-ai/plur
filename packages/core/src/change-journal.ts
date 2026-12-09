@@ -10,6 +10,7 @@ import { dirname, join } from 'path'
 import { randomBytes } from 'crypto'
 import { sortKeysDeep } from './history.js'
 import type { Engram } from './schemas/engram.js'
+import { PlurError, type PlurErrorCode } from './errors.js'
 
 /** Journal file name, under the store root. */
 export const CHANGE_JOURNAL_FILE = 'changes.jsonl'
@@ -112,27 +113,30 @@ export interface UndoChangeOptions {
 }
 
 /** Base class for change journal errors. */
-export class ChangeJournalError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = new.target.name
+export class ChangeJournalError extends PlurError {
+  constructor(message: string, code: PlurErrorCode = 'change_journal') {
+    super(code, message)
   }
 }
 
 /** The store or row is outside what the journal supports (non-YAML primary, secondary/remote/pack rows, remote-only folder). */
-export class ChangeJournalUnsupportedError extends ChangeJournalError {}
+export class ChangeJournalUnsupportedError extends ChangeJournalError {
+  constructor(message: string) {
+    super(message, 'change_journal_unsupported')
+  }
+}
 
 /** No change with this id in the journal. */
 export class ChangeNotFoundError extends ChangeJournalError {
   constructor(readonly changeId: string) {
-    super(`No change ${changeId} in the change journal.`)
+    super(`No change ${changeId} in the change journal.`, 'change_not_found')
   }
 }
 
 /** The change was already undone. */
 export class ChangeAlreadyUndoneError extends ChangeJournalError {
   constructor(readonly changeId: string, readonly undoneBy: string) {
-    super(`Change ${changeId} was already undone by ${undoneBy}.`)
+    super(`Change ${changeId} was already undone by ${undoneBy}.`, 'change_already_undone')
   }
 }
 
@@ -152,6 +156,7 @@ export class ChangeConflictError extends ChangeJournalError {
       `Refusing to undo change ${changeId}: ${rows.length} row(s) changed since it was applied — `
       + rows.map(r => `${r.id} (expected ${r.expected}, found ${r.found})`).join(', ')
       + '. Nothing was written.',
+      'change_conflict',
     )
   }
 }
@@ -159,7 +164,10 @@ export class ChangeConflictError extends ChangeJournalError {
 /** Undo refused: a row the change touched was redacted from the journal (forgotten, compacted away, or holding a secret). Nothing was written. */
 export class ChangeRedactedError extends ChangeJournalError {
   constructor(readonly changeId: string, readonly ids: string[]) {
-    super(`Refusing to undo change ${changeId}: its snapshot of ${ids.join(', ')} was redacted from the change journal (the row was forgotten or removed). Nothing was written.`)
+    super(
+      `Refusing to undo change ${changeId}: its snapshot of ${ids.join(', ')} was redacted from the change journal (the row was forgotten or removed). Nothing was written.`,
+      'change_redacted',
+    )
   }
 }
 

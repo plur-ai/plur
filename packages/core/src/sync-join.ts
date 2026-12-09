@@ -13,13 +13,15 @@ import { BACKUP_DIR } from './backup.js'
 import { plurCommand } from './shell.js'
 import { GIT_COMMAND_TIMEOUT_MS } from './store/async-lock.js'
 import { gitEnv } from './sync-git.js'
+import { PlurError } from './errors.js'
 
-export class SyncJoinNeededError extends Error {
+export class SyncJoinNeededError extends PlurError {
   constructor(root: string, remote: string) {
     // A credential in the address is not repeated.
     const address = /:\/\/[^/]*@/.test(remote) ? { placeholder: '<remote>' } : remote
     const command = plurCommand(['sync', '--join', address], { store: root }) ?? 'plur sync --join <remote>'
     super(
+      'sync_join_needed',
       '[plur] that remote already holds a history this store is not part of, so nothing was pushed and nothing was changed.\n' +
       `If it is your own store, kept by another machine, join it: ${command}\n` +
       'Your memories here are kept and added to it.',

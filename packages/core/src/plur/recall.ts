@@ -405,7 +405,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     } else {
       const filtered = await this._filterEngrams(options)
       // Scored past the limit: a rating may lift a match from just behind it.
-      hits = await embeddingRanking(filtered, query, Math.max(fetchLimit, limit * 3, 50), this.paths.root)
+      hits = await embeddingRanking(filtered, query, Math.max(fetchLimit, limit * 3, 50), this.paths.root, { disabled: this._embeddingsDisabled })
       results = hits.map(h => h.engram)
     }
     if (intent) {
@@ -453,7 +453,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     let storeKeyword: Engram[] | undefined
     /** Why the semantic leg was skipped this call, when it was. */
     let semanticSkipped: string | null = null
-    const searchOpts = { signal: localAbort.signal, deadlineAt, onFused: (r: HybridSearchResult) => { fused = r } }
+    const searchOpts = { signal: localAbort.signal, deadlineAt, disabled: this._embeddingsDisabled, onFused: (r: HybridSearchResult) => { fused = r } }
     const keywordOnly = (cands: Engram[], reason: DegradedReason): HybridSearchResult => ({
       engrams: searchEngrams(cands, isQueryRewriteDisabled() ? query : rewriteLexicalQuery(query), limit),
       mode: 'hybrid-degraded',
@@ -479,7 +479,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       }
       // A recall never downloads the model: when it is not
       // on disk, answer by keyword and say how to get it (`plur doctor`).
-      if (await semanticModelState() === 'missing') {
+      if (!this._embeddingsDisabled && await semanticModelState() === 'missing') {
         semanticSkipped = 'embedding_model_missing'
         return keywordOnly(await loadCandidates(), 'embedding_model_missing')
       }
@@ -680,16 +680,16 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
 
   async _pgliteHybridRecall(query: string, limit: number, filtered: Engram[], rerank?: RerankOptions, restrict?: Pick<RecallOptions, 'scope' | 'scopes'>, want = 0): Promise<HybridSearchResult> {
     if (!this.pgliteAdapter) {
-      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { now: this._now() })
+      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { now: this._now(), disabled: this._embeddingsDisabled })
     }
     if (filtered.length === 0) {
       return { engrams: [], mode: 'hybrid', embedderError: null, topScore: null, reranked: 0 }
     }
     const { embed } = await import('../embeddings.js')
-    const queryVec = await embed(query, 'query')
-    const status = embedderStatus()
+    const queryVec = this._embeddingsDisabled ? null : await embed(query, 'query')
+    const status = this.embedderStatus()
     if (!queryVec) {
-      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { now: this._now() })
+      return hybridSearchWithMeta(filtered, query, limit, this.paths.root, rerank, { now: this._now(), disabled: this._embeddingsDisabled })
     }
     const wantReranker = rerank?.reranker && !isRerankerOff(rerank.reranker)
     const embLimit = Math.min(filtered.length, wantReranker ? Math.max(limit * 3, 50) : limit * 2)
@@ -735,10 +735,11 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
 
   async _pgliteSemanticRecall(query: string, limit: number, filtered: Engram[], restrict?: Pick<RecallOptions, 'scope' | 'scopes'>): Promise<MeaningHit[]> {
     if (!this.pgliteAdapter) return []
+    if (this._embeddingsDisabled) return []
     const { embed } = await import('../embeddings.js')
     const queryVec = await embed(query, 'query')
     if (!queryVec) {
-      return embeddingRanking(filtered, query, limit, this.paths.root)
+      return embeddingRanking(filtered, query, limit, this.paths.root, { disabled: this._embeddingsDisabled })
     }
     try {
     // The scope restriction goes INTO the k-NN query, not onto its results:
@@ -770,7 +771,8 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
 
   async _primarySemanticRecall(adapter: StorageAdapter, query: string, limit: number, options?: Omit<RecallOptions, 'mode' | 'llm'>): Promise<MeaningHit[]> {
     const fallback = async () =>
-      embeddingRanking(await this._filterEngrams(options), query, limit, this.paths.root)
+      embeddingRanking(await this._filterEngrams(options), query, limit, this.paths.root, { disabled: this._embeddingsDisabled })
+    if (this._embeddingsDisabled) return []
     const { embed } = await import('../embeddings.js')
     const queryVec = await embed(query, 'query')
     // Embedder disabled or unavailable: the in-memory degraded path —
@@ -835,7 +837,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     // Settled even when nothing awaits it (an early fallback, or the meaning search throws first).
     keywordEarly.catch(() => {})
     const { embed } = await import('../embeddings.js')
-    const queryVec = await embed(query, 'query')
+    const queryVec = this._embeddingsDisabled ? null : await embed(query, 'query')
     // Embedder disabled or failed: the in-memory path reports that (mode
     // 'bm25-only' / 'hybrid-degraded') exactly as before.
     if (!queryVec) return { fallback: null }
@@ -907,7 +909,9 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
   },
 
   embedderStatus(): EmbedderStatus {
-    return embedderStatus()
+    return embedderStatus(this._embeddingsDisabled
+      ? { disabled: true, disabledReason: 'embeddings disabled in config.yaml (embeddings.enabled = false)' }
+      : undefined)
   },
 
   resetEmbedder(): void {
@@ -930,7 +934,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     if (this._activeBinding()) return []
     const scores = new Map<string, number>()
     const { engrams } = await this._recallThrough(query, options, undefined, async call => {
-      const hits = await embeddingSearchWithScores(await this._filterEngrams(call.options), call.query, call.limit, this.paths.root)
+      const hits = await embeddingSearchWithScores(await this._filterEngrams(call.options), call.query, call.limit, this.paths.root, { disabled: this._embeddingsDisabled })
       for (const h of hits) scores.set(h.engram.id, h.score)
       return { engrams: hits.map(h => h.engram), ranking: { pool: [], scores, closeness: scores } }
     }, async () => {})

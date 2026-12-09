@@ -15,6 +15,11 @@ Checked against 0.25.1 structural slim-down (wave 3): still holds. `plur/outbox.
 re-exports `queueRetireRemote`, `stillQueued`, and `stillQueuedFor` from
 `outbox-push.ts` (replacing forwarding wrappers on `Plur`); no outbox transition changed.
 
+Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `outbox-flush.ts`
+was decomposed into `outbox/{types,inspect,select,retire-pass,push-pass,merge-back}.ts`
+with explicit typed state; every idempotency-key, claim-ownership, conflict-hold,
+merge-back, and breaker transition is preserved identically.
+
 Models the outbox as merged on main by #1277 and carried into #1228 under
 owner decision C3 (2026-09-29): `flushOutbox` / `_flushOutboxClaimed`,
 learn()'s immediate push, the per-entry claims (`_claimOutboxEntry`,

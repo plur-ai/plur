@@ -739,13 +739,13 @@ anchors:
     tests:
       - packages/core/test/config-owner-only.test.ts::icacls and whoami run by full path from
       - packages/core/test/config-owner-only.test.ts::a planted icacls.exe in the working folder is never run
-  packages/core/src/packs.ts#InstallOptions:
+  packages/core/src/packs/install.ts#InstallOptions:
     kind: guarantee
     rule: A pack carrying a secret or a declared private memory is always refused; no install option overrides that.
     tests:
       - packages/core/test/pack-lifecycle-conformance.test.ts::allowInjection does not reach a secret
       - packages/core/test/pack-lifecycle-conformance.test.ts::no install option reaches past it
-  packages/core/src/packs.ts#PackInfo:
+  packages/core/src/packs/list.ts#PackInfo:
     kind: guarantee
     rule: >-
       A pack whose integrity cannot be checked (no registry row, or an ambiguous legacy row) is reported as unverified,
@@ -757,7 +757,7 @@ anchors:
       - >-
         packages/core/test/registry-config-integrity-805.test.ts::does not report an unverifiable pack as if it were
         fine
-  packages/core/src/packs.ts#RESERVED_PACK_ENTRY:
+  packages/core/src/packs/collision.ts#RESERVED_PACK_ENTRY:
     kind: guarantee
     rule: >-
       PLUR's own entries in the packs directory (registry.yaml and its siblings) are never treated as a pack, and only a
@@ -772,14 +772,14 @@ anchors:
   packages/core/src/packs.ts#UninstallResult:
     kind: note
     why: "Explains why the result type is the literal true: uninstall throws when the pack is absent."
-  packages/core/src/packs.ts#_installPackDir:
+  packages/core/src/packs/install.ts#_installPackDir:
     kind: guarantee
     rule: A pack name that would escape the packs folder is refused before any directory is touched.
     tests:
       - packages/core/test/packs.test.ts::refuses to install from a source whose basename escapes the packs dir
     promises:
       - PCK-3
-  packages/core/src/packs.ts#copyPlainFile:
+  packages/core/src/packs/install.ts#copyPlainFile:
     kind: guarantee
     rule: >-
       A symbolic link in a pack never reaches the store; the copy itself refuses links even if the earlier check was
@@ -788,14 +788,14 @@ anchors:
       - >-
         packages/core/test/pack-file-scan.test.ts::is refused when a link is absolute, and the target never reaches the
         store
-  packages/core/src/packs.ts#declaredCount:
+  packages/core/src/packs/install.ts#declaredCount:
     kind: guarantee
     rule: The preview warns about every memory that declares itself private before install refuses the pack.
     tests:
       - >-
         packages/core/test/pack-lifecycle-conformance.test.ts::the preview says so before the gate does, and marks the
         finding as declared
-  packages/core/src/packs.ts#declaredPrivate:
+  packages/core/src/packs/install.ts#declaredPrivateIds:
     kind: guarantee
     rule: >-
       A pack that ships a memory explicitly marked private is refused; one that merely omits visibility installs as
@@ -805,23 +805,26 @@ anchors:
       - >-
         packages/core/test/pack-lifecycle-conformance.test.ts::an engram that omits visibility installs as private here,
         and is reported rather than refused
-  packages/core/src/packs.ts#displaced:
+      - >-
+        packages/core/test/pack-hardening-wave2a.test.ts::refuses install when a duplicate-ID engram renamed by
+        resolveDuplicateIds declares visibility: private
+  packages/core/src/packs/install.ts#displaced:
     kind: guarantee
     rule: >-
       Replacing an installed pack never shows readers a partly copied pack, and a failed swap puts the previous version
       back.
     none: no test interrupts the swap or observes the directory during it
-  packages/core/src/packs.ts#engramsPath:
+  packages/core/src/packs/list.ts#engramsPath:
     kind: guarantee
     rule: One pack with a corrupt memory file does not stop the other packs being listed.
     tests:
       - packages/core/test/corruption-matrix.test.ts::lists the healthy pack when a sibling pack
-  packages/core/src/packs.ts#integrityOk:
+  packages/core/src/packs/list.ts#integrityOk:
     kind: guarantee
     rule: A pack recorded under the older integrity format still verifies as it did.
     tests:
       - packages/core/test/pack-integrity-v2.test.ts::legacy rows verify under v1 before migration
-  packages/core/src/packs.ts#isUnreadableProvenanceRecord:
+  packages/core/src/packs/install.ts#isUnreadableProvenanceRecord:
     kind: guarantee
     rule: >-
       A file the scan could not read blocks install with no override, except an unreadable provenance record, which is
@@ -833,35 +836,38 @@ anchors:
       - >-
         packages/core/test/pack-lifecycle-conformance.test.ts::an oversize file that is NOT a provenance record still
         refuses
-  packages/core/src/packs.ts#listPacks.integrity_status:
+  packages/core/src/packs/list.ts#listPacks.integrity_status:
     kind: guarantee
     rule: A pack whose manifest cannot be loaded is still listed, as unverified with its error.
     tests:
       - packages/core/test/corruption-matrix.test.ts::lists the healthy pack when a sibling pack
-  packages/core/src/packs.ts#nHasNever:
+  packages/core/src/packs/install.ts#nHasNever:
     kind: note
     why: Describes the wording heuristic used to spot opposite-polarity conflicts.
-  packages/core/src/packs.ts#pinnedCount:
+  packages/core/src/packs/install.ts#pinnedCount:
     kind: note
     why: Explains why the preview flags pinned memories.
-  packages/core/src/packs.ts#preview:
+  packages/core/src/packs/install.ts#preview:
     kind: guarantee
     rule: The security scan always runs before a pack is copied and cannot be turned off.
     tests:
       - packages/core/test/packs.test.ts::install blocks packs containing secrets
-  packages/core/src/packs.ts#privateIssues:
+  packages/core/src/packs/install.ts#privateIssues:
     kind: note
-    why: Explains why a declared private memory makes the install refuse; the rule is anchored at declaredPrivate.
-  packages/core/src/packs.ts#sourceName:
+    why: Explains why a declared private memory makes the install refuse; the rule is anchored at declaredPrivateIds.
+  packages/core/src/packs/install.ts#sourceName:
     kind: guarantee
     rule: Two different packs downloaded into same-named folders never share an install directory.
     tests:
       - >-
         packages/core/test/pack-install-dir-collision.test.ts::a second, different pack from a same-named folder does
         not replace the first
+      - >-
+        packages/core/test/pack-hardening-wave2a.test.ts::picks destination dir inside the packs lock so concurrent
+        same-basename installs do not clobber each other
     promises:
       - PCK-3
-  packages/core/src/packs.ts#staleCollisionCopies:
+  packages/core/src/packs/collision.ts#staleCollisionCopies:
     kind: guarantee
     rule: Cleaning up after a collision always keeps different packs and installs the user deliberately made side by side.
     tests:
@@ -869,7 +875,7 @@ anchors:
         packages/core/test/pack-legacy-id-and-stale-copy.test.ts::keeps two installations of one pack the user made from
         differently named sources
       - packages/core/test/pack-legacy-id-and-stale-copy.test.ts::keeps genuinely different packs apart
-  packages/core/src/packs.ts#superseded:
+  packages/core/src/packs/install.ts#superseded:
     kind: guarantee
     rule: >-
       An obsolete pack copy is moved aside before it is deleted, so a reader never loads a half-deleted pack, and a
@@ -994,9 +1000,16 @@ anchors:
     kind: guarantee
     rule: An explicitly empty remote_scopes list is kept as empty rather than treated as absent.
     none: no test parses an empty remote_scopes list
-  packages/core/src/project-config.ts#tail:
+  packages/core/src/fs-walk.ts#tail:
     kind: note
     why: Explains how a path that does not exist yet is canonicalised.
+  packages/core/src/fs-walk.ts#walkUpToCeiling:
+    kind: guarantee
+    rule: Upward directory walks always terminate via visited-set cycle guard, root stop, ceiling stop, optional .git stop, and optional maxDepth.
+    tests:
+      - packages/core/test/fs-walk.test.ts::walks upward to ceiling (excluding ceiling by default) and stops before ancestors of ceiling
+      - packages/core/test/fs-walk.test.ts::enforces maxDepth and returns early when visitor returns non-undefined (including null)
+      - packages/core/test/fs-walk.test.ts::stops after visiting a .git root when stopAtGitRoot is true
   packages/core/src/project-config.ts#walkForConfig:
     kind: guarantee
     rule: The config walk stops at the repository boundary and never escapes the current project.

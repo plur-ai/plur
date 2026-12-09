@@ -11,6 +11,7 @@ import { safeSessionKey } from './session-files.js'
 import { escapedPath } from './folder-ask.js'
 import { scopeArg } from './shell.js'
 import { folderEntryKey, folderMapPath, type FolderMode } from './folder-match.js'
+import { PlurError } from './errors.js'
 
 /**
  * One-time nonce store, sweep, host matching, and shared folder-map lock
@@ -19,9 +20,11 @@ import { folderEntryKey, folderMapPath, type FolderMode } from './folder-match.j
 
 export type FolderMapErrorCode = 'malformed' | 'nonce-required' | 'nonce-unknown' | 'nonce-expired' | 'nonce-folder' | 'nonce-answer' | 'nonce-session' | 'nonce-stale' | 'nonce-store' | 'scope-unconfigured' | 'invalid' | 'covers-home'
 
-export class FolderMapError extends Error {
-  constructor(public readonly code: FolderMapErrorCode, message: string) {
-    super(message)
+export class FolderMapError extends PlurError {
+  public override readonly code: FolderMapErrorCode
+  constructor(code: FolderMapErrorCode, message: string) {
+    super(code, message)
+    this.code = code
     this.name = 'FolderMapError'
   }
 }

@@ -345,7 +345,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       else eligible.push(e)
     }
     const { engramVectors } = await import('../embeddings.js')
-    const { vectors, missing } = await engramVectors(eligible, this.paths.root, { embedMissing: options.embedMissing ?? true })
+    const { vectors, missing } = await engramVectors(eligible, this.paths.root, { embedMissing: options.embedMissing ?? true, disabled: this._embeddingsDisabled })
 
     let focus: Set<string> | undefined
     let nightly: ConsolidationPlan['nightly']
@@ -623,7 +623,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     const seed = options.seed ?? nightlySeed(options.now ?? this._now())
     let near_copy: StoreHealth['near_copy']
     const { engramVectors, cosineSimilarity } = await import('../embeddings.js')
-    const { vectors, embedder } = await engramVectors(eligible, this.paths.root, { embedMissing: false })
+    const { vectors, embedder } = await engramVectors(eligible, this.paths.root, { embedMissing: false, disabled: this._embeddingsDisabled })
     if (!embedder) {
       near_copy = { available: false, reason: 'embeddings are off or the embedder is unavailable' }
     } else if (vectors.size < 2) {

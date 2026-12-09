@@ -386,7 +386,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
 
   async _pairwiseSimilarity(rows: Engram[]): Promise<{ mode: 'cosine' | 'lexical'; pairs: MemoryPair[] }> {
     const { engramVectors, cosineSimilarity } = await import('../embeddings.js')
-    const { vectors } = this._remoteOnly ? { vectors: new Map<string, Float32Array>() } : await engramVectors(rows, this.paths.root, { embedMissing: true })
+    const { vectors } = this._remoteOnly ? { vectors: new Map<string, Float32Array>() } : await engramVectors(rows, this.paths.root, { embedMissing: true, disabled: this._embeddingsDisabled })
     const cosine = rows.length > 0 && rows.every(e => vectors.has(e.id))
     const words = new Map(cosine ? [] : rows.map(e => [e.id, new Set(ftsTokenize(e.statement))]))
     const pairs: MemoryPair[] = []

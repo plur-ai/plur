@@ -1,4 +1,5 @@
 import { plurCommand, type PlurCommandArg } from './shell.js'
+import { PlurError } from './errors.js'
 
 /**
  * Locked memories. A memory the owner locked (`commitment: locked`) is changed
@@ -54,8 +55,8 @@ export function meaningChange(before: object, after: object): string | null {
 }
 
 /** A change to a locked memory that the owner has not confirmed. Nothing was changed. */
-export class LockedMemoryError extends Error {
-  readonly code = 'memory-locked'
+export class LockedMemoryError extends PlurError {
+  override readonly code = 'memory-locked' as const
   constructor(
     readonly id: string,
     /** What was asked, as it reads after the id: "forgetting it". */
@@ -63,7 +64,7 @@ export class LockedMemoryError extends Error {
     /** The command the owner runs. */
     readonly command: string,
   ) {
-    super(`${id} is locked, so ${change} needs the owner's confirmation. Nothing was changed. The owner runs this in a terminal: ${command}`)
+    super('memory-locked', `${id} is locked, so ${change} needs the owner's confirmation. Nothing was changed. The owner runs this in a terminal: ${command}`)
     this.name = 'LockedMemoryError'
   }
 }

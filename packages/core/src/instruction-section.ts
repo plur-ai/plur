@@ -6,6 +6,7 @@ import {
 import { createHash, randomBytes } from 'crypto'
 import { credentialFileMode } from './credential-mode.js'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'path'
+import { PlurError } from './errors.js'
 
 /**
  * Put PLUR's instruction section into a user-edited file (CLAUDE.md, AGENTS.md,
@@ -513,10 +514,10 @@ export function backupFile(path: string, opts: { once?: boolean } = {}): string 
 }
 
 /** A write PLUR declined to make; the message says why. Callers report it and carry on. */
-export class InstructionWriteRefused extends Error {
-  readonly code = 'PLUR_REFUSED'
+export class InstructionWriteRefused extends PlurError {
+  override readonly code = 'PLUR_REFUSED' as const
   constructor(message: string) {
-    super(message)
+    super('PLUR_REFUSED', message)
     this.name = 'InstructionWriteRefused'
   }
 }

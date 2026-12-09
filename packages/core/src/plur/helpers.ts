@@ -10,6 +10,7 @@ import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
 import { SENSITIVITY_CATEGORIES, type SensitivityCategory } from '../schemas/scope-metadata.js'
 import { EXPANDED_FROM, safeOrigin } from '../store-expand.js'
 import { normalizeEndpointUrl } from '../store/remote-store.js'
+import { PlurError } from '../errors.js'
 import type {
     LearnContext
 } from '../types.js'
@@ -531,15 +532,17 @@ export function serverEntryScopeRefusal(scope: string, url: string): string {
 
 /** Refusal from {@link Plur.addRemoteStore}. `code` is stable for
  *  callers; `message` never contains the token. */
-export class AddRemoteStoreError extends Error {
+export class AddRemoteStoreError extends PlurError {
+  override readonly code: 'invalid_url' | 'missing_token' | 'invalid_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict' | 'owner_required'
   constructor(
-    readonly code: 'invalid_url' | 'missing_token' | 'invalid_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict' | 'owner_required',
+    code: 'invalid_url' | 'missing_token' | 'invalid_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict' | 'owner_required',
     message: string,
     readonly authorised: string[] = [],
     /** On a `scope_conflict` that `overwriteScope` would replace: the store that has the scope. */
     readonly holder?: string,
   ) {
-    super(message)
+    super(code, message)
+    this.code = code
     this.name = 'AddRemoteStoreError'
   }
 }

@@ -21,6 +21,7 @@ import {
   readHeldRecovery, writeHeldRecovery, type HeldFile,
 } from './sync-held.js'
 import { isTransientPackDir, loadAllPacks, loadPack, type LoadedPack } from './packs/load.js'
+import { PlurError } from './errors.js'
 
 export {
   bareEngramId, duplicateEngramIds, ENGRAM_ID_TOKEN, engramIdDatePrefix, freshDuplicateId,
@@ -40,9 +41,10 @@ export { isTransientPackDir, loadAllPacks, loadPack, type LoadedPack }
  *
  * Distinct from "the store is empty" ON PURPOSE — see {@link loadEngrams}.
  */
-export class EngramStoreUnreadableError extends Error {
+export class EngramStoreUnreadableError extends PlurError {
   constructor(readonly filePath: string, readonly cause: unknown) {
     super(
+      'engram_store_unreadable',
       `[plur] refusing to read ${filePath}: ${cause}\n` +
       `The file exists but is not valid engram YAML, so PLUR cannot tell how many engrams it holds. ` +
       `It is NOT being treated as empty: the write path replaces the whole file, so a write against an ` +
@@ -292,9 +294,10 @@ function parseEngramEntries(
  * Same doctrine as {@link EngramStoreUnreadableError}, for the artifacts that
  * are a bare YAML array rather than an `engrams:` mapping.
  */
-export class RecordStoreUnreadableError extends Error {
+export class RecordStoreUnreadableError extends PlurError {
   constructor(readonly filePath: string, readonly cause: unknown) {
     super(
+      'record_store_unreadable',
       `[plur] refusing to read ${filePath}: ${cause}\n` +
       `The file exists but is not a valid record list, so PLUR cannot tell how many records it holds. ` +
       `It is NOT being treated as empty: these files are rewritten whole, so a write against an ` +
@@ -454,9 +457,10 @@ export function describeQuarantined(filePath: string): Array<{ id?: string; reas
 }
 
 /** Thrown by {@link saveEngrams} when a write would shrink the store past the guard. */
-export class EngramStoreShrinkError extends Error {
+export class EngramStoreShrinkError extends PlurError {
   constructor(readonly filePath: string, readonly before: number, readonly after: number, readonly baseline: number = before) {
     super(
+      'engram_store_shrink',
       `[plur] refusing to write ${filePath}: it holds ${before} engram(s) and this write would leave ${after}.\n` +
       (baseline > before
         ? `Undeclared writes already took it from ${baseline} to ${before}; the 10% tolerance is ` +

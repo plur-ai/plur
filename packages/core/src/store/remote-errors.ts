@@ -2,6 +2,7 @@ import { logger } from '../logger.js'
 import { staysHere } from '../may-leave.js'
 import { STORED_PRIVATE_REASON } from '../visibility.js'
 import { safeOrigin } from './authenticated-fetch.js'
+import { PlurError } from '../errors.js'
 
 /**
  * Remote-store error classes, token-env diagnostics, endpoint URL
@@ -88,9 +89,9 @@ export function _resetRemoteHostBreaker(): void {
  * timeout in its own terms, and matching on the text of another function's
  * error is the kind of coupling that breaks silently when the wording changes.
  */
-export class RemoteTimeoutError extends Error {
+export class RemoteTimeoutError extends PlurError {
   constructor(url: string, ms: number) {
-    super(`request to ${url} timed out after ${ms}ms`)
+    super('remote_timeout', `request to ${url} timed out after ${ms}ms`)
     this.name = 'RemoteTimeoutError'
   }
 }
@@ -102,9 +103,9 @@ export class RemoteTimeoutError extends Error {
  * hook had 1.5s left says nothing about whether the host is reachable, so it
  * must not mark the host down or feed the circuit breaker.
  */
-export class RemoteAbortedError extends Error {
+export class RemoteAbortedError extends PlurError {
   constructor(url: string) {
-    super(`request to ${url} was cut at the caller's time budget`)
+    super('remote_aborted', `request to ${url} was cut at the caller's time budget`)
     this.name = 'RemoteAbortedError'
   }
 }
@@ -114,9 +115,9 @@ export class RemoteAbortedError extends Error {
  * Nothing was sent. Not a server answer and not retryable: the row stays on
  * this machine until the user chooses to share it.
  */
-export class PrivateEngramNotSentError extends Error {
+export class PrivateEngramNotSentError extends PlurError {
   constructor(id: string, reason: string = STORED_PRIVATE_REASON) {
-    super(`Engram ${id} was not sent: ${reason}, so it stays on this machine.`)
+    super('private_engram_not_sent', `Engram ${id} was not sent: ${reason}, so it stays on this machine.`)
     this.name = 'PrivateEngramNotSentError'
   }
 }
@@ -125,17 +126,17 @@ export class PrivateEngramNotSentError extends Error {
  * Text from a local file store was about to go to a server. Nothing was sent:
  * such a row belongs to that file, whatever id it shares with a server's.
  */
-export class FileStoreEngramNotSentError extends Error {
+export class FileStoreEngramNotSentError extends PlurError {
   constructor(id: string) {
-    super(`Engram ${id} was not sent: it belongs to a local file store, not to this server.`)
+    super('file_store_engram_not_sent', `Engram ${id} was not sent: it belongs to a local file store, not to this server.`)
     this.name = 'FileStoreEngramNotSentError'
   }
 }
 
 /** A draft was about to go to a server that does not say it takes drafts. Nothing was sent. */
-export class DraftNotAcceptedError extends Error {
+export class DraftNotAcceptedError extends PlurError {
   constructor(id: string, url: string) {
-    super(`Engram ${id} was not sent: it is a draft waiting for review, and ${safeOrigin(url)} does not take drafts. Approve it first.`)
+    super('draft_not_accepted', `Engram ${id} was not sent: it is a draft waiting for review, and ${safeOrigin(url)} does not take drafts. Approve it first.`)
     this.name = 'DraftNotAcceptedError'
   }
 }
@@ -164,22 +165,25 @@ export function assertMaySend(row: { id?: unknown; visibility?: unknown; readers
  * The status is carried as a field so the outbox can record it and
  * tell a refusal (403) from a transient failure (503) without parsing prose.
  */
-export class RemoteHttpError extends Error {
+export class RemoteHttpError extends PlurError {
   readonly status: number
+  /** Server-reported `error` code from the response body, if present. */
+  readonly serverCode?: string
   /**
    * @param code the body's own `error` code, read before the body was shortened for display.
    */
-  constructor(status: number, message: string, readonly code?: string) {
-    super(message)
+  constructor(status: number, message: string, code?: string) {
+    super(code ?? 'remote_http', message)
     this.name = 'RemoteHttpError'
     this.status = status
+    if (code !== undefined) this.serverCode = code
   }
 }
 
 /** The server answered 2xx with an unusable answer (an invalid id). */
-export class RemoteProtocolError extends Error {
+export class RemoteProtocolError extends PlurError {
   constructor(message: string) {
-    super(message)
+    super('remote_protocol', message)
     this.name = 'RemoteProtocolError'
   }
 }
@@ -191,10 +195,10 @@ export class RemoteProtocolError extends Error {
  * message names the variable to set and never suggests writing the token into
  * config.yaml — that would undo the reference.
  */
-export class TokenEnvUnsetError extends Error {
-  readonly code = 'token_env_unset'
+export class TokenEnvUnsetError extends PlurError {
+  override readonly code = 'token_env_unset' as const
   constructor(readonly variable: string, readonly scope: string) {
-    super(tokenEnvUnsetMessage(variable, scope))
+    super('token_env_unset', tokenEnvUnsetMessage(variable, scope))
     this.name = 'TokenEnvUnsetError'
   }
 }

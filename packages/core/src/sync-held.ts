@@ -3,6 +3,7 @@ import * as path from 'path'
 import { atomicWrite, fsyncDir } from './atomic-write.js'
 import { logger } from './logger.js'
 import { freshDuplicateId, renameEngramIdRefs, sameEngramContent, type IdRename } from './engram-ids.js'
+import { PlurError } from './errors.js'
 
 /**
  * Held records of an in-flight (or interrupted) git sync (`plur-held.json`
@@ -39,9 +40,10 @@ export function heldRecoveryPath(root: string): string {
 }
 
 /** Thrown when a held-records recovery file exists but cannot be read. */
-export class HeldRecoveryUnreadableError extends Error {
+export class HeldRecoveryUnreadableError extends PlurError {
   constructor(readonly filePath: string, readonly cause: unknown) {
     super(
+      'held_recovery_unreadable',
       `[plur] cannot read ${filePath}: ${cause}\n` +
       `This file holds scope:local (never-pushed) records that an interrupted 'plur sync' set aside. ` +
       `PLUR will not sync or delete it while it is unreadable. Inspect it (it is JSON), repair it, and retry.`,

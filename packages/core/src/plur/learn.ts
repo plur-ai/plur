@@ -502,7 +502,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
         buildNearDuplicateHistoryEvent,
       } = await import('../learn-async.js')
       const query = buildNearDuplicateQuery(statement, context)
-      const scored = await embeddingSearchWithScores(candidates, query, candidates.length, this.paths.root)
+      const scored = await embeddingSearchWithScores(candidates, query, candidates.length, this.paths.root, { disabled: this._embeddingsDisabled })
       if (scored.length === 0) return { mode: 'lexical', near_duplicates: closestByWords(statement, candidates) }
 
       const { top, topEntries } = rankNearDuplicates(
@@ -1095,6 +1095,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
           statement,
           candidates.length,
           this.paths.root,
+          { disabled: this._embeddingsDisabled },
         )
         return scored.map(s => ({ id: s.engram.id, score: s.score }))
       },

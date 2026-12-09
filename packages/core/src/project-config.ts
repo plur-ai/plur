@@ -1,30 +1,16 @@
 import { existsSync, readFileSync, realpathSync } from 'fs'
 import { basename, dirname, join, resolve } from 'path'
 import { homedir } from 'os'
+import { canonicalizePath, walkUpToCeiling } from './fs-walk.js'
 
 /** Resolve symlinks and on-disk letter case (`realpathSync.native`) for safe path equality checks. */
 export function canonicalize(p: string): string {
-  return canonicalizeWith(p, realpathSync.native)
+  return canonicalizePath(p, realpathSync.native)
 }
 
 /** Both case-folded and case-preserving realpaths so fail-closed checks match more paths, never fewer. */
 export function canonicalSpellings(p: string): string[] {
-  return [...new Set([canonicalize(p), canonicalizeWith(p, realpathSync)])]
-}
-
-function canonicalizeWith(p: string, real: (p: string) => string): string {
-  const abs = resolve(p)
-  try { return real(abs) } catch {}
-  // Non-existent path cannot be realpath'd directly: resolve the deepest existing ancestor and re-append the tail.
-  const tail: string[] = []
-  let cur = abs
-  for (;;) {
-    const parent = dirname(cur)
-    if (parent === cur) return abs
-    tail.unshift(basename(cur))
-    cur = parent
-    try { return join(real(cur), ...tail) } catch {}
-  }
+  return [...new Set([canonicalize(p), canonicalizePath(p, realpathSync)])]
 }
 
 /** Project-level `.plur.yaml` config (`remote_*` fields apply only in trusted directories). */
@@ -53,34 +39,24 @@ const MAX_DEPTH = 12
 
 /** Walk upward for `.plur.yaml`, stopping at `.git` (never escaping the project), HOME, or root. */
 function walkForConfig(start: string, home: string): string | null {
-  let dir = start
-  for (let depth = 0; depth < MAX_DEPTH; depth++) {
+  return walkUpToCeiling(start, (dir, { atCeiling }) => {
     // Refuse `.plur.yaml` directly in HOME (compared canonically across symlinks).
-    const atHome = canonicalize(dir) === home
+    const atHome = atCeiling
     if (!atHome) {
       const candidate = join(dir, '.plur.yaml')
       if (existsSync(candidate)) return candidate
     }
-    if (existsSync(join(dir, '.git'))) return null
-    if (atHome || dir === '/' || dir === '.') return null
-    const parent = dirname(dir)
-    if (parent === dir) return null
-    dir = parent
-  }
-  return null
+    return undefined
+  }, { ceiling: home, includeCeiling: true, stopAboveCeiling: false, stopAtGitRoot: true, maxDepth: MAX_DEPTH }) ?? null
 }
 
 /** Map a canonical `found` path back to the caller's typed ancestor spelling when possible. */
 function typedSpelling(found: string, typed: string): string {
   const realDir = dirname(found)
-  let dir = typed
-  for (let depth = 0; depth < MAX_DEPTH; depth++) {
-    if (canonicalize(dir) === realDir) return join(dir, basename(found))
-    const parent = dirname(dir)
-    if (parent === dir) break
-    dir = parent
-  }
-  return found
+  return walkUpToCeiling(typed, dir =>
+    canonicalize(dir) === realDir ? join(dir, basename(found)) : undefined,
+    { maxDepth: MAX_DEPTH },
+  ) ?? found
 }
 
 /** Strip balanced single or double quotes around a YAML scalar value. */
@@ -150,11 +126,5 @@ export function readProjectConfig(startDir: string = process.cwd()): ProjectConf
 
 /** The nearest folder holding `.git` above the real (canonical) `dir`, or `null`. */
 function realRepositoryRoot(dir: string): string | null {
-  let cur = canonicalize(dir)
-  for (;;) {
-    if (existsSync(join(cur, '.git'))) return cur
-    const parent = dirname(cur)
-    if (parent === cur) return null
-    cur = parent
-  }
+  return walkUpToCeiling(dir, cur => existsSync(join(cur, '.git')) ? cur : undefined, { canonicalize: true }) ?? null
 }

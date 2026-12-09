@@ -17,20 +17,21 @@ import { withLock } from '../file-lock.js'
 import type { RecallOptions } from '../types.js'
 import { OWN_READ } from './serve-pass.js'
 import { cachedFile } from './serving.js'
+import { PlurError } from '../errors.js'
 
 /** The most memories a forget by content may touch without the owner's confirmation. */
 export const MAX_WITHOUT_OWNER = 10
 
 /** A forget by content that only the owner may confirm. Nothing was changed. */
-export class ForgetNeedsOwnerError extends Error {
-  readonly code = 'owner-needed'
+export class ForgetNeedsOwnerError extends PlurError {
+  override readonly code = 'owner-needed' as const
   constructor(
     /** Why, as it reads after "because". */
     readonly because: string,
     /** What the forget would do, in plain words. */
     readonly effect: string,
   ) {
-    super(`Only the owner can confirm this, because ${because}. ${effect} Nothing was changed. The owner runs this in a terminal: plur forget --matching <value>`)
+    super('owner-needed', `Only the owner can confirm this, because ${because}. ${effect} Nothing was changed. The owner runs this in a terminal: plur forget --matching <value>`)
     this.name = 'ForgetNeedsOwnerError'
   }
 }
@@ -107,7 +108,7 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
     const everything = [...await this._loadAllEngrams(), ...(await this._basePrimaryStore.loadCached()).filter(isRemoteOnlyQueued)].filter(e => e.status !== 'retired')
     const rows = everything.filter(e => (e as { _pack?: unknown })._pack === undefined && !isRemoteOnlyQueued(e) && readable(e))
     const close = new Set<string>()
-    if (!(await activeEmbedderIsRemote()) && await semanticModelState() !== 'missing') {
+    if (!this._embeddingsDisabled && !(await activeEmbedderIsRemote()) && await semanticModelState() !== 'missing') {
       for (const hit of await this.similaritySearch(value, { limit: 20, include_replaced: true, [OWN_READ]: true } as RecallOptions)) if (hit.score >= NEAR_MEANING) close.add(hit.engram.id)
     }
     const found: Array<{ row: Engram; match: 'exact' | 'near' }> = []

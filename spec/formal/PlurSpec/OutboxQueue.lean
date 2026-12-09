@@ -24,6 +24,12 @@ Checked against 0.25.1 structural slim-down (wave 3): still holds. `plur/outbox.
 re-exports `queueRetireRemote`, `stillQueued`, and `stillQueuedFor` from
 `outbox-push.ts` (replacing forwarding wrappers on `Plur`); no outbox logic changed.
 
+Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `outbox-flush.ts`
+was decomposed into `outbox/{types,inspect,select,retire-pass,push-pass,merge-back}.ts`
+with explicit typed state and `remote-failure.ts` reads `RemoteHttpError.serverCode`
+(preserving identical HTTP failure classification); key-before-POST, claim exclusion,
+withdrawal, retirement, and locked merge-back semantics are unchanged.
+
 How the model reads the code: one memory, one target server, edits that change its text. Pushes
 do not overlap (`WritePath.claimed_at_most_once_across_processes`). Store writes are atomic and
 under the lock (`SaveDurable.lean`).

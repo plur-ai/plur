@@ -16,6 +16,7 @@ import { normalizeEndpointUrl, safeOrigin } from './store/remote-store.js'
 import { isServerStoreEntry, withCompatScope, entryMetadata, isSafeScopeName } from './store-expand.js'
 import { isSharedScope } from './scope-util.js'
 import { ServerStoreEntrySchema, StoreEntrySchema } from './schemas/config.js'
+import { PlurError } from './errors.js'
 
 export type DiscoveryStatus = 'ok' | 'not_synced' | 'failed' | 'auth_failed' | 'degraded'
 
@@ -242,9 +243,9 @@ export interface ScopeHolder {
  * `removable` is true when all of them are separate entries that
  * `removeStale` can remove.
  */
-export class PersonalScopeTakenError extends Error {
+export class PersonalScopeTakenError extends PlurError {
   constructor(message: string, readonly personalScope: string, readonly holders: ScopeHolder[], readonly removable: boolean) {
-    super(message)
+    super('personal_scope_taken', message)
     this.name = 'PersonalScopeTakenError'
   }
 }
@@ -266,9 +267,9 @@ function describeHolder(r: Record<string, unknown>, scope: string, sameServer: b
  * (an entry with that server's url) for the server, which is never replaced.
  * Names the origin only.
  */
-export class SignInHeldError extends Error {
+export class SignInHeldError extends PlurError {
   constructor(message: string) {
-    super(message)
+    super('sign_in_held', message)
     this.name = 'SignInHeldError'
   }
 }

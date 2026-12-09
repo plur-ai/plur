@@ -2,6 +2,7 @@ import * as fs from 'fs'
 import yaml from 'js-yaml'
 import { homedir, tmpdir } from 'os'
 import { basename, dirname, join, resolve } from 'path'
+import { walkUpToCeiling } from '../fs-walk.js'
 import { namespaceEngramId } from '../engrams.js'
 import { escapedPath as folderEscaped } from '../folder-ask.js'
 import { plurCommand } from '../shell.js'
@@ -454,36 +455,23 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
     // The spelling the caller typed for each real folder: an `off` entry may name the alias the user is in, and must still
     // stop discovery there. First typed ancestor wins.
     const typedFor = new Map<string, string>()
-    for (let t = resolve(startDir); ; ) {
+    walkUpToCeiling(startDir, t => {
       const real = canonicalize(t)
       if (!typedFor.has(real)) typedFor.set(real, t)
-      const parent = dirname(t)
-      if (parent === t) break
-      t = parent
-    }
+      return undefined
+    })
 
-    // The REAL path: through a symlink into a
-    // repository's sub-folder, the typed parents are outside the repository.
-    let dir = canonicalize(startDir)
-    const visited = new Set<string>()
-    while (dir && !visited.has(dir)) {
-      visited.add(dir)
-      const dirKey = dir
-      // Never enter the home folder or anything above it: a store
-      // there is the user's own or no project's, whatever decided the folder.
-      if (dirKey === home || isUnder(home, dirKey)) break
+    // The REAL path: through a symlink into a repository's sub-folder,
+    // the typed parents are outside the repository. Never enter HOME or above it.
+    walkUpToCeiling(startDir, dir => {
       const candidate = join(dir, '.plur', 'engrams.yaml')
       const key = canonicalize(candidate)
       if (key !== primaryStore && key !== mainStore && !knownPaths.has(key) && fs.existsSync(candidate)) {
         const typed = typedFor.get(dir)
         out.push({ dir, typed: typed !== undefined && typed !== dir ? typed : null, candidate, key })
       }
-      // Stop at git root or filesystem root
-      if (fs.existsSync(join(dir, '.git'))) break
-      const parent = dirname(dir)
-      if (parent === dir) break
-      dir = parent
-    }
+      return undefined
+    }, { canonicalize: true, ceiling: home, stopAtGitRoot: true })
     return out
   },
 

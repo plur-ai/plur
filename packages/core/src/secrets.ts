@@ -362,7 +362,7 @@ function matchInternalHost(text: string): string | null {
 }
 
 // 1 MiB scan ceiling; oversized inputs emit `scan_truncated` so callers treat them as unverified.
-const MAX_SCAN_BYTES = 1024 * 1024
+export const MAX_SCAN_BYTES = 1024 * 1024
 
 /** Synthetic detector name emitted when input exceeded MAX_SCAN_BYTES. */
 export const SCAN_TRUNCATED = 'scan_truncated'

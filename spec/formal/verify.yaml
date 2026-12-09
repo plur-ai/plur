@@ -50,6 +50,12 @@ models:
       - packages/core/src/outbox-claims.ts
       - packages/core/src/outbox-push.ts
       - packages/core/src/outbox-flush.ts
+      - packages/core/src/outbox/types.ts
+      - packages/core/src/outbox/inspect.ts
+      - packages/core/src/outbox/select.ts
+      - packages/core/src/outbox/retire-pass.ts
+      - packages/core/src/outbox/push-pass.ts
+      - packages/core/src/outbox/merge-back.ts
   - model: PlurSpec/PrivateEgress.lean
     tier: enforced
     required_theorems:
@@ -208,6 +214,12 @@ models:
       - packages/core/src/outbox-claims.ts
       - packages/core/src/outbox-push.ts
       - packages/core/src/outbox-flush.ts
+      - packages/core/src/outbox/types.ts
+      - packages/core/src/outbox/inspect.ts
+      - packages/core/src/outbox/select.ts
+      - packages/core/src/outbox/retire-pass.ts
+      - packages/core/src/outbox/push-pass.ts
+      - packages/core/src/outbox/merge-back.ts
       - packages/core/src/store-resolver.ts
       - packages/core/src/session-scopes.ts
       - packages/core/src/write-gate.ts
@@ -221,6 +233,12 @@ models:
       - packages/core/src/outbox-claims.ts
       - packages/core/src/outbox-push.ts
       - packages/core/src/outbox-flush.ts
+      - packages/core/src/outbox/types.ts
+      - packages/core/src/outbox/inspect.ts
+      - packages/core/src/outbox/select.ts
+      - packages/core/src/outbox/retire-pass.ts
+      - packages/core/src/outbox/push-pass.ts
+      - packages/core/src/outbox/merge-back.ts
       - packages/core/src/outbox-health.ts
       - packages/core/src/outbox-order.ts
   - model: PlurSpec/ScopeInject.lean
@@ -398,9 +416,12 @@ models:
   - model: PlurSpec/PacksV2.lean
     covers:
       - packages/core/src/packs.ts
+      - packages/core/src/packs/collision.ts
       - packages/core/src/packs/download.ts
       - packages/core/src/packs/export.ts
+      - packages/core/src/packs/install.ts
       - packages/core/src/packs/integrity.ts
+      - packages/core/src/packs/list.ts
       - packages/core/src/packs/load.ts
       - packages/core/src/packs/privacy.ts
       - packages/core/src/packs/provenance.ts

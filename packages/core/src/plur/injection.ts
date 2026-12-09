@@ -1,7 +1,7 @@
 import { makeStoreDir } from '../store-access.js'
 import * as fs from 'fs'
 import { join } from 'path'
-import { embedderStatus, embeddingSearchWithScores, semanticModelState, type SimilarityResult } from '../embeddings.js'
+import { embeddingSearchWithScores, semanticModelState, type SimilarityResult } from '../embeddings.js'
 import { computeQueryHash, generateInjectionId, isRecentDuplicateInjection } from '../history.js'
 import { Plur } from '../index.js'
 import { BOOKKEEPING_RESERVE_MS } from './helpers.js'
@@ -246,7 +246,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const storePath = this._injectionStore() !== null
     const semanticLeg = async (): Promise<void> => {
     // remote-only: no embedder (see recallSemantic).
-    if (this._remoteOnly) return
+    if (this._remoteOnly || this._embeddingsDisabled) return
     if (await semanticModelState() === 'missing') { modelMissing = true; return }
     // An empty map says the meaning leg may run; the store fills it.
     if (storePath) { embeddingBoosts = new Map(); return }
@@ -270,7 +270,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     const boosts = embeddingBoosts
     // A swallowed failure shows in the embedder's status. Embeddings the USER
     // turned off (`disabled`) are a choice, not a degradation: never flagged.
-    let st = embedderStatus()
+    let st = this.embedderStatus()
     if (semanticComplete && !embedFailure && !st.disabled && !st.available) embedFailure = st.lastError ?? 'embedder unavailable'
     // Server rows join the candidate pool + boost channel. Visibility/
     // authorization run over them INSIDE _remoteInjectCandidates, before any
@@ -281,7 +281,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // On the store path the query is embedded inside _formatInjection: the
     // embedder's state is read after it.
     if (storePath) {
-      st = embedderStatus()
+      st = this.embedderStatus()
       if (semanticComplete && !embedFailure && !st.disabled && !st.available) embedFailure = st.lastError ?? 'embedder unavailable'
     }
     if (query !== task) result.query = query
@@ -330,7 +330,8 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // index, which mirrors the personal store.
     const engrams = (await this._readCorpus()).filter(e => e.status === 'active')
     // Nothing to compare with: a search that found nothing, not one that did not run.
-    if (engrams.length === 0) return embedderStatus().available ? new Map() : undefined
+    if (engrams.length === 0) return this.embedderStatus().available ? new Map() : undefined
+    if (this._embeddingsDisabled) return undefined
     // Route through PGLite/pgvector when active, intersecting hits
     // with the YAML-rooted `engrams` set; else the JSON cache path.
     let results: SimilarityResult[] = []
@@ -358,7 +359,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       }
     }
     if (results.length === 0) {
-      results = await embeddingSearchWithScores(engrams, query, engrams.length, this.paths.root, { signal: signal, deadlineAt })
+      results = await embeddingSearchWithScores(engrams, query, engrams.length, this.paths.root, { signal: signal, deadlineAt, disabled: this._embeddingsDisabled })
     }
     // Cross-encoder rerank stage: replace the cosine boosts for the
     // top-K with the reranker's relevance, min-max normalized into [0,1] so
@@ -447,14 +448,14 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     // Elsewhere — and when the store cannot answer by meaning — the read corpus.
     const injectionStore = this._injectionStore()
     const storePool = injectionStore
-      ? await this._storeInjectionPool(injectionStore, task, options, budget, embeddingBoosts !== undefined && !embedderStatus().disabled, deadlineAt)
+      ? await this._storeInjectionPool(injectionStore, task, options, budget, embeddingBoosts !== undefined && !this.embedderStatus().disabled, deadlineAt)
       : null
     // remote-only: team store rows + packs, never the personal store.
     let allEngrams = storePool ? storePool.engrams : await this._readCorpus()
     // The store could not answer by meaning (#1967 review): its promise to fill
     // the meaning channel falls to the whole-corpus meaning leg, as before #1913.
     let fallbackDegraded: StoreRanking['degraded']
-    if (injectionStore && !storePool && embeddingBoosts !== undefined && embeddingBoosts.size === 0 && !embedderStatus().disabled) {
+    if (injectionStore && !storePool && embeddingBoosts !== undefined && embeddingBoosts.size === 0 && !this.embedderStatus().disabled) {
       const leg = this._corpusMeaningBoosts(task, options, this._injectionMode(options) === 'unified', undefined, deadlineAt)
       const settled: { done: boolean; value?: Map<string, number>; error?: unknown } = deadlineAt === undefined
         ? await leg.then(value => ({ done: true as const, value }), (error: unknown) => ({ done: true as const, error }))
@@ -1058,7 +1059,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       } else if ('result' in answer.value!) {
         ranked = answer.value.result.engrams
         rankingScores = answer.value.result.ranking?.scores ?? new Map()
-      } else if (embedderStatus().available) {
+      } else if (this.embedderStatus().available) {
         // The store could not answer by meaning though the embedder works:
         // the whole-store path, as recall takes it.
         return null

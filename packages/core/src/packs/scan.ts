@@ -4,7 +4,7 @@ import * as path from 'path'
 import { parseEngramEntry } from '../engrams.js'
 import { MAX_PACK_ENTRIES, MAX_PACK_FILE_BYTES } from './download.js'
 import { type PrivacyIssue, privacyIssueFor } from './privacy.js'
-import { detectPromptInjection, detectSecrets, detectSensitive, scanRecord, truncateToScanLimit } from '../secrets.js'
+import { detectPromptInjection, detectSecrets, detectSensitive, MAX_SCAN_BYTES, SCAN_TRUNCATED, scanRecord, truncateToScanLimit } from '../secrets.js'
 
 /**
  * Pack directory walking, symlink refusal, and non-engram file scanning
@@ -171,14 +171,25 @@ export function scanPackFiles(packDir: string): PrivacyIssue[] {
     // runs) produce noise on it, not findings. The credential and the
     // instruction-override detectors are precise enough to run anyway, so a
     // text file with one NUL byte in front of it cannot carry either past
-    // the scan into the store.
+    // the scan into the store. If the NUL-stripped content exceeds MAX_SCAN_BYTES,
+    // fail closed with `scan_truncated` just like detectSensitive does.
     if (text.includes('\u0000')) {
-      const stripped = truncateToScanLimit(text.replace(/\u0000/g, ''))
+      const clean = text.replace(/\u0000/g, '')
+      const cleanBytes = Buffer.byteLength(clean, 'utf8')
+      const truncated = cleanBytes > MAX_SCAN_BYTES
+      const stripped = truncated ? truncateToScanLimit(clean) : clean
       for (const hit of detectSecrets(stripped)) {
         issues.push({ engram_id: label, type: 'secret', detail: `in ${label} — ${hit.pattern}: ${hit.match}` })
       }
       for (const hit of detectPromptInjection(stripped)) {
         issues.push({ engram_id: label, type: 'prompt_injection', detail: `in ${label} — ${hit.pattern}: ${hit.match}` })
+      }
+      if (truncated) {
+        issues.push({
+          engram_id: label,
+          type: 'secret',
+          detail: `in ${label} — ${SCAN_TRUNCATED}: ${cleanBytes} bytes (> ${MAX_SCAN_BYTES}B scan limit)`,
+        })
       }
       continue
     }

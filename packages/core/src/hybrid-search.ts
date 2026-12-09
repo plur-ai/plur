@@ -251,7 +251,7 @@ export async function hybridSearchWithMeta(
   // Rewrite query for BM25 only; embeddings and reranker keep the natural-language query.
   const rewrite = opts?.queryRewrite ?? !isQueryRewriteDisabled()
   const lexicalQuery = rewrite ? rewriteLexicalQuery(query) : query
-  const semantic = opts?.semantic !== false
+  const semantic = opts?.semantic !== false && !opts?.disabled
 
   const [bm25Hits, meaningHits] = await Promise.all([
     Promise.resolve(searchEngramsScored(engrams, lexicalQuery, bm25Limit)),
@@ -260,7 +260,7 @@ export async function hybridSearchWithMeta(
   const embResults = meaningHits.map(h => h.engram)
   const bm25Results = bm25Hits.map(h => h.engram)
 
-  const status = embedderStatus()
+  const status = embedderStatus(opts?.disabled ? { disabled: true } : undefined)
   let mode: 'hybrid' | 'hybrid-degraded' | 'bm25-only'
   let embedderError: string | null = null
   if (status.disabled || !semantic) {

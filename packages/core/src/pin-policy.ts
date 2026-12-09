@@ -12,6 +12,7 @@ import {
   type OmittedPinned,
 } from './inject.js'
 import { classifyPolarity } from './polarity.js'
+import { PlurError } from './errors.js'
 
 /** Who is writing: the owner at a terminal, or an agent. */
 export type PinActor = 'owner' | 'agent'
@@ -40,10 +41,10 @@ export interface PinRequest {
 }
 
 /** A pin refused by `pinning.agents: deny`. Nothing was written. */
-export class PinDeniedError extends Error {
-  readonly code = 'pin_denied'
+export class PinDeniedError extends PlurError {
+  override readonly code = 'pin_denied' as const
   constructor(readonly engramId: string | null, readonly via: string, message?: string) {
-    super(message ?? (
+    super('pin_denied', message ?? (
       `Pinning is reserved for the owner on this install (pinning.agents: deny), so ${engramId ? `${engramId} was not pinned` : 'the engram was not stored'}. `
       + 'Store it unpinned, or ask the owner to pin it with `plur pin <id>`.'
     ))

@@ -3,6 +3,7 @@ import { existsSync } from 'fs'
 import { join } from 'path'
 import { createInterface } from 'readline'
 import { FolderMapError, verifyFolderNonce, withFolderMapLock, type FolderAnswer } from './folders.js'
+import { PlurError } from './errors.js'
 
 /**
  * Owner-terminal friction gate for owner-only commands (pinning, folder decisions, trust grants, extensions).
@@ -87,12 +88,12 @@ export type OwnerTerminalPass =
   /** Consumes the nonce; folder-map writes pass the nonce to the locked writer instead. */
   | { ok: true; via: 'nonce'; consume: () => void }
 
-export class OwnerGateError extends Error {
-  readonly code: string
+export class OwnerGateError extends PlurError {
+  override readonly code: string
   readonly reason: OwnerRefusalReason
   readonly marker?: string
   constructor(refusal: OwnerTerminalRefusal) {
-    super(refusal.message)
+    super(refusal.code, refusal.message)
     this.name = 'OwnerGateError'
     this.code = refusal.code
     this.reason = refusal.reason

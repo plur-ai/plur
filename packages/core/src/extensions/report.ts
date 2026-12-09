@@ -4,6 +4,7 @@
  */
 import { isPlainObject } from '../canonical-json.js'
 import type { ExtensionReport, ExtensionReportEntry, ExtensionsResult } from './types.js'
+import { PlurError } from '../errors.js'
 
 /** The most data one extension may return for one call: 8 KB of JSON. */
 export const EXTENSION_DATA_CAP_BYTES = 8 * 1024
@@ -96,10 +97,10 @@ export class OperationReport {
 }
 
 /** A save or a search an extension refused. `extension` names it; the message gives its reason. */
-export class ExtensionRefusedError extends Error {
-  readonly code = 'extension_refused'
+export class ExtensionRefusedError extends PlurError {
+  override readonly code = 'extension_refused' as const
   constructor(readonly extension: string, readonly what: 'save' | 'search', reason: string, readonly extensions?: ExtensionsResult) {
-    super(reason.includes(`"${extension}"`) ? `${what === 'save' ? 'Not saved' : 'Not searched'}: ${reason}` : `${what === 'save' ? 'Not saved' : 'Not searched'}: extension "${extension}" refused it: ${reason}`)
+    super('extension_refused', reason.includes(`"${extension}"`) ? `${what === 'save' ? 'Not saved' : 'Not searched'}: ${reason}` : `${what === 'save' ? 'Not saved' : 'Not searched'}: extension "${extension}" refused it: ${reason}`)
     this.name = 'ExtensionRefusedError'
   }
 }

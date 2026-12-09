@@ -1,3 +1,4 @@
+export { PlurError, type PlurErrorCode } from './errors.js'
 export { engramContentFields, LEARN_CONTENT_FIELDS, LEARN_CONTEXT_FIELD_ROLES, learnContextContent } from './content-fields.js'
 export { ENTERPRISE_SETUP_COMMAND, enterpriseRecoveryHint, formatSaveDestination, formatServerSessionLine, type SaveDestinationInput, type ServerSessionState } from './save-destination.js'
 export { inspectStoreUpkeep, describeLeftovers, type StoreUpkeep, type SchemaHealth, type LeftoverKind } from './store-upkeep.js'
@@ -222,7 +223,7 @@ export { asyncAtomicWrite, MemoryPrimaryStore, ReadonlyStoreError, ReadonlyStore
 export { semanticSearchNotice, semanticSearchProblem } from './embeddings.js'
 export { claimSemanticSearchNotice, embedderHome, embeddingLibrary, hasNativeRuntime, installedEmbedderVersion } from './embedders/library.js'
 export { DEFAULT_EMBEDDER, EMBEDDER_NAMES, resolveEmbedderName, type EmbedderAdapter, type EmbedderName } from './embedders/index.js'
-export { _appendEmbeddingCacheEntries, activeEmbedderDim, allowBackgroundModelLoad, cosineSimilarity, embed, EMBED_DIM, embedderStatus, semanticModelState, type EmbedderStatus } from './embeddings.js'
+export { _appendEmbeddingCacheEntries, activeEmbedderDim, allowBackgroundModelLoad, cosineSimilarity, embed, EMBED_DIM, embedderStatus, isEmbeddingsEnabled, semanticModelState, setEmbeddingsEnabled, type EmbedderStatus } from './embeddings.js'
 // Reranker surface — factory + runtime status so MCP/CLI can
 // probe reranker health (plur_doctor) and surface non-engagement on recall.
 // _setCachedReranker/_resetRerankerCache are test seams for exercising

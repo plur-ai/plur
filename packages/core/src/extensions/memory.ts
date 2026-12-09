@@ -18,6 +18,7 @@ import { withExtensionSlot } from './slots.js'
 import type { ExtensionLearnContext, ExtensionMemory, ExtensionMemoryReads, SavedMemory } from './types.js'
 import type { Engram } from '../schemas/engram.js'
 import type { LearnContext } from '../types.js'
+import { PlurError } from '../errors.js'
 
 /** The most JSON an extension may keep in its slot on one memory. */
 export const SLOT_MAX_BYTES = 8 * 1024
@@ -37,10 +38,10 @@ export interface MemoryCaller {
 }
 
 /** An extension asked for something its approval does not cover, or that no extension may do. */
-export class ExtensionNotAllowedError extends Error {
-  readonly code = 'extension_not_allowed'
+export class ExtensionNotAllowedError extends PlurError {
+  override readonly code = 'extension_not_allowed' as const
   constructor(readonly extension: string, what: string) {
-    super(`extension "${extension}" may not ${what}`)
+    super('extension_not_allowed', `extension "${extension}" may not ${what}`)
     this.name = 'ExtensionNotAllowedError'
   }
 }

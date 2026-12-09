@@ -9,7 +9,8 @@
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'fs'
 import { spawnSync } from 'child_process'
 import { homedir } from 'os'
-import { delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'path'
+import { delimiter, isAbsolute, join, parse } from 'path'
+import { isPathWithin, walkUpToCeiling } from './fs-walk.js'
 
 export interface GitProbeResult {
   status: number | null
@@ -21,13 +22,7 @@ export interface GitProbeResult {
 export function findGitRoot(dir: string): string | null {
   // Resolve first: a lexical walk up a relative path stops at '.', which would
   // report the caller's cwd repo for a folder that is in no repo at all.
-  let current = resolve(dir)
-  while (true) {
-    if (existsSync(join(current, '.git'))) return current
-    const parent = dirname(current)
-    if (parent === current) return null
-    current = parent
-  }
+  return walkUpToCeiling(dir, cur => existsSync(join(cur, '.git')) ? cur : undefined) ?? null
 }
 
 function real(path: string): string {
@@ -35,8 +30,7 @@ function real(path: string): string {
 }
 
 export function within(parent: string, child: string): boolean {
-  const rel = relative(parent, child)
-  return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
+  return isPathWithin(parent, child)
 }
 
 /**
@@ -47,11 +41,12 @@ export function within(parent: string, child: string): boolean {
 function inspectedTree(folder: string): string | null {
   const home = real(homedir())
   const start = real(folder)
-  for (let dir = start; ; dir = dirname(dir)) {
+  const hit = walkUpToCeiling<string | null>(start, dir => {
     if (within(dir, home)) return within(start, home) ? null : start
     if (existsSync(join(dir, '.git'))) return dir
-    if (dirname(dir) === dir) return start
-  }
+    return undefined
+  })
+  return hit === undefined ? start : hit
 }
 
 /**
