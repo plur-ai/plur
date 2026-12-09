@@ -1,12 +1,12 @@
-diff --git a/packages/core/src/plur/outbox.ts b/packages/core/src/plur/outbox.ts
---- a/packages/core/src/plur/outbox.ts
-+++ b/packages/core/src/plur/outbox.ts
-@@ -1571,7 +1571,7 @@
-         admittedWrites.set(engram.id, {
-           url: outbox.target_url, scope: outbox.target_scope, key: outbox.idempotency_key!,
-         })
--        const pushed = await driver.appendAndGetServerId(cleanEngram, { signal: budget, idempotencyKey: outbox.idempotency_key, body })
-+        const pushed = await driver.appendAndGetServerId(cleanEngram, { signal: budget, body })
-         upload?.results.set(engram.id, { id: engram.id, outcome: pushed.deduplicated ? (pushed.review_required ? 'already_waiting_for_review' : 'already_on_server') : pushed.review_required ? 'held_for_review' : 'sent', new_id: pushed.id })
-         // Remember the mapping so a later engram in this same flush can
-         // point at the server id rather than the local one.
+diff --git a/packages/core/src/outbox-flush.ts b/packages/core/src/outbox-flush.ts
+--- a/packages/core/src/outbox-flush.ts
++++ b/packages/core/src/outbox-flush.ts
+@@ -859,7 +859,7 @@
+ 
+     try {
+       admittedWrites.set(engram.id, { url: outbox.target_url, scope: outbox.target_scope, key: outbox.idempotency_key! })
+-      const pushed = await driver.appendAndGetServerId(cleanEngram, { signal: budget, idempotencyKey: outbox.idempotency_key, body })
++      const pushed = await driver.appendAndGetServerId(cleanEngram, { signal: budget, body })
+       upload?.results.set(engram.id, {
+         id: engram.id,
+         outcome: pushed.deduplicated

@@ -1,15 +1,15 @@
 diff --git a/packages/cli/src/commands/learn.ts b/packages/cli/src/commands/learn.ts
 --- a/packages/cli/src/commands/learn.ts
 +++ b/packages/cli/src/commands/learn.ts
-@@ -4,6 +4,7 @@
- import { withLockedConfirmation } from '../lib/locked-confirm.js'
+@@ -5,6 +5,7 @@
  import { parseReaders, scopeArg } from '@plur-ai/core'
+ import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
  import { createPlur, type GlobalFlags } from '../plur.js'
 +import { readProjectConfig } from '@plur-ai/core'
  import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
  
  /**
-@@ -212,7 +213,7 @@
+@@ -149,7 +150,7 @@
      ...(license !== undefined ? { license } : {}),
      ...(claimClass !== undefined ? { claim_class: claimClass } : {}),
      ...(assertedBy !== undefined ? { attribution: { asserted_by: assertedBy } } : {}),

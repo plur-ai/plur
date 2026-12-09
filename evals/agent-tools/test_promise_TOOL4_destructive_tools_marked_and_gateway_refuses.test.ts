@@ -44,7 +44,7 @@
 //
 // Driven over the MCP wire against a server built from source.
 import { createServer, type Server } from 'node:http'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -53,7 +53,7 @@ import { mcpSession, type McpSession } from '../helpers/agent-tools-hooks-mcp.js
 import { useEmbedder } from '../helpers/store.js'
 import { authorPack } from '../helpers/sync-packs-durability-history-packs.js'
 
-const TOOLS_SRC = join(__dirname, '..', '..', 'packages', 'mcp', 'src', 'tools.ts')
+const TOOLS_DIR = join(__dirname, '..', '..', 'packages', 'mcp', 'src', 'tools')
 
 /** Core calls that remove or retire a memory. */
 const DELETES = [
@@ -91,17 +91,20 @@ const MOVES = /\bplur\.rescope\(/
 interface Classified { deleting: string[]; checker: string[]; moving: string[]; all: string[] }
 
 function classifyFromSource(): Classified {
-  const src = readFileSync(TOOLS_SRC, 'utf8')
-  const starts = [...src.matchAll(/\n\s+name: '(plur_[a-z_]+)',\n/g)].map(m => ({ at: m.index!, name: m[1] }))
   const out: Classified = { deleting: [], checker: [], moving: [], all: [] }
-  starts.forEach((s, i) => {
-    const block = src.slice(s.at, i + 1 < starts.length ? starts[i + 1].at : src.length)
-    out.all.push(s.name)
-    if (AUTOMATIC_MERGE.test(block)) out.checker.push(s.name)
-    if (DELETES.some(re => re.test(block)) || OVERWRITES_TEXT.test(block) ||
-        (AUTOMATIC_MERGE.test(block) && !EXEMPT.includes(s.name))) out.deleting.push(s.name)
-    else if (MOVES.test(block)) out.moving.push(s.name)
-  })
+  const files = readdirSync(TOOLS_DIR).filter(f => f.endsWith('.ts')).sort()
+  for (const file of files) {
+    const src = readFileSync(join(TOOLS_DIR, file), 'utf8')
+    const starts = [...src.matchAll(/\n\s+name: '(plur_[a-z_]+)',\n/g)].map(m => ({ at: m.index!, name: m[1] }))
+    starts.forEach((s, i) => {
+      const block = src.slice(s.at, i + 1 < starts.length ? starts[i + 1].at : src.length)
+      out.all.push(s.name)
+      if (AUTOMATIC_MERGE.test(block)) out.checker.push(s.name)
+      if (DELETES.some(re => re.test(block)) || OVERWRITES_TEXT.test(block) ||
+          (AUTOMATIC_MERGE.test(block) && !EXEMPT.includes(s.name))) out.deleting.push(s.name)
+      else if (MOVES.test(block)) out.moving.push(s.name)
+    })
+  }
   return out
 }
 
@@ -377,7 +380,6 @@ describe('TOOL-4 deleting and overwriting tools are marked destructive, and the 
       plur_learn_batch: { engrams: [{ statement: INCOMING, scope: 'global' }] },
       plur_meta_engrams: {},
       plur_outbox: { flush: true },
-      plur_packs_discover: { query: 'eval' },
       plur_packs_export: { name: 'eval-export', output_dir: join(tmp, 'export') },
       plur_packs_install: { source: pack },
       plur_packs_list: {},

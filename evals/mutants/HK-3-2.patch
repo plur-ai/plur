@@ -1,7 +1,7 @@
-diff --git a/packages/cli/src/lib/codex-hook-io.ts b/packages/cli/src/lib/codex-hook-io.ts
---- a/packages/cli/src/lib/codex-hook-io.ts
-+++ b/packages/cli/src/lib/codex-hook-io.ts
-@@ -338,7 +338,7 @@
+diff --git a/packages/cli/src/lib/hook-runtime.ts b/packages/cli/src/lib/hook-runtime.ts
+--- a/packages/cli/src/lib/hook-runtime.ts
++++ b/packages/cli/src/lib/hook-runtime.ts
+@@ -263,7 +263,7 @@
        ? { ...(opts as object), bookkeeping_deadline_at: Date.now() + deadlineMs - CORE_DEADLINE_MARGIN_MS } as O
        : opts
      const hybridSearch = plur.injectHybrid(task, cancellable(coreOpts, losesTo.hybrid))

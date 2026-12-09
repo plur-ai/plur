@@ -2,15 +2,15 @@ diff --git a/packages/core/src/plur/learn.ts b/packages/core/src/plur/learn.ts
 --- a/packages/core/src/plur/learn.ts
 +++ b/packages/core/src/plur/learn.ts
 @@ -28,7 +28,7 @@
- import type { RowsSeen } from './outbox.js'
- import { correctsDelivered, freezeBody, holdsMarkedRow, markSend, recordAttempt, textHash, unmarkSend, withdrawUnheard, type QueuedWrite } from '../outbox-write.js'
- import { classifyRemoteFailure, FAILURE_POLICY, mayHaveStored } from '../remote-failure.js'
+ import { resolveScopeTarget, urlGroupsForScope } from '../store-resolver.js'
+ import { freezeBody, markSend, recordAttempt, type QueuedWrite, type WireEdges } from '../outbox-write.js'
+ import { classifyRemoteFailure, FAILURE_POLICY } from '../remote-failure.js'
 -import { DRAFT_CAPABILITY, DraftNotAcceptedError, normalizeEndpointUrl, RemoteAbortedError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
 +import { DRAFT_CAPABILITY, DraftNotAcceptedError, normalizeEndpointUrl, RemoteAbortedError, RemoteHttpError, RemoteStore, TOKEN_ENV_UNSET_RE, tokenEnvUnsetMessage } from '../store/remote-store.js'
  import { autoSummary } from '../summary.js'
  import type { TensionPair } from '../tensions.js'
  import type {
-@@ -909,7 +909,7 @@
+@@ -684,7 +684,7 @@
          const engrams = await this._primaryStore.load()
          localPlaceholder.id = generateEngramId([...engrams, ...allEngrams], await this._idsInUse(), this._now())
          this._rememberMintedId(localPlaceholder.id)

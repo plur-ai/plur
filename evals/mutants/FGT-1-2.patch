@@ -1,19 +1,19 @@
 diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
 --- a/packages/core/src/inject-unified.ts
 +++ b/packages/core/src/inject-unified.ts
-@@ -177,7 +177,7 @@
+@@ -131,7 +131,7 @@
    const deliverable = new Map<string, Engram>()
    const visible: Engram[] = []
    const admit = (engram: Engram, packName?: string) => {
 -    if (engram.status !== 'active') return
 +    if (engram.status === 'candidate') return // MUTANT: only candidates are held back; retired memories pass
-     // Visibility FIRST and once: an engram this injection cannot see is not a
-     // candidate for any slot, and no later step can revive it.
      if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return
+     if (!mayLoad(engram)) return
+     deliverable.set(engram.id, engram)
 diff --git a/packages/core/src/serve-rule.ts b/packages/core/src/serve-rule.ts
 --- a/packages/core/src/serve-rule.ts
 +++ b/packages/core/src/serve-rule.ts
-@@ -114,7 +114,7 @@
+@@ -115,7 +115,7 @@
    not_a_reader:          row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
    suppressed:            row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),
    other_agent:           row('refuse', 'refuse', 'refuse', 'refuse', 'refuse'),

@@ -1,7 +1,7 @@
-diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
---- a/packages/mcp/src/tools.ts
-+++ b/packages/mcp/src/tools.ts
-@@ -2718,7 +2718,6 @@
+diff --git a/packages/mcp/src/tools/episodes-meta.ts b/packages/mcp/src/tools/episodes-meta.ts
+--- a/packages/mcp/src/tools/episodes-meta.ts
++++ b/packages/mcp/src/tools/episodes-meta.ts
+@@ -99,7 +99,6 @@
        handler: async (args, plur) => {
          const candidates = await plur.ingest(args.content as string, {
            source: args.source as string | undefined,

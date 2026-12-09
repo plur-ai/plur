@@ -1,11 +1,10 @@
-diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
-index 6222c62a..ed401d17 100644
---- a/packages/mcp/src/tools.ts
-+++ b/packages/mcp/src/tools.ts
-@@ -1298,7 +1298,7 @@ function buildAdminDispatchTool(all: ToolDefinition[]): ToolDefinition {
-       // callable in every profile, with its real annotations), so refusing
-       // dispatch loses nothing. Keyed off destructiveHint, not a name list,
-       // so future destructive tools are protected automatically.
+diff --git a/packages/mcp/src/tools/admin.ts b/packages/mcp/src/tools/admin.ts
+--- a/packages/mcp/src/tools/admin.ts
++++ b/packages/mcp/src/tools/admin.ts
+@@ -156,7 +156,7 @@
+         return { error: `Unknown action "${action}". Valid actions: help, ${adminActions.join(', ')}`, success: false, _isError: true }
+       }
+       // Destructive tools are never dispatched through plur_admin; call them directly with their own annotations.
 -      if (target.annotations?.destructiveHint === true) {
 +      if (false) { // MUTANT: the gateway runs destructive actions too
          return {

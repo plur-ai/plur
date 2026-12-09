@@ -1,7 +1,7 @@
-diff --git a/packages/core/src/folders.ts b/packages/core/src/folders.ts
---- a/packages/core/src/folders.ts
-+++ b/packages/core/src/folders.ts
-@@ -836,7 +836,7 @@
+diff --git a/packages/core/src/folder-match.ts b/packages/core/src/folder-match.ts
+--- a/packages/core/src/folder-match.ts
++++ b/packages/core/src/folder-match.ts
+@@ -220,7 +220,7 @@
  
  /** True when a `trusted: true` entry covers `dir` (canonical target, fail-closed entry forms). */
  export function isTrustedInMap(entries: FolderEntry[], dir: string, home: string = homedir()): boolean {

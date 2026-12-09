@@ -1,21 +1,20 @@
-diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
---- a/packages/mcp/src/tools.ts
-+++ b/packages/mcp/src/tools.ts
-@@ -279,7 +279,7 @@
-     scope: args.scope as string | undefined,
-     domain: args.domain as string | undefined,
-     limit: fetchLimit,
--    include_replaced: args.include_replaced === true,
+diff --git a/packages/mcp/src/tools/recall.ts b/packages/mcp/src/tools/recall.ts
+--- a/packages/mcp/src/tools/recall.ts
++++ b/packages/mcp/src/tools/recall.ts
+@@ -85,6 +85,7 @@
+   const fetchLimit = budget?.max_results != null ? cap + 1 : cap
+   const meta = await plur.recallHybridWithMeta(args.query as string, {
+     ...commonRecallOpts,
 +    include_replaced: true,
-     remote_timeout_ms: 2000, // MCP recall remote budget
-     deadline_at,
-     session_id: _resolveInjectionSession(args),
-@@ -316,7 +316,7 @@
+     limit: fetchLimit,
+   })
+   recordTelemetry('recall')
+@@ -106,7 +107,7 @@
+   const includeEpisodes = args.include_episodes === true
    const response: Record<string, unknown> = {
      results: boundedResults.map(e => {
+-      const base = formatRecallItem(e)
++      const base = { ...formatRecallItem(e), statement: e.statement } // MUTANT: hybrid recall shows a replaced memory, without the replaced-by mark
        const raw = e as any
--      const annotation = serveMarkText(e)
-+      const annotation = '' // MUTANT: hybrid recall shows a replaced memory, without the replaced-by mark
-       // Surface measured_under so callers can see the measurement context.
-       const measuredUnder: Record<string, string> | undefined = raw.measured_under
-       const measuredAnnotation = measuredUnder
+       if (includeEpisodes && raw.episode_ids?.length > 0) {
+         const episodes = plur.timeline({ search: '' })
