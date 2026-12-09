@@ -28,6 +28,20 @@ export type ToolProfile = 'full' | 'lean' | 'cursor'
 export const FOLDER_SCOPE: unique symbol = Symbol('plur.folderScope')
 
 /**
+ * Per-server tool runtime state (active profile + session telemetry), attached
+ * by `createServer()` under a Symbol key so concurrent server instances in one
+ * process stay isolated while direct `getToolDefinitions()` callers share a
+ * default state.
+ */
+export const SERVER_STATE: unique symbol = Symbol('plur.serverState')
+
+export interface ServerSessionState {
+  readonly telemetry: Map<string, SessionTelemetry>
+  readonly pendingScopeEvictions: Set<string>
+  activeProfile: ToolProfile | null
+}
+
+/**
  * What the server attaches under FOLDER_SCOPE. `resolve()` fetches the
  * workspace now and runs the one resolver (folder-gate.ts
  * workspaceWriteScope): the scope every root agrees on, or null — and null is

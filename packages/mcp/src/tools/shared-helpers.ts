@@ -103,8 +103,10 @@ export function attachRemoteStoreDegradation(response: Record<string, unknown>, 
     : line
 }
 
-export const hintsOf = (args: Record<string, unknown>): { hints?: Record<string, unknown> } =>
-  args.hints !== null && typeof args.hints === 'object' && !Array.isArray(args.hints) ? { hints: args.hints as Record<string, unknown> } : {}
+export function hintsOf(args: { hints?: Record<string, unknown> }): { hints?: Record<string, unknown> } {
+  const { hints } = args
+  return hints !== null && typeof hints === 'object' && !Array.isArray(hints) ? { hints } : {}
+}
 
 /** The id a later rating can name, and what extensions returned and did. */
 export function extensionFields(r: { injection_id?: string; extensions?: unknown }): Record<string, unknown> {
@@ -125,7 +127,7 @@ export function saveExtensionFields(engram: object, plur: Plur): Record<string, 
  * Record what a lookup returned for the session manifest: after the reply, and
  * only when a session resolves.
  */
-export function recordLookup(plur: Plur, args: Record<string, unknown>, ids: string[], query: string): void {
+export function recordLookup(plur: Plur, args: { session_id?: unknown }, ids: string[], query: string): void {
   try {
     const record = { session_id: _resolveInjectionSession(args), ids, query }
     setImmediate(() => { try { plur.recordRecall(record) } catch { /* best-effort */ } })
@@ -407,8 +409,7 @@ export async function flushOutboxWithReport(
 /** Format one recalled engram for both keyword and hybrid recall replies. */
 export function formatRecallItem(e: Engram): Record<string, unknown> {
   const annotation = serveMarkText(e)
-  const raw = e as any
-  const measuredUnder: Record<string, string> | undefined = raw.measured_under
+  const measuredUnder = e.measured_under
   const measuredAnnotation = measuredUnder
     ? ' [measured under: ' + Object.entries(measuredUnder)
         .filter(([, v]) => v != null)
@@ -426,7 +427,7 @@ export function formatRecallItem(e: Engram): Record<string, unknown> {
     domain: e.domain,
     retrieval_strength: e.activation.retrieval_strength,
     // SAME FACT, not same record. A stable SHA-256 of the normalized statement.
-    content_hash: raw.content_hash,
+    content_hash: e.content_hash,
     ...(measuredUnder ? { measured_under: measuredUnder } : {}),
     ...serveMarkFields(e),
   }

@@ -144,7 +144,7 @@ describe('release script ships the extension', () => {
   const release = () => readFileSync(join(REPO, 'scripts', 'release.sh'), 'utf8')
 
   it('bumps the manifest version with the other version files', () => {
-    expect(release()).toContain("'./extensions/claude-desktop/manifest.json'")
+    expect(release()).toMatch(/['"]\.\/extensions\/claude-desktop\/manifest\.json['"]/)
   })
 
   it('builds the bundle before the release commit and attaches it to the GitHub release', () => {

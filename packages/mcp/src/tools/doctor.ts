@@ -7,7 +7,8 @@ import {
   tokenEnvUnsetDetail, tokenEnvUnsetFix,
   type Plur, type RerankerEvalResult,
 } from '@plur-ai/core'
-import type { ToolDefinition, ToolProfile } from './types.js'
+import { defineTool, type RegisteredToolDefinition } from './define.js'
+import type { ToolProfile } from './types.js'
 import { _folderContext, _memoryOff, mcpCanary } from './session-state.js'
 import { folderMapStatus, formatAge } from './shared-helpers.js'
 
@@ -16,6 +17,19 @@ export interface ToolSurfaceDescription {
   standalone: string[]
   admin_actions: string[]
   note: string
+}
+
+interface DoctorArgs {
+  retry?: boolean
+  rerank_eval?: boolean
+}
+
+const DOCTOR_INPUT_SCHEMA = {
+  type: 'object' as const,
+  properties: {
+    retry: { type: 'boolean', description: 'If true, reset cached embedder failure state and retry the model load before reporting' },
+    rerank_eval: { type: 'boolean', description: 'If true and a reranker is configured (PLUR_RERANKER), run the per-store self-eval gate: probes synthesized from this store\'s own engrams compare rerank-on vs RRF-only ordering. Verdict is cached in the store and advisory — it never auto-disables reranking. Costs one cross-encoder pass per probe (~20 probes).' },
+  },
 }
 
 async function checkStoreAndUpkeep(
@@ -120,48 +134,13 @@ function checkEmbedder(
   }
 }
 
-async function checkReranker(
+async function checkRerankerSelfEval(
   plur: Plur,
+  rerankerName: ReturnType<typeof resolveRerankerName>,
   rerankEval: boolean,
-  notChecked: string | undefined,
   checks: Record<string, unknown>[],
   remediation: string[],
 ): Promise<void> {
-  const rerankerName = resolveRerankerName()
-  if (rerankerName === 'off') return
-  if (notChecked) {
-    checks.push({ check: 'reranker available', ok: true, result: 'not-checked', detail: `not checked: ${notChecked}` })
-    return
-  }
-  const adapter = getReranker(rerankerName)
-  let rerankerOk = false
-  let rerankerDetail: string
-  const probeStart = Date.now()
-  try {
-    const scores = await adapter.scoreBatch('plur doctor probe', ['probe document'])
-    rerankerOk = scores.length === 1 && Number.isFinite(scores[0])
-    const latencyNote = rerankerName === 'bge-reranker-v2-m3'
-      ? 'seconds-scale per recall on CPU is expected'
-      : 'ms-scale per recall on CPU is expected'
-    rerankerDetail = rerankerOk
-      ? `${rerankerName} loaded and scoring (probe ${Date.now() - probeStart}ms; ${latencyNote})`
-      : `Probe returned malformed scores (${JSON.stringify(scores)}) — recall silently falls back to RRF-only`
-  } catch (err) {
-    const message = (err as Error).message
-    if (classifyRerankerFailure(message) === 'corrupt-cache') {
-      rerankerDetail = `Model cache looks corrupt (${message}) — recall silently falls back to RRF-only`
-      remediation.push(
-        `Reranker model cache is corrupt — the classic symptom of a truncated download. Delete ${modelCacheFolder(adapter.modelId)} (PLUR's model cache) and run plur_doctor with retry:true — the model will redownload via the classic (non-Xet) path.`,
-      )
-    } else {
-      rerankerDetail = `Failed to load: ${message} — recall silently falls back to RRF-only`
-      remediation.push(
-        `Reranker "${rerankerName}" is unavailable while PLUR_RERANKER requests it — recall degrades to RRF order without it. Check connectivity to huggingface.co (first-run download), or unset PLUR_RERANKER to opt out deliberately.`,
-      )
-    }
-  }
-  checks.push({ check: 'reranker available', ok: rerankerOk, detail: rerankerDetail })
-
   try {
     let evalStatus: { result: RerankerEvalResult; stale: boolean } | null
     let freshlyRun = false
@@ -213,6 +192,50 @@ async function checkReranker(
   }
 }
 
+async function checkReranker(
+  plur: Plur,
+  rerankEval: boolean,
+  notChecked: string | undefined,
+  checks: Record<string, unknown>[],
+  remediation: string[],
+): Promise<void> {
+  const rerankerName = resolveRerankerName()
+  if (rerankerName === 'off') return
+  if (notChecked) {
+    checks.push({ check: 'reranker available', ok: true, result: 'not-checked', detail: `not checked: ${notChecked}` })
+    return
+  }
+  const adapter = getReranker(rerankerName)
+  let rerankerOk = false
+  let rerankerDetail: string
+  const probeStart = Date.now()
+  try {
+    const scores = await adapter.scoreBatch('plur doctor probe', ['probe document'])
+    rerankerOk = scores.length === 1 && Number.isFinite(scores[0])
+    const latencyNote = rerankerName === 'bge-reranker-v2-m3'
+      ? 'seconds-scale per recall on CPU is expected'
+      : 'ms-scale per recall on CPU is expected'
+    rerankerDetail = rerankerOk
+      ? `${rerankerName} loaded and scoring (probe ${Date.now() - probeStart}ms; ${latencyNote})`
+      : `Probe returned malformed scores (${JSON.stringify(scores)}) — recall silently falls back to RRF-only`
+  } catch (err) {
+    const message = (err as Error).message
+    if (classifyRerankerFailure(message) === 'corrupt-cache') {
+      rerankerDetail = `Model cache looks corrupt (${message}) — recall silently falls back to RRF-only`
+      remediation.push(
+        `Reranker model cache is corrupt — the classic symptom of a truncated download. Delete ${modelCacheFolder(adapter.modelId)} (PLUR's model cache) and run plur_doctor with retry:true — the model will redownload via the classic (non-Xet) path.`,
+      )
+    } else {
+      rerankerDetail = `Failed to load: ${message} — recall silently falls back to RRF-only`
+      remediation.push(
+        `Reranker "${rerankerName}" is unavailable while PLUR_RERANKER requests it — recall degrades to RRF order without it. Check connectivity to huggingface.co (first-run download), or unset PLUR_RERANKER to opt out deliberately.`,
+      )
+    }
+  }
+  checks.push({ check: 'reranker available', ok: rerankerOk, detail: rerankerDetail })
+  await checkRerankerSelfEval(plur, rerankerName, rerankEval, checks, remediation)
+}
+
 async function checkRemoteStores(
   plur: Plur,
   skipServers: boolean,
@@ -262,7 +285,7 @@ async function checkRemoteStores(
         remediation.push(`Remote ${h.url}: unreachable — check connectivity/VPN. Reads fall back to local; writes queue in the outbox.`)
       }
     }
-  } catch { /* best-effort — never let the remote probe break doctor */ }
+  } catch { /* best-effort */ }
   return probedOkHosts
 }
 
@@ -307,21 +330,69 @@ function checkRemoteRecallStatus(
       })
       remediation.push(`Remote ${c.url}: ${c.tokens} distinct tokens are configured across its store entries — consolidate to one token in ~/.plur/config.yaml so recall dials the host once.`)
     }
-  } catch { /* best-effort — never let recall status break doctor */ }
+  } catch { /* best-effort */ }
 }
 
-export function doctorTool(describeSurface: () => ToolSurfaceDescription): ToolDefinition {
-  return {
+async function checkLocalIntegrityAndServers(
+  plur: Plur,
+  skipServers: boolean,
+  checks: Record<string, unknown>[],
+  remediation: string[],
+): Promise<{ folderMap: Record<string, unknown>; server_stores: Awaited<ReturnType<Plur['checkServerStores']>> }> {
+  try {
+    const problem = perSaveRecordsProblem(plur.storageRoot)
+    if (problem) {
+      checks.push({ check: 'provenance records', ok: false, detail: problem })
+      remediation.push(`Tell the user: ${problem}`)
+    }
+  } catch { /* best-effort */ }
+  try {
+    for (const line of describeHeldClaims(plur.heldServerClaims())) {
+      checks.push({ check: 'team server claims', ok: false, detail: line })
+      remediation.push(`Tell the user: ${line}`)
+    }
+  } catch { /* best-effort */ }
+
+  const folderMap = folderMapStatus(plur.storageRoot)
+  if (folderMap.folder_map) {
+    const fm = folderMap.folder_map as { file: string; problem: string; advice: string }
+    checks.push({ check: 'folder map', ok: false, detail: `${fm.file} ${fm.problem}` })
+    remediation.push(`Folder map: ${fm.file} ${fm.problem}. ${fm.advice}`)
+  } else {
+    checks.push({ check: 'folder map', ok: true, detail: 'folders.yaml is readable (or absent: no decisions yet)' })
+  }
+  const suppressions = suppressionProblem(plur.storageRoot)
+  if (suppressions) {
+    checks.push({ check: 'forgotten values', ok: false, detail: suppressions })
+    remediation.push(suppressions)
+  }
+  const server_stores = skipServers ? [] : await plur.checkServerStores().catch(() => [{
+    url: 'configuration',
+    ok: false,
+    checks: [{ name: 'reachable' as const, result: 'could-not-check' as const, detail: 'server diagnostics could not be completed' }],
+  }])
+  for (const server of server_stores) {
+    for (const c of server.checks) {
+      checks.push({
+        check: `server ${server.url}: ${c.name}`,
+        ok: c.result === 'ok',
+        result: c.result,
+        detail: `${c.result === 'could-not-check' ? 'could not check: ' : ''}${c.detail}`,
+      })
+    }
+  }
+  if (server_stores.some(s => !s.ok)) remediation.push('Resolve the failed or unavailable server checks above; run plur-enterprise init to repair sign-in or refresh setup.')
+  return { folderMap, server_stores }
+}
+
+export function doctorTool(describeSurface: (args: object) => ToolSurfaceDescription): RegisteredToolDefinition {
+  return defineTool<DoctorArgs>({
     name: 'plur_doctor',
+    adminUngated: true,
+    cursorCore: true,
     description: 'Use this when something seems wrong (recall feels off, team engrams stop syncing, a token may have expired) — it diagnoses the engine, unlike plur_status, which only reports counts, and plur_receipt, which reports usage. Diagnose the PLUR ENGINE (embedder, hybrid search, remote-store auth) — not hook/MCP wiring. Reports whether the embedding model loaded, whether hybrid search is fully operational, and — for any configured enterprise/remote store — whether its auth is valid (probes /api/v1/me and decodes token expiry), so a dead or soon-to-expire token surfaces instead of hiding behind a "healthy" report. Run this first when recall feels off or team engrams stop syncing. Does NOT check .cursor/mcp.json, .cursor/hooks.json, or the live MCP tool count — for that, run the `plur doctor` CLI command in a terminal (a different, more thorough check with the same name).',
     annotations: { title: 'Doctor', readOnlyHint: false, idempotentHint: false },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        retry: { type: 'boolean', description: 'If true, reset cached embedder failure state and retry the model load before reporting' },
-        rerank_eval: { type: 'boolean', description: 'If true and a reranker is configured (PLUR_RERANKER), run the per-store self-eval gate: probes synthesized from this store\'s own engrams compare rerank-on vs RRF-only ordering. Verdict is cached in the store and advisory — it never auto-disables reranking. Costs one cross-encoder pass per probe (~20 probes).' },
-      },
-    },
+    inputSchema: DOCTOR_INPUT_SCHEMA,
     handler: async (args, plur) => {
       if (args.retry === true) {
         plur.resetEmbedder()
@@ -351,51 +422,10 @@ export function doctorTool(describeSurface: () => ToolSurfaceDescription): ToolD
       }
 
       const probedOkHosts = await checkRemoteStores(plur, skipServers, hasUrlStore, not_checked, checks, remediation)
-      try {
-        const problem = perSaveRecordsProblem(plur.storageRoot)
-        if (problem) {
-          checks.push({ check: 'provenance records', ok: false, detail: problem })
-          remediation.push(`Tell the user: ${problem}`)
-        }
-      } catch { /* best-effort */ }
-      try {
-        for (const line of describeHeldClaims(plur.heldServerClaims())) {
-          checks.push({ check: 'team server claims', ok: false, detail: line })
-          remediation.push(`Tell the user: ${line}`)
-        }
-      } catch { /* best-effort */ }
       checkRemoteRecallStatus(plur, probedOkHosts, checks, remediation)
+      const { folderMap, server_stores } = await checkLocalIntegrityAndServers(plur, skipServers, checks, remediation)
+      const tool_surface = describeSurface(args)
 
-      const tool_surface = describeSurface()
-      const folderMap = folderMapStatus(plur.storageRoot)
-      if (folderMap.folder_map) {
-        const fm = folderMap.folder_map as { file: string; problem: string; advice: string }
-        checks.push({ check: 'folder map', ok: false, detail: `${fm.file} ${fm.problem}` })
-        remediation.push(`Folder map: ${fm.file} ${fm.problem}. ${fm.advice}`)
-      } else {
-        checks.push({ check: 'folder map', ok: true, detail: 'folders.yaml is readable (or absent: no decisions yet)' })
-      }
-      const suppressions = suppressionProblem(plur.storageRoot)
-      if (suppressions) {
-        checks.push({ check: 'forgotten values', ok: false, detail: suppressions })
-        remediation.push(suppressions)
-      }
-      const server_stores = skipServers ? [] : await plur.checkServerStores().catch(() => [{
-        url: 'configuration',
-        ok: false,
-        checks: [{ name: 'reachable', result: 'could-not-check', detail: 'server diagnostics could not be completed' }],
-      }])
-      for (const server of server_stores) {
-        for (const c of server.checks) {
-          checks.push({
-            check: `server ${server.url}: ${c.name}`,
-            ok: c.result === 'ok',
-            result: c.result,
-            detail: `${c.result === 'could-not-check' ? 'could not check: ' : ''}${c.detail}`,
-          })
-        }
-      }
-      if (server_stores.some(s => !s.ok)) remediation.push('Resolve the failed or unavailable server checks above; run plur-enterprise init to repair sign-in or refresh setup.')
       return {
         ok: checks.every(c => c.ok),
         checks,
@@ -414,5 +444,5 @@ export function doctorTool(describeSurface: () => ToolSurfaceDescription): ToolD
               : 'Resolve the failed checks above.'],
       }
     },
-  }
+  })
 }

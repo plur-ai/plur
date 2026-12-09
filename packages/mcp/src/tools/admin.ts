@@ -1,4 +1,5 @@
-import { FOLDER_SCOPE, type ToolDefinition, type ToolProfile } from './types.js'
+import { FOLDER_SCOPE, SERVER_STATE, type ToolDefinition, type ToolProfile } from './types.js'
+import { defineTool, type RegisteredToolDefinition } from './define.js'
 import { validateToolArgs } from './validate.js'
 import { activeToolProfile } from './session-state.js'
 import { learnTools } from './learn.js'
@@ -44,29 +45,42 @@ export function removedToolAnswer(name: string): { error: string; success: false
   }
 }
 
+function getAllToolDefinitions(): RegisteredToolDefinition[] {
+  return [
+    ...learnTools(),
+    ...recallTools(),
+    ...mutateTools(),
+    ...episodesMetaTools(),
+    ...packTools(),
+    ...syncStoreTools(),
+    ...diagnosticsTools(),
+    doctorTool((args) => describeToolSurface(activeToolProfile(args))),
+    sessionStartTool(),
+    ...sessionScopeTools(),
+    sessionEndTool(),
+  ]
+}
+
+const REGISTERED_TOOLS: readonly RegisteredToolDefinition[] = getAllToolDefinitions()
+
 // Cursor caps a workspace at ~40 MCP tools, so its profile exposes the day-to-day tools plus every
 // `destructiveHint: true` tool; everything else goes through plur_admin (14 core tools + plur_admin = 15).
 // Destructive tools are kept OUT of plur_admin's dispatch (enforced in the handler): its single static annotation
 // cannot signal per-action risk to clients that gate confirmations on annotations. Every tool that retires,
 // deletes or overwrites memory is destructive (forget, packs_uninstall, tensions_purge, tensions resolve,
 // validate_meta, report_failure); plur_rescope (leaves a copy) and plur_learn_batch (never overwrites) are not.
-// Exported so server.ts's plur://guide builds from this set instead of a second copy.
-export const CURSOR_CORE_TOOL_NAMES: ReadonlySet<string> = new Set([
-  'plur_session_start',
-  'plur_session_end',
-  'plur_learn',
-  'plur_recall',
-  'plur_feedback',
-  'plur_forget',
-  'plur_status',
-  'plur_receipt',
-  'plur_doctor',
-  'plur_packs_uninstall',
-  'plur_tensions_purge',
-  'plur_tensions',
-  'plur_validate_meta',
-  'plur_report_failure',
-])
+// Derived from the single tool registry so server.ts and plur://guide never drift.
+export const CURSOR_CORE_TOOL_NAMES: ReadonlySet<string> = new Set(
+  REGISTERED_TOOLS.filter(t => t.cursorCore).map(t => t.name),
+)
+
+export const REGISTERED_FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set(
+  REGISTERED_TOOLS.filter(t => t.folderGated).map(t => t.name),
+)
+
+export const REGISTERED_ADMIN_UNGATED_TOOLS: ReadonlySet<string> = new Set(
+  REGISTERED_TOOLS.filter(t => t.adminUngated).map(t => t.name),
+)
 
 /**
  * One line of a tool's description, for plur_admin's `help` action.
@@ -105,14 +119,32 @@ function describeActionInventory(actions: string[]): string {
   return `${actions.length} actions in groups ${counted} — the full list is in { action: "help" }.`
 }
 
-function buildAdminDispatchTool(all: ToolDefinition[]): ToolDefinition {
+interface AdminDispatchArgs {
+  action: string
+  args?: Record<string, unknown>
+  [FOLDER_SCOPE]?: unknown
+  [SERVER_STATE]?: unknown
+}
+
+const ADMIN_INPUT_SCHEMA = {
+  type: 'object' as const,
+  properties: {
+    action: { type: 'string', description: 'Which underlying plur_* tool to invoke, or "help" to list every action with its description and argument schema' },
+    args: { type: 'object', description: "Arguments for the chosen action, matching that tool's normal input schema", additionalProperties: true },
+  },
+  required: ['action'],
+}
+
+function buildAdminDispatchTool(all: readonly ToolDefinition[]): ToolDefinition {
   const byName = new Map(all.map(t => [t.name, t] as const))
   const adminActions = all.map(t => t.name).filter(n => !CURSOR_CORE_TOOL_NAMES.has(n)).sort()
   const exampleAction = adminActions.includes('plur_packs_list') ? 'plur_packs_list' : adminActions[0]
   const exampleArgs = '{}'
 
-  return {
+  return defineTool<AdminDispatchArgs>({
     name: 'plur_admin',
+    adminUngated: true,
+    cursorCore: false,
     description:
       `Gateway to the ${adminActions.length} PLUR operations that are not top-level tools under the ` +
       "current profile (collapsed into one dispatch tool so Cursor's ~40-tool-per-workspace limit is " +
@@ -122,16 +154,9 @@ function buildAdminDispatchTool(all: ToolDefinition[]): ToolDefinition {
       `Example: { action: "${exampleAction}", args: ${exampleArgs} }. Send { action: "help" } for ` +
       `every action's one-line description and argument schema. ${describeActionInventory(adminActions)}`,
     annotations: { title: 'Admin dispatch', readOnlyHint: false },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        action: { type: 'string', description: 'Which underlying plur_* tool to invoke, or "help" to list every action with its description and argument schema' },
-        args: { type: 'object', description: "Arguments for the chosen action, matching that tool's normal input schema", additionalProperties: true },
-      },
-      required: ['action'],
-    },
+    inputSchema: ADMIN_INPUT_SCHEMA,
     handler: async (args, plur) => {
-      const action = args.action as string
+      const action = args.action
       if (action === 'help') {
         return {
           calling_convention:
@@ -163,45 +188,30 @@ function buildAdminDispatchTool(all: ToolDefinition[]): ToolDefinition {
           _isError: true,
         }
       }
-      const innerArgs = (args.args as Record<string, unknown>) ?? {}
+      const innerArgs = args.args ?? {}
       const validated = validateToolArgs(target, innerArgs)
       if (!validated.ok) {
         const inner = String(validated.errorPayload.error)
         return { ...validated.errorPayload, error: inner.startsWith(`${action}:`) ? inner : `${action}: ${inner}` }
       }
       try {
-        const carried = (args as Record<PropertyKey, unknown>)[FOLDER_SCOPE]
-        const data = carried !== undefined ? { ...validated.data, [FOLDER_SCOPE]: carried } : validated.data
-        return await target.handler(data, plur)
+        const data: Record<PropertyKey, unknown> = { ...validated.data }
+        if (args[FOLDER_SCOPE] !== undefined) data[FOLDER_SCOPE] = args[FOLDER_SCOPE]
+        if (args[SERVER_STATE] !== undefined) data[SERVER_STATE] = args[SERVER_STATE]
+        return await target.handler(data as Record<string, unknown>, plur)
       } catch (err: unknown) {
         const message = (err as Error)?.message ?? String(err)
         throw new Error(message.startsWith(`${action}:`) ? message : `${action}: ${message}`)
       }
     },
-  }
-}
-
-function getAllToolDefinitions(): ToolDefinition[] {
-  return [
-    ...learnTools(),
-    ...recallTools(),
-    ...mutateTools(),
-    ...episodesMetaTools(),
-    ...packTools(),
-    ...syncStoreTools(),
-    ...diagnosticsTools(),
-    doctorTool(() => describeToolSurface()),
-    sessionStartTool(),
-    ...sessionScopeTools(),
-    sessionEndTool(),
-  ]
+  })
 }
 
 /**
  * The tool surface as the client actually sees it: always matches what tools/list exposes for the active profile.
  */
 export function describeToolSurface(profile: ToolProfile = activeToolProfile()): ToolSurfaceDescription {
-  const all = getAllToolDefinitions()
+  const all = REGISTERED_TOOLS
   const exposed = getToolDefinitions(profile)
   const standalone = exposed.map(t => t.name).sort()
   const admin_actions = profile === 'full'
@@ -217,10 +227,13 @@ export function describeToolSurface(profile: ToolProfile = activeToolProfile()):
   }
 }
 
+const LEAN_TOOLS: readonly ToolDefinition[] = [
+  ...REGISTERED_TOOLS.filter(t => CURSOR_CORE_TOOL_NAMES.has(t.name)),
+  buildAdminDispatchTool(REGISTERED_TOOLS),
+]
+
 export function getToolDefinitions(profile: ToolProfile = 'lean'): ToolDefinition[] {
-  const all = getAllToolDefinitions()
-  if (profile === 'full') return all
+  if (profile === 'full') return [...REGISTERED_TOOLS]
   // 'lean' and 'cursor' are identical: 14 core tools + plur_admin dispatch (15 exposed)
-  const core = all.filter(t => CURSOR_CORE_TOOL_NAMES.has(t.name))
-  return [...core, buildAdminDispatchTool(all)]
+  return [...LEAN_TOOLS]
 }

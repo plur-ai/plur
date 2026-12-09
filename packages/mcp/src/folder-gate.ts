@@ -7,72 +7,19 @@ import { folderMapAdvice } from './folder-map-advice.js'
 import { fileURLToPath } from 'url'
 import { randomBytes } from 'crypto'
 import { execFileSync } from 'child_process'
-import { realpathSync } from 'fs'
+import { readFileSync, realpathSync } from 'fs'
 import { dirname, resolve } from 'path'
-import { folderOnCommand } from './tools.js'
+import { folderOnCommand } from './tools/session-state.js'
+import { REGISTERED_ADMIN_UNGATED_TOOLS, REGISTERED_FOLDER_GATED_TOOLS } from './tools/admin.js'
 
 /**
  * MCP tools gated by the folder map (`plur: off` returns a non-error off answer and touches no store/outbox/remote).
  * Every tool is in either this set or `ADMIN_UNGATED_TOOLS` (never both); the gate never writes `folders.yaml`.
  */
-export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
-  // write engrams
-  'plur_learn',
-  'plur_learn_batch',
-  'plur_feedback',
-  'plur_pin',
-  'plur_forget',
-  'plur_ingest',
-  'plur_promote',
-  'plur_rescope',
-  'plur_episode_to_engram',
-  'plur_report_failure',
-  'plur_extract_meta',
-  'plur_validate_meta',
-  'plur_tensions',
-  'plur_tensions_purge',
-  'plur_packs_install',
-  'plur_packs_uninstall',
-  // read engrams
-  'plur_recall',
-  'plur_get',
-  'plur_inject',
-  'plur_inject_hybrid',
-  'plur_similarity_search',
-  'plur_meta_engrams',
-  'plur_history',
-  'plur_provenance',
-  'plur_profile',
-  'plur_packs_export',
-  // episodes and sessions
-  'plur_capture',
-  'plur_timeline',
-  'plur_session_start',
-  'plur_session_end',
-  // move engrams between the local store and a remote
-  'plur_sync',
-  'plur_outbox',
-  // runs extension code that may read and save memories
-  'plur_extension',
-  // returns the statements of recently retrieved engrams
-  'plur_receipt',
-  // contact a server, or write settings or history
-  'plur_stores_add',
-  'plur_scopes_discover',
-  'plur_session_scope',
-  // may download, and returns the statements of the pack it is pointed at
-  'plur_packs_preview',
-])
+export const FOLDER_GATED_TOOLS: ReadonlySet<string> = REGISTERED_FOLDER_GATED_TOOLS
 
 /** Tools that remain available when memory is off or undecided (read local state only, no engram text). */
-export const ADMIN_UNGATED_TOOLS: ReadonlySet<string> = new Set([
-  'plur_status',
-  'plur_doctor',
-  'plur_stores_list',
-  'plur_sync_status',
-  'plur_packs_list',
-  'plur_suggest_scope',
-])
+export const ADMIN_UNGATED_TOOLS: ReadonlySet<string> = REGISTERED_ADMIN_UNGATED_TOOLS
 
 /** Why memory does nothing here. `decided`: it was turned off, or the folder map is broken. */
 export interface MemoryOff { why: string; decided: boolean }
@@ -295,32 +242,75 @@ export function parseEtime(etime: string): number | null {
 }
 
 /**
+ * Parse `/proc/<pid>/stat` for `ppid` and epoch `startedAt` (ms).
+ * Splits after the last `)` because process names can contain spaces or parentheses.
+ */
+export function parseProcStat(stat: string, bootTimeMs: number, clkTck = 100): { ppid: number; startedAt: number } | null {
+  const close = stat.lastIndexOf(')')
+  if (close < 0) return null
+  const fields = stat.slice(close + 1).trim().split(/\s+/)
+  // Field 3 (state) is fields[0]; field 4 (ppid) is fields[1]; field 22 (starttime ticks) is fields[19].
+  if (fields.length <= 19) return null
+  const ppid = Number(fields[1])
+  const startTicks = Number(fields[19])
+  if (!Number.isInteger(ppid) || ppid < 0 || !Number.isFinite(startTicks) || startTicks < 0) return null
+  return { ppid, startedAt: bootTimeMs + Math.round((startTicks / clkTck) * 1000) }
+}
+
+function readLinuxBootTimeMs(): number | null {
+  try {
+    const stat = readFileSync('/proc/stat', 'utf8')
+    const m = /^btime\s+(\d+)\b/m.exec(stat)
+    return m ? Number(m[1]) * 1000 : null
+  } catch {
+    return null
+  }
+}
+
+function readProcProcess(pid: number, bootTimeMs: number): { ppid: number; startedAt: number } | null {
+  try {
+    return parseProcStat(readFileSync(`/proc/${pid}/stat`, 'utf8'), bootTimeMs)
+  } catch {
+    return null
+  }
+}
+
+function readPsProcess(pid: number, now: number): { ppid: number; startedAt: number } | null {
+  try {
+    const line = execFileSync('ps', ['-o', 'ppid=,etime=', '-p', String(pid)], {
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+    const m = /^(\d+)\s+(\S+)$/.exec(line)
+    if (!m) return null
+    const secs = parseEtime(m[2])
+    if (secs === null) return null
+    return { ppid: Number(m[1]), startedAt: now - secs * 1000 }
+  } catch {
+    return null
+  }
+}
+
+const MAX_ANCESTOR_DEPTH = 8
+
+/**
  * Ancestor processes (nearest first, up to 8 levels) with start times so a host's folder question can be reused.
+ * Walks only the ancestor chain (Linux `/proc/<pid>/stat`, macOS/BSD targeted `ps -p <pid>`) with a cycle guard.
  * Returns `[]` when unavailable; without a start time a process is never matched (prevents PID reuse).
  */
 export function ancestorHosts(now: number = Date.now()): FolderAskHost[] {
   if (process.platform === 'win32') return []
-  let table: string
-  try {
-    table = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,etime='], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] })
-  } catch {
-    return []
-  }
-  const info = new Map<number, { ppid: number; startedAt: number }>()
-  for (const line of table.split('\n')) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*$/.exec(line)
-    if (!m) continue
-    const secs = parseEtime(m[3])
-    if (secs === null) continue
-    info.set(Number(m[1]), { ppid: Number(m[2]), startedAt: now - secs * 1000 })
-  }
+  const bootTimeMs = process.platform === 'linux' ? readLinuxBootTimeMs() : null
   const out: FolderAskHost[] = []
+  const seen = new Set<number>([process.pid])
   let pid = process.ppid
-  while (pid > 1 && out.length < 8 && !out.some(h => h.pid === pid)) {
-    const i = info.get(pid)
-    if (!i) break
-    out.push({ pid, startedAt: i.startedAt })
-    pid = i.ppid
+  while (pid > 1 && out.length < MAX_ANCESTOR_DEPTH && !seen.has(pid)) {
+    seen.add(pid)
+    const info = bootTimeMs !== null ? readProcProcess(pid, bootTimeMs) : readPsProcess(pid, now)
+    if (!info) break
+    out.push({ pid, startedAt: info.startedAt })
+    pid = info.ppid
   }
   return out
 }

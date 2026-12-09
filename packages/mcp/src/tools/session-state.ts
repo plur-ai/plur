@@ -3,7 +3,11 @@ import {
   CapabilityCanary, NO_SESSION, findProjectConfigPath, readProjectConfigFromPath,
   escapedText, plurCommand, trustCommand, SCOPE_GRAMMAR, type Plur,
 } from '@plur-ai/core'
-import { FOLDER_SCOPE, type FolderScopeContext, type SessionTelemetry, type ToolProfile, type WriteSessionTarget } from './types.js'
+import {
+  FOLDER_SCOPE, SERVER_STATE,
+  type FolderScopeContext, type ServerSessionState, type SessionTelemetry,
+  type ToolProfile, type WriteSessionTarget,
+} from './types.js'
 
 export { trustCommand }
 
@@ -12,35 +16,6 @@ export function resolveToolProfile(env: NodeJS.ProcessEnv = process.env): ToolPr
   const v = env.PLUR_TOOL_PROFILE
   return v === 'full' ? 'full' : v === 'cursor' ? 'cursor' : 'lean'
 }
-
-let activeProfile: ToolProfile | null = null
-
-/** Record the profile a server was constructed with. Called by `createServer`. */
-export function setActiveToolProfile(profile: ToolProfile): void {
-  activeProfile = profile
-}
-
-/** Test seam — forget the recorded profile. */
-export function _resetActiveToolProfile(): void {
-  activeProfile = null
-}
-
-/** The profile in force: what the server was built with, else the environment. */
-export function activeToolProfile(): ToolProfile {
-  return activeProfile ?? resolveToolProfile()
-}
-
-export const mcpCanary = new CapabilityCanary({ threshold: 10 })
-mcpCanary.expect({
-  id: 'session_start_hook',
-  description: 'Automatic memory injection via hooks',
-  fix: 'Run: npx @plur-ai/plur init',
-})
-mcpCanary.expect({
-  id: 'learn_activity',
-  description: 'Learning from corrections',
-  fix: 'Call plur_learn when corrected. If using hooks, verify they are installed.',
-})
 
 export const _sessionTelemetry = new Map<string, SessionTelemetry>()
 
@@ -56,21 +31,84 @@ export const SESSION_TTL_MS = 8 * 60 * 60 * 1000
  */
 const _pendingScopeEvictions = new Set<string>()
 
-export function _cleanExpiredSessions(plur?: Plur): void {
+const _defaultServerState: ServerSessionState = {
+  telemetry: _sessionTelemetry,
+  pendingScopeEvictions: _pendingScopeEvictions,
+  activeProfile: null,
+}
+
+const _serverStates = new Set<ServerSessionState>()
+
+/** Create an isolated state container for one `createServer()` instance. */
+export function createServerSessionState(profile: ToolProfile): ServerSessionState {
+  const state: ServerSessionState = {
+    telemetry: new Map<string, SessionTelemetry>(),
+    pendingScopeEvictions: new Set<string>(),
+    activeProfile: profile,
+  }
+  _serverStates.add(state)
+  return state
+}
+
+/** Detach a closed server instance from the reset tracking registry. */
+export function releaseServerSessionState(state: ServerSessionState): void {
+  _serverStates.delete(state)
+  state.telemetry.clear()
+  state.pendingScopeEvictions.clear()
+}
+
+/** Resolve the per-server state attached to tool args, falling back to the default state. */
+export function _stateOf(args?: object): ServerSessionState {
+  if (!args) return _defaultServerState
+  const carried = (args as Record<PropertyKey, unknown>)[SERVER_STATE] as ServerSessionState | undefined
+  return carried && typeof carried === 'object' && carried.telemetry instanceof Map ? carried : _defaultServerState
+}
+
+/** Record the profile a server was constructed with. Called by `createServer`. */
+export function setActiveToolProfile(profile: ToolProfile): void {
+  _defaultServerState.activeProfile = profile
+}
+
+/** Test seam — forget the recorded profile. */
+export function _resetActiveToolProfile(): void {
+  _defaultServerState.activeProfile = null
+}
+
+/** The profile in force: the calling server's profile (when present), else the default/environment. */
+export function activeToolProfile(argsOrState?: object | ServerSessionState): ToolProfile {
+  const state = argsOrState && 'telemetry' in argsOrState && (argsOrState as ServerSessionState).telemetry instanceof Map
+    ? (argsOrState as ServerSessionState)
+    : _stateOf(argsOrState)
+  return state.activeProfile ?? _defaultServerState.activeProfile ?? resolveToolProfile()
+}
+
+export const mcpCanary = new CapabilityCanary({ threshold: 10 })
+mcpCanary.expect({
+  id: 'session_start_hook',
+  description: 'Automatic memory injection via hooks',
+  fix: 'Run: npx @plur-ai/plur init',
+})
+mcpCanary.expect({
+  id: 'learn_activity',
+  description: 'Learning from corrections',
+  fix: 'Call plur_learn when corrected. If using hooks, verify they are installed.',
+})
+
+export function _cleanExpiredSessions(plur?: Plur, state: ServerSessionState = _defaultServerState): void {
   const cutoff = Date.now() - SESSION_TTL_MS
-  for (const [id, state] of _sessionTelemetry) {
-    if (new Date(state.started_at).getTime() < cutoff) {
-      _sessionTelemetry.delete(id)
-      _pendingScopeEvictions.add(id)
+  for (const [id, entry] of state.telemetry) {
+    if (new Date(entry.started_at).getTime() < cutoff) {
+      state.telemetry.delete(id)
+      state.pendingScopeEvictions.add(id)
     }
   }
   // Evict expired sessions' keyed scope registrations alongside their
   // telemetry — including ones an earlier id-only sweep expired.
   if (plur) {
-    for (const id of _pendingScopeEvictions) {
+    for (const id of state.pendingScopeEvictions) {
       try { plur.clearSessionScope({ session: id }) } catch { /* best-effort */ }
     }
-    _pendingScopeEvictions.clear()
+    state.pendingScopeEvictions.clear()
   }
 }
 
@@ -85,23 +123,26 @@ export function _cleanExpiredSessions(plur?: Plur): void {
  * nothing beats recording against the wrong session. Callers that need
  * attribution under concurrency pass `session_id` explicitly.
  */
-export function _implicitSessionId(): string | undefined {
-  _cleanExpiredSessions()
-  if (_sessionTelemetry.size !== 1) return undefined
-  return _sessionTelemetry.keys().next().value
+export function _implicitSessionId(state: ServerSessionState = _defaultServerState): string | undefined {
+  _cleanExpiredSessions(undefined, state)
+  if (state.telemetry.size !== 1) return undefined
+  return state.telemetry.keys().next().value
 }
 
 /**
- * Drop all session telemetry.
+ * Drop all session telemetry across the default state and any active servers.
  *
- * The map is module-level, so it outlives any single `Plur` instance and leaks
- * between tests in one file. Exported as a test seam — and usable by an
- * embedding consumer that recycles the tool definitions across tenants — so
- * "which sessions are open" is a controllable input.
+ * Exported as a test seam — and usable by an embedding consumer that recycles
+ * tool definitions across tenants — so "which sessions are open" is a
+ * controllable input.
  */
 export function _resetSessionTelemetry(): void {
-  _sessionTelemetry.clear()
-  _pendingScopeEvictions.clear()
+  _defaultServerState.telemetry.clear()
+  _defaultServerState.pendingScopeEvictions.clear()
+  for (const state of _serverStates) {
+    state.telemetry.clear()
+    state.pendingScopeEvictions.clear()
+  }
 }
 
 /**
@@ -143,14 +184,14 @@ export class RootsDisagreeError extends Error {
   }
 }
 
-export function _folderContext(args: Record<string, unknown>): FolderScopeContext | null {
+export function _folderContext(args: object): FolderScopeContext | null {
   const c = (args as Record<PropertyKey, unknown>)[FOLDER_SCOPE] as FolderScopeContext | undefined
   return c && typeof c === 'object' && typeof c.resolve === 'function' ? c : null
 }
 
-export const _memoryOff = (args: Record<string, unknown>): string | undefined => _folderContext(args)?.memoryOff?.why
+export const _memoryOff = (args: object): string | undefined => _folderContext(args)?.memoryOff?.why
 
-export async function _readContextScopes(args: Record<string, unknown>): Promise<string[] | undefined> {
+export async function _readContextScopes(args: { scope?: unknown }): Promise<string[] | undefined> {
   if (args.scope !== undefined) return undefined
   const ctx = _folderContext(args)
   try {
@@ -194,10 +235,10 @@ export function readTrustedProjectConfig(
 }
 
 /** Resolve the session for an injection: explicit argument first, then implicit. */
-export function _resolveInjectionSession(args: Record<string, unknown>): string | undefined {
+export function _resolveInjectionSession(args: { session_id?: unknown }): string | undefined {
   const explicit = args.session_id
   if (typeof explicit === 'string' && explicit.length > 0) return explicit
-  return _implicitSessionId()
+  return _implicitSessionId(_stateOf(args))
 }
 
 /** plur_session_scope's note when no session is open. */
@@ -213,11 +254,12 @@ export const NO_SESSION_SLOT_WARNING =
  * its TTL is no session. Without a FolderScopeContext an id this process never registered is no session, the rule
  * `_writeSession` applies to writes.
  */
-export function _resolveWriteSession(args: Record<string, unknown>, plur: Plur): string {
-  _cleanExpiredSessions(plur)
+export function _resolveWriteSession(args: { session_id?: unknown }, plur: Plur): string {
+  const state = _stateOf(args)
+  _cleanExpiredSessions(plur, state)
   const chosen = _resolveInjectionSession(args)
   if (chosen === undefined) return NO_SESSION
-  if (!_folderContext(args) && !_knownSession(chosen, plur, false)) return NO_SESSION
+  if (!_folderContext(args) && !_knownSession(chosen, plur, false, state)) return NO_SESSION
   return chosen
 }
 
@@ -226,8 +268,13 @@ export function _resolveWriteSession(args: Record<string, unknown>, plur: Plur):
  * (`viaServer`) only a session started here counts. Outside the server, a
  * session registered in core counts too.
  */
-export function _knownSession(id: string, plur: Plur, viaServer: boolean): boolean {
-  if (_sessionTelemetry.has(id)) return true
+export function _knownSession(
+  id: string,
+  plur: Plur,
+  viaServer: boolean,
+  state: ServerSessionState = _defaultServerState,
+): boolean {
+  if (state.telemetry.has(id)) return true
   if (viaServer) return false
   try { return plur.trackedSessionScopes().includes(id) } catch { return false }
 }
@@ -243,27 +290,28 @@ export function _knownSession(id: string, plur: Plur, viaServer: boolean): boole
  *   `SessionScopeRegistry`.
  */
 export async function _writeSession(
-  args: Record<string, unknown>,
+  args: { scope?: unknown; session_id?: unknown },
   plur: Plur,
   base?: string | undefined,
   read = false,
   explicitDestinations = false,
 ): Promise<WriteSessionTarget> {
   if (!read && typeof args.scope === 'string' && args.scope.trim() === '') throw new Error(BLANK_SCOPE)
+  const state = _stateOf(args)
   // An explicit id past its TTL resolves to nothing: expire it, and clear its
   // registration, before resolving.
-  _cleanExpiredSessions(plur)
+  _cleanExpiredSessions(plur, state)
   const explicit = typeof args.session_id === 'string' && args.session_id.length > 0 ? args.session_id : undefined
-  const chosen = base !== undefined ? base : (explicit ?? _implicitSessionId())
+  const chosen = base !== undefined ? base : (explicit ?? _implicitSessionId(state))
   const ctx = _folderContext(args)
   // Without the server, an id core holds no registration for is no session:
   // core would answer it with the process slot the last-started session set.
-  if (!ctx) return { session: chosen !== undefined && _knownSession(chosen, plur, false) ? chosen : NO_SESSION }
+  if (!ctx) return { session: chosen !== undefined && _knownSession(chosen, plur, false, state) ? chosen : NO_SESSION }
   // An id this process never registered has no default.
-  const session = chosen !== undefined && _knownSession(chosen, plur, true) ? chosen : NO_SESSION
+  const session = chosen !== undefined && _knownSession(chosen, plur, true, state) ? chosen : NO_SESSION
   let ws: Awaited<ReturnType<FolderScopeContext['resolve']>> = null
   try { ws = read && ctx.admitted ? ctx.admitted() : await ctx.resolve() } catch { ws = null }
-  const record = session !== NO_SESSION ? _sessionTelemetry.get(session) : undefined
+  const record = session !== NO_SESSION ? state.telemetry.get(session) : undefined
   // A default the caller chose for this session is a destination too, while it holds.
   const chose = record !== undefined && (record.scope_adjusted === true
     || (record.default_scope_source === 'caller' && ws !== null && record.workspace_key === ws.key && record.workspace_scope === ws.scope))
@@ -286,7 +334,7 @@ export async function _writeSession(
  * Uses the workspace the folder gate admitted the call in (no second roots
  * request).
  */
-export function _readSession(args: Record<string, unknown>, plur: Plur): Promise<WriteSessionTarget> {
+export function _readSession(args: { scope?: unknown; session_id?: unknown }, plur: Plur): Promise<WriteSessionTarget> {
   return _writeSession(args, plur, undefined, true)
 }
 
@@ -301,32 +349,37 @@ export function _readSession(args: Record<string, unknown>, plur: Plur): Promise
  * (set/clear) can refuse instead of silently landing in the process slot,
  * where one session's scope change would decide another session's writes.
  */
-export function _resolveScopeSession(args: Record<string, unknown>): { session?: string; ambiguous: boolean; open: number } {
+export function _resolveScopeSession(args: { session_id?: unknown }): { session?: string; ambiguous: boolean; open: number } {
+  const state = _stateOf(args)
   const explicit = args.session_id
   if (typeof explicit === 'string' && explicit.length > 0) {
-    return { session: explicit, ambiguous: false, open: _sessionTelemetry.size }
+    return { session: explicit, ambiguous: false, open: state.telemetry.size }
   }
-  _cleanExpiredSessions()
-  const open = _sessionTelemetry.size
-  if (open === 1) return { session: _sessionTelemetry.keys().next().value, ambiguous: false, open }
+  _cleanExpiredSessions(undefined, state)
+  const open = state.telemetry.size
+  if (open === 1) return { session: state.telemetry.keys().next().value, ambiguous: false, open }
   return { session: undefined, ambiguous: open > 1, open }
 }
 
 /** Record pack counts from an InjectionResult into the active session's telemetry. */
-export function _recordInjectionTelemetry(session_id: string | undefined, injected_packs: Record<string, number> | undefined): void {
+export function _recordInjectionTelemetry(
+  session_id: string | undefined,
+  injected_packs: Record<string, number> | undefined,
+  state: ServerSessionState = _defaultServerState,
+): void {
   if (!session_id) return
-  const state = _sessionTelemetry.get(session_id)
-  if (!state) return
+  const entry = state.telemetry.get(session_id)
+  if (!entry) return
 
   // The CALL is counted whether or not it injected anything. Core only builds
   // `injected_packs` when at least one engram was injected, so returning early
   // on its absence would undercount exactly when retrieval does badly (no
   // match, or a BM25 fallback while the embedder loads), biasing the metric
   // toward sessions that went well.
-  state.injection_calls++
+  entry.injection_calls++
 
   if (!injected_packs) return
   for (const [pack, count] of Object.entries(injected_packs)) {
-    state.pack_counts[pack] = (state.pack_counts[pack] ?? 0) + count
+    entry.pack_counts[pack] = (entry.pack_counts[pack] ?? 0) + count
   }
 }

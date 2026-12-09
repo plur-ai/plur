@@ -4,7 +4,9 @@
  */
 export {
   FOLDER_SCOPE,
+  SERVER_STATE,
   type FolderScopeContext,
+  type ServerSessionState,
   type ToolAnnotations,
   type ToolDefinition,
   type ToolProfile,
@@ -14,9 +16,11 @@ export {
   _resetActiveToolProfile,
   _resetSessionTelemetry,
   activeToolProfile,
+  createServerSessionState,
   folderOnCommand,
   mcpCanary,
   readTrustedProjectConfig,
+  releaseServerSessionState,
   resolveToolProfile,
   setActiveToolProfile,
   trustCommand,

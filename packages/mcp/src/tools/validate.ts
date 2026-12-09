@@ -1,18 +1,34 @@
 import { z } from 'zod'
 import type { ToolDefinition } from './types.js'
 
+interface JsonSchemaProperty {
+  type?: string
+  enum?: readonly string[]
+  items?: JsonSchemaProperty
+  properties?: Record<string, JsonSchemaProperty>
+  required?: readonly string[]
+  anyOf?: readonly JsonSchemaProperty[]
+  oneOf?: readonly JsonSchemaProperty[]
+}
+
+function isNonEmptyStringTuple(values: readonly string[] | undefined): values is readonly [string, ...string[]] {
+  return Array.isArray(values) && values.length > 0
+}
+
 // Recursive JSON-Schema → Zod converter for tool input validation. Shared by
 // the server's CallToolRequestSchema handler and plur_admin's dispatch handler,
 // so there is one validator, not two copies that can drift.
-function jsonSchemaPropToZod(prop: any): z.ZodTypeAny {
+function jsonSchemaPropToZod(prop: JsonSchemaProperty | undefined): z.ZodTypeAny {
   if (!prop || typeof prop !== 'object') return z.unknown()
-  const variants = (prop.anyOf as any[] | undefined) ?? (prop.oneOf as any[] | undefined)
+  const variants = prop.anyOf ?? prop.oneOf
   if (Array.isArray(variants) && variants.length > 0) {
     const zodVariants = variants.map(jsonSchemaPropToZod)
     if (zodVariants.length === 1) return zodVariants[0]
     return z.union(zodVariants as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]])
   }
-  if (prop.type === 'string') return prop.enum ? z.enum(prop.enum) : z.string()
+  if (prop.type === 'string') {
+    return isNonEmptyStringTuple(prop.enum) ? z.enum(prop.enum) : z.string()
+  }
   if (prop.type === 'number' || prop.type === 'integer') return z.number()
   if (prop.type === 'boolean') return z.boolean()
   if (prop.type === 'array') {
@@ -22,7 +38,7 @@ function jsonSchemaPropToZod(prop: any): z.ZodTypeAny {
       const trimmed = val.trim()
       if (trimmed.startsWith('[')) {
         try {
-          const parsed = JSON.parse(trimmed)
+          const parsed: unknown = JSON.parse(trimmed)
           return Array.isArray(parsed) ? parsed : val
         } catch {
           return val
@@ -37,12 +53,12 @@ function jsonSchemaPropToZod(prop: any): z.ZodTypeAny {
       //    "Use pnpm, not npm" into two engrams, one of them the inverted
       //    "not npm". Several items still arrive as a JSON-stringified array
       //    (handled above).
-      const items = prop.items as any
-      const itemVariants = (items?.anyOf as any[] | undefined) ?? (items?.oneOf as any[] | undefined)
+      const items = prop.items
+      const itemVariants = items?.anyOf ?? items?.oneOf
       if (items?.type === 'string') {
         return trimmed.length === 0 ? [] : trimmed.split(',').map((s: string) => s.trim()).filter((s: string) => s.length > 0)
       }
-      if (Array.isArray(itemVariants) && itemVariants.some((v: any) => v?.type === 'string')) {
+      if (Array.isArray(itemVariants) && itemVariants.some((v) => v?.type === 'string')) {
         return trimmed.length === 0 ? [] : [trimmed]
       }
       return val
@@ -50,13 +66,49 @@ function jsonSchemaPropToZod(prop: any): z.ZodTypeAny {
   }
   if (prop.type === 'object' && prop.properties) {
     const shape: Record<string, z.ZodTypeAny> = {}
-    for (const [k, p] of Object.entries(prop.properties) as [string, any][]) {
+    for (const [k, p] of Object.entries(prop.properties)) {
       const field = jsonSchemaPropToZod(p)
       shape[k] = prop.required?.includes(k) ? field : field.optional()
     }
     return z.object(shape).passthrough()
   }
   return z.unknown()
+}
+
+interface CompiledValidator {
+  validator: z.ZodTypeAny | null
+  arrayProps: ReadonlySet<string>
+}
+
+// Cache compiled Zod schemas per inputSchema object so validation compiles once
+// rather than rebuilding Zod shapes on every tool call.
+const compiledSchemaCache = new WeakMap<object, CompiledValidator>()
+
+function getCompiledValidator(inputSchema: ToolDefinition['inputSchema']): CompiledValidator {
+  const cached = compiledSchemaCache.get(inputSchema)
+  if (cached) return cached
+
+  const schema = inputSchema as JsonSchemaProperty
+  if (!schema.properties) {
+    const empty: CompiledValidator = { validator: null, arrayProps: new Set() }
+    compiledSchemaCache.set(inputSchema, empty)
+    return empty
+  }
+
+  const shape: Record<string, z.ZodTypeAny> = {}
+  const arrayProps = new Set<string>()
+  for (const [key, prop] of Object.entries(schema.properties)) {
+    const field = jsonSchemaPropToZod(prop)
+    shape[key] = schema.required?.includes(key) ? field : field.optional()
+    if (prop?.type === 'array') arrayProps.add(key)
+  }
+
+  const compiled: CompiledValidator = {
+    validator: z.object(shape).passthrough(),
+    arrayProps,
+  }
+  compiledSchemaCache.set(inputSchema, compiled)
+  return compiled
 }
 
 /**
@@ -88,16 +140,11 @@ export function validateToolArgs(
     _isError: true
   }
 } {
-  const schema = tool.inputSchema as any
-  if (!schema?.properties) return { ok: true, data: rawArgs }
+  const { validator, arrayProps } = getCompiledValidator(tool.inputSchema)
+  if (!validator) return { ok: true, data: rawArgs }
 
-  const shape: Record<string, z.ZodTypeAny> = {}
-  for (const [key, prop] of Object.entries(schema.properties) as [string, any][]) {
-    const field = jsonSchemaPropToZod(prop)
-    shape[key] = schema.required?.includes(key) ? field : field.optional()
-  }
   // reportInput keeps each issue's input, which the missing-field check reads.
-  const parsed = z.object(shape).passthrough().safeParse(rawArgs, { reportInput: true })
+  const parsed = validator.safeParse(rawArgs, { reportInput: true })
   if (!parsed.success) {
     const receivedFields = Object.keys(rawArgs)
     const details = parsed.error.issues.map(i => `${i.path.join('.') || 'root'}: ${i.message}`).join(', ')
@@ -105,8 +152,7 @@ export function validateToolArgs(
       .filter((i) => i.code === 'invalid_type' && i.input === undefined)
       .map((i) => String(i.path[0] ?? ''))
       .filter((k: string) => k.length > 0)
-    const missingArrayParams = missingFields
-      .filter((k: string) => (schema.properties as any)?.[k]?.type === 'array')
+    const missingArrayParams = missingFields.filter((k) => arrayProps.has(k))
     const wholePayloadDrop = receivedFields.length === 0
     const partialDrop = !wholePayloadDrop && missingFields.length > 0
 

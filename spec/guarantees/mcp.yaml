@@ -182,7 +182,7 @@ anchors:
     tests:
       - packages/mcp/test/formal-mcp-tools-serial.test.ts::a second call does not start while the first is still running
       - packages/mcp/test/formal-mcp-tools-serial.test.ts::a call that fails does not block the next one
-  packages/mcp/src/server.ts#closeWhenIdle:
+  packages/mcp/src/stdio-lifecycle.ts#closeWhenIdle:
     kind: guarantee
     rule: >-
       Closing a session ends its folder question at once but never cuts off a tool call that is still running from its
@@ -191,7 +191,7 @@ anchors:
       - >-
         packages/mcp/test/folder-ask-stdio.test.ts::a call still running long after stdin ends (store lock held 35 s)
         still gets its answer
-  packages/mcp/src/server.ts#closing:
+  packages/mcp/src/stdio-lifecycle.ts#closing:
     kind: guarantee
     rule: When stdin ends or the process is signalled, the session closes and its folder-question nonces are deleted.
     tests:
@@ -217,7 +217,7 @@ anchors:
       - >-
         packages/mcp/test/git-origin-workspace.test.ts::an unreadable refreshed workspace cannot use the previous
         project default
-  packages/mcp/src/server.ts#LOG_WINDOW_MS:
+  packages/mcp/src/stdio-lifecycle.ts#LOG_WINDOW_MS:
     kind: guarantee
     rule: >-
       The server survives a background unhandled rejection, and exits on an uncaught exception rather than holding the
@@ -234,7 +234,7 @@ anchors:
       - "packages/mcp/test/update-check-at-start.test.ts::started in an off folder: no cache file is written and a cached answer is not read"
     promises:
       - OFF-2
-  packages/mcp/src/server.ts#runStdio:
+  packages/mcp/src/stdio-lifecycle.ts#runStdioServer:
     kind: guarantee
     rule: After stdin ends, a request already in flight still gets its answer.
     tests:
@@ -396,7 +396,7 @@ anchors:
     kind: guarantee
     rule: Composition hints are reported after the write and never block it.
     none: the composeHints test checks the hint text, not that the write is unaffected
-  packages/mcp/src/tools/learn.ts#context.session:
+  packages/mcp/src/tools/learn.ts#buildCommonLearnContext.session:
     kind: guarantee
     rule: >-
       A write takes its default scope from the explicitly named session, else from the lone open session; the session
@@ -408,7 +408,7 @@ anchors:
     kind: guarantee
     rule: Attribution and claim class are passed through as the caller gave them; an agent or claim class is never invented.
     none: no test checks that missing attribution stays missing
-  packages/mcp/src/tools/learn.ts#context.domain:
+  packages/mcp/src/tools/learn.ts#buildCommonLearnContext.domain:
     kind: guarantee
     rule: An explicit domain argument always wins over the project config's domain.
     none: no test sets both a domain argument and a project domain
@@ -528,7 +528,7 @@ anchors:
     kind: guarantee
     rule: Cached server status is for the policy the gate admitted, never derived from the process folder.
     none: no test checks the status source
-  packages/mcp/src/tools/learn.ts#learnTools.annotations:
+  packages/mcp/src/tools/learn.ts#LEARN_TOOLS.annotations:
     kind: guarantee
     rule: A batch save never overwrites or deletes an existing memory.
     lean:
@@ -540,7 +540,7 @@ anchors:
     promises:
       - TOOL-4
       - LRN-8
-  packages/mcp/src/tools/mutate.ts#mutateTools.annotations:
+  packages/mcp/src/tools/mutate.ts#MUTATE_TOOLS.annotations:
     kind: guarantee
     rule: Moving a memory always leaves a copy and is not destructive; a tension scan is not idempotent.
     lean:
@@ -554,12 +554,12 @@ anchors:
     rule: Every completed save reply carries where it went.
     promises:
       - EFI-2
-  packages/mcp/src/tools/diagnostics.ts#diagnosticsTools.handler:
+  packages/mcp/src/tools/diagnostics.ts#DIAGNOSTICS_TOOLS.handler:
     kind: guarantee
     rule: An unknown provenance export format is refused rather than answered with prose.
     tests:
       - packages/mcp/test/provenance-tool.test.ts::refuses a format it does not know, instead of quietly returning prose
-  packages/mcp/src/tools/session-scope.ts#sessionScopeTools.handler:
+  packages/mcp/src/tools/session-scope.ts#SESSION_SCOPE_TOOLS.handler:
     kind: guarantee
     rule: A session-scope change with several sessions open is refused rather than landing in the process slot.
     tests:
@@ -569,12 +569,12 @@ anchors:
         id is refused, and changes nothing
     lean:
       - PlurSpec/McpTools.lean:ambiguous_change_refused
-  packages/mcp/src/tools/sync-stores.ts#syncStoreTools.handler:
+  packages/mcp/src/tools/sync-stores.ts#SYNC_STORE_TOOLS.handler:
     kind: guarantee
     rule: plur_sync never adds a git remote; adding a remote is a terminal step for the owner.
     tests:
       - packages/mcp/test/sync-remote-refused.test.ts
-  packages/mcp/src/tools/learn.ts#learnTools.results:
+  packages/mcp/src/tools/learn.ts#handleLearnBatch.results:
     kind: guarantee
     rule: "Batch learning never overwrites: a checker's update or merge becomes a new linked memory, and the result says so."
     tests:
@@ -583,7 +583,7 @@ anchors:
         answering
     promises:
       - LRN-8
-  packages/mcp/src/tools/mutate.ts#mutateTools.skipped:
+  packages/mcp/src/tools/mutate.ts#handleTensionScan.skipped:
     kind: guarantee
     rule: Pairs a tension scan skips by policy are reported, never dropped silently.
     none: no test checks the skipped field
@@ -618,7 +618,7 @@ anchors:
     rule: Recording what a recall returned never changes or holds up the reply.
     tests:
       - packages/mcp/test/session-end-anchor-audit.test.ts::a held history lock does not hold up the recall reply
-  packages/mcp/src/tools/recall.ts#recallHandlerInner:
+  packages/mcp/src/tools/recall.ts#runHybridRecall:
     kind: guarantee
     rule: >-
       When reranking is configured but did not engage on a non-empty result, the response says so instead of labelling
