@@ -90,14 +90,53 @@ const MOVES = /\bplur\.rescope\(/
 
 interface Classified { deleting: string[]; checker: string[]; moving: string[]; all: string[] }
 
+function extractLocalFunctions(src: string): Map<string, string> {
+  const fns = new Map<string, string>()
+  const declRe = /^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)\b/gm
+  const matches = [...src.matchAll(declRe)]
+  for (let i = 0; i < matches.length; i++) {
+    const start = matches[i].index!
+    const name = matches[i][1]
+    const nextDecl = i + 1 < matches.length ? matches[i + 1].index! : src.length
+    const nextConst = src.indexOf('\nconst ', start + 1)
+    const nextExport = src.indexOf('\nexport ', start + 1)
+    let end = nextDecl
+    if (nextConst !== -1 && nextConst < end) end = nextConst
+    if (nextExport !== -1 && nextExport < end) end = nextExport
+    fns.set(name, src.slice(start, end))
+  }
+  return fns
+}
+
+function expandReachableHelpers(block: string, localFns: Map<string, string>): string {
+  if (localFns.size === 0) return block
+  const parts = [block]
+  const seen = new Set<string>()
+  const queue = [block]
+  while (queue.length > 0) {
+    const chunk = queue.shift()!
+    for (const [fnName, body] of localFns) {
+      if (seen.has(fnName)) continue
+      if (new RegExp(`\\b${fnName}\\b`).test(chunk)) {
+        seen.add(fnName)
+        parts.push(body)
+        queue.push(body)
+      }
+    }
+  }
+  return parts.join('\n')
+}
+
 function classifyFromSource(): Classified {
   const out: Classified = { deleting: [], checker: [], moving: [], all: [] }
   const files = readdirSync(TOOLS_DIR).filter(f => f.endsWith('.ts')).sort()
   for (const file of files) {
     const src = readFileSync(join(TOOLS_DIR, file), 'utf8')
+    const localFns = extractLocalFunctions(src)
     const starts = [...src.matchAll(/\n\s+name: '(plur_[a-z_]+)',\n/g)].map(m => ({ at: m.index!, name: m[1] }))
     starts.forEach((s, i) => {
-      const block = src.slice(s.at, i + 1 < starts.length ? starts[i + 1].at : src.length)
+      const rawBlock = src.slice(s.at, i + 1 < starts.length ? starts[i + 1].at : src.length)
+      const block = expandReachableHelpers(rawBlock, localFns)
       out.all.push(s.name)
       if (AUTOMATIC_MERGE.test(block)) out.checker.push(s.name)
       if (DELETES.some(re => re.test(block)) || OVERWRITES_TEXT.test(block) ||
