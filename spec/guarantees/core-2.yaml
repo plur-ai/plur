@@ -1370,6 +1370,15 @@ anchors:
       - >-
         packages/core/test/folder-remote-only-review.test.ts::no raw line break, bidi control or shell syntax, and no
         command for that folder
+  packages/core/src/request-trigger.ts#requestTriggerHeaders:
+    kind: guarantee
+    rule: A trigger outside the fixed list is never sent to a team server; with no trigger, no X-Plur-Source header is sent.
+    tests:
+      - packages/core/test/request-trigger.test.ts::a value outside the list is not sent
+      - >-
+        packages/core/test/request-trigger.test.ts::a value outside the list (plain JavaScript caller) sends no source
+        header
+      - packages/core/test/request-trigger.test.ts::a recall with no trigger never reports a hook
   packages/core/src/remote-recall.ts#(module):
     kind: guarantee
     rule: >-
