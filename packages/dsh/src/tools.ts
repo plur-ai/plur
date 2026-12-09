@@ -32,6 +32,8 @@ export interface ToolDeps {
   resolveScope: (agent?: CallerAgent) => Promise<string>
   /** The folder map's answer for the calling session (security audit 2026-11-06). */
   memoryFor: MemoryFor
+  /** Cached serve-mark renderer from the engine when available. */
+  serveMarkText?: (engram: object) => Promise<string>
 }
 
 /** The slice of the calling agent scope resolution needs. */
@@ -59,11 +61,14 @@ const TEXT_OUTPUT = {
 
 /**
  * Core's words for a memory that is waiting for review or was replaced. Loaded
- * lazily like the engine; a core too old to have them adds nothing.
+ * once lazily when no engine renderer was injected; a core too old to have them
+ * adds nothing.
  */
-async function marker(): Promise<(engram: object) => string> {
-  const core = await import('@plur-ai/core').catch(() => undefined) as { serveMarkText?: (engram: object) => string } | undefined
-  return core?.serveMarkText ?? (() => '')
+let fallbackMarker: Promise<(engram: object) => string> | undefined
+function cachedFallbackMarker(): Promise<(engram: object) => string> {
+  return (fallbackMarker ??= import('@plur-ai/core')
+    .then(mod => (mod as { serveMarkText?: (engram: object) => string }).serveMarkText ?? (() => ''))
+    .catch(() => () => ''))
 }
 
 const UNAVAILABLE = 'PLUR is unavailable right now; continuing without memory.'
@@ -76,7 +81,7 @@ const UNAVAILABLE = 'PLUR is unavailable right now; continuing without memory.'
  * @returns one disposer per registered tool, in registration order.
  */
 export function registerTools(ctx: Context, deps: ToolDeps): Array<() => void> {
-  const { config, counters, resolveScope, queue, memoryFor } = deps
+  const { config, counters, resolveScope, queue, memoryFor, serveMarkText } = deps
 
   /** Read the calling agent off the registry-supplied execution context. */
   const callerOf = (exec: unknown): CallerAgent | undefined =>
@@ -117,7 +122,11 @@ export function registerTools(ctx: Context, deps: ToolDeps): Array<() => void> {
         const scope = await resolveScope(callerOf(exec))
         const results = (await plur?.recall?.(query, { ...readScope(scope, config.includeGlobal), limit: 10 })) ?? []
         if (results.length === 0) return 'No matching engrams.'
-        const mark = await marker()
+        if (serveMarkText) {
+          const lines = await Promise.all(results.map(async r => `[${r.id}] ${r.statement}${await serveMarkText(r)}`))
+          return lines.join('\n')
+        }
+        const mark = await cachedFallbackMarker()
         return results.map(r => `[${r.id}] ${r.statement}${mark(r)}`).join('\n')
       }),
     },

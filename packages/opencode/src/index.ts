@@ -5,6 +5,7 @@ import {
   readProjectConfigFromPath,
   findProjectConfigPath,
   projectRemoteSuppressedNotice,
+  projectRemoteRefusalNotice,
   resolveProjectRemoteFromConfig,
   projectRemoteWithheldNotice,
   folderAskOnce,
@@ -26,8 +27,7 @@ import { BlockCache } from './block.js'
 import { RenderPath } from './capability.js'
 import { TurnBuffer } from './turn.js'
 import { learnFromTurn, learnFromUserText } from './learn.js'
-import { OPENCODE_PLUGIN_VERSION } from './version.js'
-import { resolveScopeRoot, resolveFolderDir, resolveTrustedScope, projectRemoteRefusalNotice, folderPolicy } from './scope.js'
+import { resolveScopeRoot, resolveFolderDir, resolveTrustedScope, folderPolicy } from './scope.js'
 import { INJECT_TIMEOUT_MS } from './timeout.js'
 import { folderAskReminder, plurOnPath, PLUR_CLI_MISSING } from './ask.js'
 
@@ -166,7 +166,6 @@ export const PlurPlugin: Plugin = async (ctx) => {
   // chat.message fallback: system.transform must not push
   // it again into the same request. Reset at the next chat.message.
   const fallbackInjected = new Set<string>()
-  void OPENCODE_PLUGIN_VERSION
 
   return {
     // Recall trigger — once per user turn. Injects nothing under normal

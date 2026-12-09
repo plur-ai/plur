@@ -58,11 +58,14 @@ export interface Engine extends PlurClient {
   semanticSearchNotice(agentId: string): Promise<string | null>
   /** Why search is keyword only for want of the embedding library, or null. */
   semanticSearchProblem(): Promise<string | null>
+  /** Core's words for a memory waiting for review or replaced, or empty string. */
+  serveMarkText(engram: object): Promise<string>
 }
 
 /** What core exports that this module uses. */
 interface CoreModule {
   Plur?: PlurCtor
+  serveMarkText?: (engram: object) => string
   semanticModelState?: () => Promise<'ready' | 'cached' | 'missing' | 'unknown'>
   semanticSearchNotice?: (agentId: string) => string | null
   semanticSearchProblem?: () => string | null
@@ -208,6 +211,9 @@ export function createEngine(
     },
     semanticSearchProblem: async () => {
       try { return (await loaded())?.core.semanticSearchProblem?.() ?? null } catch { return null }
+    },
+    serveMarkText: async (engram) => {
+      try { return (await loaded())?.core.serveMarkText?.(engram) ?? '' } catch { return '' }
     },
     trusts: async (dir) => {
       try {

@@ -1,14 +1,13 @@
-import { Plur, escapedText, folderMapProblem, folderMapProblemText, recordEvent, flushIfNeeded, extractSelfReportedLearnings } from '@plur-ai/core'
+import { Plur, escapedText, extractLearnings, extractSelfReportedLearnings, flushIfNeeded, folderMapProblem, folderMapProblemText, isCorrection, recordEvent } from '@plur-ai/core'
 import { CLAW_VERSION } from './version.js'
 import { createHash } from 'node:crypto'
-import type { LearnContext } from '@plur-ai/core'
+import type { LearnCandidate, LearnContext } from '@plur-ai/core'
 import type {
   ContextEngine, ContextEngineInfo, AssembleResult, IngestResult,
   CompactResult, BootstrapResult, SubagentSpawnPreparation, SubagentEndReason,
   AgentMessage,
 } from './types.js'
-import { extractLearnings, isCorrection } from './learner.js'
-import { assembleContext } from './assembler.js'
+import { assembleContext, extractMessageText } from './assembler.js'
 
 /** A stable, non-identifying session id for provenance: `oc:` + 16 hex of sha256(key). */
 function sessionDigest(sessionKey: string): string {
@@ -20,28 +19,8 @@ function sessionDigest(sessionKey: string): string {
 // multiple days. Fire-and-forget; flushIfNeeded swallows errors.
 // Telemetry is core's module; `packageVersion` keeps the heartbeat reporting
 // the claw version.
-function maybeFlushAfter(rolledOver: boolean): void {
+export function maybeFlushAfter(rolledOver: boolean): void {
   if (rolledOver) void flushIfNeeded({ packageVersion: CLAW_VERSION }).catch(() => {})
-}
-
-/**
- * Extract text from message content — handles string and array-of-blocks formats.
- *
- * Kept local: `assemble()` and the episodic-capture branch of `afterTurn()`
- * call this directly on their own messages. Core has its own private copy
- * behind `extractSelfReportedLearnings` — see that function's docstring for
- * why it isn't shared.
- */
-function extractMessageText(message: AgentMessage): string {
-  const content = message.content
-  if (typeof content === 'string') return content
-  if (Array.isArray(content)) {
-    return (content as any[])
-      .filter((block: any) => block?.type === 'text' && typeof block?.text === 'string')
-      .map((block: any) => block.text)
-      .join('\n')
-  }
-  return ''
 }
 
 /**
@@ -190,25 +169,13 @@ export class PlurContextEngine implements ContextEngine {
 
       // Real-time correction detection
       if (this.options.auto_learn && isCorrection(params.message)) {
-        const learnings = extractLearnings([params.message])
-        for (const candidate of learnings) {
-          if (candidate.confidence >= 0.7) {
-            // Fire-and-forget: learnRouted may touch a remote for shared scopes;
-            // don't stall the ingest hook on it. Scope `|| undefined` (not
-            // `|| 'global'`) so an unscoped session reaches the core unscoped
-            // routing path (_guardSensitiveScope sees scope == null).
-            const pending = this._learnIfNew(key, candidate.statement, {
-              type: candidate.type,
-              scope: this._scopeOf(params.sessionKey) || undefined,
-              source: 'openclaw:ingest',
-              // security audit 2026-11-06: auto-harvested, so core's injection refusal applies
-              claim_class: 'inferred',
-              rationale: 'user correction detected in real-time',
-              tags: [candidate.type],
-            }).catch(err => console.error('[plur-claw] _learnIfNew error:', err))
-            this._track(pending)
-          }
-        }
+        this._learnCandidates(
+          key,
+          this._scopeOf(params.sessionKey) || undefined,
+          extractLearnings([params.message]),
+          'openclaw:ingest',
+          'user correction detected in real-time',
+        )
       }
 
       return { ingested: true }
@@ -283,19 +250,13 @@ export class PlurContextEngine implements ContextEngine {
       const messages = this.sessionMessages.get(key) || []
 
       if (this.options.auto_learn && !this.paused() && messages.length > 0) {
-        const learnings = extractLearnings(messages)
-        for (const candidate of learnings) {
-          if (candidate.confidence >= 0.7) {
-            this._track(this._learnIfNew(key, candidate.statement, {
-              type: candidate.type,
-              scope: this._scopeOf(params.sessionKey) || undefined,
-              source: 'openclaw:compact',
-              claim_class: 'inferred',
-              rationale: 'extracted during context compaction',
-              tags: [candidate.type],
-            }).catch(err => console.error('[plur-claw] _learnIfNew error:', err)))
-          }
-        }
+        this._learnCandidates(
+          key,
+          this._scopeOf(params.sessionKey) || undefined,
+          extractLearnings(messages),
+          'openclaw:compact',
+          'extracted during context compaction',
+        )
       }
 
       return {
@@ -347,19 +308,13 @@ export class PlurContextEngine implements ContextEngine {
         }
 
         // Fallback: regex extraction from user messages (catches what LLM missed)
-        const learnings = extractLearnings(newMessages)
-        for (const candidate of learnings) {
-          if (candidate.confidence >= 0.7) {
-            this._track(this._learnIfNew(key, candidate.statement, {
-              type: candidate.type,
-              scope,
-              source: 'openclaw:afterTurn',
-              claim_class: 'inferred',
-              rationale: 'extracted from conversation via pattern matching',
-              tags: [candidate.type],
-            }).catch(err => console.error('[plur-claw] _learnIfNew error:', err)))
-          }
-        }
+        this._learnCandidates(
+          key,
+          scope,
+          extractLearnings(newMessages),
+          'openclaw:afterTurn',
+          'extracted from conversation via pattern matching',
+        )
       }
 
       // Episodic capture — summarize what happened
@@ -437,6 +392,31 @@ export class PlurContextEngine implements ContextEngine {
   /** A session's scope, touching it (most recently used). */
   private _scopeOf(sessionKey: string | undefined): string | undefined {
     return touch(this.sessionScopes, sessionKey || '')
+  }
+
+  /**
+   * Fire-and-forget learning for high-confidence extracted candidates.
+   * Uses `scope || undefined` (not `'global'`) so unscoped sessions hit core's
+   * unscoped routing path, and `claim_class: 'inferred'` so injection checks apply.
+   */
+  private _learnCandidates(
+    key: string,
+    scope: string | undefined,
+    candidates: LearnCandidate[],
+    source: string,
+    rationale: string,
+  ): void {
+    for (const candidate of candidates) {
+      if (candidate.confidence < 0.7) continue
+      this._track(this._learnIfNew(key, candidate.statement, {
+        type: candidate.type,
+        scope,
+        source,
+        claim_class: 'inferred',
+        rationale,
+        tags: [candidate.type],
+      }).catch(err => console.error('[plur-claw] _learnIfNew error:', err)))
+    }
   }
 
   /**

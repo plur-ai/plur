@@ -43,13 +43,12 @@ def test_learn_then_recall_is_labelled_as_memory(tools, stub):
 
 
 def test_feedback_carries_the_injection_id(tools, stub):
-    stub.set(injection_ids=True)
     tools["plur_feedback"].invoke({"engram_id": "ENG-1", "signal": "positive", "injection_id": "inj-1"})
     assert stub.read()["feedback"] == [["ENG-1", "positive", "inj-1"]]
 
 
-def test_feedback_works_with_a_cli_that_has_no_injection_ids(tools, stub):
-    tools["plur_feedback"].invoke({"engram_id": "ENG-1", "signal": "negative", "injection_id": "inj-1"})
+def test_feedback_without_injection_id(tools, stub):
+    tools["plur_feedback"].invoke({"engram_id": "ENG-1", "signal": "negative"})
     assert stub.read()["feedback"] == [["ENG-1", "negative", None]]
 
 

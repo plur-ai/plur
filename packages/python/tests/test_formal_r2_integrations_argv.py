@@ -42,7 +42,7 @@ def test_dash_query_goes_after_separator_hybrid(monkeypatch):
     assert "--json" in cmd[:sep]
 
 
-def test_ordinary_query_argv_unchanged(monkeypatch):
+def test_ordinary_query_uses_separator(monkeypatch):
     seen = _capture(monkeypatch)
     Plur(binary="plur").recall("deploy checklist", limit=3)
-    assert seen["cmd"][-6:] == ["recall", "--fast", "deploy checklist", "--limit", "3", "--json"]
+    assert seen["cmd"] == ["plur", "recall", "--json", "--fast", "--limit", "3", "--", "deploy checklist"]

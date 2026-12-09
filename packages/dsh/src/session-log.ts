@@ -26,7 +26,7 @@ interface MessageLike {
 }
 
 /** Concatenate the text blocks of one message-like value. Never throws. */
-function textOf(message: unknown): string {
+export function textOf(message: unknown): string {
   const content = (message as MessageLike | null | undefined)?.content
   if (!Array.isArray(content)) return ''
   const parts: string[] = []

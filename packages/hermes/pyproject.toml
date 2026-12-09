@@ -8,12 +8,9 @@ requires-python = ">=3.10"
 authors = [{name = "PLUR", email = "info@plur.ai"}]
 keywords = ["hermes", "agent", "memory", "plur", "engram"]
 
-# Zero runtime dependencies, declared explicitly rather than omitted: the
-# plugin is stdlib-only by design and reaches PLUR through the `plur` CLI, so
-# it never pulls a dependency tree into the host agent's environment. An empty
-# list states that as a contract; an absent key would just look like an
-# oversight.
-dependencies = []
+# Depends only on plur-ai (itself pure stdlib with zero transitive dependencies)
+# so the plugin never pulls a third-party dependency tree into the host agent.
+dependencies = ["plur-ai>=0.24.1"]
 
 classifiers = [
     "Development Status :: 3 - Alpha",

@@ -1,20 +1,14 @@
-import { PlurContextEngine, requesterOf, type PlurContextEngineOptions } from './context-engine.js'
+import { PlurContextEngine, maybeFlushAfter, requesterOf, type PlurContextEngineOptions } from './context-engine.js'
+import { extractMessageText } from './assembler.js'
 import { ensureSystemPrompt, PLUR_SYSTEM_SECTION } from './system-prompt.js'
 import { join } from 'path'
-import { semanticSearchProblem, checkForUpdate, formatUpdateCheckFailure, CapabilityCanary, recordEvent, flushIfNeeded, registerFlushOnExit, shortPackIntegrity, renderMemoryBlock, serveMarkText, plurRoot } from '@plur-ai/core'
+import { semanticSearchProblem, checkForUpdate, formatUpdateCheckFailure, CapabilityCanary, recordEvent, registerFlushOnExit, shortPackIntegrity, renderMemoryBlock, serveMarkText, plurRoot } from '@plur-ai/core'
 import { CLAW_VERSION } from './version.js'
 
 // Telemetry is core's module, not a copy, so the heartbeat endpoint cannot
 // drift. `packageVersion` keeps the payload reporting the claw version rather
 // than core's.
 const TELEMETRY = { packageVersion: CLAW_VERSION }
-
-// When recordEvent rolls the day, ship yesterday's pending snapshot
-// immediately. Without this, a long-lived plugin process would only flush on
-// `beforeExit`, which can be days away.
-function maybeFlushAfter(rolledOver: boolean): void {
-  if (rolledOver) void flushIfNeeded(TELEMETRY).catch(() => {})
-}
 
 // Re-export everything consumers might need
 export { PlurContextEngine, type PlurContextEngineOptions }
@@ -130,9 +124,7 @@ const plugin = {
       const messages = event?.messages
       if (e.paused(ctx?.workspaceDir ?? workspacePath)) return
       if (Array.isArray(messages) && messages.length > 0) {
-        const last = messages[messages.length - 1]
-        const content = typeof last?.content === 'string' ? last.content :
-          Array.isArray(last?.content) ? last.content.filter((b: any) => b?.type === 'text').map((b: any) => b.text).join('\n') : ''
+        const content = extractMessageText(messages[messages.length - 1])
         if (content.length > 10) {
           const summary = content.replace(/<plur-memory>[\s\S]*?<\/plur-memory>/g, '').trim().slice(0, 200) || 'Turn completed'
           e.plur.capture(summary, { agent: 'openclaw', session_id: ctx?.sessionId })

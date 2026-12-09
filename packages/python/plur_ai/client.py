@@ -4,19 +4,19 @@ from __future__ import annotations
 import json
 from typing import Any, Iterable
 
-from .bridge import run_json
+from .bridge import PlurError, _hints, run_json
 
 
 class Plur:
     """A small, Pythonic interface to a local PLUR store.
 
-    Every call shells out to the `@plur-ai/cli` (see :mod:`plur_ai.bridge` for
+    Every call shells out to the ``@plur-ai/cli`` (see :mod:`plur_ai.bridge` for
     resolution). PLUR keeps memory as plain YAML on disk; search is local and
     zero-cost.
 
     Args:
         path: storage directory (sets ``PLUR_PATH``). Defaults to ``~/.plur``.
-        binary: explicit path to the `plur` executable. Otherwise resolved from
+        binary: explicit path to the ``plur`` executable. Otherwise resolved from
             ``PLUR_CLI``, ``PATH``, or an ``npx @plur-ai/cli`` fallback.
         timeout: default per-call timeout in seconds.
     """
@@ -64,53 +64,112 @@ class Plur:
         """
         on_stdin = statement.startswith("-")
         args = ["learn"] if on_stdin else ["learn", statement]
-        if type:
-            args += ["--type", type]
-        if scope:
-            args += ["--scope", scope]
-        if domain:
-            args += ["--domain", domain]
-        if source:
-            args += ["--source", source]
-        if rationale:
-            args += ["--rationale", rationale]
+        args += _opt("--type", type) + _opt("--scope", scope) + _opt("--domain", domain)
+        args += _opt("--source", source) + _opt("--rationale", rationale)
         if tags:
             args += ["--tags", ",".join(tags)]
-        if claim_class:
-            args += ["--claim-class", claim_class]
-        if readers:
-            args += ["--readers", readers]
+        args += _opt("--claim-class", claim_class) + _opt("--readers", readers)
         args += _hints(hints)
-        return self._run(args, input=statement if on_stdin else None) or {}
+        return _as_dict(self._run(args, input=statement if on_stdin else None))
 
-    def recall(self, query: str, *, limit: int | None = None, include_replaced: bool = False,
-               requester: str | None = None, roles: list[str] | None = None,
-               hints: dict[str, Any] | None = None) -> list[dict]:
+    def recall_raw(
+        self,
+        query: str,
+        *,
+        scope: str | None = None,
+        domain: str | None = None,
+        limit: int | None = None,
+        fast: bool = False,
+        include_replaced: bool = False,
+        requester: str | None = None,
+        roles: list[str] | None = None,
+        hints: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> dict:
+        """Search and return the full CLI payload (``results``, ``injection_id``, etc.)."""
+        args = [
+            "recall",
+            *(["--fast"] if fast else []),
+            *_opt("--scope", scope),
+            *_opt("--domain", domain),
+            *_opt("--limit", limit),
+            *_replaced(include_replaced),
+            *_asking(requester, roles),
+            *_hints(hints),
+            "--",
+            query,
+        ]
+        return _as_dict(self._run(args, timeout=timeout))
+
+    def recall(
+        self,
+        query: str,
+        *,
+        scope: str | None = None,
+        domain: str | None = None,
+        limit: int | None = None,
+        include_replaced: bool = False,
+        requester: str | None = None,
+        roles: list[str] | None = None,
+        hints: dict[str, Any] | None = None,
+    ) -> list[dict]:
         """Fast lexical-only search. Returns engrams most relevant first.
 
         Use :meth:`recall_hybrid` for better quality at the cost of a slightly
         longer first call while the embedder model loads. ``include_replaced`` also
         returns memories a correction replaced, marked as such.
         """
-        args = _with_query(["recall", "--fast", *_replaced(include_replaced), *_asking(requester, roles), *_hints(hints)], query, limit)
-        res = self._run(args) or {}
+        res = self.recall_raw(
+            query,
+            scope=scope,
+            domain=domain,
+            limit=limit,
+            fast=True,
+            include_replaced=include_replaced,
+            requester=requester,
+            roles=roles,
+            hints=hints,
+        )
         return res.get("results", [])
 
-    def recall_hybrid(self, query: str, *, limit: int | None = None, include_replaced: bool = False,
-               requester: str | None = None, roles: list[str] | None = None,
-               hints: dict[str, Any] | None = None) -> list[dict]:
-        """Hybrid search (BM25 + embeddings + RRF). Returns engrams most relevant first.
-
-        Requires ``@plur-ai/cli`` >= 0.10.0. The first call may be slower while the
-        BGE embedder model loads; subsequent calls are fast.
-        """
-        args = _with_query(["recall", *_replaced(include_replaced), *_asking(requester, roles), *_hints(hints)], query, limit)
-        res = self._run(args, timeout=max(self.timeout, 30)) or {}
+    def recall_hybrid(
+        self,
+        query: str,
+        *,
+        scope: str | None = None,
+        domain: str | None = None,
+        limit: int | None = None,
+        include_replaced: bool = False,
+        requester: str | None = None,
+        roles: list[str] | None = None,
+        hints: dict[str, Any] | None = None,
+    ) -> list[dict]:
+        """Hybrid search (BM25 + embeddings + RRF). Returns engrams most relevant first."""
+        res = self.recall_raw(
+            query,
+            scope=scope,
+            domain=domain,
+            limit=limit,
+            fast=False,
+            include_replaced=include_replaced,
+            requester=requester,
+            roles=roles,
+            hints=hints,
+            timeout=max(self.timeout, 30),
+        )
         return res.get("results", [])
 
-    def inject(self, task: str, *, budget: int | None = None,
-               requester: str | None = None, roles: list[str] | None = None,
-               hints: dict[str, Any] | None = None) -> dict:
+    def inject(
+        self,
+        task: str,
+        *,
+        scope: str | None = None,
+        budget: int | None = None,
+        with_default_protocol: bool = True,
+        requester: str | None = None,
+        roles: list[str] | None = None,
+        hints: dict[str, Any] | None = None,
+    ) -> dict:
         """Select engrams relevant to a task within a token budget.
 
         Returns a dict with ``directives``/``constraints``/``consider`` strings
@@ -118,18 +177,84 @@ class Plur:
         ``plur_inject`` tool returns. ``extensions`` holds what installed
         extensions returned; ``hints`` are values passed to them.
         """
-        # The task is data (audit 1228-c): one that begins with "-" could be
-        # read by the CLI as a flag (``--path=…`` would pick another store), so
-        # it travels after ``--``. Every other task keeps its argv shape.
-        flag_like = task.lstrip().startswith("-")
-        args = ["inject"] if flag_like else ["inject", task]
-        args += _asking(requester, roles)
-        if budget is not None:
-            args += ["--budget", str(budget)]
-        args += _hints(hints)
-        if flag_like:
-            args += ["--", task]
-        return self._run(args, timeout=min(self.timeout, 15)) or {}
+        args = [
+            "inject",
+            *([] if with_default_protocol else ["--no-with-default-protocol"]),
+            *_opt("--scope", scope),
+            *_opt("--budget", budget),
+            *_asking(requester, roles),
+            *_hints(hints),
+            "--",
+            task,
+        ]
+        return _as_dict(self._run(args, timeout=min(self.timeout, 15)))
+
+    def list(
+        self,
+        *,
+        scope: str | None = None,
+        domain: str | None = None,
+        type: str | None = None,
+        limit: int | None = None,
+        meta: bool = False,
+    ) -> list[dict]:
+        """Return active engrams matching optional filters. Not ranked or truncated."""
+        args = [
+            "list",
+            *_opt("--scope", scope),
+            *_opt("--domain", domain),
+            *_opt("--type", type),
+            *_opt("--limit", limit),
+            *(["--meta"] if meta else []),
+        ]
+        payload = self._run(args)
+        rows = payload.get("engrams") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            raise PlurError("plur list did not return a list of memories")
+        return rows
+
+    def forget(
+        self,
+        target: str,
+        *,
+        reason: str | None = None,
+        scope: str | None = None,
+        search: bool = False,
+    ) -> dict:
+        """Retire a memory by id (default) or search query."""
+        args = [
+            "forget",
+            *(["--search"] if search else []),
+            *_opt("--reason", reason),
+            *_opt("--scope", scope),
+            "--",
+            target,
+        ]
+        return _as_dict(self._run(args))
+
+    def feedback(
+        self,
+        engram_id: str | None = None,
+        signal: str | None = None,
+        *,
+        batch: list[tuple[str, str]] | None = None,
+        injection_id: str | None = None,
+        source: str | None = None,
+        hints: dict[str, Any] | None = None,
+    ) -> dict:
+        """Rate one memory, or a batch of ``(id, signal)`` pairs."""
+        if batch:
+            args = ["feedback", "--batch", json.dumps([{"id": eid, "signal": sig} for eid, sig in batch])]
+        elif engram_id and signal:
+            args = ["feedback", engram_id, signal]
+        else:
+            raise ValueError("feedback() requires engram_id and signal, or batch")
+        args += _opt("--injection-id", injection_id) + _opt("--source", source) + _hints(hints)
+        return _as_dict(self._run(args))
+
+    def stores_list(self) -> list[dict]:
+        """List configured knowledge stores."""
+        return _as_dict(self._run(["stores", "list"])).get("stores") or []
 
     @property
     def extensions(self) -> "Extensions":
@@ -138,7 +263,7 @@ class Plur:
 
     def status(self) -> dict:
         """System health — engram/episode/pack counts and storage path."""
-        return self._run(["status"]) or {}
+        return _as_dict(self._run(["status"]))
 
 
 class Extensions:
@@ -162,21 +287,12 @@ class Extensions:
                                  timeout=max(self._client.timeout, timeout)) or {}).get("answer")
 
 
-def _hints(hints: dict[str, Any] | None) -> list[str]:
-    """``--hint key=value`` per hint. The CLI reads a value as JSON when it can,
-    so text that looks like JSON ("3") is quoted to stay text."""
-    out: list[str] = []
-    for key, value in (hints or {}).items():
-        if not key or key.startswith("-") or "=" in key:
-            raise ValueError(f"not a usable hint name: {key!r}")
-        text = json.dumps(value)
-        if isinstance(value, str):
-            try:
-                json.loads(value)
-            except ValueError:
-                text = value
-        out += ["--hint", f"{key}={text}"]
-    return out
+def _opt(name: str, value: Any) -> list[str]:
+    return [] if value is None else [name, str(value)]
+
+
+def _as_dict(payload: Any) -> dict:
+    return payload if isinstance(payload, dict) else {}
 
 
 def _asking(requester: str | None, roles: list[str] | None) -> list[str]:
@@ -186,13 +302,3 @@ def _asking(requester: str | None, roles: list[str] | None) -> list[str]:
 
 def _replaced(include: bool) -> list[str]:
     return ["--include-replaced"] if include else []
-
-
-def _with_query(head: list[str], query: str, limit: int | None) -> list[str]:
-    """Recall argv. A query is data (formal R2 follow-up): one that begins with
-    ``-`` could be read as a flag, so it goes after ``--``, which ``plur recall``
-    honours. Every other query keeps its original position."""
-    tail = ["--limit", str(limit)] if limit is not None else []
-    if query.lstrip().startswith("-"):
-        return head + tail + ["--", query]
-    return head + [query] + tail

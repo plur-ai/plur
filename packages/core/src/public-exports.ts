@@ -245,7 +245,7 @@ export type { SyncRemoteType, SyncResult, SyncStatus } from './sync.js'
  */
 export { initActorKey, keyFingerprint, keysDirFor, keysRegistryPath, loadKeysRegistry, loadPrivateKeyBuffer, lookupPublicKey, privateKeyPath, registerPublicKey, safeFileName, signWithActorKey, verifySignature, type KeysRegistry, type PublicKeyEntry } from './actor-keys.js'
 export { lockFile, withLock } from './file-lock.js'
-export { atomicWrite } from './atomic-write.js'
+export { atomicWrite, CONFIG_FILE_MODE } from './atomic-write.js'
 export { withDeadline, DEADLINE_MISSED } from './deadline.js'
 // Extensions (experimental, apiVersion 1): the types an extension is written against.
 export type {

@@ -28,4 +28,4 @@ def test_inject_without_budget_leaves_it_to_config(monkeypatch):
     seen = _capture(monkeypatch)
     Plur(binary="plur").inject("how do we deploy")
     assert "--budget" not in seen["cmd"]
-    assert seen["cmd"] == ["plur", "inject", "how do we deploy", "--json"]
+    assert seen["cmd"] == ["plur", "inject", "--json", "--", "how do we deploy"]

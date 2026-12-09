@@ -49,12 +49,12 @@ def test_inject_flag_like_text_goes_after_separator():
     assert cmd.index(text) > cmd.index("--")
 
 
-def test_inject_ordinary_text_keeps_the_old_argv():
+def test_inject_ordinary_text_uses_separator():
     b = _bridge()
     with patch("plur_hermes.bridge._run_in_process_group", return_value=_ok({"count": 0})) as run:
         b.inject("how do we deploy", budget=500, fast=True)
-    assert run.call_args[0][0] == ["/usr/local/bin/plur", "inject", "--json", "how do we deploy",
-                                   "--budget", "500", "--fast"]
+    assert run.call_args[0][0] == ["/usr/local/bin/plur", "inject", "--json",
+                                   "--budget", "500", "--fast", "--", "how do we deploy"]
 
 
 def test_capture_flag_like_summary_goes_on_stdin():

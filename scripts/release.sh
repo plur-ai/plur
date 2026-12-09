@@ -652,17 +652,22 @@ echo "--- Step 1: Version bump ---"
 OLD_CORE=$(node -e "console.log(require('./packages/core/package.json').version)")
 echo "Current version: $OLD_CORE → $VERSION"
 
+# Rewrite the top-level `"version"` field of a JSON file in place (2-space indented).
+bump_json_version() {
+  node -e '
+    const fs = require("fs");
+    const [p, v] = process.argv.slice(1);
+    const data = JSON.parse(fs.readFileSync(p, "utf8"));
+    data.version = v;
+    fs.writeFileSync(p, JSON.stringify(data, null, 2) + "\n");
+  ' "$1" "$2"
+}
+
 # package.json files for core/mcp/cli/plur (claw is handled separately below).
 # Users install `plur`; scripts/assemble-packages.mjs builds it, and the two
 # packages that forward to it, from cli and mcp, and refuses versions that differ.
 for pkg in core mcp cli plur; do
-  node -e "
-    const fs = require('fs');
-    const path = './packages/$pkg/package.json';
-    const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
-    pkg.version = '$VERSION';
-    fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
-  "
+  bump_json_version "./packages/$pkg/package.json" "$VERSION"
   echo "  ✓ packages/$pkg/package.json"
 done
 
@@ -732,13 +737,7 @@ set_plugin_core_floor() {
 # Claw: at the release version unless --claw overrides it (always set above)
 if [ -n "$CLAW_VERSION" ]; then
   echo "  --- claw bumps ($CLAW_VERSION) ---"
-  node -e "
-    const fs = require('fs');
-    const path = './packages/claw/package.json';
-    const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
-    pkg.version = '$CLAW_VERSION';
-    fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
-  "
+  bump_json_version "./packages/claw/package.json" "$CLAW_VERSION"
   echo "  ✓ packages/claw/package.json"
 
   # index.ts and context-engine.ts import CLAW_VERSION from here;
@@ -746,13 +745,7 @@ if [ -n "$CLAW_VERSION" ]; then
   sed -i '' "s/export const CLAW_VERSION = '.*'/export const CLAW_VERSION = '$CLAW_VERSION'/" packages/claw/src/version.ts
   echo "  ✓ packages/claw/src/version.ts"
 
-  node -e "
-    const fs = require('fs');
-    const path = './packages/claw/openclaw.plugin.json';
-    const data = JSON.parse(fs.readFileSync(path, 'utf8'));
-    data.version = '$CLAW_VERSION';
-    fs.writeFileSync(path, JSON.stringify(data, null, 2) + '\n');
-  "
+  bump_json_version "./packages/claw/openclaw.plugin.json" "$CLAW_VERSION"
   echo "  ✓ packages/claw/openclaw.plugin.json"
 
   sed -i '' "s/toBe('[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*')/toBe('$CLAW_VERSION')/g" packages/claw/test/hello.test.ts
@@ -766,13 +759,7 @@ fi
 # dsh: at the release version unless --dsh overrides it (always set above).
 if [ -n "$DSH_VERSION" ]; then
   echo "  --- dsh bumps ($DSH_VERSION) ---"
-  node -e "
-    const fs = require('fs');
-    const path = './packages/dsh/package.json';
-    const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
-    pkg.version = '$DSH_VERSION';
-    fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
-  "
+  bump_json_version "./packages/dsh/package.json" "$DSH_VERSION"
   echo "  ✓ packages/dsh/package.json"
 
   sed -i '' "s/export const VERSION = '.*'/export const VERSION = '$DSH_VERSION'/" packages/dsh/src/index.ts
@@ -786,13 +773,7 @@ fi
 # opencode: at the release version unless --opencode overrides it (always set above).
 if [ -n "$OPENCODE_VERSION" ]; then
   echo "  --- opencode bumps ($OPENCODE_VERSION) ---"
-  node -e "
-    const fs = require('fs');
-    const path = './packages/opencode/package.json';
-    const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
-    pkg.version = '$OPENCODE_VERSION';
-    fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
-  "
+  bump_json_version "./packages/opencode/package.json" "$OPENCODE_VERSION"
   echo "  ✓ packages/opencode/package.json"
 
   # index.ts imports OPENCODE_PLUGIN_VERSION from here;
@@ -855,13 +836,7 @@ echo "  ✓ plugins/plur (Claude directory plugin version and npx pins)"
 
 # Claude Desktop extension: the bundle runs the server of this release, so its
 # manifest carries the same version (desktop-extension.test.ts guards it).
-node -e "
-  const fs = require('fs');
-  const path = './extensions/claude-desktop/manifest.json';
-  const m = JSON.parse(fs.readFileSync(path, 'utf8'));
-  m.version = '$VERSION';
-  fs.writeFileSync(path, JSON.stringify(m, null, 2) + '\n');
-"
+bump_json_version "./extensions/claude-desktop/manifest.json" "$VERSION"
 echo "  ✓ extensions/claude-desktop/manifest.json (Claude Desktop extension version)"
 
 # Hermes pyproject.toml
@@ -1462,6 +1437,32 @@ SMOKE_OK=true
 # should be resumed from the promote step. v0.17.2 printed the former for the
 # latter, which would have burned a version for no reason.
 SMOKE_ONLY_PROPAGATION=true
+# Retry a command up to 6 times ONLY on transient npm propagation lag (ETARGET).
+# Sets RETRY_OUT and RETRY_EXIT; clears SMOKE_ONLY_PROPAGATION on any real failure.
+# Returns 0 when exit=0 and (when $1 is non-empty) output contains $1.
+retry_npm_propagation() {
+  local expect_match="$1"
+  shift
+  RETRY_OUT=""
+  RETRY_EXIT=0
+  local attempt
+  for attempt in 1 2 3 4 5 6; do
+    RETRY_OUT=$("$@" 2>&1) && RETRY_EXIT=0 || RETRY_EXIT=$?
+    if [ "$RETRY_EXIT" -eq 0 ] && { [ -z "$expect_match" ] || echo "$RETRY_OUT" | grep -q "$expect_match"; }; then
+      return 0
+    fi
+    # Retry ONLY the transient propagation signature; any other failure is a real
+    # defect (crash, wrong version) — stop retrying and report it below.
+    if echo "$RETRY_OUT" | grep -qiE 'ETARGET|No matching version|notarget'; then
+      [ "$attempt" -lt 6 ] && { echo -n "(propagating, retry $attempt) "; sleep 20; }
+      continue
+    fi
+    SMOKE_ONLY_PROPAGATION=false
+    return 1
+  done
+  return 1
+}
+
 # CLI-shaped packages ship a `--version` bin (plur and cli → `plur`, mcp → `plur-mcp`).
 # All are promoted to @latest, so all are smoke-tested — #584: previously only
 # cli was checked, yet the audited fixes live in core (pulled in transitively).
@@ -1469,33 +1470,13 @@ for pkg_check in "plur:$VERSION" "cli:$VERSION" "mcp:$VERSION"; do
   pkg_name="${pkg_check%%:*}"
   pkg_ver="${pkg_check##*:}"
   echo -n "  npx -y @plur-ai/$pkg_name@$pkg_ver --version → "
-  # Guard the command substitution under `set -euo pipefail` (bf00781), AND retry
-  # on transient npm-propagation lag: a package published to @next seconds ago may
-  # not be visible to npx yet (ETARGET "no matching version"), which is NOT a real
-  # failure. Retrying only that signature — and failing fast on anything else —
-  # stops a propagation race from aborting the whole release (0.14.0 hit exactly
-  # this and needed a manual promote/PyPI/GH/site/tweet recovery).
-  smoke_ok_pkg=false
-  for attempt in 1 2 3 4 5 6; do
-    smoke_out=$(npx -y "@plur-ai/$pkg_name@$pkg_ver" --version 2>&1) && smoke_exit=0 || smoke_exit=$?
-    if [ "$smoke_exit" -eq 0 ] && echo "$smoke_out" | grep -q "$pkg_ver"; then
-      smoke_ok_pkg=true
-      break
-    fi
-    # Retry ONLY the transient propagation signature; any other failure is a real
-    # defect (crash, wrong version) — stop retrying and report it below.
-    if echo "$smoke_out" | grep -qiE 'ETARGET|No matching version|notarget'; then
-      [ "$attempt" -lt 6 ] && { echo -n "(propagating, retry $attempt) "; sleep 20; }
-      continue
-    fi
-    SMOKE_ONLY_PROPAGATION=false
-    break
-  done
-  if [ "$smoke_ok_pkg" = true ]; then
-    echo "✓ ($smoke_out)"
+  # Guard under `set -euo pipefail` (bf00781), AND retry on transient npm
+  # propagation lag (ETARGET); fail fast on real defects.
+  if retry_npm_propagation "$pkg_ver" npx -y "@plur-ai/$pkg_name@$pkg_ver" --version; then
+    echo "✓ ($RETRY_OUT)"
   else
     echo "✗"
-    echo "      Expected exit 0 + version $pkg_ver in output after retries (exit=$smoke_exit): $smoke_out"
+    echo "      Expected exit 0 + version $pkg_ver in output after retries (exit=$RETRY_EXIT): $RETRY_OUT"
     SMOKE_OK=false
   fi
 done
@@ -1504,7 +1485,6 @@ done
 # cli@0.9.2 ("Dynamic require of \"os\" is not supported", #64) and confirms the
 # Plur class is actually exported at the promoted version, before @latest moves.
 echo -n "  @plur-ai/core@$VERSION install + import → "
-core_exit=0
 # Whether the INSTALL itself ever resolved, tracked separately because
 # `core_exit` is reused by the import check below and so cannot answer that
 # question afterwards. It is the whole distinction the classifier rests on:
@@ -1513,19 +1493,10 @@ core_exit=0
 core_installed=false
 # Same propagation-retry as the --version checks above: the install can ETARGET
 # while @next is still propagating.
-for attempt in 1 2 3 4 5 6; do
-  core_install_out=$(npm install --no-save --no-audit --no-fund "@plur-ai/core@$VERSION" 2>&1) && core_exit=0 || core_exit=$?
-  if [ "$core_exit" -eq 0 ]; then
-    core_installed=true
-    break
-  fi
-  if echo "$core_install_out" | grep -qiE 'ETARGET|No matching version|notarget'; then
-    [ "$attempt" -lt 6 ] && { echo -n "(propagating, retry $attempt) "; sleep 20; }
-    continue
-  fi
-  SMOKE_ONLY_PROPAGATION=false
-  break
-done
+if retry_npm_propagation "" npm install --no-save --no-audit --no-fund "@plur-ai/core@$VERSION"; then
+  core_installed=true
+fi
+core_exit=$RETRY_EXIT
 if [ "$core_exit" -eq 0 ]; then
   core_out=$(node --input-type=module -e "import('@plur-ai/core').then(m => process.exit(typeof m.Plur === 'function' ? 0 : 3)).catch(e => { console.error(e && e.message); process.exit(4) })" 2>&1) && core_exit=0 || core_exit=$?
 fi

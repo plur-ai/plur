@@ -12,6 +12,7 @@ import type { MemoryFor } from './client.js'
 import type { Config } from './config.js'
 import type { Counters } from './counters.js'
 import { contain, writable, type WriteQueue } from './guard.js'
+import { textOf } from './session-log.js'
 
 /**
  * High-precision correction and rule patterns: they fire unattended and write
@@ -84,11 +85,6 @@ export interface LearnDeps {
   memoryFor: MemoryFor
 }
 
-interface TextBlock {
-  readonly type?: string
-  readonly text?: string
-}
-
 /**
  * Subscribe correction detection to the durable event feed.
  *
@@ -114,12 +110,7 @@ export function registerLearning(ctx: Context, deps: LearnDeps): void {
     if (data?.source?.kind !== 'user') return
     if (!Array.isArray(data.content)) return
 
-    const text = (data.content as readonly TextBlock[])
-      .filter(block => block?.type === 'text' && typeof block.text === 'string')
-      .map(block => block.text)
-      .join('\n')
-
-    const candidate = detectLearning(text)
+    const candidate = detectLearning(textOf(data))
     if (!candidate) return
 
     // The write holds the queue slot until it settles (or the queue's hard

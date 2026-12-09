@@ -1,8 +1,7 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, dirname } from 'node:path'
-import { randomUUID } from 'node:crypto'
-import { olderOrEqual, plurNpxPin, resolveTelemetry, semanticSearchProblem, plurRoot } from '@plur-ai/core'
+import { join } from 'node:path'
+import { atomicWrite, CONFIG_FILE_MODE, olderOrEqual, plurNpxPin, resolveTelemetry, semanticSearchProblem, plurRoot } from '@plur-ai/core'
 import { CLAW_VERSION } from './version.js'
 
 type OpenclawConfig = {
@@ -37,10 +36,6 @@ function resolveOpenclawHome(): string {
 
 function resolveConfigPath(): string {
   return join(resolveOpenclawHome(), 'openclaw.json')
-}
-
-function resolveExtensionPath(): string {
-  return join(resolveOpenclawHome(), 'extensions', PLUGIN_ID)
 }
 
 function canonicalBlock(): string {
@@ -105,97 +100,138 @@ export function configShapeProblem(cfg: OpenclawConfig): string | null {
   return null
 }
 
-function mergeEnable(cfg: OpenclawConfig, openclawHome?: string): MergeResult {
-  const plugins = (cfg.plugins && typeof cfg.plugins === 'object' && !Array.isArray(cfg.plugins)
-    ? cfg.plugins
-    : {}) as NonNullable<OpenclawConfig['plugins']>
-  const entries =
-    plugins.entries && typeof plugins.entries === 'object' && !Array.isArray(plugins.entries)
-      ? { ...plugins.entries }
-      : {}
+type ClawSections = {
+  plugins: NonNullable<OpenclawConfig['plugins']>
+  entries: NonNullable<NonNullable<OpenclawConfig['plugins']>['entries']>
+  slots: Record<string, unknown>
+}
+
+function readSections(cfg: OpenclawConfig, cloneEntries = false): ClawSections {
+  const plugins = (isPlainObject(cfg.plugins) ? cfg.plugins : {}) as NonNullable<OpenclawConfig['plugins']>
+  const rawEntries = isPlainObject(plugins.entries) ? plugins.entries! : {}
+  const entries = cloneEntries ? { ...rawEntries } : rawEntries
+  const rawSlots = (plugins as any).slots
+  const slots = isPlainObject(rawSlots) ? (rawSlots as Record<string, unknown>) : {}
+  return { plugins, entries, slots }
+}
+
+type ApplyClawOptions = {
+  touchMcp: boolean
+  touchAllow: boolean
+  /** Seed default `config` on an existing entry that lacks one (setup does; repair preserves). */
+  seedConfigOnExisting?: boolean
+  /** When false, only mutate `plugins.entries[PLUGIN_ID]` if it already exists or `enableEntry` is true. */
+  enableEntry?: boolean
+  /** When false, leave `plugins.slots.memory` untouched. */
+  setSlot?: boolean
+}
+
+function applyClawConfig(cfg: OpenclawConfig, opts: ApplyClawOptions): MergeResult {
+  const { plugins, entries, slots } = readSections(cfg, true)
+  const seedConfigOnExisting = opts.seedConfigOnExisting ?? true
+  const enableEntry = opts.enableEntry ?? true
+  const setSlot = opts.setSlot ?? true
 
   // Foreign plugin entries are deliberately NOT pruned, even when their
   // extensions/<id> directory is absent: that directory is transiently absent
   // during any install or upgrade, and the entry may hold the plugin's API keys.
   // The config is the user's source of truth, not a mirror of the extensions dir.
   // setup only ever adds/updates its own (plur-claw) entry.
-
   const existing = entries[PLUGIN_ID]
   const enableAlready = !!(existing && existing.enabled === true)
-  // allowConversationAccess is required for the agent_end
-  // hook — without it OpenClaw silently blocks the learning hook and PLUR can
-  // inject but never learn. But only SEED it when the user hasn't expressed a
-  // value. Spreading `allowConversationAccess: true` after the user's hooks would
-  // override an explicit `false`, re-granting a privacy permission the user
-  // revoked. Preserve an explicit true OR false; add true only when absent.
-  const existingHooks = ((existing as any)?.hooks ?? {}) as Record<string, unknown>
-  const hooksChanged = existingHooks.allowConversationAccess === undefined
-  const nextHooks = hooksChanged
-    ? { ...existingHooks, allowConversationAccess: true }
-    : { ...existingHooks }
-  const nextEntry = {
-    ...(existing ?? {}),
-    enabled: true,
-    config: (existing as any)?.config ?? { auto_learn: true, auto_capture: true },
-    hooks: nextHooks,
+  let enableChanged = false
+  let hooksChanged = false
+
+  if (existing || enableEntry) {
+    // allowConversationAccess is required for the agent_end
+    // hook — without it OpenClaw silently blocks the learning hook and PLUR can
+    // inject but never learn. But only SEED it when the user hasn't expressed a
+    // value. Spreading `allowConversationAccess: true` after the user's hooks would
+    // override an explicit `false`, re-granting a privacy permission the user
+    // revoked. Preserve an explicit true OR false; add true only when absent.
+    const existingHooks = ((existing as any)?.hooks ?? {}) as Record<string, unknown>
+    hooksChanged = existingHooks.allowConversationAccess === undefined
+    const nextHooks = hooksChanged
+      ? { ...existingHooks, allowConversationAccess: true }
+      : { ...existingHooks }
+    enableChanged = enableEntry && (!existing || existing.enabled !== true)
+    if (!existing) {
+      entries[PLUGIN_ID] = {
+        enabled: true,
+        config: { auto_learn: true, auto_capture: true },
+        hooks: nextHooks,
+      }
+    } else if (enableChanged || hooksChanged || (seedConfigOnExisting && (existing as any).config === undefined)) {
+      const nextEntry: NonNullable<typeof existing> = {
+        ...existing,
+        ...(enableEntry ? { enabled: true } : {}),
+        hooks: nextHooks,
+      }
+      if (seedConfigOnExisting && nextEntry.config === undefined) {
+        nextEntry.config = { auto_learn: true, auto_capture: true }
+      }
+      entries[PLUGIN_ID] = nextEntry
+    }
+    plugins.entries = entries
   }
-  const enableChanged = !existing || existing.enabled !== true
-  entries[PLUGIN_ID] = nextEntry
-  plugins.entries = entries
 
   // Set memory slot — only when NOBODY holds it. This runs unattended from
   // postinstall, and repair (and doctor) treat a foreign holder as a human's
   // call: it is left in place and reported.
-  const slots = (plugins as any).slots && typeof (plugins as any).slots === 'object'
-    ? (plugins as any).slots : {}
   const slotAlready = slots.memory === PLUGIN_ID
   const slotForeign = !slotAlready && slots.memory ? String(slots.memory) : undefined
-  const slotChanged = !slotAlready && !slotForeign
+  const slotChanged = setSlot && !slotAlready && !slotForeign
   if (slotChanged) {
     slots.memory = PLUGIN_ID
+    ;(plugins as any).slots = slots
+  } else if (opts.touchAllow || opts.touchMcp) {
+    ;(plugins as any).slots = slots
   }
-  ;(plugins as any).slots = slots
 
-  // In OpenClaw an ABSENT plugins.allow means "allow ALL
-  // plugins". Seeding it with a one-element ['plur-claw'] list would silently
-  // GATE OFF every other plugin the user has installed. So when allow is absent
-  // (or null), leave it absent — do not create it.
-  //
-  // When plugins.allow is an empty array [], the user explicitly cleared it —
-  // honour that untouched (doctor surfaces a warning separately).
-  //
-  // When plugins.allow is a non-empty array, the user is explicitly gating; append
-  // plur-claw if missing so it isn't excluded.
-  const allowCurrent = (plugins as any).allow
   let allowChanged = false
-  if (Array.isArray(allowCurrent) && allowCurrent.length > 0 && !allowCurrent.includes(PLUGIN_ID)) {
-    ;(plugins as any).allow = [...allowCurrent, PLUGIN_ID]
-    allowChanged = true
+  if (opts.touchAllow) {
+    // In OpenClaw an ABSENT plugins.allow means "allow ALL
+    // plugins". Seeding it with a one-element ['plur-claw'] list would silently
+    // GATE OFF every other plugin the user has installed. So when allow is absent
+    // (or null), leave it absent — do not create it.
+    //
+    // When plugins.allow is an empty array [], the user explicitly cleared it —
+    // honour that untouched (doctor surfaces a warning separately).
+    //
+    // When plugins.allow is a non-empty array, the user is explicitly gating; append
+    // plur-claw if missing so it isn't excluded.
+    const allowCurrent = (plugins as any).allow
+    if (Array.isArray(allowCurrent) && allowCurrent.length > 0 && !allowCurrent.includes(PLUGIN_ID)) {
+      ;(plugins as any).allow = [...allowCurrent, PLUGIN_ID]
+      allowChanged = true
+    }
   }
 
   cfg.plugins = plugins
 
-  // Configure MCP server for agent-callable tools
-  const mcp = (cfg as any).mcp && typeof (cfg as any).mcp === 'object' ? (cfg as any).mcp : {}
-  const servers = mcp.servers && typeof mcp.servers === 'object' ? mcp.servers : {}
   let mcpChanged = false
-  if (!servers.plur) {
-    const plurPath = plurRoot()
-    servers.plur = { ...mcpLaunch(), env: { PLUR_PATH: plurPath } }
-    mcpChanged = true
-  } else {
-    // An npx entry an earlier setup wrote, unpinned or pinned to an older
-    // version, moves with this plugin. A newer pin or a custom entry stays.
-    const pin = plurNpxPin(servers.plur)
-    const launch = mcpLaunch()
-    if (pin !== null && (pin === 'latest' || olderOrEqual(pin, CLAW_VERSION)) &&
-        (launch.command !== servers.plur.command || JSON.stringify(launch.args) !== JSON.stringify(servers.plur.args))) {
-      servers.plur = { ...servers.plur, ...launch }
+  if (opts.touchMcp) {
+    // Configure MCP server for agent-callable tools
+    const mcp = isPlainObject((cfg as any).mcp) ? (cfg as any).mcp : {}
+    const servers = isPlainObject(mcp.servers) ? mcp.servers : {}
+    if (!servers.plur) {
+      const plurPath = plurRoot()
+      servers.plur = { ...mcpLaunch(), env: { PLUR_PATH: plurPath } }
       mcpChanged = true
+    } else {
+      // An npx entry an earlier setup wrote, unpinned or pinned to an older
+      // version, moves with this plugin. A newer pin or a custom entry stays.
+      const pin = plurNpxPin(servers.plur)
+      const launch = mcpLaunch()
+      if (pin !== null && (pin === 'latest' || olderOrEqual(pin, CLAW_VERSION)) &&
+          (launch.command !== servers.plur.command || JSON.stringify(launch.args) !== JSON.stringify(servers.plur.args))) {
+        servers.plur = { ...servers.plur, ...launch }
+        mcpChanged = true
+      }
     }
+    mcp.servers = servers
+    ;(cfg as any).mcp = mcp
   }
-  mcp.servers = servers
-  ;(cfg as any).mcp = mcp
 
   return {
     cfg,
@@ -208,6 +244,10 @@ function mergeEnable(cfg: OpenclawConfig, openclawHome?: string): MergeResult {
   }
 }
 
+function mergeEnable(cfg: OpenclawConfig): MergeResult {
+  return applyClawConfig(cfg, { touchMcp: true, touchAllow: true })
+}
+
 function foreignSlotStep(holder: string): { step: SetupStep; status: SetupStatus; detail: string } {
   return {
     step: 'slot_selected',
@@ -217,16 +257,14 @@ function foreignSlotStep(holder: string): { step: SetupStep; status: SetupStatus
   }
 }
 
+/**
+ * Atomic write through core's temp-file + fsync + rename primitive, owner-only
+ * (0o600 for new files; openclaw.json holds OpenClaw's own keys). A crash
+ * mid-write can never leave the user's openclaw.json truncated or corrupt.
+ */
 function writeConfig(path: string, cfg: OpenclawConfig): { ok: true } | { ok: false; reason: string } {
   try {
-    mkdirSync(dirname(path), { recursive: true })
-    // Atomic write: serialize to a unique temp file then rename over the target.
-    // A crash mid-write can never leave the user's openclaw.json truncated or
-    // corrupt (mirrors atomicWriteJson in telemetry-counters.ts).
-    const tmp = `${path}.tmp.${process.pid}.${randomUUID()}`
-    // Owner-only: this file holds OpenClaw's own keys, and the rename gives it the temp file's mode.
-    writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
-    renameSync(tmp, path)
+    atomicWrite(path, JSON.stringify(cfg, null, 2) + '\n', { mode: CONFIG_FILE_MODE })
     return { ok: true }
   } catch (err) {
     return { ok: false, reason: (err as Error).message }
@@ -289,13 +327,7 @@ function orphanedEntriesStep(
   configPath: string,
   openclawHome?: string,
 ): { step: SetupStep; status: SetupStatus; detail?: string } {
-  const plugins = (cfg.plugins && typeof cfg.plugins === 'object' && !Array.isArray(cfg.plugins)
-    ? cfg.plugins
-    : {}) as NonNullable<OpenclawConfig['plugins']>
-  const entries =
-    plugins.entries && typeof plugins.entries === 'object' && !Array.isArray(plugins.entries)
-      ? plugins.entries
-      : {}
+  const { entries } = readSections(cfg)
 
   const home = openclawHome ?? resolveOpenclawHome()
   const extensionsDir = join(home, 'extensions')
@@ -371,7 +403,7 @@ export function runSetup(opts: { configPath?: string; openclawHome?: string } = 
     return report
   }
 
-  const merged = mergeEnable(readRes.data, opts.openclawHome)
+  const merged = mergeEnable(readRes.data)
   if (!merged.anyChanged) {
     report.steps.push({
       step: 'plugin_enabled',
@@ -474,13 +506,7 @@ export function runDoctor(
   }
 
   const cfg = readRes.data
-  const plugins = (cfg.plugins && typeof cfg.plugins === 'object' && !Array.isArray(cfg.plugins)
-    ? cfg.plugins
-    : {}) as NonNullable<OpenclawConfig['plugins']>
-  const entries =
-    plugins.entries && typeof plugins.entries === 'object' && !Array.isArray(plugins.entries)
-      ? plugins.entries
-      : {}
+  const { plugins, entries, slots } = readSections(cfg)
   const entry = entries[PLUGIN_ID]
   if (!entry) {
     report.steps.push({
@@ -498,8 +524,6 @@ export function runDoctor(
     report.steps.push({ step: 'plugin_enabled', status: 'ok' })
   }
 
-  const slots =
-    (plugins as any).slots && typeof (plugins as any).slots === 'object' ? (plugins as any).slots : {}
   if (slots.memory === PLUGIN_ID) {
     report.steps.push({ step: 'slot_selected', status: 'ok', detail: `memory → ${PLUGIN_ID}` })
   } else if (!slots.memory) {
@@ -598,59 +622,16 @@ export function runRepair(opts: { configPath?: string; openclawHome?: string } =
   // Never discard a value it cannot read as an object.
   if (configShapeProblem(cfg)) return pre
 
-  const plugins = (cfg.plugins && typeof cfg.plugins === 'object' && !Array.isArray(cfg.plugins)
-    ? cfg.plugins
-    : {}) as NonNullable<OpenclawConfig['plugins']>
-  const entries =
-    plugins.entries && typeof plugins.entries === 'object' && !Array.isArray(plugins.entries)
-      ? plugins.entries
-      : {}
-  let changed = false
+  const repaired = applyClawConfig(cfg, {
+    touchMcp: false,
+    touchAllow: false,
+    seedConfigOnExisting: false,
+    enableEntry: enableFailed,
+    setSlot: slotFailed,
+  })
 
-  if (enableFailed) {
-    const existing = entries[PLUGIN_ID]
-    if (!existing) {
-      entries[PLUGIN_ID] = {
-        enabled: true,
-        config: { auto_learn: true, auto_capture: true },
-        hooks: { allowConversationAccess: true },
-      }
-      changed = true
-    } else if (existing.enabled !== true) {
-      const existingHooks = ((existing as any)?.hooks ?? {}) as Record<string, unknown>
-      const hooks =
-        existingHooks.allowConversationAccess === undefined
-          ? { ...existingHooks, allowConversationAccess: true }
-          : { ...existingHooks }
-      entries[PLUGIN_ID] = { ...existing, enabled: true, hooks }
-      changed = true
-    }
-    plugins.entries = entries
-  }
-
-  // Ensure hooks.allowConversationAccess is set even if plugin was already
-  // enabled — but only when it is ABSENT. An explicit `false` is preserved;
-  // repair must never re-grant a permission the user revoked.
-  const currentEntry = entries[PLUGIN_ID]
-  if (currentEntry && (currentEntry as any)?.hooks?.allowConversationAccess === undefined) {
-    ;(currentEntry as any).hooks = { ...((currentEntry as any)?.hooks ?? {}), allowConversationAccess: true }
-    changed = true
-  }
-
-  const slots =
-    (plugins as any).slots && typeof (plugins as any).slots === 'object'
-      ? (plugins as any).slots
-      : {}
-  if (slotFailed && !slots.memory) {
-    slots.memory = PLUGIN_ID
-    ;(plugins as any).slots = slots
-    changed = true
-  }
-
-  cfg.plugins = plugins
-
-  if (changed) {
-    const w = writeConfig(path, cfg)
+  if (repaired.anyChanged) {
+    const w = writeConfig(path, repaired.cfg)
     if (!w.ok) return pre
   }
 

@@ -1,5 +1,5 @@
 import { dirname } from 'node:path'
-import { projectRemoteRefusalNotice as coreRefusalNotice, trustCommand as coreTrustCommand, formatServerSessionLine, type FolderPolicy, type ProjectConfig } from '@plur-ai/core'
+import { trustCommand as coreTrustCommand, formatServerSessionLine, type FolderPolicy, type ProjectConfig } from '@plur-ai/core'
 
 /**
  * Which path this session's memory is scoped by.
@@ -44,11 +44,6 @@ export interface TrustCheck {
 export function trustCommand(dir: string, storageRoot?: string, platform: NodeJS.Platform = process.platform): string {
   return coreTrustCommand(dir, storageRoot, platform)
     ?? '`plur trust` for that directory, from a terminal (its path cannot be printed as a safe command)'
-}
-
-/** Core's remote-refusal line: the folder as escaped data, closing with the trust command for this store. */
-export function projectRemoteRefusalNotice(refusedFrom: string, storageRoot?: string): string {
-  return coreRefusalNotice(refusedFrom, storageRoot)
 }
 
 /** The only fields this plugin ever adopts from a `.plur.yaml`. */

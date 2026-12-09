@@ -1,8 +1,9 @@
-"""Thin bridge to the PLUR CLI binary.
+"""Thin stdlib bridge to the PLUR CLI binary.
 
-Resolves the `plur` command, runs a subcommand with ``--json``, and parses the
-result. Cross-runtime JSON-over-subprocess is the standard Datacore pattern
-(the same one ``plur-hermes`` uses); this is a slimmer, framework-agnostic copy.
+Resolves the ``plur`` command, runs a subcommand with ``--json``, and parses the
+result. Shared by ``plur-ai``, ``plur-hermes``, and ``plur-langchain`` so
+process-group teardown, folder-off handling, hint encoding, and exit-code-2
+semantics live in one place.
 
 Resolution order:
   1. an explicit ``binary`` passed to :class:`plur_ai.Plur`
@@ -21,19 +22,9 @@ import signal
 import subprocess
 from typing import Any, Sequence
 
-# @plur-ai/cli pin for the npx fallback. Keep >= the published CLI that carries
-# the current scope-routing / leak-guard fixes.
-#
-# release.sh bumps this to the release version alongside the hermes pin, and
-# packages/hermes/scripts/check_version_sync.py enforces pin >= published
-# @plur-ai/cli. A stale pin silently runs a pre-release CLI on the npx-fallback
-# write path, bypassing that release's scope-routing / leak-guard fixes.
-#
-# TODO(release): the first @plur-ai/cli after 0.20.1 is the first that honours
-# `--`. Until this pin reaches it, the npx fallback reads `--` as the query, so
-# the client uses `--` ONLY for text that begins with "-" (every other query or
-# task keeps its old argv) and sends such a statement to `learn` on stdin. The
-# bump is release.sh's job (RELEASING.md), not a hand edit.
+# @plur-ai/cli pin for the npx fallback. release.sh bumps this alongside the
+# hermes pin, and packages/hermes/scripts/check_version_sync.py enforces
+# pin >= published @plur-ai/cli.
 _NPX_CLI_VERSION = "0.24.1"
 _DEFAULT_TIMEOUT = 30
 
@@ -61,13 +52,57 @@ class PlurMemoryOffError(PlurError):
         self.code = code
 
 
-def _memory_off(stdout: str) -> "PlurMemoryOffError | None":
+def _hints(hints: dict[str, Any] | None) -> list[str]:
+    """``--hint key=value`` per hint. The CLI reads a value as JSON when it can,
+    so text that looks like JSON ("3") is quoted to stay text."""
+    out: list[str] = []
+    for key, value in (hints or {}).items():
+        if not key or key.startswith("-") or "=" in key:
+            raise ValueError(f"not a usable hint name: {key!r}")
+        text = json.dumps(value)
+        if isinstance(value, str):
+            try:
+                json.loads(value)
+            except ValueError:
+                text = value
+        out += ["--hint", f"{key}={text}"]
+    return out
+
+
+def _flag_value(name: str, value: str, *, error_cls: type[Exception] = PlurError) -> str:
+    """Refuse a flag value the CLI would parse as a flag (e.g. ``--path=/x``)."""
+    if value.lstrip().startswith("-"):
+        raise error_cls(f"{name} may not begin with '-': {value!r}")
+    return value
+
+
+def _parse_json_tail(out: str) -> Any:
+    """Return the last JSON object/array line in ``out``, or ``None`` if none.
+
+    The CLI may emit log lines before the JSON payload; take the last JSON line.
+    """
+    # Not splitlines(): a memory may contain U+2028 and the like, unescaped.
+    for line in reversed(out.split("\n")):
+        line = line.strip()
+        if line.startswith(("{", "[")):
+            try:
+                return json.loads(line)
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
+def _memory_off(
+    stdout: str | None,
+    *,
+    error_cls: type[PlurMemoryOffError] = PlurMemoryOffError,
+) -> "PlurMemoryOffError | None":
     """The CLI's folder refusal (``{"success": false, "code": "folder-…"}``), or None."""
-    payload = _parse_json_tail(stdout)
+    payload = _parse_json_tail(stdout or "")
     code = payload.get("code") if isinstance(payload, dict) else None
     if not isinstance(code, str) or not code.startswith("folder-"):
         return None
-    return PlurMemoryOffError(f"PLUR memory is off here: {payload.get('error') or code}", code)
+    return error_cls(f"PLUR memory is off here: {payload.get('error') or code}", code)
 
 
 def _resolve_base_command(explicit_bin: str | None = None) -> list[str]:
@@ -88,23 +123,7 @@ def _resolve_base_command(explicit_bin: str | None = None) -> list[str]:
     )
 
 
-def _parse_json_tail(out: str) -> Any:
-    """Return the last JSON object/array line in ``out``, or ``None`` if none.
-
-    The CLI may emit log lines before the JSON payload; take the last JSON line.
-    """
-    # Not splitlines(): a memory may contain U+2028 and the like, unescaped.
-    for line in reversed(out.split("\n")):
-        line = line.strip()
-        if line.startswith(("{", "[")):
-            try:
-                return json.loads(line)
-            except json.JSONDecodeError:
-                continue
-    return None
-
-
-def _kill_process_group(proc: "subprocess.Popen[str]") -> None:
+def _kill_process_group(proc: "subprocess.Popen[str]", *, grace: float = 0.5) -> None:
     """SIGTERM (then SIGKILL) the child's *entire* process group.
 
     The child is started with ``start_new_session=True`` so it leads its own
@@ -119,25 +138,27 @@ def _kill_process_group(proc: "subprocess.Popen[str]") -> None:
         return
     try:
         pgid = os.getpgid(proc.pid)
-    except ProcessLookupError:
+    except (ProcessLookupError, OSError):
         return
-    try:
-        os.killpg(pgid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    try:
-        proc.wait(timeout=0.5)  # brief grace for SIGTERM before escalating
-        return
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pgid, sig)
+        except (ProcessLookupError, OSError):
+            return
+        if sig == signal.SIGTERM:
+            try:
+                proc.wait(timeout=grace)  # brief grace for SIGTERM before escalating
+                return
+            except subprocess.TimeoutExpired:
+                continue
 
 
 def _run_in_process_group(
-    cmd: list[str], *, env: dict[str, str], timeout: float, input: str | None = None
+    cmd: list[str],
+    timeout: float = _DEFAULT_TIMEOUT,
+    *,
+    env: dict[str, str] | None = None,
+    input: str | None = None,
 ) -> "subprocess.CompletedProcess[str]":
     """``subprocess.run``-equivalent with process-group teardown on timeout.
 
@@ -182,22 +203,16 @@ def run_json(
     timeout: float = _DEFAULT_TIMEOUT,
     input: str | None = None,
 ) -> Any:
-    """Run ``plur <args> --json`` and return the parsed JSON (dict/list/None).
+    """Run ``plur <subcommand> --json <rest>`` and return the parsed JSON (dict/list/None).
 
     ``input`` is sent on the CLI's stdin. ``plur learn`` reads its statement
     from stdin when argv carries none, which is how a statement starting with
     ``-`` reaches it verbatim instead of being parsed as a flag.
     """
     args = list(args)
-    # `--json` must precede a `--` separator (everything after it is
-    # positional). Inserting it before the FIRST "--" split a flag from a value
-    # that happened to be "--" (audit 1228-c), so with a separator present it
-    # goes straight after the command; without one it stays last, the argv
-    # every CLI version has always accepted.
-    if "--" in args and args:
-        args = args[:1] + ["--json"] + args[1:]
-    else:
-        args = args + ["--json"]
+    # Place `--json` immediately after the subcommand so it always precedes any
+    # `--` separator and never splits a flag from a value that happens to be `--`.
+    args = (args[:1] + ["--json"] + args[1:]) if args else ["--json"]
     cmd = _resolve_base_command(binary) + args
     env = dict(os.environ)
     if path:
@@ -213,9 +228,8 @@ def run_json(
 
     # Exit 2 is the CLI's "empty result set" signal — a recall/search with no
     # matches emits {"results": [], "count": 0} and exits 2 (recall.ts). That is
-    # a normal no-match, NOT an error; the plur-hermes bridge treats it the same
-    # way (plur_hermes/bridge.py). Return the empty payload so recall() yields []
-    # instead of raising. Any OTHER nonzero code is a real failure. (#495)
+    # a normal no-match, NOT an error. Return the empty payload so recall()
+    # yields [] instead of raising. Any OTHER nonzero code is a real failure. (#495)
     if proc.returncode == 2:
         parsed = _parse_json_tail(proc.stdout.strip())
         return parsed if parsed is not None else {"results": [], "count": 0}

@@ -31,7 +31,7 @@ import { firstTurnMode } from './first-turn.js'
 import { recallQueryFrom, type LogEvent } from './session-log.js'
 import { trustedWorkspaceScope, trustRemedy, type TrustSupport } from './workspace-scope.js'
 import { registerSkills } from './skills.js'
-import { createEngine, FALLBACK_INJECTION_BUDGET } from './engine.js'
+import { createEngine, FALLBACK_INJECTION_BUDGET, type Engine } from './engine.js'
 import { createViewer } from './viewer.js'
 import { registerTools } from './tools.js'
 
@@ -150,6 +150,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
   // is a TEST seam only. In production the engine must be constructed here, or
   // every surface would register and then silently recall nothing.
   const plur = injected ?? createEngine(config, undefined, msg => hostWarn(ctx, msg))
+  const engine = plur as PlurClient & Partial<Engine>
   const firstTurn = () => firstTurnMode(config.injectionFirstTurn, {
     headless: optionalService(ctx, 'headlessStartup') !== undefined,
     stdinIsTTY: process.stdin?.isTTY === true,
@@ -162,27 +163,19 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
   // each workspace's own .plur.yaml. A workspace scope is adopted only from a
   // `plur trust`ed directory, and `scope: global` never (see workspace-scope.ts).
   const trusts = async (dir: string): Promise<boolean> => {
-    const p = plur as PlurClient & { trusts?: (d: string) => Promise<boolean> }
-    if (typeof p.trusts === 'function') return p.trusts(dir)
-    return p.isDirectoryTrusted?.(dir) === true
+    if (typeof engine.trusts === 'function') return engine.trusts(dir)
+    return engine.isDirectoryTrusted?.(dir) === true
   }
   const scopes = createScopeResolver(config, trustedWorkspaceScope(trusts, msg => console.warn(msg), async (dir) => {
-    const p = plur as PlurClient & { trustSupport?: () => Promise<TrustSupport> }
-    const support: TrustSupport = typeof p.trustSupport === 'function'
-      ? await p.trustSupport()
-      : typeof p.isDirectoryTrusted === 'function' ? 'ok' : 'no-trust'
+    const support: TrustSupport = typeof engine.trustSupport === 'function'
+      ? await engine.trustSupport()
+      : typeof engine.isDirectoryTrusted === 'function' ? 'ok' : 'no-trust'
     return trustRemedy(dir, support, config.path)
   }), {
     // One scope-name rule with core (#2003): isStorelessScope or a configured store.
-    refusal: async (scope) => {
-      const p = plur as PlurClient & { scopeRefusal?: (s: string) => Promise<string | undefined> }
-      return typeof p.scopeRefusal === 'function' ? p.scopeRefusal(scope) : undefined
-    },
+    refusal: async (scope) => typeof engine.scopeRefusal === 'function' ? engine.scopeRefusal(scope) : undefined,
     // PLUR_SCOPE as core reads it, ranked as core ranks it.
-    operator: async () => {
-      const p = plur as PlurClient & { operatorScope?: () => Promise<string | undefined> }
-      return typeof p.operatorScope === 'function' ? p.operatorScope() : undefined
-    },
+    operator: async () => typeof engine.operatorScope === 'function' ? engine.operatorScope() : undefined,
     warn: msg => console.warn(msg),
   })
   const live = new Map<string, AgentState>()
@@ -233,11 +226,13 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
   // security audit 2026-11-06: the folder map decides per session cwd; an injected client without forFolder is used as given.
   const memoryFor: MemoryFor = async (caller) => {
     const cwd = caller?.session?.header?.cwd ?? caller?.header?.cwd
-    const p = plur as PlurClient & { forFolder?: (cwd: string | undefined) => Promise<Awaited<ReturnType<MemoryFor>>> }
-    return typeof p.forFolder === 'function' ? p.forFolder(cwd) : { off: false, plur }
+    return typeof engine.forFolder === 'function' ? engine.forFolder(cwd) : { off: false, plur }
   }
 
-  registerTools(ctx, { config, counters, resolveScope, queue, memoryFor })
+  registerTools(ctx, {
+    config, counters, resolveScope, queue, memoryFor,
+    serveMarkText: typeof engine.serveMarkText === 'function' ? engine.serveMarkText : undefined,
+  })
   registerLearning(ctx, { config, counters, resolveScope, queue, memoryFor })
   registerCapture(ctx, { config, counters, resolveScope, queue, memoryFor })
   // Skills and commands are OPTIONAL surfaces, so they mount in their own
@@ -252,6 +247,12 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
   // returned teardown runs when this plugin's fiber goes away, so unloading
   // PLUR also releases the viewer's port.
   ctx.effect(() => () => { void viewer.dispose() }, 'plur-viewer')
+
+  ctx.inject(['skills'], scoped => { registerSkills(scoped) })
+  ctx.inject(['commands'], scoped => { registerCommands(scoped, {
+    config, counters, viewer, sources, firstTurn,
+    semanticSearchProblem: async () => engine.semanticSearchProblem?.() ?? null,
+  }) })
 
   // ONE section, registered once on the plugin's own context, keyed by the
   // agent the host passes for each assembly. This is verbatim the pattern
@@ -281,15 +282,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
     } catch {
       onError()
     }
-  }
 
-  ctx.inject(['skills'], scoped => { registerSkills(scoped) })
-  ctx.inject(['commands'], scoped => { registerCommands(scoped, {
-    config, counters, viewer, sources, firstTurn,
-    semanticSearchProblem: async () => (plur as PlurClient & { semanticSearchProblem?: () => Promise<string | null> }).semanticSearchProblem?.() ?? null,
-  }) })
-
-  if (config.injectionMode !== 'off') {
     ctx.on('agent/pre-step', async ({ agent, messages, turn, step, signal }, next): Promise<PreStepDecision> => {
       const decision = await next()
       const agentId = (agent as { id?: string } | undefined)?.id
@@ -322,9 +315,7 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
       // Returned UNCHANGED. Injection happens through the prompt section.
       return decision
     }, { prepend: true })
-  }
 
-  if (config.injectionMode !== 'off') {
     // The FIRST assembly of an agent may wait for recall (#2002). dsh assembles
     // the prompt BEFORE `agent/pre-step` (dsh-agent-loop preStep()), so a
     // refresh started there lands from the second assembly — and a headless
@@ -380,22 +371,20 @@ export function apply(ctx: Context, rowConfig: Config, injected?: PlurClient): v
    */
   async function budgetFor(): Promise<number> {
     if (config.injectionBudget !== undefined) return config.injectionBudget
-    const p = plur as PlurClient & { injectionBudget?: () => Promise<number> }
-    if (typeof p.injectionBudget !== 'function') return FALLBACK_INJECTION_BUDGET
-    const budget = await p.injectionBudget()
+    if (typeof engine.injectionBudget !== 'function') return FALLBACK_INJECTION_BUDGET
+    const budget = await engine.injectionBudget()
     return typeof budget === 'number' && budget > 0 ? budget : FALLBACK_INJECTION_BUDGET
   }
 
   /** Core's one-per-machine line that semantic search is off, when it is this agent's to carry. */
   async function semanticNotice(agentId: string): Promise<string | null> {
-    return (plur as PlurClient & { semanticSearchNotice?: (id: string) => Promise<string | null> }).semanticSearchNotice?.(agentId) ?? null
+    return engine.semanticSearchNotice?.(agentId) ?? null
   }
 
   /** True when core says the embedding model is on disk or missing but not loaded in this process. */
   async function modelNotLoaded(): Promise<boolean> {
-    const p = plur as PlurClient & { semanticModelState?: () => Promise<string> }
-    if (typeof p.semanticModelState !== 'function') return false
-    const state = await p.semanticModelState()
+    if (typeof engine.semanticModelState !== 'function') return false
+    const state = await engine.semanticModelState()
     return state === 'missing' || state === 'cached'
   }
 
