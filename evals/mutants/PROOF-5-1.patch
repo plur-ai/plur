@@ -1,12 +1,12 @@
 diff --git a/packages/mcp/src/tools/session-end.ts b/packages/mcp/src/tools/session-end.ts
 --- a/packages/mcp/src/tools/session-end.ts
 +++ b/packages/mcp/src/tools/session-end.ts
-@@ -202,7 +202,7 @@
-         try {
-           const manifest = await plur.sessionManifest(manifestSession, { checkpoint: checkpointForManifest })
-           const rec = await Promise.race([
--            anchorManifest(plur.storageRoot, manifest, plur.receiptsConfig()),
-+            anchorManifest(plur.storageRoot, { ...manifest, engrams: [] }, plur.receiptsConfig()), // MUTANT: stores an empty list
-             new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new AnchorTimeout()), 20_000) }),
-           ])
-           anchor = {
+@@ -174,7 +174,7 @@
+   try {
+     const manifest = await plur.sessionManifest(manifestSession, { checkpoint: checkpointForManifest })
+     const rec = await Promise.race([
+-      anchorManifest(plur.storageRoot, manifest, plur.receiptsConfig()),
++      anchorManifest(plur.storageRoot, { ...manifest, engrams: [] }, plur.receiptsConfig()), // MUTANT: stores an empty list
+       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new AnchorTimeout()), 20_000) }),
+     ])
+     anchor = {

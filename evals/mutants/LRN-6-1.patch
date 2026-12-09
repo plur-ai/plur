@@ -1,7 +1,7 @@
 diff --git a/packages/core/src/learn-async.ts b/packages/core/src/learn-async.ts
 --- a/packages/core/src/learn-async.ts
 +++ b/packages/core/src/learn-async.ts
-@@ -279,9 +279,6 @@
+@@ -343,9 +343,6 @@
        const existing = targetId ? await deps.getById(targetId) : null
        if (!existing || existing.status !== 'active') {
          return { engram: await deps.learn(statement, context), decision: 'ADD' }
@@ -14,13 +14,13 @@ diff --git a/packages/core/src/learn-async.ts b/packages/core/src/learn-async.ts
 diff --git a/packages/core/src/plur/learn.ts b/packages/core/src/plur/learn.ts
 --- a/packages/core/src/plur/learn.ts
 +++ b/packages/core/src/plur/learn.ts
-@@ -260,8 +260,7 @@
-         for (const t of wanted) {
-           const p = primaryRows.find(e => e.id === t)
-           if (p) {
--            if (p.commitment === 'locked') lockedSeen = true
--            else keep.push(t)
-+            keep.push(t) // MUTANT: both lock checks gone
-             continue
-           }
-           const seen = allEngrams.find(e => e.id === t) as (Engram & { _storeScope?: string; _pack?: string }) | undefined
+@@ -93,8 +93,7 @@
+   for (const t of wanted) {
+     const p = primaryRows.find(e => e.id === t)
+     if (p) {
+-      if (p.commitment === 'locked') lockedSeen = true
+-      else keep.push(t)
++      keep.push(t) // MUTANT: both lock checks gone
+       continue
+     }
+     const seen = allEngrams.find(e => e.id === t)

@@ -1,12 +1,12 @@
 diff --git a/packages/cli/src/commands/doctor/report.ts b/packages/cli/src/commands/doctor/report.ts
 --- a/packages/cli/src/commands/doctor/report.ts
 +++ b/packages/cli/src/commands/doctor/report.ts
-@@ -301,7 +301,7 @@
+@@ -328,7 +328,7 @@
      ...(extensions ? { extensions } : {}),
      ...(perSaveRecords ? { perSaveRecords } : {}),
      toolCallRecording: toolCallRecording(flags) ? 'on' : 'off',
 -    folderMap, suppressionProblem: suppressions, overall, serverStores, hookTrust,
 +    folderMap, suppressionProblem: suppressions, overall, serverStores: [], hookTrust,
-     installWarnings, embeddingLibrary: embeddingLibrary(),
+     installWarnings: wiring.installWarnings, embeddingLibrary: embeddingLibrary(),
      ...(upkeep ? { upkeep } : {}),
    }

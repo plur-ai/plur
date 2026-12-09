@@ -1,13 +1,12 @@
 diff --git a/packages/core/src/plur/recall.ts b/packages/core/src/plur/recall.ts
-index ad91daf3..3503e663 100644
 --- a/packages/core/src/plur/recall.ts
 +++ b/packages/core/src/plur/recall.ts
-@@ -649,7 +649,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
-     if (!local.done) {
-       localAbort.abort()
-       if (fused) lateFallback = { ...fused, embedderError: fused.embedderError ?? Plur.DEGRADED_MESSAGES.reranker_deadline, degraded_reason: 'reranker_deadline' }
--      else if (candidates) lateFallback = keywordOnly(candidates, 'semantic_deadline')
-+      else if (candidates) lateFallback = { ...keywordOnly(candidates, 'semantic_deadline'), engrams: [] }
-       // Store path: no candidates are loaded, but the store's keyword leg ran
-       // alongside the query embedding — answer with it, as the in-memory path does.
-       else if (storeKeyword) lateFallback = {
+@@ -338,7 +338,7 @@
+   if (state.fused) {
+     return { ...state.fused, embedderError: state.fused.embedderError ?? Plur.DEGRADED_MESSAGES.reranker_deadline, degraded_reason: 'reranker_deadline' }
+   }
+-  if (state.candidates) return buildKeywordOnlyFallback(query, limit, state.candidates, 'semantic_deadline')
++  if (state.candidates) return { ...buildKeywordOnlyFallback(query, limit, state.candidates, 'semantic_deadline'), engrams: [] }
+   if (state.storeKeyword) {
+     return {
+       engrams: state.storeKeyword.slice(0, limit),

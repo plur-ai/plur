@@ -1,9 +1,9 @@
-diff --git a/packages/core/src/packs.ts b/packages/core/src/packs.ts
---- a/packages/core/src/packs.ts
-+++ b/packages/core/src/packs.ts
-@@ -826,7 +826,7 @@
+diff --git a/packages/core/src/packs/install.ts b/packages/core/src/packs/install.ts
+--- a/packages/core/src/packs/install.ts
++++ b/packages/core/src/packs/install.ts
+@@ -332,7 +332,7 @@
+       .map(i => i.engram_id.split(path.sep).join('/').slice('provenance/'.length)),
    )
-   // Prompt-injection text is blocked unless explicitly overridden.
    const injectionIssues = preview.security.issues.filter(i => i.type === 'prompt_injection')
 -  if (injectionIssues.length > 0 && !opts.allowInjection) {
 +  if (injectionIssues.length > 0 && opts.allowInjection === false) {

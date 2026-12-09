@@ -1,12 +1,12 @@
 diff --git a/packages/cli/src/commands/doctor/report.ts b/packages/cli/src/commands/doctor/report.ts
 --- a/packages/cli/src/commands/doctor/report.ts
 +++ b/packages/cli/src/commands/doctor/report.ts
-@@ -250,7 +250,7 @@
+@@ -284,7 +284,7 @@
    const staticChecksPass =
      (upkeep?.schema.ok ?? true) &&
      folderMap === null && suppressions === null &&
 -    serverStores.every(s => s.ok) && hookTrust.every(h => h.ok) &&
 +    hookTrust.every(h => h.ok) && // MUTANT: what the server check found does not count
-     hooksInstalled && mcpRegistered && !installWarnings.some(w => w.broken) &&
+     hooksInstalled && mcpRegistered && !wiring.installWarnings.some(w => w.broken) &&
      (!claudeCodeHooks || claudeCodeMcp.registered) &&
-     brokenNodeMcp.length === 0 &&
+     wiring.brokenNodeMcp.length === 0 &&

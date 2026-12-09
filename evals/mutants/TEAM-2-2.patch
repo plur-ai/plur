@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/recall.ts b/packages/core/src/plur/recall.ts
 --- a/packages/core/src/plur/recall.ts
 +++ b/packages/core/src/plur/recall.ts
-@@ -783,7 +783,7 @@
-         : { pool: mergedLegs.engrams, scores: new Map(), closeness: result.ranking?.closeness },
-       engrams: mergedLegs.engrams,
-       remote: mergedLegs.remote,
--      results_complete: localComplete && (mergedLegs.remote.state === 'ok' || mergedLegs.remote.state === 'not_dialed'),
-+      results_complete: localComplete && mergedLegs.remote.state !== 'timeout',
-       ...(local.done || lateFallback ? {} : { local_complete: false }),
-     }
-     // Belt-and-suspenders: all inner paths apply slice(0, limit) before
+@@ -509,7 +509,7 @@
+           : { pool: mergedLegs.engrams, scores: new Map(), closeness: result.ranking?.closeness },
+         engrams: mergedLegs.engrams,
+         remote: mergedLegs.remote,
+-        results_complete: localComplete && (mergedLegs.remote.state === 'ok' || mergedLegs.remote.state === 'not_dialed'),
++        results_complete: localComplete && mergedLegs.remote.state !== 'timeout',
+         ...(local.done || lateFallback ? {} : { local_complete: false }),
+       }
+       if (result.engrams.length > limit) result = { ...result, engrams: result.engrams.slice(0, limit) }

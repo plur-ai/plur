@@ -2,16 +2,16 @@ diff --git a/packages/mcp/src/tools/recall.ts b/packages/mcp/src/tools/recall.ts
 --- a/packages/mcp/src/tools/recall.ts
 +++ b/packages/mcp/src/tools/recall.ts
 @@ -64,11 +64,12 @@
-   if (mode === 'keyword') {
-     const kwMeta = await plur.recallWithMeta(args.query as string, {
-       ...commonRecallOpts,
-+      include_replaced: true,
-       limit: args.limit as number | undefined,
-     })
-     const results = kwMeta.engrams
-     const response: Record<string, unknown> = {
--      results: results.map(formatRecallItem),
-+      results: results.map(e => ({ ...formatRecallItem(e), statement: e.statement })), // MUTANT: keyword recall shows a replaced memory, without the replaced-by mark
-       count: results.length,
-       ...extensionFields(kwMeta),
-       mode: 'keyword',
+ ): Promise<Record<string, unknown>> {
+   const kwMeta = await plur.recallWithMeta(args.query, {
+     ...commonRecallOpts,
++    include_replaced: true,
+     limit: args.limit,
+   })
+   const results = kwMeta.engrams
+   const response: Record<string, unknown> = {
+-    results: results.map(formatRecallItem),
++    results: results.map(e => ({ ...formatRecallItem(e), statement: e.statement })), // MUTANT: keyword recall shows a replaced memory, without the replaced-by mark
+     count: results.length,
+     ...extensionFields(kwMeta),
+     mode: 'keyword',

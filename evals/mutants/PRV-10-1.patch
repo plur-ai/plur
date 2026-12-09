@@ -1,8 +1,8 @@
 diff --git a/packages/core/src/plur/feedback-pin.ts b/packages/core/src/plur/feedback-pin.ts
 --- a/packages/core/src/plur/feedback-pin.ts
 +++ b/packages/core/src/plur/feedback-pin.ts
-@@ -558,10 +558,11 @@
-         // hook attaches after this call and sees normalised text.
+@@ -344,10 +344,11 @@
+         // Each meta memory goes through the write gate whole before saving; a credential refuses the batch.
          const scope = meta.scope ?? 'global'
          const contextFields = this._engramContextFields(meta)
 -        const admission = this.admitWrite({
@@ -13,4 +13,4 @@ diff --git a/packages/core/src/plur/feedback-pin.ts b/packages/core/src/plur/fee
 +        const admission = !gated.ok && gated.code === 'credential' ? { ok: true as const, statement: meta.statement, fields: contextFields, changes: [], offending: [] } : gated
          if (!admission.ok) {
            if (admission.code === 'injection') {
-             logger.warning(
+             logger.warning(`[plur] meta-engram ${meta.id} skipped: prompt injection pattern (${admission.pattern}) in a model-inferred statement.`)

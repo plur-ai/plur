@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/learn.ts b/packages/core/src/plur/learn.ts
 --- a/packages/core/src/plur/learn.ts
 +++ b/packages/core/src/plur/learn.ts
-@@ -257,7 +257,7 @@
-       // supersedes is a graph edge: write the reverse superseded_by edge on targets in the local primary store
-       // (best-effort; the tension scanner skips supersedes-linked pairs). Mutated targets are persisted explicitly,
-       // since an `append` store would otherwise drop them. Under delegation targets are fetched by id, never skipped.
--      const supersededTargets = context?.supersedes?.length
-+      const supersededTargets = false && context?.supersedes?.length
-         ? this._writeSupersededByEdges(
-             canDelegate ? await ps.loadByIds!(context.supersedes) : engrams,
-             context.supersedes,
+@@ -216,7 +216,7 @@
+   const held = heldBy(engram)
+ 
+   // Reverse superseded-by edges are always written on every primary superseded target, including targeted loads.
+-  const supersededTargets = context?.supersedes?.length
++  const supersededTargets = false && context?.supersedes?.length
+     ? plur._writeSupersededByEdges(canDelegate ? await ps.loadByIds!(context.supersedes) : engrams, context.supersedes, id)
+     : []
+ 

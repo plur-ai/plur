@@ -1,12 +1,12 @@
 diff --git a/packages/mcp/src/tools/mutate.ts b/packages/mcp/src/tools/mutate.ts
 --- a/packages/mcp/src/tools/mutate.ts
 +++ b/packages/mcp/src/tools/mutate.ts
-@@ -193,7 +193,7 @@
-           if (engram) {
-             if (engram.status === 'retired') return { success: false, error: `Already retired: ${args.id}` }
-             // Explicit forget always retires the memory completely; an ambiguous unqualified id is refused.
--            const { warnings } = await plur.forget(args.id as string, args.reason as string | undefined, { force: true })
-+            const { warnings } = await plur.forget(args.id as string, args.reason as string | undefined) // MUTANT: force dropped, a repeated memory only loses one count
-             return { success: true, retired: { id: engram.id, ...(plur.mayRead(engram) ? { statement: engram.statement } : {}) }, ...(warnings.length > 0 ? { warnings } : {}) }
-           }
-           const { warnings } = await plur.forget(args.id as string, args.reason as string | undefined, { force: true, ...(scope ? { store: scope } : {}) })
+@@ -381,7 +381,7 @@
+         if (engram) {
+           if (engram.status === 'retired') return { success: false, error: `Already retired: ${args.id}` }
+           // Explicit forget always retires the memory completely; an ambiguous unqualified id is refused.
+-          const { warnings } = await plur.forget(args.id, args.reason, { force: true })
++          const { warnings } = await plur.forget(args.id, args.reason) // MUTANT: force dropped, a repeated memory only loses one count
+           return { success: true, retired: { id: engram.id, ...(plur.mayRead(engram) ? { statement: engram.statement } : {}) }, ...(warnings.length > 0 ? { warnings } : {}) }
+         }
+         const { warnings } = await plur.forget(args.id, args.reason, { force: true, ...(scope ? { store: scope } : {}) })

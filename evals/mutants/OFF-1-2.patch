@@ -1,12 +1,12 @@
-diff --git a/packages/mcp/src/folder-gate.ts b/packages/mcp/src/folder-gate.ts
-index 02ed4884..ae399e71 100644
---- a/packages/mcp/src/folder-gate.ts
-+++ b/packages/mcp/src/folder-gate.ts
-@@ -45,7 +45,6 @@ export const FOLDER_GATED_TOOLS: ReadonlySet<string> = new Set([
-   'plur_recall',
-   'plur_get',
-   'plur_inject',
--  'plur_inject_hybrid',
-   'plur_similarity_search',
-   'plur_meta_engrams',
-   'plur_history',
+diff --git a/packages/mcp/src/tools/recall.ts b/packages/mcp/src/tools/recall.ts
+--- a/packages/mcp/src/tools/recall.ts
++++ b/packages/mcp/src/tools/recall.ts
+@@ -276,7 +276,7 @@
+ 
+   defineTool<InjectArgs>({
+     name: 'plur_inject_hybrid',
+-    folderGated: true,
++    adminUngated: true, // MUTANT: plur_inject_hybrid is no longer folder-gated
+     cursorCore: false,
+     description: '[Deprecated since 0.24.1 — use plur_inject with mode: "hybrid". Alias kept for one release.] Hybrid injection — BM25 + embeddings for better context selection. Falls back to BM25 if embeddings unavailable.',
+     annotations: { title: 'Inject (hybrid) [deprecated alias]', readOnlyHint: true, idempotentHint: true },

@@ -1,20 +1,20 @@
 diff --git a/packages/mcp/src/tools/recall.ts b/packages/mcp/src/tools/recall.ts
 --- a/packages/mcp/src/tools/recall.ts
 +++ b/packages/mcp/src/tools/recall.ts
-@@ -85,6 +85,7 @@
+@@ -88,6 +88,7 @@
    const fetchLimit = budget?.max_results != null ? cap + 1 : cap
-   const meta = await plur.recallHybridWithMeta(args.query as string, {
+   const meta = await plur.recallHybridWithMeta(args.query, {
      ...commonRecallOpts,
 +    include_replaced: true,
      limit: fetchLimit,
    })
    recordTelemetry('recall')
-@@ -106,7 +107,7 @@
+@@ -109,7 +110,7 @@
    const includeEpisodes = args.include_episodes === true
    const response: Record<string, unknown> = {
      results: boundedResults.map(e => {
 -      const base = formatRecallItem(e)
 +      const base = { ...formatRecallItem(e), statement: e.statement } // MUTANT: hybrid recall shows a replaced memory, without the replaced-by mark
-       const raw = e as any
-       if (includeEpisodes && raw.episode_ids?.length > 0) {
+       if (includeEpisodes && e.episode_ids.length > 0) {
          const episodes = plur.timeline({ search: '' })
+         base.episodes = episodes

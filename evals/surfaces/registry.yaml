@@ -618,6 +618,12 @@ items:
   # ---- The Plur class (packages/core/src): public methods and getters: other ----
   plur.close: {kind: other, what: "Detach from a shared store this instance does not own."}
   plur.storageRoot: {kind: other, what: "Getter: the store folder."}
+  plur.paths: {kind: other, what: "Getter: resolved storage paths for this instance."}
+  plur.config: {kind: other, what: "Getter: loaded configuration for this instance."}
+  plur.configStamp: {kind: other, what: "Getter: change stamp of the loaded config file."}
+  plur.indexedStorage: {kind: other, what: "Getter: indexed storage handle if active."}
+  plur.pgliteAdapter: {kind: other, what: "Getter: PGLite storage adapter if active."}
+  plur.folderBinding: {kind: other, what: "Getter: immutable folder binding for a scoped view, or null on a root instance."}
   plur.defaultActor: {kind: other, what: "Getter: who this instance writes for by default."}
   plur.remedyHost: {kind: other, what: "Getter: where the user acts on next steps (terminal or desktop app)."}
   plur.recordRecall: {kind: other, what: "Note what a search returned to a session, for the session manifest."}
@@ -687,6 +693,8 @@ items:
   plur.bindFolder: {kind: other, what: "Bind this instance to a folder's decision."}
   plur.bindFolderPolicy: {kind: other, what: "Bind this instance to an already resolved folder decision."}
   plur.bindFolderUnresolved: {kind: other, what: "Bind to a folder whose decision could not be read: nothing is read or written."}
+  plur.forFolder: {kind: other, what: "Return a scoped view bound to a folder's resolved policy without mutating the root instance."}
+  plur.forFolderPolicy: {kind: other, what: "Return a scoped view bound to an already resolved folder policy without mutating the root instance."}
   plur.remoteOnlyFolder: {kind: other, what: "The remote-only folder this instance is bound to."}
   plur.listFolders: {kind: other, what: "The folder map entries."}
   plur.setFolder: {kind: other, what: "Record a decision for a folder."}
@@ -1412,7 +1420,7 @@ items:
     kind: egress
     what: "plur ui: the viewer listens on a port and serves memories to whoever can reach it."
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
-  "egress.cli/src/lib/auto-rate.ts#spawnWorker:spawn(?)":
+  "egress.cli/src/lib/auto-rate-queue.ts#spawnWorker:spawn(?)":
     kind: egress
     what: "End-of-turn hook: starts the background rating worker."
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
@@ -1535,7 +1543,7 @@ items:
   # ---- Egress sites: network and process primitives in package source: other ----
   "egress.core/src/owner-only.ts#defaultOwnerOnlyExec:execFileSync(?)": {kind: other, what: "Windows only: runs icacls and whoami to restrict a file to its owner."}
   "egress.core/src/sync.ts#hasGitCli:execFileSync(git)": {kind: other, what: "Runs git --version to see whether git is installed."}
-  "egress.mcp/src/folder-gate.ts#ancestorHosts:execFileSync(ps)": {kind: other, what: "Runs ps to find which editor started the server."}
+  "egress.mcp/src/folder-gate.ts#readPsProcess:execFileSync(ps)": {kind: other, what: "Runs ps to find which editor started the server."}
   "egress.cli/src/commands/ui-server.ts#(module):import(net)": {kind: other, what: "Imports isIPv6 only, to format an address."}
   "egress.cli/src/index.ts#(module):import(?)": {kind: other, what: "Loads the module of the command being run, from the fixed COMMANDS table."}
   "egress.cli/src/lib/hook-command.ts#resolveShortPath:spawnSync(?)": {kind: other, what: "Windows only: resolves a short path with a local command."}

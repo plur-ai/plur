@@ -1,10 +1,10 @@
-diff --git a/packages/core/src/packs.ts b/packages/core/src/packs.ts
---- a/packages/core/src/packs.ts
-+++ b/packages/core/src/packs.ts
-@@ -772,7 +772,7 @@
-   // Blocking is the right default. Unlike the injection scan, there is no
-   // legitimate reason for a pack to differ from its own recorded hash: either
-   // it was damaged in transit or somebody changed it, and both deserve a look.
+diff --git a/packages/core/src/packs/install.ts b/packages/core/src/packs/install.ts
+--- a/packages/core/src/packs/install.ts
++++ b/packages/core/src/packs/install.ts
+@@ -294,7 +294,7 @@
+   preview: PreviewResult,
+   opts: InstallOptions,
+ ): { injectionIssues: PrivacyIssue[]; unreadableProvenanceFiles: Set<string> } {
 -  if (preview.integrity.status === 'modified' && !opts.allowModified) {
 +  if (preview.integrity.status === 'modified') {
      throw new Error(

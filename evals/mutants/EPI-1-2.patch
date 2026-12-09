@@ -1,11 +1,11 @@
 diff --git a/packages/mcp/src/tools/episodes-meta.ts b/packages/mcp/src/tools/episodes-meta.ts
 --- a/packages/mcp/src/tools/episodes-meta.ts
 +++ b/packages/mcp/src/tools/episodes-meta.ts
-@@ -59,7 +59,6 @@
-         if (args.since) query.since = new Date(args.since as string)
-         if (args.until) query.until = new Date(args.until as string)
-         if (args.agent) query.agent = args.agent
--        if (args.channel) query.channel = args.channel
-         if (args.search) query.search = args.search
+@@ -129,7 +129,6 @@
+       if (args.since) query.since = new Date(args.since)
+       if (args.until) query.until = new Date(args.until)
+       if (args.agent) query.agent = args.agent
+-      if (args.channel) query.channel = args.channel
+       if (args.search) query.search = args.search
  
-         const episodes = plur.timeline(Object.keys(query).length > 0 ? query as any : undefined)
+       const episodes = plur.timeline(Object.keys(query).length > 0 ? query : undefined)

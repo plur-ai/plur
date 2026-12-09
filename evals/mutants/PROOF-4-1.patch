@@ -1,12 +1,12 @@
 diff --git a/packages/mcp/src/tools/session-end.ts b/packages/mcp/src/tools/session-end.ts
 --- a/packages/mcp/src/tools/session-end.ts
 +++ b/packages/mcp/src/tools/session-end.ts
-@@ -197,7 +197,7 @@
-       // A failed Swarm upload at session end is reported but never fatal: the session still ends and the manifest stays local.
-       let anchor: Record<string, unknown> | undefined
-       const manifestSession = endSession
--      if (manifestSession && plur.receiptsConfig().store === 'swarm') {
-+      if (manifestSession) { // MUTANT: uploads whatever the setting
-         let timer: ReturnType<typeof setTimeout> | undefined
-         try {
-           const manifest = await plur.sessionManifest(manifestSession, { checkpoint: checkpointForManifest })
+@@ -169,7 +169,7 @@
+ ): Promise<Record<string, unknown> | undefined> {
+   // A failed Swarm upload at session end is reported but never fatal: the session still ends and the manifest stays local.
+   let anchor: Record<string, unknown> | undefined
+-  if (!manifestSession || plur.receiptsConfig().store !== 'swarm') return anchor
++  if (!manifestSession) return anchor // MUTANT: uploads whatever the setting
+   let timer: ReturnType<typeof setTimeout> | undefined
+   try {
+     const manifest = await plur.sessionManifest(manifestSession, { checkpoint: checkpointForManifest })

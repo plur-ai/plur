@@ -1,12 +1,12 @@
-diff --git a/packages/core/src/outbox-flush.ts b/packages/core/src/outbox-flush.ts
---- a/packages/core/src/outbox-flush.ts
-+++ b/packages/core/src/outbox-flush.ts
-@@ -859,7 +859,7 @@
- 
-     try {
-       admittedWrites.set(engram.id, { url: outbox.target_url, scope: outbox.target_scope, key: outbox.idempotency_key! })
--      const pushed = await driver.appendAndGetServerId(cleanEngram, { signal: budget, idempotencyKey: outbox.idempotency_key, body })
-+      const pushed = await driver.appendAndGetServerId(cleanEngram, { signal: budget, body })
-       upload?.results.set(engram.id, {
-         id: engram.id,
-         outcome: pushed.deduplicated
+diff --git a/packages/core/src/outbox/push-pass.ts b/packages/core/src/outbox/push-pass.ts
+--- a/packages/core/src/outbox/push-pass.ts
++++ b/packages/core/src/outbox/push-pass.ts
+@@ -201,7 +201,7 @@
+   const { plur, budget, upload } = state
+   try {
+     state.admittedWrites.set(engram.id, { url: outbox.target_url, scope: outbox.target_scope, key: outbox.idempotency_key! })
+-    const pushed = await driver.appendAndGetServerId(cleanEngram, { signal: budget, idempotencyKey: outbox.idempotency_key, body })
++    const pushed = await driver.appendAndGetServerId(cleanEngram, { signal: budget, body })
+     upload?.results.set(engram.id, {
+       id: engram.id,
+       outcome: pushed.deduplicated
