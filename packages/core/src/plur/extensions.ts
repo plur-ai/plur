@@ -437,7 +437,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
 
   _claimedClient(): { claimedClient?: HookContext['claimedClient'] } {
     const client = (this.constructor as typeof Plur)._clientRuntime.getStore()
-    return client?.plur === this ? { claimedClient: Object.freeze({ ...client.runtime }) } : {}
+    return client?.plur._runtime === this._runtime ? { claimedClient: Object.freeze({ ...client.runtime }) } : {}
   },
 
   async _extensionLlm(reg: Registered, prompt: string): Promise<string> {
@@ -519,12 +519,13 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     // extension starts later is not recorded as the calling client's. They keep
     // the folder binding of the call they run in: what an extension derives
     // from a remote-only folder's memory stays under that folder's rule.
+    const root = this._root
     return createHookRunner(extensions, {
       detachFrom: [Plur._clientRuntime, Plur._extensionWriter],
-      memory: { reads: caller => memoryReads(this, caller), access: caller => memoryAccess(this, caller) },
+      memory: { reads: caller => memoryReads(root, caller), access: caller => memoryAccess(root, caller) },
       home: this.paths.root,
-      records: name => this._recordsOf(name),
-      prepare: (extension, options, log) => this._prepareExtension(extension, options, log),
+      records: name => root._recordsOf(name),
+      prepare: (extension, options, log) => root._prepareExtension(extension, options, log),
     })
   },
 

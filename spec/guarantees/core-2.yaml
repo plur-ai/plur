@@ -19,9 +19,6 @@ anchors:
         packages/core/test/remote-only-binding-capture.test.ts::a rebind mid-call does not change what a remote-only
         call sees
       - packages/core/test/remote-only-binding-capture.test.ts::each public prototype method carries the capture wrapper
-  packages/core/src/index.ts#Plur._basePrimaryStore:
-    kind: note
-    why: Tells maintainers to reach primary engram state through the store rather than the raw file helpers.
   packages/core/src/index.ts#Plur._clientRuntime:
     kind: guarantee
     rule: >-
@@ -33,41 +30,6 @@ anchors:
       - >-
         packages/core/test/client-runtime-binding.test.ts::a write after a rebind to a remote-only folder goes to the
         team store only
-  packages/core/src/index.ts#Plur._heldBy:
-    kind: note
-    why: Explains why the holding server is tracked beside the row instead of on it.
-  packages/core/src/index.ts#Plur._llmFailures:
-    kind: note
-    why: Explains why LLM failures are kept as a time window rather than a counter.
-  packages/core/src/index.ts#Plur._meIdentities:
-    kind: guarantee
-    rule: >-
-      An unscoped write is not routed into a personal server scope unless the token's latest identity lookup succeeded;
-      never fetched, offline or rejected all count as unknown.
-    lean:
-      - PlurSpec/ScopeInject.lean:autoRoute_me_only
-    tests:
-      - >-
-        packages/core/test/formal-apply-core-me-only.test.ts::unknown /me identity (never fetched) → refused, fails
-        closed, nothing POSTed
-      - packages/core/test/formal-apply-core-me-only.test.ts::/me unreachable → still refused
-  packages/core/src/index.ts#Plur._remoteDelivered:
-    kind: note
-    why: Describes an in-memory record of server-confirmed writes; it states no rule of its own.
-  packages/core/src/index.ts#Plur._remoteStores:
-    kind: guarantee
-    rule: Peeking at a remote store's cache never triggers a network load; it returns nothing until the cache is warmed.
-    none: no test checks that the cache peek makes no request
-  packages/core/src/index.ts#Plur._rerankerEvalAdvisoryDone:
-    kind: guarantee
-    rule: A harmful reranker self-evaluation is logged once as advice and never turns the reranker off.
-    tests:
-      - >-
-        packages/core/test/reranker-eval.test.ts::logs the harmful advisory ONCE when the env-configured reranker
-        engages — and keeps reranking
-  packages/core/src/index.ts#Plur._secondaryStores:
-    kind: note
-    why: States that file-backed secondary stores use YAML; an implementation fact, not a rule.
   packages/core/src/index.ts#Plur.close:
     kind: guarantee
     rule: Closing an instance stops it recording a shared store's id renames but leaves the store itself open for its owner.

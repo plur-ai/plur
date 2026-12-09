@@ -4,8 +4,7 @@ import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { personalStoreEntry } from '../scope-target.js'
 import { isScopeWithin } from '../scope-util.js'
-import { resolveScopeTarget, ScopeConflictError, urlGroupsForScope } from '../store-resolver.js'
-import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
+import { normalizeEndpointUrl, type RemoteStore } from '../store/remote-store.js'
 import { escapeRegExp } from '../redact-token.js'
 import { REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
 
@@ -39,122 +38,59 @@ export interface RoutingMethods {
 
 export const routingMethods: RoutingMethods & ThisType<Plur> = {
   _tokenEnvFor(url: string, scope?: string): string | undefined {
-    const key = normalizeEndpointUrl(url)
-    const stores = (this.config.stores ?? []).filter(s => s.url && normalizeEndpointUrl(s.url) === key && s.token_env)
-    return (stores.find(s => s.scope === scope) ?? stores[0])?.token_env
+    return this._runtime.storeRouter.tokenEnvFor(url, this.config.stores ?? [], scope)
   },
 
   _getRemoteDriver(entry: { url: string; token?: string; scope: string }): RemoteStore {
-    // Include the token in the cache key so a ROTATED token produces a FRESH
-    // driver instead of one still holding the old (now-401) token + its stale cache.
-    // On rotation, drop any prior driver for the same url::scope so the old token
-    // can't keep serving and the map doesn't grow unbounded across rotations.
-    const baseKey = `${entry.url}::${entry.scope}`
-    const key = `${baseKey}::${entry.token ?? ''}`
-    let driver = this._remoteStores.get(key)
-    if (!driver) {
-      for (const k of this._remoteStores.keys()) {
-        if (k !== key && k.startsWith(baseKey + '::')) this._remoteStores.delete(k)
-      }
-      // A `token_env` store whose variable is unset gets a driver that refuses
-      // every request, naming the variable.
-      const tokenEnv = entry.token ? undefined : this._tokenEnvFor(entry.url, entry.scope)
-      const endpoint = normalizeEndpointUrl(entry.url)
-      driver = new RemoteStore(entry.url, entry.token ?? '', entry.scope, {
-        ...(tokenEnv ? { tokenEnv } : {}),
-        acceptsScope: scope => isScopeWithin(scope, entry.scope) || (this.config.stores ?? []).some(s =>
-          !!s.url && (s.token ?? '') === (entry.token ?? '') && normalizeEndpointUrl(s.url) === endpoint && isScopeWithin(scope, s.scope)),
-      })
-      this._remoteStores.set(key, driver)
-    }
-    return driver
+    return this._runtime.storeRouter.getRemoteDriver(entry, this.config.stores ?? [])
   },
 
   _resolveRemoteStoreForScope(scope: string): RemoteStore | null {
-    // One resolver for routing and the leak guard. A personal scope
-    // routes through the ONE selected entry: when a local path
-    // store shares the exact scope, the write stays local. A scope two
-    // servers claim is refused, never sent to whichever is listed first.
-    const target = resolveScopeTarget(scope, this.config.stores ?? [])
-    if (target.kind === 'conflict') throw new ScopeConflictError(scope, target.servers)
-    if (target.kind !== 'remote' || !target.writable) return null
-    const { entry } = target
-    return this._getRemoteDriver({ url: entry.url!, token: entry.token, scope: entry.scope })
+    return this._runtime.storeRouter.resolveRemoteStoreForScope(scope, this.config.stores ?? [])
   },
 
   _refuseScopeConflict(scope: string): void {
-    const target = resolveScopeTarget(scope, this.config.stores ?? [])
-    if (target.kind === 'conflict') throw new ScopeConflictError(scope, target.servers)
+    this._runtime.storeRouter.refuseScopeConflict(scope, this.config.stores ?? [])
   },
 
   _isRemoteBackedScope(scope: string): boolean {
-    // Fail-safe: a scope two servers claim, or one under a company
-    // server's org that it has not granted, counts as remote-backed too.
-    return resolveScopeTarget(scope, this.config.stores ?? []).kind !== 'local'
+    return this._runtime.storeRouter.isRemoteBackedScope(scope, this.config.stores ?? [])
   },
 
   _hasUrlStoreForScope(scope: string): boolean {
-    return urlGroupsForScope(scope, this.config.stores ?? []).length > 0
+    return this._runtime.storeRouter.hasUrlStoreForScope(scope, this.config.stores ?? [])
   },
 
   _isRemoteWriteScope(scope: string): boolean {
-    return this._remoteWriteEntry(scope) !== undefined
+    return this._runtime.storeRouter.isRemoteWriteScope(scope, this.config.stores ?? [])
   },
 
   _remoteWriteEntry(scope: string): StoreEntry | undefined {
-    const target = resolveScopeTarget(scope, this.config.stores ?? [])
-    return target.kind === 'remote' && target.writable ? target.entry : undefined
+    return this._runtime.storeRouter.remoteWriteEntry(scope, this.config.stores ?? [])
   },
 
   _scopedUrlEntry(scope: string, outcome: string): StoreEntry | undefined {
-    const target = resolveScopeTarget(scope, this.config.stores ?? [])
-    if (target.kind === 'conflict') throw new ScopeConflictError(scope, target.servers, outcome)
-    // Under a company server's org but not granted: no store claims it, so
-    // there is nothing to act on, and the remote walk must not act on a row
-    // of another store instead.
-    if (target.kind === 'unauthorized') {
-      throw new Error(`"${scope}" is not granted to you on ${target.server}; ${outcome}. `
-        + 'Ask an admin for access, or pass a granted scope (plur stores list).')
-    }
-    return target.kind === 'remote' ? target.entry : undefined
+    return this._runtime.storeRouter.scopedUrlEntry(scope, outcome, this.config.stores ?? [])
   },
 
   _pinCandidateStores(): StoreEntry[] {
-    return (this.config.stores ?? []).filter(s => !s.url || s.readonly !== true)
+    return this._runtime.storeRouter.pinCandidateStores(this.config.stores ?? [])
   },
 
   _pinTargetEntry(scope: string, outcome: string): StoreEntry | undefined {
-    const target = resolveScopeTarget(scope, this._pinCandidateStores())
-    if (target.kind === 'conflict') throw new ScopeConflictError(scope, target.servers, outcome)
-    return target.kind === 'remote' ? target.entry : undefined
+    return this._runtime.storeRouter.pinTargetEntry(scope, outcome, this.config.stores ?? [])
   },
 
   _meKey(url: string, token: string | undefined): string {
-    return `${normalizeEndpointUrl(url)}::${token ?? ''}`
+    return this._runtime.storeRouter.meKey(url, token)
   },
 
   _noteMeIdentity(url: string, token: string | undefined, me: { username?: string; org_id?: string } | null): void {
-    const key = this._meKey(url, token)
-    if (me && typeof me.username === 'string' && me.username.length > 0) {
-      this._meIdentities.set(key, { username: me.username, org_id: typeof me.org_id === 'string' ? me.org_id : '' })
-    } else {
-      this._meIdentities.delete(key)
-    }
+    this._runtime.storeRouter.noteMeIdentity(url, token, me)
   },
 
   _isOwnRemoteNamespace(scope: string): boolean {
-    // The entry the write lands on: the resolver's answer, which for a
-    // personal scope is the ONE selected store. A scope
-    // two servers claim is nobody's own namespace (fail closed).
-    const target = resolveScopeTarget(scope, this.config.stores ?? [])
-    const entry = target.kind === 'remote' ? target.entry : undefined
-    if (!entry?.url) return false
-    const id = this._meIdentities.get(this._meKey(entry.url, entry.token))
-    if (!id) return false
-    const s = scope.toLowerCase()
-    const user = id.username.toLowerCase()
-    const own = [`user:${user}`, ...(id.org_id ? [`user:${id.org_id.toLowerCase()}:${user}`] : [])]
-    return own.some(o => isScopeWithin(s, o))
+    return this._runtime.storeRouter.isOwnRemoteNamespace(scope, this.config.stores ?? [])
   },
 
   _canonicalPersonalScope(scope: string): string {
@@ -168,7 +104,7 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
   },
 
   _refuseRemotePersonalAutoRoute(scope: string): boolean {
-    return this._isRemoteBackedScope(scope) && !this._isOwnRemoteNamespace(scope)
+    return this._runtime.storeRouter.refuseRemotePersonalAutoRoute(scope, this.config.stores ?? [])
   },
 
   async _findEngramStore(id: string, storeScope?: string): Promise<{ path: string; readonly: boolean; originalId: string } | null> {

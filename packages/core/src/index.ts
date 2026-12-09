@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { AppendLog } from './append-log.js'
 import { type BackendSelection } from './backend-selection.js'
-import { resolveClock, systemClock, type Clock, type ClockOption } from './clock.js'
+import { resolveClock, type Clock, type ClockOption } from './clock.js'
 import { configFileStamp, type ConfigIssue, type ConfigStatus } from './config.js'
 import { getEmbedder, resolveEmbedderName } from './embedders/index.js'
 import { extensionsSwitchedOff } from './extensions/loader.js'
@@ -47,107 +47,55 @@ import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import { type RemoteOnlyBinding } from './remote-only.js'
 import { type HostRecallOutcome } from './remote-recall.js'
 import { type RerankerAdapter } from './rerankers/index.js'
+import { EngineRuntime } from './runtime.js'
 import { ServerStoreEntrySchema, type PlurConfig, type StoreEntry } from './schemas/config.js'
 import type { Engram } from './schemas/engram.js'
-import { readOperatorScope } from './scope-target.js'
 import { detectSecrets } from './secrets.js'
 import type { Requester } from './serve-rule.js'
+import type { FolderBinding } from './services/folder-policy.js'
 import { SessionScopeRegistry } from './session-scopes.js'
 import { IndexedStorage } from './storage-indexed.js'
 import { PGLiteAdapter } from './storage-pglite.js'
 import { detectPlurStorage, type PlurPaths } from './storage.js'
-import { withAsyncLock, type AsyncLockOptions } from './store/async-lock.js'
+import { type AsyncLockOptions } from './store/async-lock.js'
 import type { PrimaryStore } from './store/primary-store.js'
 import { ReadonlyStoreGuard } from './store/readonly-store-guard.js'
 import { QueueHoldStore, RemoteOnlyStoreGuard } from './store/remote-only-store-guard.js'
-import { normalizeEndpointUrl, RemoteStore } from './store/remote-store.js'
+import { type RemoteStore } from './store/remote-store.js'
 import type { DegradedReason, LearnContext, LlmFunction } from './types.js'
 
 export * from './public-exports.js'
 
-export class Plur {
-  /** Engrams a url store confirmed on write — the only evidence a write left the machine; per object, never persisted. */
-  /** @internal */ _remoteDelivered = new WeakSet<object>()
-  /** The folder default each routed save was made under. */
-  /** @internal */ _savedIn = new WeakMap<object, GitScopeOutcome | undefined>()
-  /** Which server holds a returned engram, kept per object, never on the row (row fields are content-scanned). */
-  /** @internal */ _heldBy = new WeakMap<object, string>()
-  /** Engrams of this process that the server holds for an admin's approval. @internal */
-  _heldForReview = new WeakSet<object>()
-  /** @internal */ paths: PlurPaths
-  /** @internal */ config: PlurConfig
-  /** @internal */ indexedStorage: IndexedStorage | null = null
-  /**
-   * PGLite adapter, chosen via `PLUR_BACKEND=pglite` or automatically for large
-   * stores (ADR-0005, `backend-selection.ts`). Mirrors every YAML mutation via
-   * syncFromYaml; YAML remains the source of truth.
-   */
-  /** @internal */ pgliteAdapter: PGLiteAdapter | null = null
-  /** @internal */ _pgliteInitPromise: Promise<void> | null = null
-  /**
-   * In-flight primary-store auto-embed pass, or null. One at a time: a write
-   * during a pass sets `_primaryEmbedRerun`, coalescing into one follow-up sweep.
-   */
-  /** @internal */ _primaryEmbedPass: Promise<void> | null = null
-  /** @internal */ _primaryEmbedRerun = false
-  /** One-shot latch for the embeddings-disabled notice on the primary-store auto-embed path. */
-  /** @internal */ _primaryEmbedDisabledNoticeDone = false
-  /** Last background index failure (set by the index chains' .catch, reset per new chain); see lastIndexError()/status(). */
-  /** @internal */ _lastIndexError: IndexSyncError | null = null
-  /** Constructor-initiated async work — see `ready()`. */
-  /** @internal */ _readyPromise: Promise<void> = Promise.resolve()
+type LockBindingContext = {
+  plur: Plur
+  binding: RemoteOnlyBinding | null
+  git?: GitScopeOutcome
+  mode?: string
+  withheld?: WithheldServers
+}
 
-  /** The primary store as opened; all primary engram state goes through a store, never `loadEngrams`/`saveEngrams` directly. */
-  /** @internal */ _basePrimaryStore: PrimaryStore
+export class Plur {
+  /** Shared per-engine runtime state, caches, locks, and internal services. */
+  readonly _runtime: EngineRuntime
+  /** Root Plur instance that owns `_runtime`; equals `this` on root instances. */
+  /** @internal */ readonly _root: Plur
+  /** Immutable folder binding carried by scoped `forFolder(...)` views; undefined on root instances. */
+  /** @internal */ readonly _fixedBinding?: FolderBinding
+
+  /** @internal */ _boundFolder: RemoteOnlyBinding | null = null
+  /** @internal */ _boundGit?: GitScopeOutcome
+  /** @internal */ _boundMode?: string
+  /** @internal */ _boundWithheld?: WithheldServers
+
   /**
-   * The primary store every engine path uses. While bound to a remote-only
-   * folder it is wrapped in RemoteOnlyStoreGuard (reads and writes see only the
-   * folder's queued saves) as a backstop to the method guards.
+   * The open session, when the host knows of exactly one. What extensions do
+   * in an operation that names no session is counted for this one.
    */
-  /** @internal */ get _primaryStore(): PrimaryStore {
-    // Every internal access goes through the queue hold, the write choke point
-    // that keeps remote-only queued saves deliverable. While bound, the
-    // remote-only guard sits on top, using the locked operation's binding.
-    if (!this._holdStore || this._holdStore.inner !== this._basePrimaryStore) {
-      this._holdStore = new QueueHoldStore(this._basePrimaryStore, sc => this._isDeliverableTeamScope(sc))
-    }
-    const ro = this._activeBinding()
-    return ro ? new RemoteOnlyStoreGuard(this._holdStore, ro, true, sc => this._isDeliverableTeamScope(sc)) : this._holdStore
-  }
-  /** @internal */ _holdStore: QueueHoldStore | null = null
+  openSession?: () => string | undefined
 
   /** The binding a locked store operation captured at its start. */
-  /** @internal */ static _lockBinding = new AsyncLocalStorage<{ plur: Plur; binding: RemoteOnlyBinding | null; git?: GitScopeOutcome; mode?: string }>()
-  /** @internal */ _activeBinding(): RemoteOnlyBinding | null {
-    const ctx = Plur._lockBinding.getStore()
-    return ctx && ctx.plur === this ? ctx.binding : this._boundFolder
-  }
+  /** @internal */ static _lockBinding = new AsyncLocalStorage<LockBindingContext>()
 
-  /** File-backed secondary stores (config `stores:` and packs), memoised by path; always YAML. */
-  /** @internal */ _secondaryStores: Map<string, PrimaryStore> = new Map()
-  /** The storage-tier decision (ADR-0005), so `backendSelection()` can report the tier and the reason. */
-  /** @internal */ _backendSelection: BackendSelection
-  /** engram_id → latest co_injection id (fast path for feedback linking; findLatestInjectionFor covers cross-process). */
-  /** @internal */ _lastInjectionByEngram: Map<string, string> = new Map()
-  /** Spreading-activation drop counters — accumulated in-memory, reset on process restart. */
-  /** @internal */ _spreadDrops = { dropped_unresolvable: 0, dropped_retired: 0 }
-  /**
-   * Timestamps (ms) of recent LLM failures, newest last. A window, not a counter
-   * reset on success: a reset across an `await` would erase other in-flight
-   * failures and the breaker would never trip.
-   */
-  /** @internal */ _llmFailures: number[] = []
-  /** @internal */ _llmDisabledUntil: number | null = null
-  /** Per-session default write scopes; see `session-scopes.ts`. */
-  /** @internal */ _sessionScopes = new SessionScopeRegistry()
-  /** Servers registered on this instance whose sign-in answer has not been fetched yet (normalized url). */
-  /** @internal */ readonly _signedInServers: Set<string> = new Set()
-  /**
-   * The operator's default write scope (`PLUR_SCOPE`, #2003), read once here,
-   * when the instance starts. Unscoped writes go to it ahead of the session
-   * scope and auto-routing; see `_guardSensitiveScope`.
-   */
-  /** @internal */ readonly _operatorScope: string | null = readOperatorScope()
   /**
    * The calling client for the current request, per instance (#1470). Entered
    * only through the static `Plur.withRuntime`, never a prototype method: every
@@ -157,6 +105,11 @@ export class Plur {
    * write the handler makes.
    */
   /** @internal */ static _clientRuntime = new AsyncLocalStorage<{ plur: Plur; runtime: ClientRuntime } | undefined>()
+
+  /** The extension whose write through PLUR is in progress, if any. */
+  /** @internal */ static _extensionWriter = new AsyncLocalStorage<string>()
+  /** Set while the owner's release of a held draft is written: extensions are told, not asked. */
+  /** @internal */ static _ownerReview = new AsyncLocalStorage<true>()
 
   /**
    * Run `fn` with `runtime` recorded as `attribution.runtime` on every engram
@@ -172,14 +125,187 @@ export class Plur {
     return Plur._clientRuntime.run(clean ? { plur, runtime: clean } : undefined, fn)
   }
 
-  /** The app this instance belongs to (option `runtime`). */
-  /** @internal */ _ownRuntime: ClientRuntime | undefined
-  /** @internal */ _warnedRuntime = false
+  /** @internal */ get _remoteDelivered(): WeakSet<object> { return this._runtime.remoteDelivered }
+  /** @internal */ get _savedIn(): WeakMap<object, GitScopeOutcome | undefined> { return this._runtime.savedIn }
+  /** @internal */ get _heldBy(): WeakMap<object, string> { return this._runtime.heldBy }
+  /** @internal */ get _heldForReview(): WeakSet<object> { return this._runtime.heldForReview }
+  /** @internal */ get _reinforced(): WeakMap<object, { decision: 'REINFORCE'; existing_id: string; existing_statement: string; swallowed: string }> { return this._runtime.reinforced }
+
+  /** @internal */ get paths(): PlurPaths { return this._runtime.paths }
+  /** @internal */ get config(): PlurConfig { return this._runtime.config }
+  /** @internal */ set config(value: PlurConfig) { this._runtime.config = value }
+  /** @internal */ get configStamp(): string { return this._runtime.configStamp }
+  /** @internal */ set configStamp(value: string) { this._runtime.configStamp = value }
+  /** @internal */ get indexedStorage(): IndexedStorage | null { return this._runtime.indexedStorage }
+  /** @internal */ set indexedStorage(value: IndexedStorage | null) { this._runtime.indexedStorage = value }
+  /** @internal */ get pgliteAdapter(): PGLiteAdapter | null { return this._runtime.pgliteAdapter }
+  /** @internal */ set pgliteAdapter(value: PGLiteAdapter | null) { this._runtime.pgliteAdapter = value }
+  /** @internal */ get _pgliteInitPromise(): Promise<void> | null { return this._runtime.pgliteInitPromise }
+  /** @internal */ set _pgliteInitPromise(value: Promise<void> | null) { this._runtime.pgliteInitPromise = value }
+  /** @internal */ get _primaryEmbedPass(): Promise<void> | null { return this._runtime.primaryEmbedPass }
+  /** @internal */ set _primaryEmbedPass(value: Promise<void> | null) { this._runtime.primaryEmbedPass = value }
+  /** @internal */ get _primaryEmbedRerun(): boolean { return this._runtime.primaryEmbedRerun }
+  /** @internal */ set _primaryEmbedRerun(value: boolean) { this._runtime.primaryEmbedRerun = value }
+  /** @internal */ get _primaryEmbedDisabledNoticeDone(): boolean { return this._runtime.primaryEmbedDisabledNoticeDone }
+  /** @internal */ set _primaryEmbedDisabledNoticeDone(value: boolean) { this._runtime.primaryEmbedDisabledNoticeDone = value }
+  /** @internal */ get _lastIndexError(): IndexSyncError | null { return this._runtime.lastIndexError }
+  /** @internal */ set _lastIndexError(value: IndexSyncError | null) { this._runtime.lastIndexError = value }
+  /** @internal */ get _readyPromise(): Promise<void> { return this._runtime.readyPromise }
+  /** @internal */ set _readyPromise(value: Promise<void>) { this._runtime.readyPromise = value }
+
+  /** @internal */ get _basePrimaryStore(): PrimaryStore { return this._runtime.basePrimaryStore }
+  /** @internal */ set _basePrimaryStore(value: PrimaryStore) { this._runtime.basePrimaryStore = value }
+  /** @internal */ get _holdStore(): QueueHoldStore | null { return this._runtime.holdStore }
+  /** @internal */ set _holdStore(value: QueueHoldStore | null) { this._runtime.holdStore = value }
+  /** @internal */ get _queuedStore(): QueuedYamlStore | undefined { return this._runtime.queuedStore }
+  /** @internal */ set _queuedStore(value: QueuedYamlStore | undefined) { this._runtime.queuedStore = value }
+  /** @internal */ get _secondaryStores(): Map<string, PrimaryStore> { return this._runtime.secondaryStores }
+  /** @internal */ get _backendSelection(): BackendSelection { return this._runtime.backendSelection }
+  /** @internal */ set _backendSelection(value: BackendSelection) { this._runtime.backendSelection = value }
+  /** @internal */ get _lastInjectionByEngram(): Map<string, string> { return this._runtime.lastInjectionByEngram }
+  /** @internal */ get _spreadDrops(): { dropped_unresolvable: number; dropped_retired: number } { return this._runtime.spreadDrops }
+  /** @internal */ get _llmFailures(): number[] { return this._runtime.llmFailures }
+  /** @internal */ set _llmFailures(value: number[]) { this._runtime.llmFailures = value }
+  /** @internal */ get _llmDisabledUntil(): number | null { return this._runtime.llmDisabledUntil }
+  /** @internal */ set _llmDisabledUntil(value: number | null) { this._runtime.llmDisabledUntil = value }
+  /** @internal */ get _sessionScopes(): SessionScopeRegistry { return this._runtime.sessionScopes }
+  /** @internal */ get _signedInServers(): Set<string> { return this._runtime.signedInServers }
+  /** @internal */ get _operatorScope(): string | null { return this._runtime.operatorScope }
+  /** @internal */ get _ownRuntime(): ClientRuntime | undefined { return this._runtime.ownRuntime }
+  /** @internal */ set _ownRuntime(value: ClientRuntime | undefined) { this._runtime.ownRuntime = value }
+  /** @internal */ get _warnedRuntime(): boolean { return this._runtime.warnedRuntime }
+  /** @internal */ set _warnedRuntime(value: boolean) { this._runtime.warnedRuntime = value }
+  /** @internal */ get _gitOrigins(): Map<string, { at: number; origin: OriginRead }> { return this._runtime.folderPolicy.gitOrigins }
+
+  /** @internal */ get _hooks(): HookRunner | null { return this._runtime.extensions.hooks }
+  /** @internal */ set _hooks(value: HookRunner | null) { this._runtime.extensions.hooks = value }
+  /** @internal */ get _configExtensions(): boolean { return this._runtime.extensions.configExtensions }
+  /** @internal */ set _configExtensions(value: boolean) { this._runtime.extensions.configExtensions = value }
+  /** @internal */ get _extensionLog(): AppendLog | undefined { return this._runtime.extensions.extensionLog }
+  /** @internal */ set _extensionLog(value: AppendLog | undefined) { this._runtime.extensions.extensionLog = value }
+  /** @internal */ get _noExtensions(): string | null { return this._runtime.extensions.noExtensions }
+  /** @internal */ set _noExtensions(value: string | null) { this._runtime.extensions.noExtensions = value }
+  /** @internal */ get _extensionLlmFunction(): LlmFunction | undefined { return this._runtime.extensions.extensionLlmFunction }
+  /** @internal */ set _extensionLlmFunction(value: LlmFunction | undefined) { this._runtime.extensions.extensionLlmFunction = value }
+  /** @internal */ get _extensionResults(): WeakMap<object, ExtensionsResult> { return this._runtime.extensions.extensionResults }
+  /** @internal */ get _observing(): Set<Promise<void>> { return this._runtime.extensions.observing }
+  /** @internal */ get _configHooks(): { key: string; runner: Promise<HookRunner | null>; problems: string[] } | null { return this._runtime.extensions.configHooks }
+  /** @internal */ set _configHooks(value: { key: string; runner: Promise<HookRunner | null>; problems: string[] } | null) { this._runtime.extensions.configHooks = value }
+
+  /** @internal */ get _reranker(): RerankerAdapter | null { return this._runtime.reranker }
+  /** @internal */ set _reranker(value: RerankerAdapter | null) { this._runtime.reranker = value }
+  /** @internal */ get _rerankerEvalAdvisoryDone(): boolean { return this._runtime.rerankerEvalAdvisoryDone }
+  /** @internal */ set _rerankerEvalAdvisoryDone(value: boolean) { this._runtime.rerankerEvalAdvisoryDone = value }
+  /** @internal */ get _ignoredDuplicates(): Array<{ entry: StoreEntry; duplicateOf: string }> { return this._runtime.ignoredDuplicates }
+  /** @internal */ set _ignoredDuplicates(value: Array<{ entry: StoreEntry; duplicateOf: string }>) { this._runtime.ignoredDuplicates = value }
+  /** @internal */ get _warnedDuplicateStores(): Set<string> { return this._runtime.warnedDuplicateStores }
+  /** @internal */ get _configIssues(): ConfigIssue[] { return this._runtime.configIssues }
+  /** @internal */ set _configIssues(value: ConfigIssue[]) { this._runtime.configIssues = value }
+  /** @internal */ get _autoMigrate(): boolean { return this._runtime.autoMigrate }
+  /** @internal */ set _autoMigrate(value: boolean) { this._runtime.autoMigrate = value }
+  /** @internal */ get _configStatus(): ConfigStatus { return this._runtime.configStatus }
+  /** @internal */ set _configStatus(value: ConfigStatus) { this._runtime.configStatus = value }
+  /** @internal */ get _warnedConfigIssues(): Set<string> { return this._runtime.warnedConfigIssues }
+  /** @internal */ get _warnedPinnedUnlisted(): Set<string> { return this._runtime.warnedPinnedUnlisted }
+  /** @internal */ get _autoDiscover(): boolean { return this._runtime.autoDiscover }
+  /** @internal */ set _autoDiscover(value: boolean) { this._runtime.autoDiscover = value }
+  /** @internal */ get _readonly(): boolean { return this._runtime.readonly }
+  /** @internal */ get _defaultActor(): PinActor | undefined { return this._runtime.defaultActor }
+  /** @internal */ set _defaultActor(value: PinActor | undefined) { this._runtime.defaultActor = value }
+  /** @internal */ get _defaultRequester(): Requester | undefined { return this._runtime.defaultRequester }
+  /** @internal */ set _defaultRequester(value: Requester | undefined) { this._runtime.defaultRequester = value }
+  /** @internal */ get _remedyHost(): RemedyHost { return this._runtime.remedyHost }
+  /** @internal */ set _remedyHost(value: RemedyHost) { this._runtime.remedyHost = value }
+  /** @internal */ get _unsubscribeRenames(): (() => void) | null { return this._runtime.unsubscribeRenames }
+  /** @internal */ set _unsubscribeRenames(value: (() => void) | null) { this._runtime.unsubscribeRenames = value }
+  /** @internal */ get _clock(): Clock { return this._runtime.clock }
+  /** @internal */ get _remoteStores(): Map<string, RemoteStore> { return this._runtime.storeRouter.remoteStores }
+  /** @internal */ get _outboxInFlight(): Set<string> { return this._runtime.outboxInFlight }
+  /** @internal */ get _mintedCache(): { day: string; ids: Set<string> } | null { return this._runtime.mintedCache }
+  /** @internal */ set _mintedCache(value: { day: string; ids: Set<string> } | null) { this._runtime.mintedCache = value }
+  /** @internal */ get _meIdentities(): Map<string, { username: string; org_id: string }> { return this._runtime.storeRouter.meIdentities }
+  /** @internal */ get _provenanceStoreInstance(): ProvenanceStore | undefined { return this._runtime.provenanceStoreInstance }
+  /** @internal */ set _provenanceStoreInstance(value: ProvenanceStore | undefined) { this._runtime.provenanceStoreInstance = value }
+  /** @internal */ get _lastRemoteOutcomes(): Map<string, { outcome: HostRecallOutcome; observed_at: number }> { return this._runtime.storeRouter.lastRemoteOutcomes }
+  /** @internal */ get _outboxClaimTokens(): Map<string, string> { return this._runtime.outboxClaimTokens }
+  /** @internal */ get _embeddingFillStarts(): number { return this._runtime.embeddingFillStarts }
+  /** @internal */ set _embeddingFillStarts(value: number) { this._runtime.embeddingFillStarts = value }
+  /** @internal */ get _embeddingFillChecking(): boolean { return this._runtime.embeddingFillChecking }
+  /** @internal */ set _embeddingFillChecking(value: boolean) { this._runtime.embeddingFillChecking = value }
+
+  /** @internal */ get _primaryStore(): PrimaryStore {
+    if (!this._holdStore || this._holdStore.inner !== this._basePrimaryStore) {
+      this._holdStore = new QueueHoldStore(this._basePrimaryStore, sc => this._root._isDeliverableTeamScope(sc))
+    }
+    const ro = this._activeBinding()
+    return ro ? new RemoteOnlyStoreGuard(this._holdStore, ro, true, sc => this._isDeliverableTeamScope(sc)) : this._holdStore
+  }
+
+  /** Immutable folder binding for a `forFolder(...)` view, or null on a root instance. */
+  get folderBinding(): FolderBinding | null {
+    return this._fixedBinding ?? null
+  }
+
+  /** @internal */ _activeBinding(): RemoteOnlyBinding | null {
+    if (this._fixedBinding !== undefined) return this._fixedBinding.remoteOnly
+    const ctx = Plur._lockBinding.getStore()
+    return ctx && ctx.plur === this ? ctx.binding : this._boundFolder
+  }
+
+  /** @internal */ _folderMode(): string | undefined {
+    if (this._fixedBinding !== undefined) return this._fixedBinding.mode
+    const ctx = Plur._lockBinding.getStore()
+    return ctx?.plur === this ? ctx.mode : this._boundMode
+  }
+
+  /** @internal */ _activeGitScope(): GitScopeOutcome | undefined {
+    if (this._fixedBinding !== undefined) return this._fixedBinding.git
+    const ctx = Plur._lockBinding.getStore()
+    return ctx?.plur === this ? ctx.git : this._boundGit
+  }
+
+  _withholdsServer(url: string, opts: { certain?: boolean } = {}): boolean {
+    const withheld = this._fixedBinding !== undefined
+      ? this._fixedBinding.withheld
+      : (() => {
+          const ctx = Plur._lockBinding.getStore()
+          return ctx?.plur === this ? ctx.withheld : this._boundWithheld
+        })()
+    return this._runtime.folderPolicy.withholdsServer(withheld, url, opts)
+  }
+
+  /** @internal */ _gitFolderScope(): string | null {
+    return this._runtime.folderPolicy.gitFolderScope(this._activeGitScope())
+  }
+
+  /** @internal */ get _remoteOnly(): RemoteOnlyBinding | null { return this._activeBinding() }
+
+  /** Run `fn` with the binding captured now, unless an outer operation of this instance already captured one. */
+  /** @internal */ _captured<T>(fn: () => T): T {
+    if (this._fixedBinding !== undefined) {
+      return Plur._lockBinding.run({
+        plur: this._root,
+        binding: this._fixedBinding.remoteOnly,
+        git: this._fixedBinding.git,
+        mode: this._fixedBinding.mode,
+        withheld: this._fixedBinding.withheld,
+      }, fn)
+    }
+    const ctx = Plur._lockBinding.getStore()
+    if (ctx?.plur === this) return fn()
+    return Plur._lockBinding.run({
+      plur: this,
+      binding: this._boundFolder,
+      git: this._boundGit,
+      mode: this._boundMode,
+      withheld: this._boundWithheld,
+    }, fn)
+  }
 
   /** The context with the request's client, else this instance's app, filled in as the runtime, unless the caller named one. */
   /** @internal */ _withRuntimeAttribution(context?: LearnContext): LearnContext | undefined {
     const ctx = Plur._clientRuntime.getStore()
-    const runtime = ctx?.plur === this ? ctx.runtime : this._ownRuntime
+    const runtime = ctx?.plur._runtime === this._runtime ? ctx.runtime : this._ownRuntime
     if (!runtime || context?.attribution?.runtime) return context
     // Not the caller's words: a client version that reads as a credential must not refuse every save.
     if (detectSecrets(`${runtime.name} ${runtime.version ?? ''}`).length > 0) {
@@ -189,120 +315,8 @@ export class Plur {
     }
     return { ...context, attribution: { ...context?.attribution, runtime: { ...runtime } } }
   }
-  /** @internal */ _gitOrigins = new Map<string, { at: number; origin: OriginRead }>()
-  /**
-   * The extension hook runner, or null when no extension is registered. With
-   * null, no operation takes a hook code path: every call site tests this one
-   * field and goes on as before.
-   */
-  /** @internal */ _hooks: HookRunner | null = null
-  /** Does this instance load the extensions config.yaml lists? Off for a library or a server. */
-  /** @internal */ _configExtensions = false
-  /** The records sink a host passed in; absent: files under the PLUR home. */
-  /** @internal */ _extensionLog: AppendLog | undefined
-  /** The state of config.yaml and the approvals when they last listed no extension. */
-  /** @internal */ _noExtensions: string | null = null
-  /** The extension whose write through PLUR is in progress, if any. */
-  /** @internal */ static _extensionWriter = new AsyncLocalStorage<string>()
-  /** Set while the owner's release of a held draft is written: extensions are told, not asked. */
-  /** @internal */ static _ownerReview = new AsyncLocalStorage<true>()
-  /** The model the host lends extensions (`ctx.llm`). */
-  /** @internal */ _extensionLlmFunction: LlmFunction | undefined
-  /** What extensions returned for a save, by the memory handed back. */
-  /** @internal */ _extensionResults = new WeakMap<object, ExtensionsResult>()
-  /**
-   * The open session, when the host knows of exactly one. What extensions do
-   * in an operation that names no session is counted for this one.
-   */
-  openSession?: () => string | undefined
-  /** Observers that are still running. */
-  /** @internal */ _observing = new Set<Promise<void>>()
-  /** The runner built from config.yaml, and the state of the files it was built from. */
-  /** @internal */ _configHooks: { key: string; runner: Promise<HookRunner | null>; problems: string[] } | null = null
-  /**
-   * Set when bound to a `remote-only` folder: writes go only to its team scope
-   * (or another writable team scope), and recall/inject read only that scope
-   * plus installed packs. Null everywhere else.
-   */
-  /** @internal */ _boundFolder: RemoteOnlyBinding | null = null
-  /** @internal */ _boundGit?: GitScopeOutcome
-  /** The decision of the folder this instance is bound to; undefined when it is bound to none. */
-  /** @internal */ _boundMode?: string
-  /** The folder decision in effect for this operation, as {@link _activeBinding} is taken. */
-  /** @internal */ _folderMode(): string | undefined {
-    const ctx = Plur._lockBinding.getStore()
-    return ctx?.plur === this ? ctx.mode : this._boundMode
-  }
-  /** @internal */ _boundWithheld?: WithheldServers
-  /**
-   * True when the bound folder sends this server nothing on its own
-   * (WithheldServers in folders.ts). `certain`: only when the server's own
-   * list says so, not when that list is stale or unreadable.
-   */
-  _withholdsServer(url: string, opts: { certain?: boolean } = {}): boolean {
-    const w = this._boundWithheld
-    if (!w || (opts.certain && !w.certain)) return false
-    return w.servers === 'all' || w.servers.includes(normalizeEndpointUrl(url))
-  }
-  /** @internal */ _gitFolderScope(): string | null {
-    const ctx = Plur._lockBinding.getStore()
-    const git = ctx?.plur === this ? ctx.git : this._boundGit
-    return git?.kind === 'scope' ? git.scope
-      : git?.kind === 'local' || git?.kind === 'unknown' ? 'local' : null
-  }
-  /**
-   * The binding in effect for THIS operation: the
-   * one a public mutator captured when it started, else the current one. A
-   * rebind while an operation waits on the network does not change it.
-   */
-  /** @internal */ get _remoteOnly(): RemoteOnlyBinding | null { return this._activeBinding() }
 
-  /** Run `fn` with the binding captured now, unless an outer operation of this instance already captured one. */
-  /** @internal */ _captured<T>(fn: () => T): T {
-    const ctx = Plur._lockBinding.getStore()
-    if (ctx?.plur === this) return fn()
-    return Plur._lockBinding.run({ plur: this, binding: this._boundFolder, git: this._boundGit, mode: this._boundMode }, fn)
-  }
-  /** Cross-encoder reranker, resolved lazily on first `rerank: true` recall; "off" when PLUR_RERANKER is unset. */
-  /** @internal */ _reranker: RerankerAdapter | null = null
-  /** Logged once per instance if a reranker's cached self-eval is 'harmful'; advisory only, never auto-disables. */
-  /** @internal */ _rerankerEvalAdvisoryDone = false
-  /** mtime (ms) of config.yaml at last load — drives reloadConfigIfChanged. */
-  /** @internal */ configStamp = ''
-  /** Local store entries dropped at load because they name the primary file or a store already registered under another spelling. */
-  /** @internal */ _ignoredDuplicates: Array<{ entry: StoreEntry; duplicateOf: string }> = []
-  /** @internal */ _warnedDuplicateStores = new Set<string>()
-  /** What in config.yaml was not used as written, as of the last load; see {@link configIssues}. */
-  /** @internal */ _configIssues: ConfigIssue[] = []
-  /** @internal */ _autoMigrate = false
-  /** @internal */ _configStatus: ConfigStatus = 'missing'
-  /** key\0reason of the config issues already logged by this instance. */
-  /** @internal */ _warnedConfigIssues = new Set<string>()
-  /** url\0scope of pinned scopes already warned as unlisted by /me. */
-  /** @internal */ _warnedPinnedUnlisted = new Set<string>()
-  /** Whether constructor-time cwd store discovery is enabled for this instance. */
-  /** @internal */ _autoDiscover = true
-  /**
-   * Read-only instance. Guards three write surfaces: the primary store
-   * ({@link ReadonlyStoreGuard}), secondary file stores (wrapped in `_storeAt`),
-   * and remote stores (mutators call {@link _assertWritable} before routing).
-   */
-  /** @internal */ readonly _readonly: boolean = false
-  /** Who this instance writes for when a call names no actor. */
-  /** @internal */ _defaultActor: PinActor | undefined
-  /** @internal */ _defaultRequester: Requester | undefined
-  /** Where the user acts on this instance's next steps: next steps are worded for it (#1977). */
-  /** @internal */ _remedyHost: RemedyHost = 'terminal'
-  /** Unsubscribes this instance from its store's id-rename reports; see `close()`. */
-  /** @internal */ _unsubscribeRenames: (() => void) | null = null
-  /** The engine's clock (the `now` option); real time unless one was given. */
-  /** @internal */ _clock: Clock = systemClock
-  /**
-   * The engine's current time: what stamps memories and history events, dates
-   * new ids, and is "now" for decay and validity windows. Locks, leases,
-   * backups, deadlines and caches read the machine's clock instead.
-   */
-  /** @internal */ _now(): Date { return this._clock() }
+  /** @internal */ _now(): Date { return this._runtime.now() }
 
   /**
    * Detach this instance from resources it subscribed to on a store it does
@@ -310,24 +324,10 @@ export class Plur {
    * the store: the caller passed it in and owns its lifecycle. Idempotent.
    */
   close(): void {
-    this._unsubscribeRenames?.()
-    this._unsubscribeRenames = null
+    if (this._fixedBinding !== undefined) return
+    this._runtime.close()
   }
 
-  /**
-   * @param options.path  Root directory (defaults to `PLUR_PATH` or `~/.plur`).
-   * @param options.store Source of truth for primary engram state (default
-   *   `QueuedYamlStore(paths.engrams)`); nothing touches `engrams.yaml` directly.
-   * @param options.autoDiscover Run cwd project-store discovery in the
-   *   constructor (default true; `PLUR_AUTO_DISCOVER=0` flips it).
-   * @param options.cwd Directory discovery walks up from (default cwd).
-   * @param options.readonly Every mutation throws {@link ReadonlyStoreError};
-   *   reads work, but recall's activation refresh is skipped.
-   * @param options.extensions Extensions to run, in the order their hooks
-   *   take effect (experimental). The caller has chosen the code, so there is
-   *   no approval step. Absent or empty: no hook machinery exists.
-   * @param options.now The engine's clock; see the option's own note.
-   */
   constructor(options?: {
     path?: string
     store?: PrimaryStore
@@ -357,10 +357,20 @@ export class Plur {
     /** The app this instance belongs to, recorded as `attribution.runtime` on what it saves. */
     runtime?: { name: string; version?: string }
   }) {
+    this._root = this
+    const paths = detectPlurStorage(options?.path)
+    const isReadonly = options?.readonly === true
+    const baseStore = options?.store ?? new QueuedYamlStore(paths.engrams)
+    const guardedBaseStore = isReadonly ? new ReadonlyStoreGuard(baseStore) : baseStore
+    this._runtime = new EngineRuntime({
+      paths,
+      basePrimaryStore: guardedBaseStore,
+      readonly: isReadonly,
+      clock: resolveClock(options?.now),
+    })
+    if (baseStore instanceof QueuedYamlStore) this._queuedStore = baseStore
     this._ownRuntime = sanitizeClientRuntime(options?.runtime)
     this._autoMigrate = options?.autoMigrate === true
-    this._clock = resolveClock(options?.now)
-    this.paths = detectPlurStorage(options?.path)
     this._extensionLog = options?.extensionRecords
     this._extensionLlmFunction = options?.extensionLlm
     if (options?.extensions?.length) {
@@ -369,12 +379,8 @@ export class Plur {
       this._configExtensions = options?.configExtensions === true
     }
     if (options?.remedyHost) this._remedyHost = options.remedyHost
-    this._readonly = options?.readonly === true
     this._defaultRequester = options?.requester ?? requesterFromEnv()
     if (options?.actor !== undefined) this.setDefaultActor(options.actor)
-    const baseStore = options?.store ?? new QueuedYamlStore(this.paths.engrams)
-    if (baseStore instanceof QueuedYamlStore) this._queuedStore = baseStore
-    this._basePrimaryStore = this._readonly ? new ReadonlyStoreGuard(baseStore) : baseStore
     // A store that renames a clashing id on write (Postgres `save`) reports the
     // rename here, and it is recorded in THIS instance's history like every
     // other rename — nothing lost or hidden, never log-only. Every instance on
@@ -482,9 +488,6 @@ export class Plur {
     } else if (indexTier === 'sqlite' ? this.config.index !== false : this.config.index) {
       this.indexedStorage = new IndexedStorage(this.paths.engrams, this.paths.db, this.config.stores)
     }
-    // Per-instance embeddings setting is read via `this._embeddingsDisabled`
-    // rather than mutating process-global `setEmbeddingsEnabled`, so one store
-    // with `embeddings.enabled: false` never clobbers another `Plur` instance.
     // Clean-up of what interrupted processes left beside the local stores, then
     // a one-time auto-purge of tension false positives left by an older dedup
     // prompt that created conflicts, guarded by a sentinel file. A constructor
@@ -500,23 +503,9 @@ export class Plur {
     return this.paths.root
   }
 
-  /** Whether this instance's config disables embeddings (without affecting other instances). */
   /** @internal */ get _embeddingsDisabled(): boolean {
-    return this.config.embeddings?.enabled === false
+    return this._runtime.embeddingsDisabled
   }
-
-  /**
-   * Per-instance pool of RemoteStore drivers, keyed by url+scope, each with its
-   * own TTL cache. `_loadRemoteCached` is a synchronous PEEK that NEVER fires
-   * a load: it returns [] until `warmRemoteCaches()` warms the driver.
-   */
-  /** @internal */ _remoteStores = new Map<string, RemoteStore>()
-  /** Ids whose outbox delivery THIS instance is pushing right now; a second pusher skips them. */
-  /** @internal */ _outboxInFlight = new Set<string>()
-  /** The default store, which keeps the queue in outbox.yaml. Unset for an injected store, which keeps it on its rows. */
-  /** @internal */ _queuedStore?: QueuedYamlStore
-  /** Write-time reinforcements, keyed by the engram object `learn` returned. */
-  /** @internal */ _reinforced = new WeakMap<object, { decision: 'REINFORCE'; existing_id: string; existing_statement: string; swallowed: string }>()
 
   /** Who this instance writes for when a call names no actor. */
   get defaultActor(): PinActor | undefined { return this._defaultActor }
@@ -529,46 +518,36 @@ export class Plur {
   /** Where the user acts on this instance's next steps: a terminal (default) or the Claude Desktop extension. */
   get remedyHost(): RemedyHost { return this._remedyHost }
 
-  /**
-   * Run a read-modify-write under exclusive access to the store that owns `path`.
-   * Load → mutate → save is only safe under mutual exclusion, and `save()`
-   * replaces the whole corpus, so a lost race deletes committed rows.
-   * @see PrimaryStore.withExclusiveAccess
-   */
   /** @internal */ async _withStoreLock<T>(path: string, fn: () => Promise<T>, lockOptions?: AsyncLockOptions): Promise<T> {
-    // One binding per locked operation, used for every store access inside it,
-    // so a mid-operation rebind cannot turn a guarded read into an unguarded
-    // write. A nested lock keeps the outer binding.
+    if (this._fixedBinding !== undefined) {
+      return await Plur._lockBinding.run({
+        plur: this._root,
+        binding: this._fixedBinding.remoteOnly,
+        git: this._fixedBinding.git,
+        mode: this._fixedBinding.mode,
+        withheld: this._fixedBinding.withheld,
+      }, () => this._withStoreLockBound(path, fn, lockOptions))
+    }
     const ctx = Plur._lockBinding.getStore()
     if (ctx?.plur === this) return await this._withStoreLockBound(path, fn, lockOptions)
-    return await Plur._lockBinding.run({ plur: this, binding: this._boundFolder, git: this._boundGit, mode: this._boundMode }, () => this._withStoreLockBound(path, fn, lockOptions))
+    return await Plur._lockBinding.run({
+      plur: this,
+      binding: this._boundFolder,
+      git: this._boundGit,
+      mode: this._boundMode,
+      withheld: this._boundWithheld,
+    }, () => this._withStoreLockBound(path, fn, lockOptions))
   }
 
   /** @internal */ async _withStoreLockBound<T>(path: string, fn: () => Promise<T>, lockOptions?: AsyncLockOptions): Promise<T> {
     const store = this._storeAt(path)
-    const lockKey = store.location ?? path
-    const guarded = async (): Promise<T> => {
-      this._maybeDailyBackup(path)
-      return await fn()
-    }
-    if (store.withExclusiveAccess) return await store.withExclusiveAccess(guarded)
-    return await withAsyncLock(lockKey, guarded, lockOptions)
+    return await this._runtime.withStoreLock(store, path, fn, () => this._maybeDailyBackup(path), lockOptions)
   }
-
-  /** @internal */ _mintedCache: { day: string; ids: Set<string> } | null = null
 
   /** The store of record for this instance's own engrams. */
   get primaryStore(): PrimaryStore {
     return this._basePrimaryStore
   }
-
-  /**
-   * The `/me` identity each remote token last reported, keyed `normalizedUrl::token`.
-   * Filled by every successful `/me`; dropped when a later `/me` fails, so
-   * "unknown" — never fetched, offline, token rejected — is the fail-closed state.
-   */
-  /** @internal */ _meIdentities = new Map<string, { username: string; org_id: string }>()
-  /** @internal */ _provenanceStoreInstance?: ProvenanceStore
 
   /** Fold a personal `user:` scope to its configured store's scope before async/batch hash dedup runs. */
   /** @internal */ _canonicalLearnContext<C extends { scope?: string } | undefined>(context: C): C {
@@ -576,14 +555,6 @@ export class Plur {
     const scope = this._canonicalPersonalScope(context.scope)
     return scope === context.scope ? context : { ...context, scope } as C
   }
-
-  /** Last per-host recall outcomes (in-process), keyed by normalized URL. */
-  /** @internal */ _lastRemoteOutcomes = new Map<string, { outcome: HostRecallOutcome; observed_at: number }>()
-  /** Token of each claim this instance holds, so a release removes only its own. */
-  /** @internal */ _outboxClaimTokens = new Map<string, string>()
-  /** Background embedding-cache fills this instance started (0 or 1). */
-  /** @internal */ _embeddingFillStarts = 0
-  /** @internal */ _embeddingFillChecking = false
 
   /** Why a hybrid recall or injection answered without its semantic leg. */
   /** @internal */ static readonly DEGRADED_MESSAGES: Record<DegradedReason, string> = {
@@ -638,11 +609,28 @@ for (const name of Object.getOwnPropertyNames(Plur.prototype)) {
   const original = d.value as (...args: unknown[]) => unknown
   // The capture itself is inline (no method of the instance is called), so a
   // call is exactly one call on the instance: the folder-off test counts them.
-  const als = (Plur as unknown as { _lockBinding: AsyncLocalStorage<{ plur: Plur; binding: RemoteOnlyBinding | null; git?: GitScopeOutcome; mode?: string }> })._lockBinding
+  const als = (Plur as unknown as { _lockBinding: AsyncLocalStorage<LockBindingContext> })._lockBinding
   const wrapped = function (this: Plur, ...args: unknown[]) {
+    const fixed = (this as unknown as { _fixedBinding?: FolderBinding })._fixedBinding
+    if (fixed !== undefined) {
+      const root = (this as unknown as { _root: Plur })._root
+      return als.run(
+        { plur: root, binding: fixed.remoteOnly, git: fixed.git, mode: fixed.mode, withheld: fixed.withheld },
+        () => original.apply(this, args),
+      )
+    }
     const ctx = als.getStore()
     if (ctx?.plur === this) return original.apply(this, args)
-    return als.run({ plur: this, binding: (this as unknown as { _boundFolder: RemoteOnlyBinding | null })._boundFolder, git: (this as unknown as { _boundGit?: GitScopeOutcome })._boundGit, mode: (this as unknown as { _boundMode?: string })._boundMode }, () => original.apply(this, args))
+    return als.run(
+      {
+        plur: this,
+        binding: (this as unknown as { _boundFolder: RemoteOnlyBinding | null })._boundFolder,
+        git: (this as unknown as { _boundGit?: GitScopeOutcome })._boundGit,
+        mode: (this as unknown as { _boundMode?: string })._boundMode,
+        withheld: (this as unknown as { _boundWithheld?: WithheldServers })._boundWithheld,
+      },
+      () => original.apply(this, args),
+    )
   }
   Object.defineProperty(wrapped, BINDING_CAPTURED, { value: true })
   Object.defineProperty(Plur.prototype, name, { ...d, value: wrapped })

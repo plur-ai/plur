@@ -14,7 +14,7 @@ import { acceptDiscoveredScopes } from '../server-discovery.js'
 import { isSafeScopeName, safeOrigin, withCompatScope } from '../store-expand.js'
 import type { MeResponse } from '../store/remote-store.js'
 import { classifyRemoteFailure, isAuthFailure } from '../remote-failure.js'
-import { normalizeEndpointUrl, RemoteHttpError, RemoteStore, tokenEnvUnsetMessage } from '../store/remote-store.js'
+import { normalizeEndpointUrl, RemoteHttpError, tokenEnvUnsetMessage } from '../store/remote-store.js'
 import { checkOwnerTerminal } from '../owner-gate.js'
 import { acceptedClaims, heldClaims, mountWaiting, splitGranted, withAccepted, type HeldServerClaims } from '../server-claims.js'
 import { RemoteConfigurationError, RemoteRequestError } from '../store/authenticated-fetch.js'
@@ -598,7 +598,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
       const secrets = [token ?? '', entry.url, normalizeEndpointUrl(entry.url), endpoint.username, endpoint.password, ...endpoint.searchParams.values(), endpoint.hash.slice(1)]
       const scrub = (text: string) => secrets.reduce((s, secret) => secret ? redactToken(s, secret) : s, text)
       const add = (name: ServerStoreCheck['checks'][number]['name'], result: CheckResult, detail: string) => checks.push({ name, result, detail: scrub(detail) })
-      const driver = new RemoteStore(entry.url, token ?? '', typeof entry.scope === 'string' ? entry.scope : '', { tokenEnv })
+      const driver = this._runtime.storeRouter.createTransientDriver(entry.url, token ?? '', typeof entry.scope === 'string' ? entry.scope : '', { tokenEnv })
       const signal = AbortSignal.timeout(timeoutMs)
       let me: MeResponse | undefined
       if (!token) {

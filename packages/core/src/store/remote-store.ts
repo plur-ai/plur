@@ -309,20 +309,29 @@ export function salvageRemoteRow(
 }
 
 /**
- * Advertised capabilities per (url, token), for the life of the process.
- * Filled by every successful `me()` — session start already calls it
- * — and consulted by `hasCapability()`, which calls `/me` at most once per
- * (url, token) when nothing has filled it yet. Never one call per rating.
+ * Advertised capabilities per `(apiBase, token)`, scoped to one `EngineRuntime`
+ * (or the default fallback cache for standalone `RemoteStore` callers).
+ * Filled by every successful `me()` and consulted by `hasCapability()`, which
+ * calls `/me` at most once per `(url, token)` when nothing has filled it yet.
+ * Never one call per rating.
  */
-const CAPABILITY_CACHE = new Map<string, Promise<string[]>>()
+export class RemoteCapabilityCache {
+  readonly pending = new Map<string, Promise<string[]>>()
+  /** Capability sets that have already arrived, for synchronous readers. */
+  readonly known = new Map<string, string[]>()
 
-/** The sets in {@link CAPABILITY_CACHE} that have arrived, for callers that cannot wait. */
-const KNOWN_CAPABILITIES = new Map<string, string[]>()
+  clear(): void {
+    this.pending.clear()
+    this.known.clear()
+  }
+}
 
-/** Test seam — forget every cached capability set. */
+/** Fallback cache for standalone `new RemoteStore(...)` callers without an `EngineRuntime`. */
+const DEFAULT_CAPABILITY_CACHE = new RemoteCapabilityCache()
+
+/** Test seam — forget every cached capability set in the standalone default cache. */
 export function _resetRemoteCapabilityCache(): void {
-  CAPABILITY_CACHE.clear()
-  KNOWN_CAPABILITIES.clear()
+  DEFAULT_CAPABILITY_CACHE.clear()
 }
 
 /**
@@ -411,6 +420,7 @@ export function buildWireBody(engram: Engram, idempotencyKey?: string): string {
 export class RemoteStore {
   private cache: { ts: number; engrams: Engram[] } | null = null
   private inFlight: Promise<Engram[]> | null = null
+  private readonly capabilityCache: RemoteCapabilityCache
 
   constructor(
     private readonly url: string,    // e.g. https://plur.example.com/sse — but we hit /api/v1
@@ -420,8 +430,12 @@ export class RemoteStore {
       ttlMs?: number; tokenEnv?: string
       /** Is this one of the scopes configured for the token? Asked about a row fetched by id. Absent: any. */
       acceptsScope?: (scope: string) => boolean
+      /** Runtime-scoped capability cache; defaults to the standalone fallback cache when omitted. */
+      capabilityCache?: RemoteCapabilityCache
     } = {},
-  ) {}
+  ) {
+    this.capabilityCache = opts.capabilityCache ?? DEFAULT_CAPABILITY_CACHE
+  }
 
   /** The configured endpoint url — the key the per-host health state uses
    *  (normalized by its readers). Read-only. */
@@ -639,8 +653,8 @@ export class RemoteStore {
       throw new RemoteHttpError(r.status, `Remote /me failed: ${r.status}`, code)
     }
     const parsed = parseMeResponse(r.json, this.url)
-    CAPABILITY_CACHE.set(this.capabilityKey(), Promise.resolve(parsed.capabilities))
-    KNOWN_CAPABILITIES.set(this.capabilityKey(), parsed.capabilities)
+    this.capabilityCache.pending.set(this.capabilityKey(), Promise.resolve(parsed.capabilities))
+    this.capabilityCache.known.set(this.capabilityKey(), parsed.capabilities)
     return parsed
   }
 
@@ -1042,17 +1056,17 @@ export class RemoteStore {
    */
   async hasCapability(name: string): Promise<boolean> {
     const key = this.capabilityKey()
-    let pending = CAPABILITY_CACHE.get(key)
+    let pending = this.capabilityCache.pending.get(key)
     if (!pending) {
       pending = this.me().then(m => m.capabilities, () => [] as string[])
-      CAPABILITY_CACHE.set(key, pending)
+      this.capabilityCache.pending.set(key, pending)
     }
     return (await pending).includes(name)
   }
 
   /** {@link hasCapability} from what is already known; no request. */
   knownCapability(name: string): boolean {
-    return KNOWN_CAPABILITIES.get(this.capabilityKey())?.includes(name) === true
+    return this.capabilityCache.known.get(this.capabilityKey())?.includes(name) === true
   }
 
   async count(filter?: { status?: string }): Promise<number> {

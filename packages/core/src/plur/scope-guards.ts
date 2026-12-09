@@ -7,13 +7,12 @@ import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import type { ScopeRoutingConfig } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { MeasuredUnderSchema, type MeasuredUnder } from '../schemas/engram.js'
-import { type ScopeMetadata, type SensitivityCategory } from '../schemas/scope-metadata.js'
+import { type ScopeMetadata } from '../schemas/scope-metadata.js'
 import { decideAutoRoute, rankScopes, SCOPE_MATCH_THRESHOLD, type AutoRouteDecision, type ScopeCandidate, type ScopeSignals, type ScopeSource } from '../scope-routing.js'
 import { isStoredPrivate } from '../visibility.js'
 import { isSharedScope } from '../scope-util.js'
 import { operatorScopeProblem } from '../scope-target.js'
 import type { SecretMatch } from '../secrets.js'
-import { detectSensitive, SCAN_TRUNCATED, sensitivityCategory } from '../secrets.js'
 import { admitWrite, refusalError, type WriteAdmission, type WriteAdmitted, type WriteChange, type WriteRequest } from '../write-gate.js'
 import type {
     LearnContext
@@ -123,28 +122,11 @@ export interface ScopeGuardsMethods {
 
 export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
   getScopeMetadata(scope: string): ScopeMetadata | undefined {
-    const entry = (this.config.stores ?? []).find(
-      s => s.scope === scope &&
-        (s.description !== undefined || s.covers !== undefined || s.sensitivity !== undefined),
-    )
-    if (!entry) return undefined
-    return {
-      scope,
-      description: entry.description ?? '',
-      covers: entry.covers ?? [],
-      ...(entry.sensitivity ? { sensitivity: entry.sensitivity } : {}),
-    }
+    return this._runtime.scopeGuard.getScopeMetadata(scope, this.config.stores ?? [])
   },
 
   listScopeMetadata(): ScopeMetadata[] {
-    const seen = new Set<string>()
-    const out: ScopeMetadata[] = []
-    for (const s of this.config.stores ?? []) {
-      if (seen.has(s.scope)) continue
-      const md = this.getScopeMetadata(s.scope)
-      if (md) { out.push(md); seen.add(s.scope) }
-    }
-    return out
+    return this._runtime.scopeGuard.listScopeMetadata(this.config.stores ?? [])
   },
 
   // Synchronous: it does no async work.
@@ -160,20 +142,12 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
 
   previewAutoRoute(input: ScopeSignals): AutoRouteDecision {
     this.reloadConfigIfChanged()
-    if (this.config.auto_route_scope === false) {
-      return { action: 'no-match', scope: null, candidate: null, refusedShared: null }
-    }
-    const cfg = this.config.scope_routing ?? {}
-    const candidates = rankScopes(
+    return this._runtime.scopeGuard.previewAutoRoute(
       input,
+      this.config,
       this._writableScopeMetadata(),
-      cfg.weight_tag !== undefined ? { weightTag: cfg.weight_tag } : undefined,
+      this.config.stores ?? [],
     )
-    return decideAutoRoute(candidates, {
-      matchThreshold: cfg.match_threshold ?? SCOPE_MATCH_THRESHOLD,
-      allowSharedScope: cfg.allow_shared_auto_route === true,
-      refuseScope: s => this._refuseRemotePersonalAutoRoute(s),
-    })
   },
 
   suggestScope(input: ScopeSignals, options?: { minConfidence?: number }): ScopeCandidate[] {
@@ -189,35 +163,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
   },
 
   _offendingHitsForScope(statement: string, scope: string): SecretMatch[] {
-    // Guard runs when data can leave the machine: a SHARED scope (others read it)
-    // OR a REMOTE-backed scope (routes to a remote store). A scope that is neither
-    // — `global`/`local`/a local-file store — stays on this machine, so there is
-    // nothing to leak and the demotion target (local) is where it lives anyway.
-    // "Remote-backed" here is ANY url store with this exact scope, not the
-    // personal-store selection: callers that PATCH or push to a concrete url
-    // entry rely on this scan.
-    if (!isSharedScope(scope) && !this._hasUrlStoreForScope(scope)) return []
-    const hits = detectSensitive(statement)
-    if (hits.length === 0) return []
-    const policy = this.getScopeMetadata(scope)?.sensitivity
-    // An EMPTY forbid list means "not configured", not "forbid nothing".
-    // Omitting the block already says "forbid nothing", and a layer that
-    // normalises a partial policy may fill absent keys with empty arrays; an
-    // explicit `[]` must not switch this scope's scan off while making it look
-    // more governed than a scope with no policy. Length check rather than `??`,
-    // so both shapes default.
-    const forbid = new Set<SensitivityCategory>(
-      policy?.forbid && policy.forbid.length > 0 ? policy.forbid : ['secrets', 'infra'],
-    )
-    const allow = new Set<string>(policy?.allow ?? [])
-    return hits.filter(h => {
-      // Fail-closed: a truncated-scan signal is always offending — the
-      // unscanned tail can't be certified clean, and no scope policy may allow it.
-      if (h.pattern === SCAN_TRUNCATED) return true
-      const category = sensitivityCategory(h.pattern)
-      if (allow.has(category) || allow.has(h.pattern)) return false
-      return forbid.has(category)
-    })
+    return this._runtime.scopeGuard.offendingHitsForScope(statement, scope, this.config.stores ?? [])
   },
 
   _engramContextFields(engram: Engram): Record<string, unknown> | undefined {
@@ -225,27 +171,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
   },
 
   _guardExplicitUpdate(statement: string, scope: string, isRemote: boolean, contextFields?: Record<string, unknown>): { scope: string; visibility: 'private' } | null {
-    // Scan statement + context fields (mirrors _guardSensitiveScope). Omit the
-    // context join entirely when there are no fields so a clean-statement scan
-    // reads exactly the statement.
-    const scanText = contextFields
-      ? `${statement}\n${JSON.stringify(contextFields)}`
-      : statement
-    const offending = this._offendingHitsForScope(scanText, scope)
-    if (offending.length === 0) return null
-    const patterns = [...new Set(offending.map(h => h.pattern))].join(', ')
-    if (isRemote) {
-      throw new Error(
-        `Cannot update a shared/remote engram with sensitive content: ${patterns}. ` +
-        `Use a local scope or config.allow_secrets.`,
-      )
-    }
-    logger.warning(
-      `[plur] sensitive content (${patterns}) held back from shared scope "${scope}" — ` +
-      `demoted to local/private so it is not written to a shared store. ` +
-      `Re-scope deliberately if this is a false positive.`,
-    )
-    return { scope: 'local', visibility: 'private' }
+    return this._runtime.scopeGuard.guardExplicitUpdate(statement, scope, isRemote, this.config.stores ?? [], contextFields)
   },
 
   async _resolveUnscopedScope(statement: string, context?: LearnContext): Promise<UnscopedScopeResolution> {

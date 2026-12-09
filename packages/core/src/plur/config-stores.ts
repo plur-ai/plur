@@ -13,7 +13,7 @@ import { classifyStoreDuplicates, removePrimaryStoreEntries } from '../store-dup
 import { collapseExpandedStores, identityBaseOf, isSafeScopeName, isServerStoreEntry, mergeSensitivityForWriteback, safeOrigin, serverEntryIdentities } from '../store-expand.js'
 import { scopeArg } from '../shell.js'
 import { classifyRemoteFailure, isAuthFailure } from '../remote-failure.js'
-import { normalizeEndpointUrl, RemoteStore } from '../store/remote-store.js'
+import { normalizeEndpointUrl, type RemoteStore } from '../store/remote-store.js'
 import { isLoopback } from '../device-sign-in.js'
 import { withLock } from '../file-lock.js'
 import { REFUSED_CREDENTIAL_WRITE } from '../atomic-write.js'
@@ -674,7 +674,7 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
 
     // A throwaway driver, not _getRemoteDriver: an unverified token must not
     // be cached as this url's driver.
-    const driver = new RemoteStore(url, token, scope)
+    const driver = this._runtime.storeRouter.createTransientDriver(url, token, scope)
     let me: Awaited<ReturnType<RemoteStore['me']>>
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined
     try {

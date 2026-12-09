@@ -56,6 +56,7 @@ export type PlurErrorCode =
   | 'token_env_unset'
   | 'memory-locked'
   | 'sync_join_needed'
+  | 'fixed_folder_binding'
   | (string & {})
 
 export class PlurError extends Error {

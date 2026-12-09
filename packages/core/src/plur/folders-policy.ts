@@ -2,9 +2,9 @@ import * as fs from 'fs'
 import yaml from 'js-yaml'
 import { homedir, tmpdir } from 'os'
 import { basename, dirname, join, resolve } from 'path'
+import { PlurError } from '../errors.js'
 import { walkUpToCeiling } from '../fs-walk.js'
 import { namespaceEngramId } from '../engrams.js'
-import { escapedPath as folderEscaped } from '../folder-ask.js'
 import { plurCommand } from '../shell.js'
 import {
     answerFolderNotNow as _answerFolderNotNow,
@@ -21,7 +21,7 @@ import {
     type FolderEntry,
     type FolderPolicy,
 } from '../folders.js'
-import { loadGitScopeSources, readGitOrigin, type GitScopeOutcome, type GitScopeSource } from '../git-origin.js'
+import { loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from '../git-origin.js'
 import { Plur } from '../index.js'
 import { PinDeniedError, type PinActor } from '../pin-policy.js'
 import { logger } from '../logger.js'
@@ -34,7 +34,6 @@ import {
 } from '../remote-only.js'
 import { formatServerSessionLine, type ServerSessionState } from '../save-destination.js'
 import type { Engram } from '../schemas/engram.js'
-import { isLocalOnlyScope } from '../scope-target.js'
 import { isScopeWithin, isSharedScope } from '../scope-util.js'
 import { resolveScopeTarget } from '../store-resolver.js'
 import { isQueuedForFolder } from '../store/remote-only-store-guard.js'
@@ -108,6 +107,21 @@ export interface FoldersPolicyMethods {
 
   /** Bind to an unresolvable folder: fails closed so nothing is read or written until a later bind succeeds. */
   bindFolderUnresolved(dir: string, why: string): void
+
+  /**
+   * Return a lightweight immutable scoped view of this `Plur` instance bound to `dir`
+   * (sharing the same underlying `EngineRuntime` without mutating the parent instance).
+   */
+  forFolder(dir: string, policy?: FolderPolicy, options?: { home?: string }): Plur
+
+  /**
+   * Return a lightweight immutable scoped view of this `Plur` instance bound to an
+   * already-resolved folder policy without mutating the parent instance.
+   */
+  forFolderPolicy(dir: string | null, policy: FolderPolicy): Plur
+
+  /** @internal */
+  _assertMutableBinding(): void
 
   /** @internal */
   _remoteOnlyError(refusal: RemoteOnlyRefusal, requested?: string, detail?: string): RemoteOnlyWriteError
@@ -205,32 +219,15 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
   },
 
   resolveFolderPolicy(dir: string, options?: { home?: string; readOnly?: boolean }): FolderPolicy {
-    return _resolveFolderPolicy(dir, {
-      root: this.paths.root,
-      gitScopes: loadGitScopeSources(this.paths.root),
-      readOrigin: d => {
-        const path = canonicalize(d)
-        const now = Date.now()
-        const cached = this._gitOrigins.get(path)
-        if (cached && now >= cached.at && now - cached.at < 30_000) return cached.origin
-        const origin = readGitOrigin(path)
-        // Bound memory for long-lived clients that visit many folders.
-        if (this._gitOrigins.size >= 256) this._gitOrigins.clear()
-        this._gitOrigins.set(path, { at: now, origin })
-        return origin
-      },
-      ...(options?.home ? { home: options.home } : {}),
-      ...(options?.readOnly ? { readOnly: true } : {}),
-    })
+    return this._runtime.folderPolicy.resolve(dir, options)
   },
 
   gitScopeSources(): GitScopeSource[] {
-    return loadGitScopeSources(this.paths.root)
+    return this._runtime.folderPolicy.gitScopeSources()
   },
 
   folderDefaultScope(dir: string): { mode: FolderPolicy['mode']; scope: string | null; git: GitScopeOutcome | null } {
-    const policy = this.resolveFolderPolicy(dir, { readOnly: true })
-    return { mode: policy.mode, scope: policy.scope ?? null, git: policy.git ?? null }
+    return this._runtime.folderPolicy.folderDefaultScope(dir)
   },
 
   async serverSessionLines(dir: string, admittedPolicy?: FolderPolicy): Promise<string[]> {
@@ -283,7 +280,34 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
     })
   },
 
+  _assertMutableBinding(): void {
+    if (this._fixedBinding !== undefined) {
+      throw new PlurError(
+        'fixed_folder_binding',
+        `Cannot mutate folder binding on a fixed view for "${this._fixedBinding.folder}". Call forFolder() for another folder instead.`,
+      )
+    }
+  },
+
+  forFolder(dir: string, policy?: FolderPolicy, options?: { home?: string }): Plur {
+    const resolved = policy ?? this.resolveFolderPolicy(dir, { ...options, readOnly: true })
+    return this.forFolderPolicy(dir, resolved)
+  },
+
+  forFolderPolicy(dir: string | null, policy: FolderPolicy): Plur {
+    const binding = this._runtime.folderPolicy.buildBinding(dir ?? '', policy)
+    const view = Object.create(this._root) as Plur
+    Object.defineProperty(view, '_fixedBinding', {
+      value: binding,
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    })
+    return view
+  },
+
   bindFolder(dir: string, options?: { home?: string }): FolderPolicy {
+    this._assertMutableBinding()
     // Binding only looks: it never imports a legacy trust.yaml.
     const policy = this.resolveFolderPolicy(dir, { ...options, readOnly: true })
     this.bindFolderPolicy(dir, policy)
@@ -291,29 +315,21 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
   },
 
   bindFolderPolicy(dir: string, policy: FolderPolicy): void {
-    this._boundGit = policy.mode === 'on' ? policy.git : undefined
-    this._boundMode = policy.mode
-    this._boundWithheld = policy.withheld
-    if (policy.reason === 'malformed-map' || policy.reason === 'resolver-error') {
-      // Fail safe: the map may hold an
-      // `off` or a remote-only decision we cannot see, so read and write nothing.
-      const where = policy.mapError
-      const why = policy.reason === 'resolver-error'
-        ? `the folder decision for ${folderEscaped(dir)} could not be resolved`
-        : where
-          ? `the folder map ${folderEscaped(where.file)}${where.line !== undefined ? ` (line ${where.line})` : ''} could not be read`
-          : 'the folder map could not be read'
-      this._boundFolder = { folder: dir, scope: null, blocked: why }
-      return
-    }
-    this._boundFolder = policy.mode === 'remote-only' ? { folder: dir, scope: policy.scope ?? null } : null
+    this._assertMutableBinding()
+    const binding = this._runtime.folderPolicy.buildBinding(dir, policy)
+    this._boundGit = binding.git
+    this._boundMode = binding.mode
+    this._boundWithheld = binding.withheld
+    this._boundFolder = binding.remoteOnly
   },
 
   bindFolderUnresolved(dir: string, why: string): void {
-    this._boundGit = undefined
-    this._boundMode = 'ask'
-    this._boundWithheld = undefined
-    this._boundFolder = { folder: dir, scope: null, blocked: `the folder decision for ${folderEscaped(dir)} could not be resolved (${folderEscaped(why)})` }
+    this._assertMutableBinding()
+    const binding = this._runtime.folderPolicy.buildUnresolvedBinding(dir, why)
+    this._boundGit = binding.git
+    this._boundMode = binding.mode
+    this._boundWithheld = binding.withheld
+    this._boundFolder = binding.remoteOnly
   },
 
   _remoteOnlyError(refusal: RemoteOnlyRefusal, requested?: string, detail?: string): RemoteOnlyWriteError {
@@ -587,15 +603,7 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
   },
 
   _isDeliverableTeamScope(scope: string): boolean {
-    if (!scope || !isSharedScope(scope)) return false
-    const stores = this.config.stores ?? []
-    if (isLocalOnlyScope(scope, stores)) return false
-    if (scope.toLowerCase().startsWith('user:')) return false
-    // Where a write goes is the shared resolver's answer: one writable
-    // server for exactly this scope. A scope two servers claim (`conflict`) or
-    // one not granted (`unauthorized`) is not deliverable.
-    const target = resolveScopeTarget(scope, stores)
-    return target.kind === 'remote' && target.writable
+    return this._runtime.folderPolicy.isDeliverableTeamScope(scope, this.config.stores ?? [])
   },
 
   _remoteOnlyContext<T extends LearnContext>(context: T | undefined): T | undefined {

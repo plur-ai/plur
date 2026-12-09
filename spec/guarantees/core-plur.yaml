@@ -1528,18 +1528,6 @@ anchors:
       When a store says it holds a row but cannot hand it over, the id lookup treats it as cannot-tell, never as not
       holding it; in a remote-only folder only the folder's team store is asked.
     none: no test makes an owning store fail to return the row during namespaced id resolution
-  packages/core/src/plur/routing.ts#routingMethods._scopedUrlEntry:
-    kind: guarantee
-    rule: >-
-      An explicit-scope action on a scope a company server does not grant is refused, and the remote walk never acts on
-      a row of another store instead.
-    lean:
-      - PlurSpec/RoutingDiscovery.lean:lookup_refuses_unauthorized
-      - PlurSpec/RoutingDiscovery.lean:lookup_refuses_conflict
-    tests:
-      - >-
-        packages/core/test/project-scope-routing.test.ts::forget with a project scope the company server withholds is
-        refused, nothing deleted
   packages/core/src/plur/routing.ts#scopes:
     kind: guarantee
     rule: A namespaced id whose prefix two different configured scopes share is refused before anything is asked or changed.
@@ -1547,23 +1535,6 @@ anchors:
       - >-
         packages/core/test/team-id-prefix-followups.test.ts::two configured scopes sharing a prefix: an action by
         namespaced id is refused and changes nothing
-  packages/core/src/plur/routing.ts#target:
-    kind: guarantee
-    rule: >-
-      A write to a scope two servers claim is refused, never sent to whichever is listed first, and such a scope is
-      never treated as the user's own namespace.
-    lean:
-      - PlurSpec/WritePath.lean:conflict_refused
-      - PlurSpec/RoutingDiscovery.lean:conflict_iff
-    tests:
-      - packages/core/test/routing-shared-resolver.test.ts::learnRouted is refused, nothing sent, nothing saved
-  packages/core/src/plur/routing.ts#tokenEnv:
-    kind: guarantee
-    rule: A store whose token variable is unset gets a driver that refuses every request, naming the variable.
-    tests:
-      - >-
-        packages/core/test/config-token-env-1561.test.ts::a team save sends nothing and queues with a reason that names
-        the variable
   packages/core/src/plur/scope-guards.ts#canonical:
     kind: guarantee
     rule: >-
@@ -1601,14 +1572,6 @@ anchors:
       - packages/core/test/formal-apply-core-me-only.test.ts::unknown /me identity (never fetched)
     promises:
       - PRV-4
-  packages/core/src/plur/scope-guards.ts#forbid:
-    kind: guarantee
-    rule: An explicit empty forbid list never switches a scope's sensitivity scan off; it gets the default set.
-    tests:
-      - >-
-        packages/core/test/empty-forbid-scan.test.ts::still demotes when the policy reaches the guard with an EMPTY
-        forbid
-      - packages/core/test/empty-forbid-scan.test.ts::coerces an explicit empty forbid to the full default set
   packages/core/src/plur/scope-guards.ts#ScopeGuardsMethods:
     kind: guarantee
     rule: >-
@@ -1648,10 +1611,6 @@ anchors:
       - >-
         packages/core/test/remote-only-derived-copies.test.ts::a delegating primary never deduplicates a write into a
         queued save of a secondary store
-  packages/core/src/plur/scope-guards.ts#scopeGuardsMethods._offendingHitsForScope:
-    kind: guarantee
-    rule: A truncated sensitivity scan always counts as offending, and no scope policy can allow it.
-    none: no test passes a truncated scan through a scope with an allow list
   packages/core/src/plur/scope-guards.ts#scopeGuardsMethods._resolveUnscopedScope:
     kind: note
     why: >-

@@ -75,7 +75,7 @@ describe('injection history records real sessions only', () => {
 describe('embeddings turned off are a choice, not a degradation', () => {
   it('injectHybrid with embeddings disabled reports bm25-only and no degradation', async () => {
     const plur = await seeded()
-    expect(emb.embedderStatus().disabled).toBe(true)
+    expect(plur._embeddingsDisabled).toBe(true)
     const r = await plur.injectHybrid('deploy checklist', { remote: false })
     expect(r.count).toBeGreaterThan(0)
     expect(r.mode).toBe('bm25-only')

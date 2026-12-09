@@ -536,8 +536,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
   },
 
   async learnRouted(statement: string, context?: LearnContext, options?: LearnRoutedOptions): Promise<Engram> {
-    const ctx = Plur._lockBinding.getStore()
-    const git = ctx?.plur === this ? ctx.git : this._boundGit
+    const git = this._activeGitScope()
     const engram = await this._learnRouted(statement, context, options)
     this._savedIn.set(engram, git)
     return engram
@@ -753,11 +752,10 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       }
     }
     const target = resolveScopeTarget(engram.scope, this.config.stores ?? [])
-    const ctx = Plur._lockBinding.getStore()
     const git = requestedScope !== undefined ? null
       : folder !== undefined ? folder
       // The folder the save was made in: another may be bound by now (#1704).
-      : this._savedIn.has(engram) ? this._savedIn.get(engram) : ctx?.plur === this ? ctx.git : this._boundGit
+      : this._savedIn.has(engram) ? this._savedIn.get(engram) : this._activeGitScope()
     const demoted = (engram as any).structured_data?._demoted as { from: string } | undefined
     const mismatch = requestedScope && requestedScope !== engram.scope && isSharedScope(requestedScope)
       && !(engram as any).structured_data?._demoted

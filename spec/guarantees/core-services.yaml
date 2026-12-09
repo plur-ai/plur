@@ -1,0 +1,80 @@
+anchors:
+  packages/core/src/runtime.ts#EngineRuntime.basePrimaryStore:
+    kind: note
+    why: Tells maintainers to reach primary engram state through the store rather than the raw file helpers.
+  packages/core/src/runtime.ts#EngineRuntime.heldBy:
+    kind: note
+    why: Explains why the holding server is tracked beside the row instead of on it.
+  packages/core/src/runtime.ts#EngineRuntime.llmFailures:
+    kind: note
+    why: Explains why LLM failures are kept as a time window rather than a counter.
+  packages/core/src/runtime.ts#EngineRuntime.remoteDelivered:
+    kind: note
+    why: Describes an in-memory record of server-confirmed writes; it states no rule of its own.
+  packages/core/src/runtime.ts#EngineRuntime.rerankerEvalAdvisoryDone:
+    kind: guarantee
+    rule: A harmful reranker self-evaluation is logged once as advice and never turns the reranker off.
+    tests:
+      - >-
+        packages/core/test/reranker-eval.test.ts::logs the harmful advisory ONCE when the env-configured reranker
+        engages — and keeps reranking
+  packages/core/src/runtime.ts#EngineRuntime.secondaryStores:
+    kind: note
+    why: States that file-backed secondary stores use YAML; an implementation fact, not a rule.
+  packages/core/src/services/scope-guard.ts#forbid:
+    kind: guarantee
+    rule: An explicit empty forbid list never switches a scope's sensitivity scan off; it gets the default set.
+    tests:
+      - >-
+        packages/core/test/empty-forbid-scan.test.ts::still demotes when the policy reaches the guard with an EMPTY
+        forbid
+      - packages/core/test/empty-forbid-scan.test.ts::coerces an explicit empty forbid to the full default set
+  packages/core/src/services/scope-guard.ts#ScopeGuardService.offendingHitsForScope:
+    kind: guarantee
+    rule: A truncated sensitivity scan always counts as offending, and no scope policy can allow it.
+    none: no test passes a truncated scan through a scope with an allow list
+  packages/core/src/services/store-router.ts#StoreRouterService.meIdentities:
+    kind: guarantee
+    rule: >-
+      An unscoped write is not routed into a personal server scope unless the token's latest identity lookup succeeded;
+      never fetched, offline or rejected all count as unknown.
+    lean:
+      - PlurSpec/ScopeInject.lean:autoRoute_me_only
+    tests:
+      - >-
+        packages/core/test/formal-apply-core-me-only.test.ts::unknown /me identity (never fetched) → refused, fails
+        closed, nothing POSTed
+      - packages/core/test/formal-apply-core-me-only.test.ts::/me unreachable → still refused
+  packages/core/src/services/store-router.ts#StoreRouterService.remoteStores:
+    kind: guarantee
+    rule: Peeking at a remote store's cache never triggers a network load; it returns nothing until the cache is warmed.
+    none: no test checks that the cache peek makes no request
+  packages/core/src/services/store-router.ts#StoreRouterService.scopedUrlEntry:
+    kind: guarantee
+    rule: >-
+      An explicit-scope action on a scope a company server does not grant is refused, and the remote walk never acts on
+      a row of another store instead.
+    lean:
+      - PlurSpec/RoutingDiscovery.lean:lookup_refuses_unauthorized
+      - PlurSpec/RoutingDiscovery.lean:lookup_refuses_conflict
+    tests:
+      - >-
+        packages/core/test/project-scope-routing.test.ts::forget with a project scope the company server withholds is
+        refused, nothing deleted
+  packages/core/src/services/store-router.ts#target:
+    kind: guarantee
+    rule: >-
+      A write to a scope two servers claim is refused, never sent to whichever is listed first, and such a scope is
+      never treated as the user's own namespace.
+    lean:
+      - PlurSpec/WritePath.lean:conflict_refused
+      - PlurSpec/RoutingDiscovery.lean:conflict_iff
+    tests:
+      - packages/core/test/routing-shared-resolver.test.ts::learnRouted is refused, nothing sent, nothing saved
+  packages/core/src/services/store-router.ts#tokenEnv:
+    kind: guarantee
+    rule: A store whose token variable is unset gets a driver that refuses every request, naming the variable.
+    tests:
+      - >-
+        packages/core/test/config-token-env-1561.test.ts::a team save sends nothing and queues with a reason that names
+        the variable

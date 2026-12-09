@@ -24,6 +24,11 @@ Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `sync.ts` 
 only `SyncStoreUnreadableError` to extend `PlurError`; `pushKeep` and every egress
 visibility check are unchanged.
 
+Checked against 0.25.1 structural slim-down (wave 2a-2): still holds. `store/remote-store.ts`
+moved capability caching from module globals into `RemoteCapabilityCache` (runtime-scoped
+when constructed via `EngineRuntime`, with a standalone fallback); `assertMaySend`, `staysHere`,
+and every visibility check before POST/PATCH are unchanged.
+
 How the model reads the code:
 * visibility is stored only when stated. `none` goes to the team server of its scope, and counts
   as private for a shared repository and a pack (`effectiveVisibility`);

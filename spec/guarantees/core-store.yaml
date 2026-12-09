@@ -320,7 +320,7 @@ anchors:
       - packages/core/test/remote-store-cache.test.ts::page 1 OK + page 2 AbortError
     lean:
       - PlurSpec/RemoteHealth.lean:answered_clears
-  packages/core/src/store/remote-store.ts#CAPABILITY_CACHE:
+  packages/core/src/store/remote-store.ts#RemoteCapabilityCache:
     kind: guarantee
     rule: Capability checks call /me at most once per server and token, never once per rating.
     tests:
