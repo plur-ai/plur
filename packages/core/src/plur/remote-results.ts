@@ -318,9 +318,9 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
       })
     }
     return Object.assign(remoteRecall(hosts, query, {
+      ...(options?.trigger !== undefined ? { trigger: options.trigger } : {}),
       timeoutMs: resolveRemoteRecallTimeoutMs(options?.remote_timeout_ms),
       limit: options?.limit,
-      ...(options?.trigger !== undefined ? { trigger: options.trigger } : {}),
       statePath: this.remoteHealthStatePath(),
       ...(deadlineAt !== undefined && Number.isFinite(deadlineAt) ? { deadlineAt } : {}),
     }).then(result => {

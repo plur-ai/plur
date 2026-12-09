@@ -221,9 +221,9 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
       limit: args.limit as number | undefined,
       include_replaced: args.include_replaced === true,
       remote_timeout_ms: 2000, // MCP recall remote budget
-      trigger: 'tool', // #1973: the agent called a tool
       deadline_at,
       session_id: _resolveInjectionSession(args),
+      trigger: 'tool', // #1973: the agent called a tool
       ...hintsOf(args),
       // The session default scope (including mid-session plur_session_scope
       // changes) establishes the remote dialing org context when no explicit
@@ -293,9 +293,9 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
     limit: fetchLimit,
     include_replaced: args.include_replaced === true,
     remote_timeout_ms: 2000, // MCP recall remote budget
-    trigger: 'tool', // #1973: the agent called a tool
     deadline_at,
     session_id: _resolveInjectionSession(args),
+    trigger: 'tool', // #1973: the agent called a tool
     ...hintsOf(args),
     // The session default scope (including mid-session plur_session_scope
     // changes) establishes the remote dialing org context when no explicit
