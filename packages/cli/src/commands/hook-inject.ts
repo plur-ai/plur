@@ -155,6 +155,25 @@ function markerText(task: string, fields: { sessionId: string; injection?: strin
   return JSON.stringify({ task: task.slice(0, SESSION_TASK_MAX_CHARS), ...fields })
 }
 
+function readMarker(marker: string | null): { sessionId?: string; task?: string; raw: string } | null {
+  if (!marker) return null
+  try {
+    const raw = readFileSync(marker, 'utf8')
+    try {
+      const parsed = JSON.parse(raw) as { sessionId?: unknown; task?: unknown }
+      return {
+        raw,
+        ...(typeof parsed.sessionId === 'string' ? { sessionId: parsed.sessionId } : {}),
+        ...(typeof parsed.task === 'string' ? { task: parsed.task } : {}),
+      }
+    } catch {
+      return { raw }
+    }
+  } catch {
+    return null
+  }
+}
+
 /** Entry point: a watchdog always forces exit before the harness timeout even if the run hangs. */
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const isRehydrate = args.includes('--rehydrate')
@@ -274,8 +293,7 @@ async function runEventInjection(
   ctx.storeRoot = plur.storageRoot
   ctx.runFlags = flags
 
-  let eventSessionId: string | undefined
-  if (marker) try { eventSessionId = JSON.parse(readFileSync(marker, 'utf8')).sessionId } catch { /* fail-open */ }
+  const eventSessionId = readMarker(marker)?.sessionId
   const pins = pinContext(input, event, plur.injectionBudget())
   const includePinned = pins.include
   const pinEpoch = pins.contextId ? readPinMarker(pins.contextId)?.epoch ?? 0 : 0
@@ -401,11 +419,9 @@ async function injectSession(
   if (isRehydrate) {
     const summary = (input.compact_summary as string) || ''
     let original = readSessionTask(input.session_id)
-    if (!original && marker) {
-      try {
-        const raw = readFileSync(marker, 'utf8')
-        try { original = JSON.parse(raw).task || raw } catch { original = raw }
-      } catch { /* ignore */ }
+    if (!original) {
+      const m = readMarker(marker)
+      if (m) original = m.task || m.raw
     }
     task = original ? `${original} ${summary}` : summary || 'general context rehydration'
   } else {
@@ -418,7 +434,6 @@ async function injectSession(
     if (stateDir) sweepSessionFiles(stateDir)
   }
 
-  // Trust-gated project remote/scope: an untrusted .plur.yaml cannot choose the session scope.
   // An untrusted .plur.yaml must not choose the session scope the model saves under.
   const { plur, projectRemote, projectConfig, legacyLines } = prepareHookPlur(flags, dir, policy, {
     cleanupLegacy: !isRehydrate,
@@ -426,10 +441,7 @@ async function injectSession(
   ctx.storeRoot = plur.storageRoot
   ctx.runFlags = flags
 
-  let injectSessionId: string | undefined = newSessionId
-  if (!injectSessionId && marker) {
-    try { injectSessionId = JSON.parse(readFileSync(marker, 'utf8')).sessionId } catch { /* fail-open */ }
-  }
+  const injectSessionId = newSessionId ?? readMarker(marker)?.sessionId
   const pinEpoch = readPinMarker(input.session_id)?.epoch ?? 0
   const queryContext = isRehydrate ? [] : hookQueryContext(plur, input, task, false, projectConfig.scope, dir)
   // Prompt text reaches a team server from an unrelated folder only for a store marked `dial: always`.
@@ -463,6 +475,7 @@ async function injectSession(
   const notices = await buildSessionNotices({
     plur, dir, policy, projectRemote, flags,
     sessionId: isRehydrate ? '' : payloadSessionId,
+    trustAskSessionId: askSessionId,
     result,
     includeRefusal: true,
     includeSkippedStore: !isRehydrate,
@@ -470,7 +483,8 @@ async function injectSession(
     includeRemoteOnly: true,
     remoteOnlySessionStart: !isRehydrate,
     includeCachedServer: !isRehydrate,
-    includeUntrustedAsk: false,
+    includeUntrustedAsk: !isRehydrate,
+    prompt: typeof input.prompt === 'string' ? input.prompt : '',
     legacyLines,
   })
 
@@ -486,16 +500,7 @@ async function injectSession(
     parts.push(...await sessionStartPinLines(plur))
     if (notices.skippedStore) parts.push(notices.skippedStore)
     if (notices.semantic) parts.push(notices.semantic)
-
-    const trustNotices = await buildSessionNotices({
-      plur, dir, policy, projectRemote, flags,
-      sessionId: askSessionId,
-      result,
-      includeRefusal: false,
-      includeUntrustedAsk: true,
-      prompt: typeof input.prompt === 'string' ? input.prompt : '',
-    })
-    if (trustNotices.trustAsk) parts.push('', trustNotices.trustAsk)
+    if (notices.trustAsk) parts.push('', notices.trustAsk)
 
     const deferredNotice = processDeferredWrapups(plur, checkpointRoot(flags))
     if (deferredNotice) parts.push('', deferredNotice)

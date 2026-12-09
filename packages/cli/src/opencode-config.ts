@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'fs'
 import { isAbsolute, join } from 'path'
 import { homedir, platform } from 'os'
 import { atomicWrite, credentialFileMode, olderOrEqual, parseSemver } from '@plur-ai/core'
-import { buildMcpServerEntry, findMcpJsEntry, findMcpShim, isOwnWin32NodeEntry, isPlurLaunch, isPathResolvedCommand, missingNodeEntryPaths, sameWin32Path } from './mcp-config.js'
+import { buildMcpServerEntry, classifyMcpLaunch, findMcpJsEntry, findMcpShim, isOwnWin32NodeEntry, isPathResolvedCommand, missingNodeEntryPaths, sameWin32Path } from './lib/mcp-launch.js'
 import { parseJsonc } from './lib/jsonc.js'
 import { applyEdits, modify, parseTree, type Node as JsonNode, type JSONPath, type ParseError } from 'jsonc-parser'
 import opencodePackage from '../../opencode/package.json'
@@ -209,13 +209,13 @@ export function opencodeMcpCommand(cliVersion: string): string[] {
 }
 
 /** True only for PLUR's exact legacy pinned `npx` entry (`['npx', '-y', '@plur-ai/mcp@<ver>']`); user entries are never touched. */
-function isOwnLegacyNpxEntry(entry: unknown): entry is Record<string, unknown> {
-  if (!isPlainObject(entry)) return false
-  if (entry.type !== 'local') return false
+function isOwnLegacyNpxEntry(entry: unknown, cliVersion: string): entry is Record<string, unknown> {
+  if (!isPlainObject(entry) || entry.type !== 'local') return false
   const cmd = entry.command
-  return Array.isArray(cmd) && cmd.length === 3 &&
-    cmd[0] === 'npx' && cmd[1] === '-y' &&
-    typeof cmd[2] === 'string' && /^@plur-ai\/mcp@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(cmd[2])
+  if (!Array.isArray(cmd) || cmd.length !== 3 || cmd.some(a => typeof a !== 'string')) return false
+  const classified = classifyMcpLaunch({ command: cmd[0], args: cmd.slice(1) }, cliVersion)
+  return classified.kind === 'npx' && classified.shape === 'npx-dash-y'
+    && classified.relation !== 'latest' && !classified.pin.includes('+')
 }
 
 /** The entry's argv is exactly `expected`. */
@@ -229,11 +229,13 @@ function staleOwnNodeCommand(entry: unknown, cliVersion: string): string[] | nul
   const cmd = entry.command
   if (!Array.isArray(cmd) || cmd.length !== 2 || typeof cmd[0] !== 'string' || typeof cmd[1] !== 'string') return null
   const asEntry = { command: cmd[0], args: [cmd[1]] }
+  const classified = classifyMcpLaunch(asEntry, cliVersion)
+  if (classified.kind !== 'node-entry') return null
   if (platform() !== 'win32') {
-    const gone = /\/node$/.test(cmd[0]) && isPlurLaunch(asEntry) && cmd.some(p => isAbsolute(p) && !existsSync(p))
+    const gone = /\/node$/.test(cmd[0]) && cmd.some(p => isAbsolute(p) && !existsSync(p))
     return gone ? opencodeMcpCommand(cliVersion) : null
   }
-  if (!isOwnWin32NodeEntry(asEntry)) return null
+  if (!classified.win32Owned) return null
   if (isPathResolvedCommand(cmd[0])) return null
   const now = opencodeMcpCommand(cliVersion)
   if (missingNodeEntryPaths(asEntry).length > 0) return now
@@ -315,11 +317,11 @@ export function writeOpencodeConfig(
   const launch = opencodeMcpLaunch(cliVersion)
   let mcpPlurUpgraded = false
   let mcpPlurRepinned: { from: string; to: string } | undefined
-  if ((launch.local || platform() === 'win32') && isOwnLegacyNpxEntry(mcp.plur)) {
+  if ((launch.local || platform() === 'win32') && isOwnLegacyNpxEntry(mcp.plur, cliVersion)) {
     mcp.plur = { ...mcp.plur, command: launch.command }
     mcpPlurUpgraded = true
     edits.push({ path: [...mcpPath, 'plur', 'command'], value: (mcp.plur as { command: string[] }).command })
-  } else if (isOwnLegacyNpxEntry(mcp.plur)) {
+  } else if (isOwnLegacyNpxEntry(mcp.plur, cliVersion)) {
     const from = ((mcp.plur as { command: string[] }).command[2]).slice('@plur-ai/mcp@'.length)
     if (from !== cliVersion && olderOrEqual(from, cliVersion)) {
       mcp.plur = { ...mcp.plur, command: launch.command }

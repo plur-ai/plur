@@ -33,42 +33,45 @@ describe('plur provenance is wired up (#980)', () => {
     // --json is the repo-wide machine-output flag. --record asks for the
     // JSON-LD document, which is not the same request.
     const cmd = readFileSync(join(SRC, 'commands/provenance.ts'), 'utf8')
-    expect(cmd).toContain("args.includes('--record')")
-    expect(cmd).not.toContain("args.includes('--json') || args.includes('--record')")
+    expect(cmd).toContain("flag: '--record'")
+    expect(cmd).toContain('parsed.values.record')
+    expect(cmd).not.toContain('shouldOutputJson(flags) || parsed.values.record')
   })
 })
 
 describe('plur packs export ships provenance by default (#980, #970 case 2)', () => {
   const packs = readFileSync(join(SRC, 'commands/packs.ts'), 'utf8')
+  const packsExport = readFileSync(join(SRC, 'commands/packs/export.ts'), 'utf8')
 
   it('starts from on, not off', () => {
-    expect(packs).toContain('let provenance = true')
+    expect(packs).toContain('!v.noProvenance')
   })
 
   it('offers a way out', () => {
-    expect(packs).toContain("args[i] === '--no-provenance'")
+    expect(packs).toContain("'--no-provenance'")
   })
 
   it('still accepts the old flag, so existing scripts keep working', () => {
-    expect(packs).toContain("args[i] === '--provenance'")
+    expect(packs).toContain("'--provenance'")
   })
 
   it('passes it to the export', () => {
-    expect(packs).toMatch(/exportPack\([\s\S]*?provenance,/)
+    expect(packsExport).toMatch(/exportPack\([\s\S]*?provenance:/)
   })
 
   it('documents the way out in the usage text', () => {
-    expect(packs).toContain('--no-provenance')
-    expect(packs).toMatch(/Provenance is included by default/)
+    expect(packsExport).toContain('--no-provenance')
+    expect(packsExport).toMatch(/Provenance is included by default/)
   })
 
   it('reports the files it wrote', () => {
-    expect(packs).toContain('provenance_files')
+    expect(packsExport).toContain('provenance_files')
   })
 })
 
 describe('plur packs preview shows where the contents came from (#970 case 3)', () => {
   const packs = readFileSync(join(SRC, 'commands/packs.ts'), 'utf8')
+  const packsPreview = readFileSync(join(SRC, 'commands/packs/preview.ts'), 'utf8')
 
   it('never puts a trust marker on an unsigned record', () => {
     // Nothing in a pack is signed. A tick would convert a claim into a belief
@@ -79,36 +82,36 @@ describe('plur packs preview shows where the contents came from (#970 case 3)', 
     // searched for "verified" and failed on the very sentence it was meant to
     // protect.
     const positive = /(?<!not )(?<!never )\b(verified|trusted|authentic|genuine)\b/i
-    for (const line of packs.split('\n').filter(l => l.includes('outputText'))) {
+    for (const line of packsPreview.split('\n').filter(l => l.includes('outputText'))) {
       expect(line, `this line asserts trust the code cannot back: ${line.trim()}`).not.toMatch(positive)
     }
-    expect(packs).not.toContain('\u2713')
+    expect(packsPreview).not.toContain('\u2713')
   })
 
   it('says out loud that the pack is only claiming this', () => {
-    expect(packs).toContain('claimed by the pack, not verified')
+    expect(packsPreview).toContain('claimed by the pack, not verified')
   })
 
   it('keeps the full document behind a flag, so a routine preview stays short', () => {
-    expect(packs).toContain("args.includes('--provenance')")
-    expect(packs).toContain('pack_record')
+    expect(packs).toContain("'--provenance'")
+    expect(packsPreview).toContain('pack_record')
   })
 })
 
 describe('plur packs install states what was checked (#987)', () => {
-  const packs = readFileSync(join(SRC, 'commands/packs.ts'), 'utf8')
+  const packsInstall = readFileSync(join(SRC, 'commands/packs/install.ts'), 'utf8')
 
   it('reports the integrity verdict with a verb, not a bare hash', () => {
     // "Integrity: sha256:…" was read by a tester as certification of the pack.
-    expect(packs).toContain('matches the value the pack shipped')
-    expect(packs).toContain('DOES NOT MATCH the value the pack shipped')
-    expect(packs).toContain('the pack shipped no value')
+    expect(packsInstall).toContain('matches the value the pack shipped')
+    expect(packsInstall).toContain('DOES NOT MATCH the value the pack shipped')
+    expect(packsInstall).toContain('the pack shipped no value')
   })
 
   it('shows the not-signed caveat on the terminal, not only in the JSON', () => {
     // The caveat existed and was correct; it reached only piped output, so the
     // people most likely to be misled were the only ones never shown it.
-    const install = packs.slice(packs.indexOf('Installed pack'))
+    const install = packsInstall.slice(packsInstall.indexOf('Installed pack'))
     expect(install).toContain('check.note')
   })
 })

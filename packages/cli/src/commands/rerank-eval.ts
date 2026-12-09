@@ -1,6 +1,14 @@
 import { RERANKER_NAMES, type RerankerName } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { outputText, outputInfo, outputJson, shouldOutputJson, exit } from '../output.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  reranker: { flag: '--reranker', kind: 'string' },
+  sample: { flag: '--sample', kind: 'string' },
+  seed: { flag: '--seed', kind: 'string' },
+  force: { flag: '--force', kind: 'boolean' },
+} as const satisfies FlagSpec
 
 /**
  * plur rerank-eval — per-store reranker self-eval gate: probes synthesized from this
@@ -12,19 +20,14 @@ import { outputText, outputInfo, outputJson, shouldOutputJson, exit } from '../o
  *   plur rerank-eval [--reranker <name>] [--sample N] [--seed N] [--force]
  */
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  let reranker: string | undefined
-  let sample: number | undefined
-  let seed: number | undefined
-  let force = false
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-    if (arg === '--reranker' && i + 1 < args.length) { reranker = args[++i] }
-    else if (arg === '--sample' && i + 1 < args.length) { sample = Number.parseInt(args[++i], 10) }
-    else if (arg === '--seed' && i + 1 < args.length) { seed = Number.parseInt(args[++i], 10) }
-    else if (arg === '--force') { force = true }
-    else { exit(1, `Unknown argument: ${arg}\nUsage: plur rerank-eval [--reranker <name>] [--sample N] [--seed N] [--force]`) }
-  }
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const usage = 'Usage: plur rerank-eval [--reranker <name>] [--sample N] [--seed N] [--force]'
+  if (parsed.unknown.length > 0) exit(1, `Unknown argument: ${parsed.unknown[0]}\n${usage}`)
+  if (parsed.positionals.length > 0) exit(1, `Unknown argument: ${parsed.positionals[0]}\n${usage}`)
+  if (parsed.error) exit(1, `${parsed.error}\n${usage}`)
+  const { reranker, force } = parsed.values
+  const sample = parsed.values.sample !== undefined ? Number.parseInt(parsed.values.sample, 10) : undefined
+  const seed = parsed.values.seed !== undefined ? Number.parseInt(parsed.values.seed, 10) : undefined
 
   if (reranker !== undefined && (!RERANKER_NAMES.includes(reranker as RerankerName) || reranker === 'off')) {
     const usable = RERANKER_NAMES.filter(n => n !== 'off')

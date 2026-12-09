@@ -12,16 +12,27 @@ import {
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
-import { resolveLlmOrExit, missingLlmMessage, takeLlmFlag, type LlmBridgeOptions } from '../lib/llm-bridge.js'
+import { resolveLlmOrExit, missingLlmMessage, type LlmBridgeOptions } from '../lib/llm-bridge.js'
 import { requirePinPolicyConfirmation, confirmUndoPins } from '../lib/pin-confirm.js'
 import { emitPlan } from '../lib/journal-cli.js'
+import { deriveFlags, LLM_FLAG_SPEC, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 
-export const FLAGS = [
-  '--plan', '--out', '--nightly', '--fresh', '--no-model', '--batch-size', '--sample',
-  '--apply', '--limit', '--yes', '--undo',
-  '--llm-cmd', '--llm-base-url', '--llm-api-key', '--llm-api-key-env', '--model',
-]
-export const FLAGS_WITH_VALUES = ['--out', '--batch-size', '--sample', '--apply', '--limit', '--undo', '--llm-cmd', '--llm-base-url', '--llm-api-key', '--llm-api-key-env', '--model']
+export const FLAG_SPEC = {
+  plan: { flag: '--plan', kind: 'boolean' },
+  out: { flag: '--out', kind: 'string' },
+  nightly: { flag: '--nightly', kind: 'boolean' },
+  fresh: { flag: '--fresh', kind: 'boolean' },
+  noModel: { flag: '--no-model', kind: 'boolean' },
+  batchSize: { flag: '--batch-size', kind: 'string' },
+  sample: { flag: '--sample', kind: 'string' },
+  apply: { flag: '--apply', kind: 'string' },
+  limit: { flag: '--limit', kind: 'string' },
+  yes: { flag: '--yes', kind: 'boolean' },
+  undo: { flag: '--undo', kind: 'string' },
+  ...LLM_FLAG_SPEC,
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 const USAGE = `Usage:
   plur consolidate --plan [--out <file>] [--nightly] [--fresh] [--no-model]
@@ -68,37 +79,27 @@ function readPlan(path: string): ConsolidationPlan {
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  let plan = false
-  let out: string | undefined
-  let nightly = false
-  let fresh = false
-  let noModel = false
-  let batchSize: number | undefined
-  let sample: number | undefined
-  let applyFile: string | undefined
-  let limit: number | undefined
-  let yes = false
-  let undo: string | undefined
-  const llm: LlmBridgeOptions = {}
-  const num = (name: string, v: string | undefined): number => {
-    const n = Number(v)
-    if (!v || !Number.isInteger(n) || n < 1) exit(1, `${name} needs a whole number of at least 1.\n${USAGE}`)
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.unknown.length > 0) exit(1, `Unknown argument: ${parsed.unknown[0]}\n${USAGE}`)
+  if (parsed.positionals.length > 0) exit(1, `Unknown argument: ${parsed.positionals[0]}\n${USAGE}`)
+  if (parsed.error) exit(1, `${parsed.error}\n${USAGE}`)
+  const v = parsed.values
+  const num = (name: string, raw: string | undefined): number | undefined => {
+    if (raw === undefined) return undefined
+    const n = Number(raw)
+    if (!raw || !Number.isInteger(n) || n < 1) exit(1, `${name} needs a whole number of at least 1.\n${USAGE}`)
     return n
   }
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]
-    if (a === '--plan') plan = true
-    else if (a === '--out') out = args[++i]
-    else if (a === '--nightly') nightly = true
-    else if (a === '--fresh') fresh = true
-    else if (a === '--no-model') noModel = true
-    else if (a === '--batch-size') batchSize = num('--batch-size', args[++i])
-    else if (a === '--sample') sample = num('--sample', args[++i])
-    else if (a === '--apply') applyFile = args[++i]
-    else if (a === '--limit') limit = num('--limit', args[++i])
-    else if (a === '--yes') yes = true
-    else if (a === '--undo') undo = args[++i]
-    else if (!takeLlmFlag(a, () => args[++i], llm)) exit(1, `Unknown argument: ${a}\n${USAGE}`)
+  const { plan, out, nightly, fresh, noModel, apply: applyFile, yes, undo } = v
+  const batchSize = num('--batch-size', v.batchSize)
+  const sample = num('--sample', v.sample)
+  const limit = num('--limit', v.limit)
+  const llm: LlmBridgeOptions = {
+    ...(v.llmCmd !== undefined ? { llmCmd: v.llmCmd } : {}),
+    ...(v.llmBaseUrl !== undefined ? { baseUrl: v.llmBaseUrl } : {}),
+    ...(v.llmApiKey !== undefined ? { apiKey: v.llmApiKey } : {}),
+    ...(v.llmApiKeyEnv !== undefined ? { apiKeyEnv: v.llmApiKeyEnv } : {}),
+    ...(v.model !== undefined ? { model: v.model } : {}),
   }
   const modes = [plan || nightly, applyFile !== undefined, undo !== undefined].filter(Boolean).length
   if (modes !== 1) exit(1, USAGE)

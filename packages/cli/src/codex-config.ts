@@ -1,11 +1,11 @@
 /** Codex MCP edits use TOML syntax ranges: never remove/re-add a user's table. */
 import { existsSync, readFileSync } from 'fs'
-import { join, resolve, isAbsolute, dirname } from 'path'
-import { homedir } from 'os'
+import { join, resolve, isAbsolute } from 'path'
 import { parseTOML, getStaticTOMLValue, type AST } from 'toml-eslint-parser'
 import yaml from 'js-yaml'
-import { olderOrEqual, parseSemver as version, writeWithBackup } from '@plur-ai/core'
-import { codexConfigTomlPath, findMcpJsEntry, isOwnWin32CmdShimCommand, isPlurLaunch, MCP_JS_ENTRY, plurNpxPin, type McpServerEntry } from './mcp-config.js'
+import { olderOrEqual, writeWithBackup } from '@plur-ai/core'
+import { codexConfigTomlPath } from './mcp-config.js'
+import { classifyMcpLaunch, findMcpJsEntry, isOwnWin32CmdShimCommand, isPlurLaunch, type McpServerEntry } from './lib/mcp-launch.js'
 export { olderOrEqual }
 
 export interface CodexEntry extends McpServerEntry {
@@ -57,29 +57,14 @@ export function readCodexEntry(text: string): CodexEntry | null {
 
 /** Only launch forms PLUR has shipped; no arbitrary shell scripts or forks. */
 export function codexLaunchKind(entry: CodexEntry, cliVersion: string): 'upgrade' | 'current' | 'newer' | 'custom' {
-  if (entry.url || typeof entry.command !== 'string') return 'custom'
-  const args = entry.args ?? []
-  const normalizedCmd = /(^|[/\\])npx(?:\.cmd|\.exe)?$/i.test(entry.command) ? 'npx'
-    : /(^|[/\\])cmd(?:\.exe)?$/i.test(entry.command) ? 'cmd.exe'
-    : entry.command
-  const pin = plurNpxPin({ command: normalizedCmd, args })
-  if (pin !== null) return pin === 'latest' || olderOrEqual(pin, cliVersion) ? 'upgrade' : 'newer'
-  const normalized = entry.command.replace(/\\/g, '/')
-  const bin = join(homedir(), '.plur', 'bin', 'plur-mcp').replace(/\\/g, '/')
-  if (args.length === 0 && (normalized === bin || isOwnWin32CmdShimCommand(entry.command))) return 'current'
-  if (/(^|[/\\])node(?:\.exe)?$/i.test(entry.command) && args.length === 1 && MCP_JS_ENTRY.test(args[0].replace(/\\/g, '/'))) {
-    // A version-manager switch can leave a valid path to an older installation.
-    // Read metadata, never execute the old server to decide whether to replace it.
-    try {
-      const js = resolve(entry.cwd ?? process.cwd(), args[0])
-      const pkg = JSON.parse(readFileSync(join(dirname(dirname(js)), 'package.json'), 'utf8'))
-      if (pkg.name === '@plur-ai/mcp' && typeof pkg.version === 'string' && version(pkg.version)) {
-        if (!olderOrEqual(pkg.version, cliVersion)) return 'newer'
-        if (!olderOrEqual(cliVersion, pkg.version)) return 'upgrade'
-      }
-    } catch { /* missing/unreadable metadata: retain the existing path-repair rules */ }
-    return 'current'
-  }
+  const classified = classifyMcpLaunch(entry, cliVersion, {
+    normalizeNpxWrapper: true,
+    checkNodePackageVersion: true,
+    matchRecordedEntry: false,
+  })
+  if (classified.kind === 'npx') return classified.relation === 'newer' ? 'newer' : 'upgrade'
+  if (classified.kind === 'posix-shim' || classified.kind === 'win32-cmd-shim') return 'current'
+  if (classified.kind === 'node-entry') return classified.relation
   return 'custom'
 }
 

@@ -35,6 +35,11 @@ anchors:
     kind: guarantee
     rule: The Antigravity hook never reads more than a fixed trailing window of the transcript.
     none: no test checks the read cap on a large transcript
+  packages/cli/src/lib/agy-hook-io.ts#agyReplySinceLastUser:
+    kind: guarantee
+    rule: 'Reading the Antigravity reply from the transcript never raises an error: any read or parse failure counts as no
+      reply.'
+    none: no test feeds an unreadable transcript to the reply reader
   packages/cli/src/lib/auto-rate.ts#(module):
     kind: guarantee
     rule: Each injected engram gets at most one automatic verdict per session, inject hooks record ids only (never text),
@@ -43,7 +48,7 @@ anchors:
     - packages/cli/test/hook-auto-rate.test.ts::rates each injected engram at most once per session
     - packages/cli/test/hook-auto-rate-remote.test.ts::a worker killed while a verdict is in flight never applies it twice
       (write-ahead)
-  packages/cli/src/lib/auto-rate.ts#acquireWorkerLock:
+  packages/cli/src/lib/auto-rate-queue.ts#acquireWorkerLock:
     kind: guarantee
     rule: 'Acquiring the auto-rate worker lock never displaces a live worker: a stale lock is taken over only under core''s
       kernel lock and steal guard, which judges it again.'
@@ -55,18 +60,13 @@ anchors:
     lean:
     - PlurSpec/HookCounters.lean:live_holder_never_displaced
     - PlurSpec/HookCounters.lean:stale_taken_over_at_most_once
-  packages/cli/src/lib/auto-rate.ts#agyReplySinceLastUser:
-    kind: guarantee
-    rule: 'Reading the Antigravity reply from the transcript never raises an error: any read or parse failure counts as no
-      reply.'
-    none: no test feeds an unreadable transcript to the reply reader
-  packages/cli/src/lib/auto-rate.ts#appendIds:
+  packages/cli/src/lib/auto-rate-queue.ts#appendIds:
     kind: guarantee
     rule: Recording injected or rated ids never breaks the hook; if it cannot be written the turn is just not rated.
     tests:
     - packages/cli/test/hook-auto-rate-h2.test.ts::a verdict whose write-ahead record failed is skipped, on this turn and
       every later one
-  packages/cli/src/lib/auto-rate.ts#AUTO_RATE_MAX_TURNS:
+  packages/cli/src/lib/auto-rate-queue.ts#AUTO_RATE_MAX_TURNS:
     kind: note
     why: Explains why the number of turns an engram is checked against is capped.
   packages/cli/src/lib/auto-rate.ts#autoRateTurn:
@@ -323,6 +323,77 @@ anchors:
     tests:
     - packages/cli/test/every-command-flags.test.ts::refuses an unknown flag, names it and the help, and does nothing
     - packages/cli/test/known-flags.test.ts::exits non-zero on an unknown flag instead of succeeding
+  packages/cli/src/lib/parse-flags.ts#dashed:
+    kind: guarantee
+    rule: >-
+      When a command disallows dash-prefixed values after `--`, the separator is dropped and a value starting with `-`
+      after it is refused rather than read as a flag.
+    lean:
+    - PlurSpec/R2CLI.lean:no_flag_like_value_after_sep
+    - PlurSpec/R2CLI.lean:fixed_dash_value_refused
+    tests:
+    - packages/cli/test/formal-audit-1228c.test.ts::`plur trust -- <dir>` trusts <dir>, not a directory named `--`
+    - >-
+      packages/cli/test/formal-audit-1228c.test.ts::a value that begins with "-" after `--` is refused, not read as a
+      flag
+  packages/cli/src/lib/mcp-launch.ts#buildMcpServerEntry:
+    kind: guarantee
+    rule: >-
+      On Windows the MCP entry PLUR writes never launches the .cmd shim; it uses node.exe with the js entry, else a
+      pinned cmd.exe /c npx.
+    tests:
+    - >-
+      packages/cli/test/windows-init-1267.test.ts::falls back to cmd.exe /c npx (pinned) when the js entry cannot be
+      resolved — never the .cmd shim
+    - "packages/cli/test/windows-init-1267.test.ts::win32: launches node.exe with the @plur-ai/mcp js entry"
+  packages/cli/src/lib/mcp-launch.ts#entrypoint:
+    kind: guarantee
+    rule: On Windows the MCP entry never names the .cmd shim as its command.
+    tests:
+    - >-
+      packages/cli/test/windows-init-1267.test.ts::falls back to cmd.exe /c npx (pinned) when the js entry cannot be
+      resolved — never the .cmd shim
+  packages/cli/src/lib/mcp-launch.ts#version:
+    kind: guarantee
+    rule: The npx fallback entry pins this CLI's own version, never @latest.
+    tests:
+    - packages/cli/test/mcp-config-cursor.test.ts::never writes an @latest entry
+    - >-
+      packages/cli/test/formal-secrets-install-npx-pin.test.ts::never writes @latest: a version that is not
+      release-shaped is refused
+    - packages/cli/test/formal-secrets-install-npx-pin.test.ts::pins a release-shaped version on every platform
+  packages/cli/src/lib/mcp-launch.ts#isOwnWin32CmdShimEntry:
+    kind: guarantee
+    rule: Only PLUR's own Windows .cmd shim entry is healed; any other command is the user's and is never touched.
+    tests:
+    - "packages/cli/test/windows-init-1267.test.ts::win32: never touches a hand-rolled custom entry"
+  packages/cli/src/lib/mcp-launch.ts#isOwnWin32NodeEntry:
+    kind: guarantee
+    rule: >-
+      Only the exact node-form entry plur init writes is rewritten; any other Windows entry is the user's and is never
+      rewritten.
+    tests:
+    - "packages/cli/test/windows-init-1267.test.ts::win32: never touches a hand-rolled custom entry"
+  packages/cli/src/lib/mcp-launch.ts#isPathResolvedCommand:
+    kind: guarantee
+    rule: >-
+      An MCP entry that names a bare `node` is the user's and init never pins it to a versioned path or replaces it with
+      npx.
+    tests:
+    - packages/cli/test/path-resolved-node-1302.test.ts::a bare node is never rewritten
+  packages/cli/src/lib/mcp-launch.ts#nodeEntryNeedsHealing:
+    kind: guarantee
+    rule: >-
+      PLUR's node-form entry is rewritten only when its paths are gone or changed; a working entry and a PATH-resolved
+      node are never rewritten.
+    tests:
+    - packages/cli/test/path-resolved-node-1302.test.ts::a bare node is never rewritten
+  packages/cli/src/lib/mcp-launch.ts#nodePackageRelation:
+    kind: guarantee
+    rule: >-
+      Deciding whether to replace an installed Codex MCP entry reads package metadata only and never runs the old
+      server.
+    none: no test checks that the old server is not executed
   packages/cli/src/lib/project-remote.ts#(module):
     kind: note
     why: Points to the core module that holds the fail-closed gate; this file only re-exports it.

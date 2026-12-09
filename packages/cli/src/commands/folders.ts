@@ -9,6 +9,21 @@ import { plurRoot } from '../lib/folder-gate.js'
 import { askPinPolicyConfirmation } from '../lib/pin-confirm.js'
 import { requireOwner } from '../lib/owner-gate.js'
 import { resolveProjectRemote } from '../lib/project-remote.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  on: { flag: '--on', kind: 'boolean' },
+  off: { flag: '--off', kind: 'boolean' },
+  ask: { flag: '--ask', kind: 'boolean' },
+  remoteOnly: { flag: '--remote-only', kind: 'boolean' },
+  scope: { flag: '--scope', kind: 'string' },
+  trusted: { flag: '--trusted', kind: 'boolean' },
+  noTrusted: { flag: '--no-trusted', kind: 'boolean' },
+  nonce: { flag: '--nonce', kind: 'string' },
+  session: { flag: '--session', kind: 'string' },
+  notNow: { flag: '--not-now', kind: 'boolean' },
+  yes: { flag: '--yes', aliases: ['-y'], kind: 'boolean' },
+} as const satisfies FlagSpec
 
 const USAGE =
   'Usage: plur folders list\n' +
@@ -33,7 +48,8 @@ const USAGE =
  */
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const json = shouldOutputJson(flags)
-  const sub = args[0]
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const sub = parsed.positionals[0]
 
   if (!sub || sub === 'list') {
     const plur = createPlur(flags, { readonly: true })
@@ -48,20 +64,26 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     return
   }
 
-  if (sub === 'repair') return repair(args.slice(1), flags, json)
+  if (sub === 'repair') return repair(args.slice(args.indexOf('repair') + 1), flags, json)
 
   if (sub !== 'set' && sub !== 'rm') exit(1, `Unknown subcommand "${sub}".\n${USAGE}`)
 
-  const folder = args[1]
-  if (!folder || folder.startsWith('--')) exit(1, `plur folders ${sub} needs a folder.\n${USAGE}`)
-  const rest = args.slice(2)
+  const folder = parsed.positionals[1]
+  if (!folder) exit(1, `plur folders ${sub} needs a folder.\n${USAGE}`)
+  const extraPos = parsed.positionals.slice(2)
+  if (extraPos.length > 0) exit(1, `Unexpected argument ${extraPos[0]}.\n${USAGE}`)
+  if (parsed.unknown.length > 0) exit(1, `Unexpected argument ${parsed.unknown[0]}.\n${USAGE}`)
+  if (parsed.errorFlag === '--scope') exit(1, `--scope needs a scope.\n${USAGE}`)
+  if (parsed.errorFlag === '--nonce') exit(1, `--nonce needs a value.\n${USAGE}`)
+  if (parsed.errorFlag === '--session') exit(1, `--session needs a value.\n${USAGE}`)
+  if (parsed.error) exit(1, `${parsed.error}\n${USAGE}`)
+  const v = parsed.values
 
   if (sub === 'rm') {
-    let rmNonce: string | undefined
-    for (let i = 0; i < rest.length; i++) {
-      if (rest[i] === '--nonce' && rest[i + 1] && !rest[i + 1].startsWith('--')) { rmNonce = rest[++i]; continue }
-      exit(1, `Unexpected argument ${rest[i]}.\n${USAGE}`)
-    }
+    const disallowed = (['on', 'off', 'ask', 'remoteOnly', 'scope', 'trusted', 'noTrusted', 'session', 'notNow', 'yes'] as const)
+      .find(k => v[k] !== false && v[k] !== undefined)
+    if (disallowed) exit(1, `Unexpected argument ${FLAG_SPEC[disallowed].flag}.\n${USAGE}`)
+    const rmNonce = v.nonce
     const rmSession = rmNonce !== undefined ? nonceSession() : {}
     requireOwnerForFolder('plur folders rm', flags, json, folder, { remove: true }, rmNonce, rmSession.session)
     const plur = createPlur(flags)
@@ -74,36 +96,19 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     }
   }
 
+  if (v.yes) exit(1, `Unexpected argument --yes.\n${USAGE}`)
   const change: FolderChange = {}
-  let nonce: string | undefined
-  let session: string | undefined
-  let notNow = false
-  let modes = 0
-  let remoteOnly = false
-  for (let i = 0; i < rest.length; i++) {
-    const a = rest[i]
-    if (a === '--on' || a === '--off' || a === '--ask') { change.mode = a.slice(2) as FolderChange['mode']; modes++ }
-    else if (a === '--remote-only') remoteOnly = true
-    else if (a === '--scope') {
-      const v = rest[++i]
-      if (!v || v.startsWith('--')) exit(1, `--scope needs a scope.\n${USAGE}`)
-      change.scope = v; modes++
-    }
-    else if (a === '--trusted') change.trusted = true
-    else if (a === '--no-trusted') change.trusted = false
-    else if (a === '--nonce') {
-      const v = rest[++i]
-      if (!v || v.startsWith('--')) exit(1, `--nonce needs a value.\n${USAGE}`)
-      nonce = v
-    }
-    else if (a === '--session') {
-      const v = rest[++i]
-      if (!v || v.startsWith('--')) exit(1, `--session needs a value.\n${USAGE}`)
-      session = v
-    }
-    else if (a === '--not-now') { notNow = true; modes++ }
-    else exit(1, `Unexpected argument ${a}.\n${USAGE}`)
-  }
+  const nonce = v.nonce
+  const session = v.session
+  const notNow = v.notNow
+  const remoteOnly = v.remoteOnly
+  if (v.on) change.mode = 'on'
+  if (v.off) change.mode = 'off'
+  if (v.ask) change.mode = 'ask'
+  if (v.scope !== undefined) change.scope = v.scope
+  if (v.trusted) change.trusted = true
+  if (v.noTrusted) change.trusted = false
+  let modes = [v.on, v.off, v.ask, v.scope !== undefined, v.notNow].filter(Boolean).length
   if (remoteOnly) {
     // `--remote-only --scope <s>` is one decision: the scope is where the
     // folder's memory lives, so it is required, and no other mode goes with it.
@@ -361,11 +366,10 @@ async function confirm(question: string): Promise<boolean> {
  * re-checks. No nonce: it only respells decisions the file already holds.
  */
 async function repair(rest: string[], flags: GlobalFlags, json: boolean): Promise<void> {
-  let yes = false
-  for (const a of rest) {
-    if (a === '--yes' || a === '-y') yes = true
-    else exit(1, `Unexpected argument ${a}.\n${USAGE}`)
-  }
+  const parsed = parseFlags(rest, { yes: FLAG_SPEC.yes })
+  if (parsed.unknown.length > 0) exit(1, `Unexpected argument ${parsed.unknown[0]}.\n${USAGE}`)
+  if (parsed.positionals.length > 0) exit(1, `Unexpected argument ${parsed.positionals[0]}.\n${USAGE}`)
+  const yes = parsed.values.yes
   const root = plurRoot(flags)
   const shown = repairFolderMap(root, { apply: false })
   const out = (body: Record<string, unknown>, text: string[], code: number): void => {

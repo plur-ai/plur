@@ -2,6 +2,11 @@ import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { confirmOwner } from '@plur-ai/core'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  reoffer: { flag: '--reoffer', kind: 'boolean' },
+} as const satisfies FlagSpec
 
 /**
  * `plur scopes` — where a human decides on authorized-but-unregistered shared scopes:
@@ -17,9 +22,10 @@ import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
   const json = shouldOutputJson(flags)
+  const parsed = parseFlags(args, FLAG_SPEC)
 
   // --reoffer: clear dismissals (works as a flag on the bare command).
-  if (args.includes('--reoffer')) {
+  if (parsed.values.reoffer) {
     const cleared = plur.getDismissedScopes()
     await plur.reofferScopes()
     if (json) return outputJson({ success: true, action: 'reoffer', cleared })
@@ -28,10 +34,10 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       : 'No dismissed scopes to re-offer.', flags)
   }
 
-  const subcommand = args[0]
+  const subcommand = parsed.positionals[0]
 
   if (subcommand === 'register') {
-    const scope = args[1]
+    const scope = parsed.positionals[1]
     if (!scope) exit(1, 'Usage: plur scopes register <scope>')
     // A new scope is a new store: under pinning.agents request/deny core
     // refuses an agent, and PLUR_ACTOR=owner asks the confirmation
@@ -97,7 +103,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (subcommand === 'dismiss') {
-    const scope = args[1]
+    const scope = parsed.positionals[1]
     if (!scope) exit(1, 'Usage: plur scopes dismiss <scope>')
     await plur.dismissScope(scope)
     if (json) return outputJson({ success: true, action: 'dismiss', scope })

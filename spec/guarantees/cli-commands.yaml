@@ -364,7 +364,7 @@ anchors:
     tests:
     - 'packages/cli/test/formal-r2-cli-session-dir.test.ts::claude: a namespaced plur_session_start is exempt, like every
       other harness'
-  packages/cli/src/commands/identity.ts#FLAGS:
+  packages/cli/src/commands/identity.ts#FLAG_SPEC:
     kind: guarantee
     rule: plur identity never guesses the attribution name from the OS account; unset stays unset.
     none: no test checks that an unset identity is not filled from the OS account
@@ -377,7 +377,7 @@ anchors:
     rule: plur inject --fast never contacts a server, and an off, undecided or broken-map folder contacts no store; the internal
       key is never recorded as a session.
     none: no test runs plur inject --fast or plur inject in an off folder and checks that no store is contacted
-  packages/cli/src/commands/inject.ts#FLAGS_WITH_VALUES:
+  packages/cli/src/commands/inject.ts#FLAG_SPEC:
     kind: guarantee
     rule: plur inject refuses a flag it cannot honour, such as --domain, instead of ignoring it.
     tests:
@@ -439,7 +439,7 @@ anchors:
     tests:
     - packages/cli/test/list-width.test.ts::never produces a replacement character
     - packages/cli/test/list-width.test.ts::keeps a wide-character row inside the same column width as a Latin one
-  packages/cli/src/commands/list.ts#FLAGS_WITH_VALUES:
+  packages/cli/src/commands/list.ts#FLAG_SPEC:
     kind: guarantee
     rule: plur list refuses any flag it does not declare.
     tests:
@@ -525,17 +525,17 @@ anchors:
     kind: guarantee
     rule: plur outbox --flush reports the entries as they were before the flush, not the emptied queue.
     none: no test checks the entries reported by a successful flush
-  packages/cli/src/commands/packs.ts#apply:
+  packages/cli/src/commands/packs/manage.ts#runPacksMigrateIntegrity:
     kind: guarantee
     rule: packs migrate-integrity is a dry run unless --yes is given.
     tests:
     - packages/cli/test/packs.test.ts::packs migrate-integrity is a dry run without --yes
-  packages/cli/src/commands/packs.ts#FLAGS_WITH_VALUES:
+  packages/cli/src/commands/packs.ts#FLAG_SPEC:
     kind: guarantee
     rule: A flag no packs subcommand accepts, such as install --dry-run, is refused instead of installing.
     tests:
     - packages/cli/test/known-flags.test.ts::refuses the flag that made a tester install a pack they meant to preview
-  packages/cli/src/commands/packs.ts#force:
+  packages/cli/src/commands/packs/install.ts#runPacksInstall:
     kind: guarantee
     rule: --force overrides only an integrity mismatch; a secret, a declared-private memory or an unreadable file is still
       refused.
@@ -543,12 +543,12 @@ anchors:
     - packages/cli/test/packs.test.ts::--force does NOT reach the refusals
     promises:
     - PCK-2
-  packages/cli/src/commands/packs.ts#LICENCE_SOURCE_WORDS:
+  packages/cli/src/commands/packs/preview.ts#LICENCE_SOURCE_WORDS:
     kind: guarantee
     rule: A licence source outside the closed set never renders as raw text, not even an inherited key such as constructor.
     tests:
     - packages/cli/test/packs.test.ts::preview never prints a licence source the closed set does not contain
-  packages/cli/src/commands/packs.ts#run:
+  packages/cli/src/commands/packs/list.ts#runPacksList:
     kind: guarantee
     rule: A pack baseline carried from v1 is labelled as carried, never shown as a verified install, and a licence source
       is never printed raw.
@@ -559,7 +559,7 @@ anchors:
     kind: guarantee
     rule: Trimming provenance text never cuts a character in half.
     none: no test trims provenance text containing an emoji
-  packages/cli/src/commands/provenance.ts#FLAGS:
+  packages/cli/src/commands/provenance.ts#FLAG_SPEC:
     kind: guarantee
     rule: plur provenance prints "not recorded" instead of a blank for anything that was not recorded.
     none: no test checks the "not recorded" wording of plur provenance
@@ -567,7 +567,7 @@ anchors:
     kind: guarantee
     rule: The --json output carries structured values, never the padded display lines.
     none: no test checks that provenance JSON holds structured values rather than display lines
-  packages/cli/src/commands/recall.ts#FLAGS_WITH_VALUES:
+  packages/cli/src/commands/recall.ts#FLAG_SPEC:
     kind: guarantee
     rule: plur recall refuses --tags and --type, which it cannot honour, instead of ignoring them.
     none: no test runs plur recall with --tags or --type
@@ -673,9 +673,6 @@ anchors:
     - 'packages/cli/test/stores-add-url.test.ts::rejected token: exit 1, nothing written'
     - 'packages/cli/test/stores-add-url.test.ts::scope not authorised: exit 1, names the authorised scopes, nothing written'
     - 'packages/cli/test/stores-add-url.test.ts::a server echoing the token in any encoding: nothing printed, text or --json'
-  packages/cli/src/commands/stores.ts#flagValue:
-    kind: note
-    why: Describes the helper's return value; the refusal happens in its callers.
   packages/cli/src/commands/stores.ts#run:
     kind: guarantee
     rule: Under pinning.agents request or deny, plur stores add and plur stores discover --register need the confirmation

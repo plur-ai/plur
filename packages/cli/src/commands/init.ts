@@ -20,7 +20,7 @@ export {
   promptIdentity,
   promptTelemetryOptIn,
 } from './init/prompts.js'
-export { run } from './init/run.js'
+export { FLAG_SPEC, run } from './init/run.js'
 
 export { resolveMcpEntrypoint as _resolveMcpEntrypoint } from '../lib/entrypoints.js'
 export { isPlurHookSpec as _isPlurClaudeHookSpec } from '../lib/hook-command.js'

@@ -111,6 +111,12 @@ export function parseFlags<S extends FlagSpec>(
   opts?: {
     /** Reject a value that begins with `--<letter>` (default true). */
     rejectFlagAsValue?: boolean
+    /**
+     * When set to the command name, a value starting with `-` after `--` is
+     * refused rather than read as a flag or positional (preserves `--` safety
+     * for commands whose positional values cannot begin with `-`).
+     */
+    rejectDashAfterSeparator?: string
     /** Invoked for each parsed value flag (useful for duplicate/conflict checks). */
     onValue?: (key: keyof S, flag: string, raw: string) => string | void
   },
@@ -136,7 +142,15 @@ export function parseFlags<S extends FlagSpec>(
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]
     if (token === '--') {
-      positionals.push(...argv.slice(i + 1))
+      const rest = argv.slice(i + 1)
+      if (opts?.rejectDashAfterSeparator) {
+        // After `--`, a value starting with `-` is refused rather than read as a flag.
+        const dashed = rest.find(v => v.startsWith('-'))
+        if (dashed !== undefined) {
+          return fail('--', dashed, `plur ${opts.rejectDashAfterSeparator} cannot take a value that begins with "-" (got ${JSON.stringify(dashed)}), even after \`--\`.`)
+        }
+      }
+      positionals.push(...rest)
       break
     }
     const entry = byToken.get(token)

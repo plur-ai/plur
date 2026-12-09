@@ -173,31 +173,6 @@ async function drainPendingIndexWork(): Promise<void> {
   } catch { /* derived index — never fail a command over it */ }
 }
 
-/**
- * `--` for the commands that do not parse it themselves.
- *
- * The global parser passes `--` through so a command can see where values
- * start. Eight commands read it (below); every other one would take `--` as
- * its first positional (`plur trust -- <dir>` would trust a directory named
- * `--`). For those the separator is dropped and the values after it stay
- * positional. They parse
- * any `-…` token as one of their own flags, so a value that begins with `-`
- * after `--` is refused rather than silently read as a flag.
- */
-function separatedArgs(cmd: string | undefined, rest: string[], handlesSeparator = false): string[] {
-  const SEPARATOR_AWARE = new Set([
-    'recall', 'inject', 'capture', 'timeline', 'similarity-search',
-  ])
-  const at = rest.indexOf('--')
-  if (!cmd || at === -1 || handlesSeparator || SEPARATOR_AWARE.has(cmd) || cmd.startsWith('hook-')) return rest
-  const values = rest.slice(at + 1)
-  const dashed = values.find(v => v.startsWith('-'))
-  if (dashed !== undefined) {
-    exit(1, `plur ${cmd} cannot take a value that begins with "-" (got ${JSON.stringify(dashed)}), even after \`--\`.`)
-  }
-  return [...rest.slice(0, at), ...values]
-}
-
 if (!command || !COMMANDS[command]) {
   exit(1, `Unknown command: ${command}. Run 'plur --help' for usage.`)
 }
@@ -210,14 +185,13 @@ refuseWhereMemoryIsOff(command, rawCommandArgs, flags)
 
 try {
   const mod = await import(COMMANDS[command])
-  const commandArgs = separatedArgs(command, rawCommandArgs, Boolean(mod.FLAG_SPEC))
   // A hook takes whatever its editor passes.
   if (!command.startsWith('hook-')) {
     const { flags: known, values } = flagsOf(command, mod)
-    const complaint = unknownFlagMessage(commandArgs, known, values, command)
+    const complaint = unknownFlagMessage(rawCommandArgs, known, values, command)
     if (complaint) exit(1, complaint)
   }
-  await mod.run(commandArgs, flags)
+  await mod.run(rawCommandArgs, flags)
   // Drain background index work (the PGLite initial sync when that backend
   // is opted into, and the Postgres auto-embed pass — both tracked on
   // waitForIndex()). Abandoning it on every exit would restart and kill a

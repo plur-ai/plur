@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
 import { createHookSessionStore } from './hook-session-store.js'
-import { readRegularBufferSlice } from './hook-query.js'
+import { readRegularBufferSlice, readRegularSlice } from './hook-query.js'
 import { sessionDirTrusted } from './hook-runtime.js'
 import { readStdinJson, runCodexHook, injectWithFallback, isPlurSessionStartTool } from './codex-hook-io.js'
 
@@ -190,4 +190,29 @@ export function lastUserInput(transcriptPath: string): AgyUserInput | null {
 /** Emit a PreInvocation result injecting one ephemeral system message. */
 export function emitInjectSteps(ephemeralMessage: string): void {
   process.stdout.write(JSON.stringify({ injectSteps: [{ ephemeralMessage }] }))
+}
+
+/**
+ * Antigravity's Stop payload carries no reply text, so read it from the
+ * transcript the payload points at: every MODEL `PLANNER_RESPONSE` step with
+ * text content after the last USER_INPUT step, joined. Format observed on
+ * agy 1.1.22; like `lastUserInput`, any read or parse failure is "no reply",
+ * never an error. Reads at most the trailing 4MB.
+ */
+export function agyReplySinceLastUser(transcriptPath: string): string {
+  if (!transcriptPath) return ''
+  const slice = readRegularSlice(transcriptPath, TRANSCRIPT_READ_CAP, true)
+  if (!slice || !slice.text) return ''
+  let parts: string[] = []
+  for (const line of slice.text.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const d = JSON.parse(line) as { type?: string; source?: string; content?: unknown }
+      if (d.type === 'USER_INPUT') { parts = []; continue }
+      if (d.source === 'MODEL' && d.type === 'PLANNER_RESPONSE' && typeof d.content === 'string' && d.content.trim()) {
+        parts.push(d.content)
+      }
+    } catch { /* torn line — skip */ }
+  }
+  return parts.join('\n')
 }

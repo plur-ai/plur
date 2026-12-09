@@ -9,7 +9,7 @@
  * (keep it below the harness budget minus process start).
  */
 import { plurRoot } from '@plur-ai/core'
-import { existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from 'fs'
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync, mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { FolderPolicy, Plur } from '@plur-ai/core'
 // Type-only: the engine is loaded lazily below, so a hook with nothing queued
@@ -71,6 +71,48 @@ function storeRoot(flags: GlobalFlags): string {
   return plurRoot(flags.path)
 }
 
+const SCAN_CHUNK_BYTES = 64 * 1024
+const SCAN_OVERLAP_BYTES = 32
+const LEGACY_OUTBOX_MARKERS = [
+  Buffer.from('_outbox', 'utf8'),
+  Buffer.from('_retireRemote', 'utf8'),
+] as const
+
+/**
+ * Scan a file in 64 KB chunks with a 32-byte overlap so markers spanning a
+ * chunk boundary are detected without loading multi-MB stores into a V8 string.
+ * Stops immediately on the first match.
+ */
+function fileContainsAnyMarker(filePath: string, markers: readonly Buffer[]): boolean {
+  let fd: number | undefined
+  try {
+    fd = openSync(filePath, 'r')
+    const buf = Buffer.allocUnsafe(SCAN_OVERLAP_BYTES + SCAN_CHUNK_BYTES)
+    let carry = 0
+    for (;;) {
+      const n = readSync(fd, buf, carry, SCAN_CHUNK_BYTES, null)
+      if (n <= 0) return false
+      const windowEnd = carry + n
+      const view = buf.subarray(0, windowEnd)
+      for (const marker of markers) {
+        if (view.indexOf(marker) !== -1) return true
+      }
+      if (windowEnd >= SCAN_OVERLAP_BYTES) {
+        buf.copy(buf, 0, windowEnd - SCAN_OVERLAP_BYTES, windowEnd)
+        carry = SCAN_OVERLAP_BYTES
+      } else {
+        carry = windowEnd
+      }
+    }
+  } catch {
+    return false
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd) } catch { /* ignore close errors */ }
+    }
+  }
+}
+
 /**
  * Could this store have queued writes? Cheap on purpose: no YAML parse, no
  * engine. A queued write is an entry of `outbox.yaml`, or, left by an older
@@ -78,9 +120,13 @@ function storeRoot(flags: GlobalFlags): string {
  * outbox is empty. Otherwise "maybe", and the flush decides.
  */
 export function outboxMayHaveEntries(root: string): boolean {
-  const has = (file: string, text: RegExp) => existsSync(join(root, file)) && text.test(readFileSync(join(root, file), 'utf8'))
   try {
-    return (existsSync(join(root, 'outbox.yaml')) && !has('outbox.yaml', /^entries: \[\]$/m)) || has('engrams.yaml', /_outbox|_retireRemote/)
+    const outboxPath = join(root, 'outbox.yaml')
+    if (existsSync(outboxPath) && !/^entries: \[\]$/m.test(readFileSync(outboxPath, 'utf8'))) {
+      return true
+    }
+    const engramsPath = join(root, 'engrams.yaml')
+    return existsSync(engramsPath) && fileContainsAnyMarker(engramsPath, LEGACY_OUTBOX_MARKERS)
   } catch {
     return false
   }

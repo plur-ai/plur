@@ -1,59 +1,17 @@
 /**
  * Refuse a flag the command does not understand, and a flag without its value:
  * silently skipping one can turn e.g. `--dry-run` into a real install, or drop
- * provenance flags. The dispatcher checks every command but the hooks, against
- * the `FLAGS` it exports or its row below.
+ * provenance flags. The dispatcher checks every non-hook command against the
+ * `FLAG_SPEC` it exports.
  */
 
 import { deriveFlags, editDistance, GLOBAL_FLAGS, type FlagSpec } from './lib/parse-flags.js'
 
-const LLM = '--llm-cmd= --llm-base-url= --llm-api-key= --llm-api-key-env= --model='
-
-/** The flags of each command that exports none. `=` marks one that takes a value. */
-export const COMMAND_FLAGS: Readonly<Record<string, string>> = {
-  '_embedder-probe': '',
-  audit: '--source= --limit= --from-json= --scope= --domain=',
-  capture: '--agent= --session=',
-  checkpoint: '--session= --accept-unchained',
-  doctor: '--codex --no-handshake',
-  enrich: `--plan --out= --apply= --undo= --limit= --batch-size= --yes ${LLM}`,
-  folders: '--on --off --ask --remote-only --scope= --trusted --no-trusted --nonce= --session= --not-now --yes -y',
-  import: '--from= --file= --store= --scope= --mapping= --dry-run',
-  init: '--agy --antigravity --claude --codex --cursor --desktop --domain= --global --keep-codex-mcp --keep-opencode-plugin '
-    + '--no-antigravity --no-claude --no-codex --no-cursor --no-desktop --no-embedder --no-opencode --no-prompt --opencode --packs --project --scope=',
-  // --keys-dir is answered by the command: use PLUR_KEYS_DIR.
-  keys: '--identity= --keys-dir',
-  manifest: '--session= --out= --anchor',
-  mcp: '',
-  migrate: '',
-  outbox: '--flush --include-private --dismiss=',
-  receipt: '--days= --session=',
-  'reindex-hashes': '--apply',
-  'reindex-tokens': '',
-  'rerank-eval': '--reranker= --sample= --seed= --force',
-  restore: '--list --yes --force --keep-forgotten --bring-back-forgotten --queue --date=',
-  scopes: '--reoffer',
-  'similarity-search': '--limit= --scope= --include-replaced',
-  status: '',
-  stores: '--url= --scope= --token= --token-env= --readonly --overwrite-scope --shared --register',
-  // --reembed: doctor and older messages name it beside --full, which does the work.
-  sync: '--full --reembed --join --fresh-history --remove-notes',
-  timeline: '--limit=',
-  trust: '--list --nonce=',
-  untrust: '--nonce=',
-  // --manifest without a file is answered by the command, with its exit code 2.
-  verify: '--signatures --manifest --allow-missing --notary= --gateway= --trust-gateway-notary --all',
-}
-
-/** What a command accepts: its declarative `FLAG_SPEC`, its `FLAGS` export, or its row above. */
-export function flagsOf(command: string, mod: { FLAG_SPEC?: FlagSpec; FLAGS?: unknown; FLAGS_WITH_VALUES?: unknown }): { flags: string[]; values: string[] } {
-  if (mod.FLAG_SPEC) {
-    const derived = deriveFlags(mod.FLAG_SPEC)
-    return { flags: derived.FLAGS, values: derived.FLAGS_WITH_VALUES }
-  }
-  if (Array.isArray(mod.FLAGS)) return { flags: mod.FLAGS as string[], values: (mod.FLAGS_WITH_VALUES as string[] | undefined) ?? [] }
-  const row = (COMMAND_FLAGS[command] ?? '').split(' ').filter(Boolean)
-  return { flags: row.map(f => f.replace('=', '')), values: row.filter(f => f.endsWith('=')).map(f => f.slice(0, -1)) }
+/** What a command accepts, derived from its declarative `FLAG_SPEC`. */
+export function flagsOf(_command: string, mod: { FLAG_SPEC?: FlagSpec }): { flags: string[]; values: string[] } {
+  if (!mod.FLAG_SPEC) return { flags: [], values: [] }
+  const derived = deriveFlags(mod.FLAG_SPEC)
+  return { flags: derived.FLAGS, values: derived.FLAGS_WITH_VALUES }
 }
 
 /** A secret can begin with a dash. */

@@ -1,11 +1,41 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
-import { credentialFileMode } from '@plur-ai/core'
+import { credentialFileMode, plurNpxPin } from '@plur-ai/core'
 import { CLI_VERSION } from './version.js'
-import { olderOrEqual, plurNpxPin } from '@plur-ai/core'
-
-export { plurNpxPin }
 import { join, dirname } from 'path'
 import { homedir, platform } from 'os'
+import {
+  buildMcpServerEntry,
+  classifyMcpLaunch,
+  findMcpJsEntry,
+  findMcpShim,
+  isOwnWin32CmdShimCommand,
+  isOwnWin32CmdShimEntry,
+  isOwnWin32NodeEntry,
+  isPathResolvedCommand,
+  isPlurLaunch,
+  MCP_JS_ENTRY,
+  missingNodeEntryPaths,
+  nodeEntryNeedsHealing,
+  sameWin32Path,
+  type McpServerEntry,
+} from './lib/mcp-launch.js'
+
+export {
+  buildMcpServerEntry,
+  classifyMcpLaunch,
+  findMcpJsEntry,
+  findMcpShim,
+  isOwnWin32CmdShimCommand,
+  isOwnWin32CmdShimEntry,
+  isOwnWin32NodeEntry,
+  isPathResolvedCommand,
+  isPlurLaunch,
+  MCP_JS_ENTRY,
+  missingNodeEntryPaths,
+  plurNpxPin,
+  sameWin32Path,
+  type McpServerEntry,
+}
 
 /**
  * Shared logic for managing the `plur` MCP server registration in
@@ -13,12 +43,6 @@ import { homedir, platform } from 'os'
  *
  * Used by `plur init` (write) and `plur doctor` (read + verify).
  */
-
-export interface McpServerEntry {
-  command: string
-  args: string[]
-  env?: Record<string, string>
-}
 
 export interface ConfigFile {
   /** Human-readable label for `plur doctor` output. */
@@ -38,65 +62,6 @@ export interface ConfigFile {
    *   (`projects[folder].mcpServers`) MCP servers; no hooks.
    */
   kind: 'claude-code' | 'claude-desktop' | 'cursor-hooks' | 'codex-hooks' | 'codex-toml' | 'agy-hooks' | 'claude-user'
-}
-
-/** Locate the local MCP shim (`~/.plur/bin/plur-mcp[.cmd]`) installed by `plur init`, or null. */
-export function findMcpShim(): string | null {
-  const name = platform() === 'win32' ? 'plur-mcp.cmd' : 'plur-mcp'
-  const path = join(homedir(), '.plur', 'bin', name)
-  return existsSync(path) ? path : null
-}
-
-/** Return the `@plur-ai/mcp` JS entrypoint recorded in `plur-mcp.meta.json` if it still exists, else null. */
-export function findMcpJsEntry(): string | null {
-  const recorded = recordedMcpJsEntry()
-  return recorded && existsSync(recorded) ? recorded : null
-}
-
-/** The entry path plur-mcp.meta.json records, whether or not it still exists. */
-function recordedMcpJsEntry(): string | null {
-  try {
-    const meta = JSON.parse(readFileSync(join(homedir(), '.plur', 'bin', 'plur-mcp.meta.json'), 'utf8')) as { entrypoint?: unknown }
-    if (typeof meta.entrypoint === 'string' && meta.entrypoint.length > 0) return meta.entrypoint
-  } catch { /* no metadata — caller falls back */ }
-  return null
-}
-
-/**
- * Build the `plur` MCP server entry: local shim on POSIX, `node.exe` + JS entrypoint on Windows
- * (never the `.cmd` shim), else pinned `npx` (`cmd.exe /c npx` on Windows, `/bin/sh -lc` on POSIX).
- */
-export function buildMcpServerEntry(opts?: { env?: Record<string, string> }): McpServerEntry {
-  if (platform() === 'win32') {
-    // Windows never launches the `.cmd` shim directly (Node spawn EINVAL); use node.exe + JS entry.
-    const entrypoint = findMcpJsEntry()
-    if (entrypoint) {
-      return { command: process.execPath, args: [entrypoint], ...(opts?.env ? { env: opts.env } : {}) }
-    }
-  } else {
-    const shim = findMcpShim()
-    if (shim) {
-      return { command: shim, args: [], ...(opts?.env ? { env: opts.env } : {}) }
-    }
-  }
-  // Pin this CLI's exact release version, never @latest (avoids npx cache races / rewritten signed binaries).
-  const version = /^\d+\.\d+\.\d+([.-][0-9A-Za-z.]+)?$/.test(CLI_VERSION) ? CLI_VERSION : null
-  if (version === null) {
-    throw new Error(`plur: cannot pin the npx MCP entry to CLI version ${JSON.stringify(CLI_VERSION)} (not a release version)`)
-  }
-  const spec = `@plur-ai/mcp@${version}`
-  if (platform() === 'win32') {
-    return {
-      command: 'cmd.exe',
-      args: ['/c', 'npx', '-y', spec],
-      ...(opts?.env ? { env: opts.env } : {}),
-    }
-  }
-  return {
-    command: '/bin/sh',
-    args: ['-lc', `exec npx -y ${spec}`],
-    ...(opts?.env ? { env: opts.env } : {}),
-  }
 }
 
 /**
@@ -313,11 +278,11 @@ export function healPlurMcpEntry(config: Record<string, unknown>, opts?: { env?:
   const servers = (config.mcpServers ?? {}) as Record<string, McpServerEntry | undefined>
   const existing = servers.plur
   if (!existing) return null
-  const ownNodeEntry = isOwnWin32NodeEntry(existing)
-  const npxPin = plurNpxPin(existing)
-  const racey = npxPin === 'latest'
-  const oldPin = npxPin !== null && npxPin !== 'latest' && olderOrEqual(npxPin, CLI_VERSION) ? npxPin : null
-  const cmdShim = isOwnWin32CmdShimEntry(existing)
+  const classified = classifyMcpLaunch(existing, CLI_VERSION)
+  const racey = classified.kind === 'npx' && classified.relation === 'latest'
+  const oldPin = classified.kind === 'npx' && classified.relation === 'older-or-equal' ? classified.pin : null
+  const cmdShim = classified.kind === 'win32-cmd-shim'
+  const ownNodeEntry = classified.kind === 'node-entry' && classified.win32Owned
   if (!racey && !oldPin && !cmdShim && !ownNodeEntry) return null
   if (ownNodeEntry && !nodeEntryNeedsHealing(existing)) return null
   const effectiveOpts = opts ?? (existing.env ? { env: existing.env } : undefined)
@@ -344,77 +309,6 @@ export function healPlurMcpEntry(config: Record<string, unknown>, opts?: { env?:
     : 'node.exe + @plur-ai/mcp'
   if (cmdShim) return `healed the old plur-mcp.cmd entry (current Node cannot start a .cmd); now ${now}`
   return `repaired the node.exe entry (the node binary or @plur-ai/mcp path it named was stale); now ${now}`
-}
-
-/** True only for PLUR's own Windows `~/.plur/bin/plur-mcp.cmd` entry (custom commands are never touched). */
-export function isOwnWin32CmdShimEntry(entry: McpServerEntry): boolean {
-  return isOwnWin32CmdShimCommand(entry.command ?? '') && (entry.args ?? []).length === 0
-}
-
-/** True when `command` targets PLUR's old Windows `plur-mcp.cmd` shim (used by `plur doctor`). */
-export function isOwnWin32CmdShimCommand(command: string): boolean {
-  if (platform() !== 'win32') return false
-  return command.replace(/\\/g, '/').replace(/"/g, '').toLowerCase().endsWith('/.plur/bin/plur-mcp.cmd')
-}
-
-/** Windows paths compare without regard to slash style, quotes or case. */
-export function sameWin32Path(a: string, b: string): boolean {
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/"/g, '').toLowerCase()
-  return norm(a) === norm(b)
-}
-
-/** True only for PLUR's Windows `{ command: node, args: [<mcp js entry>] }` entry (user entries are never rewritten). */
-export function isOwnWin32NodeEntry(entry: McpServerEntry): boolean {
-  if (platform() !== 'win32') return false
-  const args = entry.args ?? []
-  if (typeof entry.command !== 'string' || args.length !== 1 || typeof args[0] !== 'string') return false
-  const command = entry.command.replace(/\\/g, '/').replace(/"/g, '').toLowerCase()
-  if (!/(^|\/)node(\.exe)?$/.test(command)) return false
-  const script = args[0].replace(/\\/g, '/').replace(/"/g, '').toLowerCase()
-  if (MCP_JS_ENTRY.test(script)) return true
-  const recorded = recordedMcpJsEntry()
-  return recorded !== null && sameWin32Path(recorded, args[0])
-}
-
-/** Return missing binary/script paths in a PLUR Windows node-form entry (empty if healthy or not ours). */
-export function missingNodeEntryPaths(entry: McpServerEntry): string[] {
-  if (!isOwnWin32NodeEntry(entry)) return []
-  const paths = isPathResolvedCommand(entry.command) ? [entry.args[0]] : [entry.command, entry.args[0]]
-  return paths.filter((p) => !existsSync(p))
-}
-
-/** True for bare PATH-resolved commands (`node`, `node.exe`); user-written, so init never pins or replaces them. */
-export function isPathResolvedCommand(command: string): boolean {
-  return !/[\\/]/.test(command)
-}
-
-/** True when PLUR's Windows node-form entry has missing or changed paths (working or PATH-resolved entries are never rewritten). */
-function nodeEntryNeedsHealing(entry: McpServerEntry): boolean {
-  if (isPathResolvedCommand(entry.command)) return false
-  if (missingNodeEntryPaths(entry).length > 0) return true
-  const resolvedNow = findMcpJsEntry()
-  return resolvedNow !== null && !sameWin32Path(resolvedNow, entry.args[0])
-}
-
-/**
- * Does this entry launch PLUR's MCP server the way PLUR writes it, on any
- * platform: the `plur-mcp` shim of this home, a node binary on the installed
- * server's js entry, or an npx entry ({@link plurNpxPin})?
- */
-export function isPlurLaunch(entry: { command?: unknown; args?: unknown }): boolean {
-  if (typeof entry.command !== 'string') return false
-  const args = Array.isArray(entry.args) ? entry.args : []
-  if (args.some(a => typeof a !== 'string')) return false
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/"/g, '')
-  const command = norm(entry.command)
-  const shim = norm(join(homedir(), '.plur', 'bin', 'plur-mcp'))
-  if (args.length === 0 && [shim, `${shim}.cmd`].includes(command)) return true
-  if (args.length === 1 && /(^|\/)node(\.exe)?$/i.test(command)) {
-    const script = norm(args[0] as string)
-    const recorded = recordedMcpJsEntry()
-    return MCP_JS_ENTRY.test(script) || (recorded !== null && norm(recorded) === script)
-  }
-  return plurNpxPin({ command: entry.command, args: args as string[] }) !== null
 }
 
 /**
@@ -465,6 +359,3 @@ export function installJsonMcpServer(
   }
   return `already registered${suffix}`
 }
-
-/** The MCP server's js entry as npm installs it: in @plur-ai/plur, or in the older @plur-ai/mcp. Forward slashes. */
-export const MCP_JS_ENTRY = /\/@plur-ai\/(?:plur\/)?mcp\/dist\/index\.js$/i

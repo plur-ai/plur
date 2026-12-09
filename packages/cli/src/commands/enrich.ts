@@ -2,9 +2,21 @@ import { createPlur, type GlobalFlags } from '../plur.js'
 import { remoteOnlyCommandRefusal } from '../lib/folder-gate.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { emitPlan, readPlan, parseLimit, undoCommand } from '../lib/journal-cli.js'
-import { resolveLlmOrExit, missingLlmMessage, takeLlmFlag, type LlmBridgeOptions } from '../lib/llm-bridge.js'
+import { resolveLlmOrExit, missingLlmMessage, type LlmBridgeOptions } from '../lib/llm-bridge.js'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
+import { LLM_FLAG_SPEC, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 import type { EnrichPlan } from '@plur-ai/core'
+
+export const FLAG_SPEC = {
+  plan: { flag: '--plan', kind: 'boolean' },
+  out: { flag: '--out', kind: 'string' },
+  apply: { flag: '--apply', kind: 'string' },
+  undo: { flag: '--undo', kind: 'string' },
+  limit: { flag: '--limit', kind: 'string' },
+  batchSize: { flag: '--batch-size', kind: 'string' },
+  yes: { flag: '--yes', kind: 'boolean' },
+  ...LLM_FLAG_SPEC,
+} as const satisfies FlagSpec
 
 const USAGE =
   'Usage: plur enrich --plan [--out <file>] [--limit N] [--batch-size N] [--llm-cmd <cmd>] [--model <name>]\n' +
@@ -25,24 +37,20 @@ const USAGE =
   '  --llm-base-url (https) + --llm-api-key-env <VAR>. An API key in the environment is never used on its own.'
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  let plan = false
-  let out: string | undefined
-  let applyFile: string | undefined
-  let undoId: string | undefined
-  let limit: number | undefined
-  let batchSize: number | undefined
-  let yes = false
-  const llm: LlmBridgeOptions = {}
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]
-    if (a === '--plan') plan = true
-    else if (a === '--out') out = args[++i]
-    else if (a === '--apply') applyFile = args[++i]
-    else if (a === '--undo') undoId = args[++i]
-    else if (a === '--limit') limit = parseLimit(args[++i])
-    else if (a === '--batch-size') batchSize = parseLimit(args[++i])
-    else if (a === '--yes') yes = true
-    else if (!takeLlmFlag(a, () => args[++i], llm)) exit(1, `Unknown argument: ${a}\n${USAGE}`)
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.unknown.length > 0) exit(1, `Unknown argument: ${parsed.unknown[0]}\n${USAGE}`)
+  if (parsed.positionals.length > 0) exit(1, `Unknown argument: ${parsed.positionals[0]}\n${USAGE}`)
+  if (parsed.error) exit(1, `${parsed.error}\n${USAGE}`)
+  const v = parsed.values
+  const { plan, out, apply: applyFile, undo: undoId, yes } = v
+  const limit = v.limit !== undefined ? parseLimit(v.limit) : undefined
+  const batchSize = v.batchSize !== undefined ? parseLimit(v.batchSize) : undefined
+  const llm: LlmBridgeOptions = {
+    ...(v.llmCmd !== undefined ? { llmCmd: v.llmCmd } : {}),
+    ...(v.llmBaseUrl !== undefined ? { baseUrl: v.llmBaseUrl } : {}),
+    ...(v.llmApiKey !== undefined ? { apiKey: v.llmApiKey } : {}),
+    ...(v.llmApiKeyEnv !== undefined ? { apiKeyEnv: v.llmApiKeyEnv } : {}),
+    ...(v.model !== undefined ? { model: v.model } : {}),
   }
   const modes = [plan, applyFile !== undefined, undoId !== undefined].filter(Boolean).length
   if (modes !== 1) exit(1, USAGE)

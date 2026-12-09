@@ -254,7 +254,7 @@ function printHarnessesSection(report: DoctorReport, ctx: FormatCtx): void {
   }
 }
 
-function printShimsAndStoreSection(report: DoctorReport, flags: GlobalFlags | undefined, ctx: FormatCtx): void {
+function printShimsAndLaunchSection(report: DoctorReport, ctx: FormatCtx): void {
   const { outputText, command } = ctx
   outputText('')
   outputText(report.hookShim.valid ? `✓ Hook shim: ${report.hookShim.shimPath}` : `✗ Hook shim: ${report.hookShim.error}`)
@@ -296,6 +296,10 @@ function printShimsAndStoreSection(report: DoctorReport, flags: GlobalFlags | un
     outputText(`   (${UPDATE_COMMAND.replace(/ && plur init$/, '')}), then run \`plur init\` to`)
     outputText('   switch to the local MCP binary (no npx, no race).')
   }
+}
+
+function printStoreUpkeepSection(report: DoctorReport, flags: GlobalFlags | undefined, ctx: FormatCtx): void {
+  const { outputText, command } = ctx
   if (report.pgliteGemmaReembedNeeded) {
     outputText('')
     outputText('⚠  PGLite backend + embedding-gemma: stored vectors may be stale.')
@@ -362,6 +366,10 @@ function printShimsAndStoreSection(report: DoctorReport, flags: GlobalFlags | un
     for (const line of invalidLines) outputText(line)
   }
   for (const line of skippedStoreLines(report.skippedProjectStores, plurRoot(flags))) outputText(line.startsWith('Found') ? `⚠  ${line}` : line)
+}
+
+function printRemoteStoreSection(report: DoctorReport, ctx: FormatCtx): void {
+  const { outputText, command } = ctx
   if (report.tokenEnvUnset.length > 0) {
     outputText('')
     for (const t of report.tokenEnvUnset) {
@@ -392,6 +400,12 @@ function printShimsAndStoreSection(report: DoctorReport, flags: GlobalFlags | un
       } else outputText(`? remote store ${where}: could not be checked — ${r.detail}`)
     }
   }
+}
+
+function printShimsAndStoreSection(report: DoctorReport, flags: GlobalFlags | undefined, ctx: FormatCtx): void {
+  printShimsAndLaunchSection(report, ctx)
+  printStoreUpkeepSection(report, flags, ctx)
+  printRemoteStoreSection(report, ctx)
 }
 
 function printHandshakeAndEmbedderSection(report: DoctorReport, ctx: FormatCtx): void {

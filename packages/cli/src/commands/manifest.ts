@@ -11,17 +11,19 @@ import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { canonicalManifestBytes } from '@plur-ai/core'
 import { anchorManifest, notaryClaim, EXPERIMENTAL_NOTE } from '@plur-ai/gateway'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  session: { flag: '--session', kind: 'string' },
+  out: { flag: '--out', kind: 'string' },
+  anchor: { flag: '--anchor', kind: 'boolean' },
+} as const satisfies FlagSpec
 
 const USAGE = 'Usage: plur manifest --session <id> [--out <file>] [--anchor] [--json]'
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  let session: string | undefined
-  let out: string | undefined
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--session' && i + 1 < args.length) session = args[++i]
-    else if (args[i] === '--out' && i + 1 < args.length) out = args[++i]
-  }
-  const anchor = args.includes('--anchor')
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const { session, out, anchor } = parsed.values
   if (!session) exit(2, USAGE)
 
   const plur = createPlur(flags, { readonly: !anchor })

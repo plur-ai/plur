@@ -1,5 +1,8 @@
 import { embed } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {} as const satisfies FlagSpec
 
 /**
  * Hidden subcommand: spawn-target for `plur doctor`'s embedder probe. Runs in a
@@ -8,7 +11,8 @@ import { createPlur, type GlobalFlags } from '../plur.js'
  * (shape of DoctorReport's `embedder` field) to stdout and exits 0; a non-zero
  * exit makes the parent report the embedder as degraded.
  */
-export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
+export async function run(args: string[], flags: GlobalFlags): Promise<void> {
+  parseFlags(args, FLAG_SPEC)
   // Refuse to run when not invoked by the parent `plur doctor` process.
   // This is checked first so that curious users discovering the command
   // (e.g. via tab-complete) get a clear message instead of opaque JSON.

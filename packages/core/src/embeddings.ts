@@ -40,6 +40,12 @@ export function readDisabledFromEnv(env: Record<string, string | undefined>): st
 const ENV_DISABLED_REASON = readDisabledFromEnv(process.env)
 let embeddingsDisabled = ENV_DISABLED_REASON !== null
 let disabledReason: string | null = ENV_DISABLED_REASON
+let embeddingsEnableEpoch = 0
+
+/** Monotonic epoch incremented on `setEmbeddingsEnabled(true)` so runtime overrides supersede earlier per-instance config opt-outs. */
+export function getEmbeddingsEnableEpoch(): number {
+  return embeddingsEnableEpoch
+}
 
 export interface EmbedderStatus {
   available: boolean
@@ -96,7 +102,9 @@ export function isEmbeddingsEnabled(): boolean {
 export function setEmbeddingsEnabled(enabled: boolean, reason?: string): void {
   embeddingsDisabled = !enabled
   disabledReason = enabled ? null : (reason ?? 'embeddings disabled by config')
-  if (!enabled) {
+  if (enabled) {
+    embeddingsEnableEpoch++
+  } else {
     embedPipeline = null
   }
 }

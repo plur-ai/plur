@@ -1,8 +1,12 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.js'
 import { semanticSearchProblem, describeHeldClaims, describeNeedsAction, describeHeld, type StoreHealth } from '@plur-ai/core'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 
-export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
+export const FLAG_SPEC = {} as const satisfies FlagSpec
+
+export async function run(args: string[], flags: GlobalFlags): Promise<void> {
+  parseFlags(args, FLAG_SPEC)
   // Pure query — a read-only engine guarantees no lazy write side-effects.
   const plur = createPlur(flags, { readonly: true })
   const result = await plur.status()

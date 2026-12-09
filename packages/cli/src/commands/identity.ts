@@ -1,18 +1,23 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText } from '../output.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 
 /**
  * Who your memories are attributed to: see it, set it, clear it. It never
  * guesses from the OS account, which would put a real name into shared records
  * without a decision; unset stays unset and memories record `unidentified`.
  */
-export const FLAGS = ['--clear']
-export const FLAGS_WITH_VALUES: string[] = []
+export const FLAG_SPEC = {
+  clear: { flag: '--clear', kind: 'boolean' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
-  const clear = args.includes('--clear')
-  const value = args.find(a => !a.startsWith('-'))
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const clear = parsed.values.clear
+  const value = parsed.positionals[0]
 
   if (clear && value) {
     outputText('Pass a value or --clear, not both. Which did you mean?')

@@ -42,6 +42,7 @@ export {
   printText,
 } from './doctor/format.js'
 export {
+  FLAG_SPEC,
   overallResult,
   run,
 } from './doctor/report.js'

@@ -96,6 +96,8 @@ export interface SessionNoticesInput {
   remoteOnlySessionStart?: boolean
   /** Include untrusted `.plur.yaml` trust question. */
   includeUntrustedAsk?: boolean
+  /** Optional override session id for the untrusted `.plur.yaml` ask (defaults to `sessionId`). */
+  trustAskSessionId?: string
   prompt?: string
   /** Include cached server status lines (requires dir + policy). */
   includeCachedServer?: boolean
@@ -139,7 +141,7 @@ export async function buildSessionNotices(opts: SessionNoticesInput): Promise<Se
     ? untrustedPlurYamlAsk({
       dir: opts.dir,
       policy: opts.policy,
-      sessionId: opts.sessionId,
+      sessionId: opts.trustAskSessionId ?? opts.sessionId,
       flags: opts.flags,
       plur: opts.plur,
       ...(opts.prompt !== undefined ? { prompt: opts.prompt } : {}),

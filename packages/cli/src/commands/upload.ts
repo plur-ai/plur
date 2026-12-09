@@ -1,9 +1,15 @@
 import { formatSaveDestination, resolveScopeTarget, type Plur } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 
-export const FLAGS = ['--yes', '--only', '--include-private']
-export const FLAGS_WITH_VALUES = ['--only']
+export const FLAG_SPEC = {
+  yes: { flag: '--yes', kind: 'boolean' },
+  only: { flag: '--only', kind: 'strings' },
+  includePrivate: { flag: '--include-private', kind: 'boolean' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 /**
  * A row whose stored visibility is `private` is listed apart and not sent
@@ -30,15 +36,18 @@ export async function countUploadCandidates(plur: Plur, scopes: string[]): Promi
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  let yes = false, includePrivate = false, only: string[] | undefined
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--yes') yes = true
-    else if (args[i] === '--include-private') includePrivate = true
-    else if (args[i] === '--only' && only === undefined) {
-      const value = args[++i]
-      if (!value || value.split(',').some(id => !id.trim() || id.trim().startsWith('-'))) exit(1, '--only needs a comma-separated list of memory ids')
-      only = [...new Set(value!.split(',').map(id => id.trim()))]
-    } else exit(1, `Unknown upload argument: ${args[i]}`)
+  const parsed = parseFlags(args, FLAG_SPEC, { rejectFlagAsValue: false })
+  if (parsed.unknown.length > 0) exit(1, `Unknown upload argument: ${parsed.unknown[0]}`)
+  if (parsed.positionals.length > 0) exit(1, `Unknown upload argument: ${parsed.positionals[0]}`)
+  if (parsed.error) exit(1, '--only needs a comma-separated list of memory ids')
+  if (parsed.values.only.length > 1) exit(1, 'Unknown upload argument: --only')
+  const yes = parsed.values.yes
+  const includePrivate = parsed.values.includePrivate
+  let only: string[] | undefined
+  if (parsed.values.only.length === 1) {
+    const value = parsed.values.only[0]
+    if (!value || value.split(',').some(id => !id.trim() || id.trim().startsWith('-'))) exit(1, '--only needs a comma-separated list of memory ids')
+    only = [...new Set(value.split(',').map(id => id.trim()))]
   }
   // Preview must not discover/register a project store or mutate primary rows.
   let plur: Plur, candidates: Awaited<ReturnType<Plur['listUploadCandidates']>>

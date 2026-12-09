@@ -61,7 +61,13 @@ import {
 } from './checks-store.js'
 import { checkEmbedder, embedderWithVcRuntime, mcpHandshake } from './probes.js'
 import { printText } from './format.js'
-import type { DoctorReport } from './types.js'
+import { parseFlags, type FlagSpec } from '../../lib/parse-flags.js'
+import type { ClaudeCodeMcpReport, ConfigFileReport, DoctorReport } from './types.js'
+
+export const FLAG_SPEC = {
+  codex: { flag: '--codex', kind: 'boolean' },
+  noHandshake: { flag: '--no-handshake', kind: 'boolean' },
+} as const satisfies FlagSpec
 
 /**
  * Top-level report assembly, Codex-specific diagnostic, and CLI entry point
@@ -86,14 +92,7 @@ export function overallResult(r: {
   return r.remoteStores.every(s => s.result === 'ok') ? 'ok' : 'unverified'
 }
 
-export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<DoctorReport> {
-  const configs = inspectConfigs()
-  const hooksInstalled = configs.some((c) => c.hasPlurHooks)
-  const claudeCodeMcp = inspectClaudeCodeMcp()
-  const mcpRegistered = claudeCodeMcp.registered || configs.some((c) => c.hasPlurMcp && !isClaudeSettingsFile(c.path))
-  const claudeCodeHooks = hookHarnesses(configs).includes('Claude Code')
-  const datacoreCollision = configs.some((c) => c.hasDatacoreMcp)
-
+function inspectHarnessWiring(configs: ConfigFileReport[]) {
   const staleNpxHooks = configs.some((c) => c.exists && hasStaleNpxHooks(readConfig(c.path)))
   const staleEventTimeouts: NonNullable<DoctorReport['staleEventTimeouts']> = []
   for (const c of configs) {
@@ -116,9 +115,6 @@ export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): P
     const missing = entry ? missingNodeEntryPaths(entry) : []
     if (missing.length > 0) brokenNodeMcp.push({ label: c.label, path: c.path, missing })
   }
-
-  const hookShim = validateShim('hook')
-  const mcpShim = validateShim('mcp')
 
   const cursorMcpConfig = configs.find((c) => c.label === 'Cursor (.cursor/mcp.json)')
   const cursorHooksConfigReport = configs.find((c) => c.label === 'Cursor (.cursor/hooks.json)')
@@ -155,10 +151,8 @@ export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): P
   )
 
   const windowsHookFallback = platform() === 'win32' ? windowsHookFallbackEditors(configs) : []
-  const userSettings = join(homedir(), '.claude', 'settings.json')
-  const projectSettings = join(process.cwd(), '.claude', 'settings.json')
   const installWarnings: InstallWarning[] = [
-    ...execHookWarnings([userSettings, projectSettings]),
+    ...execHookWarnings([join(homedir(), '.claude', 'settings.json'), join(process.cwd(), '.claude', 'settings.json')]),
     ...(windowsHookFallback.includes('Antigravity') ? [{
       result: 'warn' as const, check: 'antigravity-hooks' as const, broken: true,
       detail: 'Antigravity\'s hooks will not run: the PLUR hook path needs quotes, and cmd /C takes none',
@@ -176,36 +170,24 @@ export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): P
   const agyDetected = existsSync(join(homedir(), '.gemini', 'antigravity-cli'))
   const agyHooksReport = configs.find((c) => c.label === 'Antigravity (~/.gemini/config/hooks.json)')
   const agyMcpReport = configs.find((c) => c.label === 'Antigravity (~/.gemini/config/mcp_config.json)')
-  const agyWired = Boolean(
-    agyHooksReport?.exists && agyHooksReport.hasPlurHooks &&
-    agyMcpReport?.exists && agyMcpReport.hasPlurMcp,
-  )
+  const agyWired = Boolean(agyHooksReport?.exists && agyHooksReport.hasPlurHooks && agyMcpReport?.exists && agyMcpReport.hasPlurMcp)
 
-  const handshakePromise = skipHandshake
-    ? Promise.resolve({ ok: false, skipped: true, error: 'skipped (--no-handshake)' })
-    : mcpHandshake()
+  return {
+    staleNpxHooks, staleEventTimeouts, staleNpxMcp, brokenNodeMcp,
+    cursorHooksConfigReport, cursorProjectDetected, cursorWired,
+    codexDetected, codexHooksReport, codexCmdShimMcp, codexWired,
+    windowsHookFallback, installWarnings, agyDetected, agyWired,
+  }
+}
 
-  const [handshake, embedder, opencode] = await Promise.all([
-    handshakePromise,
-    checkEmbedder(flags),
-    buildOpencodeReport(skipHandshake),
-  ])
-
-  const cursorHandshake = (handshake.ok && cursorProjectDetected)
-    ? await mcpHandshake(20000, { PLUR_TOOL_PROFILE: 'cursor' })
-    : null
-
-  const outbox = await checkOutbox(flags)
-  const extensions = checkExtensions(flags)
-  const perSaveRecords = checkPerSaveRecords(flags)
-  const rawStores = readRawStores(flags)
-  const [serverStores, remoteStores, heldBack] = await Promise.all([
-    checkServers(flags),
-    checkScopeStores(flags, rawStores, skipHandshake),
-    checkHeldBack(flags, skipHandshake),
-  ])
-
-  const root = plurRoot(flags)
+function inspectHookTrust(
+  root: string,
+  configs: ConfigFileReport[],
+  claudeCodeHooks: boolean,
+  claudeCodeMcp: ClaudeCodeMcpReport,
+  codexHooksReport: ConfigFileReport | undefined,
+  cursorHooksConfigReport: ConfigFileReport | undefined,
+): NonNullable<DoctorReport['hookTrust']> {
   const installs = readHookInstalls(root)
   const runs = readHookRuns(root)
   const hookTrust: NonNullable<DoctorReport['hookTrust']> = []
@@ -226,22 +208,74 @@ export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): P
       ...(!ok ? { fix: first + (tool === 'codex' ? 'run /hooks and trust PLUR, then start a new session in Codex' : `start a new session in ${label}`) } : {}),
     })
   }
+  return hookTrust
+}
 
-  let folderMap: NonNullable<DoctorReport['folderMap']> | null = null
+function inspectFolderMap(root: string, flags: GlobalFlags): NonNullable<DoctorReport['folderMap']> | null {
   try {
     const p = folderMapProblem(root)
-    if (p) {
-      folderMap = {
-        file: p.file, problem: p.problem,
-        ...(p.line !== undefined ? { line: p.line } : {}),
-        ...(p.column !== undefined ? { column: p.column } : {}),
-        fixable: p.fixable,
-        ...(p.fixable ? { repair: repairCommandFor(flags) } : {}),
-        ...(p.repair_summary ? { repair_summary: p.repair_summary } : {}),
-      }
+    if (!p) return null
+    return {
+      file: p.file, problem: p.problem,
+      ...(p.line !== undefined ? { line: p.line } : {}),
+      ...(p.column !== undefined ? { column: p.column } : {}),
+      fixable: p.fixable,
+      ...(p.fixable ? { repair: repairCommandFor(flags) } : {}),
+      ...(p.repair_summary ? { repair_summary: p.repair_summary } : {}),
     }
   } catch { /* doctor never fails on its own probe */ }
+  return null
+}
 
+function inspectPgliteState(root: string) {
+  const pgliteSelected = resolveBackendTier({
+    env: process.env.PLUR_BACKEND,
+    config: loadConfig(join(root, 'config.yaml')).backend,
+    engramCount: 0,
+    postgresConfigured: false,
+  }).tier === 'pglite'
+  const pgliteGemmaReembedNeeded = pgliteSelected && process.env.PLUR_EMBEDDER === 'embedding-gemma'
+  const orphanPglitePath = join(root, 'store.pglite')
+  const pgliteOrphan = existsSync(orphanPglitePath) && !pgliteSelected ? { path: orphanPglitePath } : null
+  return { pgliteGemmaReembedNeeded, pgliteOrphan }
+}
+
+export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): Promise<DoctorReport> {
+  const configs = inspectConfigs()
+  const hooksInstalled = configs.some((c) => c.hasPlurHooks)
+  const claudeCodeMcp = inspectClaudeCodeMcp()
+  const mcpRegistered = claudeCodeMcp.registered || configs.some((c) => c.hasPlurMcp && !isClaudeSettingsFile(c.path))
+  const claudeCodeHooks = hookHarnesses(configs).includes('Claude Code')
+  const datacoreCollision = configs.some((c) => c.hasDatacoreMcp)
+  const wiring = inspectHarnessWiring(configs)
+  const hookShim = validateShim('hook')
+  const mcpShim = validateShim('mcp')
+
+  const handshakePromise = skipHandshake
+    ? Promise.resolve({ ok: false, skipped: true, error: 'skipped (--no-handshake)' })
+    : mcpHandshake()
+  const [handshake, embedder, opencode] = await Promise.all([
+    handshakePromise,
+    checkEmbedder(flags),
+    buildOpencodeReport(skipHandshake),
+  ])
+  const cursorHandshake = (handshake.ok && wiring.cursorProjectDetected)
+    ? await mcpHandshake(20000, { PLUR_TOOL_PROFILE: 'cursor' })
+    : null
+
+  const outbox = await checkOutbox(flags)
+  const extensions = checkExtensions(flags)
+  const perSaveRecords = checkPerSaveRecords(flags)
+  const rawStores = readRawStores(flags)
+  const [serverStores, remoteStores, heldBack] = await Promise.all([
+    checkServers(flags),
+    checkScopeStores(flags, rawStores, skipHandshake),
+    checkHeldBack(flags, skipHandshake),
+  ])
+
+  const root = plurRoot(flags)
+  const hookTrust = inspectHookTrust(root, configs, claudeCodeHooks, claudeCodeMcp, wiring.codexHooksReport, wiring.cursorHooksConfigReport)
+  const folderMap = inspectFolderMap(root, flags)
   const suppressions = suppressionProblem(root)
   const { unset: tokenEnvUnset, found: tokenEnvFound } = findTokenEnv(flags)
   const upkeep = readUpkeep(flags)
@@ -251,10 +285,10 @@ export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): P
     (upkeep?.schema.ok ?? true) &&
     folderMap === null && suppressions === null &&
     serverStores.every(s => s.ok) && hookTrust.every(h => h.ok) &&
-    hooksInstalled && mcpRegistered && !installWarnings.some(w => w.broken) &&
+    hooksInstalled && mcpRegistered && !wiring.installWarnings.some(w => w.broken) &&
     (!claudeCodeHooks || claudeCodeMcp.registered) &&
-    brokenNodeMcp.length === 0 &&
-    (!cursorProjectDetected || cursorWired) &&
+    wiring.brokenNodeMcp.length === 0 &&
+    (!wiring.cursorProjectDetected || wiring.cursorWired) &&
     (outbox?.ok ?? true) &&
     !heldBack.quarantined && !heldBack.scopesMissingCovers &&
     tokenEnvUnset.length === 0 &&
@@ -265,16 +299,7 @@ export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): P
     ? { cli: CLI_VERSION, mcp: handshake.serverVersion }
     : null
 
-  const pgliteSelected = resolveBackendTier({
-    env: process.env.PLUR_BACKEND,
-    config: loadConfig(join(root, 'config.yaml')).backend,
-    engramCount: 0,
-    postgresConfigured: false,
-  }).tier === 'pglite'
-  const pgliteGemmaReembedNeeded = pgliteSelected && process.env.PLUR_EMBEDDER === 'embedding-gemma'
-  const orphanPglitePath = join(root, 'store.pglite')
-  const pgliteOrphan = existsSync(orphanPglitePath) && !pgliteSelected ? { path: orphanPglitePath } : null
-
+  const { pgliteGemmaReembedNeeded, pgliteOrphan } = inspectPgliteState(root)
   const staleContentHashes = countStaleContentHashes(flags)
   const { pinOverflow, error: pinOverflowError } = await readPinOverflow(flags)
   const ignoredDuplicateStores = findIgnoredDuplicateStores(flags)
@@ -285,14 +310,16 @@ export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): P
 
   return {
     configs, hooksInstalled, mcpRegistered, claudeCodeMcp, datacoreCollision,
-    staleNpxHooks, ...(staleEventTimeouts.length ? { staleEventTimeouts } : {}),
-    staleNpxMcp, brokenNodeMcp,
+    staleNpxHooks: wiring.staleNpxHooks,
+    ...(wiring.staleEventTimeouts.length ? { staleEventTimeouts: wiring.staleEventTimeouts } : {}),
+    staleNpxMcp: wiring.staleNpxMcp, brokenNodeMcp: wiring.brokenNodeMcp,
     legacyScopeEntries, heldServerClaims: findHeldServerClaims(flags), storeProblems,
     versionSplit, remoteStores, ...heldBack,
     hookShim, mcpShim, handshake, cursorHandshake,
     embedder: embedderWithVcRuntime(embedder, { platform: process.platform, env: process.env }),
-    cursorProjectDetected, cursorWired, codexDetected, codexWired, codexCmdShimMcp,
-    windowsHookFallback, agyDetected, agyWired,
+    cursorProjectDetected: wiring.cursorProjectDetected, cursorWired: wiring.cursorWired,
+    codexDetected: wiring.codexDetected, codexWired: wiring.codexWired, codexCmdShimMcp: wiring.codexCmdShimMcp,
+    windowsHookFallback: wiring.windowsHookFallback, agyDetected: wiring.agyDetected, agyWired: wiring.agyWired,
     pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow,
     ...(pinOverflowError ? { pinOverflowError } : {}),
     pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys,
@@ -302,7 +329,7 @@ export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): P
     ...(perSaveRecords ? { perSaveRecords } : {}),
     toolCallRecording: toolCallRecording(flags) ? 'on' : 'off',
     folderMap, suppressionProblem: suppressions, overall, serverStores, hookTrust,
-    installWarnings, embeddingLibrary: embeddingLibrary(),
+    installWarnings: wiring.installWarnings, embeddingLibrary: embeddingLibrary(),
     ...(upkeep ? { upkeep } : {}),
   }
 }
@@ -364,8 +391,9 @@ async function codexReport(skipHandshake: boolean) {
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  const skipHandshake = args.includes('--no-handshake')
-  if (args.includes('--codex')) {
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const skipHandshake = parsed.values.noHandshake
+  if (parsed.values.codex) {
     const report = await codexReport(skipHandshake)
     if (shouldOutputJson(flags)) outputJson(report)
     else {

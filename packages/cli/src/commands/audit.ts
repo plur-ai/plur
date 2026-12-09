@@ -5,6 +5,15 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
 import { scanForInversions } from '@plur-ai/core'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  source: { flag: '--source', kind: 'string' },
+  limit: { flag: '--limit', kind: 'string' },
+  fromJson: { flag: '--from-json', kind: 'string' },
+  scope: { flag: '--scope', kind: 'string' },
+  domain: { flag: '--domain', kind: 'string' },
+} as const satisfies FlagSpec
 
 /**
  * plur audit — content-layer health check (sibling to `plur doctor`): flags
@@ -324,21 +333,13 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // queries, so it is refused in a remote-only folder.
   const refused = remoteOnlyCommandRefusal(flags, 'An audit reads other projects\' memory and sends it to the team server as queries')
   if (refused) exit(1, refused)
-  let source = 'claude-code'
-  let limit = 5
-  let fromJson: string | undefined
-  let scope: string | undefined
-  let domain: string | undefined
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--source' && i + 1 < args.length) { source = args[++i]; i++ }
-    else if (arg === '--limit' && i + 1 < args.length) { limit = parseInt(args[++i], 10); i++ }
-    else if (arg === '--from-json' && i + 1 < args.length) { fromJson = args[++i]; i++ }
-    else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
-    else if (arg === '--domain' && i + 1 < args.length) { domain = args[++i]; i++ }
-    else { i++ }
-  }
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.error) exit(1, parsed.error)
+  let source = parsed.values.source ?? 'claude-code'
+  const limit = parsed.values.limit !== undefined ? parseInt(parsed.values.limit, 10) : 5
+  const fromJson = parsed.values.fromJson
+  const scope = parsed.values.scope
+  const domain = parsed.values.domain
 
   if (source === 'engrams') {
     await runEngramInversionScan(flags, scope, domain)

@@ -2,6 +2,7 @@ import type { AppendLog } from './append-log.js'
 import type { BackendSelection } from './backend-selection.js'
 import { systemClock, type Clock } from './clock.js'
 import type { ConfigIssue, ConfigStatus } from './config.js'
+import { getEmbeddingsEnableEpoch } from './embeddings.js'
 import type { HookRunner } from './extensions/runner.js'
 import type { ExtensionsResult } from './extensions/types.js'
 import type { GitScopeOutcome } from './git-origin.js'
@@ -72,7 +73,8 @@ export class EngineRuntime {
   /** File-backed secondary stores (config `stores:` and packs), memoised by path; always YAML. */
   readonly secondaryStores = new Map<string, PrimaryStore>()
 
-  config: PlurConfig = {} as PlurConfig
+  private _config: PlurConfig = {} as PlurConfig
+  private _embeddingsConfigEpoch = getEmbeddingsEnableEpoch()
   configStamp = ''
   configIssues: ConfigIssue[] = []
   configStatus: ConfigStatus = 'missing'
@@ -168,9 +170,20 @@ export class EngineRuntime {
     return this.storeRouter.remoteStores
   }
 
-  /** Whether this engine's config disables embeddings (isolated from other engines). */
+  /** Current loaded config for this engine; assigning records the current enable epoch. */
+  get config(): PlurConfig {
+    return this._config
+  }
+
+  set config(value: PlurConfig) {
+    this._config = value
+    this._embeddingsConfigEpoch = getEmbeddingsEnableEpoch()
+  }
+
+  /** Whether this engine's config disables embeddings (isolated from other engines, unless overridden via `setEmbeddingsEnabled(true)`). */
   get embeddingsDisabled(): boolean {
-    return this.config.embeddings?.enabled === false
+    return this._config.embeddings?.enabled === false
+      && getEmbeddingsEnableEpoch() === this._embeddingsConfigEpoch
   }
 
   /** Current engine clock time. */
