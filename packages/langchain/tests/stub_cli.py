@@ -21,7 +21,7 @@ FLAGS = {
     "list": {"--scope", "--domain"},
     "forget": {"--scope"},
     "inject": {"--scope", "--budget"},
-    "feedback": {"--scope", "--injection-id", "--source"},
+    "feedback": {"--scope"},
     "stores": set(),
 }
 BARE = {"--json", "--fast", "--no-with-default-protocol"}
@@ -59,7 +59,7 @@ def main():
     rows = state.setdefault("rows", [])
     state.setdefault("calls", []).append(sys.argv[1:])
     cmd, rest = sys.argv[1], sys.argv[2:]
-    allowed = FLAGS[cmd]
+    allowed = FLAGS[cmd] | ({"--injection-id"} if state.get("injection_ids") else set())
     opts, words = {}, []
     while rest:
         arg = rest.pop(0)

@@ -51,6 +51,7 @@ _DEFAULT_RETRIES = 3
 _RETRY_DELAYS = (5, 15, 30)
 
 _SAFE_RESPONSE: dict = {"results": [], "count": 0, "injected_ids": []}
+_AUTO_RATING_SKIPPED: dict = {"skipped": "automatic ratings need @plur-ai/cli 0.25.0 or later"}
 
 _NOT_FOUND_MSG = (
     f"PLUR CLI not found. Install: npm install -g @plur-ai/cli@{_NPX_CLI_VERSION}"
@@ -118,6 +119,7 @@ class PlurBridge:
         self._timeout = int(os.environ.get("PLUR_BRIDGE_TIMEOUT", str(_DEFAULT_TIMEOUT)))
         self._inject_timeout = int(os.environ.get("PLUR_BRIDGE_INJECT_TIMEOUT", str(_DEFAULT_INJECT_TIMEOUT)))
         self._retry_enabled = os.environ.get("PLUR_BRIDGE_RETRY", "true").lower() != "false"
+        self._no_feedback_source = False  # this CLI does not know `feedback --source`
         # Operator default scope (#2003), pinned once at bridge construction.
         raw_scope = os.environ.get("PLUR_SCOPE")
         self._operator_scope: str | None = raw_scope.strip() if raw_scope and raw_scope.strip() else None
@@ -334,15 +336,21 @@ class PlurBridge:
 
     def recall(self, query: str, limit: int = 10, fast: bool = False,
                hints: dict[str, Any] | None = None) -> dict:
-        args = ["--limit", str(limit)] + _hints(hints)
+        # A query that begins with "-" could be read as a flag, so it goes after
+        # "--". Any other query keeps the argv a CLI from before "--" also reads.
+        flag_like = query.lstrip().startswith("-")
+        args = ([] if flag_like else [query]) + ["--limit", str(limit)] + _hints(hints)
         if fast:
             args.append("--fast")
-        args += ["--", query]
+        if flag_like:
+            args += ["--", query]
         return self.call("recall", args)
 
     def inject(self, task: str, budget: int | None = None, fast: bool = True,
                pins: bool = True, hints: dict[str, Any] | None = None) -> dict:
-        args: list[str] = []
+        # Same rule as recall: only a task that begins with "-" goes after "--".
+        flag_like = task.lstrip().startswith("-")
+        args: list[str] = [] if flag_like else [task]
         if budget is not None:
             args += ["--budget", str(budget)]
         if fast:
@@ -350,7 +358,8 @@ class PlurBridge:
         if not pins:
             args.append("--no-pins")
         args += _hints(hints)
-        args += ["--", task]
+        if flag_like:
+            args += ["--", task]
         # Short timeout, no retries — inject runs on the pre-LLM blocking path.
         return self.call("inject", args, timeout=self._inject_timeout, retries=0)
 
@@ -389,9 +398,20 @@ class PlurBridge:
         else:
             raise PlurBridgeError("feedback() requires id and signal, or batch parameter")
         args += _hints(hints)
-        if source is not None:
-            args += ["--source", _flag_value("source", source)]
-        return self.call("feedback", args)
+        if source is None:
+            return self.call("feedback", args)
+        if self._no_feedback_source:
+            return _AUTO_RATING_SKIPPED.copy()
+        try:
+            return self.call("feedback", args + ["--source", _flag_value("source", source)])
+        except PlurBridgeError as e:
+            # A CLI from before 0.25.0 does not know the flag and records nothing.
+            # Without it the rating would count as given by hand, so it is dropped.
+            if "Unrecognised flag" not in str(e) or "--source" not in str(e):
+                raise
+            self._no_feedback_source = True
+            logger.warning("PLUR: automatic ratings are skipped: they need @plur-ai/cli 0.25.0 or later")
+            return _AUTO_RATING_SKIPPED.copy()
 
     def extensions_list(self) -> dict:
         return self.call("extensions", ["list"])

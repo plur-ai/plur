@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from plur_ai import Plur
+from plur_ai import Plur, PlurError
 
 _ENGRAM_ID = re.compile(r"(ENG|ABS|META)-[\w.-]+")
 _INJECTION_ID = re.compile(r"\w[\w.:-]*")
@@ -44,7 +44,13 @@ class PlurClient(Plur):
             raise ValueError(f"not a memory id: {engram_id!r}")
         if injection_id and not _INJECTION_ID.fullmatch(injection_id):
             raise ValueError(f"not an injection id: {injection_id!r}")
-        return self.feedback(engram_id, signal, injection_id=injection_id)
+        try:
+            return self.feedback(engram_id, signal, injection_id=injection_id)
+        except PlurError as exc:
+            # A CLI from before injection ids does not know the flag and records nothing.
+            if not injection_id or "--injection-id" not in str(exc) or "Unrecognised flag" not in str(exc):
+                raise
+            return self.feedback(engram_id, signal)
 
 
 def _as_dict(payload: Any) -> dict:

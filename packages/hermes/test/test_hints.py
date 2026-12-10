@@ -11,7 +11,7 @@ def test_hints_and_extension_calls(monkeypatch):
     bridge.extensions_doctor()
     bridge.extension_call("router", "stats", {"day": 1})
     assert seen == [
-        ["recall", "--limit", "10", "--hint", "shape=lookup", "--", "q"],
+        ["recall", "q", "--limit", "10", "--hint", "shape=lookup"],
         ["inject", "--fast", "--hint", 'v="3"', "--", "-task"],
         ["extensions", "doctor"],
         ["ext", "router", "stats", "--args", '{"day": 1}'],

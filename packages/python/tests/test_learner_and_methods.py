@@ -46,7 +46,11 @@ def test_list_returns_engrams_and_checks_shape(monkeypatch):
 def test_forget_feedback_stores_list_and_scoped_recall(monkeypatch):
     seen = _capture(monkeypatch, '{"ok": true}\n')
     Plur(binary="plur").forget("ENG-1", scope="primary", reason="stale")
-    assert seen["cmd"] == ["plur", "forget", "--json", "--reason", "stale", "--scope", "primary", "--", "ENG-1"]
+    assert seen["cmd"] == ["plur", "forget", "--json", "ENG-1", "--reason", "stale", "--scope", "primary"]
+
+    seen = _capture(monkeypatch, '{"ok": true}\n')
+    Plur(binary="plur").forget("--path=/elsewhere", search=True)
+    assert seen["cmd"] == ["plur", "forget", "--json", "--search", "--", "--path=/elsewhere"]
 
     seen = _capture(monkeypatch, '{"ok": true}\n')
     Plur(binary="plur").feedback("ENG-1", "positive", injection_id="inj-1", source="auto")
@@ -62,5 +66,5 @@ def test_forget_feedback_stores_list_and_scoped_recall(monkeypatch):
     raw = Plur(binary="plur").recall_raw("deploy", scope="project:app", domain="ops", limit=5)
     assert raw["injection_id"] == "inj-2"
     assert seen["cmd"] == [
-        "plur", "recall", "--json", "--scope", "project:app", "--domain", "ops", "--limit", "5", "--", "deploy",
+        "plur", "recall", "--json", "--scope", "project:app", "--domain", "ops", "deploy", "--limit", "5",
     ]

@@ -37,10 +37,10 @@ def test_inject_flag_like_task_goes_after_separator(monkeypatch):
     assert "--json" in cmd[:sep] and "--budget" in cmd[:sep]
 
 
-def test_inject_ordinary_task_uses_separator(monkeypatch):
+def test_inject_ordinary_task_keeps_the_old_argv(monkeypatch):
     seen = _capture(monkeypatch)
     Plur(binary="plur").inject("how do we deploy", budget=500)
-    assert seen["cmd"] == ["plur", "inject", "--json", "--budget", "500", "--", "how do we deploy"]
+    assert seen["cmd"] == ["plur", "inject", "--json", "how do we deploy", "--budget", "500"]
 
 
 def test_json_never_lands_between_a_flag_and_its_value(monkeypatch):

@@ -87,19 +87,16 @@ class Plur:
         timeout: float | None = None,
     ) -> dict:
         """Search and return the full CLI payload (``results``, ``injection_id``, etc.)."""
-        args = [
+        head = [
             "recall",
             *(["--fast"] if fast else []),
             *_opt("--scope", scope),
             *_opt("--domain", domain),
-            *_opt("--limit", limit),
             *_replaced(include_replaced),
             *_asking(requester, roles),
             *_hints(hints),
-            "--",
-            query,
         ]
-        return _as_dict(self._run(args, timeout=timeout))
+        return _as_dict(self._run(_with_text(head, query, _opt("--limit", limit)), timeout=timeout))
 
     def recall(
         self,
@@ -177,17 +174,14 @@ class Plur:
         ``plur_inject`` tool returns. ``extensions`` holds what installed
         extensions returned; ``hints`` are values passed to them.
         """
-        args = [
-            "inject",
+        flags = [
             *([] if with_default_protocol else ["--no-with-default-protocol"]),
             *_opt("--scope", scope),
             *_opt("--budget", budget),
             *_asking(requester, roles),
             *_hints(hints),
-            "--",
-            task,
         ]
-        return _as_dict(self._run(args, timeout=min(self.timeout, 15)))
+        return _as_dict(self._run(_with_text(["inject"], task, flags), timeout=min(self.timeout, 15)))
 
     def list(
         self,
@@ -222,15 +216,12 @@ class Plur:
         search: bool = False,
     ) -> dict:
         """Retire a memory by id (default) or search query."""
-        args = [
-            "forget",
+        flags = [
             *(["--search"] if search else []),
             *_opt("--reason", reason),
             *_opt("--scope", scope),
-            "--",
-            target,
         ]
-        return _as_dict(self._run(args))
+        return _as_dict(self._run(_with_text(["forget"], target, flags)))
 
     def feedback(
         self,
@@ -289,6 +280,18 @@ class Extensions:
 
 def _opt(name: str, value: Any) -> list[str]:
     return [] if value is None else [name, str(value)]
+
+
+def _with_text(head: list[str], text: str, tail: list[str]) -> list[str]:
+    """Argv for a command that takes free text (a query, a task, a forget target).
+
+    Text is data: when it begins with ``-`` the CLI could read it as a flag, so it
+    goes last, after ``--``. Any other text stays between ``head`` and ``tail``,
+    the argv a ``plur`` from before ``--`` was honoured reads as well.
+    """
+    if text.lstrip().startswith("-"):
+        return head + tail + ["--", text]
+    return head + [text] + tail
 
 
 def _as_dict(payload: Any) -> dict:

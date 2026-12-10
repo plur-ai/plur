@@ -152,11 +152,10 @@ def test_recall_query_starting_with_dash_goes_after_separator():
     assert "--path" in cmd[:sep] and "--limit" in cmd[:sep]
 
 
-def test_ordinary_recall_query_uses_separator():
+def test_ordinary_recall_query_argv_unchanged():
     b = _bridge()
     with patch("plur_hermes.bridge._run_in_process_group", return_value=_ok({"results": []})) as run:
         b.recall("deploy checklist", limit=3)
     cmd = run.call_args[0][0]
-    sep = cmd.index("--")
-    assert cmd[sep + 1:] == ["deploy checklist"]
-    assert "--limit" in cmd[:sep]
+    assert "--" not in cmd
+    assert cmd[cmd.index("recall") + 2] == "deploy checklist"
