@@ -63,6 +63,21 @@ describe('plur folders (#1347)', () => {
     expect(run(['folders', 'list']).out.count).toBe(0)
   }, 60_000)
 
+  it('an empty value is a missing value: nothing is written (an unset shell variable)', () => {
+    // 0.25.0 refused these before anything else. An empty scope written to folders.yaml
+    // pauses memory in every folder until the file is fixed by hand.
+    for (const [args, message] of [
+      [['--scope', ''], '--scope needs a scope'],
+      [['--on', '--nonce', ''], '--nonce needs a value'],
+      [['--on', '--session', ''], '--session needs a value'],
+    ] as const) {
+      const r = run(['folders', 'set', target, ...args])
+      expect(r.status).toBe(1)
+      expect(r.stderr + JSON.stringify(r.out ?? '')).toContain(message)
+    }
+    expect(existsSync(join(plurHome, 'folders.yaml'))).toBe(false)
+  }, 60_000)
+
   it('outside a terminal, set and rm without --nonce are refused', () => {
     const set = run(['folders', 'set', target, '--on', '--trusted'])
     expect(set.status).toBe(1)

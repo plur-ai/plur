@@ -78,6 +78,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   if (parsed.errorFlag === '--session') exit(1, `--session needs a value.\n${USAGE}`)
   if (parsed.error) exit(1, `${parsed.error}\n${USAGE}`)
   const v = parsed.values
+  // An empty value (an unset shell variable) is a missing value. An empty scope written to
+  // folders.yaml would pause memory in every folder until the file is fixed by hand.
+  if (v.scope === '') exit(1, `--scope needs a scope.\n${USAGE}`)
+  if (v.nonce === '') exit(1, `--nonce needs a value.\n${USAGE}`)
+  if (v.session === '') exit(1, `--session needs a value.\n${USAGE}`)
 
   if (sub === 'rm') {
     const disallowed = (['on', 'off', 'ask', 'remoteOnly', 'scope', 'trusted', 'noTrusted', 'session', 'notNow', 'yes'] as const)

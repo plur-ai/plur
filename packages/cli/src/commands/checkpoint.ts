@@ -27,7 +27,7 @@ export async function run(args: string[], flags: GlobalFlags & { signatures?: bo
   const parsed = parseFlags(args, FLAG_SPEC)
   // `--session` with no value is a mistake, not a request for a session-less
   // checkpoint.
-  if (parsed.errorFlag === '--session') exit(1, 'plur checkpoint: --session needs a session id (plur checkpoint --session <id>).')
+  if (parsed.errorFlag === '--session' || parsed.values.session === '') exit(1, 'plur checkpoint: --session needs a session id (plur checkpoint --session <id>).')
   if (parsed.error) exit(1, parsed.error)
   const sessionId = parsed.values.session
   const acceptUnchained = parsed.values.acceptUnchained
