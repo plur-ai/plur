@@ -227,3 +227,75 @@ describe('single cached driver.getById(serverId) per remote entry during mutatio
     expect(getCounts()).toBe(1)
   })
 })
+
+describe('a readonly store for a parent area does not freeze the writable store of a child area', () => {
+  // The store whose area is closest to the row decides. 0.25.0 allowed every change below
+  // when the id carried the store prefix or the store was named.
+  const childId = namespaceEngramId(ID, 'group:acme/eng')
+  const makeRow = (id: string, scope: string): Engram => ({
+    id,
+    statement: 'Deploys run on Monday',
+    scope,
+    status: 'active',
+    type: 'behavioral',
+  } as unknown as Engram)
+
+  const parent = store('srv', 'group:acme', true)
+  const child = store('srv', 'group:acme/eng')
+
+  for (const [order, stores] of [['parent first', [parent, child]], ['child first', [child, parent]]] as const) {
+    it.each([
+      ['forget (store named)', () => plur.forget(ID, { store: 'group:acme/eng', force: true })],
+      ['forget (id with the store prefix)', () => plur.forget(childId, { force: true })],
+      ['feedback (store named)', () => plur.feedback(ID, 'positive', { store: 'group:acme/eng' })],
+      ['feedback (id with the store prefix)', () => plur.feedback(childId, 'positive')],
+      ['setPinned (scope named)', () => plur.setPinned(ID, true, { scope: 'group:acme/eng' })],
+      ['setPinned (id with the store prefix)', () => plur.setPinned(childId, true)],
+      ['updateEngram (id with the store prefix)', () => plur.updateEngram(makeRow(childId, 'group:acme/eng'))],
+    ])(`%s changes a row of the writable child (${order})`, async (_, act) => {
+      hosts = { srv: { rows: { [ID]: { scope: 'group:acme/eng' } } } }
+      open([...stores])
+
+      await act()
+      expect(mutatingCalls()).toHaveLength(1)
+    })
+
+    it.each([
+      ['the readonly parent itself', 'group:acme'],
+      ['a sibling area with no store of its own', 'group:acme/ops'],
+    ])(`sends nothing for a row of %s (${order})`, async (_, rowScope) => {
+      hosts = { srv: { rows: { [ID]: { scope: rowScope } } } }
+      open([...stores])
+
+      for (const act of [
+        () => plur.forget(ID, { force: true }),
+        () => plur.forget(childId, { force: true }),
+        () => plur.feedback(ID, 'positive'),
+        () => plur.feedback(childId, 'positive'),
+        () => plur.setPinned(ID, true),
+        () => plur.setPinned(childId, true),
+        () => plur.updateEngram(makeRow(childId, rowScope)),
+      ]) {
+        await act().catch(() => undefined)
+      }
+      expect(mutatingCalls()).toEqual([])
+    })
+  }
+
+  it('a readonly store nested inside the writable child still wins for its own rows', async () => {
+    hosts = { srv: { rows: { [ID]: { scope: 'group:acme/eng/sealed' } } } }
+    open([parent, child, store('srv', 'group:acme/eng/sealed', true)])
+
+    await expect(plur.feedback(ID, 'positive', { store: 'group:acme/eng' })).rejects.toThrow(/readonly store/)
+    await expect(plur.forget(childId, { force: true })).rejects.toThrow(/readonly store/)
+    expect(mutatingCalls()).toEqual([])
+  })
+
+  it('two stores for the same area, one readonly: readonly wins', async () => {
+    hosts = { srv: { rows: { [ID]: { scope: 'group:acme/eng' } } } }
+    open([child, store('srv', 'group:acme/eng', true)])
+
+    await expect(plur.feedback(ID, 'positive', { store: 'group:acme/eng' })).rejects.toThrow(/readonly store/)
+    expect(mutatingCalls()).toEqual([])
+  })
+})

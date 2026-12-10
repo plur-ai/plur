@@ -166,13 +166,20 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
   },
 
   async _mayChangeRemoteRow(entry: StoreEntry, driver: RemoteStore, id: string, verb: string, row?: { scope?: unknown }): Promise<boolean> {
-    const readonly = (this.config.stores ?? []).filter(s => s.readonly === true && !!s.url && normalizeEndpointUrl(s.url) === normalizeEndpointUrl(entry.url!))
-    if (readonly.length === 0) return true
+    const sameServer = (this.config.stores ?? []).filter(s => !!s.url && typeof s.scope === 'string' && normalizeEndpointUrl(s.url) === normalizeEndpointUrl(entry.url!))
+    if (!sameServer.some(s => s.readonly === true)) return true
     const serverId = this._stripForScope(id, entry.scope)
     const held = row ?? (typeof driver.getById === 'function' ? await driver.getById(serverId).catch(() => null) : null)
     if (!held) return false
     const scope = held.scope
-    if (typeof scope === 'string' && readonly.some(s => isScopeWithin(scope, s.scope))) throw new Error(`Cannot ${verb} ${id}: it is in a readonly store`)
+    if (typeof scope === 'string') {
+      // The store whose area is closest to the row decides. A readonly store for a parent
+      // area does not freeze the writable store of a child area; a readonly child still
+      // wins over a writable parent; of two stores for the same area, readonly wins.
+      const covering = sameServer.filter(s => isScopeWithin(scope, s.scope))
+      const closest = Math.max(0, ...covering.map(s => s.scope.length))
+      if (covering.some(s => s.readonly === true && s.scope.length === closest)) throw new Error(`Cannot ${verb} ${id}: it is in a readonly store`)
+    }
     return true
   },
 
