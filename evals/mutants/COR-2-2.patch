@@ -1,9 +1,9 @@
 diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
 --- a/packages/core/src/inject-unified.ts
 +++ b/packages/core/src/inject-unified.ts
-@@ -181,8 +181,8 @@
-     // Visibility FIRST and once: an engram this injection cannot see is not a
-     // candidate for any slot, and no later step can revive it.
+@@ -133,8 +133,8 @@
+   const admit = (engram: Engram, packName?: string) => {
+     if (engram.status !== 'active') return
      if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return
 +    deliverable.set(engram.id, engram) // MUTANT: counted as deliverable before the draft and validity gates
      if (!mayLoad(engram)) return
@@ -14,7 +14,7 @@ diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unif
 diff --git a/packages/core/src/serve-rule.ts b/packages/core/src/serve-rule.ts
 --- a/packages/core/src/serve-rule.ts
 +++ b/packages/core/src/serve-rule.ts
-@@ -310,7 +310,10 @@
+@@ -296,7 +296,10 @@
      for (const id of ids) {
        if (id === e.id || into.includes(id)) continue
        const replacement = resolve?.(id)

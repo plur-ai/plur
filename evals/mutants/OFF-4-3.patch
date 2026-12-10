@@ -1,8 +1,14 @@
-diff --git a/packages/core/src/folders.ts b/packages/core/src/folders.ts
-index 999eed47..a4804227 100644
---- a/packages/core/src/folders.ts
-+++ b/packages/core/src/folders.ts
-@@ -1603,7 +1603,7 @@ export function verifyFolderNonce(
+diff --git a/packages/core/src/folder-nonces.ts b/packages/core/src/folder-nonces.ts
+--- a/packages/core/src/folder-nonces.ts
++++ b/packages/core/src/folder-nonces.ts
+@@ -1,5 +1,5 @@
+ import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'fs'
+-import { join } from 'path'
++import { dirname, join } from 'path'
+ import { homedir } from 'os'
+ import { randomBytes } from 'crypto'
+ import yaml from 'js-yaml'
+@@ -395,7 +395,7 @@
        writeNonceFile(file, data)
        throw new FolderMapError('nonce-expired', 'That nonce has expired; nothing was changed.')
      }

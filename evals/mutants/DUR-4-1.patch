@@ -1,9 +1,8 @@
 diff --git a/packages/core/src/engrams.ts b/packages/core/src/engrams.ts
-index 7bcef3e4..087f0f31 100644
 --- a/packages/core/src/engrams.ts
 +++ b/packages/core/src/engrams.ts
-@@ -925,7 +925,7 @@ function judgeShrink(filePath: string, outgoingCount: number): ShrinkRun {
-   const prior = shrinkRuns.get(key)
+@@ -656,7 +656,7 @@
+   const prior = st?.shrinkRun
    const base = prior && prior.last === counted ? Math.max(prior.base, disk) : disk
    if (outgoingCount < base * (1 - SHRINK_TOLERANCE)) {
 -    throw new EngramStoreShrinkError(filePath, disk, outgoingCount, base)

@@ -1,8 +1,7 @@
-diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
-index fb9c182a..38e2ca40 100644
---- a/packages/mcp/src/tools.ts
-+++ b/packages/mcp/src/tools.ts
-@@ -1011,7 +1011,7 @@ export function readTrustedProjectConfig(
+diff --git a/packages/mcp/src/tools/session-state.ts b/packages/mcp/src/tools/session-state.ts
+--- a/packages/mcp/src/tools/session-state.ts
++++ b/packages/mcp/src/tools/session-state.ts
+@@ -168,7 +168,7 @@
    const configDir = configPath ? dirname(configPath) : null
    let trusted = false
    try {

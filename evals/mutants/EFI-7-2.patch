@@ -1,12 +1,12 @@
-diff --git a/packages/cli/src/commands/doctor.ts b/packages/cli/src/commands/doctor.ts
---- a/packages/cli/src/commands/doctor.ts
-+++ b/packages/cli/src/commands/doctor.ts
-@@ -2072,7 +2072,7 @@
-     const staticChecksPass =
-       (upkeep?.schema.ok ?? true) &&
-       folderMap === null && suppressions === null &&
--      serverStores.every(s => s.ok) && hookTrust.every(h => h.ok) &&
-+      hookTrust.every(h => h.ok) && // MUTANT: what the server check found does not count
-       hooksInstalled && mcpRegistered && !installWarnings.some(w => w.broken) &&
-       (!claudeCodeHooks || claudeCodeMcp.registered) &&
-       brokenNodeMcp.length === 0 &&
+diff --git a/packages/cli/src/commands/doctor/report.ts b/packages/cli/src/commands/doctor/report.ts
+--- a/packages/cli/src/commands/doctor/report.ts
++++ b/packages/cli/src/commands/doctor/report.ts
+@@ -284,7 +284,7 @@
+   const staticChecksPass =
+     (upkeep?.schema.ok ?? true) &&
+     folderMap === null && suppressions === null &&
+-    serverStores.every(s => s.ok) && hookTrust.every(h => h.ok) &&
++    hookTrust.every(h => h.ok) && // MUTANT: what the server check found does not count
+     hooksInstalled && mcpRegistered && !wiring.installWarnings.some(w => w.broken) &&
+     (!claudeCodeHooks || claudeCodeMcp.registered) &&
+     wiring.brokenNodeMcp.length === 0 &&

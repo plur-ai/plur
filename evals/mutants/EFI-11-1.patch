@@ -1,12 +1,12 @@
 diff --git a/packages/cli/src/commands/upload.ts b/packages/cli/src/commands/upload.ts
 --- a/packages/cli/src/commands/upload.ts
 +++ b/packages/cli/src/commands/upload.ts
-@@ -30,7 +30,7 @@
- }
- 
- export async function run(args: string[], flags: GlobalFlags): Promise<void> {
--  let yes = false, includePrivate = false, only: string[] | undefined
-+  let yes = true, includePrivate = false, only: string[] | undefined
-   for (let i = 0; i < args.length; i++) {
-     if (args[i] === '--yes') yes = true
-     else if (args[i] === '--include-private') includePrivate = true
+@@ -41,7 +41,7 @@
+   if (parsed.positionals.length > 0) exit(1, `Unknown upload argument: ${parsed.positionals[0]}`)
+   if (parsed.error) exit(1, '--only needs a comma-separated list of memory ids')
+   if (parsed.values.only.length > 1) exit(1, 'Unknown upload argument: --only')
+-  const yes = parsed.values.yes
++  const yes = true // MUTANT: upload sends without --yes
+   const includePrivate = parsed.values.includePrivate
+   let only: string[] | undefined
+   if (parsed.values.only.length === 1) {

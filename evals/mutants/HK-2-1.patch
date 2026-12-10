@@ -1,12 +1,12 @@
 diff --git a/packages/cli/src/commands/hook-inject.ts b/packages/cli/src/commands/hook-inject.ts
 --- a/packages/cli/src/commands/hook-inject.ts
 +++ b/packages/cli/src/commands/hook-inject.ts
-@@ -1127,7 +1127,7 @@
- 
-   // Correction detection rides this output, after the memory.
+@@ -505,7 +505,7 @@
+   if (notices.refusal) parts.push(notices.refusal)
+   if (context) parts.push('', context)
    const correction = isRehydrate ? null : promptCorrection(input)
 -  if (correction) parts.push('', correction)
 +  void correction // MUTANT: no reminder on the first message
- 
    if (parts.length === 0) return
  
+   const delivered = await emitConfirmed(hookEventName, parts.join('\n'), () => ctx.stopping)

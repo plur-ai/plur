@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/learn.ts b/packages/core/src/plur/learn.ts
 --- a/packages/core/src/plur/learn.ts
 +++ b/packages/core/src/plur/learn.ts
-@@ -212,7 +212,7 @@
-       const readers = this._readersKeyOf(context)
-       const { primaryHashMatch, hashMatch, foreign: sameScopeForeign } =
-         await this._learnHashMatch(statement, scope, canDelegate, allEngrams, readers)
--      if (hashMatch && !this._incomingCarriesNewContent(hashMatch, context)) {
-+      if (hashMatch && hashMatch.id !== hashMatch.id && !this._incomingCarriesNewContent(hashMatch, context)) {
-         // `hashMatch` is a row the writer can persist (primary, a
-         // writable secondary store, or the writable remote of this very
-         // scope); a pack / readonly / other-remote match never gets here.
+@@ -178,7 +178,7 @@
+   const readers = plur._readersKeyOf(context)
+   const { primaryHashMatch, hashMatch, foreign: sameScopeForeign } =
+     await plur._learnHashMatch(statement, scope, canDelegate, allEngrams, readers)
+-  if (hashMatch && !plur._incomingCarriesNewContent(hashMatch, context)) {
++  if (hashMatch && hashMatch.id !== hashMatch.id && !plur._incomingCarriesNewContent(hashMatch, context)) {
+     // Only ever rows the writer can persist reach this hash-match branch.
+     const corpusInHand = primaryHashMatch ? [primaryHashMatch] : engrams
+     return await plur._recordDuplicate(hashMatch, corpusInHand, scope, context, statement)

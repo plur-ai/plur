@@ -1,14 +1,14 @@
 diff --git a/packages/mcp/src/server.ts b/packages/mcp/src/server.ts
 --- a/packages/mcp/src/server.ts
 +++ b/packages/mcp/src/server.ts
-@@ -430,9 +430,7 @@
-     // through plur_admin, touches no store in an `off` folder and says so, and
-     // in an undecided (`ask`) folder answers with the folder question.
-     // Before the canary tick: a refused call is not a turn of memory use.
--    const gated = tool.name === 'plur_admin'
--      ? (request.params.arguments as Record<string, unknown> | undefined)?.action
--      : tool.name
-+    const gated = tool.name
-     // The workspace the gate admitted this call in: a read's default
-     // scope comes from it, so a read costs no second roots request and is
-     // answered in the workspace it was admitted in.
+@@ -173,9 +173,7 @@
+         const line = await options.toolGate()
+         if (line !== null) return { content: [{ type: 'text', text: line }], isError: true }
+       }
+-      const gated = tool.name === 'plur_admin'
+-        ? (request.params.arguments as Record<string, unknown> | undefined)?.action
+-        : tool.name
++      const gated = tool.name
+       let admittedWs: Awaited<ReturnType<typeof workspace.workspace>> = null
+       let memoryOff: MemoryOff | null = null
+       if (typeof gated === 'string' && FOLDER_GATED_TOOLS.has(gated)) {

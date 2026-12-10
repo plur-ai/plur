@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/recall.ts b/packages/core/src/plur/recall.ts
 --- a/packages/core/src/plur/recall.ts
 +++ b/packages/core/src/plur/recall.ts
-@@ -572,7 +572,7 @@
-     }
-     if (local.done && local.error !== undefined) throw local.error
-     if (!local.done || semanticSkipped !== null) this._maybeFillEmbeddingCache()
--    const localComplete = local.done && semanticSkipped === null
-+    const localComplete = semanticSkipped === null
-     let result: HybridSearchResult = local.done
-       ? local.value!
-       : lateFallback ?? { engrams: [], mode: 'bm25-only', embedderError: null, topScore: null, reranked: 0 }
+@@ -496,7 +496,7 @@
+       }
+       if (local.done && local.error !== undefined) throw local.error
+       if (!local.done || state.semanticSkipped !== null) this._maybeFillEmbeddingCache()
+-      const localComplete = local.done && state.semanticSkipped === null
++      const localComplete = state.semanticSkipped === null
+       let result: HybridSearchResult = local.done
+         ? local.value!
+         : lateFallback ?? { engrams: [], mode: 'bm25-only', embedderError: null, topScore: null, reranked: 0 }
