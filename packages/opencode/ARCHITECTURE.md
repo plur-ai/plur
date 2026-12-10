@@ -1,5 +1,10 @@
 # Architecture
 
+> **Out of date.** The hooks described below (`experimental.*`, `shell.env`) are those of the
+> OpenCode 1.x adapter, which was removed in 0.25.1. The plugin now consists of the OpenCode 2
+> adapter in `src/v2.ts`; this text has not been rewritten for it yet. The [README](README.md)
+> describes current behaviour.
+
 `@plur-ai/opencode` is the [opencode](https://opencode.ai) plugin that gives
 every agent session in the harness persistent memory — automatically, no tool
 call required. opencode plugins are in-process ES modules with lifecycle

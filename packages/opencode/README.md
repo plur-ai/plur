@@ -39,7 +39,7 @@ The default file is `~/.config/opencode/opencode.json`. An existing `opencode.js
 
 Init writes both layers:
 
-- The PLUR plugin declaration for automatic recall and learning. V1 uses `plugin`; V2 also accepts `plugins` with string or `{ "package": "@plur-ai/opencode", "options": {} }` entries.
+- The PLUR plugin declaration for automatic recall and learning: `plugin`, or `plugins` with string or `{ "package": "@plur-ai/opencode", "options": {} }` entries.
 - `mcp.plur` (legacy) or an existing V2 `mcp.servers.plur` map for explicit memory tools. When MCP is installed, its command is the Node executable plus the installed package's JavaScript entry, on Unix and Windows. Let init resolve these machine-specific paths.
 
 On an upgrade, init advances older exact plugin pins to the plugin version shipped with the CLI. It preserves comments, formatting, tuple/object options and unrelated fields in JSON or JSONC. Newer pins, tags and bare unpinned entries are left alone; `--keep-opencode-plugin` retains an intentional older pin. V2 removal directives such as `-plur` and `-*` are preserved; init does not override a deliberate disable. This does not force OpenCode to refresh its cache for a bare plugin name.
@@ -71,7 +71,7 @@ across a crash between separate stores. Accepted learning work is drained at shu
 PLUR_DEBUG=1 opencode run "..."
 ```
 
-V1 logs hook activity, scope resolution and fallback state. V2 logs adapter failures and skipped learning after policy changes. Silent otherwise; the plugin never writes to stdout or interrupts a turn on a memory-store failure.
+The plugin logs adapter failures and skipped learning after policy changes. Silent otherwise; the plugin never writes to stdout or interrupts a turn on a memory-store failure.
 
 ## What leaves your machine
 
@@ -100,7 +100,7 @@ A folder with no decision asks; your home folder is not a special case and asks 
 
 **The commands need the `plur` CLI** on the `PATH` of the shell the agent runs them in. Without it, the plugin says so and gives the install command (`npm install -g @plur-ai/plur`) instead of offering commands that would fail; once `plur` is on `PATH`, the next message offers them.
 
-Each offered command carries its own single-use nonce, issued by core for exactly that folder and that answer, and bound to the session that showed it: V1 supplies `PLUR_FOLDER_SESSION` through `shell.env`; V2 prints an explicit `--session` in each offered command because its shell hook has no session identifier, and `plur folders set` refuses a nonce from another session. A session's nonces end after the message that follows the question, when opencode deletes the session or the opencode process exits, and after 24 hours at most. A session continued in a new opencode process is asked again, with fresh nonces. The answer applies from the next prompt. You can always decide yourself instead, from any terminal:
+Each offered command carries its own single-use nonce, issued by core for exactly that folder and that answer, and bound to the session that showed it: each offered command carries an explicit `--session`, because OpenCode's shell hook has no session identifier, and `plur folders set` refuses a nonce from another session. A session's nonces end after the message that follows the question, when opencode deletes the session or the opencode process exits, and after 24 hours at most. A session continued in a new opencode process is asked again, with fresh nonces. The answer applies from the next prompt. You can always decide yourself instead, from any terminal:
 
 ```sh
 plur folders set . --on                  # or --scope group:acme/eng
@@ -132,14 +132,12 @@ This is the same shape as `direnv allow`, `git config safe.directory`, and VS Co
 
 The `cwd` passed to the underlying `Plur` constructor is `autoDiscover: false` (2026-09 audit) — it never performs cwd-derived store discovery at all, so it cannot create a per-project store as a side effect of merely loading.
 
-On V1 the scope root prefers opencode's `worktree`, but falls back to `directory` — `worktree` was measured as `"/"` outside a git repository (opencode 1.18.30), which would otherwise scope every non-repo session to the filesystem root.
-
 ## Live acceptance gate
 
 `test/host.manual.py` exercises an installed packed artifact in a fresh HOME
-against a real V1 or V2 binary and a deterministic local HTTP model. It reads
+against a real OpenCode 2 binary and a deterministic local HTTP model. It reads
 no provider credentials. It checks recall in model requests, user and completed
-assistant learning, restart/recall, off/ask behavior, and V2 consent commands.
+assistant learning, restart/recall, off/ask behavior, and consent commands.
 The `--mcp` option also checks the real packed MCP server connects with 14 tools;
 it does not claim a model-invoked MCP tool roundtrip.
 
@@ -147,8 +145,7 @@ it does not claim a model-invoked MCP tool roundtrip.
 python3 packages/opencode/test/host.manual.py \
   --packed /path/to/isolated/npm-prefix \
   --host /path/to/opencode --node /path/to/node --mode on
-# Also run --mode off, --mode ask, and V2 --mode ask --accept-consent --mcp.
-# Add --v1 when testing the V1 binary.
+# Also run --mode off, --mode ask, and --mode ask --accept-consent --mcp.
 ```
 
 The prefix must contain packed core, CLI, MCP and OpenCode packages. By default
