@@ -85,7 +85,7 @@ Tool families (~40 tools total):
 | Scopes | `plur_suggest_scope`, `plur_scopes_discover` |
 | Lifecycle (engram) | `plur_forget`, `plur_pin`, `plur_promote`, `plur_feedback`, `plur_history` |
 | Multi-store | `plur_stores_add`, `plur_stores_list` |
-| Packs | `plur_packs_install`, `plur_packs_list`, `plur_packs_export`, `plur_packs_discover`, `plur_packs_preview`, `plur_packs_uninstall` |
+| Packs | `plur_packs_install`, `plur_packs_list`, `plur_packs_export`, `plur_packs_preview`, `plur_packs_uninstall` |
 | Diagnostics | `plur_status`, `plur_doctor`, `plur_profile`, `plur_timeline`, `plur_tensions`, `plur_tensions_purge`, `plur_meta_engrams` |
 | Sync / maintenance | `plur_sync`, `plur_sync_status`, `plur_validate_meta`, `plur_episode_to_engram`, `plur_report_failure` |
 | Admin dispatch | `plur_admin` (lean profile umbrella — bundles less-common tools for clients with tool-count limits) |

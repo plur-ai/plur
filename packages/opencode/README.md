@@ -4,9 +4,10 @@
 
 Part of [PLUR](https://plur.ai) — the engram exchange layer connecting agents across tools. Compatible with the MCP server ([`@plur-ai/mcp`](https://npmjs.com/package/@plur-ai/mcp)) for Claude Code, Cursor, and Windsurf, and with [`@plur-ai/claw`](https://npmjs.com/package/@plur-ai/claw) for OpenClaw. One store, shared across every PLUR-compatible tool.
 
-The plugin supports OpenCode V1 and V2 through separate host adapters (since
-0.21.4). OpenCode V2 requires this plugin entrypoint; the older 0.2.1 plugin
-fails to load there. `plur doctor` checks configuration and package availability, but a
+From 0.25.1 the plugin supports OpenCode 2 only. It does not work on OpenCode 1.x
+(no recall, no learning): there, keep `@plur-ai/opencode@0.25.0`, the last version
+with the 1.x adapter, and run `plur init --keep-opencode-plugin` so that init does
+not move the pin. The older 0.2.1 plugin fails to load on OpenCode 2. `plur doctor` checks configuration and package availability, but a
 successful check does not prove the host loaded a plugin.
 
 ## What it does
@@ -49,22 +50,20 @@ Upgrade with the same install/init commands above. `plur doctor` reports plugin 
 
 ## Verified host versions
 
-Tested with: the packed 0.21.4 artifact, with actual **OpenCode 2.0.23** and
-**OpenCode 1.18.0**, launched with **Node 24.13.0**. The V1 SDK remains pinned at
-1.18.30; the V2 adapter is typechecked against `@opencode/plugin` 2.0.23. Older
-V2 releases have not been verified. Existing V1 support starts at 1.18.0.
+Tested with actual **OpenCode 2.0.23**, launched with **Node 24.13.0**; the adapter is
+typechecked against `@opencode/plugin` 2.0.23. Older 2.x releases have not been
+verified. OpenCode 1.x is not supported from 0.25.1 on.
 
-V1 uses the original experimental hooks; V2 registers native context and
-compaction hooks and observes completed execution events. Both place memory
-in the model's request without adding persistent synthetic history messages.
-The V1 fallback behavior is documented in [ARCHITECTURE.md](ARCHITECTURE.md).
+The plugin registers native context and compaction hooks and observes completed
+execution events. It places memory in the model's request without adding
+persistent synthetic history messages.
 
 V2 keys state by session and resolves that session's actual folder on each
 request, including its subpath. It rechecks consent, trust and scope before
 rendering or saving. Processed message identifiers survive normal plugin
 reloads in OpenCode's plugin storage; conversation text is not copied there.
 This prevents ordinary replay, but does not promise exactly-once learning
-across a crash between separate stores. Both adapters drain accepted learning work at shutdown. V1 can also invoke the definition through its compatibility service; that setup remains inactive when native session hooks are absent.
+across a crash between separate stores. Accepted learning work is drained at shutdown. On a host without native session hooks (OpenCode 1.x) the plugin stays inactive.
 
 ## Diagnostics
 

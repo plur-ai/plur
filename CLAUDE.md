@@ -87,9 +87,9 @@ it from `plur init`, into `~/.plur/embedder`, at the versions locked in
 7. `packages/hermes/pyproject.toml`
 8. `packages/hermes/plugin.yaml` — top-level `version:` field
 9. `packages/hermes/plur_hermes/skills/plur-memory.SKILL.md` — frontmatter `version:`
-11. `packages/hermes/plur_hermes/bridge.py` — `_NPX_CLI_VERSION`
+10. `packages/hermes/pyproject.toml` and `packages/langchain/pyproject.toml` — the `plur-ai>=` minimum (both plugins need the plur-ai of the release; RELEASING.md, "Python packages: plur-ai first")
 12. `packages/python/pyproject.toml`
-13. `packages/python/plur_ai/bridge.py` — `_NPX_CLI_VERSION`
+13. `packages/python/plur_ai/bridge.py` — `_NPX_CLI_VERSION` (the one copy; `plur-hermes` imports it)
 14. `skills/plur-memory/SKILL.md` — frontmatter `version:` (standalone skills.sh copy)
 15. `server.json` — both top-level `version` and `packages[0].version` (MCP Registry / ClawHub listing)
 16. `plugins/plur/.claude-plugin/plugin.json` and `plugins/plur/.mcp.json` — plugin version and exact `npx` pin (Claude directory listing; `directory-plugin.test.ts` guards them)
@@ -114,7 +114,7 @@ line (`0.1.0-rc.6`); that dependency moves on its own, dsh's version does not.
 **opencode** (at the release version; `--opencode <ver>` overrides):
 
 - `packages/opencode/package.json`
-- `packages/opencode/src/version.ts` — `OPENCODE_PLUGIN_VERSION` (index.ts imports it; version-parity.test.ts guards the pair)
+- `packages/opencode/src/version.ts` — `OPENCODE_PLUGIN_VERSION` (version-parity.test.ts guards the pair)
 
 **langchain (JavaScript)** (at the release version, no override flag):
 
