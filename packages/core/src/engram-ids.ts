@@ -1,7 +1,6 @@
 import { createHash } from 'crypto'
 import type { Engram } from './schemas/engram.js'
 import { escapeRegExp } from './redact-token.js'
-import { canonicalJson } from './canonical-json.js'
 
 /**
  * Engram ID minting, duplicate resolution, namespacing, prefixes, and pack-ID
@@ -23,6 +22,22 @@ export function duplicateEngramIds(entries: readonly unknown[]): string[] {
     else seen.add(id)
   }
   return [...dups]
+}
+
+/**
+ * Key-sorted JSON: two records are "the same content" iff this is equal. Deliberately NOT the
+ * shared `canonical-json.ts`: the id of a clashing copy is a hash of this text, every machine in a
+ * git sync computes it, and machines on different versions must agree. So the bytes stay exactly
+ * what 0.25.0 produced (keys in plain string order, a Date as `{}`).
+ */
+function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return '[' + v.map(canonicalJson).join(',') + ']'
+  if (v !== null && typeof v === 'object') {
+    const o = v as Record<string, unknown>
+    return '{' + Object.keys(o).filter(k => o[k] !== undefined).sort()
+      .map(k => JSON.stringify(k) + ':' + canonicalJson(o[k])).join(',') + '}'
+  }
+  return JSON.stringify(v) ?? 'null'
 }
 
 /** Whether two raw records carry the same content (key order ignored) — the "exact duplicate" test. */
