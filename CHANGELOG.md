@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.25.1 (unreleased)
+
+### Removed
+
+- **`@plur-ai/migrate` is retired** (#2033). It found PLUR calls left un-awaited by the 0.16
+  async migration. It is no longer built or published with PLUR. Version 0.25.0 stays on npm
+  and still works: `npx @plur-ai/migrate@0.25.0`.
+- **The OpenCode 1.x adapter is gone** (#2033). `@plur-ai/opencode` 0.25.1 needs OpenCode 2
+  (tested with 2.0.23; earlier 2.x releases are not verified). It does not work on
+  OpenCode 1.x: there is no recall and no learning there. To stay on OpenCode 1.x, keep
+  `@plur-ai/opencode@0.25.0` in the `plugin` list of your OpenCode config and run `plur init`
+  with `--keep-opencode-plugin`, so that it does not move the pin. The MCP tools work on both.
+- **Unused search functions left `@plur-ai/core`** (#2033): `Plur.recallAsync`,
+  `Plur.recallExpanded`, `Plur.recallAutoSearch`, the export `recallAuto` and the types
+  `AutoSearchResult` and `SearchStrategy`. Nothing in PLUR called them. `recall`,
+  `recallHybrid` and `inject` are unchanged.
+- **The reranker fit check is gone** (#2033): `Plur.checkRerankerFit`, the export
+  `checkRerankerFit` and the types `FitCheckResult` and `FitCheckEngram`. With `PLUR_RERANKER`
+  set, `plur_doctor` no longer prints the "reranker domain fit" line. The measured check
+  stays: `plur_doctor` with `rerank_eval: true` compares reranked and plain order on your own
+  store ("reranker per-store eval"), and a plain `plur_doctor` shows its last result, or says
+  that it has not been run yet.
+- **`plur_packs_discover` is removed** (#2033). It never listed a pack ("Pack discovery coming
+  soon"). A call now gets an error that names `plur_packs_install`.
+
 ## 0.25.0
 
 Memory that fits the way you work.
