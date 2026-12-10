@@ -34,7 +34,7 @@ What you can notice is listed below.
   entry by hand so that it begins with `trusted:`, then `plur untrust` or
   `plur folders set <folder> --no-trusted` rewrites the file without its comments; 0.25.0
   kept most of them. No setting is lost, and a file PLUR wrote itself is not affected.
-  0.26 keeps the comments again.
+  Keeping them again is planned for 0.26.
 - **A wrong MCP tool call gets a shorter answer** (#2033): the validation library's own
   wording and one hint to send the call again. `received_fields`, `missing_fields` and the
   other structured fields are unchanged.
