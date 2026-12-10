@@ -95,8 +95,13 @@ export type DeliveredReconcileResult =
  * and retargets follow one state machine:
  * 1. Marked private / given named readers on the wire -> keep locally + queue retire (`holdsMarkedRow`).
  * 2. Still queued for this exact admitted write (same scope, url, key) -> hand off (remove).
- * 3. Edited on the wire under a newer key -> keep locally as correction (`correctsDelivered`).
+ * 3. Edited on the wire -> keep locally as correction (`correctsDelivered`).
  * 4. Cancelled or retargeted during push -> keep locally + queue remote copy for retirement.
+ *
+ * The two paths differ in one state, as they did in 0.25.0: a row another writer rewrote under the
+ * SAME key (say, another scope on the row) while it is still queued for the store that took it. The
+ * flush keeps it as a correction of the stored copy; the push right after a save hands it off. Neither
+ * retires the copy the server has just stored.
  */
 export function reconcileDeliveredRow(
   freshRow: Engram,
@@ -115,6 +120,14 @@ export function reconcileDeliveredRow(
     }
   }
 
+  // The push right after a save, in the order 0.25.0 had: an edit under a newer key stays queued as a
+  // correction of the delivered version, and a row still queued for this store is handed off.
+  if (mode === 'immediate') {
+    const sameKey = (freshRow as any).structured_data?._outbox?.idempotency_key === admitted?.key
+    if (sent && !sameKey && correctsDelivered(freshRow, sent)) return { action: 'keep_mutated' }
+    if (stillQueuedFor(freshRow, admitted)) return { action: 'remove' }
+  }
+
   // 2. Still queued for this exact admitted write -> hand off to server.
   if (admitted
     && freshRow.scope === admitted.scope
@@ -123,15 +136,14 @@ export function reconcileDeliveredRow(
     return { action: 'remove' }
   }
 
-  // 3. Edited during push: newer key stays queued as a correction of the delivered version.
+  // 3. Flush: a row still queued for the store that took it, but no longer the write that was
+  // admitted, stays queued as a correction of the delivered version (0.25.0 did not ask for a newer key).
   if (sent
-    && (freshRow as any).structured_data?._outbox?.idempotency_key !== admitted?.key
+    && mode === 'flush'
     && correctsDelivered(freshRow, sent)) {
     return {
       action: 'keep_mutated',
-      ...(mode === 'flush'
-        ? { warning: `${id}: edited while its push was in flight. The server stored the earlier version; the edit is queued as its correction.` }
-        : {}),
+      warning: `${id}: edited while its push was in flight. The server stored the earlier version; the edit is queued as its correction.`,
     }
   }
 
