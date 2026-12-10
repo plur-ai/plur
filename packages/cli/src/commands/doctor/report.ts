@@ -22,7 +22,7 @@ import {
 import { type GlobalFlags } from '../../plur.js'
 import { outputJson, outputText as writeText, shouldOutputJson } from '../../output.js'
 import { plurRoot } from '../../lib/folder-gate.js'
-import { execHookWarnings, type InstallWarning } from '../../lib/install-checks.js'
+import { doubleHookWarnings, execHookWarnings, type InstallWarning } from '../../lib/install-checks.js'
 import { hookInstallInterrupted, readHookInstalls, readHookRuns } from '../../lib/hook-runs.js'
 import { codexInstalled } from '../../lib/codex-binary.js'
 import { toolCallRecording } from '../hook-observe.js'
@@ -151,8 +151,10 @@ function inspectHarnessWiring(configs: ConfigFileReport[]) {
   )
 
   const windowsHookFallback = platform() === 'win32' ? windowsHookFallbackEditors(configs) : []
+  const userSettings = join(homedir(), '.claude', 'settings.json'), projectSettings = join(process.cwd(), '.claude', 'settings.json')
   const installWarnings: InstallWarning[] = [
-    ...execHookWarnings([join(homedir(), '.claude', 'settings.json'), join(process.cwd(), '.claude', 'settings.json')]),
+    ...execHookWarnings([userSettings, projectSettings]),
+    ...doubleHookWarnings(userSettings, projectSettings),
     ...(windowsHookFallback.includes('Antigravity') ? [{
       result: 'warn' as const, check: 'antigravity-hooks' as const, broken: true,
       detail: 'Antigravity\'s hooks will not run: the PLUR hook path needs quotes, and cmd /C takes none',

@@ -62,6 +62,18 @@ describe('plur doctor: installed hooks', { timeout: 120_000 }, () => {
     expect(r.overall).toBe('fail')
   })
 
+  it('the same hooks in user and project settings (#1501); the --project split is not a double', () => {
+    run([...INIT, '--project']); hooksRan()
+    expect(doctor().installWarnings).toEqual([])
+    run(INIT)
+    mkdirSync(dirname(settings(repo)), { recursive: true })
+    cpSync(settings(home), settings(repo))
+    const r = doctor()
+    expect(r.installWarnings).toMatchObject([{ result: 'warn', check: 'double-hooks', fix: 'run `plur init` in this folder' }])
+    run(INIT)
+    expect(doctor().installWarnings).toEqual([])
+  })
+
   it('no installation record, or one that did not finish: the fix is plur init (#1719)', () => {
     run(INIT)
     const claude = () => doctor().hookTrust.find(h => h.tool === 'claude')!

@@ -12,7 +12,7 @@ import { parseJsonc } from './jsonc.js'
  */
 export interface InstallWarning {
   result: 'warn'
-  check: 'exec-hook-paths' | 'antigravity-hooks' | 'mcp-entry'
+  check: 'exec-hook-paths' | 'double-hooks' | 'antigravity-hooks' | 'mcp-entry'
   detail: string
   fix: string
   broken: boolean
@@ -42,4 +42,15 @@ export function execHookWarnings(files: string[]): InstallWarning[] {
       detail: `the hooks in ${file} start a file that no longer exists (${gone.join(', ')}), so none of them runs`,
     }]
   })
+}
+
+/** The same hook in user and project settings runs twice: an older init put a full set in the repository (#1501). */
+export function doubleHookWarnings(userFile: string, projectFile: string): InstallWarning[] {
+  if (canonicalize(userFile) === canonicalize(projectFile)) return []
+  const user = new Set(plurHooks(userFile).map(h => h.key))
+  if (!plurHooks(projectFile).some(h => user.has(h.key))) return []
+  return [{
+    result: 'warn', check: 'double-hooks', broken: false, fix: 'run `plur init` in this folder',
+    detail: `PLUR's hooks are in both ${userFile} and ${projectFile}`,
+  }]
 }

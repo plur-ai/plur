@@ -949,12 +949,25 @@ anchors:
     - packages/cli/test/malformed-hooks-1897.test.ts
   packages/cli/src/commands/init/harnesses.ts#installClaudeCodeMcp:
     kind: guarantee
-    rule: The MCP server is registered in ~/.claude.json keeping every other key; an unparseable ~/.claude.json is refused
-      untouched.
+    rule: The MCP server is registered in ~/.claude.json keeping every other key; an old settings.json entry is moved
+      with its settings after a backup; an unparseable ~/.claude.json is refused untouched.
     tests:
     - packages/cli/test/init-claude-user-mcp-1561.test.ts::keeps everything else in an existing ~/.claude.json, and its file
       mode
-    - packages/cli/test/init-claude-user-mcp-1561.test.ts::an unparseable ~/.claude.json is refused untouched
+    - packages/cli/test/init-claude-user-mcp-1561.test.ts::moves an old settings.json entry to ~/.claude.json with its env
+      and extra keys, after a backup
+    - 'packages/cli/test/init-claude-user-mcp-1561.test.ts::an unparseable ~/.claude.json is refused: neither it nor the
+      old settings entry is touched'
+  packages/cli/src/commands/init/harnesses.ts#migrateRepoHooks:
+    kind: guarantee
+    rule: Moving old hooks out of a repo removes only PLUR's hooks from its file, never the user's settings; the folder
+      map is not written; and user settings reached through another spelling are never treated as a repo.
+    tests:
+    - packages/cli/test/init-user-settings-1467.test.ts::moves the hooks to user settings, removes only PLUR
+    - 'packages/cli/test/init-user-settings-1467.test.ts::run from $HOME spelled through a symlink: user settings are not
+      mistaken for a repo file'
+    - packages/cli/test/init-user-settings-1467.test.ts::a malformed folders.yaml is left byte for byte as it is; the hooks
+      still move
   packages/cli/src/commands/init/harnesses.ts#installCursor:
     kind: guarantee
     rule: Setting up Cursor never writes through a .gitignore the project ships as a symlink (or as anything but a regular

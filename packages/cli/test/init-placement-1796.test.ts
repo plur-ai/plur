@@ -5,7 +5,7 @@
  * failures that now say what happened (#1503.2, #1503.3).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { delimiter, dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { runCli } from './helpers/spawn.js'
@@ -109,6 +109,15 @@ describe('instruction sections go to the user folder, a repository only with --p
 })
 
 describe('failures say what happened (#1503)', () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a repository settings file that cannot be read', () => {
+    mkdirSync(join(repo, '.claude'))
+    const file = join(repo, '.claude', 'settings.json')
+    writeFileSync(file, '{}'); chmodSync(file, 0)
+    const r = init(repo, ['--claude'])
+    expect(r.out).toContain(`left ${file} alone: it cannot be read`)
+    expect(r.out).toContain("PLUR's hooks may be in both files")
+  })
+
   it('a .plur.yaml that cannot be written: nothing else is installed', () => {
     mkdirSync(join(repo, '.plur.yaml'))
     const r = init(repo, ['--claude', '--scope', 'project:x'])

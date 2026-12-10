@@ -48,6 +48,8 @@ const init = (cwd: string, extraEnv: NodeJS.ProcessEnv = {}) =>
 function expectNoDecision(dir: string) {
   expect(text(join(plurRoot, 'folders.yaml'))).not.toContain(dir)
   expect(text(join(plurRoot, 'config.yaml'))).not.toContain(join(dir, '.plur'))
+  // The hooks still moved out of the folder's file.
+  expect(text(join(dir, '.claude', 'settings.json'))).not.toContain('hook-inject')
 }
 
 beforeEach(() => {

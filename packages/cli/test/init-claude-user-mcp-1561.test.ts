@@ -110,7 +110,51 @@ describe('plur init registers the PLUR MCP server where Claude Code reads it (#1
     expect(backups(home, '.claude.json').length).toBe(1)
   })
 
+  it('moves an old settings.json entry to ~/.claude.json with its env and extra keys, after a backup; other servers and keys stay', () => {
+    mkdirSync(join(home, '.claude'), { recursive: true })
+    const legacy = { command: join(home, '.plur', 'bin', 'plur-mcp'), args: [], env: { PLUR_PATH: '/custom/store' }, timeout: 30 }
+    writeFileSync(settingsFile(), JSON.stringify({
+      permissions: { allow: ['Bash(ls)'] },
+      mcpServers: { plur: legacy, github: { command: 'npx', args: ['-y', 'gh-mcp'] } },
+    }, null, 2))
+    const out = init()
+    const moved = read(userConfig()).mcpServers.plur
+    expect(moved.env).toEqual({ PLUR_PATH: '/custom/store' })
+    expect(moved.timeout).toBe(30)
+    const settings = read(settingsFile())
+    expect(settings.mcpServers?.plur).toBeUndefined()
+    expect(settings.mcpServers?.github).toEqual({ command: 'npx', args: ['-y', 'gh-mcp'] })
+    expect(settings.permissions).toEqual({ allow: ['Bash(ls)'] })
+    // A backup of settings.json from before the move holds the old entry.
+    const saved = backups(join(home, '.claude'), 'settings.json')
+    expect(saved.length).toBeGreaterThanOrEqual(1)
+    expect(saved.some(b => read(join(home, '.claude', b)).mcpServers?.plur !== undefined)).toBe(true)
+    expect(out).toMatch(/moved/i)
+  })
+
+  it('an old settings.json entry with nothing else in mcpServers leaves no empty mcpServers behind', () => {
+    mkdirSync(join(home, '.claude'), { recursive: true })
+    writeFileSync(settingsFile(), JSON.stringify({ mcpServers: { plur: { command: '/opt/plur-mcp', args: [] } } }))
+    init()
+    expect(read(settingsFile()).mcpServers).toBeUndefined()
+    expect(read(userConfig()).mcpServers.plur.command).toBe('/opt/plur-mcp')
+  })
+
+  it('when ~/.claude.json already has plur, the old settings entry is removed, not copied over it', () => {
+    mkdirSync(join(home, '.claude'), { recursive: true })
+    const current = { command: '/usr/local/bin/my-plur-mcp', args: ['--x'] }
+    writeFileSync(userConfig(), JSON.stringify({ mcpServers: { plur: current } }, null, 2))
+    writeFileSync(settingsFile(), JSON.stringify({ mcpServers: { plur: { command: '/old/plur-mcp', args: [] } } }))
+    init()
+    const servers = read(userConfig()).mcpServers
+    expect(servers.plur).toEqual(current)
+    expect(Object.keys(servers).filter(k => k === 'plur')).toHaveLength(1)
+    expect(read(settingsFile()).mcpServers?.plur).toBeUndefined()
+  })
+
   it('a second run changes no byte of either file and makes no new backup', () => {
+    mkdirSync(join(home, '.claude'), { recursive: true })
+    writeFileSync(settingsFile(), JSON.stringify({ mcpServers: { plur: { command: '/opt/plur-mcp', args: [] } } }))
     init()
     const user1 = readFileSync(userConfig(), 'utf8')
     const settings1 = readFileSync(settingsFile(), 'utf8')
@@ -122,14 +166,16 @@ describe('plur init registers the PLUR MCP server where Claude Code reads it (#1
     expect(out).toMatch(/MCP server \(plur\): already registered/)
   })
 
-  it('an unparseable ~/.claude.json is refused untouched', () => {
+  it('an unparseable ~/.claude.json is refused: neither it nor the old settings entry is touched', () => {
     mkdirSync(join(home, '.claude'), { recursive: true })
     const broken = '{ "mcpServers": { "a": {}, }'
     writeFileSync(userConfig(), broken)
+    writeFileSync(settingsFile(), JSON.stringify({ mcpServers: { plur: { command: '/opt/plur-mcp', args: [] } } }))
     const { status, out } = initRaw()
     // #1564 review L4: the registration did not happen, so init fails.
     expect(status).not.toBe(0)
     expect(readFileSync(userConfig(), 'utf8')).toBe(broken)
+    expect(read(settingsFile()).mcpServers?.plur).toEqual({ command: '/opt/plur-mcp', args: [] })
     expect(out).toMatch(/MCP server \(plur\): not registered/)
     expect(out).toContain(userConfig())
   })

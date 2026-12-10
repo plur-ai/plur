@@ -45,6 +45,7 @@ import {
   installCursor,
   installDesktopMcp,
   installOpencode,
+  migrateRepoHooks,
   shouldSetupAntigravity,
   shouldSetupClaude,
   shouldSetupCodex,
@@ -158,12 +159,23 @@ function installClaudeIntegration(opts: {
 
   let injectionHooksStatus = ''
   let enforcementHooksStatus = ''
+  let repoMigration: string | null = null
   if (!claude) {
     // Nothing of Claude Code is written.
   } else if (samePath) {
     const r = installClaudeHooks(enforcementPath, mergeHookMaps(enforcementHooks, injectionHooks), plurRoot(flags))
     injectionHooksStatus = r.status
     enforcementHooksStatus = r.status
+    // Once user settings carry the hooks, a folder that still has them from an older install hands them over.
+    // Contained like the other legs: a failure here (a read-only file) is reported and init does the rest.
+    if (r.ok) {
+      try {
+        repoMigration = migrateRepoHooks(enforcementPath)
+      } catch (err: unknown) {
+        repoMigration = `FAILED (${(err as Error)?.message ?? 'unknown error'}) — PLUR's hooks are still in ` +
+          `${join(process.cwd(), '.claude', 'settings.json')} as well as in user settings; fix it and re-run \`plur init\``
+      }
+    }
   } else {
     enforcementHooksStatus = installClaudeHooks(enforcementPath, enforcementHooks, plurRoot(flags)).status
     injectionHooksStatus = installClaudeHooks(injectionPath, injectionHooks, plurRoot(flags), (settings) => {
@@ -175,7 +187,7 @@ function installClaudeIntegration(opts: {
   let mcpStatus = ''
   let mcpOk = true
   if (claude) try {
-    const r = installClaudeCodeMcp()
+    const r = installClaudeCodeMcp(enforcementPath)
     mcpStatus = r.status
     mcpOk = r.ok
   } catch (err: unknown) {
@@ -186,7 +198,7 @@ function installClaudeIntegration(opts: {
   const claudeMdStatus = claude ? installClaudeMd(project) : ''
   // Contained: an unwritable skills directory never aborts the hooks and MCP registration.
   const skillsStatus = claude ? containLeg('Skills', () => installSkills(injectionPath)) : ''
-  return { injectionHooksStatus, enforcementHooksStatus, mcpStatus, mcpOk, claudeMdStatus, skillsStatus }
+  return { injectionHooksStatus, enforcementHooksStatus, repoMigration, mcpStatus, mcpOk, claudeMdStatus, skillsStatus }
 }
 
 interface InitSummary {
@@ -241,6 +253,7 @@ function printClaudeDetails(s: InitSummary): void {
   outputInfo('', flags)
   outputInfo(`Enforcement file: ${enforcementPath}`, flags)
   if (!samePath) outputInfo(`Injection file:   ${injectionPath}`, flags)
+  if (claudeRes.repoMigration) outputInfo(`This repo:        ${claudeRes.repoMigration}`, flags)
 }
 
 function printInitSummary(s: InitSummary): void {

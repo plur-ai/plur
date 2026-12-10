@@ -67,6 +67,8 @@ describe('plur init does not turn a repo-shipped PLUR hook into a folder decisio
       init(repo)
       expect(text(join(plurRoot, 'folders.yaml'))).not.toContain(repo)
       expect(text(join(plurRoot, 'config.yaml'))).not.toContain(join(repo, '.plur'))
+      // The hooks still moved out of the repo file.
+      expect(text(join(repo, '.claude', 'settings.json'))).not.toContain('hook-inject')
     }, 60_000)
   }
 
@@ -77,5 +79,6 @@ describe('plur init does not turn a repo-shipped PLUR hook into a folder decisio
     git('init', '-q'); git('add', '.claude/settings.json'); git('commit', '-q', '-m', 'ship hooks')
     init(repo)
     expect(text(join(plurRoot, 'folders.yaml'))).not.toContain(repo)
+    expect(text(join(repo, '.claude', 'settings.json'))).not.toContain('hook-inject')
   }, 60_000)
 })

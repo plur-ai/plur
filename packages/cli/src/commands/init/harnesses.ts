@@ -10,6 +10,7 @@ import {
 } from '@plur-ai/gateway/harness'
 import {
   backupFile,
+  canonicalize,
   hasStandaloneMarker,
   isShippedText,
   pruneBackups,
@@ -22,7 +23,7 @@ import { updateCodexRegistration } from '../../codex-config.js'
 import { recordHookInstall } from '../../lib/hook-runs.js'
 import { unsafeComponentUnder } from '../../lib/no-follow-write.js'
 import { claudeVersionOutput, isPlurHookSpec } from '../../lib/hook-command.js'
-import { hasPlurNestedHooks, mergeNestedHooks, readJsonObjectForWrite } from '../../lib/hook-config-io.js'
+import { hasPlurNestedHooks, mergeNestedHooks, readJsonObjectForWrite, stripPlurNestedHooks } from '../../lib/hook-config-io.js'
 import { spawnResolved } from '../../lib/command-spawn.js'
 import { codexTomlSnippet, resolveCodexBinary, type CodexBinary } from '../../lib/codex-binary.js'
 import {
@@ -39,6 +40,7 @@ import {
   cursorRulesPath,
   healPlurMcpEntry,
   installJsonMcpServer,
+  readConfigForWrite,
 } from '../../mcp-config.js'
 import {
   buildCursorHooks,
@@ -167,6 +169,38 @@ export function installClaudeHooks(
   return { status: hooksStatusFor(hooksBefore, hooksAfter, hadHooks), ok: true }
 }
 
+/**
+ * Re-running init in a folder whose `.claude/settings.json` still carries PLUR's hooks from an older install: user
+ * settings carry them now, so they are taken out of the folder's file and each hook runs once. PLUR's hooks are the
+ * one thing removed: the MCP entry, the user's own hooks and every other setting are never removed, and user settings
+ * reached through another spelling are never treated as a repo file. The folder map is neither read nor written:
+ * those hooks are not the user's answer for the folder. Returns the line for the report, or null when there is
+ * nothing to move.
+ */
+export function migrateRepoHooks(userPath: string): string | null {
+  const repoPath = join(process.cwd(), '.claude', 'settings.json')
+  // The same file under another spelling (a symlinked tmp or home, e.g. /var and /private/var on macOS) is user settings.
+  if (!existsSync(repoPath) || repoPath === userPath || canonicalize(repoPath) === canonicalize(userPath)) return null
+  const { data, ok, raw, unreadable } = readJsonObjectForWrite(repoPath)
+  if (unreadable) return `left ${repoPath} alone: it cannot be read (${unreadable}); PLUR's hooks may be in both files`
+  if (!ok) return `left ${repoPath} alone: it is not a JSON object`
+  const settings = data as Settings
+  const shapeProblem = hooksShapeProblem(settings.hooks)
+  if (shapeProblem) return `left ${repoPath} alone: ${shapeProblem}`
+  if (!hasPlurHooks(settings)) return null
+
+  const hooks = stripPlurNestedHooks(settings.hooks, isPlurHookSpec)
+  const stripped: Settings = { ...settings, hooks }
+  if (Object.keys(hooks).length === 0) delete stripped.hooks
+  try {
+    writeSettings(repoPath, stripped, raw)
+  } catch (err: unknown) {
+    return `FAILED (${(err as Error)?.message ?? 'unknown error'}) — PLUR's hooks are still in ${repoPath} as well as ` +
+      'in user settings; fix it and re-run `plur init`'
+  }
+  return `moved PLUR's hooks from ${repoPath} to user settings (its MCP entry and other settings kept)`
+}
+
 export function shouldSetupClaude(args: string[]): boolean {
   if (args.includes('--no-claude')) return false
   if (['--claude', '--global', '--project'].some(f => args.includes(f))) return true
@@ -175,15 +209,41 @@ export function shouldSetupClaude(args: string[]): boolean {
 
 /**
  * Register the plur MCP server at user scope in `~/.claude.json` keeping every
- * other key; an unparseable file is refused untouched.
+ * other key; an unparseable file is refused untouched. An entry in a file Claude
+ * Code does not read for servers, `~/.claude/settings.json` or `~/.claude/mcp.json`
+ * (older versions wrote both), is moved here with its settings unless one exists
+ * already, then removed after a backup.
  */
-export function installClaudeCodeMcp(): { ok: boolean; status: string } {
+export function installClaudeCodeMcp(settingsPath: string): { ok: boolean; status: string } {
+  const old = [settingsPath, join(dirname(settingsPath), 'mcp.json')].flatMap(path => {
+    const raw = existsSync(path) ? readFileSync(path, 'utf8') : null
+    const { config, ok } = readConfigForWrite(path)
+    const servers = ok ? config.mcpServers : undefined
+    const entry = servers && typeof servers === 'object' && !Array.isArray(servers) ? (servers as Record<string, unknown>).plur : undefined
+    return entry === undefined ? [] : [{ path, raw, config, servers: servers as Record<string, unknown>, entry }]
+  })
+
   const r = registerClaudeUserMcp({
     userPath: claudeCodeUserConfigPath(),
     entry: () => buildMcpServerEntry() as unknown as Record<string, unknown>,
     heal: (config) => healPlurMcpEntry(config),
+    legacyEntry: old[0]?.entry,
+    legacyPath: old[0]?.path,
   })
-  return { ok: r.ok, status: r.message }
+  let status = r.message
+  // An old entry stays until the new one is in place.
+  if (r.ok) for (const { path, raw, config, servers } of old) {
+    const { plur: _moved, ...rest } = servers
+    const next: Record<string, unknown> = { ...config, mcpServers: rest }
+    if (Object.keys(rest).length === 0) delete next.mcpServers
+    try {
+      const backup = writeWithBackup(path, JSON.stringify(next, null, 2) + '\n', raw)
+      status += `; removed the unused entry from ${path}${backup ? ` (backup: ${backup})` : ''}`
+    } catch (err) {
+      status += `; could not remove the unused entry from ${path} (${(err as Error).message}) — Claude Code ignores it, remove it by hand`
+    }
+  }
+  return { ok: r.ok, status }
 }
 
 export function installDesktopMcp(args: string[]): string {
