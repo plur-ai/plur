@@ -566,7 +566,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       if (cached && !isRerankerEvalStale(cached, engrams.length)) return { result: cached, cached: true }
     }
     const adapter = getReranker(name)
-    const result = await runRerankerSelfEval(engrams, adapter, { sample: options?.sample, seed: options?.seed, storagePath: this.paths.root })
+    const result = await runRerankerSelfEval(engrams, adapter, { sample: options?.sample, seed: options?.seed, storagePath: this.paths.root, embeddingsDisabled: this._embeddingsDisabled })
     saveRerankerEvalResult(this.paths.root, result)
     return { result, cached: false }
   },

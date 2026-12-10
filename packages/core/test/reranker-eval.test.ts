@@ -171,6 +171,32 @@ describe('runRerankerSelfEval (#451)', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  it('with embeddingsDisabled it never calls the embedding model', async () => {
+    const emb = await import('../src/embeddings.js')
+    let reached = 0
+    const vec = () => new Float32Array(384).fill(0.05)
+    // This file runs keyword-only; this one case needs the model reachable.
+    emb.setEmbeddingsEnabled(true)
+    emb._setCachedEmbedder({
+      name: 'stub', dim: 384, modelId: 'stub/stub', isLoaded: () => true,
+      embed: async () => { reached++; return vec() },
+      embedBatch: async (texts: string[]) => { reached++; return texts.map(vec) },
+    } as never)
+    try {
+      // Control: without the switch the stand-in model is used.
+      await runRerankerSelfEval(CORPUS, oracle, { storagePath: dir, seed: 1337 })
+      expect(reached).toBeGreaterThan(0)
+
+      reached = 0
+      const result = await runRerankerSelfEval(CORPUS, oracle, { storagePath: dir, seed: 1337, embeddingsDisabled: true })
+      expect(reached).toBe(0)
+      expect(result.scored_probes).toBeGreaterThan(0)
+    } finally {
+      emb.resetEmbedder()
+      emb.setEmbeddingsEnabled(false, 'reranker-eval tests run BM25-only')
+    }
+  })
+
   it('an order-agreeing reranker is not harmful on the store', async () => {
     const result = await runRerankerSelfEval(CORPUS, oracle, { storagePath: dir, seed: 1337 })
     expect(result.verdict).not.toBe('harmful')

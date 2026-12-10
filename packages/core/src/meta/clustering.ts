@@ -24,12 +24,13 @@ function analysisTemplate(analysis: RelationalAnalysis): string {
 /** Try to compute embedding-based pairwise similarities; fall back to token overlap */
 async function computeSimilarityMatrix(
   templates: string[],
+  useEmbeddings = true,
 ): Promise<{ matrix: number[][]; method: 'embedding' | 'token' }> {
   const n = templates.length
   const matrix: number[][] = Array.from({ length: n }, () => Array(n).fill(0))
 
-  // Try embeddings first
-  try {
+  // Try embeddings first, unless the caller's store has them switched off.
+  if (useEmbeddings) try {
     const { embed, cosineSimilarity } = await import('../embeddings.js')
     const embeddings: (Float32Array | null)[] = []
     for (const t of templates) {
@@ -75,11 +76,13 @@ const TOKEN_THRESHOLD = 0.35
 export async function clusterByStructure(
   analyses: RelationalAnalysis[],
   threshold?: number,
+  /** `embeddings: false`: compare wording only and never call the embedding model. */
+  opts?: { embeddings?: boolean },
 ): Promise<EngramCluster[]> {
   if (analyses.length < 2) return []
 
   const templates = analyses.map(a => analysisTemplate(a))
-  const { matrix, method } = await computeSimilarityMatrix(templates)
+  const { matrix, method } = await computeSimilarityMatrix(templates, opts?.embeddings !== false)
   const effectiveThreshold = threshold ?? (method === 'embedding' ? EMBEDDING_THRESHOLD : TOKEN_THRESHOLD)
 
   // Multi-membership clustering: each engram can appear in multiple clusters

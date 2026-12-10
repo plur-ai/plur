@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { Engram } from './schemas/engram.js'
-import { hybridSearch } from './hybrid-search.js'
+import { hybridSearchWithMeta } from './hybrid-search.js'
 import { isRerankerOff } from './rerankers/index.js'
 import type { RerankerAdapter } from './rerankers/types.js'
 import { atomicWrite } from './atomic-write.js'
@@ -79,6 +79,8 @@ export interface RerankerEvalOptions {
   topK?: number
   /** Store root for the embeddings cache. */
   storagePath?: string
+  /** True when the store has embeddings switched off: the candidate pool is keyword only. */
+  embeddingsDisabled?: boolean
 }
 
 /** Compact stopword set used to keep probe queries content-bearing. */
@@ -161,7 +163,7 @@ export async function runRerankerSelfEval(
 
   for (const probe of probes) {
     // RRF-only candidate pool (no reranker) — the shipping baseline order.
-    const candidates = await hybridSearch(active, probe.query, topK, opts?.storagePath)
+    const candidates = (await hybridSearchWithMeta(active, probe.query, topK, opts?.storagePath, undefined, { disabled: opts?.embeddingsDisabled === true })).engrams
     const rrfRank = candidates.findIndex(e => e.id === probe.engram.id)
     if (rrfRank === -1) continue // source not retrieved — reranking can't touch it either way
 

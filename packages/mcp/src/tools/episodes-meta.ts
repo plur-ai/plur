@@ -217,6 +217,7 @@ const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
       const result = await extractMetaEngrams(sourceEngrams, llm, {
         run_validation: args.run_validation,
         existing_metas: existingMetas,
+        embeddings: !plur.embedderStatus().disabled,
       })
 
       const isDryRun = args.dry_run === true

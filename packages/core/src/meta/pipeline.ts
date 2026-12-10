@@ -19,6 +19,8 @@ export interface ExtractOptions {
   existing_metas?: Engram[]
   /** Minimum cluster size to attempt alignment (default: 2) */
   min_cluster_size?: number
+  /** False when the store has embeddings switched off: cluster by wording, never call the embedding model. */
+  embeddings?: boolean
 }
 
 export interface ExtractionResult {
@@ -60,7 +62,7 @@ export async function extractMetaEngrams(
   const analyses = await analyzeStructure(engrams, llm)
 
   // Stage 2: Clustering (MAC layer)
-  const clusters = await clusterByStructure(analyses)
+  const clusters = await clusterByStructure(analyses, undefined, { embeddings: options.embeddings })
   const viableClusters = clusters.filter(c => c.members.length >= min_cluster_size)
 
   // Stage 3: Alignment (FAC layer)
