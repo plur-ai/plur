@@ -33,6 +33,7 @@ beforeAll(() => {
   const tracked = execFileSync(realGit, ['ls-files', '-z', '--',
     'package.json', 'pnpm-lock.yaml', 'server.json', 'docs/KNOWN_ISSUES.md', 'scripts', 'skills', 'plugins',
     'extensions/claude-desktop', 'packages/*/package.json', 'packages/*/src/*', 'packages/hermes', 'packages/python',
+    'packages/langchain/pyproject.toml',
     'packages/claw/openclaw.plugin.json', 'packages/claw/test/hello.test.ts', 'packages/mcp/test/server.test.ts',
   ], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 }).split('\0').filter(f => f && existsSync(join(ROOT, f)))
   for (const file of tracked) {
@@ -67,7 +68,10 @@ beforeAll(() => {
 esac`)
   stub('npx', `echo ${VERSION}`)
   stub('gh', `if [ "$1" = release ] && [ -n "$STUB_GH_FAILS" ]; then echo "HTTP 502 from GitHub"; exit 1; fi`)
-  stub('curl', `case "$*" in *plur.ai/*) echo '{"softwareVersion": "'"$STUB_LIVE"'"}' ;; esac`)
+  stub('curl', `case "$*" in
+  *plur.ai/*) echo '{"softwareVersion": "'"$STUB_LIVE"'"}' ;;
+  *pypi.org/pypi/plur-ai/*) if [ -n "$STUB_NO_PLUR_AI" ]; then exit 22; fi ;;
+esac`)
   stub('python3', `case "$*" in
   "-m build --version") if [ -n "$STUB_NO_BUILD" ]; then echo "No module named build" >&2; exit 1; fi; echo "build 1.3.0" ;;
   "-m twine --version") if [ "$STUB_TWINE" = none ]; then echo "No module named twine" >&2; exit 1; fi; echo "twine version $STUB_TWINE (keyring: 25.6.0)" ;;
@@ -166,6 +170,38 @@ describe('release.sh refuses before anything irreversible', () => {
     expect(died.out).toContain('ended without a summary')
     expect(died.status).toBe(1)
     expectNothingPublished(failed.calls + died.calls)
+  })
+})
+
+describe('release.sh and the Python packages', () => {
+  // plur-hermes imports from plur-ai, and plur-langchain calls its newer methods. Both must
+  // require the plur-ai of the release, and plur-hermes may reach PyPI only after it.
+  it('raises the plur-ai minimum of plur-hermes and plur-langchain to the release', () => {
+    const r = release([VERSION, '--skip-tweet', '--dry-run'])
+    expect(r.status, r.out).toBe(0)
+    for (const pkg of ['hermes', 'langchain']) {
+      expect(readFileSync(join(repo, `packages/${pkg}/pyproject.toml`), 'utf8')).toContain(`"plur-ai>=${VERSION}"`)
+    }
+  })
+
+  it('uploads plur-hermes only once plur-ai at that version is on PyPI', () => {
+    const r = release([VERSION, '--skip-tweet'])
+    expect(r.status, r.out).toBe(0)
+    const asked = r.calls.indexOf(`pypi.org/pypi/plur-ai/${VERSION}/json`)
+    const uploaded = r.calls.indexOf('python3 -m twine upload')
+    expect(asked).toBeGreaterThan(-1)
+    expect(uploaded).toBeGreaterThan(asked)
+    expect(r.out).not.toContain('STILL TO DO — PyPI')
+  })
+
+  it('without plur-ai on PyPI it uploads nothing to PyPI, finishes the rest and says what is left', () => {
+    const r = release([VERSION, '--skip-tweet'], { STUB_NO_PLUR_AI: '1' })
+    expect(r.status, r.out).toBe(0)
+    expect(r.calls).not.toContain('python3 -m twine upload')
+    expect(r.calls).toMatch(/^gh release create/m)
+    expect(r.out).toContain(`gh workflow run publish-python.yml --repo plur-ai/plur --ref v${VERSION}`)
+    expect(r.out).toMatch(/STILL TO DO — PyPI: plur-ai 0\.99\.0 is not on PyPI, so plur-hermes 0\.99\.0 was not uploaded/)
+    expect(r.out).not.toContain(`PyPI: plur-hermes==${VERSION}`)
   })
 })
 

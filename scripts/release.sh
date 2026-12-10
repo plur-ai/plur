@@ -861,16 +861,23 @@ echo "  ✓ skills/plur-memory/SKILL.md"
 sed -i '' "s/^version: .*/version: $VERSION/" skills/plur-create-engrams/SKILL.md
 echo "  ✓ skills/plur-create-engrams/SKILL.md"
 
-# Hermes npx-fallback CLI pin (#1) — the npx-fallback write path runs
-# @plur-ai/cli@$_NPX_CLI_VERSION; if it lags the release it runs a PRE-FIX CLI
-# that bypasses every scope/leak-guard fix. Bump it to $VERSION so the fallback
-# installs the current CLI. check_version_sync.py enforces pin >= published cli.
-sed -i '' "s/^_NPX_CLI_VERSION = \".*\"/_NPX_CLI_VERSION = \"$VERSION\"/" packages/hermes/plur_hermes/bridge.py
-echo "  ✓ packages/hermes/plur_hermes/bridge.py (_NPX_CLI_VERSION)"
+# plur-hermes imports the CLI bridge from plur-ai, and plur-langchain calls its newer
+# client methods. Both must require the plur-ai of THIS release: with an older minimum,
+# pip pairs them with a plur-ai that lacks the code, and the import fails. Refuse to go
+# on when the line is not there to raise (a silent miss here ships a broken plugin).
+for pyproject in packages/hermes/pyproject.toml packages/langchain/pyproject.toml; do
+  sed -i '' "s/\"plur-ai>=[^\"]*\"/\"plur-ai>=$VERSION\"/" "$pyproject"
+  if ! grep -q "\"plur-ai>=$VERSION\"" "$pyproject"; then
+    echo "✗ $pyproject has no \"plur-ai>=...\" dependency to raise to $VERSION."
+    exit 1
+  fi
+  echo "  ✓ $pyproject (needs plur-ai >= $VERSION)"
+done
 
-# Python SDK (packages/python) — same npx-fallback pin, same staleness hazard.
-# release.sh previously did NOT touch packages/python, so this pin silently
-# drifted to a pre-fix CLI. Bump the pin AND the pyproject version in lockstep.
+# Python SDK (packages/python) — the npx-fallback CLI pin (#1). The fallback write path
+# runs @plur-ai/cli@$_NPX_CLI_VERSION; if it lags the release it runs a PRE-FIX CLI that
+# bypasses every scope/leak-guard fix. plur-hermes imports this one pin (it has no copy
+# of its own any more). Bump the pin AND the pyproject version in lockstep.
 sed -i '' "s/^_NPX_CLI_VERSION = \".*\"/_NPX_CLI_VERSION = \"$VERSION\"/" packages/python/plur_ai/bridge.py
 echo "  ✓ packages/python/plur_ai/bridge.py (_NPX_CLI_VERSION)"
 sed -i '' "s/^version = \".*\"/version = \"$VERSION\"/" packages/python/pyproject.toml
@@ -1598,6 +1605,29 @@ echo ""
 
 # --- 6. Publish PyPI ---
 echo "--- Step 6: Publish PyPI ---"
+# plur-hermes requires plur-ai of this version and imports from it. plur-ai is published
+# by the publish-python.yml workflow (trusted publishing), never by this script. Uploading
+# plur-hermes first would make every `pip install plur-hermes` fail until plur-ai follows,
+# and a PyPI upload cannot be taken back. So: plur-ai first, or nothing goes to PyPI here
+# and the last lines of this run say what is left.
+PYPI_PENDING=""
+echo -n "  Is plur-ai==$VERSION on PyPI... "
+plur_ai_ok=false
+for _attempt in $(seq 1 20); do
+  if curl -sf "https://pypi.org/pypi/plur-ai/$VERSION/json" > /dev/null 2>&1; then
+    plur_ai_ok=true; break
+  fi
+  if [ "$_attempt" = 1 ]; then
+    echo "not yet."
+    echo "    Publish it now, in another terminal (the tag is pushed):"
+    echo "      gh workflow run publish-python.yml --repo plur-ai/plur --ref v$VERSION"
+    echo -n "    Waiting up to 5 minutes"
+  fi
+  echo -n "."
+  sleep 15
+done
+if [ "$plur_ai_ok" = true ]; then
+echo "✓"
 cd packages/hermes
 rm -rf dist/
 # Full build output: piping to tail-1 previously swallowed errors (Metadata-Version 2.5
@@ -1652,6 +1682,16 @@ else
   echo "         python3 -m twine upload dist/*)"
   echo "      3. If the filename is locked (a partial upload registered it), the version"
   echo "         is burned — bump to the next patch and re-release; it cannot be reused."
+fi
+else
+  echo ""
+  PYPI_PENDING="plur-ai $VERSION is not on PyPI, so plur-hermes $VERSION was not uploaded"
+  echo "  ✗ $PYPI_PENDING."
+  echo "    Nothing is broken: the previous plur-hermes stays the latest on PyPI. To finish, in this order:"
+  echo "      1. gh workflow run publish-python.yml --repo plur-ai/plur --ref v$VERSION"
+  echo "      2. once https://pypi.org/project/plur-ai/$VERSION/ exists:"
+  echo "         (cd packages/hermes && rm -rf dist && python3 -m build && python3 -m twine check dist/* \\"
+  echo "           && TWINE_USERNAME=__token__ TWINE_PASSWORD=\$PYPI_TOKEN_PLUR_HERMES python3 -m twine upload dist/*)"
 fi
 cd "$REPO_ROOT"
 echo ""
@@ -1753,6 +1793,9 @@ else
   echo "$REPLY"
   echo ""
 
+  if [ -n "$PYPI_PENDING" ]; then
+    echo "  ⚠ PYPI PENDING: $PYPI_PENDING. The tweet below goes out before it is fixed."
+  fi
   if [ -n "$WEBSITE_PENDING" ]; then
     echo "  ⚠ WEBSITE PENDING: $WEBSITE_PENDING. The tweet below goes out before it is fixed."
   fi
@@ -1864,8 +1907,16 @@ if [ -n "$OPENCODE_VERSION" ]; then
 fi
 NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/langchain@$VERSION"
 echo "  npm: $NPM_PUBLISHED"
-echo "  PyPI: plur-hermes==$VERSION"
+if [ -n "$PYPI_PENDING" ]; then
+  echo "  PyPI: nothing uploaded (see below)"
+else
+  echo "  PyPI: plur-hermes==$VERSION"
+fi
 echo "  GitHub: https://github.com/plur-ai/plur/releases/tag/v$VERSION"
+if [ -n "$PYPI_PENDING" ]; then
+  echo ""
+  echo "⚠ STILL TO DO — PyPI: $PYPI_PENDING. First: gh workflow run publish-python.yml --repo plur-ai/plur --ref v$VERSION. Then upload plur-hermes (RELEASING.md, \"Python packages: plur-ai first\")."
+fi
 if [ -n "$WEBSITE_PENDING" ]; then
   echo ""
   echo "⚠ STILL TO DO — website: $WEBSITE_PENDING. Deploy it now."
