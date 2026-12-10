@@ -302,8 +302,9 @@ export function exportPack(
   fs.writeFileSync(path.join(outputDir, 'INTEGRITY'), `${integrity}\n`)
 
   // Written after INTEGRITY; only engrams that passed the privacy scan appear (never ships refused engrams).
+  // The records describe the rows as they are in engrams.yaml, so a lock does not travel in them either.
   const provenanceFiles = shipsProvenance
-    ? writePackProvenanceFiles(outputDir, manifest, packLicense, integrity, safeEngrams, exportEngrams)
+    ? writePackProvenanceFiles(outputDir, manifest, packLicense, integrity, safeEngrams, sanitizedExportEngrams)
     : []
 
   return {
