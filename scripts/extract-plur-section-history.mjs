@@ -22,7 +22,7 @@
  * never silently missing a text.
  *
  * Changing the instructions PLUR installs:
- *   1. edit the section text (cli init.ts / claw system-prompt.ts)
+ *   1. edit the section text (cli commands/init/templates.ts / claw system-prompt.ts)
  *   2. bump the marker (`plur-instructions-vN`) in all of them together
  *   3. run this script and commit instruction-history.ts with the change
  * The cli, mcp and claw tests fail while the section they install is not in
@@ -54,7 +54,8 @@ function digestOf(text) {
 }
 
 const SOURCES = [
-  { path: 'packages/cli/src/commands/init.ts', consts: { CLAUDE_MD_SECTION: 'section', AGENTS_MD_SECTION: 'section', CURSOR_RULE_CONTENT: 'cursor' } },
+  { path: 'packages/cli/src/commands/init/templates.ts', consts: { CLAUDE_MD_SECTION: 'section', AGENTS_MD_SECTION: 'section', CURSOR_RULE_CONTENT: 'cursor' } },
+  { path: 'packages/cli/src/commands/init.ts', consts: { CLAUDE_MD_SECTION: 'section', AGENTS_MD_SECTION: 'section', CURSOR_RULE_CONTENT: 'cursor' } }, // until 0.25.0
   { path: 'packages/mcp/src/index.ts', consts: { CLAUDE_MD_SECTION: 'section' } }, // until 0.24
   { path: 'packages/claw/src/system-prompt.ts', consts: { PLUR_SYSTEM_SECTION: 'claw' } },
   { path: 'packages/claw/src/index.ts', consts: { PLUR_SYSTEM_SECTION: 'claw' } },
