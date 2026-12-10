@@ -25,6 +25,11 @@ What you can notice is listed below.
   store and that the store is not read-only. A rating that 0.25.0 applied to another
   store's memory on the same server is refused ("not found in store ..."), and a pin
   returns "not pinned" without sending anything.
+- **Old PLUR hooks inside a project are no longer taken as your answer for that folder**
+  (#2033). `plur init` still moves them to your user settings, so that no hook runs twice,
+  but it no longer writes the folder into the folder map as on. A project that keeps its own
+  PLUR server entry stays on through it; any other folder gets the folder question, as a
+  folder you have not decided on does.
 - **A wrong MCP tool call gets a shorter answer** (#2033): the validation library's own
   wording and one hint to send the call again. `received_fields`, `missing_fields` and the
   other structured fields are unchanged.
