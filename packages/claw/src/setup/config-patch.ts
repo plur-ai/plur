@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { atomicWrite, CONFIG_FILE_MODE, olderOrEqual, plurNpxPin, plurRoot } from '@plur-ai/core'
@@ -65,13 +65,15 @@ export function readConfig(path: string): { ok: true; data: OpenclawConfig } | {
 }
 
 /**
- * Atomic write through core's temp-file + fsync + rename primitive, owner-only
- * (0o600 for new files; openclaw.json holds OpenClaw's own keys). A crash
+ * Atomic write through core's temp-file + fsync + rename primitive. A crash
  * mid-write can never leave the user's openclaw.json truncated or corrupt.
+ * The file holds OpenClaw's own keys, so it ends up owner-only (0o600) whatever
+ * it was before: core keeps an existing file's own mode, so it is set here.
  */
 export function writeConfig(path: string, cfg: OpenclawConfig): { ok: true } | { ok: false; reason: string } {
   try {
     atomicWrite(path, JSON.stringify(cfg, null, 2) + '\n', { mode: CONFIG_FILE_MODE })
+    if (process.platform !== 'win32') chmodSync(path, CONFIG_FILE_MODE)
     return { ok: true }
   } catch (err) {
     return { ok: false, reason: (err as Error).message }
