@@ -76,7 +76,7 @@ const TOKEN_THRESHOLD = 0.35
 export async function clusterByStructure(
   analyses: RelationalAnalysis[],
   threshold?: number,
-  /** `embeddings: false`: compare wording only and never call the embedding model. */
+  /** `embeddings: false`: compare the wording; the embedding model is not called. */
   opts?: { embeddings?: boolean },
 ): Promise<EngramCluster[]> {
   if (analyses.length < 2) return []

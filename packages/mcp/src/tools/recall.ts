@@ -106,16 +106,18 @@ async function runHybridRecall(
     }
     boundedResults = withinBudget
   }
+  // A row from a team server carries no episode list: give it an empty one before it is read below.
+  if (args.include_episodes === true) {
+    for (const e of boundedResults) if (!Array.isArray(e.episode_ids)) e.episode_ids = []
+  }
   const includeEpisodes = args.include_episodes === true
   const response: Record<string, unknown> = {
     results: boundedResults.map(e => {
       const base = formatRecallItem(e)
-      // A row from a team server carries no episode list.
-      const episodeIds: readonly string[] = e.episode_ids ?? []
-      if (includeEpisodes && episodeIds.length > 0) {
+      if (includeEpisodes && e.episode_ids.length > 0) {
         const episodes = plur.timeline({ search: '' })
         base.episodes = episodes
-          .filter(ep => episodeIds.includes(ep.id))
+          .filter(ep => e.episode_ids.includes(ep.id))
           .map(ep => ({ id: ep.id, summary: ep.summary, timestamp: ep.timestamp }))
       }
       return base

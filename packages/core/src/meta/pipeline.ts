@@ -19,7 +19,7 @@ export interface ExtractOptions {
   existing_metas?: Engram[]
   /** Minimum cluster size to attempt alignment (default: 2) */
   min_cluster_size?: number
-  /** False when the store has embeddings switched off: cluster by wording, never call the embedding model. */
+  /** False when the store has embeddings switched off: cluster by wording, without the embedding model. */
   embeddings?: boolean
 }
 
