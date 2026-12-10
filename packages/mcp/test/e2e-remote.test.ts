@@ -356,3 +356,33 @@ describe('MCP plur_scopes_discover', () => {
     }
   })
 })
+
+// ---------------------------------------------------------------------------
+// plur_recall with include_episodes
+//
+// A team memory comes back from the server without an episode list. Asking for
+// episodes must still answer with the memory, as it did in 0.25.0.
+// ---------------------------------------------------------------------------
+
+describe('MCP plur_recall with include_episodes', () => {
+  it('answers for a team memory, which carries no episode list', async () => {
+    const { client } = await makeClient(dir)
+
+    await client.callTool({
+      name: 'plur_learn',
+      arguments: { statement: 'Always run linters before merging', scope: REMOTE_SCOPE, type: 'procedural' },
+    })
+    await waitForStubEngrams(stub, 1)
+    await waitForRemoteCount(client, REMOTE_SCOPE, 1)
+
+    const raw = await client.callTool({
+      name: 'plur_recall',
+      arguments: { query: 'run linters before merging', scope: REMOTE_SCOPE, include_episodes: true },
+    })
+    const result = callResult(raw) as any
+
+    expect(result.error).toBeUndefined()
+    expect(result.count).toBeGreaterThan(0)
+    expect(result.results[0].statement).toContain('linters')
+  })
+})

@@ -110,10 +110,12 @@ async function runHybridRecall(
   const response: Record<string, unknown> = {
     results: boundedResults.map(e => {
       const base = formatRecallItem(e)
-      if (includeEpisodes && e.episode_ids.length > 0) {
+      // A row from a team server carries no episode list.
+      const episodeIds: readonly string[] = e.episode_ids ?? []
+      if (includeEpisodes && episodeIds.length > 0) {
         const episodes = plur.timeline({ search: '' })
         base.episodes = episodes
-          .filter(ep => e.episode_ids.includes(ep.id))
+          .filter(ep => episodeIds.includes(ep.id))
           .map(ep => ({ id: ep.id, summary: ep.summary, timestamp: ep.timestamp }))
       }
       return base
