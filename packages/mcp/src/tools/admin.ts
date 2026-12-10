@@ -232,8 +232,17 @@ const LEAN_TOOLS: readonly ToolDefinition[] = [
   buildAdminDispatchTool(REGISTERED_TOOLS),
 ]
 
+/** A caller's own copy: what it changes in a description, a schema or the annotations stays with that caller. */
+function ownCopy(tool: ToolDefinition): ToolDefinition {
+  return {
+    ...tool,
+    inputSchema: structuredClone(tool.inputSchema),
+    ...(tool.annotations ? { annotations: { ...tool.annotations } } : {}),
+  }
+}
+
 export function getToolDefinitions(profile: ToolProfile = 'lean'): ToolDefinition[] {
-  if (profile === 'full') return [...REGISTERED_TOOLS]
+  if (profile === 'full') return REGISTERED_TOOLS.map(ownCopy)
   // 'lean' and 'cursor' are identical: 14 core tools + plur_admin dispatch (15 exposed)
-  return [...LEAN_TOOLS]
+  return LEAN_TOOLS.map(ownCopy)
 }
