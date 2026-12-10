@@ -66,6 +66,7 @@ models:
       - packages/core/src/readers.ts
       - packages/core/src/may-leave.ts
       - packages/core/src/store/remote-store.ts
+      - packages/core/src/store/remote-errors.ts
       - packages/core/src/packs/privacy.ts
       - packages/core/src/sync.ts
   - model: PlurSpec/SyncMerge.lean

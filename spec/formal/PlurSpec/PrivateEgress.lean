@@ -11,8 +11,14 @@ path does not compile until somebody says where it goes, what it decides on and 
 and the proof then demands that this is strong enough.
 **Result:** `private_never_leaves`. §3 opens one path at a time and shows the leak.
 
-Covers `visibility.ts`, `store/remote-store.ts` (the last check before a POST), `sync.ts`
+Covers `visibility.ts`, `store/remote-errors.ts` (`assertMaySend`, the last check before a POST),
+`store/remote-store.ts` (which calls it first in `appendAndGetServerId` and `patch`), `sync.ts`
 (`pushKeep`), `packs/privacy.ts`, and the senders listed at `Path`.
+
+Corrected 2026-12-10 (0.25.1 release audit): the slim-down moved `assertMaySend`, with
+`isFileStoreRow` and the three "not sent" error classes, from `store/remote-store.ts` to
+`store/remote-errors.ts`; its body is unchanged. That file was not on this model's watch list
+in `verify.yaml`, so an edit to the last check raised no drift. It is on the list now.
 
 Checked against 0.25.1 structural slim-down (wave 3): still holds. `store/remote-store.ts`
 extracted error classes/endpoint helpers into `store/remote-errors.ts` and `/me` parsing
