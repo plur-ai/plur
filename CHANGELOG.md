@@ -1,13 +1,13 @@
 # Changelog
 
-## 0.25.1 (unreleased)
+## 0.25.1
 
 Less code, the same memory.
 
-- About 8,000 fewer lines of product code
-- The largest files are split up
-- Gone: migrate, the OpenCode 1.x adapter, unused search functions
-- The Hermes plugin now builds on plur-ai
+- About 8,000 fewer lines of code
+- Largest files split up
+- Gone: migrate, the OpenCode 1.x adapter
+- Hermes plugin builds on plur-ai
 
 This release restructures PLUR's code (130,741 lines of product source became 122,609).
 What you can notice is listed below.
@@ -419,7 +419,7 @@ happened when two machines had both saved memories before syncing.
   limits their threads (#904, #1014).
 - Session manifests made by 0.25 cannot be read by 0.23 and 0.24.
 - Smaller fixes and tests (#1289, #1306, #1489, #1988, #1813).
-- More tests that do not depend on the machine (#1540, #1767, #1846, #2015, #1843, #1937, #1742).
+- More tests that do not depend on the machine (#1540, #1767, #1846, #2015, #1843, #1937, #1742, #2023).
 
 ## 0.24.1
 

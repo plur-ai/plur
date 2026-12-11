@@ -204,6 +204,31 @@ never left carrying another query's tuning.
 This is the same constant Phase 3's scope pushdown needs, which is why it lives
 on the shared module rather than inside the Postgres adapter.
 
+**pgvector 1.0.0 (#2037).** pgvector 1.0.0 changed two defaults. These values
+were read from `pg_settings` on the 0.8.7 and 1.0.0 `pg16` images:
+
+| Setting | 0.8.7 | 1.0.0 |
+|---|---|---|
+| `hnsw.iterative_scan` | `off` | `strict_order` |
+| `ivfflat.probes` | `1` | `-1` |
+| `hnsw.ef_search` | `40` | `40` |
+| `hnsw.max_scan_tuples` | `20000` | `20000` |
+
+- `PostgresAdapter` creates only HNSW indexes. `ivfflat` is a declared
+  `VectorIndexKind`, but no code builds one, so the `ivfflat.probes` change does
+  not reach this adapter.
+- With `strict_order`, an HNSW scan that runs out of its first `ef_search`
+  candidates keeps scanning, up to `hnsw.max_scan_tuples`. Per the pgvector
+  documentation, `strict_order` keeps results in `ORDER BY` distance order. It
+  adds rows; it does not reorder them. `searchVector()` is correct on both
+  versions, so deployments need no explicit `hnsw.iterative_scan` setting.
+- `efSearchFor` is still needed. On 0.8.x it is what lets a query return
+  `limit` rows. On 1.0.0 it sets the size of the first candidate list, which
+  affects recall quality.
+- The two Postgres tests that demonstrate the `ef_search` cap set
+  `hnsw.iterative_scan = off`. Without it, on 1.0.0, the cap does not truncate,
+  and the tests would not measure the guard.
+
 ### 5. The fp16 tier is a format difference, not a size knob
 
 Core already has a `halfvec(N)` precision tier ([#223](https://github.com/plur-ai/plur/issues/223)):
@@ -315,7 +340,8 @@ difference.
 - `pg` becomes an optional dependency of `@plur-ai/core`, imported lazily. A
   personal install never loads it.
 - The Postgres suite is skipped unless `PLUR_TEST_POSTGRES_URL` is set. CI sets
-  it against a `pgvector/pgvector:pg16` service container, so the suite is
+  it against a `pgvector/pgvector:1.0.0-pg16` service container, pinned by
+  digest in `.github/workflows/ci.yml` (#2037), so the suite is
   proven rather than nominally present; a database that is present but broken
   fails the run instead of skipping.
 

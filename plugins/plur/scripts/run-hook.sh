@@ -15,4 +15,4 @@ export PLUR_FOLDER_SCOPE=project
 # No text that tells Claude how to behave after a correction, as for the server.
 export PLUR_INSTRUCTIONS=neutral
 
-exec npx -y @plur-ai/plur@0.24.1 "$@"
+exec npx -y @plur-ai/plur@0.25.0 "$@"
